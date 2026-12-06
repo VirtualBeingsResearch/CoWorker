@@ -1,85 +1,102 @@
-import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
 
-const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8');
+const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8')
 const attentionStyles = await readFile(
   new URL('../src/admin/attention/attention.css', import.meta.url),
   'utf8',
-);
-const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8');
-const i18n = await readFile(new URL('../src/i18n/catalog.ts', import.meta.url), 'utf8');
+)
+const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
+const i18n = await readFile(new URL('../src/i18n/catalog.ts', import.meta.url), 'utf8')
 const configPresentation = await readFile(
   new URL('../src/admin/settings/configFieldPresentation.ts', import.meta.url),
   'utf8',
-);
+)
 const configLabels = await readFile(
   new URL('../src/admin/settings/configLabels.ts', import.meta.url),
   'utf8',
-);
+)
 
 test('keeps live status actions and long model names readable', () => {
-  assert.match(adminApp, /<span className="overview-name"/);
-  assert.match(adminApp, /className="overview-model-value"/);
-  assert.match(styles, /\.overview-status-actions button \{[^}]*white-space:\s*nowrap;/);
+  assert.match(adminApp, /<span className="overview-name"/)
+  assert.match(adminApp, /className="overview-model-value"/)
+  assert.match(styles, /\.overview-status-actions button \{[^}]*white-space:\s*nowrap;/)
   assert.match(
     styles,
     /@media \(max-width: 620px\) \{\s*\.overview-status-strip \{ grid-template-columns: minmax\(0, 1fr\); \}/,
-  );
-});
+  )
+})
 
 test('keeps usage window labels and responsibility filters readable', () => {
-  assert.match(styles, /\.usage-analytics-windows button \{[^}]*white-space:\s*nowrap;/);
-  assert.match(styles, /\.usage-scope-filter > div \{ flex-wrap: wrap; overflow: visible; \}/);
-  assert.match(styles, /\.usage-analytics-metrics \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
-});
+  assert.match(styles, /\.usage-analytics-windows button \{[^}]*white-space:\s*nowrap;/)
+  assert.match(styles, /\.usage-scope-filter > div \{ flex-wrap: wrap; overflow: visible; \}/)
+  assert.match(
+    styles,
+    /\.usage-analytics-metrics \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/,
+  )
+})
 
 test('floats the settings save bar only while the current group is dirty', () => {
   assert.match(
     styles,
     /\.config-panel:has\(> \.panel-actions \.save-state\.dirty\) > \.panel-actions \{\s*position: sticky;/,
-  );
-  assert.match(styles, /\.config-panel > \.panel-actions \{\s*position: static;/);
-});
+  )
+  assert.match(styles, /\.config-panel > \.panel-actions \{\s*position: static;/)
+})
 
 test('keeps compact tabs on one row instead of wrapping the last tab', () => {
   assert.match(
     styles,
     /\.tabbar:not\(\.compact\) \{\s*display: grid;\s*grid-template-columns: none;\s*grid-auto-flow: column;/,
-  );
-  assert.match(styles, /\.memory-tabs \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\) !important; \}/);
-});
+  )
+  assert.match(
+    styles,
+    /\.memory-tabs \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\) !important; \}/,
+  )
+})
 
 test('removes the retired desktop release page and keeps the attention surface responsive', () => {
-  assert.doesNotMatch(adminApp, /DesktopReleases|DesktopUpdateSettings|\/api\/desktop-updates/);
-  assert.doesNotMatch(styles, /\.release-|\.desktop-update-settings/);
-  assert.match(adminApp, /section === 'attention' && <AttentionRoomsPage/);
-  assert.match(attentionStyles, /\.attention-layout \{ display: grid; grid-template-columns: minmax\(0, 1\.12fr\) minmax\(0, \.88fr\);/);
-  assert.match(attentionStyles, /@media \(max-width: 1120px\) \{\s*\.attention-layout \{ grid-template-columns: 1fr; \}/);
-});
+  assert.doesNotMatch(adminApp, /DesktopReleases|DesktopUpdateSettings|\/api\/desktop-updates/)
+  assert.doesNotMatch(styles, /\.release-|\.desktop-update-settings/)
+  assert.match(adminApp, /section === 'attention' && <AttentionRoomsPage/)
+  assert.match(attentionStyles, /\.im-table-scroll\s*\{[^}]*width:\s*100%;[^}]*overflow:\s*auto;/)
+  assert.match(
+    attentionStyles,
+    /@media \(max-width: 600px\)\s*\{[\s\S]*?\.im-node-summary,\s*\.im-switch-grid,\s*\.im-kpi-grid\s*\{\s*grid-template-columns:\s*1fr;/,
+  )
+})
 
 test('identity saving is guarded by dirty state and reports failures', () => {
-  assert.match(adminApp, /disabled=\{saving \|\| !identityDirty\}/);
-  assert.ok(adminApp.includes("setSaveError(error instanceof Error ? error.message : t('保存失败'))"));
-});
+  assert.match(adminApp, /disabled=\{saving \|\| !identityDirty\}/)
+  assert.ok(
+    adminApp.includes("setSaveError(error instanceof Error ? error.message : t('保存失败'))"),
+  )
+})
 
 test('localizes every runtime settings field', () => {
-  assert.match(configLabels, /'memory\.backend': '记忆后端'/);
-  assert.match(configLabels, /'memory\.summary_budget_retries': '摘要预算重试次数'/);
-  assert.match(configLabels, /'memory\.summary_budget_tolerance': '摘要预算容差'/);
-  assert.match(configLabels, /'api\.compat_tool_result_fold_chars': '工具结果折叠阈值（字符）'/);
-  assert.match(i18n, /'记忆后端': 'Memory backend'/);
-  assert.match(i18n, /'记忆抽取 Provider（mem0）': 'Memory extraction Provider \(mem0\)'/);
-});
+  assert.match(configLabels, /'memory\.backend': '记忆后端'/)
+  assert.match(configLabels, /'memory\.summary_budget_retries': '摘要预算重试次数'/)
+  assert.match(configLabels, /'memory\.summary_budget_tolerance': '摘要预算容差'/)
+  assert.match(configLabels, /'api\.compat_tool_result_fold_chars': '工具结果折叠阈值（字符）'/)
+  assert.match(i18n, /'记忆后端': 'Memory backend'/)
+  assert.match(i18n, /'记忆抽取 Provider（mem0）': 'Memory extraction Provider \(mem0\)'/)
+})
 
 test('gives memory backend and summary budgets structured controls', () => {
-  assert.match(configPresentation, /path === 'memory\.backend'[\s\S]*?editor: 'choice'/);
-  assert.match(configPresentation, /'memory\.summary_budget_retries'/);
-  assert.match(configPresentation, /'memory\.summary_budget_tolerance'/);
-  assert.match(configPresentation, /'api\.compat_tool_result_fold_chars'/);
-});
+  assert.match(configPresentation, /path === 'memory\.backend'[\s\S]*?editor: 'choice'/)
+  assert.match(configPresentation, /'memory\.summary_budget_retries'/)
+  assert.match(configPresentation, /'memory\.summary_budget_tolerance'/)
+  assert.match(configPresentation, /'api\.compat_tool_result_fold_chars'/)
+})
 
 test('keeps settings actions and single settings full-width on phones', () => {
-  assert.match(styles, /\.config-panel > \.panel-actions \{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; \}/);
-  assert.match(styles, /\.config-fields > \.field:nth-child\(2\):last-child \{ grid-column: 1 \/ -1; width: min\(100%, 560px\); \}/);
-});
+  assert.match(
+    styles,
+    /\.config-panel > \.panel-actions \{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; \}/,
+  )
+  assert.match(
+    styles,
+    /\.config-fields > \.field:nth-child\(2\):last-child \{ grid-column: 1 \/ -1; width: min\(100%, 560px\); \}/,
+  )
+})

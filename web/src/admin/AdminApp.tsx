@@ -8,7 +8,7 @@ import { clearAdminToken, persistAdminToken, readAdminToken } from '../lib/admin
 import {
   Activity, AlarmClock, ArchiveRestore, BarChart3, Bot, Brain, CalendarDays, ChevronLeft, ChevronRight, CircleGauge,
   Check, Clock3, CloudUpload, Database, ExternalLink, FileCode2, FileCog, FileText, Fingerprint, FolderOpen, HeartPulse, KeyRound, ListTodo, LogOut,
-  MessagesSquare, Orbit, Pause, Play, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal,
+  MessagesSquare, Network, Orbit, Pause, Play, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal,
   Sparkles, TerminalSquare, Trash2, TriangleAlert, Wrench, X, Pencil, Plus, RotateCcw, Users,
 } from 'lucide-react';
 import './admin.css';
@@ -76,7 +76,7 @@ const NAV: Array<{ id: Section; label: string; description: string; workspace: W
   { id: 'identity', label: '身份档案', description: '主线与精灵的姓名、人格和提示词', workspace: 'relationships', icon: Fingerprint },
   { id: 'sprites', label: '精灵', description: '持久化精灵、直聊与独立记忆', workspace: 'relationships', icon: Bot },
   { id: 'people', label: '通信录', description: '人物与跨信道身份', workspace: 'relationships', icon: Users },
-  { id: 'attention', label: '注意力与群聊', description: '注意力策略、未读信箱与群聊房间', workspace: 'relationships', icon: MessagesSquare },
+  { id: 'attention', label: 'IM 网络与好友', description: '节点、托管房间、中继队列与注意力策略', workspace: 'relationships', icon: Network },
   { id: 'content', label: '能力内容', description: 'Skill、Palace 与潜意识模式', workspace: 'advanced', icon: FileCog },
   { id: 'relay', label: '远程访问', description: '安全连接自托管 Relay 或 Cloudflare Tunnel', workspace: 'advanced', icon: CloudUpload },
 ];

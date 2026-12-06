@@ -1,1007 +1,1111 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react'
 import {
   Activity,
-  Bell,
   Check,
-  ChevronDown,
-  ChevronUp,
-  Inbox,
-  KeyRound,
+  Clipboard,
+  Database,
   Lock,
   LockOpen,
-  MessagesSquare,
-  Pencil,
-  Plus,
+  Network,
   RefreshCw,
-  Save,
+  RotateCcw,
   ShieldCheck,
   Trash2,
-  TriangleAlert,
   X,
-} from 'lucide-react';
-
-import { formatDateTime } from '../../lib/dateTime';
-import { t } from '../../i18n/admin';
-import { Select } from '../Select';
-import { Empty, Field, Loading, Panel, TabBar, api, useLoad, useUrlParam, useUrlTab } from '../primitives';
-import { sortSprites, type SpriteListItem } from '../sprites';
+} from 'lucide-react'
+import { formatDateTime } from '../../lib/dateTime'
+import { t } from '../../i18n/admin'
+import { Empty, Field, Loading, Panel, TabBar, useLoad, useUrlTab } from '../primitives'
+import { Select } from '../Select'
 import {
-  createRoom,
-  deleteRoom,
-  fetchAttentionSnapshot,
-  fetchCommunicationToken,
-  fetchMailboxUnread,
-  fetchRoomMessages,
+  addPeer,
+  deletePeer,
+  dropExpiredChat,
+  fetchActorAttention,
+  fetchActorInvites,
+  fetchImNode,
+  fetchPairingBundle,
+  fetchPeers,
+  fetchRelayHealth,
+  fetchRoomAudit,
   fetchRooms,
+  flushOutbox,
+  patchImSettings,
+  patchPeer,
+  patchRoomQuota,
+  purgeRoom,
+  retireRoom,
   rollbackAttentionPolicy,
-  saveAttentionChannelMode,
   saveAttentionFocus,
   setAttentionLock,
-  updateRoom,
-} from './api';
+  setAttentionMode,
+} from './api'
 import {
   ATTENTION_MODES,
-  ATTENTION_OWNER_PATTERN,
-  ATTENTION_ROUTE_LABEL,
-  ATTENTION_RULE_KIND_LABEL,
-  attentionModeLabel,
-  buildAttentionChannelRows,
-  decisionPreview,
-  focusDraftState,
-  formatWeight,
   normalizeMaxAutoHops,
-  roomMemberKindLabel,
-  roomMemberSpriteId,
-  roomPolicyLabel,
-  sortAttentionOwners,
-  speakerKindLabel,
-  unreadTotal,
-  weightEntries,
-  type AttentionChannelRow,
-  type AttentionInspection,
   type AttentionMode,
-  type AttentionRule,
-  type AttentionSnapshot,
-  type RoomCreateDraft,
-  type RoomDefaultUnmentionedPolicy,
-  type RoomMember,
-  type RoomMessage,
-  type RoomRecord,
-  type RoomUpdateDraft,
-  type SpriteRoomChoice,
-  type UnreadChannelSummary,
-} from './model';
-import './attention.css';
+  type ImInvite,
+  type ImPeer,
+  type ImRoom,
+} from './model'
+import './attention.css'
 
-type AttentionTab = 'attention' | 'rooms';
-const ATTENTION_TABS: readonly AttentionTab[] = ['attention', 'rooms'];
+type OpsView = 'network' | 'rooms' | 'relay' | 'attention'
+const OPS_VIEWS: readonly OpsView[] = ['network', 'rooms', 'relay', 'attention']
+const VIEW_ITEMS = [
+  { id: 'network' as const, label: 'IM 网络与好友', icon: Network },
+  { id: 'rooms' as const, label: '托管房间与存储', icon: Database },
+  { id: 'relay' as const, label: '中继健康与队列', icon: Activity },
+  { id: 'attention' as const, label: '注意力与房间策略', icon: ShieldCheck },
+]
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+const text = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback)
+const number = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) : 0)
+const bytesLabel = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+const attentionModeLabel = (mode: AttentionMode) =>
+  t(
+    mode === 'immediate'
+      ? '立即'
+      : mode === 'digest'
+        ? '摘要'
+        : mode === 'badge'
+          ? '徽章'
+          : '提及或徽章',
+  )
 
-function ownerLabel(ownerId: string, spriteNames: ReadonlyMap<string, string>, hostName: string): string {
-  if (ownerId === 'main') return hostName ? `${t('主线')} · ${hostName}` : t('主线');
-  if (ownerId.startsWith('sprite:')) {
-    const spriteId = ownerId.slice('sprite:'.length);
-    return spriteNames.get(spriteId) ? `${spriteNames.get(spriteId)} · ${spriteId}` : spriteId;
-  }
-  return ownerId;
-}
-
-function spriteChoice(item: SpriteListItem): SpriteRoomChoice {
-  return {
-    id: item.manifest.id,
-    name: item.manifest.name || item.manifest.id,
-    participant_id: `sprite:${item.manifest.id}`,
-    attention_mode: 'mention_or_badge',
-  };
-}
-
-function roomSpriteMembers(room: RoomRecord): RoomMember[] {
-  return room.members.filter(member => member.kind === 'sprite');
-}
-
-function roomPassiveMembers(room: RoomRecord): RoomMember[] {
-  return room.members.filter(member => member.kind === 'user' || member.kind === 'local_agent');
-}
-
-export function AttentionRoomsPage({ hostName }: { hostName: string }) {
-  const [tab, setTab] = useUrlTab<AttentionTab>('attention_tab', ATTENTION_TABS, 'attention');
-  return <div className="attention-rooms-page page-stack">
-    <section className="attention-page-hero">
-      <div className="attention-hero-copy">
-        <p className="eyebrow">{t('注意力与群聊')}</p>
-        <h2>{t('看见每一次被打断，也看见每一段群聊')}</h2>
-        <p>{t('检查主线与精灵的注意力策略、未读信箱与 L0 人类锁，并管理跨生命的群聊房间。')}</p>
-      </div>
-      <div className="attention-hero-mark" aria-hidden="true">
-        <Activity size={30} /><i /><i />
-      </div>
-    </section>
-    <div className="attention-view-switch">
-      <TabBar
-        label={t('注意力与群聊视图')}
-        value={tab}
-        onChange={setTab}
-        items={[
-          { id: 'attention', label: t('注意力'), icon: Bell },
-          { id: 'rooms', label: t('群聊房间'), icon: MessagesSquare },
-        ]}
-      />
+export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }) {
+  const [view, setView] = useUrlTab<OpsView>('im_ops_view', OPS_VIEWS, 'network')
+  return (
+    <div className="attention-rooms-page page-stack">
+      <section className="attention-page-hero">
+        <div className="attention-hero-copy">
+          <p className="eyebrow">{t('IM 节点运维')}</p>
+          <h2>{t('网络、托管、中继与注意力策略')}</h2>
+          <p>{t('只观察和管理本机节点。房间内容仅在本节点是成员时可审计，且始终只读。')}</p>
+        </div>
+        <div className="attention-hero-mark" aria-hidden="true">
+          <Network size={30} />
+          <i />
+          <i />
+        </div>
+      </section>
+      <TabBar label={t('IM 运维视图')} value={view} onChange={setView} items={VIEW_ITEMS} />
+      {view === 'network' && <NetworkPeersView />}
+      {view === 'rooms' && <HostedRoomsView />}
+      {view === 'relay' && <RelayView />}
+      {view === 'attention' && <AttentionPolicyView />}
     </div>
-    {tab === 'attention' ? <AttentionView hostName={hostName} /> : <RoomsView hostName={hostName} />}
-  </div>;
+  )
 }
 
-function AttentionView({ hostName }: { hostName: string }) {
-  const [ownerParam, setOwnerParam] = useUrlParam('attention_owner', ATTENTION_OWNER_PATTERN);
-  const snapshot = useLoad(() => (async () => {
-    const token = await fetchCommunicationToken();
-    return fetchAttentionSnapshot(token);
-  })(), []);
-  const spriteList = useLoad(
-    () => api<{ sprites: SpriteListItem[] }>('/api/admin/sprites'),
-    [],
-  );
-  const owners = snapshot.data?.owners || [];
-  const selected = owners.find(owner => owner.owner_id === ownerParam)
-    || owners.find(owner => owner.owner_id === 'main')
-    || owners[0]
-    || null;
-  const selectedOwnerId = selected?.owner_id || '';
-  const unread = useLoad(
-    () => (selectedOwnerId
-      ? (async () => {
-          const token = await fetchCommunicationToken();
-          return fetchMailboxUnread(token, selectedOwnerId);
-        })()
-      : Promise.resolve([] as UnreadChannelSummary[])),
-    [selectedOwnerId],
-  );
-  const spriteNames = useMemo(() => new Map(
-    (spriteList.data?.sprites || []).map(item => [item.manifest.id, item.manifest.name || item.manifest.id]),
-  ), [spriteList.data]);
-  const [actionMessage, setActionMessage] = useState('');
-  const [actionError, setActionError] = useState('');
-
-  useEffect(() => {
-    if (selected && selected.owner_id !== ownerParam) setOwnerParam(selected.owner_id);
-  }, [ownerParam, selected, setOwnerParam]);
-
-  const applyInspection = useCallback((inspection: AttentionInspection) => {
-    snapshot.setData(current => current
-      ? {
-          ...current,
-          owners: sortAttentionOwners(
-            current.owners.map(owner => owner.owner_id === inspection.owner_id ? inspection : owner),
-          ),
+function NetworkPeersView() {
+  const node = useLoad(fetchImNode, [])
+  const peerList = useLoad(fetchPeers, [])
+  const pairing = useLoad(fetchPairingBundle, [])
+  const [bundle, setBundle] = useState('')
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const [peerError, setPeerError] = useState('')
+  const settings = node.data?.settings
+  const update = async (patch: Record<string, unknown>) => {
+    try {
+      await patchImSettings(patch)
+      await node.reload()
+      setError('')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('保存失败'))
+    }
+  }
+  const copyBundle = async () => {
+    try {
+      await navigator.clipboard.writeText(pairing.data?.pairing_code || '')
+      setNotice(t('配对包已复制'))
+    } catch {
+      setError(t('无法访问剪贴板，请手动复制。'))
+    }
+  }
+  const submitPeer = async (event: FormEvent) => {
+    event.preventDefault()
+    try {
+      await addPeer(bundle.trim())
+      setBundle('')
+      setNotice(t('好友节点已添加'))
+      setPeerError('')
+      await peerList.reload()
+    } catch (cause) {
+      setPeerError(cause instanceof Error ? cause.message : t('添加好友失败'))
+    }
+  }
+  if (node.loading && !node.data) return <Loading />
+  if (node.error && !node.data) return <Loading error={node.error} />
+  const identity: Record<string, unknown> = node.data?.identity || {}
+  return (
+    <>
+      <Panel
+        title={t('本机节点')}
+        note={t('公开身份与可配对能力摘要。')}
+        action={
+          <button
+            className="ghost mini"
+            onClick={() => {
+              void node.reload()
+              void pairing.reload()
+            }}
+          >
+            <RefreshCw size={14} />
+            {t('刷新')}
+          </button>
         }
-      : current);
-    void unread.reload();
-  }, [snapshot, unread]);
-
-  const refresh = () => {
-    void snapshot.reload();
-    void unread.reload();
-  };
-
-  if (snapshot.loading && !snapshot.data) {
-    return <Loading />;
+      >
+        <div className="im-node-summary">
+          <div>
+            <small>{t('节点 ID')}</small>
+            <code>{text(identity.node_id, '—')}</code>
+          </div>
+          <div>
+            <small>{t('名称')}</small>
+            <b>{node.data?.name || '—'}</b>
+          </div>
+          <div>
+            <small>{t('公钥')}</small>
+            <code>{text(identity.public_key, '—')}</code>
+          </div>
+          <div>
+            <small>{t('能力')}</small>
+            <div className="im-badges">
+              {(['participant', 'relay', 'host'] as const)
+                .filter((key) => settings?.capabilities?.[key])
+                .map((key) => (
+                  <span key={key}>
+                    {t(key === 'participant' ? 'Participant' : key === 'relay' ? 'Relay' : 'Host')}
+                  </span>
+                ))}
+            </div>
+          </div>
+        </div>
+        <div className="im-pairing">
+          <Field label={t('Pairing Bundle')} hint={t('使用节点配对包建立直接好友关系。')}>
+            <textarea readOnly rows={3} value={pairing.data?.pairing_code || ''} />
+          </Field>
+          <button
+            className="ghost mini"
+            type="button"
+            onClick={() => void copyBundle()}
+            disabled={!pairing.data?.pairing_code}
+          >
+            <Clipboard size={14} />
+            {t('复制配对包')}
+          </button>
+        </div>
+      </Panel>
+      <Panel title={t('全局节点策略')} note={t('这些设置适用于整个 CoWorker 节点。')}>
+        <div className="im-switch-grid">
+          <SwitchCard
+            label={t('允许好友直接拉入房间')}
+            note={t('关闭后直拉请求会降级为 7 天邀请。')}
+            checked={settings?.allow_auto_join_rooms === true}
+            disabled={!settings}
+            onChange={(value) => void update({ allow_auto_join_rooms: value })}
+          />
+          <SwitchCard
+            label={t('允许中继转发')}
+            note={
+              settings?.relay_locked
+                ? t('已由 L0 人类锁定。')
+                : t('控制本节点是否为好友转发加密帧。')
+            }
+            checked={settings?.allow_relay === true}
+            disabled={!settings || settings.relay_locked}
+            onChange={(value) => void update({ allow_relay: value })}
+          />
+          <div className="im-switch-card im-lock-card">
+            <span>
+              <b>{t('L0 中继锁')}</b>
+              <small>{t('锁定后 Agent 不能通过 im:control 修改中继开关。')}</small>
+            </span>
+            <button
+              type="button"
+              className="ghost mini"
+              disabled={!settings}
+              onClick={() => void update({ relay_locked: !settings?.relay_locked })}
+            >
+              {settings?.relay_locked ? <LockOpen size={14} /> : <Lock size={14} />}
+              {t(settings?.relay_locked ? '解除锁定' : '锁定中继')}
+            </button>
+          </div>
+          <SwitchCard
+            label={t('允许托管房间')}
+            note={t('对应节点能力 capabilities.host。')}
+            checked={settings?.capabilities.host === true}
+            disabled={!settings}
+            onChange={(value) => void update({ capabilities: { host: value } })}
+          />
+          <div className="im-switch-card">
+            <span>
+              <b>{t('参与者能力')}</b>
+              <small>{t('Host 能力启用时服务端会自动启用 Participant。')}</small>
+            </span>
+            <span className="im-status-chip">
+              {settings?.capabilities.participant ? t('启用') : t('停用')}
+            </span>
+          </div>
+        </div>
+        {(notice || error) && (
+          <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
+        )}
+      </Panel>
+      <Panel
+        title={t('直接好友')}
+        note={t('添加使用 Pairing Bundle；每个好友仅提供中继转发开关。')}
+        action={
+          <button
+            className="ghost mini"
+            onClick={() => void peerList.reload()}
+            disabled={peerList.loading}
+          >
+            <RefreshCw size={14} />
+            {t('刷新好友')}
+          </button>
+        }
+      >
+        <form className="im-peer-add" onSubmit={submitPeer}>
+          <label>
+            <span>{t('粘贴 Pairing Bundle')}</span>
+            <input
+              value={bundle}
+              onChange={(event) => setBundle(event.target.value)}
+              placeholder={t('粘贴配对包')}
+            />
+          </label>
+          <button className="primary mini" disabled={!bundle.trim()}>
+            {t('添加好友')}
+          </button>
+        </form>
+        {peerError && <p className="im-feedback error">{peerError}</p>}
+        {peerList.loading && !peerList.data ? (
+          <Loading />
+        ) : peerList.error && !peerList.data ? (
+          <Loading error={peerList.error} />
+        ) : peerList.data?.length ? (
+          <div className="im-table-scroll">
+            <table className="im-table">
+              <thead>
+                <tr>
+                  <th>{t('节点')}</th>
+                  <th>{t('端点')}</th>
+                  <th>{t('连通性')}</th>
+                  <th>{t('状态')}</th>
+                  <th>{t('允许中继')}</th>
+                  <th>{t('操作')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {peerList.data.map((peer) => (
+                  <PeerRow
+                    key={peer.node_id}
+                    peer={peer}
+                    onChange={async (patch) => {
+                      try {
+                        await patchPeer(peer.node_id, patch)
+                        await peerList.reload()
+                        setPeerError('')
+                      } catch (cause) {
+                        setPeerError(cause instanceof Error ? cause.message : t('操作失败'))
+                      }
+                    }}
+                    onRemove={async () => {
+                      if (!window.confirm(t('移除这个好友节点？'))) return
+                      try {
+                        await deletePeer(peer.node_id)
+                        await peerList.reload()
+                        setPeerError('')
+                      } catch (cause) {
+                        setPeerError(cause instanceof Error ? cause.message : t('操作失败'))
+                      }
+                    }}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty text={t('还没有直接好友节点。')} />
+        )}
+      </Panel>
+    </>
+  )
+}
+function SwitchCard({
+  label,
+  note,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string
+  note: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (value: boolean) => void
+}) {
+  return (
+    <label className="im-switch-card">
+      <span>
+        <b>{label}</b>
+        <small>{note}</small>
+      </span>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+    </label>
+  )
+}
+function PeerRow({
+  peer,
+  onChange,
+  onRemove,
+}: {
+  peer: ImPeer
+  onChange: (patch: Record<string, unknown>) => Promise<void>
+  onRemove: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const run = async (task: () => Promise<void>) => {
+    setBusy(true)
+    try {
+      await task()
+    } finally {
+      setBusy(false)
+    }
   }
-  if (snapshot.error && !snapshot.data) {
-    return <Loading error={snapshot.error} />;
-  }
-  if (!selected) {
-    return <Panel title={t('注意力快照')} note={t('当前实例还没有可用的注意力归属者。')}>
-      <Empty text={t('还没有注意力归属者。启动主线或创建一个精灵后，这里会显示它们的策略。')} />
-    </Panel>;
-  }
+  const endpoints = Array.isArray(peer.endpoints)
+    ? peer.endpoints.join(', ')
+    : text(peer.endpoint, '—')
+  return (
+    <tr>
+      <td>
+        <b>{text(peer.display_name, text(peer.name, peer.node_id.slice(0, 12)))}</b>
+        <code title={peer.node_id}>{peer.node_id.slice(0, 15)}</code>
+      </td>
+      <td className="im-wrap">{endpoints}</td>
+      <td>
+        <span className={'im-state ' + (peer.online ? 'online' : 'offline')}>
+          {t(peer.online ? '可达' : '不可达')}
+        </span>
+      </td>
+      <td>{peer.enabled ? t('已启用') : t('已停用')}</td>
+      <td>
+        <input
+          aria-label={t('允许好友中继')}
+          type="checkbox"
+          checked={peer.allow_relay === true}
+          disabled={busy}
+          onChange={(event) => void run(() => onChange({ allow_relay: event.target.checked }))}
+        />
+      </td>
+      <td>
+        <button
+          className="danger-outline mini"
+          type="button"
+          disabled={busy}
+          onClick={() => void run(onRemove)}
+        >
+          <Trash2 size={13} />
+          {t('移除')}
+        </button>
+      </td>
+    </tr>
+  )
+}
 
-  const feedback = selected.feedback_stats;
-  const channelRows = buildAttentionChannelRows(selected, unread.data || []);
-
-  return <>
-    <Panel
-      title={t('注意力控制台')}
-      note={t('切换主线或精灵，检查注意力策略和未读信箱；修改会立即生效。')}
-      action={<button className="ghost mini" onClick={refresh} disabled={snapshot.loading || unread.loading}><RefreshCw size={14} />{t('刷新快照')}</button>}
-    >
-      <div className="attention-owner-bar">
-        <label className="attention-owner-picker">
-          <span>{t('归属者')}</span>
+function HostedRoomsView() {
+  const rooms = useLoad(fetchRooms, [])
+  const node = useLoad(fetchImNode, [])
+  const actorOptions = Array.isArray(node.data?.identity.actors)
+    ? (node.data.identity.actors as string[])
+    : ['main']
+  const [auditRoom, setAuditRoom] = useState<ImRoom | null>(null)
+  const [actor, setActor] = useState('main')
+  const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({})
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  if (rooms.loading && !rooms.data) return <Loading />
+  if (rooms.error && !rooms.data) return <Loading error={rooms.error} />
+  const rows = rooms.data || []
+  const operate = async (action: () => Promise<unknown>, success: string) => {
+    try {
+      await action()
+      setNotice(success)
+      setError('')
+      await rooms.reload()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('操作失败'))
+      setNotice('')
+    }
+  }
+  return (
+    <>
+      <Panel
+        title={t('托管房间与存储')}
+        note={t('服务端 rooms 列表返回本机托管资源及其存储、序列和迁移状态。')}
+        action={
+          <button className="ghost mini" onClick={() => void rooms.reload()}>
+            <RefreshCw size={14} />
+            {t('刷新房间')}
+          </button>
+        }
+      >
+        {(notice || error) && (
+          <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
+        )}
+        <label className="im-actor-select">
+          <span>{t('审计主体')}</span>
           <Select
-            value={selected.owner_id}
-            onChange={setOwnerParam}
-            options={owners.map(owner => ({
-              value: owner.owner_id,
-              label: ownerLabel(owner.owner_id, spriteNames, hostName),
+            value={actor}
+            onChange={setActor}
+            options={[...new Set(['main', ...actorOptions])].map((value) => ({
+              value,
+              label: value,
             }))}
           />
         </label>
-        <div className="attention-owner-meta">
-          <span><small>{t('策略版本')}</small><b>v{selected.version}</b></span>
-          <span><small>{t('更新于')}</small><b>{selected.updated_at ? formatDateTime(selected.updated_at) : '—'}</b></span>
-          <span><small>{t('未读总数')}</small><b>{unreadTotal(unread.data || [])}</b></span>
-        </div>
-      </div>
-      <div className="attention-focus-strip">
-        <div><span>{t('活跃焦点')}</span><b>{selected.active_focus.length ? t('{{count}} 项', { count: selected.active_focus.length }) : t('未设置')}</b></div>
-        <div className="attention-focus-chips">
-          {selected.active_focus.length
-            ? selected.active_focus.map(item => <span key={item}>{item}</span>)
-            : <small>{t('没有活跃焦点；注意力会更依赖默认信道模式和权重。')}</small>}
-        </div>
-      </div>
-      {(actionMessage || actionError) && <div className={'notice ' + (actionError ? 'error' : 'success')}>
-        {actionError ? <TriangleAlert size={15} /> : <Check size={15} />}
-        <span>{actionError || actionMessage}</span>
-      </div>}
-    </Panel>
-
-    <div className="attention-stat-grid">
-      {/* The label above each count already names the verdict; repeating it
-          underneath only made the cards look duplicated. */}
-      <article><span>{t('有帮助')}</span><b>{feedback.helpful}</b></article>
-      <article><span>{t('误报')}</span><b>{feedback.false_positive}</b></article>
-      <article><span>{t('漏掉紧急')}</span><b>{feedback.missed_urgent}</b></article>
-      <article><span>{t('延后合适')}</span><b>{feedback.ok_deferred}</b></article>
-    </div>
-
-    <div className="attention-layout">
-      <div className="attention-column">
-        <FocusEditor
-          owner={selected}
-          onUpdated={inspection => {
-            applyInspection(inspection);
-            setActionError('');
-            setActionMessage(t('活跃焦点已保存。'));
-          }}
-          onError={message => { setActionMessage(''); setActionError(message); }}
-        />
-        <Panel
-          title={t('未读信箱与信道模式')}
-          note={t('按信道查看未读、提及和 L0 人类锁。锁定后该信道的默认模式会被人类锁覆盖。')}
-          action={<button className="ghost mini" onClick={() => void unread.reload()} disabled={unread.loading}><RefreshCw size={14} />{t('刷新未读')}</button>}
-        >
-          {unread.loading && !unread.data ? <Loading /> : unread.error && !unread.data
-            ? <Loading error={unread.error} />
-            : channelRows.length
-              ? <div className="attention-channel-list">
-                  {channelRows.map(row => <ChannelAttentionCard
-                    key={row.channel_key}
-                    owner={selected}
-                    row={row}
-                    onUpdated={inspection => {
-                      applyInspection(inspection);
-                      setActionError('');
-                      setActionMessage(t('信道注意力设置已保存。'));
-                    }}
-                    onError={message => { setActionMessage(''); setActionError(message); }}
-                  />)}
-                </div>
-              : <Empty text={t('还没有任何信道的注意力记录。收到消息后，这里会显示未读和模式。')} />}
-        </Panel>
-        <Panel title={t('软规则')} note={t('软规则会按关键词、发送者或信道调整显著度，并可指定路由。')}>
-          {selected.rules.length
-            ? <div className="attention-rule-list">{selected.rules.map(rule => <RuleRow key={rule.id} rule={rule} />)}</div>
-            : <Empty text={t('还没有软规则。可以在精灵沟通中或后续版本里添加关键词、发送者或信道规则。')} />}
-        </Panel>
-      </div>
-      <div className="attention-column">
-        <WeightsPanel title={t('发送者权重')} note={t('反馈会改变这些权重。')} record={selected.sender_weights} />
-        <WeightsPanel title={t('信道权重')} note={t('按信道累计的注意力修正。')} record={selected.channel_weights} />
-        <RecentDecisionsPanel decisions={selected.recent_decisions} />
-        <HistoryPanel owner={selected} onUpdated={inspection => {
-          applyInspection(inspection);
-          setActionError('');
-          setActionMessage(t('已回滚到选定的策略版本。'));
-        }} onError={message => { setActionMessage(''); setActionError(message); }} />
-      </div>
-    </div>
-  </>;
-}
-
-function FocusEditor({
-  owner,
-  onUpdated,
-  onError,
-}: {
-  owner: AttentionInspection;
-  onUpdated: (inspection: AttentionInspection) => void;
-  onError: (message: string) => void;
-}) {
-  const [focus, setFocus] = useState<string[]>(owner.active_focus);
-  const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    setFocus(owner.active_focus);
-    setDraft('');
-  }, [owner.active_focus, owner.owner_id, owner.version]);
-
-  const state = focusDraftState(focus, owner.active_focus, draft);
-  const add = () => {
-    if (!draft.trim() || state.duplicate) return;
-    setFocus(state.next);
-    setDraft('');
-  };
-  const save = async () => {
-    if (busy || !state.canSave) return;
-    setBusy(true);
-    try {
-      // A draft that was never added is part of the edit, not noise.
-      onUpdated(await saveAttentionFocus(owner.owner_id, state.next));
-      setDraft('');
-    } catch (error) {
-      onError(error instanceof Error ? error.message : t('保存失败'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return <Panel
-    className="attention-focus-panel"
-    title={t('活跃焦点')}
-    note={t('主动任务或主题会提高相关信道的显著度；保存后立即生效。')}
-    action={<button className="primary mini" onClick={() => void save()} disabled={busy || !state.canSave}><Save size={14} />{busy ? t('正在保存…') : t('保存焦点')}</button>}
-  >
-    <div className="attention-focus-editor">
-      {focus.length
-        ? <div className="attention-focus-list">{focus.map(item => <span key={item}>
-            {item}
-            <button type="button" aria-label={t('移除焦点 {{item}}', { item })} title={t('移除焦点')} onClick={() => setFocus(current => current.filter(value => value !== item))}><X size={12} /></button>
-          </span>)}</div>
-        : <small className="attention-muted">{t('尚未设置活跃焦点。')}</small>}
-      <form className="attention-focus-add" onSubmit={event => { event.preventDefault(); add(); }}>
-        <input
-          value={draft}
-          maxLength={120}
-          onChange={event => setDraft(event.target.value)}
-          placeholder={t('例如：发布前的回归测试')}
-          aria-label={t('添加活跃焦点')}
-        />
-        <button
-          type="submit"
-          className="ghost mini"
-          disabled={!draft.trim() || state.duplicate}
-          title={state.duplicate ? t('已在列表中') : undefined}
-        ><Plus size={14} />{t('添加')}</button>
-      </form>
-      <small className="attention-muted">{t('焦点可以是任务、主题或你希望她优先照看的对象。')}</small>
-    </div>
-  </Panel>;
-}
-
-function ChannelAttentionCard({
-  owner,
-  row,
-  onUpdated,
-  onError,
-}: {
-  owner: AttentionInspection;
-  row: AttentionChannelRow;
-  onUpdated: (inspection: AttentionInspection) => void;
-  onError: (message: string) => void;
-}) {
-  const [lockMode, setLockMode] = useState<AttentionMode>(row.mode);
-  const [reason, setReason] = useState('');
-  const [modeBusy, setModeBusy] = useState(false);
-  const [lockBusy, setLockBusy] = useState(false);
-  const [notice, setNotice] = useState('');
-
-  useEffect(() => {
-    setLockMode(row.mode);
-  }, [row.mode, row.locked]);
-
-  const changeMode = async (mode: AttentionMode) => {
-    setModeBusy(true);
-    setNotice('');
-    try {
-      onUpdated(await saveAttentionChannelMode(owner.owner_id, row.channel_key, mode));
-      setNotice(t('信道模式已更新。'));
-    } catch (error) {
-      onError(error instanceof Error ? error.message : t('操作失败'));
-    } finally {
-      setModeBusy(false);
-    }
-  };
-
-  const toggleLock = async () => {
-    setLockBusy(true);
-    setNotice('');
-    try {
-      onUpdated(await setAttentionLock(
-        owner.owner_id,
-        row.channel_key,
-        row.locked ? null : lockMode,
-        row.locked ? '' : reason,
-      ));
-      setReason('');
-      setNotice(row.locked ? t('L0 人类锁已解除。') : t('L0 人类锁已设置。'));
-    } catch (error) {
-      onError(error instanceof Error ? error.message : t('操作失败'));
-    } finally {
-      setLockBusy(false);
-    }
-  };
-
-  return <article className={'attention-channel' + (row.locked ? ' locked' : '')}>
-    <header>
-      <div>
-        <span className="attention-channel-label"><Inbox size={14} />{row.channel_label}</span>
-        <code title={row.channel_key}>{row.channel_key}</code>
-      </div>
-      <div className="attention-channel-count"><b>{row.unread_count}</b><small>{t('未读')}</small></div>
-    </header>
-    <div className="attention-channel-facts">
-      <span><b>{row.mention_count}</b>{t('提及')}</span>
-      <span>{t('游标 {{read}} / {{latest}}', { read: row.last_read_seq, latest: row.latest_seq })}</span>
-      <span>{row.latest_at ? formatDateTime(row.latest_at) : t('暂无消息')}</span>
-      {row.locked && <span className="attention-lock-badge"><KeyRound size={12} />{t('L0 人类锁')}</span>}
-    </div>
-    {row.latest_speakers.length > 0 && <p className="attention-channel-speakers">{t('最近发言')}: {row.latest_speakers.join(' · ')}</p>}
-    <div className="attention-channel-controls">
-      <label>
-        <span>{t('信道模式')}</span>
-        {row.locked
-          ? <span className="attention-mode-static">{t(attentionModeLabel(row.mode))}</span>
-          : <Select
-              value={row.mode}
-              onChange={value => {
-                if (!modeBusy) void changeMode(value as AttentionMode);
-              }}
-              options={ATTENTION_MODES.map(mode => ({ value: mode, label: t(attentionModeLabel(mode)) }))}
-            />}
-      </label>
-      {row.locked
-        ? <div className="attention-lock-panel">
-            <span><Lock size={14} />{t('已锁定：{{mode}}', { mode: t(attentionModeLabel(row.mode)) })}</span>
-            <small>{row.reason || t('未填写锁定原因')}</small>
-            <button type="button" className="ghost mini" disabled={lockBusy} onClick={() => void toggleLock()}><LockOpen size={14} />{lockBusy ? t('正在解除…') : t('解除 L0 锁')}</button>
+        {rows.length ? (
+          <div className="im-table-scroll">
+            <table className="im-table">
+              <thead>
+                <tr>
+                  <th>{t('房间')}</th>
+                  <th>{t('形态 / 身份')}</th>
+                  <th>{t('成员')}</th>
+                  <th>{t('消息 seq')}</th>
+                  <th>{t('附件占用 / 配额')}</th>
+                  <th>{t('迁移 / 卸任')}</th>
+                  <th>{t('操作')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((room) => {
+                  const members = Array.isArray(room.members) ? room.members : []
+                  const migration = asRecord(room.migration)
+                  const evictionAt = text(room.eviction_at)
+                  const isMember = room.is_local_member === true
+                  return (
+                    <tr key={room.room_id}>
+                      <td>
+                        <b>{text(room.name, room.room_id)}</b>
+                        <code>{room.room_id}</code>
+                      </td>
+                      <td>
+                        <span className="im-kind">{text(room.kind, '—')}</span>
+                        <small>
+                          {room.owner_member_id
+                            ? `${t('房间所有者')}: ${text(room.owner_member_id)}`
+                            : ''}
+                          {room.host_node_id
+                            ? ` · ${t('Host')}: ${text(room.host_node_id).slice(0, 15)}`
+                            : ''}
+                        </small>
+                      </td>
+                      <td>{number(room.member_count || members.length)}</td>
+                      <td>{number(room.latest_seq || room.seq)}</td>
+                      <td>
+                        {bytesLabel(number(room.attachment_bytes))}
+                        <small>
+                          {t('已用')} /{' '}
+                          {room.quota_bytes == null ? '—' : bytesLabel(number(room.quota_bytes))}
+                        </small>
+                        <div className="im-quota-edit">
+                          <input
+                            aria-label={t('配额字节')}
+                            type="number"
+                            min="0"
+                            value={quotaDrafts[room.room_id] ?? String(number(room.quota_bytes))}
+                            onChange={(event) =>
+                              setQuotaDrafts((current) => ({
+                                ...current,
+                                [room.room_id]: event.target.value,
+                              }))
+                            }
+                          />
+                          <button
+                            className="ghost mini"
+                            type="button"
+                            onClick={() =>
+                              void operate(
+                                () =>
+                                  patchRoomQuota(
+                                    room.room_id,
+                                    Number(quotaDrafts[room.room_id] ?? room.quota_bytes),
+                                  ),
+                                t('配额已更新'),
+                              )
+                            }
+                          >
+                            <Check size={13} />
+                            {t('设置配额')}
+                          </button>
+                        </div>
+                      </td>
+                      <td>
+                        {migration.new_host_node_id ? (
+                          <span>
+                            {t('迁移中')} · {text(migration.new_host_node_id)}
+                          </span>
+                        ) : (
+                          <span>{t('无待迁移路由')}</span>
+                        )}
+                        {evictionAt && (
+                          <small>
+                            {t('卸任截止')} · {formatDateTime(evictionAt)}
+                          </small>
+                        )}
+                      </td>
+                      <td className="im-actions">
+                        <button
+                          className="ghost mini"
+                          type="button"
+                          disabled={!isMember}
+                          title={isMember ? t('只读审计') : t('非成员无法读取 E2EE 内容')}
+                          onClick={() => setAuditRoom(room)}
+                        >
+                          {t('审计')}
+                        </button>
+                        <button
+                          className="ghost mini"
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(t('发起 7 天卸任托管通知？')))
+                              void operate(() => retireRoom(room.room_id), t('已发起 7 天卸任通知'))
+                          }}
+                        >
+                          <RotateCcw size={13} />
+                          {t('卸任托管')}
+                        </button>
+                        <button
+                          className="danger-outline mini"
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(t('清理该房间已过期或已卸任的数据？')))
+                              void operate(() => purgeRoom(room.room_id), t('过期附件块已清理'))
+                          }}
+                        >
+                          <Trash2 size={13} />
+                          {t('清理过期块')}
+                        </button>
+                        {!isMember && (
+                          <small className="im-e2ee-notice">
+                            {t('本机不是房间成员：内容受 E2EE 保护，无法读取。')}
+                          </small>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           </div>
-        : <div className="attention-lock-form">
-            <label>
-              <span>{t('锁定时模式')}</span>
-              <Select
-                value={lockMode}
-                onChange={value => setLockMode(value as AttentionMode)}
-                options={ATTENTION_MODES.map(mode => ({ value: mode, label: t(attentionModeLabel(mode)) }))}
-              />
-            </label>
-            <label>
-              <span>{t('锁定原因')}</span>
-              <input value={reason} maxLength={200} onChange={event => setReason(event.target.value)} placeholder={t('谁要求锁住这个信道？')} />
-            </label>
-            <button type="button" className="ghost mini" disabled={lockBusy} onClick={() => void toggleLock()}><KeyRound size={14} />{lockBusy ? t('正在锁定…') : t('锁定 L0')}</button>
-          </div>}
-    </div>
-    {notice && <small className="attention-inline-success"><Check size={12} />{notice}</small>}
-  </article>;
+        ) : (
+          <Empty text={t('当前没有本机托管的房间。')} />
+        )}
+      </Panel>
+      {auditRoom && (
+        <AuditDrawer
+          room={auditRoom}
+          actor={actor}
+          actors={actorOptions}
+          onActor={setActor}
+          onClose={() => setAuditRoom(null)}
+        />
+      )}
+    </>
+  )
 }
 
-function RuleRow({ rule }: { rule: AttentionRule }) {
-  return <article className="attention-rule">
-    <span className="attention-rule-kind">{t(ATTENTION_RULE_KIND_LABEL[rule.kind])}</span>
-    <code>{rule.pattern}</code>
-    <div>
-      {rule.route && <span className={'attention-route route-' + rule.route}>{t(ATTENTION_ROUTE_LABEL[rule.route])}</span>}
-      {rule.delta !== undefined && <span>{t('显著度 {{delta}}', { delta: rule.delta > 0 ? `+${rule.delta}` : String(rule.delta) })}</span>}
-      {rule.enabled === false && <span>{t('已停用')}</span>}
-    </div>
-  </article>;
-}
-
-function WeightsPanel({
-  title,
-  note,
-  record,
+function AuditDrawer({
+  room,
+  actor,
+  actors,
+  onActor,
+  onClose,
 }: {
-  title: string;
-  note: string;
-  record: Record<string, number>;
+  room: ImRoom
+  actor: string
+  actors: readonly string[]
+  onActor: (actor: string) => void
+  onClose: () => void
 }) {
-  const entries = weightEntries(record);
-  const max = Math.max(1, ...entries.map(entry => Math.abs(entry.value)));
-  return <Panel title={title} note={note}>
-    {entries.length
-      ? <div className="attention-weights">{entries.map(entry => <div key={entry.key}>
-          <span title={entry.key}>{entry.key}</span>
-          <i><em style={{ width: `${Math.max(4, Math.abs(entry.value) / max * 100)}%` }} /></i>
-          <b>{formatWeight(entry.value)}</b>
-        </div>)}</div>
-      : <Empty text={t('还没有学习到权重。更多的注意力反馈会在这里留下轨迹。')} />}
-  </Panel>;
-}
-
-function RecentDecisionsPanel({ decisions }: { decisions: AttentionInspection['recent_decisions'] }) {
-  return <Panel title={t('最近决策归因')} note={t('每条决策的显著度、路由和原因都会保留一段时间，方便核对注意力是否合理。')}>
-    {decisions.length
-      ? <div className="attention-decisions">{decisions.map(record => <article className="attention-decision" key={record.decision.event_id || record.at}>
-          <header>
-            <span className={'attention-route route-' + record.decision.route}>{t(ATTENTION_ROUTE_LABEL[record.decision.route])}</span>
-            <b>{record.input.channel_label || record.input.channel_key || t('未知信道')}</b>
-            <time>{record.at ? formatDateTime(record.at) : '—'}</time>
-          </header>
-          <p><strong>{record.input.speaker_name || record.input.speaker_id || t('未知发送者')}</strong>：{decisionPreview(record.input.content) || t('没有内容预览')}</p>
-          <div className="attention-decision-facts">
-            <span>{t('显著度')} <b>{record.decision.salience.toFixed(2)}</b></span>
-            <span>{t('未读 {{count}}', { count: record.input.unread_count })}</span>
-            {record.decision.locked_by_l0 && <span className="attention-lock-badge"><KeyRound size={12} />{t('L0 覆盖')}</span>}
-          </div>
-          {record.decision.reasons.length > 0 && <ul>
-            {record.decision.reasons.map((reason, index) => <li key={`${reason.factor}-${index}`}>
-              <b>{reason.factor}</b>
-              <span className={reason.delta >= 0 ? 'positive' : 'negative'}>{reason.delta > 0 ? `+${reason.delta}` : reason.delta}</span>
-              {reason.detail && <small>{reason.detail}</small>}
-            </li>)}
-          </ul>}
-        </article>)}</div>
-      : <Empty text={t('还没有决策记录。收到消息后，这里会显示显著度、路由和原因。')} />}
-  </Panel>;
-}
-
-function HistoryPanel({
-  owner,
-  onUpdated,
-  onError,
-}: {
-  owner: AttentionInspection;
-  onUpdated: (inspection: AttentionInspection) => void;
-  onError: (message: string) => void;
-}) {
-  const [busyVersion, setBusyVersion] = useState<number | null>(null);
-  const versions = [...new Set(owner.history_versions)].sort((left, right) => right - left);
-  const rollback = async (version: number) => {
-    if (!window.confirm(t('回滚到策略 v{{version}}？当前版本 v{{current}} 会保留在历史中。', {
-      version,
-      current: owner.version,
-    }))) return;
-    setBusyVersion(version);
-    try {
-      onUpdated(await rollbackAttentionPolicy(owner.owner_id, version));
-    } catch (error) {
-      onError(error instanceof Error ? error.message : t('回滚失败'));
-    } finally {
-      setBusyVersion(null);
-    }
-  };
-  return <Panel title={t('历史策略快照')} note={t('回滚会恢复信道默认、权重、焦点和软规则；人类设置的 L0 锁不会被回滚覆盖。')}>
-    {versions.length
-      ? <div className="attention-history">
-          {versions.map(version => <div className={'attention-history-row' + (version === owner.version ? ' current' : '')} key={version}>
-            <span>v{version}</span>
-            <small>{version === owner.version ? t('当前策略') : t('历史快照')}</small>
-            {version === owner.version
-              ? <em><ShieldCheck size={13} />{t('正在使用')}</em>
-              : <button type="button" className="ghost mini" disabled={busyVersion !== null} onClick={() => void rollback(version)}>
-                  <RefreshCw size={13} />{t(busyVersion === version ? '正在回滚…' : '回滚到此版本')}
-                </button>}
-          </div>)}
-        </div>
-      : <Empty text={t('还没有历史策略快照。保存一次策略后，历史版本会出现在这里。')} />}
-  </Panel>;
-}
-
-function RoomsView({ hostName }: { hostName: string }) {
-  const roomData = useLoad(() => (async () => {
-    const token = await fetchCommunicationToken();
-    const [rooms, spriteData] = await Promise.all([
-      fetchRooms(token),
-      api<{ sprites: SpriteListItem[] }>('/api/admin/sprites'),
-    ]);
-    return {
-      token,
-      rooms,
-      sprites: sortSprites(Array.isArray(spriteData.sprites) ? spriteData.sprites : []),
-    };
-  })(), []);
-  const [creating, setCreating] = useState(false);
-  const [editingId, setEditingId] = useState('');
-  const [expandedId, setExpandedId] = useState('');
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
-
-  const refresh = useCallback(async () => {
-    await roomData.reload();
-  }, [roomData]);
-
-  if (roomData.loading && !roomData.data) return <Loading />;
-  if (roomData.error && !roomData.data) return <Loading error={roomData.error} />;
-  const data = roomData.data;
-  if (!data) return <Loading />;
-  const rooms = data.rooms;
-  const availableSprites = data.sprites.filter(item => item.manifest.status !== 'archived' && item.runtime.status !== 'archived');
-
-  return <>
-    <Panel
-      title={t('群聊房间')}
-      note={t('群聊会把用户、主线和精灵放在同一个房间里；自动接力只会在显式提及或成员模式下继续。')}
-      action={<div className="attention-panel-actions">
-        <button className="ghost mini" onClick={() => void refresh()} disabled={roomData.loading}><RefreshCw size={14} />{t('刷新房间')}</button>
-        <button className="primary mini" onClick={() => { setCreating(true); setEditingId(''); setError(''); }}><Plus size={14} />{t('新建群聊')}</button>
-      </div>}
+  const audit = useLoad(() => fetchRoomAudit(room.room_id, actor), [room.room_id, actor])
+  const roomView = audit.data || {}
+  const messages = Array.isArray(roomView.messages) ? roomView.messages.map(asRecord) : []
+  const actorList = [...new Set([actor, ...actors])]
+  return (
+    <div
+      className="im-modal-layer"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
     >
-      {notice && <div className="notice success"><Check size={15} /><span>{notice}</span></div>}
-      {error && <div className="notice error"><TriangleAlert size={15} /><span>{error}</span></div>}
-      {creating && <RoomCreateForm
-        hostName={hostName}
-        sprites={availableSprites}
-        token={data.token}
-        onCancel={() => setCreating(false)}
-        onCreated={async room => {
-          setCreating(false);
-          setError('');
-          setNotice(t('群聊「{{name}}」已创建。', { name: room?.name || '' }));
-          await refresh();
-        }}
-        onError={message => { setNotice(''); setError(message); }}
-      />}
-      {rooms.length
-        ? <div className="room-grid">{rooms.map(room => <RoomCard
-            key={room.id}
-            room={room}
-            token={data.token}
-            sprites={availableSprites}
-            hostName={hostName}
-            expanded={expandedId === room.id}
-            editing={editingId === room.id}
-            onToggle={() => setExpandedId(current => current === room.id ? '' : room.id)}
-            onEdit={() => {
-              setEditingId(current => current === room.id ? '' : room.id);
-              setExpandedId('');
-              setError('');
-            }}
-            onSaved={async updated => {
-              setEditingId('');
-              setError('');
-              setNotice(t('群聊「{{name}}」已更新。', { name: updated?.name || room.name }));
-              await refresh();
-            }}
-            onDeleted={async () => {
-              setEditingId('');
-              if (expandedId === room.id) setExpandedId('');
-              setError('');
-              setNotice(t('群聊「{{name}}」已删除。', { name: room.name }));
-              await refresh();
-            }}
-            onError={message => { setNotice(''); setError(message); }}
-          />)}</div>
-        : <Empty text={t('还没有群聊房间。新建一个房间，把主线、精灵和照看者放进同一段对话。')} />}
-    </Panel>
-  </>;
-}
-
-function RoomCard({
-  room,
-  token,
-  sprites,
-  hostName,
-  expanded,
-  editing,
-  onToggle,
-  onEdit,
-  onSaved,
-  onDeleted,
-  onError,
-}: {
-  room: RoomRecord;
-  token: string;
-  sprites: readonly SpriteListItem[];
-  hostName: string;
-  expanded: boolean;
-  editing: boolean;
-  onToggle: () => void;
-  onEdit: () => void;
-  onSaved: (room: RoomRecord | null) => void | Promise<void>;
-  onDeleted: () => void | Promise<void>;
-  onError: (message: string) => void;
-}) {
-  const [deleting, setDeleting] = useState(false);
-  const remove = async () => {
-    if (!window.confirm(t('删除群聊「{{name}}」？这个房间的消息记录不会从信箱中删除，但房间列表会立即移除它。', { name: room.name }))) return;
-    setDeleting(true);
-    try {
-      await deleteRoom(token, room.id);
-      await onDeleted();
-    } catch (error) {
-      onError(error instanceof Error ? error.message : t('删除失败'));
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  return <article className={'room-card' + (expanded ? ' expanded' : '')}>
-    <header className="room-card-head">
-      <div>
-        <span className="room-id">#{room.id}</span>
-        <h3>{room.name}</h3>
-        <p>{room.description || t('没有房间说明')}</p>
-      </div>
-      <div className="room-card-actions">
-        <button type="button" className="ghost mini" onClick={onToggle}>
-          {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          {expanded ? t('收起消息') : t('查看消息')}
-        </button>
-        <button type="button" className="ghost mini" onClick={onEdit}><Pencil size={14} />{t('编辑')}</button>
-        <button type="button" className="danger-outline mini" onClick={() => void remove()} disabled={deleting}><Trash2 size={14} />{deleting ? t('正在删除…') : t('删除')}</button>
-      </div>
-    </header>
-    <div className="room-facts">
-      <span><small>{t('默认策略')}</small><b>{t(roomPolicyLabel(room.default_unmentioned_policy))}</b></span>
-      <span><small>{t('最大自动接力')}</small><b>{room.max_auto_hops}</b></span>
-      <span><small>{t('当前自动接力')}</small><b>{room.auto_hops_count}</b></span>
-      <span><small>{t('成员')}</small><b>{room.members.length}</b></span>
+      <section
+        className="im-audit-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('只读 Transcript Audit')}
+      >
+        <header>
+          <div>
+            <span>{t('只读 Transcript Audit')}</span>
+            <h3>{text(room.name, room.room_id)}</h3>
+            <p>{t('严格只读审计；Admin 不提供发言或消息修改操作。')}</p>
+          </div>
+          <button className="icon-btn" type="button" aria-label={t('关闭')} onClick={onClose}>
+            <X size={16} />
+          </button>
+        </header>
+        <label className="im-actor-select">
+          <span>{t('审计主体')}</span>
+          <Select
+            value={actor}
+            onChange={onActor}
+            options={actorList.map((value) => ({ value, label: value }))}
+          />
+        </label>
+        <div className="im-audit-boundary">
+          <Lock size={14} />
+          {t('本机成员身份通过 actor 参数校验；内容为端到端加密审计副本。')}
+        </div>
+        {audit.loading && !audit.data ? (
+          <Loading />
+        ) : audit.error && !audit.data ? (
+          <Loading error={audit.error} />
+        ) : messages.length ? (
+          <div className="im-audit-messages">
+            {messages.map((message, index) => (
+              <article key={text(message.message_id, String(index))}>
+                <header>
+                  <b>
+                    {text(
+                      message.speaker_name,
+                      text(message.speaker_actor, text(message.speaker_node_id)),
+                    )}
+                  </b>
+                  <code>seq {number(message.seq)}</code>
+                  <time>
+                    {message.created_at ? formatDateTime(String(message.created_at)) : '—'}
+                  </time>
+                </header>
+                <p>{text(message.content, '')}</p>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <Empty text={t('没有可审计的消息。')} />
+        )}
+      </section>
     </div>
-    <div className="room-members">
-      {room.members.length
-        ? room.members.map(member => <span className={'room-member kind-' + member.kind} key={member.id}>
-            <i>{t(roomMemberKindLabel(member.kind))}</i>
-            <b>{member.display_name}</b>
-            <small>{member.id}</small>
-          </span>)
-        : <small className="attention-muted">{t('这个房间还没有成员。')}</small>}
-    </div>
-    {editing && <RoomEditor
-      room={room}
-      sprites={sprites}
-      hostName={hostName}
-      token={token}
-      onSaved={onSaved}
-      onCancel={onEdit}
-      onError={onError}
-    />}
-    {expanded && <RoomMessages room={room} token={token} />}
-  </article>;
+  )
 }
 
-function SpriteMemberPicker({
-  sprites,
-  selected,
-  onToggle,
-  includeMain,
-  onToggleMain,
-  mainLocked = false,
-}: {
-  sprites: readonly SpriteListItem[];
-  selected: ReadonlySet<string>;
-  onToggle: (spriteId: string) => void;
-  includeMain: boolean;
-  onToggleMain: () => void;
-  mainLocked?: boolean;
-}) {
-  return <div className="room-member-picker">
-    <label className="room-member-option main">
-      <input type="checkbox" checked={includeMain} onChange={onToggleMain} disabled={mainLocked} />
-      <span><b>{t('主线')}</b><small>{t('默认接收未被提及的群聊消息')}</small></span>
-    </label>
-    {sprites.map(item => {
-      const id = item.manifest.id;
-      return <label className="room-member-option" key={id}>
-        <input type="checkbox" checked={selected.has(id)} onChange={() => onToggle(id)} />
-        <span><b>{item.manifest.name || id}</b><small>{t('精灵')} · {id}</small></span>
-      </label>;
-    })}
-    {!sprites.length && <small className="attention-muted">{t('当前没有可加入的活跃精灵。')}</small>}
-  </div>;
-}
-
-function RoomCreateForm({
-  hostName,
-  sprites,
-  token,
-  onCancel,
-  onCreated,
-  onError,
-}: {
-  hostName: string;
-  sprites: readonly SpriteListItem[];
-  token: string;
-  onCancel: () => void;
-  onCreated: (room: RoomRecord | null) => void | Promise<void>;
-  onError: (message: string) => void;
-}) {
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [policy, setPolicy] = useState<RoomDefaultUnmentionedPolicy>('main_only');
-  const [maxHops, setMaxHops] = useState('4');
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
-
-  const toggle = (id: string) => setSelected(current => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    return next;
-  });
-  const submit = async () => {
-    setBusy(true);
+function RelayView() {
+  const relay = useLoad(fetchRelayHealth, [])
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  if (relay.loading && !relay.data) return <Loading />
+  if (relay.error && !relay.data) return <Loading error={relay.error} />
+  const outbox = Array.isArray(relay.data?.health.outbox)
+    ? relay.data.health.outbox.map(asRecord)
+    : []
+  const queued = outbox.filter((item) => item.state === 'queued')
+  const count = (priority: string) =>
+    queued.filter((item) => text(asRecord(item.frame).priority) === priority).length
+  const run = async (action: () => Promise<unknown>, message: string) => {
     try {
-      const draft: RoomCreateDraft = {
-        name,
-        description,
-        user: { id: 'caretaker', kind: 'user', display_name: t('照看者'), attention_mode: 'immediate' },
-        main: { display_name: hostName || t('主线'), attention_mode: 'immediate' },
-        sprites: sprites.filter(item => selected.has(item.manifest.id)).map(spriteChoice),
-        defaultPolicy: policy,
-        maxAutoHops: Number(maxHops),
-      };
-      await onCreated(await createRoom(token, draft));
-    } catch (error) {
-      onError(error instanceof Error ? error.message : t('创建失败'));
-    } finally {
-      setBusy(false);
+      await action()
+      setNotice(message)
+      setError('')
+      await relay.reload()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('操作失败'))
+      setNotice('')
     }
-  };
+  }
+  return (
+    <>
+      <Panel
+        title={t('中继健康与队列')}
+        note={t(
+          '按协议优先级观察待发送队列；control TTL 24 小时，chat TTL 10 分钟，blob 由 ACK 驱动并支持续传。',
+        )}
+        action={
+          <button className="ghost mini" onClick={() => void relay.reload()}>
+            <RefreshCw size={14} />
+            {t('刷新队列')}
+          </button>
+        }
+      >
+        <div className="im-kpi-grid">
+          <Kpi label="control" note={t('24 小时 TTL')} value={count('control')} />
+          <Kpi label="chat" note={t('10 分钟 TTL')} value={count('chat')} />
+          <Kpi label="blob" note={t('可续传 · ACK 驱动')} value={count('blob')} />
+          <Kpi
+            label={t('附件占用')}
+            note={t('密文分块存储')}
+            value={bytesLabel(number(relay.data?.attachment_bytes))}
+          />
+        </div>
+        {(notice || error) && (
+          <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
+        )}
+        <div className="im-ops-actions">
+          <button
+            className="primary mini"
+            type="button"
+            onClick={() => void run(flushOutbox, t('Outbox 已冲刷'))}
+          >
+            <RefreshCw size={14} />
+            {t('冲刷 Outbox')}
+          </button>
+          <button
+            className="danger-outline mini"
+            type="button"
+            onClick={() => {
+              if (window.confirm(t('丢弃所有过期的 chat 队列项？')))
+                void run(dropExpiredChat, t('过期 chat 队列已丢弃'))
+            }}
+          >
+            <Trash2 size={14} />
+            {t('丢弃过期 chat')}
+          </button>
+        </div>
+        <h3 className="im-subheading">{t('队列路由明细')}</h3>
+        {outbox.length ? (
+          <div className="im-table-scroll">
+            <table className="im-table">
+              <thead>
+                <tr>
+                  <th>{t('优先级')}</th>
+                  <th>{t('目标节点')}</th>
+                  <th>{t('状态')}</th>
+                  <th>{t('尝试次数')}</th>
+                  <th>{t('下次重试')}</th>
+                  <th>{t('有效期')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {outbox.map((entry, index) => {
+                  const frame = asRecord(entry.frame)
+                  return (
+                    <tr key={text(frame.event_id, String(index))}>
+                      <td>{text(frame.priority, '—')}</td>
+                      <td>
+                        {Array.isArray(frame.target_node_ids)
+                          ? (frame.target_node_ids as unknown[]).map(String).join(', ')
+                          : '—'}
+                      </td>
+                      <td>{text(entry.state, '—')}</td>
+                      <td>{number(entry.attempts)}</td>
+                      <td>
+                        {entry.next_retry_at ? formatDateTime(String(entry.next_retry_at)) : '—'}
+                      </td>
+                      <td>
+                        {entry.expires_at
+                          ? formatDateTime(String(entry.expires_at))
+                          : t('ACK 驱动')}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty text={t('Outbox 当前为空。')} />
+        )}
+      </Panel>
+    </>
+  )
+}
+function Kpi({ label, note, value }: { label: string; note: string; value: string | number }) {
+  return (
+    <article className="im-kpi">
+      <small>{label}</small>
+      <b>{value}</b>
+      <span>{note}</span>
+    </article>
+  )
+}
 
-  return <form className="room-create" onSubmit={event => { event.preventDefault(); void submit(); }}>
-    <header><div><span>{t('新建群聊')}</span><h3>{t('创建一段共同对话')}</h3><p>{t('照看者和主线会自动加入，你只需要选择精灵与默认接力策略。')}</p></div><button type="button" className="icon-btn" aria-label={t('关闭新建群聊')} title={t('关闭')} onClick={onCancel}><X size={15} /></button></header>
-    <div className="room-create-fields">
-      <Field label={t('房间名称')} hint={t('会作为群聊标题显示。')}>
-        <input autoFocus value={name} maxLength={80} onChange={event => setName(event.target.value)} placeholder={t('例如：发布前联席讨论')} />
-      </Field>
-      <Field label={t('房间说明')}>
-        <input value={description} maxLength={240} onChange={event => setDescription(event.target.value)} placeholder={t('这个房间用来讨论什么？')} />
-      </Field>
-      <Field label={t('默认未提及策略')} hint={t('仅主线：未被 @ 的成员不会自动接力；按成员模式：遵循每个成员自己的注意力模式。')}>
-        <Select
-          value={policy}
-          onChange={value => setPolicy(value as RoomDefaultUnmentionedPolicy)}
-          options={(['main_only', 'member_modes'] as const).map(value => ({ value, label: t(roomPolicyLabel(value)) }))}
+function AttentionPolicyView() {
+  const node = useLoad(fetchImNode, [])
+  const actors = useMemo(() => {
+    const identityActors = Array.isArray(node.data?.identity.actors)
+      ? (node.data.identity.actors as string[])
+      : ['main']
+    return [...new Set(['main', ...identityActors])]
+  }, [node.data])
+  const [actor, setActor] = useState('main')
+  const data = useLoad(() => fetchActorAttention(actor), [actor])
+  const invites = useLoad(() => fetchActorInvites(actor), [actor])
+  const [focusDraft, setFocusDraft] = useState('')
+  const [error, setError] = useState('')
+  const [auditRoom, setAuditRoom] = useState<ImRoom | null>(null)
+  const [auditActor, setAuditActor] = useState(actor)
+  const policy = data.data?.policy
+  const rooms = data.data?.rooms || []
+  const refresh = async () => {
+    await data.reload()
+    await invites.reload()
+  }
+  const updatePolicy = async (task: () => Promise<unknown>) => {
+    try {
+      await task()
+      setError('')
+      await refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('操作失败'))
+    }
+  }
+  if (node.loading && !node.data) return <Loading />
+  if (data.loading && !data.data) return <Loading />
+  if (data.error && !data.data) return <Loading error={data.error} />
+  const focus = Array.isArray(policy?.active_focus) ? (policy.active_focus as string[]) : []
+  const locks = asRecord(policy?.l0_locks)
+  const defaults = asRecord(policy?.channel_defaults)
+  const versions = Array.isArray(policy?.history_versions)
+    ? policy.history_versions
+        .map(Number)
+        .filter((value) => value > 0)
+        .sort((a, b) => b - a)
+    : []
+  return (
+    <>
+      <Panel
+        title={t('注意力与房间策略')}
+        note={t('主体策略、房间路由模式、L0 锁和待处理邀请的只读观测。')}
+        action={
+          <button className="ghost mini" onClick={() => void refresh()}>
+            <RefreshCw size={14} />
+            {t('刷新策略')}
+          </button>
+        }
+      >
+        <label className="im-actor-select">
+          <span>{t('主体')}</span>
+          <Select
+            value={actor}
+            onChange={(value) => {
+              setActor(value)
+              setAuditActor(value)
+            }}
+            options={actors.map((value) => ({ value, label: value }))}
+          />
+        </label>
+        <div className="im-policy-summary">
+          <span>
+            <small>{t('策略版本')}</small>
+            <b>v{number(policy?.version)}</b>
+          </span>
+          <span>
+            <small>{t('最大自动跳数')}</small>
+            <b>
+              {normalizeMaxAutoHops(node.data?.settings.max_auto_hops)} · {t('0 = 无限制')}
+            </b>
+          </span>
+          <span>
+            <small>{t('L0 锁')}</small>
+            <b>{Object.keys(locks).length}</b>
+          </span>
+        </div>
+        <div className="im-focus-edit">
+          <Field label={t('活跃焦点')} hint={t('焦点只更新注意力策略，不修改房间内容。')}>
+            <input
+              value={focusDraft}
+              onChange={(event) => setFocusDraft(event.target.value)}
+              placeholder={t('添加焦点')}
+            />
+          </Field>
+          <button
+            className="ghost mini"
+            type="button"
+            onClick={() =>
+              void updatePolicy(() => saveAttentionFocus(actor, [...focus, focusDraft]))
+            }
+            disabled={!focusDraft.trim()}
+          >
+            {t('保存焦点')}
+          </button>
+        </div>
+        {focus.length > 0 && (
+          <div className="im-badges">
+            {focus.map((item) => (
+              <span key={item}>{item}</span>
+            ))}
+          </div>
+        )}
+        {error && <p className="im-feedback error">{error}</p>}
+        <h3 className="im-subheading">{t('参与的房间与注意力路由')}</h3>
+        {rooms.length ? (
+          <div className="im-table-scroll">
+            <table className="im-table">
+              <thead>
+                <tr>
+                  <th>{t('房间')}</th>
+                  <th>{t('形态 / 角色')}</th>
+                  <th>{t('Seq / 成员')}</th>
+                  <th>{t('可达性')}</th>
+                  <th>{t('注意力模式')}</th>
+                  <th>{t('L0 锁与审计')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rooms.map((room, index) => {
+                  const key = room.room_id || text(room.channel_key, String(index))
+                  const lock = asRecord(locks[key])
+                  const mode = text(lock.mode, text(defaults[key], 'immediate')) as AttentionMode
+                  const member = Boolean(room.role)
+                  return (
+                    <tr key={key}>
+                      <td>
+                        <b>{text(room.name, key)}</b>
+                        <code>{key}</code>
+                      </td>
+                      <td>
+                        {text(room.kind, '—')} · {text(room.role, '—')}
+                      </td>
+                      <td>
+                        {number(room.latest_seq)} · {number(room.member_count)}
+                      </td>
+                      <td>{t(room.reachable === false ? '不可达' : '可达')}</td>
+                      <td>
+                        {lock.mode ? (
+                          attentionModeLabel(mode)
+                        ) : (
+                          <Select
+                            value={mode}
+                            onChange={(value) =>
+                              void updatePolicy(() =>
+                                setAttentionMode(actor, key, value as AttentionMode),
+                              )
+                            }
+                            options={ATTENTION_MODES.map((value) => ({
+                              value,
+                              label: attentionModeLabel(value),
+                            }))}
+                          />
+                        )}
+                      </td>
+                      <td className="im-actions">
+                        {lock.mode ? (
+                          <button
+                            className="ghost mini"
+                            type="button"
+                            onClick={() =>
+                              void updatePolicy(() => setAttentionLock(actor, key, null))
+                            }
+                          >
+                            <LockOpen size={13} />
+                            {t('解除锁定')}
+                          </button>
+                        ) : (
+                          <button
+                            className="ghost mini"
+                            type="button"
+                            onClick={() =>
+                              void updatePolicy(() => setAttentionLock(actor, key, mode))
+                            }
+                          >
+                            <Lock size={13} />
+                            {t('L0 锁定')}
+                          </button>
+                        )}
+                        <button
+                          className="ghost mini"
+                          type="button"
+                          disabled={!member}
+                          title={member ? t('只读审计') : t('非成员无法读取 E2EE 内容')}
+                          onClick={() => {
+                            setAuditActor(actor)
+                            setAuditRoom(room)
+                          }}
+                        >
+                          {t('审计')}
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty text={t('当前主体没有可观测的房间。')} />
+        )}
+        <h3 className="im-subheading">{t('待处理的 7 天邀请')}</h3>
+        {invites.loading && !invites.data ? (
+          <Loading />
+        ) : invites.data?.length ? (
+          <div className="im-invite-list">
+            {invites.data.map((invite, index) => (
+              <InviteCard
+                invite={invite}
+                key={text(asRecord(invite.ticket).invite_id, String(index))}
+              />
+            ))}
+          </div>
+        ) : (
+          <Empty text={t('没有待处理邀请。')} />
+        )}
+        <h3 className="im-subheading">{t('策略历史与回滚')}</h3>
+        <div className="im-history-list">
+          {versions.map((version) => (
+            <div key={version}>
+              <code>v{version}</code>
+              <button
+                className="ghost mini"
+                type="button"
+                disabled={version === number(policy?.version)}
+                onClick={() => {
+                  if (window.confirm(t('回滚到策略 v{{version}}？', { version })))
+                    void updatePolicy(() => rollbackAttentionPolicy(actor, version))
+                }}
+              >
+                <RotateCcw size={13} />
+                {t('回滚')}
+              </button>
+            </div>
+          ))}
+        </div>
+      </Panel>
+      {auditRoom && (
+        <AuditDrawer
+          room={auditRoom}
+          actor={auditActor}
+          actors={actors}
+          onActor={setAuditActor}
+          onClose={() => setAuditRoom(null)}
         />
-      </Field>
-      <Field label={t('最大自动接力轮数')} hint={t('0 表示关闭自动接力；上限 100。')}>
-        <input type="number" min="0" max="100" value={maxHops} onChange={event => setMaxHops(event.target.value)} />
-      </Field>
-    </div>
-    <div className="room-create-members">
-      <div><b>{t('选择精灵成员')}</b><small>{t('主线与照看者始终在房间里。')}</small></div>
-      <SpriteMemberPicker sprites={sprites} selected={selected} onToggle={toggle} includeMain onToggleMain={() => undefined} mainLocked />
-    </div>
-    <div className="room-form-actions">
-      <span className="attention-muted">{t('{{count}} 位精灵将被加入', { count: selected.size })}</span>
-      <div><button type="button" className="ghost" onClick={onCancel}>{t('取消')}</button><button className="primary" disabled={busy || !name.trim()}><Plus size={15} />{busy ? t('正在创建…') : t('创建群聊')}</button></div>
-    </div>
-  </form>;
+      )}
+    </>
+  )
 }
-
-function RoomEditor({
-  room,
-  sprites,
-  hostName,
-  token,
-  onSaved,
-  onCancel,
-  onError,
-}: {
-  room: RoomRecord;
-  sprites: readonly SpriteListItem[];
-  hostName: string;
-  token: string;
-  onSaved: (room: RoomRecord | null) => void | Promise<void>;
-  onCancel: () => void;
-  onError: (message: string) => void;
-}) {
-  const [name, setName] = useState(room.name);
-  const [description, setDescription] = useState(room.description);
-  const [policy, setPolicy] = useState<RoomDefaultUnmentionedPolicy>(room.default_unmentioned_policy);
-  const [maxHops, setMaxHops] = useState(String(room.max_auto_hops));
-  const [includeMain, setIncludeMain] = useState(room.members.some(member => member.kind === 'main'));
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(
-    roomSpriteMembers(room)
-      .map(member => roomMemberSpriteId(member))
-      .filter((id): id is string => Boolean(id)),
-  ));
-  const [busy, setBusy] = useState(false);
-  const passiveMembers = roomPassiveMembers(room);
-  const knownSpriteIds = new Set(sprites.map(item => item.manifest.id));
-  const extraRoomSprites = roomSpriteMembers(room).filter(member => {
-    const id = roomMemberSpriteId(member);
-    return id ? !knownSpriteIds.has(id) : false;
-  });
-
-  const toggle = (id: string) => setSelected(current => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    return next;
-  });
-  const submit = async () => {
-    setBusy(true);
-    try {
-      const draft: RoomUpdateDraft = {
-        name,
-        description,
-        existingMembers: room.members,
-        spriteCatalog: sprites.map(spriteChoice),
-        selectedSpriteIds: [...selected],
-        includeMain,
-        mainDisplayName: hostName || t('主线'),
-        defaultPolicy: policy,
-        maxAutoHops: Number(maxHops),
-      };
-      await onSaved(await updateRoom(token, room.id, draft));
-    } catch (error) {
-      onError(error instanceof Error ? error.message : t('保存失败'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return <form className="room-editor" onSubmit={event => { event.preventDefault(); void submit(); }}>
-    <header><div><span>{t('编辑群聊')}</span><h3>{room.name}</h3></div><button type="button" className="icon-btn" aria-label={t('关闭编辑')} title={t('关闭')} onClick={onCancel}><X size={15} /></button></header>
-    <div className="room-create-fields">
-      <Field label={t('房间名称')}><input value={name} maxLength={80} onChange={event => setName(event.target.value)} /></Field>
-      <Field label={t('房间说明')}><input value={description} maxLength={240} onChange={event => setDescription(event.target.value)} /></Field>
-      <Field label={t('默认未提及策略')}>
-        <Select
-          value={policy}
-          onChange={value => setPolicy(value as RoomDefaultUnmentionedPolicy)}
-          options={(['main_only', 'member_modes'] as const).map(value => ({ value, label: t(roomPolicyLabel(value)) }))}
-        />
-      </Field>
-      <Field label={t('最大自动接力轮数')} hint={t('0 表示关闭自动接力；上限 100。')}>
-        <input type="number" min="0" max="100" value={maxHops} onChange={event => setMaxHops(event.target.value)} />
-      </Field>
-    </div>
-    <div className="room-create-members">
-      <div><b>{t('房间成员')}</b><small>{t('取消勾选会从房间移除；主线也可以移除。照看者和本地智能体会保留。')}</small></div>
-      <SpriteMemberPicker
-        sprites={sprites}
-        selected={selected}
-        onToggle={toggle}
-        includeMain={includeMain}
-        onToggleMain={() => setIncludeMain(value => !value)}
-      />
-      {extraRoomSprites.map(member => {
-        const id = roomMemberSpriteId(member) || member.id;
-        return <label className="room-member-option" key={member.id}>
-          <input type="checkbox" checked={selected.has(id)} onChange={() => toggle(id)} />
-          <span><b>{member.display_name}</b><small>{t('精灵')} · {id} · {t('已不在精灵目录中')}</small></span>
-        </label>;
-      })}
-      {passiveMembers.length > 0 && <div className="room-passive-members">
-        <span>{t('将保留的成员')}</span>
-        {passiveMembers.map(member => <b key={member.id}>{t(roomMemberKindLabel(member.kind))} · {member.display_name}</b>)}
-      </div>}
-    </div>
-    <div className="room-form-actions">
-      <span className="attention-muted">{t('自动接力上限：{{count}} 轮', { count: normalizeMaxAutoHops(Number(maxHops)) })}</span>
-      <div><button type="button" className="ghost" onClick={onCancel}>{t('取消')}</button><button className="primary" disabled={busy || !name.trim()}><Save size={15} />{busy ? t('正在保存…') : t('保存群聊')}</button></div>
-    </div>
-  </form>;
-}
-
-/**
- * Room transcript, read-only by design.
- *
- * The care station is an observer: members speak from their own seat (the
- * main line, a sprite, or the human in their chat client), so the console
- * never impersonates one of them and offers no compose box.
- */
-function RoomMessages({ room, token }: { room: RoomRecord; token: string }) {
-  const messages = useLoad(() => fetchRoomMessages(token, room.id), [room.id, token]);
-
-  return <section className="room-messages">
-    <header>
-      <div><MessagesSquare size={15} /><b>{t('近期消息')}</b><small>{t('{{count}} 条', { count: messages.data?.length || 0 })}</small></div>
-      <button type="button" className="ghost mini" onClick={() => void messages.reload()} disabled={messages.loading}><RefreshCw size={13} />{t('刷新消息')}</button>
-    </header>
-    <div className="room-readonly"><Lock size={12} /><span>{t('只读视图：照看室不能代替房间成员发言。')}</span></div>
-    {messages.loading && !messages.data
-      ? <Loading />
-      : messages.error && !messages.data
-        ? <Loading error={messages.error} />
-        : messages.data?.length
-          ? <div className="room-message-list">{messages.data.map(message => <RoomMessageRow message={message} key={message.message_id || `${message.seq}-${message.id}`} />)}</div>
-          : <Empty text={t('这个群聊还没有消息。')} />}
-  </section>;
-}
-
-function RoomMessageRow({ message }: { message: RoomMessage }) {
-  return <article className={'room-message speaker-' + message.speaker_kind}>
-    <header>
-      <span className="room-speaker-badge">{t(speakerKindLabel(message.speaker_kind))}</span>
-      <b>{message.speaker_name}</b>
-      <time>{message.created_at ? formatDateTime(message.created_at) : '—'}</time>
-    </header>
-    <p>{message.content}</p>
-    {message.mentions.length > 0 && <small className="room-mentions">{message.mentions.map(mention => `@${mention}`).join(' ')}</small>}
-  </article>;
+function InviteCard({ invite }: { invite: ImInvite }) {
+  const ticket = asRecord(invite.ticket)
+  const note = text(invite.inviter_note)
+  return (
+    <article className="im-invite-card">
+      <b>{text(ticket.room_name, text(ticket.room_id, '—'))}</b>
+      <span>
+        {text(ticket.room_kind)} · {t('邀请人')}{' '}
+        {text(ticket.inviter_actor, text(ticket.inviter_node_id, '—'))}
+      </span>
+      {note && <p>{note}</p>}
+      <small>
+        {t('固定截止时间')} · {ticket.expires_at ? formatDateTime(String(ticket.expires_at)) : '—'}
+      </small>
+      <span className="im-readonly-label">{t('只读观测')}</span>
+    </article>
+  )
 }
