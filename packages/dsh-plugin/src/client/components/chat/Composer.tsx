@@ -9,6 +9,7 @@ import {
 import type {
   ChannelView,
   CoworkerDetail,
+  CoworkerView,
   RoomView,
   StickerView,
   UiAttachment,
@@ -47,6 +48,7 @@ export function Composer(props: {
   room: RoomView | null
   detail: CoworkerDetail | null
   coworkerId: string | null
+  coworkers?: readonly CoworkerView[]
   profileName: string
   draft: string
   setDraft: (value: string) => void
@@ -58,7 +60,7 @@ export function Composer(props: {
   onCancelEdit: () => void
   stickers: StickerView[]
   uploading: boolean
-  onSend: () => void
+  onSend: (mentions?: readonly string[]) => void
   onSendSticker: (sticker: StickerView) => void
   onAddSticker: (file: File) => void
   onRemoveSticker: (stickerId: string) => void
@@ -71,6 +73,7 @@ export function Composer(props: {
     room,
     detail,
     coworkerId,
+    coworkers,
     profileName,
     draft,
     setDraft,
@@ -93,8 +96,16 @@ export function Composer(props: {
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null)
   const lastTypingRef = React.useRef(0)
   const [mentionQuery, setMentionQuery] = React.useState<string | null>(null)
+  const [mentionBindings, setMentionBindings] = React.useState<
+    Array<{ id: string; token: string }>
+  >([])
   const [pickerOpen, setPickerOpen] = React.useState(false)
   const [pickerTab, setPickerTab] = React.useState<'emoji' | 'stickers'>('emoji')
+
+  React.useEffect(() => {
+    setMentionBindings([])
+    setMentionQuery(null)
+  }, [coworkerId, channel?.id, editingMessage?.id])
 
   const rawMembers = (channel?.members ?? room?.members ?? []).filter(
     (member) => member && typeof member === 'object',
@@ -102,6 +113,18 @@ export function Composer(props: {
   const roomMembers = rawMembers.filter((member) => memberKind(member) !== 'user')
   const resolveName = (member: Record<string, unknown>): string =>
     roomMemberDisplayName(t, coworkerId ?? '', member, detail, profileName)
+  const resolveMemberScope = (member: Record<string, unknown>): string => {
+    const id = memberId(member)
+    const nodeId = typeof member['node_id'] === 'string' ? member['node_id'].trim() : ''
+    if (nodeId) {
+      const peerCoworker = (coworkers ?? []).find((item) => item.nodeId === nodeId)
+      return peerCoworker ? `${peerCoworker.displayName} · ${id}` : id
+    }
+    const hostCoworker = (coworkers ?? []).find((item) => item.id === coworkerId)
+    return hostCoworker && (coworkers?.length ?? 0) > 1
+      ? `${hostCoworker.displayName} · ${id}`
+      : id
+  }
 
   const query = mentionQuery?.trim().toLowerCase() ?? null
   const allowMentionAll = channel?.kind === 'room' && query !== null
@@ -132,19 +155,39 @@ export function Composer(props: {
     }
   }
 
-  const replaceTrigger = (insertion: string): void => {
+  const replaceTrigger = (insertion: string, targetId?: string): void => {
     const replaced = draft.replace(MENTION_TRIGGER, (whole) => {
       const prefix = whole.startsWith(' ') ? ' ' : ''
       return `${prefix}@${insertion} `
     })
     setDraft(replaced)
+    if (targetId) {
+      setMentionBindings((current) => [
+        ...current.filter((item) => item.id !== targetId || item.token !== insertion),
+        { id: targetId, token: insertion },
+      ])
+    }
     setMentionQuery(null)
     textareaRef.current?.focus()
   }
 
   const insertMention = (member: Record<string, unknown>): void => {
     const display = resolveName(member)
-    replaceTrigger(/\s/.test(display) ? memberId(member) : display)
+    const id = memberId(member)
+    const token = /\s/.test(display) ? id : display
+    replaceTrigger(token, id)
+  }
+
+  const triggerSend = (): void => {
+    const activeIds = [
+      ...new Set(
+        mentionBindings
+          .filter((binding) => draft.includes(`@${binding.token}`))
+          .map((binding) => binding.id),
+      ),
+    ]
+    setMentionBindings([])
+    onSend(activeIds.length > 0 ? activeIds : undefined)
   }
 
   const insertEmoji = (emoji: string): void => {
@@ -402,7 +445,7 @@ export function Composer(props: {
                     key: '__mention_all__',
                     variant: 'ghost',
                     className: 'cw-mention-option',
-                    onClick: () => replaceTrigger(t('room.mentionAllToken')),
+                    onClick: () => replaceTrigger(t('room.mentionAllToken'), 'all'),
                   },
                   React.createElement(Badge, { tone: 'brand' }, '@'),
                   React.createElement('span', null, t('room.mentionAll')),
@@ -427,7 +470,7 @@ export function Composer(props: {
                 React.createElement(
                   'span',
                   { style: { color: colors.labelSecondary, fontSize: 11 } },
-                  memberId(member),
+                  resolveMemberScope(member),
                 ),
               ),
             ),
@@ -455,7 +498,7 @@ export function Composer(props: {
           }
           if (event.key === 'Enter' && !event.shiftKey && mentionQuery === null) {
             event.preventDefault()
-            onSend()
+            triggerSend()
           }
         },
       }),
@@ -502,7 +545,7 @@ export function Composer(props: {
           {
             primary: true,
             icon: React.createElement(IconSendOutlineRegular, { size: 14 }),
-            onClick: onSend,
+            onClick: triggerSend,
             disabled: (!draft.trim() && attachments.length === 0) || uploading,
             style: { borderRadius: 999, padding: '4px 16px' },
           },

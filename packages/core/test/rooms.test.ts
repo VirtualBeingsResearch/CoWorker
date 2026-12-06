@@ -1103,7 +1103,8 @@ describe('RoomManager unified rooms, governance, threads, and actions', () => {
           'room.leave',
         ]),
       )
-      expect(memberIds).not.toContain('members.invite')
+      expect(memberIds).toContain('members.invite')
+      expect(memberIds).not.toContain('members.kick')
       expect(memberIds).not.toContain('room.delete')
       expect(memberIds).not.toContain('dm')
 
@@ -1192,7 +1193,9 @@ describe('RoomManager unified rooms, governance, threads, and actions', () => {
         excerpt: 'root message',
       }),
     )
-    expect(mainPending).toContain(tr('room.inbound_role_hint', { role: 'member' }))
+    expect(mainPending).toContain(
+      tr('room.inbound_role_hint', { channel_id: 'room:ann', role: 'member' }),
+    )
     // Never a global system pin.
     expect(
       ctx.mainShortTerm
@@ -1213,6 +1216,83 @@ describe('RoomManager unified rooms, governance, threads, and actions', () => {
     const cleared = await ctx.rooms.setAnnouncement('ann', 'alice', { content: '   ' })
     expect(cleared.announcement).toBeNull()
     expect(ctx.roomEvents.some((event) => event.type === 'room.announcement.updated')).toBe(true)
+  })
+
+  it('allows regular members to invite with clamped history, blocks remote peer owners, and disambiguates duplicate-name mentions by exact ID', async () => {
+    const ctx = await fixture()
+    ctx.rooms.createRoom({
+      id: 'collab',
+      name: 'Collab',
+      members: [
+        { id: 'alice', kind: 'user', display_name: 'Alice', role: 'owner' },
+        { id: 'main', kind: 'main', display_name: '搭档', role: 'member' },
+        {
+          id: 'main@cw_bbbbbbbbbbbbbbbb',
+          kind: 'peer',
+          node_id: 'cw_bbbbbbbbbbbbbbbb',
+          remote_actor: 'main',
+          display_name: '搭档',
+          role: 'member',
+        },
+      ],
+    })
+    await postAs(ctx, 'collab', 'history before late member')
+
+    // Owner invites a late member starting from the next seq, then that regular
+    // member invites another member with `all` — history must stay clamped to
+    // the inviter's visibility floor rather than leaking pre-join messages.
+    ctx.rooms.inviteMember('collab', 'alice', {
+      member: { id: 'bob', kind: 'user', display_name: 'Bob', role: 'member' },
+      history_mode: 'since_joined',
+    })
+    const afterMemberInvite = ctx.rooms.inviteMember('collab', 'bob', {
+      member: { id: 'carol', kind: 'user', display_name: 'Carol', role: 'member' },
+      history_mode: 'all',
+    })
+    const bob = afterMemberInvite.members.find((m) => m.id === 'bob')!
+    const carol = afterMemberInvite.members.find((m) => m.id === 'carol')!
+    expect(carol.history_visible_from_seq).toBe(bob.history_visible_from_seq)
+
+    // Regular member still cannot invite someone as admin or reinstate kicked users.
+    expect(() =>
+      ctx.rooms.inviteMember('collab', 'bob', {
+        member: { id: 'dave', kind: 'user', display_name: 'Dave', role: 'admin' },
+      }),
+    ).toThrow()
+    ctx.rooms.kickMember('collab', 'alice', 'carol')
+    expect(() =>
+      ctx.rooms.inviteMember('collab', 'bob', {
+        member: { id: 'carol', kind: 'user', display_name: 'Carol', role: 'member' },
+      }),
+    ).toThrow()
+
+    // Owner must belong to the host node (cannot be a remote peer on create or transfer).
+    expect(() =>
+      ctx.rooms.createRoom({
+        id: 'bad-owner',
+        name: 'Bad Owner',
+        members: [
+          {
+            id: 'main@cw_bbbbbbbbbbbbbbbb',
+            kind: 'peer',
+            node_id: 'cw_bbbbbbbbbbbbbbbb',
+            remote_actor: 'main',
+            display_name: 'Remote',
+            role: 'owner',
+          },
+        ],
+      }),
+    ).toThrow(tr('room.owner_must_be_local'))
+    expect(() => ctx.rooms.transferOwner('collab', 'alice', 'main@cw_bbbbbbbbbbbbbbbb')).toThrow(
+      tr('room.owner_must_be_local'),
+    )
+
+    // Explicit member-ID mention resolves ONLY the targeted duplicate-named member.
+    const room = ctx.rooms.getRoom('collab')!
+    const onlyRemote = ctx.rooms.resolveMentions(room, '@搭档 请看下', ['main@cw_bbbbbbbbbbbbbbbb'])
+    expect(onlyRemote.map((m) => m.id)).toEqual(['main@cw_bbbbbbbbbbbbbbbb'])
+    const onlyLocal = ctx.rooms.resolveMentions(room, '@搭档 请看下', ['main'])
+    expect(onlyLocal.map((m) => m.id)).toEqual(['main'])
   })
 
   it('supports stateless and stateful board items with creator-scoped deletion', () => {

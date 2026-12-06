@@ -147,13 +147,10 @@ export function ChatHeader(props: {
   }
 
   const boardCount = room?.board?.length ?? 0
-  const selfRole = room
-    ? (() => {
-        const self = room.members.find((member) => member['kind'] === 'user')
-        return self ? memberRole(self) : 'owner'
-      })()
-    : 'member'
-  const canManageRoom = selfRole === 'owner' || selfRole === 'admin'
+  const canInviteToRoom = Boolean(room && !room.archivedReason && !room.migrated_to)
+  const roomKind = room?.kind ?? 'group'
+  const roomKindLabel = room ? t(`room.kind.${roomKind}`) : ''
+  const roomKindHint = room ? t(`room.kind.${roomKind}Hint`) : ''
 
   const notificationMenu =
     coworker && channel
@@ -246,11 +243,12 @@ export function ChatHeader(props: {
           room && coworker
             ? React.createElement(Badge, { tone: 'brand' }, coworker.displayName)
             : null,
-          room?.kind === 'channel'
-            ? React.createElement(Badge, { tone: 'neutral' }, t('room.kind.channel'))
-            : null,
-          room?.kind === 'space'
-            ? React.createElement(Badge, { tone: 'neutral' }, t('room.kind.space'))
+          room
+            ? React.createElement(
+                'span',
+                { title: roomKindHint },
+                React.createElement(Badge, { tone: 'neutral' }, roomKindLabel),
+              )
             : null,
           room?.archivedReason
             ? React.createElement(
@@ -404,7 +402,7 @@ export function ChatHeader(props: {
             )
           : null,
         notificationMenu,
-        room && canManageRoom && !room.archivedReason && !room.migrated_to
+        room && canInviteToRoom
           ? React.createElement(
               Button,
               {

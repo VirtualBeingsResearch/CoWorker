@@ -662,24 +662,48 @@ function mentionMatches(
   member: RoomMember,
   mentions: readonly string[],
   mentionAll: boolean,
+  localNodeId: string,
+  allMembers: readonly RoomMember[] = [],
 ): boolean {
   if (mentionAll) return true
-  const tokens = new Set<string>()
+  const normalizedMentions = mentions
+    .map((mention) => cleanString(mention).replace(/^@/, '').toLowerCase())
+    .filter(Boolean)
+  if (normalizedMentions.length === 0) return false
+  if (
+    normalizedMentions.some(
+      (value) => value === 'all' || value === 'everyone' || value === '所有人',
+    )
+  ) {
+    return true
+  }
+  const remoteActor = memberRemoteActor(member)
+  const exactTokens = new Set<string>()
   for (const value of [
     member.id,
-    member.remote_actor,
-    member.display_name,
+    remoteActor && localNodeId ? `${remoteActor}@${localNodeId}` : '',
     member.participant_id,
-    member.id.includes('@') ? member.id.split('@')[0] : '',
-    member.remote_actor?.includes(':') ? member.remote_actor.split(':').slice(1).join(':') : '',
   ]) {
     const token = cleanString(value).replace(/^@/, '').toLowerCase()
-    if (token) tokens.add(token)
+    if (token) exactTokens.add(token)
   }
-  return mentions.some((mention) => {
-    const value = cleanString(mention).replace(/^@/, '').toLowerCase()
-    return value === 'all' || value === 'everyone' || tokens.has(value)
-  })
+  if (normalizedMentions.some((value) => exactTokens.has(value))) return true
+  // If any mention explicitly addresses a member by ID (for example `main`
+  // targeting the host node's main agent, or `sprite:a@cw_other`), never fall
+  // back to fuzzy display-name matching or strip `@node_id` from remote peers.
+  const knownIds = new Set<string>()
+  for (const candidate of allMembers) {
+    for (const raw of [candidate.id, candidate.participant_id]) {
+      const token = cleanString(raw).replace(/^@/, '').toLowerCase()
+      if (token) knownIds.add(token)
+    }
+  }
+  const hasExplicitMemberId = normalizedMentions.some(
+    (value) => knownIds.has(value) || value.includes('@'),
+  )
+  if (hasExplicitMemberId) return false
+  const displayName = cleanString(member.display_name).replace(/^@/, '').toLowerCase()
+  return Boolean(displayName && normalizedMentions.includes(displayName))
 }
 
 /**
@@ -1332,8 +1356,14 @@ export class PeerManager {
       if (echo) continue
       const ownerId = memberOwnerForRemoteActor(member)
       if (!ownerId) continue
-      const isMention = mentionMatches(member, mentionTokens, mentionAll)
-      const rendered = this.renderRemoteRoomInbound(roomRecord, member, message)
+      const isMention = mentionMatches(
+        member,
+        mentionTokens,
+        mentionAll,
+        this.identity.node_id,
+        roomRecord.members,
+      )
+      const rendered = this.renderRemoteRoomInbound(roomRecord, member, message, hostNodeId)
       if (!this.router.getOwner(ownerId)) {
         log.warn(`peer room ${roomId}: no attention target for ${ownerId}`)
         continue
@@ -1385,6 +1415,7 @@ export class PeerManager {
     room: RoomRecord,
     member: RoomMember,
     message: MailboxMessage,
+    hostNodeId: string,
   ): string {
     const lines: string[] = []
     if (room.announcement?.content) {
@@ -1416,7 +1447,14 @@ export class PeerManager {
         )
       }
     }
-    if (member.role) lines.push(tr('room.inbound_role_hint', { role: member.role }))
+    if (member.role) {
+      lines.push(
+        tr('room.inbound_role_hint', {
+          channel_id: `room:${room.id}@${hostNodeId}`,
+          role: member.role,
+        }),
+      )
+    }
     lines.push(
       tr('room.inbound_message', {
         room: room.name,

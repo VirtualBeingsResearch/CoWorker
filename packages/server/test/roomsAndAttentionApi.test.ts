@@ -604,7 +604,8 @@ describe('room governance, threads, actions, attachments, and analytics API', ()
     const memberOps = (await (
       await app.request('/api/rooms/chan/operations?caller_id=main', { headers: COMM })
     ).json()) as { operations: Array<{ id: string }> }
-    expect(memberOps.operations.map((operation) => operation.id)).not.toContain('members.invite')
+    expect(memberOps.operations.map((operation) => operation.id)).toContain('members.invite')
+    expect(memberOps.operations.map((operation) => operation.id)).not.toContain('members.kick')
     expect(memberOps.operations.map((operation) => operation.id)).toContain('messages.search')
   })
 

@@ -79,7 +79,7 @@ export function RoomSettingsPanel(props: {
   const [confirmDelete, setConfirmDelete] = React.useState(false)
   const [confirmLeave, setConfirmLeave] = React.useState(false)
   const [inviteKey, setInviteKey] = React.useState('')
-  const [historyMode, setHistoryMode] = React.useState<HistoryMode>('since_joined')
+  const [historyMode, setHistoryMode] = React.useState<HistoryMode>('all')
   const [inviting, setInviting] = React.useState(false)
   const [menuMember, setMenuMember] = React.useState<string | null>(null)
   const [dmTarget, setDmTarget] = React.useState<{ id: string; name: string } | null>(null)
@@ -98,6 +98,7 @@ export function RoomSettingsPanel(props: {
   const isOwner = userRole === 'owner'
   const canManage = isOwner || userRole === 'admin'
   const readOnly = Boolean(room.archivedReason || room.migrated_to)
+  const roomKind = room.kind ?? 'group'
   const analyticsVisible =
     isOwner || (userRole === 'admin' && room.analytics_visibility === 'admins')
   const profileName = state.userProfile.name.trim()
@@ -486,7 +487,7 @@ export function RoomSettingsPanel(props: {
                     children: t('room.removeAdmin'),
                   })
               : null,
-            manageable && isOwner
+            manageable && isOwner && kind !== 'peer'
               ? React.createElement(MenuItemButton, {
                   onSelect: () => void transfer(id),
                   children: t('room.transferOwnerAction'),
@@ -540,6 +541,14 @@ export function RoomSettingsPanel(props: {
             : t('room.archivedSummary.left'),
         )
       : null,
+    React.createElement(
+      Field,
+      { label: t('room.type'), hint: t(`room.kind.${roomKind}Hint`) },
+      React.createElement(TextInput, {
+        value: t(`room.kind.${roomKind}`),
+        disabled: true,
+      }),
+    ),
     React.createElement(
       Field,
       { label: t('room.name') },
@@ -657,10 +666,10 @@ export function RoomSettingsPanel(props: {
             : null,
         )
       : null,
-    canManage && !readOnly
+    !readOnly
       ? React.createElement(
           Field,
-          { label: t('room.invite.title') },
+          { label: t('room.invite.title'), hint: t(`room.invite.historyHint.${historyMode}`) },
           React.createElement(
             'div',
             { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
@@ -684,9 +693,9 @@ export function RoomSettingsPanel(props: {
               ariaLabel: t('room.invite.historyMode'),
               size: 'sm',
               options: [
-                { value: 'since_joined', label: t('room.invite.sinceJoined') },
-                { value: 'recent_20', label: t('room.invite.recent20') },
                 { value: 'all', label: t('room.invite.all') },
+                { value: 'recent_20', label: t('room.invite.recent20') },
+                { value: 'since_joined', label: t('room.invite.sinceJoined') },
               ],
               onChange: (value) => setHistoryMode(value as HistoryMode),
             }),

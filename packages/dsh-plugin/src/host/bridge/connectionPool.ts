@@ -1473,50 +1473,92 @@ export class ConnectionPool {
   }
 
   /**
-   * Deliver one bridged room turn to another online CoWorker.
+   * Deliver one bridged room turn to another online CoWorker without touching
+   * the user's private DM channel.
    *
-   * `POST /api/chat` (main) and `POST /api/chat/sprites/:id/messages` are the
-   * synchronous chat surfaces; a server that does not expose them still receives
-   * the turn through the normal Desktop/Web Chat envelope, and `null` reports
-   * that no reply text was returned.
+   * Main actors use `POST /v1/chat/completions` (synchronous OpenAI-compatible
+   * surface exposed over both Direct and Relay E2EE, completely isolated from
+   * the DSH user's `main` DM). Sprites — and servers without `/v1/chat/completions`
+   * — use `POST /messages` with a `dsh-bridge:` `conversation_id`, which
+   * `ProactiveHub` intercepts before DM ingestion and hands back to
+   * `CrossNodeBridge` to post into the host room.
    */
   async sendBridgedPrompt(
     targetCoworkerId: string,
-    input: { remoteActor: string; prompt: string; senderName: string; conversationId: string },
+    input: {
+      remoteActor: string
+      prompt: string
+      senderName: string
+      conversationId: string
+      roomName?: string
+    },
   ): Promise<string | null> {
     await this.ensureOnline(targetCoworkerId)
     const actor = input.remoteActor.trim() || 'main'
     const sprite = actor.startsWith('sprite:') ? actor.slice('sprite:'.length) : ''
-    const pathname = sprite
-      ? `/api/chat/sprites/${encodeURIComponent(sprite)}/messages`
-      : '/api/chat'
-    let response: TransportResponse | null
-    try {
-      response = await this.transportOf(targetCoworkerId).fetch(pathname, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          content: input.prompt,
-          message: input.prompt,
-          sender_name: input.senderName,
-          conversation_id: input.conversationId,
-          actor,
-          target: sprite ? `sprite:${sprite}` : 'main',
-        }),
-      })
-    } catch {
-      // Treat an unreachable chat surface like an older server below.
-      response = null
+    const roomPrefix = input.roomName?.trim()
+      ? `[Room "${input.roomName.trim()}"] ${input.senderName}: `
+      : `[Room] ${input.senderName}: `
+    const framedPrompt = `${roomPrefix}${input.prompt}`
+
+    if (!sprite) {
+      let openaiResponse: TransportResponse | null
+      try {
+        openaiResponse = await this.transportOf(targetCoworkerId).fetch('/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model: 'coworker',
+            stream: false,
+            user: input.conversationId,
+            messages: [{ role: 'user', content: framedPrompt }],
+          }),
+        })
+      } catch {
+        openaiResponse = null
+      }
+      if (openaiResponse && openaiResponse.status >= 200 && openaiResponse.status <= 299) {
+        try {
+          const parsed = openaiResponse.json<Record<string, unknown>>()
+          const choices = Array.isArray(parsed['choices']) ? parsed['choices'] : []
+          const first = isRecord(choices[0]) ? choices[0] : {}
+          const msg = isRecord(first['message']) ? first['message'] : {}
+          if (typeof msg['content'] === 'string' && msg['content'].trim()) {
+            return msg['content'].trim()
+          }
+        } catch {
+          // Fall through to legacy replyTextOf extraction.
+        }
+        return replyTextOf(openaiResponse)
+      }
+      if (
+        openaiResponse &&
+        openaiResponse.status !== 404 &&
+        openaiResponse.status !== 405 &&
+        openaiResponse.status !== 503
+      ) {
+        throw new TransportHttpError(
+          openaiResponse.status,
+          openaiResponse.text(),
+          'bridged prompt failed',
+        )
+      }
     }
-    if (!response || response.status === 404 || response.status === 405) {
-      // Fallback: deliver as a normal direct message so the online bridge still
-      // works against servers that only implement `/messages`.
-      const channelId = sprite ? `sprite:${sprite}` : 'main'
-      await this.sendText(targetCoworkerId, { text: input.prompt, channelId }).catch(
-        () => undefined,
-      )
-      return null
-    }
+
+    // Deliver to a sprite (or fallback when `/v1/chat/completions` is absent)
+    // via `POST /messages` carrying the `dsh-bridge:` conversation ID. Never
+    // fall back to `sendText({ channelId: 'main' })`, which leaks into DM.
+    const senderId = this.participantOf(targetCoworkerId)
+    const response = await this.transportOf(targetCoworkerId).fetch('/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sender_id: senderId,
+        content: framedPrompt,
+        conversation_id: input.conversationId,
+        ...(sprite ? { target: `sprite:${sprite}` } : {}),
+      }),
+    })
     if (response.status < 200 || response.status > 299) {
       throw new TransportHttpError(response.status, response.text(), 'bridged prompt failed')
     }

@@ -25,7 +25,7 @@ export function InviteMembersPanel(props: {
 }): React.ReactElement {
   const { t, state, actions, coworker, room, onClose } = props
   const [selected, setSelected] = React.useState<string[]>([])
-  const [historyMode, setHistoryMode] = React.useState<HistoryMode>('since_joined')
+  const [historyMode, setHistoryMode] = React.useState<HistoryMode>('all')
   const [inviting, setInviting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [notice, setNotice] = React.useState<string | null>(null)
@@ -182,15 +182,15 @@ export function InviteMembersPanel(props: {
     candidates.length > 0
       ? React.createElement(
           Field,
-          { label: t('room.invite.historyMode') },
+          { label: t('room.invite.historyMode'), hint: t(`room.invite.historyHint.${historyMode}`) },
           React.createElement(Select, {
             value: historyMode,
             ariaLabel: t('room.invite.historyMode'),
             size: 'sm',
             options: [
-              { value: 'since_joined', label: t('room.invite.sinceJoined') },
-              { value: 'recent_20', label: t('room.invite.recent20') },
               { value: 'all', label: t('room.invite.all') },
+              { value: 'recent_20', label: t('room.invite.recent20') },
+              { value: 'since_joined', label: t('room.invite.sinceJoined') },
             ],
             onChange: (value) => setHistoryMode(value as HistoryMode),
           }),

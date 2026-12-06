@@ -174,7 +174,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     return () => clearInterval(timer)
   }, [typingEntries.length])
 
-  const send = (): void => {
+  const send = (mentions?: readonly string[]): void => {
     if (editingMessage) {
       const text = draft.trim()
       if (!text) return
@@ -191,6 +191,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     if (!text && attachments.length === 0) return
     const payload = {
       text: draft,
+      ...(mentions && mentions.length > 0 ? { mentions } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(replyTo ? { quote: replyTo.text, replyToId: replyTo.id } : {}),
     }
@@ -429,6 +430,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
                 setDraft('')
               },
               stickers: state.stickers,
+              coworkers: state.coworkers,
               uploading,
               onSend: send,
               onSendSticker: (sticker) => void actions.sendSticker(sticker).catch(() => undefined),

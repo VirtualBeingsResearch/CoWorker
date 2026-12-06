@@ -783,6 +783,48 @@ describe('Phase 3-2 migration UI', () => {
   })
 })
 
+describe('room creation and invitation UI choices', () => {
+  const sidebar = sourceOf('components/chat/Sidebar.tsx')
+  const header = sourceOf('components/chat/ChatHeader.tsx')
+  const settings = sourceOf('components/chat/RoomSettingsPanel.tsx')
+  const invitePanel = sourceOf('components/chat/InviteMembersPanel.tsx')
+
+  it('defaults channels to admin posting and allows groups to restore all-member posting', () => {
+    expect(sidebar).toContain("if (nextKind === 'channel')")
+    expect(sidebar).toContain('setAdminsOnly(true)')
+    expect(sidebar).toContain('setAllowComments(true)')
+    expect(sidebar).toContain("else if (nextKind === 'group')")
+    expect(sidebar).toContain('setAdminsOnly(false)')
+  })
+
+  it('limits room-owner choices to local host members and resets on host change', () => {
+    expect(sidebar).toContain('aiMembers.filter((member) => !member.federated)')
+    expect(sidebar).toContain("setOwnerKey('self')")
+    expect(sidebar).toContain('const changeHost = (nextId: string): void => {')
+  })
+
+  it('uses all-history by default, ordered choices, and mode-specific hints in both panels', () => {
+    expect(settings).toContain("React.useState<HistoryMode>('all')")
+    expect(invitePanel).toContain("React.useState<HistoryMode>('all')")
+    for (const source of [settings, invitePanel]) {
+      const all = source.indexOf("{ value: 'all', label: t('room.invite.all') }")
+      const recent = source.indexOf("{ value: 'recent_20', label: t('room.invite.recent20') }")
+      const since = source.indexOf("{ value: 'since_joined', label: t('room.invite.sinceJoined') }")
+      expect(all).toBeGreaterThan(-1)
+      expect(recent).toBeGreaterThan(all)
+      expect(since).toBeGreaterThan(recent)
+      expect(source).toContain('room.invite.historyHint.${historyMode}')
+    }
+  })
+
+  it('offers room kind explanations and hides ownership transfer for peer members', () => {
+    expect(sidebar).toContain('room.kind.${roomKind}Hint')
+    expect(header).toContain('title: roomKindHint')
+    expect(settings).toContain('room.kind.${roomKind}Hint')
+    expect(settings).toContain("kind !== 'peer'")
+  })
+})
+
 describe('sidebar right-click menu', () => {
   const t = (key: string, vars?: Record<string, string | number>): string =>
     translate('zh', key, vars)
@@ -808,34 +850,33 @@ describe('sidebar right-click menu', () => {
     expect(notify && 'label' in notify ? notify.label : '').toBe(translate('zh', 'chat.unmute'))
   })
 
-  it('lets an owner invite and delete, and hides both from a plain member', () => {
+  it('lets regular members and admins invite in writable rooms, but not archived rooms', () => {
+    const member = ids(rowMenuEntries(t, { ...base, kind: 'room', active: true }))
+    expect(member).toContain('settings')
+    expect(member).toContain('invite')
+    expect(member).toContain('leave')
+    expect(member).not.toContain('delete')
+    const admin = ids(rowMenuEntries(t, { ...base, kind: 'room', role: 'admin' }))
+    expect(admin).toContain('invite')
+    const archived = ids(
+      rowMenuEntries(t, { ...base, kind: 'room', archived: true, role: 'member' }),
+    )
+    expect(archived).toContain('settings')
+    expect(archived).not.toContain('invite')
+    expect(archived).not.toContain('leave')
+    const migrated = ids(
+      rowMenuEntries(t, { ...base, kind: 'room', migrated: true, role: 'member' }),
+    )
+    expect(migrated).toContain('settings')
+    expect(migrated).not.toContain('invite')
+    expect(migrated).not.toContain('leave')
+  })
+
+  it('lets an owner delete writable rooms', () => {
     const owner = ids(rowMenuEntries(t, { ...base, kind: 'room', role: 'owner' }))
     expect(owner).toContain('invite')
     expect(owner).toContain('delete')
     expect(owner).toContain('leave')
-    const member = rowMenuEntries(t, { ...base, kind: 'room' })
-    expect(ids(member)).not.toContain('invite')
-    expect(ids(member)).not.toContain('delete')
-    expect(ids(member)).toContain('leave')
-    // An archived room can no longer be managed or left from the menu.
-    const archived = ids(
-      rowMenuEntries(t, { ...base, kind: 'room', archived: true, role: 'owner' }),
-    )
-    expect(archived).not.toContain('invite')
-    expect(archived).not.toContain('delete')
-    expect(archived).not.toContain('leave')
-    // Migrated tombstones remain inspectable, but have no server-side mutations.
-    const migratedEntries = rowMenuEntries(t, {
-      ...base,
-      kind: 'room',
-      migrated: true,
-      role: 'owner',
-    })
-    const migrated = ids(migratedEntries)
-    expect(migrated).toContain('settings')
-    expect(migrated).not.toContain('invite')
-    expect(migrated).not.toContain('delete')
-    expect(migrated).not.toContain('leave')
   })
 
   it('toggles a space and creates a room inside it', () => {

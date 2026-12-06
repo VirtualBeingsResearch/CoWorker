@@ -728,6 +728,42 @@ describe('PeerManager rooms, direct messages, invites, and outbox', () => {
     expect(messages[1]!.speaker_kind).toBe('peer')
     expect(messages[1]!.content).toBe('external answer')
   })
+
+  it('does not wake a remote peer when mentions explicitly target host main even with identical display names', async () => {
+    const { b, rooms, room } = setupPairWithRooms()
+    const dupRoom = rooms.updateRoom(room.id, {
+      members: [
+        { id: 'alice', kind: 'user', display_name: 'Alice', role: 'owner' },
+        { id: 'main', kind: 'main', display_name: '搭档', role: 'member' },
+        {
+          id: `main@${b.identity.node_id}`,
+          kind: 'peer',
+          node_id: b.identity.node_id,
+          remote_actor: 'main',
+          display_name: '搭档',
+          attention_mode: 'mention_only',
+          role: 'member',
+        },
+      ],
+    })
+    await rooms.postMessage(dupRoom.id, {
+      speaker_kind: 'user',
+      speaker_id: 'alice',
+      speaker_name: 'Alice',
+      content: '@搭档 only host main',
+      mentions: ['main'],
+    })
+    expect(b.inboxes.get('main')!.getPending()).toHaveLength(0)
+
+    await rooms.postMessage(dupRoom.id, {
+      speaker_kind: 'user',
+      speaker_id: 'alice',
+      speaker_name: 'Alice',
+      content: '@搭档 remote main',
+      mentions: [`main@${b.identity.node_id}`],
+    })
+    expect(b.inboxes.get('main')!.getPending()).toHaveLength(1)
+  })
 })
 
 describe('Relay policy for peer routes', () => {

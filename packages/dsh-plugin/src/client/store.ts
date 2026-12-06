@@ -1922,6 +1922,7 @@ export class CoworkerStore {
 
   async sendMessage(input: {
     text: string
+    mentions?: readonly string[]
     attachments?: readonly UiAttachment[]
     quote?: string
     replyToId?: string | null
@@ -1965,6 +1966,10 @@ export class CoworkerStore {
     try {
       if (channelId.startsWith('room:')) {
         const roomId = channelId.slice('room:'.length)
+        const mentions =
+          input.mentions && input.mentions.length > 0
+            ? [...input.mentions]
+            : this.mentionsFrom(input.text)
         const result = await this.call<Record<string, unknown>>('rooms.send', {
           coworkerId,
           roomId,
@@ -1972,9 +1977,7 @@ export class CoworkerStore {
           ...(input.attachments && input.attachments.length > 0
             ? { attachments: input.attachments }
             : {}),
-          ...(this.mentionsFrom(input.text).length > 0
-            ? { mentions: this.mentionsFrom(input.text) }
-            : {}),
+          ...(mentions.length > 0 ? { mentions } : {}),
           ...(input.replyToId ? { replyToId: input.replyToId } : {}),
           ...(input.threadRootId ? { threadRootId: input.threadRootId } : {}),
           ...(input.forwardedItems && input.forwardedItems.length > 0

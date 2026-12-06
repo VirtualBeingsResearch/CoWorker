@@ -485,6 +485,26 @@ export class ProactiveHub {
   private silentMentionAll: Set<string>
   private userName: string
   private readonly store: ClientMessageStore | undefined
+  private bridgedMessageHandler:
+    | ((
+        coworkerId: string,
+        conversationId: string,
+        payload: Record<string, unknown>,
+      ) => void | Promise<void>)
+    | null = null
+
+  /** Register a handler for `dsh-bridge:*` replies so they never leak into DM tabs. */
+  setBridgedMessageHandler(
+    handler:
+      | ((
+          coworkerId: string,
+          conversationId: string,
+          payload: Record<string, unknown>,
+        ) => void | Promise<void>)
+      | null,
+  ): void {
+    this.bridgedMessageHandler = handler
+  }
 
   constructor(options: ProactiveHubOptions = {}) {
     this.options = options
@@ -1593,6 +1613,12 @@ export class ProactiveHub {
     }
     const actor = text(payload['actor']) || 'main'
     const conversationId = text(payload['conversation_id'])
+    if (conversationId.startsWith('dsh-bridge:')) {
+      // Bridged cross-node room replies belong to the originating group room,
+      // never to this teammate's private DM or sprite channel.
+      await this.bridgedMessageHandler?.(state.coworkerId, conversationId, payload)
+      return
+    }
     if (
       conversationId &&
       conversationId !== 'main' &&

@@ -72,12 +72,11 @@ export function rowMenuEntries(t: Translate, model: RowMenuModel): RowMenuEntry[
       { id: 'read', label: t('nav.menu.markRead') },
     ]
   }
-  const canManage = model.role === 'owner' || model.role === 'admin'
   const canMutateRoom = !model.archived && !model.migrated
   const items: RowMenuEntry[] = [{ id: 'open', label: t('nav.menu.open'), disabled: model.active }]
   if (model.kind === 'room') {
     items.push({ id: 'settings', label: t('room.settings') })
-    if (canManage && canMutateRoom) {
+    if (canMutateRoom) {
       items.push({ id: 'invite', label: t('room.invite.title') })
     }
   }

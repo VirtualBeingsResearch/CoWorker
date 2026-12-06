@@ -593,6 +593,7 @@ export function Sidebar(props: {
 
   const hostCoworker = state.coworkers.find((coworker) => coworker.id === hostId) ?? null
   const aiMembers: AvailableRoomMember[] = hostId ? availableAiMembers(t, state, hostId) : []
+  const ownerCandidates = aiMembers.filter((member) => !member.federated)
   const participantId = hostCoworker?.participantId ?? null
   const profileName = state.userProfile.name.trim()
 
@@ -1278,12 +1279,21 @@ export function Sidebar(props: {
             ),
             React.createElement(
               Field,
-              { label: t('room.type') },
+              { label: t('room.type'), hint: t(`room.kind.${roomKind}Hint`) },
               React.createElement(Select, {
                 value: roomKind,
                 ariaLabel: t('room.type'),
                 size: 'sm',
-                onChange: (value) => setRoomKind(value as RoomKind),
+                onChange: (value) => {
+                  const nextKind = value as RoomKind
+                  setRoomKind(nextKind)
+                  if (nextKind === 'channel') {
+                    setAdminsOnly(true)
+                    setAllowComments(true)
+                  } else if (nextKind === 'group') {
+                    setAdminsOnly(false)
+                  }
+                },
                 options: [
                   { value: 'group', label: t('room.kind.group') },
                   { value: 'channel', label: t('room.kind.channel') },
@@ -1371,7 +1381,7 @@ export function Sidebar(props: {
                 onChange: changeOwner,
                 options: [
                   { value: 'self', label: t('room.ownerSelf') },
-                  ...aiMembers.map((member) => ({
+                  ...ownerCandidates.map((member) => ({
                     value: member.key,
                     label: member.display_name,
                   })),

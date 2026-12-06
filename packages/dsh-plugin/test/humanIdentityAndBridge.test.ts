@@ -591,7 +591,7 @@ describe('cross-node bridge', () => {
       input: {
         remoteActor: 'main',
         senderName: 'Alpha',
-        conversationId: 'dsh-bridge:a:room-1',
+        conversationId: 'dsh-bridge:a:room-1:main@cw_bbbbbbbbbbbbbbbb',
       },
     })
     expect(pool.sent[0]?.input.prompt).toContain('please review')
@@ -626,6 +626,88 @@ describe('cross-node bridge', () => {
     )
     await bridge.whenIdle()
     expect(pool.sent).toHaveLength(1)
+  })
+
+  it('does not wake a duplicate-named remote peer when host main is explicitly mentioned, and routes async dsh-bridge replies back to the room without DM leakage', async () => {
+    const pool = new FakePool()
+    pool.reply = null
+    const hub = new ProactiveHub()
+    const bridge = new CrossNodeBridge({ pool, hub })
+    cleanups.push(() => bridge.dispose())
+    await bridge.refreshPeersCache()
+    const duplicateRoom = {
+      ...federationRoom(),
+      id: 'room-dup',
+      name: 'Dup Room',
+      members: [
+        { id: 'user', kind: 'user', display_name: 'Owner', role: 'owner' },
+        { id: 'main', kind: 'main', display_name: '搭档', role: 'member' },
+        {
+          id: 'main@cw_bbbbbbbbbbbbbbbb',
+          kind: 'peer',
+          node_id: 'cw_bbbbbbbbbbbbbbbb',
+          remote_actor: 'main',
+          display_name: '搭档',
+          attention_mode: 'mention_only',
+          role: 'member',
+        },
+      ],
+    }
+
+    // Explicit mention of host `main` with `@搭档` text must NOT wake remote `main@cw_b`.
+    await hub.ingest(
+      'a',
+      roomPayload(duplicateRoom, {
+        eventId: 'dup-local-only',
+        content: '@搭档 only host please',
+        mentions: ['main'],
+      }),
+    )
+    await bridge.whenIdle()
+    expect(pool.sent).toHaveLength(0)
+
+    // Explicit mention of remote `main@cw_b` triggers B, and an async SSE
+    // outbound frame carrying `dsh-bridge:...` is routed straight to host A's
+    // room without ever entering B's DM messages or unread counters.
+    await hub.ingest(
+      'a',
+      roomPayload(duplicateRoom, {
+        eventId: 'dup-remote-only',
+        content: '@搭档 remote please',
+        mentions: ['main@cw_bbbbbbbbbbbbbbbb'],
+      }),
+    )
+    await bridge.whenIdle()
+    expect(pool.sent).toHaveLength(1)
+    const convId = pool.sent[0]!.input.conversationId
+    expect(convId).toBe('dsh-bridge:a:room-dup:main@cw_bbbbbbbbbbbbbbbb')
+
+    const dmEvents: unknown[] = []
+    hub.subscribe((event) => {
+      if (event.type === 'coworker.message' || event.type === 'coworker.notify') {
+        dmEvents.push(event)
+      }
+    })
+    await hub.ingest('b', {
+      type: 'chat.reply',
+      actor: 'main',
+      conversation_id: convId,
+      content: 'async reply from Beta',
+    })
+    await bridge.whenIdle()
+    expect(dmEvents).toHaveLength(0)
+    expect(hub.messages('b', 'main')).toHaveLength(0)
+    expect(hub.messages('b', convId)).toHaveLength(0)
+    expect(pool.posts).toHaveLength(1)
+    expect(pool.posts[0]).toMatchObject({
+      host: 'a',
+      roomId: 'room-dup',
+      input: {
+        senderId: 'main@cw_bbbbbbbbbbbbbbbb',
+        content: 'async reply from Beta',
+        bridgeEventId: 'dup-remote-only',
+      },
+    })
   })
 
   it('bridges a replay after the host node ID becomes available', async () => {

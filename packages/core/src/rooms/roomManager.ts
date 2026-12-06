@@ -1167,7 +1167,7 @@ const ROOM_OPERATIONS: readonly RoomOperationDefinition[] = [
   },
   {
     id: 'members.invite',
-    minRole: 'admin',
+    minRole: 'member',
     params_schema: {
       type: 'object',
       properties: {
@@ -1503,6 +1503,14 @@ export class RoomManager implements RoomDirectory {
     }
     const now = nowIso(this.now)
     const members = normalizeMembers(input.members)
+    if (
+      members.some(
+        (member) =>
+          member.role === 'owner' && member.kind === 'peer' && member.node_id !== this.hostNodeId,
+      )
+    ) {
+      throw new Error(tr('room.owner_must_be_local'))
+    }
     // A new room always has an owner. Prefer an explicitly assigned role; when
     // the caller omits one, promote the first human member (legacy rooms keep
     // the neutral `member` default when they load from disk).
@@ -1946,18 +1954,23 @@ export class RoomManager implements RoomDirectory {
     const room = this.requireRoom(roomId)
     this.assertRoomNotMigrated(room)
     const actor = this.resolveCaller(room, caller)
-    this.requireRole(room, actor, ['owner', 'admin'])
     const invite = normalizeMember(input.member)
     if (invite.role === 'owner') throw new Error(tr('room.owner_role_forbidden'))
     const historyMode = normalizeHistoryMode(input.history_mode)
     const currentSeq = this.latestSeq(room.id)
     const joinedAtSeq = currentSeq
-    const historyVisibleFromSeq =
+    const requestedHistoryFromSeq =
       historyMode === 'all'
         ? 0
         : historyMode === 'recent_20'
           ? Math.max(1, currentSeq - 19)
           : currentSeq + 1
+    // Regular members may invite new members, but cannot share history predating
+    // what the inviter themselves are allowed to see.
+    const historyVisibleFromSeq =
+      actor.role === 'member'
+        ? Math.max(actor.history_visible_from_seq, requestedHistoryFromSeq)
+        : requestedHistoryFromSeq
     const existing = room.members.find((member) => member.id === invite.id)
     if (
       actor.role !== 'owner' &&
@@ -1972,6 +1985,11 @@ export class RoomManager implements RoomDirectory {
       )
     ) {
       throw new Error(tr('room.member_duplicate', { id: invite.id }))
+    }
+    const wasRevoked = (room.revoked_member_ids ?? []).some((id) => aliases.has(id))
+    if (wasRevoked) {
+      // Only owners or admins may reinstate a kicked/revoked member.
+      this.requireRole(room, actor, ['owner', 'admin'])
     }
     room.revoked_member_ids = (room.revoked_member_ids ?? []).filter((id) => !aliases.has(id))
     if (existing) {
@@ -2102,6 +2120,9 @@ export class RoomManager implements RoomDirectory {
       )
     }
     if (target.id === actor.id) throw new Error(tr('room.transfer_self'))
+    if (target.kind === 'peer' && target.node_id !== this.hostNodeId) {
+      throw new Error(tr('room.owner_must_be_local'))
+    }
     target.role = 'owner'
     actor.role = 'admin'
     room.updated_at = nowIso(this.now)
@@ -2344,26 +2365,68 @@ export class RoomManager implements RoomDirectory {
     const active = room.members.filter((member) => member.status === 'active')
     if (isMentionAll(text, explicit)) return active.map((member) => ({ ...member }))
     const resolved = new Set<string>()
-    const byLookup = new Map<string, RoomMember>()
+    const byExactId = new Map<string, RoomMember>()
+    const byDisplayName = new Map<string, RoomMember[]>()
     for (const member of active) {
-      for (const token of [member.id, member.display_name, member.participant_id ?? '']) {
+      const idTokens = [
+        member.id,
+        member.participant_id ?? '',
+        ...(member.kind === 'sprite' && !member.id.startsWith('sprite:')
+          ? [`sprite:${member.id}`]
+          : []),
+      ]
+      for (const token of idTokens) {
         const normalized = token.trim().toLowerCase().replace(/^@/, '')
         if (!normalized) continue
-        byLookup.set(normalized, member)
+        byExactId.set(normalized, member)
+      }
+      const displayKey = member.display_name.trim().toLowerCase().replace(/^@/, '')
+      if (displayKey) {
+        const list = byDisplayName.get(displayKey) ?? []
+        list.push(member)
+        byDisplayName.set(displayKey, list)
       }
     }
+    // When explicit member IDs are provided, suppress ambiguous @display_name
+    // text fallback for those display names so duplicate-named teammates (e.g.
+    // two CoWorkers both named "搭档") do not all wake up at once.
+    const suppressedNames = new Set<string>()
     for (const raw of explicit ?? []) {
       const key = String(raw).trim().toLowerCase().replace(/^@/, '')
-      const member = byLookup.get(key)
-      if (member) resolved.add(member.id)
+      if (!key) continue
+      const exact = byExactId.get(key)
+      if (exact) {
+        resolved.add(exact.id)
+        const nameKey = exact.display_name.trim().toLowerCase().replace(/^@/, '')
+        if (nameKey) suppressedNames.add(nameKey)
+        continue
+      }
+      const named = byDisplayName.get(key)
+      if (named) {
+        for (const member of named) resolved.add(member.id)
+      }
     }
-    const candidates = [...byLookup.entries()]
+    const idCandidates = [...byExactId.entries()]
       .map(([token, member]) => ({ token, member }))
       .sort((a, b) => b.token.length - a.token.length)
-    for (const candidate of candidates) {
+    for (const candidate of idCandidates) {
       const escaped = candidate.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const expression = new RegExp(`@${escaped}(?![A-Za-z0-9_:@-])`, 'iu')
+      if (expression.test(text)) {
+        resolved.add(candidate.member.id)
+        const nameKey = candidate.member.display_name.trim().toLowerCase().replace(/^@/, '')
+        if (nameKey) suppressedNames.add(nameKey)
+      }
+    }
+    const nameCandidates = [...byDisplayName.entries()]
+      .filter(([token]) => !suppressedNames.has(token))
+      .sort((a, b) => b[0].length - a[0].length)
+    for (const [token, members] of nameCandidates) {
+      const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       const expression = new RegExp(`@${escaped}(?![A-Za-z0-9_:-])`, 'iu')
-      if (expression.test(text)) resolved.add(candidate.member.id)
+      if (expression.test(text)) {
+        for (const member of members) resolved.add(member.id)
+      }
     }
     return active.filter((member) => resolved.has(member.id))
   }
@@ -2436,7 +2499,12 @@ export class RoomManager implements RoomDirectory {
       }
     }
     if (context.role) {
-      lines.push(tr('room.inbound_role_hint', { role: context.role }))
+      lines.push(
+        tr('room.inbound_role_hint', {
+          channel_id: roomChannelKey(room.id),
+          role: context.role,
+        }),
+      )
     }
     lines.push(tr('room.inbound_message', { room: room.name, speaker, content }))
     return lines.join('\n')

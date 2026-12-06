@@ -51,8 +51,20 @@ interface PeerCacheEntry extends PeerAdminOverview {
   readonly coworkerId: string
 }
 
+interface PendingBridgeRoute {
+  readonly hostCoworkerId: string
+  readonly roomId: string
+  readonly memberId: string
+  readonly memberName: string
+  readonly originNodeId: string
+  readonly originActor: string
+  readonly bridgeEventId: string
+  readonly expiresAt: number
+}
+
 const MENTION_ALL_TOKENS = new Set(['all', 'everyone', '所有人'])
 const MAX_SEEN_EVENTS = 2000
+const BRIDGE_ROUTE_TTL_MS = 10 * 60 * 1000
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -84,6 +96,7 @@ export class CrossNodeBridge {
   private readonly options: CrossNodeBridgeOptions
   private readonly cache = new Map<string, PeerCacheEntry>()
   private readonly seenEventIds = new Set<string>()
+  private readonly pendingRoutes = new Map<string, PendingBridgeRoute>()
   private readonly inflight = new Set<Promise<void>>()
   private unsubscribe: (() => void) | null = null
   private disposed = false
@@ -91,6 +104,9 @@ export class CrossNodeBridge {
   constructor(options: CrossNodeBridgeOptions) {
     this.options = options
     this.unsubscribe = options.hub.subscribe((event) => this.onHubEvent(event))
+    options.hub.setBridgedMessageHandler((coworkerId, conversationId, payload) =>
+      this.handleBridgedOutbound(coworkerId, conversationId, payload),
+    )
   }
 
   private get pool(): CrossNodeBridgePool {
@@ -386,31 +402,82 @@ export class CrossNodeBridge {
     member: Record<string, unknown>,
     mentions: readonly string[],
     message: ProactiveMessage,
+    allMembers: readonly Record<string, unknown>[],
   ): boolean {
     if (member['attention_mode'] === 'immediate') return true
     const memberId = stringField(member['id'])
+    const nodeId = stringField(member['node_id'])
+    const remoteActor = stringField(member['remote_actor']) || 'main'
     const displayName = stringField(member['display_name'])
-    const tokens = new Set<string>()
-    for (const value of [memberId, member['remote_actor'], displayName]) {
+    const exactTokens = new Set<string>()
+    for (const value of [memberId, nodeId ? `${remoteActor}@${nodeId}` : '']) {
       const token = normalizeToken(value)
-      if (token) tokens.add(token)
-      if (token.includes('@')) {
-        const actor = token.slice(0, token.lastIndexOf('@'))
-        if (actor) tokens.add(actor)
-      }
+      if (token) exactTokens.add(token)
     }
-    for (const raw of mentions) {
-      const token = normalizeToken(raw)
-      if (!token) continue
-      if (MENTION_ALL_TOKENS.has(token)) return true
-      if (tokens.has(token)) return true
+    const normalizedMentions = mentions.map((raw) => normalizeToken(raw)).filter(Boolean)
+    if (normalizedMentions.length > 0) {
+      if (normalizedMentions.some((token) => MENTION_ALL_TOKENS.has(token))) return true
+      if (normalizedMentions.some((token) => exactTokens.has(token))) return true
+      // If mentions explicitly identify another room member by ID (for example
+      // `main` targeting the host node's main agent), never fall back to fuzzy
+      // `@displayName` matching or strip `@node_id` from remote peers.
+      const knownIds = new Set<string>()
+      for (const candidate of allMembers) {
+        for (const raw of [candidate['id'], candidate['participant_id']]) {
+          const token = normalizeToken(raw)
+          if (token) knownIds.add(token)
+        }
+      }
+      const hasExplicitMemberId = normalizedMentions.some(
+        (token) => knownIds.has(token) || token.includes('@'),
+      )
+      if (hasExplicitMemberId) return false
+      const normalizedName = normalizeToken(displayName)
+      return Boolean(normalizedName && normalizedMentions.includes(normalizedName))
     }
     const content = message.text ?? ''
+    if (/@(?:all|everyone|所有人)(?![A-Za-z0-9_:-])/iu.test(content)) return true
+    if (memberId && content.toLowerCase().includes(`@${memberId.toLowerCase()}`)) return true
     if (displayName && content.toLowerCase().includes(`@${displayName.toLowerCase()}`)) {
       return true
     }
-    if (/@(?:all|everyone|所有人)(?![A-Za-z0-9_:-])/iu.test(content)) return true
     return false
+  }
+
+  private async handleBridgedOutbound(
+    coworkerId: string,
+    conversationId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    if (this.disposed) return
+    const route = this.pendingRoutes.get(conversationId)
+    if (!route) return
+    const content = stringField(payload['content'] ?? payload['message'])
+    if (!content) return
+    try {
+      await this.pool.postBridgedRoomReply(route.hostCoworkerId, route.roomId, {
+        senderId: route.memberId,
+        senderName: route.memberName,
+        content,
+        originNodeId: route.originNodeId,
+        originActor: route.originActor,
+        bridgeEventId: route.bridgeEventId,
+      })
+    } catch (error) {
+      this.options.logger?.warn(
+        `DSH async bridged reply from ${coworkerId} could not be posted: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      )
+    }
+  }
+
+  private rememberRoute(conversationId: string, route: PendingBridgeRoute): void {
+    const now = Date.now()
+    for (const [key, entry] of this.pendingRoutes) {
+      if (entry.expiresAt <= now) this.pendingRoutes.delete(key)
+    }
+    this.pendingRoutes.set(conversationId, route)
   }
 
   /**
@@ -448,20 +515,32 @@ export class CrossNodeBridge {
     const mentions =
       data.mentions && data.mentions.length > 0 ? data.mentions : (message.mentions ?? [])
     const senderName = message.actorName?.trim() || message.actor
-    const conversationId = `dsh-bridge:${hostCoworkerId}:${room.id}`
-    for (const member of roomMembers(room)) {
+    const allMembers = roomMembers(room)
+    for (const member of allMembers) {
       if (member['kind'] !== 'peer') continue
       const nodeId = stringField(member['node_id'])
       if (!nodeId || nodeId === hostNodeId) continue
       const target = this.coworkerForNode(nodeId)
       if (!target || target.id === hostCoworkerId || !target.online) continue
       if (this.isDirectlyPaired(hostCoworkerId, nodeId)) continue
-      const memberId = stringField(member['id'])
+      const memberId = stringField(member['id']) || `main@${nodeId}`
       if (message.actor === memberId || stringField(extra['origin_node_id']) === nodeId) {
         continue
       }
-      if (!this.shouldTrigger(member, mentions, message)) continue
+      if (!this.shouldTrigger(member, mentions, message, allMembers)) continue
       const remoteActor = stringField(member['remote_actor']) || 'main'
+      const memberName = stringField(member['display_name']) || memberId || target.displayName
+      const conversationId = `dsh-bridge:${hostCoworkerId}:${room.id}:${memberId}`
+      this.rememberRoute(conversationId, {
+        hostCoworkerId,
+        roomId: room.id,
+        memberId,
+        memberName,
+        originNodeId: nodeId,
+        originActor: remoteActor,
+        bridgeEventId: eventId,
+        expiresAt: Date.now() + BRIDGE_ROUTE_TTL_MS,
+      })
       let reply: string | null
       try {
         reply = await this.pool.sendBridgedPrompt(target.id, {
@@ -469,6 +548,7 @@ export class CrossNodeBridge {
           prompt: message.text,
           senderName,
           conversationId,
+          roomName: room.name,
         })
       } catch (error) {
         this.options.logger?.warn(
@@ -479,10 +559,11 @@ export class CrossNodeBridge {
         continue
       }
       if (!reply || !reply.trim()) continue
+      this.pendingRoutes.delete(conversationId)
       try {
         await this.pool.postBridgedRoomReply(hostCoworkerId, room.id, {
-          senderId: memberId || `main@${nodeId}`,
-          senderName: stringField(member['display_name']) || memberId || target.displayName,
+          senderId: memberId,
+          senderName: memberName,
           content: reply,
           originNodeId: nodeId,
           originActor: remoteActor,
@@ -504,6 +585,8 @@ export class CrossNodeBridge {
     this.disposed = true
     this.unsubscribe?.()
     this.unsubscribe = null
+    this.hub.setBridgedMessageHandler(null)
+    this.pendingRoutes.clear()
     this.inflight.clear()
     this.seenEventIds.clear()
     this.cache.clear()
