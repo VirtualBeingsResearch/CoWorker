@@ -1,156 +1,90 @@
 import * as React from 'react'
-import type { CoworkerStore } from '../../store.js'
-import type { ChannelView, CoworkerDetail, CoworkerUiState, RoomView, UiMessage } from '../../types.js'
-import {
-  Badge,
-  Button,
-  CheckboxControl,
-  EmptyState,
-  Field,
-  SearchIcon,
-  TextInput,
-  colors,
-} from '../ui.js'
-import { formatTime, messageDisplayName, type Translate } from './shared.js'
+import { Button, CheckboxControl, Field, Select, TextInput } from '../ui.js'
+import type { HumanRoomMessage } from '../../imViews.js'
+import { object, scope, failureText } from './receipts.js'
+import type { RoomPanelProps } from './roomPanels.js'
 
-/** Conversation search; rooms merge the remote index, direct chats stay local. */
-export function SearchPanel(props: {
-  t: Translate
-  state: CoworkerUiState
-  actions: CoworkerStore
-  channel: ChannelView | null
-  room: RoomView | null
-  detail: CoworkerDetail | null
-  profileName: string
-  onJump: (messageId: string) => void
-  onClose: () => void
-}): React.ReactElement {
-  const { t, state, actions, channel, room, detail, profileName } = props
-  const [query, setQuery] = React.useState('')
-  const [onlyAttachments, setOnlyAttachments] = React.useState(false)
-  const [results, setResults] = React.useState<UiMessage[]>([])
-  const [loading, setLoading] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
-  const [searched, setSearched] = React.useState(false)
-
-  const run = async (): Promise<void> => {
-    if (!state.activeCoworkerId || !channel || loading) return
-    setLoading(true)
-    setError(null)
+export function SearchPanel({
+  room,
+  call,
+  t,
+  onJump,
+}: RoomPanelProps & { onJump: (m: HumanRoomMessage) => void }): React.ReactElement {
+  const [query, setQuery] = React.useState(''),
+    [speaker, setSpeaker] = React.useState(''),
+    [tag, setTag] = React.useState(''),
+    [files, setFiles] = React.useState(false)
+  const [results, setResults] = React.useState<HumanRoomMessage[] | null>(null),
+    [busy, setBusy] = React.useState(false),
+    [error, setError] = React.useState('')
+  const run = async () => {
+    setBusy(true)
+    setError('')
     try {
-      const found = await actions.searchMessages(state.activeCoworkerId, channel.id, {
-        ...(query.trim() ? { q: query.trim() } : {}),
-        ...(onlyAttachments ? { hasAttachments: true } : {}),
+      const member = room.members.find((m) => m.member_id === speaker)
+      const res = await call('im.searchMessages', {
+        ...scope(room),
+        query,
+        has_attachments: files,
+        ...(member ? { speaker_actor: member.actor, speaker_node_id: member.node_id } : {}),
+        ...(tag ? { tag_id: tag } : {}),
         limit: 100,
       })
-      setResults(found)
-      setSearched(true)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      const list = Array.isArray(res) ? res : object(res)['messages']
+      setResults(
+        Array.isArray(list)
+          ? list.filter((m) => !m.recalled_at && m.seq >= room.history_visible_from_seq)
+          : [],
+      )
+    } catch (e) {
+      setError(failureText(e))
     } finally {
-      setLoading(false)
+      setBusy(false)
     }
   }
-
-  return React.createElement(
-    'div',
-    { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-    React.createElement(
-      Field,
-      { label: t('room.search') },
-      React.createElement(TextInput, {
-        value: query,
-        autoFocus: true,
-        icon: React.createElement(SearchIcon, { size: 13 }),
-        placeholder: t('room.searchPlaceholder'),
-        onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
-        onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            void run()
-          }
-        },
-      }),
-    ),
-    React.createElement(CheckboxControl, {
-      label: t('room.searchAttachments'),
-      checked: onlyAttachments,
-      onChange: (next) => setOnlyAttachments(next),
-    }),
-    React.createElement(
-      Button,
-      { small: true, primary: true, disabled: loading, onClick: () => void run() },
-      loading ? t('common.loading') : t('room.searchAction'),
-    ),
-    error
-      ? React.createElement(
-          'div',
-          { role: 'alert', style: { color: colors.danger, fontSize: 11 } },
-          error,
-        )
-      : null,
-    !searched && !loading
-      ? React.createElement(EmptyState, null, t(room ? 'room.searchHint' : 'chat.searchHint'))
-      : results.length === 0 && searched
-        ? React.createElement(EmptyState, null, t('room.searchEmpty'))
-        : React.createElement(
-            'div',
-            { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-            results.map((message) =>
-              React.createElement(
-                'button',
-                {
-                  key: message.id,
-                  type: 'button',
-                  onClick: () => props.onJump(message.id),
-                  style: {
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 2,
-                    width: '100%',
-                    padding: '6px 8px',
-                    border: `0.5px solid ${colors.border}`,
-                    borderRadius: 8,
-                    background: colors.bg,
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    font: 'inherit',
-                  },
-                },
-                React.createElement(
-                  'span',
-                  { style: { display: 'flex', alignItems: 'center', gap: 5 } },
-                  React.createElement(
-                    'strong',
-                    { style: { fontSize: 11 } },
-                    messageDisplayName(t, message, channel, room, detail, profileName),
-                  ),
-                  React.createElement(
-                    'span',
-                    { style: { fontSize: 10, color: colors.labelTertiary } },
-                    formatTime(message.timestamp),
-                  ),
-                  message.attachments && message.attachments.length > 0
-                    ? React.createElement(Badge, { tone: 'neutral' }, t('room.searchHasFiles'))
-                    : null,
-                ),
-                React.createElement(
-                  'span',
-                  {
-                    style: {
-                      fontSize: 12,
-                      color: colors.label,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                    },
-                  },
-                  message.recalledAt ? t('chat.recalled') : message.text,
-                ),
-              ),
-            ),
-          ),
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!busy) void run()
+      }}
+    >
+      <Field label={t('room.search')}>
+        <TextInput value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+      </Field>
+      <Field label={t('room.members')}>
+        <Select
+          ariaLabel={t('room.members')}
+          value={speaker}
+          onChange={setSpeaker}
+          options={[
+            { value: '', label: '—' },
+            ...room.members.map((m) => ({ value: m.member_id, label: m.member_id })),
+          ]}
+        />
+      </Field>
+      <Field label={t('room.tags')}>
+        <Select
+          ariaLabel={t('room.tags')}
+          value={tag}
+          onChange={setTag}
+          options={[
+            { value: '', label: '—' },
+            ...room.tags.map((x) => ({ value: x.tag_id, label: x.name })),
+          ]}
+        />
+      </Field>
+      <CheckboxControl checked={files} onChange={setFiles} label={t('room.searchAttachments')} />
+      <Button type="submit" disabled={busy}>
+        {t('room.searchAction')}
+      </Button>
+      {error && <p role="alert">{error}</p>}
+      {results?.length === 0 && <p>{t('room.searchEmpty')}</p>}
+      {results?.map((m) => (
+        <Button type="button" variant="ghost" key={m.message_id} onClick={() => onJump(m)}>
+          {m.speaker_name || m.speaker_actor} · {m.content.slice(0, 160)}
+        </Button>
+      ))}
+    </form>
   )
 }

@@ -1,47 +1,30 @@
-import type { RoomView } from '../../types.js'
-
-export interface RoomSpaceLayout {
-  /** True when at least one `kind === 'space'` room exists. */
-  readonly hasSpaces: boolean
-  readonly spaces: RoomView[]
-  readonly childrenBySpace: Record<string, RoomView[]>
-  readonly standalone: RoomView[]
+export interface RoomSpaceLayout<T = unknown> {
+  hasSpaces: boolean
+  spaces: T[]
+  childrenBySpace: Record<string, T[]>
+  standalone: T[]
 }
-
-/**
- * Matrix-style grouping for the room sidebar.
- *
- * With no spaces, every room is standalone so the flat Phase 1A list is kept.
- * With spaces, a room belongs to a space when either side declares the link
- * (`space_id` on the child, or `child_room_ids` on the space).
- */
-export function layoutRooms(rooms: readonly RoomView[]): RoomSpaceLayout {
-  const spaces = rooms.filter((room) => room.kind === 'space')
-  const hasSpaces = spaces.length > 0
-  if (!hasSpaces) {
-    return {
-      hasSpaces: false,
-      spaces: [],
-      childrenBySpace: {},
-      standalone: rooms.filter((room) => room.kind !== 'space'),
-    }
-  }
-  const childrenBySpace: Record<string, RoomView[]> = {}
-  const nested = new Set<string>()
+export function layoutRooms<
+  T extends { kind: string; room_id?: string; host_node_id?: string; parent_space?: unknown },
+>(rooms: readonly T[]): RoomSpaceLayout<T> {
+  const spaces = rooms.filter((r) => r.kind === 'space')
+  const nested = new Set<T>()
+  const childrenBySpace: Record<string, T[]> = {}
   for (const space of spaces) {
-    const declared = new Set(space.child_room_ids ?? [])
-    const children = rooms.filter((room) => {
-      if (room.kind === 'space') return false
-      if (room.space_id === space.id) return true
-      return declared.has(room.id)
-    })
-    childrenBySpace[space.id] = children
-    for (const child of children) nested.add(child.id)
+    const children = rooms.filter(
+      (r) =>
+        r !== space &&
+        r.parent_space &&
+        JSON.stringify(r.parent_space) ===
+          JSON.stringify({ room_id: space.room_id, host_node_id: space.host_node_id }),
+    )
+    childrenBySpace[space.room_id ?? ''] = children
+    children.forEach((c) => nested.add(c))
   }
   return {
-    hasSpaces: true,
+    hasSpaces: spaces.length > 0,
     spaces,
     childrenBySpace,
-    standalone: rooms.filter((room) => room.kind !== 'space' && !nested.has(room.id)),
+    standalone: rooms.filter((r) => r.kind !== 'space' && !nested.has(r)),
   }
 }

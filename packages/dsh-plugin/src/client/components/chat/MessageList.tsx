@@ -1,172 +1,107 @@
 import * as React from 'react'
-import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
-import type {
-  ChannelView,
-  CoworkerDetail,
-  RoomOperationsView,
-  RoomReadReceiptsView,
-  RoomView,
-  UiMessage,
-} from '../../types.js'
-import { Button, EmptyState, ErrorBanner } from '../ui.js'
+import type { HumanRoomMessage } from '../../imViews.js'
+import { Button } from '../ui.js'
 import { MessageRow } from './MessageRow.js'
-import type { Translate } from './shared.js'
+import { failureText, object, observeReceipts, scope } from './receipts.js'
+import type { RoomPanelProps } from './roomPanels.js'
 
-/** Scrollable transcript shared by direct chats and rooms. */
-export function MessageList(props: {
-  t: Translate
-  messages: readonly UiMessage[]
-  channel: ChannelView | null
-  room: RoomView | null
-  detail: CoworkerDetail | null
-  profileName: string
-  labels: MarkdownLabels
-  error: string | null
-  emptyText: string
-  showSettingsCta: boolean
-  operations: RoomOperationsView | null
-  readReceipts: RoomReadReceiptsView | null
-  forwardTargets: ReadonlyArray<{ coworkerId: string; roomId: string; label: string }>
-  isAdmin: boolean
-  onRetry: () => void
-  onOpenSettings: () => void
-  onQuote: (message: UiMessage) => void
-  onReact: (message: UiMessage, emoji: string) => void
-  onEdit: (message: UiMessage) => void
-  onRecall: (message: UiMessage) => void
-  onOpenThread: (message: UiMessage) => void
-  onPin: (message: UiMessage) => void
-  onForward: (target: { coworkerId: string; roomId: string }, message: UiMessage) => void
-  onPreview: (message: UiMessage, attachment: Record<string, unknown>, url: string) => void
-  onDownload: (message: UiMessage, attachment: Record<string, unknown>) => void
-  /** Search/thread jump target; changing it scrolls to that message. */
-  focusMessageId?: string | null
-  /** Optional contextual onboarding / quick-start card rendered in empty chats. */
-  emptyQuickActions?: React.ReactNode
-}): React.ReactElement {
-  const {
-    t,
-    messages,
-    channel,
-    room,
-    detail,
-    profileName,
-    labels,
-    error,
-    emptyText,
-    showSettingsCta,
-    operations,
-    readReceipts,
-    forwardTargets,
-    isAdmin,
-    onRetry,
-    onOpenSettings,
-    onQuote,
-    onReact,
-    onEdit,
-    onRecall,
-    onOpenThread,
-    onPin,
-    onForward,
-    onPreview,
-    onDownload,
-    focusMessageId,
-    emptyQuickActions,
-  } = props
-  const scrollRef = React.useRef<HTMLDivElement | null>(null)
-
-  // Thread replies live in their panel, never inline in the main transcript.
-  const visible = messages.filter((message) => !message.threadRootId)
-
-  React.useEffect(() => {
-    const node = scrollRef.current
-    if (node) node.scrollTop = node.scrollHeight
-  }, [messages.length, channel?.id])
-
-  const scrollTo = React.useCallback((messageId: string): void => {
-    const node = scrollRef.current
-    if (!node) return
-    const target = Array.from(node.querySelectorAll<HTMLElement>('[data-message-id]')).find(
-      (element) => element.dataset['messageId'] === messageId,
-    )
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      target.focus({ preventScroll: true })
+type Props = RoomPanelProps & {
+  messages: HumanRoomMessage[]
+  focus: { id: string } | null
+  onThread?: (m: HumanRoomMessage) => void
+  onQuote?: (m: HumanRoomMessage) => void
+  onPreview: (attachment: unknown) => void
+  onDownload?: (attachment: unknown) => void
+}
+function Receipt(props: RoomPanelProps & { message: HumanRoomMessage }): React.ReactElement {
+  const { room, call, t, message } = props
+  const [result, setResult] = React.useState<Record<string, unknown> | null>(null),
+    [error, setError] = React.useState('')
+  const load = async () => {
+    if (result) {
+      setResult(null)
+      return
     }
-  }, [])
-
+    try {
+      setError('')
+      setResult(
+        object(
+          await call('im.getReadReceipts', {
+            ...scope(room),
+            message_id: message.message_id,
+            seq: message.seq,
+          }),
+        ),
+      )
+    } catch (e) {
+      setError(failureText(e))
+    }
+  }
+  const showNames = room.members_visible || room.role !== 'member'
+  const summary = (key: 'read' | 'unread') => {
+    const list = result?.[key]
+    return showNames && Array.isArray(list)
+      ? list.join(', ') || '—'
+      : String(result?.[key + '_count'] ?? (Array.isArray(list) ? list.length : 0))
+  }
+  return (
+    <div>
+      <Button small variant="ghost" onClick={() => void load()}>
+        {t('chat.readReceiptsHint')}
+      </Button>
+      {result && (
+        <small>
+          {t('chat.readBy')}: {summary('read')} · {t('chat.unreadBy')}: {summary('unread')}
+        </small>
+      )}
+      {error && <small role="alert">{error}</small>}
+    </div>
+  )
+}
+export function MessageList(props: Props): React.ReactElement {
+  const { room, call, messages, focus, t } = props
+  const root = React.useRef<HTMLDivElement>(null),
+    seen = React.useRef(0)
+  const seqKey = messages.map((m) => m.seq).join(',')
+  const { room_id, host_node_id, actor } = room
   React.useEffect(() => {
-    if (focusMessageId) scrollTo(focusMessageId)
-  }, [focusMessageId, scrollTo])
-
-  return React.createElement(
-    'div',
-    {
-      ref: scrollRef,
-      className: 'cw-scroll',
-      style: { flex: 1, overflow: 'auto', minHeight: 0 },
-    },
-    React.createElement(
-      'div',
-      {
-        style: {
-          maxWidth: 820,
-          width: '100%',
-          margin: '0 auto',
-          padding: '16px 24px',
-          boxSizing: 'border-box',
-        },
-      },
-      React.createElement(ErrorBanner, {
-        message: error,
-        onRetry,
-        retryLabel: t('common.retry'),
-      }),
-      visible.length === 0
-        ? React.createElement(
-            EmptyState,
-            null,
-            React.createElement('div', null, emptyText),
-            showSettingsCta
-              ? React.createElement(
-                  'div',
-                  { style: { marginTop: 14 } },
-                  React.createElement(
-                    Button,
-                    { primary: true, onClick: onOpenSettings },
-                    t('settings.openAdd'),
-                  ),
-                )
-              : null,
-            emptyQuickActions ?? null,
-          )
-        : visible.map((message) =>
-            React.createElement(MessageRow, {
-              key: message.id,
-              t,
-              message,
-              channel,
-              room,
-              detail,
-              profileName,
-              labels,
-              messages,
-              operations,
-              readReceipts,
-              forwardTargets,
-              isAdmin,
-              onQuote,
-              onReact,
-              onEdit,
-              onRecall,
-              onOpenThread,
-              onPin,
-              onForward,
-              onPreview,
-              onDownload,
-              onScrollTo: scrollTo,
-            }),
-          ),
-    ),
+    if (!root.current || !room.read_receipts_enabled) return
+    return observeReceipts(root.current, seen, async (seq) => {
+      await call('im.markRead', { room_id, host_node_id, actor, seq })
+    })
+  }, [seqKey, room.read_receipts_enabled, call, room_id, host_node_id, actor])
+  const scroll = (id: string) => {
+    const node = Array.from(
+      root.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [],
+    ).find((el) => el.dataset['messageId'] === id)
+    node?.scrollIntoView({ block: 'center' })
+    node?.focus({ preventScroll: true })
+  }
+  React.useEffect(() => {
+    if (focus) scroll(focus.id)
+  }, [focus])
+  return (
+    <div
+      ref={root}
+      className="cw-scroll"
+      style={{ overflow: 'auto', flex: 1, minHeight: 0, padding: '6px 12px' }}
+    >
+      {!messages.length && <p>{t('chat.empty')}</p>}
+      {messages.map((m) => (
+        <div key={m.message_id}>
+          <MessageRow
+            {...props}
+            message={m}
+            messages={room.messages}
+            onScrollTo={scroll}
+            {...(props.onQuote ? { onQuote: props.onQuote } : {})}
+            {...(props.onThread && room.allow_comments ? { onOpenThread: props.onThread } : {})}
+            onPreview={props.onPreview}
+            onDownload={props.onDownload}
+          />
+          {room.read_receipts_enabled && m.seq > 0 && <Receipt {...props} message={m} />}
+        </div>
+      ))}
+    </div>
   )
 }

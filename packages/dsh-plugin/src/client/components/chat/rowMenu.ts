@@ -1,41 +1,16 @@
-import type { ChannelNotificationLevel } from '../../types.js'
-import type { RoomMemberRole, Translate } from './shared.js'
-
-/**
- * Structural mirror of the DSH menu primitive's data entries. Keeping the
- * shape local lets `tsc -p tsconfig.tests.json` compile this module without the
- * Client baseline declarations, which only the plugin's own project includes.
- */
+export type ChannelNotificationLevel = 'all' | 'mentions' | 'off'
+export type RoomMemberRole = 'owner' | 'admin' | 'member'
 export interface RowMenuAction {
   id: string
   label: string
   disabled?: boolean
   danger?: boolean
 }
-
 export interface RowMenuSeparator {
   type: 'separator'
   id: string
 }
-
 export type RowMenuEntry = RowMenuAction | RowMenuSeparator
-
-/** Everything the sidebar right-click menu needs to decide one row's options. */
-export interface RowMenuModel {
-  kind: 'direct' | 'room' | 'space'
-  /** The row already owns the open conversation. */
-  active: boolean
-  level: ChannelNotificationLevel
-  unread: number
-  /** The human seat's role; ownerless rooms resolve to `owner` like the panel. */
-  role: RoomMemberRole
-  archived: boolean
-  /** The source room has migrated and is now a read-only tombstone. */
-  migrated?: boolean
-  /** Current expansion state, only meaningful for a space. */
-  spaceOpen?: boolean
-}
-
 export type RowMenuActionId =
   | 'open'
   | 'settings'
@@ -47,49 +22,44 @@ export type RowMenuActionId =
   | 'delete'
   | 'space.toggle'
   | 'space.newRoom'
-
-function separator(id: string): RowMenuEntry {
-  return { type: 'separator', id }
+export interface RowMenuModel {
+  kind: 'direct' | 'room' | 'space'
+  active: boolean
+  level: ChannelNotificationLevel
+  unread: number
+  role: RoomMemberRole
+  archived: boolean
+  migrated?: boolean
+  spaceOpen?: boolean
 }
-
-/**
- * Right-click entries for a DM, room, or space. Capability gating mirrors the
- * server: only owners and admins may invite, and only owners may delete.
- */
-export function rowMenuEntries(t: Translate, model: RowMenuModel): RowMenuEntry[] {
-  const muted = model.level === 'off'
-  if (model.kind === 'space') {
+export function rowMenuEntries(t: (key: string) => string, m: RowMenuModel): RowMenuEntry[] {
+  if (m.kind === 'direct')
     return [
+      { id: 'open', label: t('nav.menu.open'), disabled: m.active },
+      { id: 'remark', label: t('chat.editRemark') },
+      { id: 'notify', label: t(m.level === 'off' ? 'chat.unmute' : 'chat.mute') },
+      { id: 'read', label: t('nav.menu.markRead'), disabled: m.unread === 0 },
+    ]
+  const x: RowMenuEntry[] = []
+  if (m.kind === 'space')
+    x.push(
       {
         id: 'space.toggle',
-        label: model.spaceOpen ? t('nav.menu.collapseSpace') : t('nav.menu.expandSpace'),
+        label: t(m.spaceOpen ? 'nav.menu.collapseSpace' : 'nav.menu.expandSpace'),
       },
       { id: 'space.newRoom', label: t('nav.menu.newRoomInSpace') },
-      separator('space-sep'),
-      { id: 'settings', label: t('room.settings') },
-      { id: 'remark', label: t('chat.editRemark') },
-      { id: 'notify', label: muted ? t('chat.unmute') : t('chat.mute') },
-      { id: 'read', label: t('nav.menu.markRead') },
-    ]
-  }
-  const canMutateRoom = !model.archived && !model.migrated
-  const items: RowMenuEntry[] = [{ id: 'open', label: t('nav.menu.open'), disabled: model.active }]
-  if (model.kind === 'room') {
-    items.push({ id: 'settings', label: t('room.settings') })
-    if (canMutateRoom) {
-      items.push({ id: 'invite', label: t('room.invite.title') })
-    }
-  }
-  items.push(
+    )
+  x.push({ id: 'settings', label: t('room.settings') })
+  if (m.kind === 'room' && !m.archived && !m.migrated)
+    x.push({ id: 'invite', label: t('room.invite.title') })
+  x.push(
     { id: 'remark', label: t('chat.editRemark') },
-    { id: 'notify', label: muted ? t('chat.unmute') : t('chat.mute') },
-    { id: 'read', label: t('nav.menu.markRead'), disabled: model.unread === 0 },
+    { id: 'notify', label: t(m.level === 'off' ? 'chat.unmute' : 'chat.mute') },
+    { id: 'read', label: t('nav.menu.markRead'), disabled: m.unread === 0 },
   )
-  if (model.kind === 'room' && canMutateRoom) {
-    items.push(separator('room-danger-sep'), { id: 'leave', label: t('room.leave'), danger: true })
-    if (model.role === 'owner') {
-      items.push({ id: 'delete', label: t('room.delete'), danger: true })
-    }
+  if (m.kind === 'room' && !m.archived && !m.migrated) {
+    x.push({ id: 'leave', label: t('room.leave'), danger: true })
+    if (m.role === 'owner') x.push({ id: 'delete', label: t('room.delete'), danger: true })
   }
-  return items
+  return x
 }

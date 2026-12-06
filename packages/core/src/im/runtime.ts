@@ -200,7 +200,11 @@ class Runtime implements ImRuntime {
         'IM_CAPABILITIES_INVALID',
       )
     if (next.capabilities.host) next.capabilities.participant = true
-    if (!Number.isInteger(next.max_auto_hops) || next.max_auto_hops < 0 || next.max_auto_hops > 1000)
+    if (
+      !Number.isInteger(next.max_auto_hops) ||
+      next.max_auto_hops < 0 ||
+      next.max_auto_hops > 1000
+    )
       throw new ImTransportError('invalid max_auto_hops', 400, 'IM_SETTINGS_INVALID')
     if (
       !Number.isFinite(next.wait_timeout_ms) ||

@@ -2,7 +2,7 @@ import * as React from 'react'
 import en from '../../locale/en.json' with { type: 'json' }
 import zh from '../../locale/zh.json' with { type: 'json' }
 import { CoworkerSettings } from './components/settings.js'
-import { CoworkerToastOverlay, CoworkerWorkbench } from './components/workbench.js'
+import { CoworkerWorkbench } from './components/workbench.js'
 import { sharedCss } from './components/ui.js'
 import { translate } from './i18n.js'
 import { CoworkerStore } from './store.js'
@@ -10,32 +10,7 @@ import type { ClientContext, CoworkerUiState } from './types.js'
 
 const PLUGIN_ID = '@virtualbeings/dsh-plugin-coworker'
 const EVENT_PATH = '/coworker/events'
-const EVENT_TYPES = [
-  'coworker.ready',
-  'coworker.message',
-  'coworker.notify',
-  'coworker.room.message',
-  'coworker.room.read_cursor',
-  'coworker.room.deleted',
-  'coworker.room.updated',
-  'coworker.room.archived',
-  'coworker.room.message.edited',
-  'coworker.room.message.recalled',
-  'coworker.room.message.reaction',
-  'coworker.room.announcement.updated',
-  'coworker.room.board.updated',
-  'coworker.room.member.changed',
-  'coworker.room.read_receipts',
-  'coworker.room.typing',
-  'coworker.room.migrated',
-  'coworker.migration.request',
-  'coworker.migration.progress',
-  'coworker.peer.invite',
-  'coworker.peers.updated',
-  'coworker.attention.updated',
-  'coworker.status',
-  'coworker.unread',
-] as const
+const EVENT_TYPES = ['coworker.ready', 'im.event', 'workbench.status'] as const
 
 interface SlotHookProps {
   t: (key: string, vars?: Record<string, string | number>) => string
@@ -166,47 +141,12 @@ function SettingsSlot(props: {
   })
 }
 
-function OverlaySlot(props: {
-  t: SlotHookProps['t']
-  useToasts: <T>(selector: (state: CoworkerUiState) => T) => T
-  actions: CoworkerStore
-  openPanel?: () => void
-}): React.ReactElement {
-  return React.createElement(CoworkerToastOverlay, {
-    t: props.t,
-    useToasts: props.useToasts,
-    actions: props.actions,
-    ...(props.openPanel ? { openPanel: props.openPanel } : {}),
-  })
-}
-
 function buildPlugin(ctx: ClientContext): {
   name: string
   inject: string[]
   apply(context: ClientContext): void
 } {
-  const store = new CoworkerStore(ctx, {
-    notify: (toast) => {
-      const notifications = (store.getSnapshot().config?.['notifications'] ?? {}) as Record<
-        string,
-        unknown
-      >
-      if (notifications['browser'] !== true) return
-      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
-      try {
-        const notification = new Notification(`${toast.actorName ?? toast.coworkerName}`, {
-          body: toast.text,
-          tag: `coworker-${toast.id}`,
-        })
-        notification.onclick = () => {
-          ctx.layout?.selectPanel('coworker')
-          store.navigateToast(toast)
-        }
-      } catch {
-        // Desktop shells may reject notifications; toasts still render.
-      }
-    },
-  })
+  const store = new CoworkerStore(ctx)
   return {
     name: PLUGIN_ID,
     inject: ['slots', 'connection', 'locale', 'layout'],
@@ -236,13 +176,6 @@ function buildPlugin(ctx: ClientContext): {
         }
       }, 'coworker: styles')
 
-      const openPanel = (): void => {
-        try {
-          context.layout?.selectPanel('coworker')
-        } catch {
-          // The main panel may not be registered while another bundle reloads.
-        }
-      }
       const slotDisposers = new Set<() => void>()
       const chatSlotDisposers = new Set<() => void>()
       let chatSlotsMounted = false
@@ -302,18 +235,6 @@ function buildPlugin(ctx: ClientContext): {
             inject: () => ({ hooks: { coworker: store }, actions: store }),
           },
           PanelSlot as never,
-          true,
-        )
-        registerSlot(
-          'shell.overlay',
-          {
-            name: 'shell.overlay',
-            id: 'coworker-toast',
-            order: 500,
-            locale: 'coworker',
-            inject: () => ({ hooks: { toasts: store }, actions: store, openPanel }),
-          },
-          OverlaySlot as never,
           true,
         )
       }

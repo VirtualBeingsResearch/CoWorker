@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ClientMessageStore } from '../src/host/storage/clientStore.js'
 import {
   ProactiveHub,
   type HubEvent,
@@ -38,7 +37,6 @@ function status(id: string, online = true): CoworkerConnectionStatus {
     approvalsReviewer: 'user',
     actorId: id,
     local: null,
-    nodeId: null,
   }
 }
 
@@ -331,277 +329,36 @@ function messageFor(id: string, extra: Record<string, unknown> = {}): ProactiveM
   }
 }
 
-describe('proactive hub', () => {
-  it('tracks unread counts, streams events, and routes commands', async () => {
+describe('workbench event routing', () => {
+  it('routes commands and session replies without exposing transcripts', async () => {
+    const onCommand = vi.fn()
+    const onSessionMessage = vi.fn().mockResolvedValue(true)
+    const onMessage = vi.fn()
+    const hub = new ProactiveHub({ onCommand, onSessionMessage, onMessage })
     const events: HubEvent[] = []
-    const commands: Array<{ id: string; payload: Record<string, unknown> }> = []
-    const bridged: ProactiveMessage[] = []
-    const hub = new ProactiveHub({
-      toast: true,
-      displayName: (id) => (id === 'alpha' ? 'Alpha' : id),
-      broadcast: (event) => events.push(event),
-      onCommand: (id, payload) => {
-        commands.push({ id, payload })
-      },
-      onMessage: (message) => {
-        bridged.push(message)
-      },
-    })
+    hub.subscribe((event) => events.push(event))
     hub.setStatus('alpha', 'online')
-    await hub.ingest('alpha', {
+    const command = {
       type: 'chat.reply',
-      actor: 'main',
-      content: 'Hello from the main line',
-      timestamp: '2026-01-02T00:00:00.000Z',
-    })
-    await hub.ingest('alpha', {
-      type: 'chat.reply',
-      actor: 'sprite:writer',
-      content: 'Sprite speaking',
-      conversation_id: 'sprite:writer',
-    })
-    await hub.ingest('alpha', {
-      type: 'chat.reply',
-      actor: 'bubble:bbl_1',
-      content: 'Bubble takeover',
-      extra: { bubble: { id: 'bbl_1', kind: 'reply' } },
-    })
-    expect(hub.messages('alpha', 'main')).toHaveLength(1)
-    expect(hub.messages('alpha', 'sprite:writer')).toHaveLength(1)
-    expect(hub.messages('alpha', 'bubble:bbl_1')).toHaveLength(1)
-    expect(hub.unreadFor('alpha')).toBe(3)
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
-    expect(bridged).toHaveLength(3)
-
-    hub.markRead('alpha', 'main')
-    expect(hub.unreadFor('alpha')).toBe(2)
-
-    await hub.ingest('alpha', {
-      type: 'chat.reply',
-      actor: 'main',
-      conversation_id: 'room:alpha',
-      content: '',
-      extra: { operation: 'list_conversations', request_id: 'r1' },
-    })
-    expect(commands).toHaveLength(1)
-    expect(hub.messages('alpha', 'room:alpha')).toHaveLength(0)
-
-    await hub.ingest('alpha', {
-      type: 'room.message',
-      data: {
-        room: {
-          id: 'frontend',
-          name: 'Frontend',
-          description: '',
-          members: [{ id: 'main', kind: 'main', display_name: 'Main' }],
-          default_unmentioned_policy: 'main_only',
-          max_auto_hops: 2,
-          updated_at: '2026-01-02T00:00:00.000Z',
-        },
-        message: {
-          id: 1,
-          seq: 1,
-          message_id: 'msg-1',
-          speaker_kind: 'main',
-          speaker_id: 'main',
-          speaker_name: 'Main',
-          content: 'Room hello',
-          created_at: '2026-01-02T00:00:00.000Z',
-          mentions: [],
-          attachments: [],
-          extra: {},
-        },
-        mentions: [],
-      },
-    })
-    expect(hub.rooms('alpha')).toHaveLength(1)
-    expect(hub.roomMessages('alpha', 'frontend')).toHaveLength(1)
-    expect(hub.unreadByChannel('alpha')['room:frontend']).toBe(1)
-
-    await hub.ingest('alpha', {
-      type: 'attention.updated',
-      data: { owner_id: 'main', policy: { version: 3, active_focus: ['room'] } },
-    })
-    expect(hub.attention('alpha')?.['version']).toBe(3)
-    expect(hub.baseline()['totalUnread']).toBe(3)
-  })
-
-  it('never leaks command prompts into chat tabs or toasts', async () => {
-    const events: HubEvent[] = []
-    const commands: Array<Record<string, unknown>> = []
-    const hub = new ProactiveHub({
-      toast: true,
-      broadcast: (event) => events.push(event),
-      onCommand: (_id, payload) => {
-        commands.push(payload)
-      },
-    })
-    await hub.ingest('alpha', {
-      type: 'chat.reply',
-      actor: 'main',
-      conversation_id: 'main',
-      content: 'Please start a local agent',
-      extra: {
-        operation: 'start_local_agent',
-        request_id: 'r1',
-        prompt: 'Please start a local agent',
-      },
-    })
-    expect(commands).toHaveLength(1)
-    expect(hub.messages('alpha', 'main')).toHaveLength(0)
-    expect(hub.unreadFor('alpha')).toBe(0)
-    expect(events.some((event) => event.type === 'coworker.message')).toBe(false)
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
-  })
-
-  it('routes a direct local-session conversation to onSessionMessage instead of human chat', async () => {
-    const events: HubEvent[] = []
-    const routed: Array<{ coworkerId: string; payload: Record<string, unknown> }> = []
-    const hub = new ProactiveHub({
-      toast: true,
-      broadcast: (event) => events.push(event),
-      onSessionMessage: (coworkerId, payload) => {
-        routed.push({ coworkerId, payload })
-        return true
-      },
-    })
-    await hub.ingest('alpha', {
-      type: 'chat.reply',
-      actor: 'main',
-      conversation_id: 'session-42',
-      content: 'status?',
-    })
-    expect(routed).toHaveLength(1)
-    expect(routed[0]!.payload['conversation_id']).toBe('session-42')
-    expect(hub.messages('alpha', 'session-42')).toHaveLength(0)
-    expect(events.some((event) => event.type === 'coworker.message')).toBe(false)
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
-
-    // A frame the session handler declines still becomes an ordinary chat message.
-    const fallbackHub = new ProactiveHub({ toast: true, onSessionMessage: () => false })
-    await fallbackHub.ingest('alpha', {
-      type: 'chat.reply',
-      actor: 'main',
-      conversation_id: 'session-42',
-      content: 'hello',
-    })
-    expect(fallbackHub.messages('alpha', 'session-42')).toHaveLength(1)
-  })
-})
-
-describe('proactive hub mute', () => {
-  function roomFrame(
-    content: string,
-    mentions: readonly string[] = [],
-    extra: Record<string, unknown> = {},
-    messageId = `m-${Math.random().toString(36).slice(2)}`,
-  ): Record<string, unknown> {
-    return {
-      type: 'room.message',
-      data: {
-        room: {
-          id: 'frontend',
-          name: 'Frontend',
-          description: '',
-          members: [
-            { id: 'user', kind: 'user', display_name: 'Alice' },
-            { id: 'main', kind: 'main', display_name: 'Main' },
-          ],
-          default_unmentioned_policy: 'member_modes',
-          max_auto_hops: 0,
-          updated_at: '2026-01-02T00:00:00.000Z',
-        },
-        message: {
-          message_id: messageId,
-          speaker_kind: 'main',
-          speaker_id: 'main',
-          speaker_name: 'Main',
-          content,
-          created_at: '2026-01-02T00:00:00.000Z',
-          attachments: [],
-          extra,
-        },
-        mentions,
-      },
+      content: 'secret prompt',
+      extra: { operation: 'start_local_agent' },
     }
-  }
-
-  it('keeps a mentions-only room quiet while still delivering the message', async () => {
-    const events: HubEvent[] = []
-    const hub = new ProactiveHub({
-      channelNotifications: { 'alpha::room:frontend': 'mentions' },
-      userName: 'Alice',
-      broadcast: (event) => events.push(event),
-    })
-    await hub.ingest('alpha', roomFrame('regular room chatter', [], {}, 'm1'))
-    expect(hub.roomMessages('alpha', 'frontend')).toHaveLength(1)
-    expect(events.some((event) => event.type === 'coworker.room.message')).toBe(true)
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
-
-    await hub.ingest('alpha', roomFrame('@Alice can you look?', ['user'], {}, 'm2'))
-    const mentionNotify = events.find(
-      (event) => event.type === 'coworker.notify' && event.data.mentioned === true,
+    await hub.ingest('alpha', command)
+    expect(onCommand).toHaveBeenCalledWith('alpha', command)
+    const reply = { type: 'chat.reply', conversation_id: 'session-42', content: 'private reply' }
+    await hub.ingest('alpha', reply)
+    expect(onSessionMessage).toHaveBeenCalledWith('alpha', reply)
+    await hub.ingest('alpha', { type: 'room.message', data: { message: 'private room message' } })
+    expect(onMessage).not.toHaveBeenCalled()
+    expect(hub.baseline()).toEqual({ coworkers: [{ coworkerId: 'alpha', status: 'online' }] })
+    expect(events).toEqual([
+      { type: 'workbench.status', data: { coworkerId: 'alpha', status: 'online' } },
+    ])
+    await hub.ingest('alpha', { type: 'chat.reply', content: 'agent waiter response' })
+    expect(onMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ coworkerId: 'alpha', text: 'agent waiter response' }),
     )
-    expect(mentionNotify).toBeDefined()
-
-    events.length = 0
-    await hub.ingest('alpha', roomFrame('@所有人 please read', [], {}, 'm3'))
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
-
-    events.length = 0
-    await hub.ingest('alpha', roomFrame('@all standup now', [], {}, 'm4'))
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
-
-    events.length = 0
-    await hub.ingest('alpha', roomFrame('everyone please read', [], { mention_all: true }, 'm5'))
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
-  })
-
-  it('downgrades @all to an ordinary message when the room ignores it', async () => {
-    const events: HubEvent[] = []
-    const hub = new ProactiveHub({
-      channelNotifications: { 'alpha::room:frontend': 'mentions' },
-      silentMentionAll: ['alpha::room:frontend'],
-      userName: 'Alice',
-      broadcast: (event) => events.push(event),
-    })
-    await hub.ingest(
-      'alpha',
-      roomFrame('@所有人 please read', ['user'], { mention_all: true }, 'm1'),
-    )
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
-
-    await hub.ingest('alpha', roomFrame('@Alice direct', ['user'], {}, 'm2'))
-    expect(
-      events.some((event) => event.type === 'coworker.notify' && event.data.mentioned === true),
-    ).toBe(true)
-  })
-
-  it('silences a room entirely at the off level', async () => {
-    const events: HubEvent[] = []
-    const hub = new ProactiveHub({
-      channelNotifications: { 'alpha::room:frontend': 'off' },
-      userName: 'Alice',
-      broadcast: (event) => events.push(event),
-    })
-    await hub.ingest('alpha', roomFrame('@Alice can you look?', ['user'], {}, 'm1'))
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
-    expect(hub.roomMessages('alpha', 'frontend')).toHaveLength(1)
-  })
-
-  it('mutes chat notifications but re-enables them after applyConfig', async () => {
-    const events: HubEvent[] = []
-    const hub = new ProactiveHub({
-      channelNotifications: { 'alpha::main': 'mentions' },
-      broadcast: (event) => events.push(event),
-    })
-    await hub.ingest('alpha', { type: 'chat.reply', actor: 'main', content: 'quiet hello' })
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(false)
-    expect(hub.messages('alpha', 'main')).toHaveLength(1)
-
-    hub.applyConfig({ channelNotifications: {} })
-    await hub.ingest('alpha', { type: 'chat.reply', actor: 'main', content: 'audible hello' })
-    expect(events.some((event) => event.type === 'coworker.notify')).toBe(true)
+    expect(events).toHaveLength(1)
   })
 })
 
@@ -1570,210 +1327,6 @@ describe('agent orchestrator tools and approvals', () => {
       actorName: 'Changgeng',
     })
     orchestrator.dispose()
-  })
-})
-
-describe('ProactiveHub local persistence and Phase 1B events', () => {
-  const stores: ClientMessageStore[] = []
-  afterEach(() => {
-    while (stores.length > 0) stores.pop()!.close()
-  })
-
-  const room = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-    id: 'room-1',
-    name: 'Room One',
-    description: '',
-    members: [
-      { id: 'user', kind: 'user', role: 'owner', display_name: 'Alice' },
-      { id: 'main', kind: 'main', role: 'member', display_name: 'Atlas' },
-    ],
-    default_unmentioned_policy: 'member_modes',
-    max_auto_hops: 2,
-    updated_at: '2026-01-02T00:00:00.000Z',
-    kind: 'group',
-    ...overrides,
-  })
-
-  const rawMessage = (
-    id: string,
-    overrides: Record<string, unknown> = {},
-  ): Record<string, unknown> => ({
-    message_id: id,
-    seq: 1,
-    speaker_kind: 'main',
-    speaker_id: 'main',
-    speaker_name: 'Atlas',
-    content: `body ${id}`,
-    created_at: '2026-01-02T00:00:01.000Z',
-    mentions: [],
-    attachments: [],
-    extra: {},
-    ...overrides,
-  })
-
-  it('persists messages and rehydrates a cold cache after a restart', async () => {
-    const store = new ClientMessageStore(':memory:')
-    stores.push(store)
-    const first = new ProactiveHub({ store })
-    await first.ingest('c1', {
-      type: 'room.message',
-      data: { room: room(), message: rawMessage('m1'), mentions: [] },
-    })
-    expect(store.listMessages('c1', 'room:room-1')).toHaveLength(1)
-    expect(first.roomMessages('c1', 'room-1')).toHaveLength(1)
-
-    // A new Host process starts with an empty in-memory cache but the same DB.
-    const second = new ProactiveHub({ store })
-    const hydrated = second.roomMessages('c1', 'room-1')
-    expect(hydrated.map((message) => message.id)).toEqual(['m1'])
-    expect(second.rooms('c1').map((item) => item.id)).toContain('room-1')
-  })
-
-  it('ingests every Phase 1B SSE event and updates the durable cache', async () => {
-    const store = new ClientMessageStore(':memory:')
-    stores.push(store)
-    const hub = new ProactiveHub({ store })
-    const events: HubEvent[] = []
-    hub.subscribe((event) => events.push(event))
-
-    await hub.ingest('c1', {
-      type: 'room.message',
-      data: { room: room(), message: rawMessage('m1'), mentions: [] },
-    })
-    await hub.ingest('c1', {
-      type: 'room.updated',
-      data: { room: room({ name: 'Renamed' }) },
-    })
-    await hub.ingest('c1', {
-      type: 'room.message.edited',
-      data: {
-        room: room(),
-        message: rawMessage('m1', {
-          content: 'edited body',
-          edited_at: '2026-01-02T01:00:00.000Z',
-          edit_version: 1,
-          edit_history: [
-            {
-              version: 1,
-              content: 'edited body',
-              edited_at: '2026-01-02T01:00:00.000Z',
-              edited_by: 'main',
-            },
-          ],
-        }),
-      },
-    })
-    await hub.ingest('c1', {
-      type: 'room.message.reaction',
-      data: {
-        room: room(),
-        message: rawMessage('m1', { reactions: { '👍': ['user'] } }),
-        emoji: '👍',
-        actor_id: 'user',
-        added: true,
-      },
-    })
-    await hub.ingest('c1', {
-      type: 'room.announcement.updated',
-      data: {
-        room: room({
-          announcement: {
-            content: 'Heads up',
-            updated_by: 'user',
-            updated_by_name: 'Alice',
-            updated_at: '2026-01-02T02:00:00.000Z',
-            version: 1,
-          },
-        }),
-        announcement: { content: 'Heads up', version: 1 },
-      },
-    })
-    await hub.ingest('c1', {
-      type: 'room.board.updated',
-      data: {
-        room: room(),
-        board: [{ id: 'b1', title: 'Plan', status: 'todo', content: '' }],
-      },
-    })
-    await hub.ingest('c1', {
-      type: 'room.member.changed',
-      data: { room: room(), action: 'invited', member_id: 'sprite:s1' },
-    })
-    await hub.ingest('c1', {
-      type: 'room.read_receipts',
-      data: {
-        room_id: 'room-1',
-        cursors: [
-          {
-            member_id: 'main',
-            owner_id: 'main',
-            last_read_seq: 1,
-            updated_at: '2026-01-02T03:00:00.000Z',
-          },
-        ],
-      },
-    })
-    await hub.ingest('c1', {
-      type: 'room.typing',
-      data: {
-        room_id: 'room-1',
-        actor_id: 'main',
-        actor_name: 'Atlas',
-        active: true,
-        timestamp: '2026-01-02T03:00:01.000Z',
-      },
-    })
-    await hub.ingest('c1', {
-      type: 'room.message.recalled',
-      data: {
-        room: room(),
-        message: rawMessage('m1', {
-          content: '',
-          recalled_at: '2026-01-02T04:00:00.000Z',
-          recalled_by: 'user',
-        }),
-      },
-    })
-
-    const types = events.map((event) => event.type)
-    for (const expected of [
-      'coworker.room.updated',
-      'coworker.room.message.edited',
-      'coworker.room.message.reaction',
-      'coworker.room.announcement.updated',
-      'coworker.room.board.updated',
-      'coworker.room.member.changed',
-      'coworker.room.read_receipts',
-      'coworker.room.typing',
-      'coworker.room.message.recalled',
-    ]) {
-      expect(types, expected).toContain(expected)
-    }
-    const stored = store.listMessages('c1', 'room:room-1')[0]!
-    expect(stored.text).toBe('')
-    expect(stored.recalledAt).toBe('2026-01-02T04:00:00.000Z')
-    expect(hub.rooms('c1')[0]?.announcement?.['content']).toBe('Heads up')
-    expect(hub.rooms('c1')[0]?.board).toHaveLength(1)
-
-    await hub.ingest('c1', { type: 'room.deleted', data: { room_id: 'room-1' } })
-    expect(store.listMessages('c1', 'room:room-1')).toHaveLength(0)
-  })
-
-  it('archives a left/kicked room locally without dropping its transcript', async () => {
-    const store = new ClientMessageStore(':memory:')
-    stores.push(store)
-    const hub = new ProactiveHub({ store })
-    const events: HubEvent[] = []
-    hub.subscribe((event) => events.push(event))
-    await hub.ingest('c1', {
-      type: 'room.message',
-      data: { room: room(), message: rawMessage('m1'), mentions: [] },
-    })
-    hub.archiveRoom('c1', 'room-1', 'left')
-    expect(store.isArchived('c1', 'room:room-1')).toBe(true)
-    expect(store.listMessages('c1', 'room:room-1')).toHaveLength(1)
-    expect(events.some((event) => event.type === 'coworker.room.archived')).toBe(true)
-    expect(hub.rooms('c1')[0]?.archivedReason).toBe('left')
   })
 })
 

@@ -10,15 +10,10 @@ export interface ChecklistItemStatus {
 
 /** Derive live getting-started progress directly from the current workbench snapshot. */
 export function computeChecklistStatus(state: CoworkerUiState): ChecklistItemStatus[] {
-  const hasProfile = state.userProfile.name.trim().length > 0
-  const hasOnlineCoworker = state.coworkers.some((coworker) => coworker.online)
-  const hasRoom = Object.values(state.details).some((detail) =>
-    detail.rooms.some((room) => !room.archivedReason),
-  )
-  const hasTrustedPeer = Object.values(state.peersByCoworker).some((entry) =>
-    entry.peers.some((peer) => peer.enabled),
-  )
-  const hasMultiNode = state.coworkers.length >= 2 && hasTrustedPeer
+  const hasProfile = (state.userProfile?.name ?? '').trim().length > 0
+  const hasOnlineCoworker = (state.coworkers ?? []).some((coworker) => coworker.online)
+  const hasRoom = (state.imRooms ?? []).length > 0
+  const hasMultiNode = (state.imPeers ?? []).some((peer) => peer.enabled !== false)
 
   return [
     { id: 'profile', done: hasProfile },

@@ -179,6 +179,8 @@ describe('DSH plugin build artifacts', () => {
     expect(source).not.toMatch(/<details\b/)
     expect(source).not.toMatch(/createElement\(\s*['"]details['"]/)
     expect(source).not.toMatch(/type:\s*['"]checkbox['"]/)
+    expect(source).not.toMatch(/from\s+['"]@virtualbeings\/im-proto\/(?:node|storage-sqlite)['"]/)
+    expect(client).not.toMatch(/node:(?:crypto|fs|sqlite|http|path)/i)
   })
 
   it('emits a standalone Host module with workspace packages inlined', () => {
