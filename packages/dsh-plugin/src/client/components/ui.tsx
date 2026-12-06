@@ -305,6 +305,16 @@ export function EditIcon(props: IconProps): React.ReactElement {
   )
 }
 
+/** Open-book glyph used for the always-accessible Getting Started Guide. */
+export function GuideIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M2 3.25h4.25A1.75 1.75 0 0 1 8 5v8.25a1.5 1.5 0 0 0-1.5-1.5H2Z" />
+      <path d="M14 3.25H9.75A1.75 1.75 0 0 0 8 5v8.25a1.5 1.5 0 0 1 1.5-1.5H14Z" />
+    </StrokeIcon>
+  )
+}
+
 export type ButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'className'> & {
   primary?: boolean
   danger?: boolean
@@ -1689,5 +1699,142 @@ export const sharedCss = `
   line-height: 16px;
   resize: vertical;
   overflow: auto;
+}
+
+.cw-guide-page {
+  max-width: 820px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 20px 24px 32px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.cw-guide-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cw-guide-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-guide-section-subtitle {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  margin-top: 2px;
+}
+.cw-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+.cw-guide-concept-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l3));
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  box-sizing: border-box;
+}
+.cw-guide-concept-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-guide-concept-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-layer-2, #eef0f4);
+  color: var(--dsw-alias-brand-primary, #4d6bfe);
+  flex: 0 0 auto;
+}
+.cw-guide-concept-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cw-guide-concept-item {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.cw-guide-concept-item strong {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+.cw-guide-checklist-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-base, #ffffff);
+  flex-wrap: wrap;
+}
+.cw-guide-checklist-item.is-done {
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  opacity: 0.85;
+}
+.cw-guide-step-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1.5px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.35));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+.cw-guide-step-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cw-guide-step-pill {
+  height: 4px;
+  flex: 1;
+  border-radius: 999px;
+  background: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+}
+.cw-guide-step-pill.is-active {
+  background: var(--dsw-alias-brand-primary, #4d6bfe);
+}
+.cw-empty-quick-card {
+  margin: 14px auto 0;
+  max-width: 560px;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l3));
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  box-sizing: border-box;
+}
+.cw-empty-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 `

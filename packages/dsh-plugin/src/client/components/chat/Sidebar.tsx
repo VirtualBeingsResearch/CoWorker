@@ -20,6 +20,7 @@ import {
   ChannelIcon,
   CheckboxControl,
   Field,
+  GuideIcon,
   IconButton,
   Select,
   SpaceIcon,
@@ -156,8 +157,10 @@ export function Sidebar(props: {
   actions: CoworkerStore
   /** Open a conversation first, then its room drawer (settings or invite). */
   onOpenRoomDrawer?: (coworkerId: string, channelId: string, mode: 'settings' | 'invite') => void
+  /** Incremented by parent views (guide, onboarding, empty state) to open room creation. */
+  createRoomSignal?: number
 }): React.ReactElement {
-  const { t, state, actions } = props
+  const { t, state, actions, createRoomSignal } = props
   const [creating, setCreating] = React.useState(false)
   const [roomName, setRoomName] = React.useState('')
   const [roomDescription, setRoomDescription] = React.useState('')
@@ -230,6 +233,12 @@ export function Sidebar(props: {
     setFormError(null)
     setCreating(true)
   }
+
+  React.useEffect(() => {
+    if (!createRoomSignal) return
+    if (state.coworkers.length === 0) return
+    openCreate()
+  }, [createRoomSignal])
 
   const directEntries: DirectEntry[] = []
   const roomEntries: RoomEntry[] = []
@@ -349,11 +358,7 @@ export function Sidebar(props: {
     return self ? memberRole(self) : 'owner'
   }
 
-  const openAliasEditor = (
-    coworkerId: string,
-    channel: ChannelView,
-    label: string,
-  ): void => {
+  const openAliasEditor = (coworkerId: string, channel: ChannelView, label: string): void => {
     const key = channelKey(coworkerId, channel.id)
     setAliasEditor({ coworkerId, channelId: channel.id, label, roomName: label })
     setAliasDraft(channel.alias || state.channelAliases[key] || '')
@@ -1018,8 +1023,7 @@ export function Sidebar(props: {
             state.pendingMigrationRequests.map((entry) => {
               const requestKey = `${entry.coworkerId}::${entry.request.request_id}`
               const busy = migrationBusy === requestKey
-              const newHost =
-                entry.request.new_host_name || entry.request.new_host_node_id
+              const newHost = entry.request.new_host_name || entry.request.new_host_node_id
               return React.createElement(
                 'div',
                 { key: requestKey, className: 'cw-invite-card' },
@@ -1054,11 +1058,7 @@ export function Sidebar(props: {
                       primary: true,
                       disabled: busy,
                       onClick: () =>
-                        void respondMigration(
-                          entry.coworkerId,
-                          entry.request.request_id,
-                          'accept',
-                        ),
+                        void respondMigration(entry.coworkerId, entry.request.request_id, 'accept'),
                     },
                     t('migration.accept'),
                   ),
@@ -1161,7 +1161,12 @@ export function Sidebar(props: {
               { style: { display: 'flex', gap: 6 } },
               React.createElement(
                 Button,
-                { small: true, primary: true, disabled: aliasSaving, onClick: () => void saveAlias() },
+                {
+                  small: true,
+                  primary: true,
+                  disabled: aliasSaving,
+                  onClick: () => void saveAlias(),
+                },
                 aliasSaving ? t('settings.saving') : t('settings.save'),
               ),
               React.createElement(
@@ -1193,9 +1198,7 @@ export function Sidebar(props: {
                 flexDirection: 'column',
                 gap: 8,
                 padding: 10,
-                ...(roomPrompt.kind === 'delete'
-                  ? { borderColor: colors.danger }
-                  : {}),
+                ...(roomPrompt.kind === 'delete' ? { borderColor: colors.danger } : {}),
               },
             },
             React.createElement(
@@ -1462,29 +1465,49 @@ export function Sidebar(props: {
         : null,
     ),
     rowMenu && rowMenuSpec
-      ? React.createElement(
-          Menu,
-          {
-            key: `cw-row-menu-${rowMenu.seq}`,
-            open: true,
-            contextual: true,
-            autoFocus: true,
-            portal: true,
-            anchor: null,
-            anchorPoint: { x: rowMenu.x, y: rowMenu.y },
-            items: rowMenuSpec.items,
-            onClose: () => setRowMenu(null),
-            onSelect: (id: string) => {
-              const run = rowMenuSpec.run
-              setRowMenu(null)
-              run(id)
-            },
+      ? React.createElement(Menu, {
+          key: `cw-row-menu-${rowMenu.seq}`,
+          open: true,
+          contextual: true,
+          autoFocus: true,
+          portal: true,
+          anchor: null,
+          anchorPoint: { x: rowMenu.x, y: rowMenu.y },
+          items: rowMenuSpec.items,
+          onClose: () => setRowMenu(null),
+          onSelect: (id: string) => {
+            const run = rowMenuSpec.run
+            setRowMenu(null)
+            run(id)
           },
-        )
+        })
       : null,
     React.createElement(
       'div',
-      { style: { flex: '0 0 auto', padding: 8, borderTop: `0.5px solid ${colors.border}` } },
+      {
+        style: {
+          flex: '0 0 auto',
+          padding: 8,
+          borderTop: `0.5px solid ${colors.border}`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2,
+        },
+      },
+      React.createElement(
+        Button,
+        {
+          variant: 'ghost',
+          className: `cw-nav-row${state.view === 'guide' ? ' is-active' : ''}`,
+          onClick: () => actions.setView('guide'),
+        },
+        React.createElement(
+          'span',
+          { className: 'cw-nav-icon' },
+          React.createElement(GuideIcon, { size: 15 }),
+        ),
+        t('guide.open'),
+      ),
       React.createElement(
         Button,
         {

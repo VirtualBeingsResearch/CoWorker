@@ -41,6 +41,7 @@ import {
   EmptyState,
   ErrorBanner,
   Field,
+  GuideIcon,
   IconButton,
   Select,
   StatusDot,
@@ -1180,6 +1181,8 @@ export function CoworkerSettings(props: {
   const [userName, setUserName] = React.useState('')
   const [userNameSaved, setUserNameSaved] = React.useState(false)
   const [userNameSaving, setUserNameSaving] = React.useState(false)
+  const [guideBusy, setGuideBusy] = React.useState(false)
+  const [guideNotice, setGuideNotice] = React.useState<string | null>(null)
   const [status, setStatus] = React.useState<string | null>(null)
   const [dirty, setDirty] = React.useState(false)
   const [busy, setBusy] = React.useState<Record<string, BusyAction>>({})
@@ -1317,6 +1320,36 @@ export function CoworkerSettings(props: {
       setPageError(t('settings.actionFailed', { message: errorMessage(error) }))
     } finally {
       setUserNameSaving(false)
+    }
+  }
+
+  const restartGuideFromSettings = async (): Promise<void> => {
+    if (guideBusy) return
+    setGuideBusy(true)
+    setPageError(null)
+    try {
+      await actions.restartGuide()
+      setGuideNotice(t('settings.guide.restarted'))
+    } catch (error) {
+      setPageError(t('settings.actionFailed', { message: errorMessage(error) }))
+    } finally {
+      setGuideBusy(false)
+    }
+  }
+
+  const toggleChecklistFromSettings = async (dismissed: boolean): Promise<void> => {
+    if (guideBusy) return
+    setGuideBusy(true)
+    setPageError(null)
+    try {
+      await actions.setChecklistDismissed(dismissed)
+      setGuideNotice(
+        dismissed ? t('settings.guide.checklistSkipped') : t('settings.guide.checklistRestored'),
+      )
+    } catch (error) {
+      setPageError(t('settings.actionFailed', { message: errorMessage(error) }))
+    } finally {
+      setGuideBusy(false)
     }
   }
 
@@ -1737,6 +1770,93 @@ export function CoworkerSettings(props: {
       userNameSaved
         ? React.createElement(Badge, { tone: 'success' }, t('settings.userNameSaved'))
         : null,
+    ),
+    React.createElement(
+      'section',
+      {
+        className: 'cw-card',
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+        },
+      },
+      React.createElement(
+        'div',
+        { style: { flex: '1 1 240px', minWidth: 0 } },
+        React.createElement(
+          'div',
+          {
+            style: {
+              fontSize: 14,
+              fontWeight: 500,
+              lineHeight: '20px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            },
+          },
+          React.createElement(GuideIcon, { size: 15 }),
+          t('settings.guide.title'),
+        ),
+        React.createElement(
+          'div',
+          {
+            style: {
+              fontSize: 12,
+              lineHeight: '18px',
+              color: colors.labelSecondary,
+              marginTop: 2,
+            },
+          },
+          t('settings.guide.desc'),
+        ),
+      ),
+      React.createElement(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+        React.createElement(
+          Button,
+          {
+            small: true,
+            variant: 'outline',
+            icon: React.createElement(GuideIcon, { size: 14 }),
+            disabled: guideBusy,
+            onClick: () => {
+              actions.setView('guide')
+              setGuideNotice(t('settings.guide.opened'))
+            },
+          },
+          t('settings.guide.open'),
+        ),
+        React.createElement(
+          Button,
+          {
+            small: true,
+            primary: true,
+            icon: React.createElement(IconRefreshOutlineRegular, { size: 14 }),
+            disabled: guideBusy,
+            onClick: () => void restartGuideFromSettings(),
+          },
+          t('settings.guide.restart'),
+        ),
+        React.createElement(
+          Button,
+          {
+            small: true,
+            variant: 'ghost',
+            disabled: guideBusy,
+            onClick: () =>
+              void toggleChecklistFromSettings(state.userProfile.checklistDismissed !== true),
+          },
+          state.userProfile.checklistDismissed === true
+            ? t('guide.checklist.restore')
+            : t('guide.checklist.skip'),
+        ),
+        guideNotice ? React.createElement(Badge, { tone: 'success' }, guideNotice) : null,
+      ),
     ),
     React.createElement(ErrorBanner, {
       message: pageError ?? state.error,

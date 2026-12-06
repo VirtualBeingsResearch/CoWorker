@@ -41,6 +41,8 @@ export function MessageList(props: {
   onDownload: (message: UiMessage, attachment: Record<string, unknown>) => void
   /** Search/thread jump target; changing it scrolls to that message. */
   focusMessageId?: string | null
+  /** Optional contextual onboarding / quick-start card rendered in empty chats. */
+  emptyQuickActions?: React.ReactNode
 }): React.ReactElement {
   const {
     t,
@@ -69,6 +71,7 @@ export function MessageList(props: {
     onPreview,
     onDownload,
     focusMessageId,
+    emptyQuickActions,
   } = props
   const scrollRef = React.useRef<HTMLDivElement | null>(null)
 
@@ -135,6 +138,7 @@ export function MessageList(props: {
                   ),
                 )
               : null,
+            emptyQuickActions ?? null,
           )
         : visible.map((message) =>
             React.createElement(MessageRow, {

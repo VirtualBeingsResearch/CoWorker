@@ -521,7 +521,7 @@ export interface CoworkerCredentials {
   communicationToken: string | null
 }
 
-export type ActiveView = 'chat' | 'settings'
+export type ActiveView = 'chat' | 'settings' | 'guide'
 
 /** How much one channel may notify the human: everything, mentions only, or nothing. */
 export type ChannelNotificationLevel = 'all' | 'mentions' | 'off'
@@ -629,7 +629,7 @@ export interface CoworkerUiState {
   roomCursors: Record<string, Record<string, unknown>>
   settingsSaved: boolean
   pendingSends: number
-  userProfile: { name: string; prompted: boolean }
+  userProfile: { name: string; prompted: boolean; checklistDismissed?: boolean }
   /** `${coworkerId}::${channelId}` -> how much the channel may notify. */
   notificationLevels: Record<string, ChannelNotificationLevel>
   /** `${coworkerId}::${channelId}` -> `@所有人` counts as an ordinary message. */

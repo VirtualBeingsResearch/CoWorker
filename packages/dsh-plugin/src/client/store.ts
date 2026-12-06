@@ -132,11 +132,18 @@ export function extractMentions(value: string): string[] {
   return out
 }
 
-function asUserProfile(raw: unknown): { name: string; prompted: boolean } {
+function asUserProfile(raw: unknown): {
+  name: string
+  prompted: boolean
+  checklistDismissed?: boolean
+} {
   const profile = record(raw)
+  const checklistDismissed =
+    profile['checklistDismissed'] === true || profile['checklist_dismissed'] === true
   return {
     name: text(profile['name']).trim(),
     prompted: profile['prompted'] === true,
+    ...(checklistDismissed ? { checklistDismissed: true } : {}),
   }
 }
 
@@ -3021,11 +3028,21 @@ export class CoworkerStore {
   }
 
   /** Persist the human's chat display name and update every user label. */
-  async setUserProfileName(name: string, prompted = true): Promise<void> {
+  async setUserProfileName(
+    name: string,
+    prompted = true,
+    checklistDismissed?: boolean,
+  ): Promise<void> {
     const previous = this.state.userProfile
     const previousConfig = this.state.config
     const nextName = name.trim()
-    const optimistic = { name: nextName, prompted }
+    const nextDismissed =
+      checklistDismissed === undefined ? previous.checklistDismissed === true : checklistDismissed
+    const optimistic = {
+      name: nextName,
+      prompted,
+      ...(nextDismissed ? { checklistDismissed: true } : {}),
+    }
     this.set({
       userProfile: optimistic,
       config: { ...record(this.state.config), userProfile: optimistic },
@@ -3034,8 +3051,9 @@ export class CoworkerStore {
       const result = await this.call<Record<string, unknown>>('profile.setUserName', {
         name: nextName,
         prompted,
+        ...(checklistDismissed !== undefined ? { checklistDismissed } : {}),
       })
-      const userProfile = asUserProfile(result['userProfile'] ?? { name: nextName, prompted })
+      const userProfile = asUserProfile(result['userProfile'] ?? optimistic)
       this.set({
         userProfile,
         config: { ...record(this.state.config), userProfile },
@@ -3044,6 +3062,21 @@ export class CoworkerStore {
       this.set({ userProfile: previous, config: previousConfig })
       throw this.failure(error)
     }
+  }
+
+  /** Skip or restore the getting-started checklist without touching the user's name. */
+  async setChecklistDismissed(dismissed: boolean): Promise<void> {
+    await this.setUserProfileName(
+      this.state.userProfile.name,
+      this.state.userProfile.prompted,
+      dismissed,
+    )
+  }
+
+  /** Re-open the first-run walkthrough and restore the getting-started checklist. */
+  async restartGuide(): Promise<void> {
+    await this.setUserProfileName(this.state.userProfile.name, false, false)
+    this.set({ view: 'chat' })
   }
 
   private withChannelNotifications(

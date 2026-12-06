@@ -14,6 +14,8 @@ import { BoardPanel } from './chat/BoardPanel.js'
 import { ChatHeader, type DrawerMode } from './chat/ChatHeader.js'
 import { Composer } from './chat/Composer.js'
 import { FederationBanner } from './chat/FederationBanner.js'
+import { GettingStartedChecklist, GuideView } from './chat/GuideView.js'
+import { computeChecklistStatus } from './chat/guide.js'
 import { InviteMembersPanel } from './chat/InviteMembersPanel.js'
 import { MediaPreviewPanel } from './chat/MediaPreviewPanel.js'
 import { MessageList } from './chat/MessageList.js'
@@ -79,6 +81,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
   const [preview, setPreview] = React.useState<PreviewState | null>(null)
   const [focusMessageId, setFocusMessageId] = React.useState<string | null>(null)
   const [uploading, setUploading] = React.useState(false)
+  const [createRoomSignal, setCreateRoomSignal] = React.useState(0)
   const [, forceTyping] = React.useReducer((value: number) => value + 1, 0)
   const pendingDrawer = React.useRef<{
     coworkerId: string
@@ -269,7 +272,16 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
       .catch(() => undefined)
   }
 
-  const onboarding = state.ready && !state.userProfile.prompted && state.view !== 'settings'
+  const openCreateRoom = React.useCallback((): void => {
+    actions.setView('chat')
+    setCreateRoomSignal((count) => count + 1)
+  }, [actions])
+
+  const onboarding =
+    state.ready &&
+    !state.userProfile.prompted &&
+    state.view !== 'settings' &&
+    state.view !== 'guide'
 
   const settingsHeader = React.createElement(
     'header',
@@ -301,8 +313,179 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
     ),
   )
 
+  const guideHeader = React.createElement(
+    'header',
+    {
+      style: {
+        borderBottom: `0.5px solid ${colors.border}`,
+        padding: '10px 16px',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        minHeight: 52,
+        boxSizing: 'border-box',
+        background: colors.bg,
+      },
+    },
+    React.createElement(
+      Button,
+      {
+        small: true,
+        icon: React.createElement(IconChevronLeftOutlineRegular, { size: 14 }),
+        onClick: () => actions.setView('chat'),
+      },
+      t('settings.backToChat'),
+    ),
+    React.createElement(
+      'strong',
+      { style: { fontSize: 16, fontWeight: 500, flex: 1, minWidth: 0 } },
+      t('guide.title'),
+    ),
+  )
+
+  const checklistDismissed = state.userProfile.checklistDismissed === true
+  const checklistIncompleteCore = computeChecklistStatus(state).some(
+    (item) => !item.optional && !item.done,
+  )
+
+  const emptyQuickActions: React.ReactNode = (() => {
+    if (!state.ready) return null
+    if (state.coworkers.length === 0) {
+      return React.createElement(
+        'div',
+        { className: 'cw-empty-quick-card' },
+        React.createElement(
+          'div',
+          { style: { fontSize: 13, fontWeight: 600, color: colors.label } },
+          t('guide.empty.noCoworkerTitle'),
+        ),
+        React.createElement(
+          'div',
+          { style: { fontSize: 12, lineHeight: '18px', color: colors.labelSecondary } },
+          t('guide.empty.noCoworkerDesc'),
+        ),
+        React.createElement(
+          'div',
+          { className: 'cw-empty-quick-actions' },
+          React.createElement(
+            Button,
+            { small: true, variant: 'outline', onClick: () => actions.setView('guide') },
+            t('guide.empty.openGuide'),
+          ),
+        ),
+        !checklistDismissed
+          ? React.createElement(GettingStartedChecklist, {
+              t,
+              state,
+              actions,
+              compact: true,
+              onOpenSettings: () => actions.setView('settings'),
+              onCreateRoom: openCreateRoom,
+            })
+          : null,
+      )
+    }
+    if (room && !room.archivedReason && !room.migrated_to) {
+      const kindKey =
+        room.kind === 'channel'
+          ? 'guide.empty.roomDesc.channel'
+          : room.kind === 'space'
+            ? 'guide.empty.roomDesc.space'
+            : 'guide.empty.roomDesc.group'
+      return React.createElement(
+        'div',
+        { className: 'cw-empty-quick-card' },
+        React.createElement(
+          'div',
+          { style: { fontSize: 13, fontWeight: 600, color: colors.label } },
+          t('guide.empty.roomTitle'),
+        ),
+        React.createElement(
+          'div',
+          { style: { fontSize: 12, lineHeight: '18px', color: colors.labelSecondary } },
+          t(kindKey),
+        ),
+        React.createElement(
+          'div',
+          { className: 'cw-empty-quick-actions' },
+          React.createElement(
+            Button,
+            { small: true, primary: true, onClick: () => setDrawerMode('invite') },
+            t('room.invite.open'),
+          ),
+          React.createElement(
+            Button,
+            { small: true, variant: 'outline', onClick: () => setDrawerMode('settings') },
+            t('room.settings'),
+          ),
+          React.createElement(
+            Button,
+            { small: true, variant: 'ghost', onClick: () => actions.setView('guide') },
+            t('guide.empty.openGuide'),
+          ),
+        ),
+      )
+    }
+    if (activeCoworker && !room) {
+      return React.createElement(
+        'div',
+        { className: 'cw-empty-quick-card' },
+        React.createElement(
+          'div',
+          { style: { fontSize: 13, fontWeight: 600, color: colors.label } },
+          t('guide.empty.dmTitle'),
+        ),
+        React.createElement(
+          'div',
+          { style: { fontSize: 12, lineHeight: '18px', color: colors.labelSecondary } },
+          t('guide.empty.dmDesc'),
+        ),
+        React.createElement(
+          'div',
+          { className: 'cw-empty-quick-actions' },
+          React.createElement(
+            Button,
+            {
+              small: true,
+              primary: true,
+              onClick: () => setDraft(t('guide.empty.dmSamplePrompt')),
+            },
+            t('guide.empty.tryGreeting'),
+          ),
+          React.createElement(
+            Button,
+            { small: true, variant: 'outline', onClick: openCreateRoom },
+            t('guide.checklist.action.createRoom'),
+          ),
+          React.createElement(
+            Button,
+            { small: true, variant: 'ghost', onClick: () => actions.setView('guide') },
+            t('guide.empty.openGuide'),
+          ),
+        ),
+        !checklistDismissed && checklistIncompleteCore
+          ? React.createElement(GettingStartedChecklist, {
+              t,
+              state,
+              actions,
+              compact: true,
+              onOpenSettings: () => actions.setView('settings'),
+              onCreateRoom: openCreateRoom,
+            })
+          : null,
+      )
+    }
+    return null
+  })()
+
   const chatBody = onboarding
-    ? React.createElement(OnboardingCard, { t, actions })
+    ? React.createElement(OnboardingCard, {
+        t,
+        state,
+        actions,
+        onOpenSettings: () => actions.setView('settings'),
+        onCreateRoom: openCreateRoom,
+      })
     : React.createElement(
         React.Fragment,
         null,
@@ -373,6 +556,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
           forwardTargets,
           isAdmin,
           focusMessageId,
+          emptyQuickActions,
           onRetry: () => void actions.loadBaseline(),
           onOpenSettings: () => actions.setView('settings'),
           onQuote: (message) => {
@@ -559,6 +743,7 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
       state,
       actions,
       onOpenRoomDrawer: openRoomDrawer,
+      createRoomSignal,
     }),
     React.createElement(
       'main',
@@ -591,9 +776,29 @@ export function CoworkerWorkbench(props: WorkbenchProps): React.ReactElement {
               React.createElement(CoworkerSettings, { t, useCoworker, actions }),
             ),
           )
-        : chatBody,
+        : state.view === 'guide'
+          ? React.createElement(
+              React.Fragment,
+              null,
+              guideHeader,
+              React.createElement(
+                'div',
+                {
+                  className: 'cw-scroll',
+                  style: { flex: 1, minHeight: 0, overflow: 'auto' },
+                },
+                React.createElement(GuideView, {
+                  t,
+                  state,
+                  actions,
+                  onOpenSettings: () => actions.setView('settings'),
+                  onCreateRoom: openCreateRoom,
+                }),
+              ),
+            )
+          : chatBody,
     ),
-    state.view !== 'settings' && activeChannel && (drawerMode === 'search' || room)
+    state.view === 'chat' && activeChannel && (drawerMode === 'search' || room)
       ? React.createElement(
           RightDrawer,
           {

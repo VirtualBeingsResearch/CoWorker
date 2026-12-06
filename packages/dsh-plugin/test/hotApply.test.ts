@@ -2044,4 +2044,37 @@ describe('fallback RPC route', () => {
     expect(body.rpcId).toBe('rpc-1')
     expect(body.result.ok).toBe(false)
   })
+
+  it('persists checklistDismissed and guide restart through profile.setUserName without losing name', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-hot-guide-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const harness = fakeContext()
+    const host = new CoworkerHost(harness.ctx, { coworkers: [], dshHome: root })
+    cleanups.push(() => host.dispose())
+    await host.snapshot()
+    const handler = harness.rpc()
+
+    const named = await call(handler, 'profile.setUserName', { name: 'Alice', prompted: true })
+    expect(named.ok).toBe(true)
+    if (!named.ok) throw new Error(named.error.message)
+    expect(named.value).toEqual({ userProfile: { name: 'Alice', prompted: true } })
+
+    const skipped = await call(handler, 'profile.setUserName', {
+      prompted: true,
+      checklistDismissed: true,
+    })
+    expect(skipped.ok).toBe(true)
+    if (!skipped.ok) throw new Error(skipped.error.message)
+    expect(skipped.value).toEqual({
+      userProfile: { name: 'Alice', prompted: true, checklistDismissed: true },
+    })
+
+    const restarted = await call(handler, 'profile.setUserName', {
+      prompted: false,
+      checklistDismissed: false,
+    })
+    expect(restarted.ok).toBe(true)
+    if (!restarted.ok) throw new Error(restarted.error.message)
+    expect(restarted.value).toEqual({ userProfile: { name: 'Alice', prompted: false } })
+  })
 })

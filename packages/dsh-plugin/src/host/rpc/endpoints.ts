@@ -2106,9 +2106,22 @@ export function createRpcHandler(deps: RpcDependencies): RpcHandler {
         }
         case 'profile.setUserName': {
           const current = configForRpc(deps.getConfig())
+          const previous = record(current['userProfile'])
+          const nextName =
+            payload['name'] === undefined
+              ? str(previous['name']).trim()
+              : str(payload['name']).trim()
+          const nextPrompted =
+            payload['prompted'] === undefined ? true : payload['prompted'] === true
+          const nextChecklistDismissed =
+            payload['checklistDismissed'] === undefined &&
+            payload['checklist_dismissed'] === undefined
+              ? previous['checklistDismissed'] === true
+              : payload['checklistDismissed'] === true || payload['checklist_dismissed'] === true
           const userProfile = {
-            name: str(payload['name']).trim(),
-            prompted: payload['prompted'] === undefined ? true : payload['prompted'] === true,
+            name: nextName,
+            prompted: nextPrompted,
+            ...(nextChecklistDismissed ? { checklistDismissed: true } : {}),
           }
           await deps.saveConfig({ ...current, userProfile })
           return ok({ userProfile })

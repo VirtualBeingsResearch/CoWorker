@@ -1892,3 +1892,52 @@ describe('CoworkerStore room migration state', () => {
     ).toMatchObject({ coworkerId: 'a', requestId: 'mreq_2' })
   })
 })
+
+describe('CoworkerStore onboarding and guide preferences', () => {
+  it('persists checklist skip/restore and restarts the walkthrough while preserving user name', async () => {
+    let savedProfile: { name: string; prompted: boolean; checklistDismissed?: boolean } = {
+      name: 'Alice',
+      prompted: true,
+    }
+    const harness = fakeStore({
+      'profile.setUserName': (payload) => {
+        const nextName =
+          payload['name'] === undefined ? savedProfile.name : String(payload['name']).trim()
+        const nextPrompted = payload['prompted'] === undefined ? true : payload['prompted'] === true
+        const nextDismissed =
+          payload['checklistDismissed'] === undefined
+            ? savedProfile.checklistDismissed === true
+            : payload['checklistDismissed'] === true
+        savedProfile = {
+          name: nextName,
+          prompted: nextPrompted,
+          ...(nextDismissed ? { checklistDismissed: true } : {}),
+        }
+        return ok({ userProfile: savedProfile })
+      },
+    })
+    await harness.store.loadBaseline()
+
+    await harness.store.setChecklistDismissed(true)
+    expect(harness.store.getSnapshot().userProfile).toEqual({
+      name: 'Alice',
+      prompted: true,
+      checklistDismissed: true,
+    })
+
+    await harness.store.setChecklistDismissed(false)
+    expect(harness.store.getSnapshot().userProfile).toEqual({
+      name: 'Alice',
+      prompted: true,
+    })
+
+    harness.store.setView('settings')
+    await harness.store.setChecklistDismissed(true)
+    await harness.store.restartGuide()
+    expect(harness.store.getSnapshot().userProfile).toEqual({
+      name: 'Alice',
+      prompted: false,
+    })
+    expect(harness.store.getSnapshot().view).toBe('chat')
+  })
+})

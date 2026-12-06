@@ -17,6 +17,7 @@ import { rowMenuEntries } from '../src/client/components/chat/rowMenu.js'
 import { readersOfMessage } from '../src/client/components/chat/receipts.js'
 import { isSafeMediaUrl, previewKind } from '../src/client/components/chat/media.js'
 import { boardItemKind } from '../src/client/components/chat/board.js'
+import { computeChecklistStatus } from '../src/client/components/chat/guide.js'
 import { translate } from '../src/client/i18n.js'
 import type {
   ChannelView,
@@ -905,5 +906,68 @@ describe('sidebar right-click menu', () => {
     }
     expect(open.disabled).toBe(true)
     expect(read.disabled).toBe(true)
+  })
+})
+
+describe('onboarding walkthrough, getting-started checklist, and concept guide', () => {
+  const onboarding = sourceOf('components/chat/OnboardingCard.tsx')
+  const guideView = sourceOf('components/chat/GuideView.tsx')
+  const sidebar = sourceOf('components/chat/Sidebar.tsx')
+  const workbench = sourceOf('components/workbench.tsx')
+  const settings = sourceOf('components/settings.tsx')
+
+  it('derives live checklist progress from profile, online nodes, rooms, and peer trust', () => {
+    const emptyState = {
+      userProfile: { name: '', prompted: false },
+      coworkers: [],
+      details: {},
+      peersByCoworker: {},
+    } as unknown as CoworkerUiState
+    expect(computeChecklistStatus(emptyState)).toEqual([
+      { id: 'profile', done: false },
+      { id: 'coworker', done: false },
+      { id: 'room', done: false },
+      { id: 'federation', done: false, optional: true },
+    ])
+
+    const activeState = {
+      userProfile: { name: 'Alice', prompted: true },
+      coworkers: [
+        { id: 'a', online: true },
+        { id: 'b', online: true },
+      ],
+      details: {
+        a: {
+          rooms: [{ id: 'r1', archivedReason: null }],
+        },
+      },
+      peersByCoworker: {
+        a: {
+          peers: [{ node_id: 'cw_b', enabled: true }],
+        },
+      },
+    } as unknown as CoworkerUiState
+    expect(computeChecklistStatus(activeState)).toEqual([
+      { id: 'profile', done: true },
+      { id: 'coworker', done: true },
+      { id: 'room', done: true },
+      { id: 'federation', done: true, optional: true },
+    ])
+  })
+
+  it('wires multi-step onboarding, skippable checklist, permanent guide entry, and settings re-trigger', () => {
+    expect(onboarding).toContain('ConceptMapGrid')
+    expect(onboarding).toContain('GettingStartedChecklist')
+    expect(onboarding).toContain('onboarding.skipChecklistAndFinish')
+    expect(guideView).toContain('setChecklistDismissed(true)')
+    expect(guideView).toContain('setChecklistDismissed(false)')
+    expect(guideView).toContain('restartGuide()')
+    expect(sidebar).toContain("actions.setView('guide')")
+    expect(sidebar).toContain('guide.open')
+    expect(workbench).toContain("state.view === 'guide'")
+    expect(workbench).toContain('emptyQuickActions')
+    expect(settings).toContain('actions.restartGuide()')
+    expect(settings).toContain("actions.setView('guide')")
+    expect(settings).toContain('actions.setChecklistDismissed(')
   })
 })

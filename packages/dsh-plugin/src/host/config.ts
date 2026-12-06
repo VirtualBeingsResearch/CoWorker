@@ -68,6 +68,7 @@ export interface NotificationConfig {
 export interface UserProfileConfig {
   readonly name: string
   readonly prompted: boolean
+  readonly checklistDismissed?: boolean
 }
 
 export interface CoworkerPluginConfig {
@@ -129,9 +130,14 @@ function textList(value: unknown): readonly string[] | null {
 
 function userProfileOf(raw: Record<string, unknown>): UserProfileConfig {
   const profile = record(raw['userProfile'] ?? raw['user_profile'])
+  const checklistDismissed = bool(
+    profile['checklistDismissed'] ?? profile['checklist_dismissed'],
+    false,
+  )
   return {
     name: text(profile['name']),
     prompted: bool(profile['prompted'], false),
+    ...(checklistDismissed ? { checklistDismissed: true } : {}),
   }
 }
 
