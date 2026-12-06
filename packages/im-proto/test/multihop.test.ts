@@ -1,0 +1,315 @@
+import { describe, expect, it } from 'vitest'
+import { isPeerRelayFrame } from '../src/wire/index.js'
+import {
+  ImNode,
+  validateNodeCapabilities,
+  type ImNodeOptions,
+  type PeerRelayFrame,
+} from '../src/node/index.js'
+import { MemoryStorage } from '../src/storage/memory.js'
+
+const roles = [
+  { participant: true, relay: false, host: false },
+  { participant: false, relay: true, host: false },
+  { participant: true, relay: true, host: false },
+  { participant: true, relay: false, host: true },
+  { participant: true, relay: true, host: true },
+] as const
+
+let eventCounter = 0
+function nextEventId(): string {
+  const bytes = Buffer.alloc(16)
+  bytes.writeUInt32BE(++eventCounter, 12)
+  return `evt_${bytes.toString('base64url')}`
+}
+
+function createNode(
+  nodeId: string,
+  capabilities: (typeof roles)[number],
+  options: Partial<ImNodeOptions> = {},
+): ImNode {
+  return new ImNode({
+    identity: {
+      node_id: nodeId,
+      public_key: `signing-key-${nodeId}`,
+      enc_public_key: `encryption-key-${nodeId}`,
+      enc_key_epoch: 1,
+      enc_key_binding: `binding-${nodeId}`,
+      capabilities,
+    },
+    storage: options.storage ?? new MemoryStorage({ now: options.now }),
+    transport: { sendFrame: async () => undefined },
+    policy: { authorize: () => true },
+    ...options,
+  })
+}
+
+const encryptedFor = (nodeIds: string[]) => ({
+  cipher: 'x25519-hkdf-sha256-aes-256-gcm',
+  ephemeral_pub: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  nonce: 'AAAAAAAAAAAAAAAA',
+  ciphertext: 'AAAAAAAAAAAAAAAAAAAAAA',
+  recipients: nodeIds.map((node_id, index) => ({
+    node_id,
+    enc_key_epoch: index + 1,
+    wrap_nonce: 'AAAAAAAAAAAAAAAA',
+    wrapped_dek: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  })),
+})
+
+describe('capability validation', () => {
+  it('accepts the five supported role combinations and rejects empty/host-only roles', () => {
+    for (const capabilities of roles) expect(validateNodeCapabilities(capabilities)).toBe(true)
+    expect(validateNodeCapabilities({ participant: false, relay: false, host: false })).toBe(false)
+    expect(validateNodeCapabilities({ participant: false, relay: false, host: true })).toBe(false)
+    expect(validateNodeCapabilities({ participant: false, relay: true, host: true })).toBe(false)
+    expect(validateNodeCapabilities({ participant: true, relay: 1, host: false })).toBe(false)
+  })
+
+  it('requires canonical local node IDs and a positive active encryption-key epoch', () => {
+    expect(() => createNode('invalid-node-id', roles[0])).toThrow('canonical node ID')
+    const identity: ImNodeOptions['identity'] = {
+      node_id: 'im_nodea0000001',
+      public_key: 'signing-key',
+      enc_public_key: 'encryption-key',
+      enc_key_epoch: 0,
+      enc_key_binding: 'binding',
+      capabilities: roles[0],
+    }
+    expect(
+      () =>
+        new ImNode({
+          identity,
+          storage: new MemoryStorage(),
+          transport: { sendFrame: async () => undefined },
+        }),
+    ).toThrow('identity.enc_key_epoch must be a positive integer')
+  })
+})
+
+describe('multi-hop relay safeguards', () => {
+  it('filters wrapped DEKs independently for local delivery and each allowlisted forwarding branch', async () => {
+    const forwarded: PeerRelayFrame[] = []
+    const relayEvents: Array<{ details?: Readonly<Record<string, unknown>> }> = []
+    const relay = createNode('im_nodeb0000001', roles[2], {
+      relayTargets: ['im_noded0000001'],
+      now: () => 50,
+      transport: { sendFrame: async (frame) => void forwarded.push(frame) },
+      events: { publish: (event) => void relayEvents.push(event) },
+    })
+    const targetEvents: Array<{ details?: Readonly<Record<string, unknown>> }> = []
+    const target = createNode('im_noded0000001', roles[0], {
+      now: () => 50,
+      events: { publish: (event) => void targetEvents.push(event) },
+    })
+    const origin = 'im_nodea0000001'
+    const encrypted = encryptedFor(['im_nodeb0000001', 'im_nodec0000001', 'im_noded0000001'])
+    const frame: PeerRelayFrame = {
+      type: 'peer.relay',
+      event_id: nextEventId(),
+      origin_node_id: origin,
+      target_node_ids: ['im_nodeb0000001', 'im_nodec0000001', 'im_noded0000001'],
+      priority: 'chat',
+      hop_limit: 3,
+      route_trace: [origin],
+      encrypted,
+      created_at: 1,
+      expires_at: 100_000,
+    }
+
+    expect(isPeerRelayFrame(frame)).toBe(true)
+    expect(
+      isPeerRelayFrame({ ...frame, encrypted: { ...encrypted, cipher: 'not-a-wire-cipher' } }),
+    ).toBe(false)
+    await expect(relay.receiveFrame(frame)).resolves.toMatchObject({
+      status: 'delivered-and-forwarded',
+    })
+    expect(forwarded).toHaveLength(1)
+    expect(forwarded[0]).toMatchObject({
+      target_node_ids: ['im_noded0000001'],
+      hop_limit: 2,
+      route_trace: ['im_nodea0000001', 'im_nodeb0000001'],
+    })
+    expect(forwarded[0]?.encrypted.recipients).toEqual([encrypted.recipients[2]])
+    const local = relayEvents[0]?.details?.['frame'] as PeerRelayFrame
+    expect(local.encrypted.recipients).toEqual([encrypted.recipients[0]])
+    await expect(target.receiveFrame(forwarded[0]!)).resolves.toMatchObject({ status: 'delivered' })
+    const delivered = targetEvents[0]?.details?.['frame'] as PeerRelayFrame
+    expect(delivered.encrypted.recipients).toEqual([encrypted.recipients[2]])
+    expect(delivered.encrypted.ciphertext).toBe(encrypted.ciphertext)
+    await expect(target.receiveFrame(forwarded[0]!)).resolves.toMatchObject({ status: 'duplicate' })
+    expect(relayEvents.filter((event) => event.details?.['frame'] !== undefined)).toHaveLength(1)
+    await expect(
+      relay.receiveFrame({
+        ...frame,
+        event_id: nextEventId(),
+        encrypted: {
+          ...encrypted,
+          recipients: encrypted.recipients.filter(
+            (recipient) => recipient.node_id !== 'im_noded0000001',
+          ),
+        },
+      }),
+    ).resolves.toMatchObject({
+      status: 'rejected',
+      reason: 'wrapped DEK recipients must match frame targets',
+    })
+    expect(forwarded).toHaveLength(1)
+
+    const collision: PeerRelayFrame = {
+      ...frame,
+      event_id: nextEventId(),
+      target_node_ids: ['im_noded0000001'],
+      route_trace: [origin],
+      encrypted: encryptedFor(['im_noded0000001']),
+    }
+    await expect(target.receiveFrame(collision)).resolves.toMatchObject({ status: 'delivered' })
+    await expect(
+      target.receiveFrame({
+        ...collision,
+        origin_node_id: 'im_nodec0000001',
+        route_trace: ['im_nodec0000001'],
+      }),
+    ).resolves.toMatchObject({ status: 'delivered' })
+  })
+
+  it('rejects route loops, exhausted hops, malformed targets, and expired frames', async () => {
+    const relay = createNode('im_nodeb0000001', roles[1], {
+      relayTargets: ['im_nodez0000001'],
+      now: () => 50,
+    })
+    const encrypted = encryptedFor(['im_nodez0000001'])
+    const base: PeerRelayFrame = {
+      type: 'peer.relay',
+      event_id: nextEventId(),
+      origin_node_id: 'im_nodea0000001',
+      target_node_ids: ['im_nodez0000001'],
+      priority: 'chat',
+      hop_limit: 2,
+      route_trace: ['im_nodea0000001', 'im_nodeb0000001'],
+      encrypted,
+      created_at: 1,
+      expires_at: 100_000,
+    }
+    await expect(relay.receiveFrame(base)).resolves.toMatchObject({
+      status: 'rejected',
+      reason: 'route_trace already contains this node',
+    })
+    await expect(
+      relay.receiveFrame({
+        ...base,
+        event_id: nextEventId(),
+        route_trace: ['im_nodea0000001'],
+        hop_limit: 0,
+      }),
+    ).resolves.toMatchObject({
+      status: 'rejected',
+      reason: 'hop limit exhausted',
+    })
+    await expect(
+      relay.receiveFrame({
+        ...base,
+        event_id: nextEventId(),
+        route_trace: ['im_nodea0000001'],
+        expires_at: 0,
+      }),
+    ).resolves.toMatchObject({
+      status: 'rejected',
+      reason: 'frame has expired',
+    })
+    await expect(
+      relay.receiveFrame({
+        ...base,
+        event_id: nextEventId(),
+        route_trace: ['im_nodea0000001'],
+        target_node_ids: [],
+      }),
+    ).resolves.toMatchObject({
+      status: 'rejected',
+    })
+  })
+
+  it('defaults to four hops, 24-hour control and 10-minute chat expiry, with resume-driven blobs', async () => {
+    const sent: PeerRelayFrame[] = []
+    const encrypted = encryptedFor(['im_nodez0000001'])
+    const node = createNode('im_nodea0000001', roles[0], {
+      now: () => 1_000,
+      transport: { sendFrame: async (frame) => void sent.push(frame) },
+    })
+    for (const priority of ['control', 'chat', 'blob'] as const) {
+      await node.send({ target_node_ids: ['im_nodez0000001'], priority, encrypted })
+    }
+    expect(sent.map((frame) => frame.hop_limit)).toEqual([4, 4, 4])
+    expect(sent.every((frame) => /^evt_[A-Za-z0-9_-]{22}$/.test(frame.event_id))).toBe(true)
+    expect(sent.map((frame) => frame.expires_at)).toEqual([86_401_000, 601_000, undefined])
+    const records = await node.getOutbox()
+    expect(records.map((record) => record.expires_at)).toEqual([86_401_000, 601_000, undefined])
+  })
+
+  it('keeps network event IDs separate from generic room IDs', async () => {
+    const sent: PeerRelayFrame[] = []
+    let genericId = 0
+    const node = createNode('im_nodea0000001', roles[3], {
+      newId: () => `room-fixture-${++genericId}`,
+      newEventId: () => `evt_${'A'.repeat(22)}`,
+      transport: { sendFrame: async (frame) => void sent.push(frame) },
+    })
+    await node.send({
+      target_node_ids: ['im_nodez0000001'],
+      priority: 'control',
+      encrypted: encryptedFor(['im_nodez0000001']),
+    })
+    const room = await node.createRoom({ name: 'Fixture room', type: 'group' })
+    expect(sent[0]?.event_id).toBe(`evt_${'A'.repeat(22)}`)
+    expect(room.room_id).toBe('room-fixture-1')
+  })
+
+  it('queues failed sends, flushes by priority, and expires configured tiers', async () => {
+    let now = 10
+    let fail = true
+    const sent: PeerRelayFrame[] = []
+    const encrypted = encryptedFor(['im_nodez0000001'])
+    const storage = new MemoryStorage({ now: () => now })
+    const node = createNode('im_nodea0000001', roles[0], {
+      storage,
+      now: () => now,
+      newEventId: nextEventId,
+      outboxTtl: { controlMs: 5, chatMs: 20, blobMs: 30 },
+      transport: {
+        sendFrame: async (frame) => {
+          if (fail) throw new Error('offline')
+          sent.push(frame)
+        },
+      },
+    })
+    for (const priority of ['blob', 'chat', 'control'] as const) {
+      await node.send({ target_node_ids: ['im_nodez0000001'], priority, encrypted })
+    }
+    expect((await node.getOutbox()).map((item) => item.state)).toEqual([
+      'queued',
+      'queued',
+      'queued',
+    ])
+    fail = false
+    now = 16
+    await expect(node.flushOutbox()).resolves.toMatchObject({ sent: 2, expired: 0, remaining: 0 })
+    expect(sent.map((frame) => frame.priority)).toEqual(['chat', 'blob'])
+  })
+
+  it('lets policy veto send operations', async () => {
+    const policyActions: string[] = []
+    const encrypted = encryptedFor(['im_nodez0000001'])
+    const node = createNode('im_nodea0000001', roles[0], {
+      policy: {
+        authorize: ({ action }) => {
+          policyActions.push(action)
+          return action !== 'frame.send'
+        },
+      },
+    })
+    await expect(
+      node.send({ target_node_ids: ['im_nodez0000001'], priority: 'control', encrypted }),
+    ).rejects.toThrow('Policy denied')
+    expect(policyActions).toEqual(['frame.send'])
+  })
+})

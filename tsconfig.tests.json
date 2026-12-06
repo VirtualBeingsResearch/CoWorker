@@ -14,7 +14,13 @@
       "@coworker/i18n": ["./packages/i18n/src/index.ts"],
       "@coworker/memory": ["./packages/memory/src/index.ts"],
       "@coworker/migrate": ["./packages/migrate/src/index.ts"],
-      "@coworker/server": ["./packages/server/src/index.ts"]
+      "@coworker/server": ["./packages/server/src/index.ts"],
+      "@virtualbeings/im-proto": ["./packages/im-proto/src/index.ts"],
+      "@virtualbeings/im-proto/wire": ["./packages/im-proto/src/wire/index.ts"],
+      "@virtualbeings/im-proto/node": ["./packages/im-proto/src/node/index.ts"],
+      "@virtualbeings/im-proto/storage": ["./packages/im-proto/src/storage/index.ts"],
+      "@virtualbeings/im-proto/storage-memory": ["./packages/im-proto/src/storage/memory.ts"],
+      "@virtualbeings/im-proto/storage-sqlite": ["./packages/im-proto/src/storage/sqlite.ts"]
     }
   },
   "include": [

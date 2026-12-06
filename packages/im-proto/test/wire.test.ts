@@ -1,0 +1,355 @@
+import { beforeAll, describe, expect, it } from 'vitest'
+import { ImNode } from '../src/node/index.js'
+import { MemoryStorage } from '../src/storage/memory.js'
+import {
+  EVENT_ID_PATTERN,
+  IM_A2A_PEER_EXTENSION_URI,
+  IM_PAIRING_BUNDLE_PREFIX,
+  buildImA2aAgentCard,
+  createImNodeIdentity,
+  createPeerEventId,
+  createPeerRelayFrame,
+  decodePairingBundle,
+  decryptAttachmentChunks,
+  decryptEnvelopeForRecipient,
+  deriveIdentityExportKey,
+  encodePairingBundle,
+  encryptAttachmentChunks,
+  encryptEnvelopeForRecipients,
+  exportEncryptedIdentity,
+  getEncryptionKeyBindingMessage,
+  getEnvelopeEncryptionContext,
+  getHopRequestSigningText,
+  importEncryptedIdentity,
+  isImNodeIdentityPublic,
+  isPeerEnvelope,
+  isPeerHostEvictionNotice,
+  isPeerRelayFrame,
+  parseImAddress,
+  signEnvelope,
+  signHopRequest,
+  stripRecipientsForBranch,
+  verifyEnvelope,
+  verifyHopRequestSignature,
+  validateImNodeIdentityPublic,
+  type ImNodeIdentity,
+  type PeerEnvelopeDraft,
+} from '../src/wire/index.js'
+
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+const timestamp = '2025-01-02T03:04:05.000Z'
+const roomId = 'room-test'
+
+let alice: ImNodeIdentity
+let bob: ImNodeIdentity
+let carol: ImNodeIdentity
+
+beforeAll(async () => {
+  const identities = await Promise.all([
+    createImNodeIdentity(),
+    createImNodeIdentity(),
+    createImNodeIdentity(),
+  ])
+  alice = identities[0]!
+  bob = identities[1]!
+  carol = identities[2]!
+})
+
+function postDraft(
+  identity: ImNodeIdentity,
+  eventId = createPeerEventId(),
+  at = timestamp,
+): PeerEnvelopeDraft {
+  return {
+    protocol_version: 1,
+    event_id: eventId,
+    from_node_id: identity.node_id,
+    timestamp: at,
+    type: 'peer.room.post',
+    payload: {
+      client_msg_id: 'client-1',
+      room_id: roomId,
+      host_node_id: alice.node_id,
+      speaker_actor: 'alice',
+      speaker_name: 'Alice',
+      content: 'hello over the wire',
+      reply_to_id: null,
+      thread_root_id: null,
+    },
+  }
+}
+
+function hex(value: Uint8Array): string {
+  return [...value].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+describe('wire identity and event signatures', () => {
+  it('uses the exact fixed encryption-key binding message', () => {
+    const message = getEncryptionKeyBindingMessage({
+      node_id: 'im_ABCDEFGHIJKL',
+      enc_public_key: 'A'.repeat(43),
+      enc_key_epoch: 7,
+    })
+    expect(decoder.decode(message)).toBe(
+      'im-proto-enc-bind-v1\nim_ABCDEFGHIJKL\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n7',
+    )
+  })
+
+  it('binds generated identities and rejects an unrelated private signing key', async () => {
+    expect(await isImNodeIdentityPublic(alice)).toBe(true)
+    const malformed = { ...alice, private_key: bob.private_key }
+    await expect(signEnvelope(postDraft(alice), malformed)).rejects.toThrow(/keys do not match/)
+
+    const changed = { ...alice, enc_key_epoch: alice.enc_key_epoch + 1 }
+    await expect(validateImNodeIdentityPublic(changed)).rejects.toThrow()
+  })
+
+  it('generates and validates event IDs separately from node IDs', async () => {
+    const eventId = createPeerEventId()
+    expect(eventId).toMatch(EVENT_ID_PATTERN)
+    const signed = await signEnvelope(postDraft(alice, eventId), alice)
+    expect(isPeerEnvelope(signed)).toBe(true)
+    expect(isPeerEnvelope({ ...signed, event_id: alice.node_id })).toBe(false)
+    expect(isPeerEnvelope({ ...signed, event_id: `${eventId.slice(0, -1)}B` })).toBe(false)
+    const extended = { ...signed, unsigned_extension: 'not covered by the signature' }
+    expect(isPeerEnvelope(extended)).toBe(false)
+    expect(await verifyEnvelope(extended, alice, { nowMs: Date.parse(timestamp) })).toBe(false)
+    const extendedDraft = { ...postDraft(alice), unsigned_extension: true }
+    await expect(signEnvelope(extendedDraft, alice)).rejects.toThrow('invalid peer envelope draft')
+  })
+
+  it('requires strict ISO-8601 UTC text and signs that exact text', async () => {
+    await expect(
+      signEnvelope(postDraft(alice, createPeerEventId(), 'Jan 2, 2025'), alice),
+    ).rejects.toThrow()
+    await expect(
+      signEnvelope(postDraft(alice, createPeerEventId(), '2025-02-30T03:04:05.000Z'), alice),
+    ).rejects.toThrow()
+    await expect(
+      getHopRequestSigningText(alice.node_id, 'Jan 2, 2025', encoder.encode('abc')),
+    ).rejects.toThrow()
+
+    const fractionalTimestamp = '2025-01-02T03:04:05.000000123Z'
+    const signed = await signEnvelope(
+      postDraft(alice, createPeerEventId(), fractionalTimestamp),
+      alice,
+    )
+    expect(await verifyEnvelope(signed, alice, { nowMs: Date.parse(timestamp) })).toBe(true)
+    expect(
+      await verifyEnvelope({ ...signed, timestamp: '2025-01-02T03:04:05.000Z' }, alice, {
+        nowMs: Date.parse(timestamp),
+      }),
+    ).toBe(false)
+  })
+
+  it('keeps underspecified event payloads and local eviction notices extensible', async () => {
+    for (const type of ['peer.room.read_cursor', 'peer.room.typing', 'peer.room.ping'] as const) {
+      const draft: PeerEnvelopeDraft = {
+        ...postDraft(alice),
+        event_id: createPeerEventId(),
+        type,
+        payload: { future_extension: { value: 1 } },
+      }
+      expect(isPeerEnvelope(await signEnvelope(draft, alice))).toBe(true)
+    }
+    expect(isPeerHostEvictionNotice({ future_extension: true })).toBe(true)
+    expect(isPeerHostEvictionNotice(null)).toBe(false)
+  })
+
+  it('verifies the 24-hour age and five-minute future-skew boundaries', async () => {
+    const signed = await signEnvelope(postDraft(alice), alice)
+    const base = Date.parse(timestamp)
+    expect(await verifyEnvelope(signed, alice, { nowMs: base + 24 * 60 * 60 * 1000 })).toBe(true)
+    expect(await verifyEnvelope(signed, alice, { nowMs: base + 24 * 60 * 60 * 1000 + 1 })).toBe(
+      false,
+    )
+    expect(await verifyEnvelope(signed, alice, { nowMs: base - 5 * 60 * 1000 })).toBe(true)
+    expect(await verifyEnvelope(signed, alice, { nowMs: base - 5 * 60 * 1000 - 1 })).toBe(false)
+  })
+})
+
+describe('wire request authentication', () => {
+  it('hashes the exact raw body into the request signature message', async () => {
+    const body = encoder.encode('abc')
+    const message = await getHopRequestSigningText(alice.node_id, timestamp, body)
+    expect(message).toBe(
+      `im-proto-hop-v1\n${alice.node_id}\n${timestamp}\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`,
+    )
+  })
+
+  it('signs raw request bytes and enforces the replay window', async () => {
+    const body = encoder.encode('{"request":"body"}')
+    const signature = await signHopRequest(body, alice, timestamp)
+    const nowMs = Date.parse(timestamp)
+    expect(
+      await verifyHopRequestSignature(body, alice.node_id, timestamp, signature, alice, { nowMs }),
+    ).toBe(true)
+    expect(
+      await verifyHopRequestSignature(body, alice.node_id, timestamp, signature, alice, {
+        nowMs: nowMs + 5 * 60 * 1000,
+      }),
+    ).toBe(true)
+    expect(
+      await verifyHopRequestSignature(body, alice.node_id, timestamp, signature, alice, {
+        nowMs: nowMs + 5 * 60 * 1000 + 1,
+      }),
+    ).toBe(false)
+    expect(
+      await verifyHopRequestSignature(body, alice.node_id, timestamp, signature, alice, {
+        nowMs,
+        maxSkewMs: Number.NaN,
+      }),
+    ).toBe(false)
+    expect(
+      await verifyHopRequestSignature(
+        encoder.encode('changed'),
+        alice.node_id,
+        timestamp,
+        signature,
+        alice,
+        {
+          nowMs,
+        },
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('envelope encryption and relay frames', () => {
+  it('round-trips only with the signed envelope event/origin/room context', async () => {
+    const envelope = await signEnvelope(postDraft(alice), alice)
+    const context = getEnvelopeEncryptionContext(envelope)
+    await expect(
+      createPeerRelayFrame(envelope, [alice, carol], {
+        target_node_ids: [bob.node_id, carol.node_id],
+        priority: 'chat',
+        hop_limit: 4,
+      }),
+    ).rejects.toThrow('relay targets must match encrypted recipients')
+    const frame = await createPeerRelayFrame(envelope, [bob, carol], {
+      target_node_ids: [bob.node_id, carol.node_id],
+      priority: 'chat',
+      hop_limit: 4,
+    })
+    const encrypted = frame.encrypted
+
+    expect(frame.event_id).toBe(envelope.event_id)
+    expect(frame.origin_node_id).toBe(envelope.from_node_id)
+    expect(Object.keys(encrypted).sort()).toEqual([
+      'cipher',
+      'ciphertext',
+      'ephemeral_pub',
+      'nonce',
+      'recipients',
+    ])
+    expect(encrypted.recipients.map((recipient) => recipient.node_id)).toEqual([
+      bob.node_id,
+      carol.node_id,
+    ])
+    expect(await decryptEnvelopeForRecipient(encrypted, bob, context)).toEqual(envelope)
+    const receiver = new ImNode({
+      identity: bob,
+      storage: new MemoryStorage(),
+      transport: { sendFrame: async () => undefined },
+    })
+    await expect(receiver.receiveFrame(frame)).resolves.toMatchObject({ status: 'delivered' })
+
+    await expect(
+      decryptEnvelopeForRecipient(encrypted, bob, { ...context, event_id: createPeerEventId() }),
+    ).rejects.toThrow()
+    await expect(
+      decryptEnvelopeForRecipient(encrypted, bob, { ...context, origin_node_id: carol.node_id }),
+    ).rejects.toThrow()
+    await expect(
+      decryptEnvelopeForRecipient(encrypted, bob, { ...context, room_id: 'other-room' }),
+    ).rejects.toThrow()
+
+    expect(isPeerRelayFrame(frame)).toBe(true)
+    expect(isPeerRelayFrame({ ...frame, target_node_ids: [alice.node_id, carol.node_id] })).toBe(
+      false,
+    )
+    expect(isPeerRelayFrame({ ...frame, event_id: alice.node_id })).toBe(false)
+  })
+
+  it('filters branch recipients without mutating payloads or collapsing multiplicity', async () => {
+    const envelope = await signEnvelope(postDraft(alice), alice)
+    const encrypted = await encryptEnvelopeForRecipients(envelope, [alice, bob, carol])
+    const duplicated = {
+      ...encrypted,
+      recipients: [...encrypted.recipients, { ...encrypted.recipients[1]! }],
+    }
+    const branch = stripRecipientsForBranch(duplicated, alice.node_id, [carol.node_id, bob.node_id])
+    expect(branch.recipients.map((recipient) => recipient.node_id)).toEqual([
+      bob.node_id,
+      carol.node_id,
+      bob.node_id,
+    ])
+    expect(duplicated.recipients).toHaveLength(4)
+    expect(() => stripRecipientsForBranch(encrypted, alice.node_id, [])).toThrow()
+  })
+})
+
+describe('identity export and attachments', () => {
+  it('matches an independent scrypt test vector', async () => {
+    const salt = Uint8Array.from({ length: 16 }, (_, index) => index)
+    const key = await deriveIdentityExportKey('password', salt)
+    expect(hex(key)).toBe('ea23095e981e22db97492de26a5e5c794ea8f8b400d1a28803c39199396134c5')
+    key.fill(0)
+  })
+
+  it('exports and imports a key-pair-validated identity', async () => {
+    const bundle = await exportEncryptedIdentity(alice, 'correct horse battery staple')
+    const imported = await importEncryptedIdentity(bundle, 'correct horse battery staple')
+    expect(imported.node_id).toBe(alice.node_id)
+    expect(await isImNodeIdentityPublic(imported)).toBe(true)
+    await expect(importEncryptedIdentity(bundle, 'wrong passphrase')).rejects.toThrow()
+  })
+
+  it('keeps attachment ciphertext outside the manifest and detects tampering', async () => {
+    const clear = encoder.encode('chunked attachment bytes')
+    const transfer = await encryptAttachmentChunks(clear, {
+      filename: 'note.txt',
+      mediaType: 'text/plain',
+      chunkSize: 8,
+    })
+    expect(transfer.encrypted_chunks).toHaveLength(3)
+    expect(transfer.manifest).not.toHaveProperty('encrypted_chunks')
+    expect(transfer.manifest.chunks.every((descriptor) => !('ciphertext' in descriptor))).toBe(true)
+    expect(await decryptAttachmentChunks(transfer)).toEqual(clear)
+
+    const tampered = {
+      ...transfer,
+      encrypted_chunks: transfer.encrypted_chunks.map((chunk, index) =>
+        index === 0 ? { ...chunk, ciphertext: `${chunk.ciphertext}A` } : chunk,
+      ),
+    }
+    await expect(decryptAttachmentChunks(tampered)).rejects.toThrow()
+  })
+})
+
+describe('address and A2A pairing', () => {
+  it('requires an actor on canonical peer addresses and round-trips extensions', () => {
+    expect(parseImAddress(`peer:${alice.node_id}:alice`)).toEqual({
+      kind: 'peer',
+      node_id: alice.node_id,
+      actor: 'alice',
+    })
+    expect(() => parseImAddress(`peer:${alice.node_id}`)).toThrow()
+    expect(parseImAddress(`node:${alice.node_id}`)).toEqual({
+      kind: 'node',
+      node_id: alice.node_id,
+    })
+    expect(parseImAddress('im:control')).toEqual({ kind: 'control' })
+  })
+
+  it('encodes the canonical A2A extension and pairing prefix', async () => {
+    const card = await buildImA2aAgentCard({ identity: alice, name: 'Alice' })
+    expect(card.capabilities.extensions?.[0]?.uri).toBe(IM_A2A_PEER_EXTENSION_URI)
+    const bundle = await encodePairingBundle(card, { note: 'paired' })
+    expect(bundle.startsWith(IM_PAIRING_BUNDLE_PREFIX)).toBe(true)
+    const decoded = await decodePairingBundle(bundle)
+    expect(decoded.peerExtension?.node_id).toBe(alice.node_id)
+    expect(decoded.note).toBe('paired')
+  })
+})

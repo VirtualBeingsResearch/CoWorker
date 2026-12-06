@@ -13,6 +13,20 @@ const alias = Object.fromEntries(
     path.join(root, 'packages', name, 'src', 'index.ts'),
   ]),
 )
+Object.assign(alias, {
+  '@virtualbeings/im-proto': path.join(root, 'packages/im-proto/src/index.ts'),
+  '@virtualbeings/im-proto/wire': path.join(root, 'packages/im-proto/src/wire/index.ts'),
+  '@virtualbeings/im-proto/node': path.join(root, 'packages/im-proto/src/node/index.ts'),
+  '@virtualbeings/im-proto/storage': path.join(root, 'packages/im-proto/src/storage/index.ts'),
+  '@virtualbeings/im-proto/storage-memory': path.join(
+    root,
+    'packages/im-proto/src/storage/memory.ts',
+  ),
+  '@virtualbeings/im-proto/storage-sqlite': path.join(
+    root,
+    'packages/im-proto/src/storage/sqlite.ts',
+  ),
+})
 
 export default defineConfig({
   resolve: { alias },
