@@ -58,7 +58,16 @@ export interface WorkbenchStatus {
   }
   remote?: { adminUrl: string; pairing: PairState; canPair: boolean }
   llmAvailable: boolean
+  instances?: WorkbenchInstanceStatus[]
 }
+
+export type WorkbenchInstanceStatus = {
+  id: string
+  name: string
+} & (
+  | { kind: 'local'; entryPoint?: string; local: WorkbenchStatus['local'] }
+  | { kind: 'remote'; remote?: NonNullable<WorkbenchStatus['remote']> }
+)
 
 export class WorkbenchError extends Error {
   constructor(readonly code: WorkbenchErrorCode) {

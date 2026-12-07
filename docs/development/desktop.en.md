@@ -137,6 +137,8 @@ omit the Host are accepted only when both identities match exactly one room and 
   need your approval. Each request displays when its two-minute approval window ends. Ending
   collaboration clears pending requests and stops the agents it created.
 
+The Workbench Host stores its instance registry in `coworker-workbench/instances.json` in the current profile. On first load, it assigns stable default IDs to the existing local instance and remote binding, retaining their original data directory and credential record. Additional local instances use `coworker-workbench/instances/<id>`. Remote Admin tokens are stored per instance in Credentials. Removing an instance preserves local data and IM pairs.
+
 Use **Pairing → Identity backup** to export an encrypted identity file. Restore requires a profile with a
 missing identity, and any existing chat history must match the backed-up node. To restore to a new
 profile, start DSH with `COWORKER_DSH_IM_RECOVERY=1` so the plugin waits for an import. Chat history is

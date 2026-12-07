@@ -329,17 +329,18 @@ it.skipIf(!existsSync(cli)).each(['CoWorker', 'DSH'] as const)(
 
 type Credential = Awaited<ReturnType<HumanCredentials['modifyRecord']>>
 function memoryCredentials() {
-  let saved: Credential
+  const records = new Map<string, NonNullable<Credential>>()
   return {
-    async modifyRecord(_key: string, update: (current: Credential) => Promise<Credential>) {
-      saved = (await update(saved)) ?? saved
+    async modifyRecord(key: string, update: (current: Credential) => Promise<Credential>) {
+      const saved = (await update(records.get(key))) ?? records.get(key)
+      if (saved) records.set(key, saved)
       return saved
     },
-    async readRecord() {
-      return saved
+    async readRecord(key?: string) {
+      return key === undefined ? records.values().next().value : records.get(key)
     },
-    async deleteRecord() {
-      saved = undefined
+    async deleteRecord(key: string) {
+      records.delete(key)
     },
   }
 }
@@ -400,6 +401,44 @@ it('stores an authenticated remote binding without exposing the token or claimin
       kind: 'grant',
       payload: { origin: endpoint, adminToken: token },
     })
+    const added = (await workbench.call(
+      'workbench.addInstance',
+      { kind: 'remote', name: 'Remote second' },
+      signal,
+    )) as WorkbenchStatus
+    const second = added.instances!.find((row) => row.name === 'Remote second')!.id
+    const secondEndpoint = 'https://second.example.test'
+    const secondToken = 'fake-owner-token-second'
+    const secondIdentity = await createImNodeIdentity({ actors: ['main'] })
+    const secondCode = await encodePairingBundle(
+      await buildImA2aAgentCard({
+        identity: secondIdentity,
+        name: 'second',
+        url: `${secondEndpoint}/a2a`,
+      }),
+    )
+    request.mockImplementation(async (url) =>
+      Response.json({ pairing_code: String(url).startsWith(secondEndpoint) ? secondCode : code }),
+    )
+    const combined = await workbench.call(
+      'workbench.saveRemote',
+      { instanceId: second, url: secondEndpoint, adminToken: secondToken },
+      signal,
+    )
+    expect(combined).toMatchObject({
+      remote: { adminUrl: `${endpoint}/admin` },
+      instances: expect.arrayContaining([
+        expect.objectContaining({
+          id: second,
+          remote: expect.objectContaining({ adminUrl: `${secondEndpoint}/admin` }),
+        }),
+      ]),
+    })
+    expect(JSON.stringify(combined)).not.toContain(secondToken)
+    await workbench.call('workbench.removeInstance', { instanceId: second }, signal)
+    expect(await credentials.readRecord()).toMatchObject({
+      payload: { origin: endpoint, adminToken: token },
+    })
     await workbench.call('workbench.removeRemote', {}, signal)
     await expect(credentials.readRecord()).resolves.toBeUndefined()
     await expect(workbench.call('workbench.status', {}, signal)).resolves.not.toHaveProperty(
@@ -411,6 +450,68 @@ it('stores an authenticated remote binding without exposing the token or claimin
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+it.skipIf(!existsSync(cli))(
+  'manages two local children independently and retains their registry on reload',
+  async () => {
+    const profileDirectory = await mkdtemp(path.join(tmpdir(), 'coworker-workbench-multiple-'))
+    const credentials = memoryCredentials()
+    const runtime = await HumanImRuntime.start({
+      credentials: memoryCredentials(),
+      credentialKey: 'coworker/multiple',
+      databasePath: path.join(profileDirectory, 'im.sqlite'),
+    })
+    const options = {
+      profileDirectory,
+      credentials,
+      openIm: async () => runtime,
+      localEntryPoint: cli,
+    }
+    const workbench = new Workbench(options)
+    const call = (action: string, payload: object = {}) =>
+      workbench.call(`workbench.${action}`, payload, signal) as Promise<WorkbenchStatus>
+    let reopened: Workbench | undefined
+    try {
+      const created = await call('addInstance', { kind: 'local', name: 'Second' })
+      const second = created.instances!.find((row) => row.name === 'Second')!.id
+      await Promise.all([
+        call('start', { instanceId: 'local-default', adminToken: 'first-fake-admin-token' }),
+        call('start', { instanceId: second, adminToken: 'second-fake-admin-token' }),
+      ])
+      const status = await call('status')
+      const first = status.local.adminUrl!
+      const other = status.instances!.find((row) => row.id === second)
+      if (other?.kind !== 'local') throw new Error('Missing second local instance')
+      const secondUrl = other.local.adminUrl!
+      expect(first).not.toBe(secondUrl)
+      expect(other.local.state).toBe('running')
+      await expect(call('removeInstance', { instanceId: second })).rejects.toMatchObject({
+        code: 'local_busy',
+      })
+      await call('stop', { instanceId: 'local-default' })
+      await expect(fetch(first)).rejects.toThrow()
+      expect((await fetch(secondUrl)).status).toBe(200)
+      await workbench.close()
+      reopened = new Workbench(options)
+      expect(await reopened.call('workbench.status', {}, signal)).toMatchObject({
+        instances: expect.arrayContaining([
+          {
+            id: second,
+            name: 'Second',
+            kind: 'local',
+            local: expect.objectContaining({ state: 'stopped' }),
+          },
+        ]),
+      })
+    } finally {
+      await reopened?.close()
+      await workbench.close()
+      await runtime.close()
+      await rm(profileDirectory, { recursive: true, force: true })
+    }
+  },
+  60_000,
+)
 
 it('pins the local authenticated model bridge to its selected model and streams tool calls', async () => {
   const stream = vi.fn<WorkbenchLlm['stream']>(async function* () {

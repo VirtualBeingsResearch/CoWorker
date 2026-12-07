@@ -23,6 +23,7 @@ import { discoverLocalCoworkerEntry } from './discovery.js'
 import { startModelBridge, type WorkbenchLlm } from './llm.js'
 import { launchLocal, type LocalChild } from './local.js'
 import { WorkbenchCommands, type WorkbenchAgents } from './commands.js'
+import { InstanceRegistry, validInstanceId, type InstanceConfig } from './registry.js'
 import { LocalWorkbenchProtocol } from './protocol.js'
 
 export type { WorkbenchAgents } from './commands.js'
@@ -43,6 +44,13 @@ interface WorkbenchOptions {
   pluginPackageDir?: string
   llm?: WorkbenchLlm
   agents?: WorkbenchAgents
+}
+
+interface InstanceOptions extends WorkbenchOptions {
+  remoteKey: string
+  dataDirectory: string
+  bundledRuntime: BundledRuntime
+  config: InstanceConfig
 }
 
 type LocalRun = {
@@ -87,9 +95,8 @@ function errorCode(error: unknown) {
   return error instanceof WorkbenchError ? error.code : 'unavailable'
 }
 
-export class Workbench {
+class InstanceWorkbench {
   private readonly key: string
-  private readonly bundledRuntime: BundledRuntime
   private readonly lifetime = new AbortController()
   private readonly tasks = new Set<Promise<unknown>>()
   private local?: LocalRun
@@ -98,18 +105,22 @@ export class Workbench {
   private remotePair: PairState = 'idle'
   private remoteBusy = false
 
-  constructor(private readonly options: WorkbenchOptions) {
-    if (!path.isAbsolute(options.profileDirectory)) throw new WorkbenchError('invalid_request')
-    const id = createHash('sha256').update(options.profileDirectory).digest('hex')
-    this.key = `coworker-im/remote-${id}`
-    this.bundledRuntime = new BundledRuntime(options.profileDirectory, options.pluginPackageDir)
+  constructor(private readonly options: InstanceOptions) {
+    this.key = options.remoteKey
+  }
+
+  updateConfig(config: InstanceConfig) {
+    this.options.config = config
+  }
+
+  get busy() {
+    return Boolean(this.local || this.remoteBusy)
   }
 
   async close(): Promise<void> {
     this.lifetime.abort()
     await this.stopLocal()
     await Promise.allSettled([...this.tasks])
-    await this.bundledRuntime.close()
   }
 
   call(operation: string, payload: unknown, signal: AbortSignal): Promise<unknown> {
@@ -261,14 +272,18 @@ export class Workbench {
   }
 
   private localEntryPoint() {
-    const { localEntryPoint, pluginPackageDir } = this.options
+    const { localEntryPoint, pluginPackageDir, config } = this.options
+    const configuredEntry = config.entryPoint ?? localEntryPoint
     return pluginPackageDir
-      ? discoverLocalCoworkerEntry({ configuredEntry: localEntryPoint, pluginPackageDir })
-      : localEntryPoint
+      ? discoverLocalCoworkerEntry({ configuredEntry, pluginPackageDir })
+      : configuredEntry
   }
 
   private async status(): Promise<WorkbenchStatus> {
-    const [remote, entryPoint] = await Promise.all([this.readRemote(), this.localEntryPoint()])
+    const [remote, entryPoint] = await Promise.all([
+      this.options.config.kind === 'remote' ? this.readRemote() : undefined,
+      this.options.config.kind === 'local' ? this.localEntryPoint() : undefined,
+    ])
     const canPair = remote ? await this.options.openIm().then(canPairRemotely, () => false) : false
     return {
       local: {
@@ -357,7 +372,7 @@ export class Workbench {
       const discovered = await this.localEntryPoint()
       signal.throwIfAborted()
       if (!discovered) throw new WorkbenchError('local_unconfigured')
-      const entryPoint = await this.bundledRuntime.prepare(discovered)
+      const entryPoint = await this.options.bundledRuntime.prepare(discovered)
       signal.throwIfAborted()
       if (model) {
         const llm = this.options.llm
@@ -373,7 +388,7 @@ export class Workbench {
         {
           entryPoint,
           adminToken: token,
-          dataDirectory: path.join(this.options.profileDirectory, 'coworker-workbench', 'local'),
+          dataDirectory: this.options.dataDirectory,
           ...(local.bridge ? { upstream: local.bridge } : {}),
         },
         signal,
@@ -424,6 +439,185 @@ export class Workbench {
       this.localPair = 'idle'
     })()
     return local.stopping
+  }
+}
+
+export class Workbench {
+  private readonly registry: InstanceRegistry
+  private readonly bundledRuntime: BundledRuntime
+  private readonly profileId: string
+  private readonly lifetime = new AbortController()
+  private readonly instances = new Map<string, InstanceWorkbench>()
+  private readonly changes = new Set<string>()
+  private readonly tasks = new Set<Promise<unknown>>()
+
+  constructor(private readonly options: WorkbenchOptions) {
+    if (!path.isAbsolute(options.profileDirectory)) throw new WorkbenchError('invalid_request')
+    this.profileId = createHash('sha256').update(options.profileDirectory).digest('hex')
+    this.registry = new InstanceRegistry(options.profileDirectory)
+    this.bundledRuntime = new BundledRuntime(options.profileDirectory, options.pluginPackageDir)
+  }
+
+  private credentialKey(id: string) {
+    const legacy = `coworker-im/remote-${this.profileId}`
+    return id === 'remote-default' ? legacy : `${legacy}/${id}`
+  }
+
+  private instance(config: InstanceConfig): InstanceWorkbench {
+    const existing = this.instances.get(config.id)
+    if (existing) return existing
+    const root = path.join(this.options.profileDirectory, 'coworker-workbench')
+    const dataDirectory =
+      config.id === 'local-default'
+        ? path.join(root, 'local')
+        : path.join(root, 'instances', config.id)
+    const created = new InstanceWorkbench({
+      ...this.options,
+      config,
+      remoteKey: this.credentialKey(config.id),
+      dataDirectory,
+      bundledRuntime: this.bundledRuntime,
+    })
+    this.instances.set(config.id, created)
+    return created
+  }
+
+  call(operation: string, payload: unknown, signal: AbortSignal): Promise<unknown> {
+    const work = this.dispatch(operation, payload, AbortSignal.any([signal, this.lifetime.signal]))
+    this.tasks.add(work)
+    void work.then(
+      () => this.tasks.delete(work),
+      () => this.tasks.delete(work),
+    )
+    return work
+  }
+
+  async close(): Promise<void> {
+    this.lifetime.abort()
+    await Promise.allSettled([...this.instances.values()].map((instance) => instance.close()))
+    await Promise.allSettled([...this.tasks])
+    await this.bundledRuntime.close()
+  }
+
+  private async status(signal: AbortSignal): Promise<WorkbenchStatus> {
+    const configs = await this.registry.list()
+    signal.throwIfAborted()
+    const entries = await Promise.all(
+      configs.map(async (config) => {
+        const status = (await this.instance(config).call(
+          'workbench.status',
+          {},
+          signal,
+        )) as WorkbenchStatus
+        return config.kind === 'local'
+          ? { ...config, kind: 'local' as const, local: status.local }
+          : {
+              ...config,
+              kind: 'remote' as const,
+              ...(status.remote ? { remote: status.remote } : {}),
+            }
+      }),
+    )
+    const local = entries.find((entry) => entry.kind === 'local' && entry.id === 'local-default')
+    const remote = entries.find((entry) => entry.kind === 'remote' && entry.id === 'remote-default')
+    return {
+      local:
+        local?.kind === 'local'
+          ? local.local
+          : { configured: false, state: 'stopped', pairing: 'idle' },
+      ...(remote?.kind === 'remote' && remote.remote ? { remote: remote.remote } : {}),
+      llmAvailable: Boolean(this.options.llm),
+      instances: entries,
+    }
+  }
+
+  private async dispatch(
+    operation: string,
+    payload: unknown,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    signal.throwIfAborted()
+    if (!operation.startsWith('workbench.') || !record(payload))
+      throw new WorkbenchError('invalid_request')
+    const action = operation.slice('workbench.'.length)
+    if (action === 'status') return this.status(signal)
+    if (action === 'reviewCount') {
+      const configs = await this.registry.list()
+      signal.throwIfAborted()
+      const counts = await Promise.all(
+        configs
+          .filter((config) => config.kind === 'local')
+          .map((config) => this.instance(config).call(operation, {}, signal)),
+      )
+      return counts.reduce<number>((sum, count) => sum + (typeof count === 'number' ? count : 0), 0)
+    }
+    if (action === 'addInstance') {
+      if (payload.kind !== 'local' && payload.kind !== 'remote')
+        throw new WorkbenchError('invalid_request')
+      if (typeof payload.name !== 'string') throw new WorkbenchError('invalid_request')
+      await this.registry.add(payload.kind, payload.name)
+      return this.status(signal)
+    }
+    const configs = await this.registry.list()
+    signal.throwIfAborted()
+    if (action === 'models') {
+      const local = configs.find((config) => config.kind === 'local')
+      if (!local) throw new WorkbenchError('model_unavailable')
+      return this.instance(local).call(operation, payload, signal)
+    }
+    const id =
+      payload.instanceId ??
+      (action === 'saveRemote' ||
+      action === 'removeRemote' ||
+      (action === 'pair' && payload.target === 'remote')
+        ? 'remote-default'
+        : 'local-default')
+    if (!validInstanceId(id)) throw new WorkbenchError('invalid_request')
+    const config = configs.find((candidate) => candidate.id === id)
+    if (!config) throw new WorkbenchError('invalid_request')
+    if (this.changes.has(id)) throw new WorkbenchError('local_busy')
+    const instance = this.instance(config)
+    if (action === 'updateInstance' || action === 'removeInstance') {
+      if (payload.instanceId === undefined || instance.busy) throw new WorkbenchError('local_busy')
+      this.changes.add(id)
+      try {
+        if (action === 'updateInstance') {
+          if (payload.name !== undefined && typeof payload.name !== 'string')
+            throw new WorkbenchError('invalid_request')
+          if (
+            payload.entryPoint !== undefined &&
+            payload.entryPoint !== null &&
+            typeof payload.entryPoint !== 'string'
+          )
+            throw new WorkbenchError('invalid_request')
+          const updated = await this.registry.update(id, {
+            ...(payload.name === undefined ? {} : { name: payload.name }),
+            ...(payload.entryPoint === undefined ? {} : { entryPoint: payload.entryPoint }),
+          })
+          instance.updateConfig(updated)
+        } else {
+          if (config.kind === 'remote')
+            await this.options.credentials.deleteRecord(this.credentialKey(id))
+          await this.registry.remove(id)
+          await instance.close()
+          this.instances.delete(id)
+        }
+      } finally {
+        this.changes.delete(id)
+      }
+      return this.status(signal)
+    }
+    const allowed =
+      config.kind === 'local'
+        ? ['start', 'stop', 'pair', 'enableCommands', 'disableCommands', 'reviewCommand']
+        : ['saveRemote', 'removeRemote', 'pair']
+    if (!allowed.includes(action)) throw new WorkbenchError('invalid_request')
+    await instance.call(
+      operation,
+      { ...payload, ...(action === 'pair' ? { target: config.kind } : {}) },
+      signal,
+    )
+    return this.status(signal)
   }
 }
 
