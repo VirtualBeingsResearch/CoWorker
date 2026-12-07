@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -19,7 +19,9 @@ import {
 import type { HumanCredentials } from '../src/host/im/identity.js'
 import { HumanImRuntime } from '../src/host/im/runtime.js'
 import { existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { apply as applySource } from '../src/index.js'
+import { IM_ENDPOINT, IM_ROUTE, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH } from '../src/wire.js'
 
 const signal = new AbortController().signal
 const cli = fileURLToPath(new URL('../../server/dist/cli.js', import.meta.url))
@@ -657,6 +659,123 @@ it.skipIf(!existsSync(cli))(
     }
   },
   60_000,
+)
+
+it.skipIf(!testBundle && !existsSync(cli))(
+  'releases owned children and reopens the same IM identity on Host plugin disposal',
+  async () => {
+    const profileDirectory = await mkdtemp(path.join(tmpdir(), 'coworker-workbench-dispose-'))
+    const credentials = memoryCredentials()
+    let dispose: (() => Promise<void>) | undefined
+    const browser = { id: 'browser', principal: { kind: 'owner' } }
+    const routes = new Map<string, (request: Request) => Promise<Response>>()
+    const attach = async () => {
+      const apply: typeof applySource = testBundle
+        ? (await import(pathToFileURL(path.join(testBundle, 'dist', 'index.js')).href)).apply
+        : applySource
+      apply({
+        profileContext: { dir: profileDirectory },
+        credentials,
+        get: () => undefined,
+        connection: {
+          browserPeer: browser,
+          admit: () => ({ peer: browser }),
+          fetch: {
+            register(route) {
+              if (routes.has(route.path)) throw new Error(`Duplicate fixture route: ${route.path}`)
+              routes.set(route.path, route.fetch)
+              return async () => {
+                routes.delete(route.path)
+              }
+            },
+          },
+        },
+        effect(setup) {
+          dispose = setup()
+        },
+      })
+    }
+    const call = async <T = unknown>(method: string, payload = {}): Promise<T> => {
+      const handler = routes.get(IM_ROUTE)
+      if (!handler) throw new Error('Missing fixture IM route')
+      const response = await handler(
+        new Request(`http://127.0.0.1${IM_ROUTE}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            type: 'client-request',
+            rpcId: 'fixture',
+            method: IM_ENDPOINT,
+            payload: { method, payload },
+          }),
+        }),
+      )
+      expect(response.status).toBe(200)
+      const envelope = (await response.json()) as { result: { value: T } }
+      expect(envelope).toMatchObject({
+        type: 'server-response',
+        rpcId: 'fixture',
+        result: { ok: true },
+      })
+      return envelope.result.value
+    }
+    try {
+      await attach()
+      expect([...routes.keys()].sort()).toEqual(
+        [IM_ROUTE, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH].sort(),
+      )
+      const identity = await call('identity')
+      const added: WorkbenchStatus = await call('workbench.addInstance', {
+        kind: 'local',
+        name: 'Second',
+      })
+      const secondId = added.createdInstanceId
+      expect(secondId).toBeTruthy()
+      const instanceIds = ['local-default', secondId]
+      for (const instanceId of instanceIds) {
+        await call('workbench.start', {
+          instanceId,
+          adminToken: 'fixture-local-admin-token',
+          background: true,
+        })
+      }
+      const childUrls = await vi.waitFor(
+        async () => {
+          const status: WorkbenchStatus = await call('workbench.status')
+          const locals = status.instances?.filter((row) => row.kind === 'local') ?? []
+          expect(locals.map(({ local }) => local.state)).toEqual(['running', 'running'])
+          const urls = locals.map(({ local }) => local.adminUrl!)
+          expect(new Set(urls).size).toBe(2)
+          return urls
+        },
+        { timeout: 120_000, interval: 100 },
+      )
+      const root = path.join(profileDirectory, 'coworker-workbench')
+      if (testBundle)
+        expect((await readdir(root)).filter((name) => name.startsWith('runtime-'))).toHaveLength(1)
+      expect(dispose).toBeTypeOf('function')
+      await dispose!()
+      dispose = undefined
+      expect(routes.size).toBe(0)
+      for (const url of childUrls) await expect(fetch(url)).rejects.toThrow()
+      expect((await readdir(root)).filter((name) => name.startsWith('runtime-'))).toEqual([])
+      await attach()
+      expect(await call('identity')).toEqual(identity)
+      const reopened: WorkbenchStatus = await call('workbench.status')
+      expect(
+        reopened.instances
+          ?.filter((row) => row.kind === 'local')
+          .map(({ id, local }) => ({ id, state: local.state })),
+      ).toEqual(instanceIds.map((id) => ({ id, state: 'stopped' })))
+    } finally {
+      try {
+        await dispose?.()
+      } finally {
+        await rm(profileDirectory, { recursive: true, force: true })
+      }
+    }
+  },
+  180_000,
 )
 
 it.skipIf(!existsSync(cli))(
