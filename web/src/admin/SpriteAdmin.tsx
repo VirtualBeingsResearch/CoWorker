@@ -20,6 +20,7 @@ import {
   Fingerprint,
   MessageSquare,
   Moon,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -629,6 +630,22 @@ function SpriteDetailBody({
   const archived = status === 'archived';
   const sleeping = status === 'sleeping';
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [resumeBusy, setResumeBusy] = useState(false);
+
+  /** Wakes the passive rest for one round without queueing a message. */
+  const resume = async () => {
+    setResumeBusy(true);
+    onFeedback(null);
+    try {
+      await api(spriteApiPath(manifest.id, 'resume'), { method: 'POST' });
+      onFeedback({ kind: 'success', text: t('已让 {{name}} 继续运行', { name: manifest.name }) });
+      await onRefresh();
+    } catch (error) {
+      onFeedback({ kind: 'error', text: spriteErrorText(error, t('继续运行失败')) });
+    } finally {
+      setResumeBusy(false);
+    }
+  };
 
   const toggleArchive = async () => {
     const prompt = archived
@@ -679,6 +696,15 @@ function SpriteDetailBody({
       <div className="sprite-state-strip sleeping">
         <Moon size={15} aria-hidden="true" />
         <span>{t('休眠中：零模型调用，收到消息、闹钟或接手会话的新消息时唤醒。')}</span>
+        <button
+          type="button"
+          className="primary mini sprite-state-action"
+          disabled={resumeBusy}
+          onClick={() => void resume()}
+          title={t('不用发消息，直接唤醒它开始新一轮')}
+        >
+          <Play size={13} />{t(resumeBusy ? '正在继续…' : '继续运行')}
+        </button>
       </div>
     )}
     {archived && manifest.archived_at && (

@@ -256,6 +256,7 @@ curl -X POST http://127.0.0.1:8000/api/triggers/webhook \
 | `PUT /api/admin/sprites/:sprite_id/identity` | 修改名字、职责、`system_prompt_overlay` 等身份字段并立即刷新提示词 |
 | `POST /api/admin/sprites/:sprite_id/archive` | 归档精灵并释放运行态 |
 | `POST /api/admin/sprites/:sprite_id/unarchive` | 唤醒已归档精灵 |
+| `POST /api/admin/sprites/:sprite_id/resume` | 唤醒被动休眠中的精灵继续走一轮：这一轮以一次心跳（heartbeat）开场，与主线的空闲信号相同，不投递聊天消息；已归档或未加载时返回 `409` |
 | `POST /api/admin/sprites/:sprite_id/authorize` | 授予或撤销外部通信白名单 |
 | `POST /api/admin/sprites/:sprite_id/transfer` | 把一个参与者会话交给精灵直接处理，body 为 `{ participant_id, conversation_id?, handover_note? }`；会话正由泡泡处理或已属于别的精灵时返回 `409` |
 | `POST /api/admin/sprites/:sprite_id/release` | 把会话收回主线，body 为 `{ participant_id, conversation_id? }` |

@@ -4038,6 +4038,36 @@ export function createAdminRouter(options: {
     }
   })
 
+  /**
+   * Wakes a passively sleeping sprite for one more round, the sprite
+   * counterpart of `POST /resume` for the main line: it queues no message and
+   * opens the round with a single `<heartbeat>` — the main line's own idle
+   * signal — so a passive sprite, which has no idle tick, still gets a prompt.
+   * The sleeping strip on the sprite's detail view is where the caretaker sees
+   * the state and the matching button.
+   */
+  app.post('/sprites/:sprite_id/resume', (c) => {
+    if (!sprites) {
+      return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
+    }
+    const id = spriteIdParam(c.req.param('sprite_id'))
+    if (!id) return c.json(spriteFail('api.admin.sprite_invalid_id'), 400)
+    const manifest = sprites.getManifest(id)
+    if (!manifest) return c.json(spriteFail('api.admin.sprite_missing'), 404)
+    if (manifest.status === 'archived') {
+      return c.json(spriteFail('api.admin.sprite_archived'), 409)
+    }
+    const handle = sprites.get(id)
+    if (!handle) return c.json(spriteFail('api.admin.sprite_not_loaded', { sprite: id }), 409)
+    const runtime = handle.runtime
+    // Whether the loop is parked in a rest that this call wakes; only a real
+    // wake supplies the heartbeat, since an awake loop needs no prompt.
+    const resumed = runtime.state.is_running && runtime.state.is_sleeping
+    runtime.resume({ tick: resumed })
+    audit(c, 'sprite.resume', id, 'ok', `resumed=${resumed}`)
+    return c.json({ resumed, sprite: spriteListItem(handle.manifest) })
+  })
+
   app.post('/sprites/:sprite_id/authorize', async (c) => {
     if (!sprites) {
       return c.json(spriteFail('api.admin.sprite_manager_unavailable'), 503)
