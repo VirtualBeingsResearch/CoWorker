@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CrossHostManagement } from './spaceManagement.js'
 import { Check, Confirm, Label, RoomSection } from './ui.js'
 import {
   KINDS,
@@ -6,6 +7,7 @@ import {
   matchesTags,
   succeeded,
   type ActorMember,
+  type FormatDate,
   type RoomAction,
   type RoomKind,
   type RoomTag,
@@ -65,6 +67,7 @@ export function SpaceOverview({
   action,
   t,
   localNodeId,
+  format,
 }: {
   room: RoomView
   rooms: RoomView[]
@@ -72,6 +75,7 @@ export function SpaceOverview({
   action: RoomAction
   t: RoomTranslate
   localNodeId: string
+  format: FormatDate
 }) {
   const [preview, setPreview] = useState<string[] | null>(null)
   const children = room.visible_rooms.filter(
@@ -141,19 +145,25 @@ export function SpaceOverview({
                     action={action}
                   />
                 )}
+                {room.role !== 'member' && child.host_node_id !== room.host_node_id && (
+                  <CrossHostManagement {...{ child, action, t, format }} />
+                )}
               </li>
             )
           })}
         </ul>
         <p className="cwim-muted">{t('rooms.space.tagVisibility')}</p>
         {room.role !== 'member' && (
-          <ChildForm
-            room={room}
-            rooms={rooms}
-            action={action}
-            t={t}
-            canCreate={room.host_node_id === localNodeId}
-          />
+          <>
+            <ChildForm
+              room={room}
+              rooms={rooms}
+              action={action}
+              t={t}
+              canCreate={room.host_node_id === localNodeId}
+            />
+            <ExternalChildForm room={room} action={action} t={t} />
+          </>
         )}
       </RoomSection>
       {room.role !== 'member' && (
@@ -331,6 +341,103 @@ function ChildForm({
           disabled={!selected && (!canCreate || !name.trim() || Boolean(existing))}
         >
           {t(existing || !canCreate ? 'rooms.space.attachChild' : 'rooms.space.createChild')}
+        </button>
+      </form>
+    </details>
+  )
+}
+
+function ExternalChildForm({
+  room,
+  t,
+  action,
+}: {
+  room: RoomView
+  t: RoomTranslate
+  action: RoomAction
+}) {
+  const [kind, setKind] = useState<Exclude<RoomKind, 'space'>>('group')
+  const [ids, setIds] = useState<string[]>([])
+  const [match, setMatch] = useState<'any' | 'all'>('any')
+  const [pending, setPending] = useState(false)
+  return (
+    <details className="cwr-card">
+      <summary>{t('rooms.management.attachExternal')}</summary>
+      <form
+        className="cwr-stack"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (pending) return
+          const form = event.currentTarget
+          const fields = new FormData(form)
+          const roomId = String(fields.get('room') ?? '').trim()
+          const host = String(fields.get('host') ?? '').trim()
+          const name = String(fields.get('name') ?? '').trim()
+          if (!roomId || !host || host === room.host_node_id || !name) return
+          setPending(true)
+          try {
+            const outcome = await action('space.room.attach', {
+              room_id: roomId,
+              host_node_id: host,
+              name,
+              kind,
+              access_tags: ids,
+              tag_match_mode: match,
+            })
+            if ((outcome?.result?.child ?? outcome?.child) && succeeded(outcome)) {
+              form.reset()
+              setIds([])
+              setMatch('any')
+              setKind('group')
+            }
+          } finally {
+            setPending(false)
+          }
+        }}
+      >
+        <div className="cwr-grid">
+          <Label title={t('rooms.management.childId')}>
+            <input name="room" required maxLength={160} spellCheck={false} readOnly={pending} />
+          </Label>
+          <Label title={t('rooms.host')}>
+            <input
+              name="host"
+              required
+              maxLength={160}
+              spellCheck={false}
+              readOnly={pending}
+              onChange={(event) =>
+                event.currentTarget.setCustomValidity(
+                  event.currentTarget.value.trim() === room.host_node_id
+                    ? t('rooms.management.otherHost')
+                    : '',
+                )
+              }
+            />
+          </Label>
+        </div>
+        <div className="cwr-grid">
+          <Label title={t('rooms.name')}>
+            <input name="name" required maxLength={120} readOnly={pending} />
+          </Label>
+          <Label title={t('rooms.kind')}>
+            <select
+              value={kind}
+              disabled={pending}
+              onChange={(event) => setKind(event.currentTarget.value as typeof kind)}
+            >
+              {KINDS.filter((option) => option !== 'space').map((option) => (
+                <option key={option} value={option}>
+                  {t(`rooms.kind.${option}`)}
+                </option>
+              ))}
+            </select>
+          </Label>
+        </div>
+        <TagSelect title={t('rooms.space.access')} tags={room.tags} ids={ids} onChange={setIds} />
+        <TagMatch t={t} match={match} setMatch={setMatch} />
+        <button type="submit" className="cwim-button" disabled={pending}>
+          {t(pending ? 'rooms.working' : 'rooms.space.attachChild')}
         </button>
       </form>
     </details>

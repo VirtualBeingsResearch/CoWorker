@@ -203,10 +203,12 @@ export class HumanImRuntime {
       databasePath,
       store,
       now,
-      (frame) =>
-        this.transmitOrigin(frame.target_node_ids[0]!, Buffer.from(JSON.stringify(frame))).then(
-          (outcome) => outcome === 'sent',
-        ),
+      (frame, multiHop) =>
+        this.transmitOrigin(
+          frame.target_node_ids[0]!,
+          Buffer.from(JSON.stringify(multiHop ? frame : { ...frame, hop_limit: 0 })),
+          multiHop,
+        ).then((outcome) => outcome === 'sent'),
       async (frame) => this.receiveRoomFrame(frame),
     )
     this.server = createServer(
@@ -324,9 +326,19 @@ export class HumanImRuntime {
     this.assertActive()
     return this.track(this.rooms.prepareAttachment(roomId, hostNodeId, filename, mime, bytes))
   }
-  openRoomAttachment(roomId: string, hostNodeId: string, seq: number, attachmentId: string) {
+  roomAttachmentProgress(roomId: string, hostNodeId: string, seq: number, attachmentId: string) {
     this.assertActive()
-    return this.track(this.rooms.openAttachment(roomId, hostNodeId, seq, attachmentId))
+    return this.rooms.attachmentProgress(roomId, hostNodeId, seq, attachmentId)
+  }
+  openRoomAttachment(
+    roomId: string,
+    hostNodeId: string,
+    seq: number,
+    attachmentId: string,
+    signal?: AbortSignal,
+  ) {
+    this.assertActive()
+    return this.track(this.rooms.openAttachment(roomId, hostNodeId, seq, attachmentId, signal))
   }
   setVoicePresence(roomId: string, hostNodeId: string, presence: HumanVoicePresenceInput) {
     this.assertActive()
@@ -585,6 +597,7 @@ export class HumanImRuntime {
         !(await verifyEnvelope(envelope, origin.identity, { nowMs: now }))
       )
         return fail(401, res)
+      if (frame.route_trace.length > 1 && !this.rooms.acceptsRelay(envelope)) return fail(422, res)
       if (envelope.type !== 'peer.dm') {
         const recipient = frame.encrypted.recipients.find(
           (entry) => entry.node_id === this.#identity.node_id,
@@ -687,9 +700,14 @@ export class HumanImRuntime {
     return this.relayPost ? this.relayPost(nodeId, body, headers, signal, fallback) : fallback()
   }
 
-  private async transmitOrigin(target: string, body: Buffer): Promise<SendOutcome> {
+  private async transmitOrigin(
+    target: string,
+    body: Buffer,
+    multiHop = true,
+  ): Promise<SendOutcome> {
     if (body.length > MAX_FRAME_BYTES) return 'failed'
-    const nextHop = this.relay.nextHop(this.#identity.node_id, target) ?? target
+    const nextHop =
+      (multiHop ? this.relay.nextHop(this.#identity.node_id, target) : undefined) ?? target
     const peer = this.store.peer(nextHop)
     if (!peer) return 'failed'
     return this.transmit(peer.endpoint, nextHop, body)

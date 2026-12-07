@@ -29,7 +29,12 @@ function setup() {
     size: bytes.length,
   }))
   const openRoomAttachment = vi.fn(async () => ({ bytes, filename }))
-  const open = vi.fn(async () => ({ prepareRoomAttachment, openRoomAttachment }))
+  const roomAttachmentProgress = vi.fn(() => ({ cachedBytes: 1, size: bytes.length }))
+  const open = vi.fn(async () => ({
+    prepareRoomAttachment,
+    openRoomAttachment,
+    roomAttachmentProgress,
+  }))
   const admit = () => ({ peer: browser })
   const post = createRoomAttachmentRoute({ method: 'POST', browserPeerId: browser.id, open, admit })
   const get = createRoomAttachmentRoute({ method: 'GET', browserPeerId: browser.id, open, admit })
@@ -63,7 +68,17 @@ describe('owner-browser attachment routes', () => {
     expect(download.headers.get('cache-control')).toBe('no-store')
     expect(download.headers.get('x-content-type-options')).toBe('nosniff')
     expect(new Uint8Array(await download.arrayBuffer())).toEqual(bytes)
-    expect(openRoomAttachment).toHaveBeenCalledWith(room, host, 1, attachmentId)
+    expect(openRoomAttachment).toHaveBeenCalledWith(
+      room,
+      host,
+      1,
+      attachmentId,
+      expect.any(AbortSignal),
+    )
+    const progress = await get(new Request(`${downloadUrl}&progress=1`))
+    expect(progress.status).toBe(200)
+    expect(await progress.json()).toEqual({ cachedBytes: 1, size: 3 })
+    expect(openRoomAttachment).toHaveBeenCalledTimes(1)
   })
 
   it('rejects owner API peers and oversized streams before opening the runtime', async () => {

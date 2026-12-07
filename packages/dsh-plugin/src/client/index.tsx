@@ -20,7 +20,7 @@ import { RelayPanel } from './relay.js'
 import { PeerRoutes } from './peerRoutes.js'
 import { IdentityBackupPanel } from './identityBackup.js'
 import { extensionLocale } from './extensionLocale.js'
-import { renderRoomAttachments, uploadRoomAttachment } from './attachments.js'
+import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
 
 const NS = 'coworker.im'
 const PANEL = 'coworker-im'
@@ -389,7 +389,7 @@ function ImPage({ api, t, locale }: { api: ImApi; t: Translate; locale: string }
                 renderVoice={(props) => (
                   <ConnectedVoiceRoom {...props} api={voiceApi} connection={api} t={t} />
                 )}
-                renderAttachments={renderRoomAttachments}
+                renderAttachments={(props) => <RoomAttachments {...props} t={t} />}
                 uploadAttachment={uploadRoomAttachment}
               />
             )}

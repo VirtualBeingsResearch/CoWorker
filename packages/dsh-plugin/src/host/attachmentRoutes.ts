@@ -21,7 +21,14 @@ interface AttachmentOperations {
     hostNodeId: string,
     seq: number,
     attachmentId: string,
+    signal?: AbortSignal,
   ): Promise<{ bytes: Uint8Array; filename: string }>
+  roomAttachmentProgress(
+    roomId: string,
+    hostNodeId: string,
+    seq: number,
+    attachmentId: string,
+  ): { cachedBytes: number; size: number }
 }
 
 type Admission = { peer: RpcPeer } | { rejection: 401 | 403 }
@@ -77,6 +84,23 @@ export function createRoomAttachmentRoute(options: {
     const roomId = searchParams.get('roomId')
     const hostNodeId = searchParams.get('hostNodeId')
     if (!roomId || roomId.length > 128 || !hostNodeId || hostNodeId.length > 64) return reject(400)
+    const seq = Number(searchParams.get('seq'))
+    const id = searchParams.get('attachmentId')
+    if (
+      options.method === 'GET' &&
+      (!id || id.length > 128 || !Number.isSafeInteger(seq) || seq < 1)
+    )
+      return reject(400)
+    if (options.method === 'GET' && id && searchParams.get('progress') === '1') {
+      try {
+        const runtime = await options.open()
+        return Response.json(runtime.roomAttachmentProgress(roomId, hostNodeId, seq, id), {
+          headers: responseHeaders,
+        })
+      } catch {
+        return reject(422)
+      }
+    }
     if (pending >= 2)
       return new Response(null, {
         status: 429,
@@ -98,11 +122,15 @@ export function createRoomAttachmentRoute(options: {
           },
         )
       }
-      const seq = Number(searchParams.get('seq'))
-      const id = searchParams.get('attachmentId')
-      if (!id || id.length > 128 || !Number.isSafeInteger(seq) || seq < 1) return reject(400)
+      if (!id) return reject(400)
       const runtime = await options.open()
-      const { bytes, filename } = await runtime.openRoomAttachment(roomId, hostNodeId, seq, id)
+      const { bytes, filename } = await runtime.openRoomAttachment(
+        roomId,
+        hostNodeId,
+        seq,
+        id,
+        request.signal,
+      )
       return new Response(new Uint8Array(bytes), {
         headers: {
           ...responseHeaders,

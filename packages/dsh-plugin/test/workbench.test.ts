@@ -32,6 +32,7 @@ it.skipIf(!existsSync(cli))(
       credentials,
       openIm: async () => runtime,
       localEntryPoint: cli,
+      agents: { create: vi.fn(), get: () => undefined },
       llm: {
         listProviders: () => [{ id: 'test', name: 'Test' }],
         listModels: async () => [{ id: 'model', name: 'Model' }],
@@ -45,6 +46,9 @@ it.skipIf(!existsSync(cli))(
       await expect(
         workbench.call('workbench.start', { adminToken: token }, signal),
       ).resolves.toMatchObject({ local: { state: 'running', pairing: 'setup_required' } })
+      await expect(workbench.call('workbench.enableCommands', {}, signal)).rejects.toMatchObject({
+        code: 'setup_required',
+      })
       await workbench.call('workbench.stop', {}, signal)
       const status = await workbench.call(
         'workbench.start',
@@ -59,6 +63,13 @@ it.skipIf(!existsSync(cli))(
         },
       })
       expect(JSON.stringify(status)).not.toContain(token)
+      expect(status).toMatchObject({ local: { commandBridge: { active: false, reviews: [] } } })
+      await expect(workbench.call('workbench.enableCommands', {}, signal)).resolves.toMatchObject({
+        local: { commandBridge: { active: true, reviews: [] } },
+      })
+      await expect(workbench.call('workbench.disableCommands', {}, signal)).resolves.toMatchObject({
+        local: { commandBridge: { active: false, reviews: [] } },
+      })
       const peers = runtime.listPeers()
       expect(peers).toHaveLength(1)
       expect(peers[0]?.actors).toContain('main')

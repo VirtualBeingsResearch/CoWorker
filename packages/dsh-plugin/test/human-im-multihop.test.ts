@@ -14,6 +14,7 @@ import {
   signHopRequest,
   type ImNodeIdentity,
   type PeerDmPayload,
+  type PeerRoomPostPayload,
   type PeerRelayFrame,
 } from '@virtualbeings/im-proto/wire'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -242,6 +243,26 @@ it('returns a final room acknowledgement through the paired HTTP relay', async (
     { content: 'Room post through relay', speaker_node_id: id(member) },
   ])
   expect(relay.listRooms()).toEqual([])
+
+  await relay.close()
+  await expect(
+    owner.roomAction(room_id, host_node_id, 'room.settings', { allow_multi_hop: false }),
+  ).resolves.toMatchObject({ status: 'accepted' })
+  await vi.waitFor(() =>
+    expect(member.listRooms().find((room) => room.room_id === room_id)?.allow_multi_hop).toBe(
+      false,
+    ),
+  )
+  await expect(member.postRoom(room_id, host_node_id, 'Direct-only post')).resolves.toMatchObject({
+    status: 'accepted',
+    seq: 2,
+  })
+  expect(
+    owner
+      .listRooms()
+      .find((room) => room.room_id === room_id)
+      ?.messages.at(-1),
+  ).toMatchObject({ content: 'Direct-only post' })
 })
 
 it('delivers through a DSH relay to the real CoWorker runtime over HTTP', async () => {
@@ -249,6 +270,7 @@ it('delivers through a DSH relay to the real CoWorker runtime over HTTP', async 
   const { runtime: relay } = await host()
   await pair(origin, relay)
   const envelopes: string[] = []
+  const coreErrors: Array<{ status?: number; code?: string }> = []
   const server = createServer((req, res) => {
     void (async () => {
       const chunks: Buffer[] = []
@@ -260,7 +282,9 @@ it('delivers through a DSH relay to the real CoWorker runtime over HTTP', async 
         const result = await cw.receive(Buffer.concat(chunks), headers)
         res.writeHead(202).end(JSON.stringify({ accepted: true, status: result.status }))
       } catch (error) {
-        res.writeHead((error as { status?: number }).status ?? 500).end()
+        const rejected = error as { status?: number; code?: string }
+        coreErrors.push(rejected)
+        res.writeHead(rejected.status ?? 500).end()
       }
     })().catch(() => res.destroy())
   })
@@ -279,4 +303,58 @@ it('delivers through a DSH relay to the real CoWorker runtime over HTTP', async 
   })
   expect((await origin.sendDm(cwId, 'main', 'real CoWorker receiver')).status).toBe('sent')
   await vi.waitFor(() => expect(envelopes).toEqual([id(origin)]))
+
+  const room_id = 'core-direct-only'
+  await cw.rooms.create({ room_id, actor: 'main', kind: 'group', name: 'Direct-only room' })
+  await cw.rooms.action({
+    room_id,
+    host_node_id: cwId,
+    actor: 'main',
+    action: 'room.settings',
+    params: { allow_multi_hop: false },
+  })
+  const post: PeerRoomPostPayload = {
+    room_id,
+    host_node_id: cwId,
+    client_msg_id: randomUUID(),
+    speaker_actor: 'default',
+    speaker_name: 'Sender',
+    content: 'Room post',
+  }
+  // Give the perfectly valid paired sender a signing identity we can use at either hop.
+  const sender = await createImNodeIdentity({ actors: ['default'] })
+  const senderCard = await buildImA2aAgentCard({
+    identity: sender,
+    name: 'Sender',
+    url: origin.identity().endpoint,
+  })
+  await cw.peers.addCode(await encodePairingBundle(senderCard))
+  await relay.addPairing(await encodePairingBundle(senderCard))
+  await relay.setRelayRoute({
+    originNodeId: sender.node_id,
+    targetNodeId: cwId,
+    nextHopNodeId: cwId,
+  })
+  const envelope = await signEnvelope(
+    {
+      protocol_version: 1,
+      event_id: createPeerEventId(),
+      from_node_id: sender.node_id,
+      timestamp: new Date().toISOString(),
+      type: 'peer.room.post',
+      payload: post,
+    },
+    sender,
+  )
+  const { peerExtension } = await decodePairingBundle(await cw.pairingCode())
+  const frame = await createPeerRelayFrame(envelope, [peerExtension!], {
+    target_node_ids: [cwId],
+    priority: 'chat',
+    hop_limit: 4,
+  })
+  expect((await sendFrame(frame, sender, relay)).status).toBe(202)
+  await vi.waitFor(() =>
+    expect(coreErrors[0]).toMatchObject({ status: 403, code: 'IM_ROOM_RELAY_DISABLED' }),
+  )
+  expect(envelopes).toEqual([id(origin)])
 })

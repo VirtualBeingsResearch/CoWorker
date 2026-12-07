@@ -3,9 +3,13 @@ import path from 'node:path'
 import { SqliteStorage } from '@virtualbeings/im-proto/storage-sqlite'
 import {
   ImNode,
+  roomAllowsMultiHop,
+  roomRelayScope,
+  roomRelayScopeFromFrame,
   type NodeEvent,
   type ReceiveFrameResult,
   type RelayPriority,
+  type RoomRelayScope,
   type PeerRelayFrame as NodePeerRelayFrame,
 } from '@virtualbeings/im-proto/node'
 import { ImAttachmentService } from '@virtualbeings/im-proto/node'
@@ -273,11 +277,23 @@ class Runtime implements ImRuntime {
       } as never,
       this.identity,
     )
+    const scope = this.relayScope(
+      type,
+      envelope.payload,
+      this.identity.node_id,
+      recipients.map((p) => p.node_id),
+    )
+    const expiresAt = scope
+      ? (this.opts.now?.() ?? Date.now()) +
+        (transient ? 30_000 : priority === 'chat' ? 10 * 60_000 : 24 * 60 * 60_000)
+      : undefined
     const frame = await createPeerRelayFrame(envelope, recipients, {
       target_node_ids: recipients.map((x) => x.node_id),
       priority,
       hop_limit: 4,
+      expires_at: expiresAt,
     })
+    if (scope) await this.storage.set(`im:room-relay:${frame.event_id}`, scope, expiresAt)
     let postCorrelationKey: string | undefined
     if (!transient && type === 'peer.room.post' && payload && typeof payload === 'object') {
       const post = payload as { host_node_id?: unknown; room_id?: unknown; client_msg_id?: unknown }
@@ -304,15 +320,39 @@ class Runtime implements ImRuntime {
     return this.sendEvent(targets, type, payload, 'control', 0, true)
   }
   private async dispatchFrame(frame: NodePeerRelayFrame) {
+    const wireFrame = frame as unknown as PeerRelayFrame
+    const scope =
+      frame.origin_node_id === this.identity.node_id
+        ? ((await this.storage.get<RoomRelayScope>(`im:room-relay:${frame.event_id}`)) ??
+          roomRelayScopeFromFrame(frame))
+        : undefined
+    const outbound = !this.roomMultiHop(scope) ? { ...wireFrame, hop_limit: 0 } : wireFrame
     if (this.opts.transport) {
       for (const id of frame.target_node_ids) {
         const p = await this.peers.get(id)
         if (!p) throw new Error('IM_PEER_UNKNOWN')
-        await this.opts.transport(p, frame as unknown as PeerRelayFrame)
+        await this.opts.transport(p, outbound)
       }
       return
     }
-    await sendSignedFrame(this.identity, this.peers, frame as unknown as PeerRelayFrame)
+    await sendSignedFrame(this.identity, this.peers, outbound)
+  }
+
+  private roomMultiHop(scope: RoomRelayScope | undefined, accepting = false) {
+    return roomAllowsMultiHop(scope, (room, host) => this.rooms.roomMultiHop(room, host), accepting)
+  }
+
+  private relayScope(
+    type: PeerEventType,
+    payload: unknown,
+    origin: string,
+    targets: readonly string[],
+  ) {
+    const attachment =
+      type === 'peer.blob.chunk' || type === 'peer.blob.request'
+        ? this.attachments.relayContext(payload)
+        : undefined
+    return roomRelayScope(type, attachment ?? payload, origin, targets)
   }
   private routeAllowed(target: string, _frame: NodePeerRelayFrame) {
     return this.peers.canRelay(target)
@@ -370,6 +410,16 @@ class Runtime implements ImRuntime {
     if (!origin || !(await verifyEnvelope(envelope, origin)))
       throw new Error('IM_SIGNATURE_INVALID')
     if (envelope.from_node_id !== wireFrame.origin_node_id) throw new Error('IM_ORIGIN_MISMATCH')
+    if (
+      wireFrame.route_trace.length > 1 &&
+      !this.roomMultiHop(
+        this.relayScope(envelope.type, envelope.payload, envelope.from_node_id, [
+          this.identity.node_id,
+        ]),
+        true,
+      )
+    )
+      throw new ImTransportError('room relay disabled', 403, 'IM_ROOM_RELAY_DISABLED')
     await this.handleHostAck(envelope)
     if (envelope.type === 'peer.dm') {
       const p = envelope.payload as { from_actor?: string; to_actor?: string; room_id?: string }

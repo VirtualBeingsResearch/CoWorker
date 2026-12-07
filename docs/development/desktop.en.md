@@ -36,10 +36,16 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
 - **Peer relay routes** use paired IM nodes. Each relay needs an explicit next hop for the selected
   origin and destination. Recipients verify the original sender signature. Relays handle ciphertext
   and routing metadata. For a relayed direct message, **Sent** means the next hop accepted the frame.
+  Room owners can disable peer multi-hop forwarding in Settings. Known room traffic then uses a
+  direct connection or Infra Relay.
 - For Space children on the same host, the host grants membership using Space tags. Rejoining
-  grants access to new messages from that point. Directory links to rooms on other hosts use each
-  room’s membership policy.
-- Rooms support encrypted attachments of up to 20 MiB. Voice rooms use direct WebRTC for up to six
+  grants access to new messages from that point. Cross-host links use the child room’s membership
+  by default. The child owner can generate a binding code and give it to a Space admin to enable
+  Tag grants. Both hosts and relevant nodes need pairing. The Space shows the child host’s
+  acknowledgement. Unbinding at the child revokes access immediately. Stopping renewal at the
+  Space lets the 60-second grant lease expire.
+- Rooms support encrypted attachments of up to 20 MiB. Downloads show cached chunks and reuse those
+  chunks on resume. Voice rooms use direct WebRTC for up to six
   participants. Participants need pairwise IM pairing and a reachable media path. Joining starts
   in listen-only mode. Microphone, camera, and screen sharing each need a separate action. Set
   `COWORKER_DSH_ICE_SERVERS` to a JSON WebRTC `RTCIceServer[]` configuration to use your own STUN or TURN service.
@@ -53,6 +59,11 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
 - To connect a remote CoWorker you administer, enter its HTTPS origin and Admin token. Cross-machine
   mutual pairing requires that the remote CoWorker can reach the DSH inbound endpoint described
   above. Removing management access keeps existing IM pairs.
+- After starting the managed local CoWorker, enable local agent collaboration in the Workbench.
+  CoWorker can request to start, continue, cancel, or read a collaboration session. Each operation
+  requires separate confirmation from CoWorker and the DSH owner. The sessions have tools disabled.
+  Read requests preview the exact text to share. Ending collaboration clears pending requests and
+  stops the agents it created.
 
 Use **Pairing → Identity backup** to export an encrypted identity file. Restore requires a profile with a
 missing identity, and any existing chat history must match the backed-up node. To restore to a new

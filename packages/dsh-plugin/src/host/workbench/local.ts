@@ -13,6 +13,8 @@ const CHILD_ENV =
 
 export interface LocalChild {
   readonly origin: Promise<string>
+  readonly communicationToken: string
+  readonly workspace: string
   readonly done: Promise<void>
   stop(): Promise<void>
 }
@@ -24,7 +26,11 @@ interface LaunchOptions {
   upstream?: { url: string; token: string }
 }
 
-function childEnvironment(options: LaunchOptions, workspace: string): NodeJS.ProcessEnv {
+function childEnvironment(
+  options: LaunchOptions,
+  workspace: string,
+  communicationToken: string,
+): NodeJS.ProcessEnv {
   // The child needs the operating system environment, but must not inherit DSH
   // model credentials, Node preloads or arbitrary Coworker config overrides.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => CHILD_ENV.test(key)))
@@ -37,7 +43,7 @@ function childEnvironment(options: LaunchOptions, workspace: string): NodeJS.Pro
     COWORKER_WORKSPACE_PATH: workspace,
     API__HOST: '127.0.0.1',
     API__PORT: '0',
-    API__COMMUNICATION_TOKEN: randomBytes(32).toString('base64url'),
+    API__COMMUNICATION_TOKEN: communicationToken,
     ADMIN__TOKEN: options.adminToken,
   })
   if (options.upstream) {
@@ -79,6 +85,7 @@ export async function launchLocal(
   })
   signal.throwIfAborted()
 
+  const communicationToken = randomBytes(32).toString('base64url')
   const child = spawn(
     process.execPath,
     [
@@ -93,7 +100,7 @@ export async function launchLocal(
     ],
     {
       cwd: workspace,
-      env: childEnvironment(options, workspace),
+      env: childEnvironment(options, workspace, communicationToken),
       shell: false,
       windowsHide: true,
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
@@ -140,5 +147,5 @@ export async function launchLocal(
     })()
     return stopTask
   }
-  return { origin: ready.promise, done: finished.promise, stop }
+  return { origin: ready.promise, done: finished.promise, communicationToken, workspace, stop }
 }

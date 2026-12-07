@@ -9,6 +9,10 @@ import {
   RoomError,
   RoomService,
   isImAttachmentManifest,
+  roomAllowsMultiHop,
+  roomRelayScope,
+  roomRelayScopeFromFrame,
+  type RoomRelayScope,
   type CreateActorRoom,
   type ImAttachmentManifest,
   type NodeEvent,
@@ -247,6 +251,7 @@ const TTL = 23 * 60 * 60 * 1000
 const INBOX_PREFIX = 'dsh:room:inbox:'
 const UPLOAD_PREFIX = 'dsh:room:upload:'
 const EXPECTED_PREFIX = 'dsh:room:ack:'
+const RELAY_SCOPE_PREFIX = 'dsh:room:relay-scope:'
 const INBOX_EVENTS = new Set(['room.result', 'room.invite.result', 'room.removed', 'room.migrated'])
 const ROOM_KINDS = new Set(['group', 'channel', 'space', 'voice'])
 const WAIT_MS = 2000
@@ -273,7 +278,7 @@ function project<T>(value: T): T {
 }
 
 type AckExpectation = { target: string; room: string }
-type Send = (frame: PeerRelayFrame) => Promise<boolean>
+type Send = (frame: PeerRelayFrame, multiHop: boolean) => Promise<boolean>
 
 export class HumanRooms {
   readonly node: ImNode
@@ -283,7 +288,10 @@ export class HumanRooms {
   private readonly attachments?: ImAttachmentService
   private maintenance?: Promise<void>
   private readonly attachmentJobs = new Set<Promise<unknown>>()
-  private readonly activeDownloads = new Map<string, Promise<Uint8Array>>()
+  private readonly activeDownloads = new Map<
+    string,
+    { transfer: Promise<Uint8Array>; controller: AbortController; users: number }
+  >()
   private readonly busyUploads = new Set<string>()
   private closed = false
 
@@ -301,8 +309,14 @@ export class HumanRooms {
       const transport = async (frame: PeerRelayFrame) => {
         const target = frame.target_node_ids[0]
         const peer = target ? peers.peer(target) : undefined
-        if (!peer || !(await send(frame))) throw new RoomError('upstream_unreachable')
-        // The durable transport knows it obtained a hop acknowledgement from this direct peer.
+        const scope =
+          (await this.storage.get<RoomRelayScope>(RELAY_SCOPE_PREFIX + frame.event_id)) ??
+          roomRelayScopeFromFrame(frame)
+        const multiHop = roomAllowsMultiHop(scope, (room, host) =>
+          this.rooms.roomMultiHop(room, host),
+        )
+        if (!peer || !(await send(frame, multiHop))) throw new RoomError('upstream_unreachable')
+        // A successful transport can acknowledge either direct delivery or relay custody.
         await this.node.acknowledge(frame.event_id, target!)
       }
       this.node = new ImNode({
@@ -318,6 +332,7 @@ export class HumanRooms {
       this.rooms = new RoomService({
         identity,
         storage: this.storage,
+        rehomeMigrationAttachments: true,
         sendEvent: (targets, type, payload, priority) =>
           this.sendEvent(targets, type, payload, priority),
         sendTransient: (targets, type, payload) =>
@@ -431,6 +446,9 @@ export class HumanRooms {
           created_at: now,
           expires_at: now + (transient ? 30000 : TTL),
         })
+        const scope = this.relayScope(type, envelope.payload, this.identity.node_id, target)
+        if (scope)
+          await this.storage.set(RELAY_SCOPE_PREFIX + frame.event_id, scope, frame.expires_at)
         const result = transient
           ? await this.node.sendTransient(frame)
           : await this.node.send(frame)
@@ -441,6 +459,24 @@ export class HumanRooms {
       event_id: results[0]?.event_id ?? '',
       status: results.some((result) => result.status === 'queued') ? 'queued' : 'sent',
     }
+  }
+
+  acceptsRelay(envelope: PeerEnvelope): boolean {
+    const scope = this.relayScope(
+      envelope.type,
+      envelope.payload,
+      envelope.from_node_id,
+      this.identity.node_id,
+    )
+    return roomAllowsMultiHop(scope, (room, host) => this.rooms.roomMultiHop(room, host), true)
+  }
+
+  private relayScope(type: PeerEventType, payload: unknown, origin: string, target: string) {
+    const scope = roomRelayScope(type, payload, origin, [target])
+    if (type !== 'peer.blob.chunk' && type !== 'peer.blob.request') return scope
+    const attachment = this.attachments?.relayContext(payload)
+    if (!attachment) return scope
+    return roomRelayScope(type, attachment, origin, [target])
   }
 
   async receive(envelope: PeerEnvelope): Promise<void> {
@@ -781,9 +817,12 @@ export class HumanRooms {
     }
   }
 
-  async openAttachment(roomId: string, hostNodeId: string, seq: number, attachmentId: string) {
-    const service = this.attachments
-    if (!service) throw new RoomError('attachment_unavailable')
+  private attachmentManifest(
+    roomId: string,
+    hostNodeId: string,
+    seq: number,
+    attachmentId: string,
+  ) {
     const view = this.view(roomId, hostNodeId)
     const message = view.messages.find(
       (row) => row.seq === seq && !row.recalled_at && row.seq >= view.history_visible_from_seq,
@@ -797,22 +836,28 @@ export class HumanRooms {
         item.source_node_id === message.speaker_node_id,
     ) as ImAttachmentManifest | undefined
     if (!manifest) throw new RoomError('attachment_not_found')
-    const bytes = await this.readManifest(manifest)
+    return manifest
+  }
+
+  attachmentProgress(roomId: string, hostNodeId: string, seq: number, attachmentId: string) {
+    const service = this.attachments
+    if (!service) throw new RoomError('attachment_unavailable')
+    const manifest = this.attachmentManifest(roomId, hostNodeId, seq, attachmentId)
+    return { cachedBytes: service.cachedBytes(manifest), size: manifest.size }
+  }
+
+  async openAttachment(
+    roomId: string,
+    hostNodeId: string,
+    seq: number,
+    attachmentId: string,
+    signal?: AbortSignal,
+  ) {
+    const manifest = this.attachmentManifest(roomId, hostNodeId, seq, attachmentId)
+    const bytes = await this.readManifest(manifest, signal)
     // A concurrent kick, recall or policy change can invalidate the original permission.
-    if (
-      !this.view(roomId, hostNodeId).messages.some(
-        (row) =>
-          row.seq === seq &&
-          !row.recalled_at &&
-          row.attachments.some(
-            (item) =>
-              isImAttachmentManifest(item) &&
-              item.attachment_id === attachmentId &&
-              item.sha256 === manifest.sha256,
-          ),
-      )
-    )
-      throw new RoomError('attachment_not_found')
+    const current = this.attachmentManifest(roomId, hostNodeId, seq, attachmentId)
+    if (current.sha256 !== manifest.sha256) throw new RoomError('attachment_not_found')
     return { ...publicAttachment(manifest), bytes }
   }
 
@@ -832,17 +877,44 @@ export class HumanRooms {
     }
   }
 
-  private async readManifest(manifest: ImAttachmentManifest) {
+  private async readManifest(
+    manifest: ImAttachmentManifest,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array> {
     const key = JSON.stringify([manifest.attachment_id, manifest.sha256, manifest.blob_token])
-    const active = this.activeDownloads.get(key)
-    if (active) return active
-    if (!this.attachments || this.closed) throw new RoomError('attachment_unavailable')
-    const transfer = this.attachments.read(manifest)
-    this.activeDownloads.set(key, transfer)
+    signal?.throwIfAborted()
+    let active = this.activeDownloads.get(key)
+    if (active?.controller.signal.aborted) {
+      await active.transfer.catch(() => undefined)
+      return this.readManifest(manifest, signal)
+    }
+    if (!active) {
+      if (!this.attachments || this.closed) throw new RoomError('attachment_unavailable')
+      const controller = new AbortController()
+      const predecessor =
+        manifest.target_node_id === this.identity.node_id && manifest.room_id
+          ? this.rooms.migrationSource(manifest.room_id, manifest.attachment_id)?.old_host_node_id
+          : undefined
+      const transfer = this.attachments
+        .read(manifest, controller.signal, predecessor)
+        .finally(() => {
+          this.activeDownloads.delete(key)
+        })
+      active = { controller, transfer, users: 0 }
+      this.activeDownloads.set(key, active)
+    }
+    active.users++
+    let onAbort: (() => void) | undefined
     try {
-      return await transfer
+      if (!signal) return await active.transfer
+      const cancelled = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason)
+        signal.addEventListener('abort', onAbort, { once: true })
+      })
+      return await Promise.race([active.transfer, cancelled])
     } finally {
-      this.activeDownloads.delete(key)
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+      if (--active.users === 0) active.controller.abort()
     }
   }
 
@@ -852,11 +924,29 @@ export class HumanRooms {
       if (!isImAttachmentManifest(manifest, MAX_ATTACHMENT) || manifest.blob_token !== token)
         continue
       this.attachments?.registerManifest(manifest)
-      if (manifest.source_node_id !== this.identity.node_id) await this.readManifest(manifest)
+      if (
+        manifest.source_node_id !== this.identity.node_id ||
+        this.rooms.migrationSource(room.room_id, attachmentId)
+      )
+        await this.readManifest(manifest)
       const verified = this.rooms.hostedAttachment(room.room_id, attachmentId, requester)
       if (verified?.sha256 === manifest.sha256 && verified.blob_token === manifest.blob_token)
         return
       throw new RoomError('attachment_not_found')
+    }
+    const migrated = this.rooms.migrationAttachment(attachmentId, requester)
+    if (isImAttachmentManifest(migrated, MAX_ATTACHMENT) && migrated.blob_token === token) {
+      this.attachments?.registerManifest(migrated)
+      if (
+        migrated.source_node_id !== this.identity.node_id &&
+        this.attachments?.cachedBytes(migrated) !== migrated.size
+      ) {
+        await this.readManifest(migrated)
+      }
+      const current = this.rooms.migrationAttachment(attachmentId, requester)
+      if (current?.blob_token !== token || current.sha256 !== migrated.sha256)
+        throw new RoomError('attachment_not_found')
+      return
     }
     for (const room of this.rooms.list(HUMAN_ACTOR)) {
       if (requester !== room.host_node_id) continue

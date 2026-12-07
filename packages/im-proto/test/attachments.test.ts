@@ -105,6 +105,43 @@ describe('IM encrypted attachment service', () => {
     restarted.close()
   })
 
+  it('resumes after a pause using already persisted encrypted chunks', async () => {
+    const sourceRoot = tempDir()
+    const targetRoot = tempDir()
+    const input = path.join(sourceRoot, 'two-chunks.bin')
+    const clear = Buffer.alloc(10 * 1024 * 1024 + 128, 7)
+    writeFileSync(input, clear)
+    const controller = new AbortController()
+    const requested: number[] = []
+    const target = new ImAttachmentService({
+      dataDir: targetRoot,
+      nodeId: targetNode,
+      sendEvent: async (_node, type, payload) => {
+        requested.push(...(payload as { chunk_indexes: number[] }).chunk_indexes)
+        await source.receive(targetNode, type, payload)
+        if (requested.length === 1) controller.abort()
+      },
+    })
+    const source = new ImAttachmentService({
+      dataDir: sourceRoot,
+      nodeId: sourceNode,
+      sendEvent: async (_node, type, payload) => target.receive(sourceNode, type, payload),
+    })
+    const manifest = await source.prepareFile(input, { targetNodeId: targetNode })
+    expect(manifest.chunks).toHaveLength(2)
+    expect(target.cachedBytes(manifest)).toBe(0)
+    await expect(target.read(manifest, controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(requested).toEqual([0])
+    expect(target.cachedBytes(manifest)).toBe(manifest.chunks[0]!.size - 16)
+    expect(Buffer.from(await target.read(manifest)).equals(clear)).toBe(true)
+    expect(requested).toEqual([0, 1])
+    expect(target.cachedBytes(manifest)).toBe(clear.length)
+    target.close()
+    source.close()
+  })
+
   it('purges expired remote chunk caches while retaining the source copy', async () => {
     const sourceRoot = tempDir()
     const targetRoot = tempDir()

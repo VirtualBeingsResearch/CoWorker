@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   record,
+  reviewedOperations,
   WORKBENCH_ERROR_CODES,
   WorkbenchError,
   type ModelSelection,
@@ -40,6 +41,36 @@ function adminLink(value: unknown, local: boolean): value is string {
   }
 }
 
+function commandBridge(value: unknown) {
+  return (
+    record(value) &&
+    typeof value.active === 'boolean' &&
+    Array.isArray(value.reviews) &&
+    value.reviews.length <= 8 &&
+    value.reviews.every(
+      (review: unknown) =>
+        record(review) &&
+        typeof review.id === 'string' &&
+        reviewedOperations.some((operation) => operation === review.operation) &&
+        typeof review.ownerAccepted === 'boolean' &&
+        typeof review.peerAccepted === 'boolean' &&
+        (review.sessionId === undefined || typeof review.sessionId === 'string') &&
+        (review.prompt === undefined ||
+          (typeof review.prompt === 'string' && review.prompt.length <= 8000)) &&
+        (review.messages === undefined ||
+          (Array.isArray(review.messages) &&
+            review.messages.length <= 12 &&
+            review.messages.every(
+              (message: unknown) =>
+                record(message) &&
+                (message.role === 'user' || message.role === 'assistant') &&
+                typeof message.text === 'string' &&
+                message.text.length <= 2000,
+            ))),
+    )
+  )
+}
+
 function status(value: unknown): value is WorkbenchStatus {
   if (!record(value) || !record(value.local) || typeof value.llmAvailable !== 'boolean')
     return false
@@ -49,7 +80,8 @@ function status(value: unknown): value is WorkbenchStatus {
     !states.some((state) => state === local.state) ||
     !pairing(local.pairing) ||
     (local.model !== undefined && !model(local.model)) ||
-    (local.adminUrl !== undefined && !adminLink(local.adminUrl, true))
+    (local.adminUrl !== undefined && !adminLink(local.adminUrl, true)) ||
+    (local.commandBridge !== undefined && !commandBridge(local.commandBridge))
   )
     return false
   return (
@@ -86,6 +118,10 @@ export function createWorkbenchApi(call: Call) {
     start: (payload: { adminToken: string; model?: ModelSelection }, signal: AbortSignal) =>
       action('start', payload, signal),
     stop: (signal: AbortSignal) => action('stop', {}, signal),
+    enableCommands: (signal: AbortSignal) => action('enableCommands', {}, signal),
+    disableCommands: (signal: AbortSignal) => action('disableCommands', {}, signal),
+    reviewCommand: (id: string, decision: 'accept' | 'decline', signal: AbortSignal) =>
+      action('reviewCommand', { id, decision }, signal),
     saveRemote: (payload: { url: string; adminToken: string }, signal: AbortSignal) =>
       action('saveRemote', payload, signal),
     removeRemote: (signal: AbortSignal) => action('removeRemote', {}, signal),
@@ -116,6 +152,7 @@ export function WorkbenchPanel({
   const [data, setData] = useState<WorkbenchStatus>()
   const [pending, setPending] = useState(false)
   const active = useRef(false)
+  const actionRevision = useRef(0)
   const scope = useRef<AbortController>()
   const [failure, setFailure] = useState<string>()
   const [modelError, setModelError] = useState<string>()
@@ -160,6 +197,7 @@ export function WorkbenchPanel({
     const signal = scope.current?.signal
     if (!signal || active.current) return
     active.current = true
+    actionRevision.current++
     setPending(true)
     setFailure(undefined)
     try {
@@ -181,6 +219,30 @@ export function WorkbenchPanel({
       if (!signal.aborted) setPending(false)
     }
   }
+  const commandActive = data?.local.commandBridge?.active === true
+  useEffect(() => {
+    if (!commandActive) return
+    const controller = new AbortController()
+    let polling = false
+    const timer = setInterval(() => {
+      if (active.current || polling) return
+      polling = true
+      const revision = actionRevision.current
+      void api
+        .status(controller.signal)
+        .then((response) => {
+          if (!controller.signal.aborted && actionRevision.current === revision) setData(response)
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          polling = false
+        })
+    }, 2_000)
+    return () => {
+      clearInterval(timer)
+      controller.abort()
+    }
+  }, [api, commandActive])
   const local = data?.local
   const remote = data?.remote
   const localReady = local?.state === 'running'
@@ -328,6 +390,80 @@ export function WorkbenchPanel({
                   {t('workbench.stop')}
                 </button>
               </div>
+              {local.commandBridge && (
+                <div className="cwwb-command">
+                  <h3>{t('workbench.commands.title')}</h3>
+                  <p className="cwwb-muted">{t('workbench.commands.help')}</p>
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() =>
+                      void run(commandActive ? api.disableCommands : api.enableCommands)
+                    }
+                  >
+                    {t(commandActive ? 'workbench.commands.disable' : 'workbench.commands.enable')}
+                  </button>
+                  {commandActive && local.commandBridge.reviews.length === 0 && (
+                    <p className="cwwb-muted" role="status">
+                      {t('workbench.commands.empty')}
+                    </p>
+                  )}
+                  {local.commandBridge.reviews.map((review) => (
+                    <div className="cwwb-review" key={review.id}>
+                      <strong>{t(`workbench.commands.${review.operation}`)}</strong>
+                      {review.sessionId && <code>{review.sessionId}</code>}
+                      {review.prompt && (
+                        <pre className="cwwb-review-text" tabIndex={0}>
+                          {review.prompt}
+                        </pre>
+                      )}
+                      {review.messages && (
+                        <pre className="cwwb-review-text" tabIndex={0}>
+                          {review.messages.length > 0
+                            ? review.messages
+                                .map(
+                                  (message) =>
+                                    `${t(`workbench.commands.role.${message.role}`)}\n${message.text}`,
+                                )
+                                .join('\n\n')
+                            : t('workbench.commands.noMessages')}
+                        </pre>
+                      )}
+                      <p className="cwwb-muted" role="status">
+                        {t(
+                          review.peerAccepted
+                            ? 'workbench.commands.peerAccepted'
+                            : 'workbench.commands.peerPending',
+                        )}
+                      </p>
+                      <div className="cwwb-actions">
+                        <button
+                          type="button"
+                          disabled={pending || review.ownerAccepted}
+                          onClick={() =>
+                            void run((signal) => api.reviewCommand(review.id, 'accept', signal))
+                          }
+                        >
+                          {t(
+                            review.ownerAccepted
+                              ? 'workbench.commands.accepted'
+                              : 'workbench.commands.accept',
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pending}
+                          onClick={() =>
+                            void run((signal) => api.reviewCommand(review.id, 'decline', signal))
+                          }
+                        >
+                          {t('workbench.commands.decline')}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </section>
@@ -424,5 +560,9 @@ const styles = `
 .cwwb :focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 .cwwb .cwwb-muted { color: var(--dsw-alias-label-secondary); }
 .cwwb a { color: var(--dsw-alias-state-business-primary); text-decoration: underline; }
+.cwwb-command, .cwwb-review { display: grid; gap: 8px; justify-items: start; border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 12px; }
+.cwwb-command h3 { margin: 0; font-size: 1rem; }
+.cwwb-review { width: 100%; min-width: 0; }
+.cwwb-review-text { box-sizing: border-box; width: 100%; max-height: 12em; overflow: auto; margin: 0; padding: 10px; white-space: pre-wrap; background: var(--dsw-alias-bg-module-platform); }
 .cwwb .cwwb-error { color: var(--dsw-alias-state-error-primary); }
 `

@@ -1,4 +1,14 @@
 const entries = {
+  'attachment.progress': ['Cached attachment chunks', '已缓存的附件分块'],
+  'attachment.save': ['Save file', '保存文件'],
+  'attachment.download': ['Download', '下载'],
+  'attachment.resume': ['Resume', '继续下载'],
+  'attachment.pause': ['Pause', '暂停'],
+  'attachment.cancel': ['Cancel', '取消'],
+  'attachment.downloadFailed': [
+    'The attachment could not be downloaded. Resume to reuse cached chunks.',
+    '附件下载失败。继续下载时会复用已缓存的分块。',
+  ],
   'route.title': ['Peer relay routes', '节点转发路由'],
   'route.help': [
     'Use a paired relay to reach a paired destination. To let this node forward for others, add their origin and destination explicitly. Every hop must be paired with its neighbors.',
@@ -145,6 +155,49 @@ const entries = {
   'workbench.refresh': ['Refresh', '刷新'],
   'workbench.loading': ['Loading Workbench…', '正在加载工作台…'],
   'workbench.local': ['Local CoWorker', '本地 CoWorker'],
+  'workbench.commands.title': ['Local agent collaboration', '本地 Agent 协同'],
+  'workbench.commands.help': [
+    'Allow this local CoWorker to request actions on DSH sessions created through this connection. Each action needs your approval and confirmation from CoWorker. Tools are disabled in these sessions.',
+    '允许此本地 CoWorker 对通过此连接创建的 DSH 会话发起操作。每项操作都需要你批准和 CoWorker 确认。这些会话禁用工具。',
+  ],
+  'workbench.commands.enable': ['Enable collaboration', '启用协同'],
+  'workbench.commands.disable': ['End collaboration', '结束协同'],
+  'workbench.commands.empty': ['No requests awaiting review.', '没有待审核的请求。'],
+  'workbench.commands.peerAccepted': ['CoWorker confirmed.', 'CoWorker 已确认。'],
+  'workbench.commands.peerPending': [
+    'Waiting for CoWorker to confirm.',
+    '正在等待 CoWorker 确认。',
+  ],
+  'workbench.commands.accepted': ['Approved', '已批准'],
+  'workbench.commands.accept': ['Approve this request', '批准此请求'],
+  'workbench.commands.decline': ['Decline', '拒绝'],
+  'workbench.commands.start_local_agent': [
+    'Start a new DSH session with this prompt',
+    '使用以下提示词启动 DSH 会话',
+  ],
+  'workbench.commands.resume_local_agent': [
+    'Continue this DSH session with this prompt',
+    '使用以下提示词继续此 DSH 会话',
+  ],
+  'workbench.commands.cancel_local_agent': [
+    'Stop the current turn in this DSH session',
+    '停止此 DSH 会话的当前轮次',
+  ],
+  'workbench.commands.read_conversation': [
+    'Share the following conversation text with CoWorker',
+    '向 CoWorker 分享以下会话文本',
+  ],
+  'workbench.commands.noMessages': ['No text to share.', '没有可分享的文本。'],
+  'workbench.commands.role.user': ['User', '用户'],
+  'workbench.commands.role.assistant': ['Assistant', '助手'],
+  'workbench.error.command_bridge_unavailable': [
+    'Local agent collaboration could not connect.',
+    '本地 Agent 协同无法连接。',
+  ],
+  'workbench.error.command_request_expired': [
+    'This request expired or has already been resolved.',
+    '此请求已过期或已处理。',
+  ],
   'workbench.remote': ['Your remote CoWorker', '你的远程 CoWorker'],
   'workbench.localUnconfigured': [
     'Set COWORKER_DSH_LOCAL_ENTRY to the absolute path of the built CoWorker CLI and restart DSH to enable local hosting.',

@@ -103,6 +103,8 @@ export interface RoomInfo extends RoomPolicies {
 export interface RoomView extends RoomInfo {
   /** Host retirement deadline disclosed only to the room owner. */
   eviction_at?: number
+  /** Expiry of the child host's delegated access grant for this recipient. */
+  space_access_expires_at?: number
   actor: string
   role: MemberRole
   member_count: number
@@ -121,7 +123,17 @@ export interface IssuedInvite {
   target_actor: string
   status: 'pending' | 'joined' | 'declined' | 'revoked'
 }
+export interface SpaceAccessBinding {
+  id: string
+  space_room_id: string
+  space_host_node_id: string
+  version: number
+  issued_at: number
+  expires_at: number
+}
 export interface RoomRecord extends RoomInfo {
+  space_access?: SpaceAccessBinding
+  managed_links?: Record<string, string>
   messages: RoomMessage[]
   events: PeerRoomEventPayload[]
   children: SpaceChild[]
@@ -257,6 +269,8 @@ export function viewOf(room: RoomRecord, member: ActorMember, withMessages = tru
     migration_pending: _pending,
     migration_imported: _imported,
     eviction_at,
+    space_access,
+    managed_links: _managed_links,
     quota_bytes: _quota,
     deleted: _deleted,
     messages: allMessages,
@@ -275,6 +289,9 @@ export function viewOf(room: RoomRecord, member: ActorMember, withMessages = tru
   return structuredClone({
     ...info,
     ...(member.role === 'owner' && eviction_at !== undefined ? { eviction_at } : {}),
+    ...(space_access && member.member_id !== room.owner_member_id
+      ? { space_access_expires_at: space_access.expires_at }
+      : {}),
     actor: member.actor,
     role: member.role,
     member_count: members.length,

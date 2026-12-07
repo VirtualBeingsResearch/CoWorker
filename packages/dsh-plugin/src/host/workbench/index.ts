@@ -20,6 +20,10 @@ import {
 } from './contracts.js'
 import { startModelBridge, type WorkbenchLlm } from './llm.js'
 import { launchLocal, type LocalChild } from './local.js'
+import { WorkbenchCommands, type WorkbenchAgents } from './commands.js'
+import { LocalWorkbenchProtocol } from './protocol.js'
+
+export type { WorkbenchAgents } from './commands.js'
 
 export { WorkbenchError } from './contracts.js'
 export type { WorkbenchLlm } from './llm.js'
@@ -35,6 +39,7 @@ interface WorkbenchOptions {
   openIm: () => Promise<PairingIm>
   localEntryPoint?: string
   llm?: WorkbenchLlm
+  agents?: WorkbenchAgents
 }
 
 type LocalRun = {
@@ -43,6 +48,11 @@ type LocalRun = {
   endpoint?: OwnedEndpoint
   child?: LocalChild
   bridge?: Awaited<ReturnType<typeof startModelBridge>>
+  protocol?: {
+    transport: LocalWorkbenchProtocol
+    commands: WorkbenchCommands
+    closing?: Promise<void>
+  }
   task?: Promise<void>
   stopping?: Promise<void>
 }
@@ -55,6 +65,9 @@ const CONTROL_KEYS = new Set([
   'saveRemote',
   'removeRemote',
   'pair',
+  'enableCommands',
+  'disableCommands',
+  'reviewCommand',
 ])
 
 function cleanId(input: unknown): input is string {
@@ -122,6 +135,16 @@ export class Workbench {
       case 'stop':
         await this.stopLocal()
         break
+      case 'enableCommands':
+        await this.enableCommands(signal)
+        break
+      case 'disableCommands':
+        if (this.local) await this.closeCommands(this.local)
+        break
+      case 'reviewCommand':
+        if (!this.local?.protocol) throw new WorkbenchError('command_request_expired')
+        this.local.protocol.commands.ownerDecision(payload.id, payload.decision)
+        break
       case 'saveRemote':
         await this.withRemote(async () => {
           const endpoint = {
@@ -164,6 +187,51 @@ export class Workbench {
     return this.status()
   }
 
+  private async enableCommands(signal: AbortSignal) {
+    const local = this.local
+    if (!local?.child || !local.endpoint || this.state !== 'running' || !this.options.agents) {
+      throw new WorkbenchError('command_bridge_unavailable')
+    }
+    if (local.protocol) throw new WorkbenchError('local_busy')
+    const transport = new LocalWorkbenchProtocol(
+      local.endpoint.origin,
+      local.child.communicationToken,
+    )
+    const commands = new WorkbenchCommands(
+      transport,
+      local.child.workspace,
+      this.options.agents,
+      local.model,
+    )
+    local.protocol = { transport, commands }
+    try {
+      await transport.open(
+        (frame) => commands.receive(frame),
+        () => {
+          void this.closeCommands(local)
+        },
+        AbortSignal.any([signal, local.controller.signal]),
+      )
+    } catch (error) {
+      await this.closeCommands(local)
+      throw error instanceof WorkbenchError
+        ? error
+        : new WorkbenchError('command_bridge_unavailable')
+    }
+  }
+
+  private async closeCommands(local: LocalRun) {
+    const protocol = local.protocol
+    if (!protocol) return
+    protocol.closing ??= Promise.allSettled([
+      protocol.commands.close(),
+      protocol.transport.close(),
+    ]).then(() => {
+      if (local.protocol === protocol) local.protocol = undefined
+    })
+    await protocol.closing
+  }
+
   private async withRemote(use: () => Promise<void>): Promise<void> {
     if (this.remoteBusy) throw new WorkbenchError('local_busy')
     this.remoteBusy = true
@@ -193,6 +261,14 @@ export class Workbench {
         pairing: this.localPair,
         ...(this.local?.endpoint ? { adminUrl: `${this.local.endpoint.origin}/admin` } : {}),
         ...(this.local?.model ? { model: this.local.model } : {}),
+        ...(this.state === 'running' && this.options.agents
+          ? {
+              commandBridge: {
+                active: this.local?.protocol?.transport.active ?? false,
+                reviews: this.local?.protocol?.commands.reviews ?? [],
+              },
+            }
+          : {}),
       },
       ...(remote
         ? {
@@ -290,7 +366,7 @@ export class Workbench {
       void local.child.done.then(async () => {
         if (this.local !== local || local.stopping) return
         local.controller.abort()
-        await local.bridge?.close()
+        await Promise.all([this.closeCommands(local), local.bridge?.close()])
         if (this.local !== local || local.stopping) return
         this.local = undefined
         this.localPair = 'idle'
@@ -321,6 +397,7 @@ export class Workbench {
       this.state = 'stopping'
       local.controller.abort()
       await local.task?.catch(() => undefined)
+      await this.closeCommands(local)
       await Promise.all([local.child?.stop(), local.bridge?.close()])
       if (this.local !== local) return
       this.local = undefined

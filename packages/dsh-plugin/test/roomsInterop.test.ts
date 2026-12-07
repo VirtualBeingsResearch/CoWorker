@@ -235,3 +235,77 @@ it('uses protocol-backed membership, directed voice and private attachment refer
     right.openRoomAttachment('voice-room', leftId, 1, ref.attachment_id),
   ).rejects.toThrow('not_room_member')
 }, 15000)
+
+it('retrieves migrated attachments through the signed predecessor and keeps new uploads local', async () => {
+  const old = (await localHuman()).runtime
+  const destination = (await localHuman()).runtime
+  await old.addPairing(destination.identity().pairingCode)
+  await destination.addPairing(old.identity().pairingCode)
+  const oldId = old.identity().nodeId
+  const destinationId = destination.identity().nodeId
+  const original = Buffer.from('historical payload')
+  await old.createRoom({ kind: 'group', name: 'Migration', room_id: 'migrate-files' })
+  const ref = await old.prepareRoomAttachment(
+    'migrate-files',
+    oldId,
+    'old.txt',
+    'text/plain',
+    original,
+  )
+  expect(
+    await old.postRoom('migrate-files', oldId, 'Before migration', {
+      attachmentIds: [ref.attachment_id],
+    }),
+  ).toMatchObject({ status: 'accepted', seq: 1 })
+  await old.roomAction('migrate-files', oldId, 'room.migrate', {
+    new_room_id: 'migrate-destination',
+    new_host_node_id: destinationId,
+  })
+  await expect
+    .poll(() => destination.listRooms().some((room) => room.room_id === 'migrate-destination'))
+    .toBe(true)
+  await expect
+    .poll(() => old.listRooms().some((room) => room.room_id === 'migrate-files'))
+    .toBe(false)
+  expect(
+    destination.roomAttachmentProgress('migrate-destination', destinationId, 1, ref.attachment_id),
+  ).toEqual({ cachedBytes: 0, size: original.length })
+  expect(
+    Buffer.from(
+      (
+        await destination.openRoomAttachment(
+          'migrate-destination',
+          destinationId,
+          1,
+          ref.attachment_id,
+        )
+      ).bytes,
+    ),
+  ).toEqual(original)
+
+  const next = Buffer.from('new payload')
+  const fresh = await destination.prepareRoomAttachment(
+    'migrate-destination',
+    destinationId,
+    'new.txt',
+    'text/plain',
+    next,
+  )
+  expect(
+    await destination.postRoom('migrate-destination', destinationId, 'After migration', {
+      attachmentIds: [fresh.attachment_id],
+    }),
+  ).toMatchObject({ status: 'accepted', seq: 2 })
+  expect(
+    Buffer.from(
+      (
+        await destination.openRoomAttachment(
+          'migrate-destination',
+          destinationId,
+          2,
+          fresh.attachment_id,
+        )
+      ).bytes,
+    ),
+  ).toEqual(next)
+}, 15000)

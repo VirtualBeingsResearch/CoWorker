@@ -7,6 +7,7 @@ import {
   createPeerEventId,
   publicImIdentity,
   signEnvelope,
+  validatePeerEnvelope,
   verifyEnvelope,
   type ImNodeIdentity,
   type PeerEnvelope,
@@ -22,7 +23,8 @@ async function fixture() {
   const outbound: Array<{ to: string; envelope: PeerEnvelope }> = []
   const storage = new Map<string, MemoryStorage>()
   let now = Date.now()
-  function connect(identity: ImNodeIdentity) {
+  let partition: ((from: string, to: string, type: PeerEventType) => boolean) | undefined
+  function connect(identity: ImNodeIdentity, rehomeMigrationAttachments?: boolean) {
     const state = storage.get(identity.node_id) ?? new MemoryStorage({ now: () => now })
     storage.set(identity.node_id, state)
     const send = async (targets: string[], type: PeerEventType, payload: unknown) => {
@@ -42,12 +44,13 @@ async function fixture() {
         expect(await verifyEnvelope(envelope, publicImIdentity(identity), { nowMs: now })).toBe(
           true,
         )
-        await nodes.get(to)!.rooms.receive(envelope)
+        if (!partition?.(identity.node_id, to, type)) await nodes.get(to)!.rooms.receive(envelope)
       }
       return { event_id: envelope.event_id, status: 'sent' }
     }
     const rooms = new RoomService({
       identity,
+      rehomeMigrationAttachments,
       now: () => now,
       storage: state,
       sendEvent: send,
@@ -124,6 +127,9 @@ async function fixture() {
     accept,
     outbound,
     connect,
+    partition: (rule?: typeof partition) => {
+      partition = rule
+    },
     advance: (ms: number) => {
       now += ms
     },
@@ -260,6 +266,219 @@ describe('same-host Space grants', () => {
     expect(f.peek(f.alice, 'unmanaged')?.history_visible_from_seq).toBe(2)
     expect(await f.post('independent', f.alice, 'unmanaged')).toMatchObject({ status: 'accepted' })
   })
+
+  it('requires a child owner binding and expires delegated membership across a partition', async () => {
+    const f = await fixture()
+    const child = f.connect(
+      await createImNodeIdentity({
+        actors: [ACTOR],
+        capabilities: { host: true, relay: false, participant: true },
+      }),
+    )
+    const childHost = f.id(child)
+    const childAction = (action: string, params: Record<string, unknown>, peer = child) =>
+      peer.rooms.action(
+        { room_id: CHILD, host_node_id: childHost, actor: ACTOR, action, params },
+        750,
+      )
+    const childPost = (content: string) =>
+      child.rooms.post(
+        {
+          room_id: CHILD,
+          host_node_id: childHost,
+          speaker_actor: ACTOR,
+          speaker_name: 'Owner',
+          content,
+          client_msg_id: randomUUID(),
+        },
+        750,
+      )
+    const childView = () => f.alice.rooms.peek(CHILD, childHost, ACTOR)
+    const link = { room_id: CHILD, host_node_id: childHost, name: 'Planning', kind: 'group' }
+    const binding = { space_room_id: SPACE, space_host_node_id: f.hostId }
+    const setTags = (tag_ids: string[]) =>
+      f.action('space.member.set_tags', { member_id: f.memberId(f.alice), tag_ids })
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    await child.rooms.create({ kind: 'group', room_id: CHILD, name: 'Planning', actor: ACTOR })
+    await f.invite(f.alice)
+    await f.accept(f.alice)
+    await f.action('space.tag.create', { tag_id: 'reviewer', name: 'Reviewer' })
+    expect(
+      await f.action('space.room.attach', { ...link, access_tags: ['reviewer'] }),
+    ).toMatchObject({ status: 'accepted' })
+    await setTags(['reviewer'])
+    expect(f.peek(f.alice, SPACE)?.visible_rooms).toMatchObject([{ room_id: CHILD }])
+    expect(childView()).toBeUndefined()
+    const invite = await child.rooms.issueInvite(
+      {
+        room_id: CHILD,
+        host_node_id: childHost,
+        actor: ACTOR,
+        target_node_id: f.id(f.alice),
+        target_actor: ACTOR,
+      },
+      750,
+    )
+    const ticket = f.alice.rooms
+      .peekInvites(ACTOR)
+      .find((entry) => entry.ticket.invite_id === invite.invite_id)!.ticket
+    expect(await f.alice.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 750)).toMatchObject(
+      { status: 'joined' },
+    )
+    expect(await childAction('room.space.bind', binding, f.alice)).toMatchObject({
+      status: 'rejected',
+      error_code: 'forbidden',
+    })
+    expect(await childPost('Before delegation')).toMatchObject({ seq: 1 })
+    const bound = await childAction('room.space.bind', binding)
+    expect(bound).toMatchObject({ status: 'accepted', result: { binding_id: expect.any(String) } })
+    const { binding_id } = bound.result as { binding_id: string }
+    expect(childView()).toBeUndefined()
+    expect(
+      await f.action('space.room.manage', { ...link, binding_id: randomUUID() }),
+    ).toMatchObject({ status: 'accepted' })
+    expect(await f.action('space.room.management', link)).toMatchObject({
+      result: { managed: true, applied: false },
+    })
+    expect(await f.action('space.room.manage', { ...link, binding_id })).toMatchObject({
+      status: 'accepted',
+    })
+    expect(await f.action('space.room.management', link)).toMatchObject({
+      result: { managed: true, applied: true },
+    })
+    expect(childView()).toMatchObject({
+      history_visible_from_seq: 2,
+      messages: [],
+      space_access_expires_at: expect.any(Number),
+    })
+    const old = f.outbound.findLast(
+      ({ envelope }) =>
+        envelope.type === 'peer.room.action' &&
+        (envelope.payload as { action: string }).action === 'room.space.policy',
+    )!.envelope
+    const rogue = await signEnvelope(
+      {
+        protocol_version: 1,
+        from_node_id: f.id(f.bob),
+        event_id: createPeerEventId(),
+        timestamp: old.timestamp,
+        type: old.type,
+        payload: old.payload,
+      },
+      f.bob.identity,
+    )
+    await child.rooms.receive(validatePeerEnvelope(rogue))
+    expect(f.outbound.at(-1)?.envelope.payload).toMatchObject({
+      ok: false,
+      error_code: 'invalid_space_binding',
+    })
+    await setTags([])
+    expect(childView()).toBeUndefined()
+    await child.rooms.receive(old)
+    expect(f.outbound.at(-1)?.envelope.payload).toMatchObject({
+      ok: false,
+      error_code: 'stale_space_policy',
+    })
+    expect(await childPost('While revoked')).toMatchObject({ seq: 2 })
+    await setTags(['reviewer'])
+    expect(childView()).toMatchObject({ history_visible_from_seq: 3 })
+    f.partition((from, to) => from === f.hostId && to === childHost)
+    await setTags([])
+    expect(await f.action('space.room.management', link)).toMatchObject({
+      result: { applied: false },
+    })
+    f.advance(60_001)
+    expect(childView()).toBeUndefined()
+    expect(await child.rooms.authorizeActor(CHILD, f.id(f.alice), ACTOR)).toBe(false)
+    const before = f.outbound.length
+    expect(await childPost('After lease expiry')).toMatchObject({ seq: 3 })
+    expect(
+      f.outbound
+        .slice(before)
+        .some(({ to, envelope }) => to === f.id(f.alice) && envelope.type === 'peer.room.message'),
+    ).toBe(false)
+    f.partition()
+    await f.host.rooms.retryPendingJoins()
+    expect(await f.action('space.room.management', link)).toMatchObject({
+      result: { applied: true },
+    })
+    await setTags(['reviewer'])
+    expect(childView()).toMatchObject({ history_visible_from_seq: 4, messages: [] })
+    expect(await childAction('room.space.unbind', {})).toMatchObject({ status: 'accepted' })
+    expect(childView()).toBeUndefined()
+  })
+
+  it.each([undefined, true])(
+    'preserves migrated attachments with rehome option %s',
+    async (rehome) => {
+      const f = await fixture()
+      const target = f.connect(
+        await createImNodeIdentity({
+          actors: [ACTOR],
+          capabilities: { host: true, relay: false, participant: true },
+        }),
+        rehome,
+      )
+      await f.host.rooms.create({ kind: 'group', room_id: CHILD, name: 'Original', actor: ACTOR })
+      const manifest = {
+        attachment_id: `att_${randomUUID()}`,
+        source_node_id: f.hostId,
+        target_node_id: f.hostId,
+        room_id: CHILD,
+        blob_token: 'a'.repeat(43),
+        file_key: 'b'.repeat(43),
+        chunks: [{ chunk_sha256: 'c'.repeat(64), size: 16 }],
+        sha256: 'd'.repeat(64),
+        size: 0,
+        filename: 'file.txt',
+        media_type: 'text/plain',
+        created_at: new Date().toISOString(),
+      }
+      expect(
+        await f.host.rooms.post(
+          {
+            room_id: CHILD,
+            host_node_id: f.hostId,
+            speaker_actor: ACTOR,
+            speaker_name: 'Owner',
+            content: 'Attachment',
+            client_msg_id: randomUUID(),
+            attachments: [manifest],
+          },
+          750,
+        ),
+      ).toMatchObject({ status: 'accepted', seq: 1 })
+      const newId = 'moved'
+      await f.host.rooms.migrate(CHILD, ACTOR, newId, publicImIdentity(target.identity), [], false)
+      expect(target.rooms.migrationSource(newId)).toMatchObject({
+        old_room_id: CHILD,
+        new_room_id: newId,
+        old_host_node_id: f.hostId,
+      })
+      expect(target.rooms.migrationSource(newId, manifest.attachment_id)?.old_host_node_id).toBe(
+        rehome ? f.hostId : undefined,
+      )
+      expect(target.rooms.migrationSource(newId, 'att_unrelated_attachment')).toBeUndefined()
+      expect(f.host.rooms.migrationAttachment(manifest.attachment_id, f.id(target))).toEqual(
+        manifest,
+      )
+      expect(f.host.rooms.migrationAttachment(manifest.attachment_id, f.id(f.bob))).toBeUndefined()
+      const expected = rehome
+        ? {
+            ...manifest,
+            room_id: newId,
+            source_node_id: f.id(target),
+            target_node_id: f.id(target),
+          }
+        : manifest
+      expect(target.rooms.peek(newId, f.id(target), ACTOR)?.messages[0]?.attachments).toEqual([
+        expected,
+      ])
+      expect(target.rooms.hostedAttachment(newId, manifest.attachment_id, f.id(target))).toEqual(
+        rehome ? expected : undefined,
+      )
+    },
+  )
 
   it('sends the authoritative Host retirement deadline only to the remote room owner', async () => {
     const f = await fixture()

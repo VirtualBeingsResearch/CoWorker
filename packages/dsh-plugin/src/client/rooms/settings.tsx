@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Board } from './board.js'
+import { ChildSpaceBinding } from './spaceManagement.js'
 import { Check, Confirm, Label, RoomSection } from './ui.js'
 import {
   succeeded,
@@ -18,11 +19,13 @@ export function RoomSettings({
   alias,
   setAlias,
   peers,
+  rooms,
   localActor,
 }: SettingsProps & {
   alias: string
   setAlias: (value: string) => void
   peers: readonly RoomPeer[]
+  rooms: RoomView[]
   localActor: { nodeId: string }
 }) {
   const [nickname, setNickname] = useState(alias)
@@ -30,6 +33,12 @@ export function RoomSettings({
     <div className="cwr-stack">
       <RoomSection title={t('rooms.settings.info')}>
         <dl className="cwr-details">
+          <dt>
+            {t(room.kind === 'space' ? 'rooms.management.spaceId' : 'rooms.management.childId')}
+          </dt>
+          <dd>
+            <bdi>{room.room_id}</bdi>
+          </dd>
           <dt>{t('rooms.owner')}</dt>
           <dd>
             <bdi>{room.owner_member_id}</bdi>
@@ -86,6 +95,9 @@ export function RoomSettings({
           {room.role === 'owner' && (
             <>
               <Policies room={room} t={t} action={action} />
+              {room.kind !== 'space' && room.parent_space?.host_node_id !== room.host_node_id && (
+                <ChildSpaceBinding {...{ room, rooms, action, t }} />
+              )}
               {room.host_node_id === localActor.nodeId && (
                 <Migration
                   peers={peers.filter((peer) => peer.canHost && peer.nodeId !== localActor.nodeId)}

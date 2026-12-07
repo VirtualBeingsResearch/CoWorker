@@ -139,6 +139,7 @@ export class ImAttachmentService {
   private readonly pending = new Map<
     string,
     {
+      peer: string
       resolve: (chunk: { ciphertext: Buffer; nonce: Buffer }) => void
       reject: (error: Error) => void
     }
@@ -261,6 +262,17 @@ export class ImAttachmentService {
     return manifest
   }
   /** Transfer source chunks after the normal message containing its manifest is accepted. */
+  /** Room bound to an existing tokenized transfer, including legacy payloads. */
+  relayContext(raw: unknown): { room_id: string } | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+    const payload = raw as Record<string, unknown>
+    if (typeof payload.attachment_id !== 'string') return undefined
+    const manifest = this.manifests.get(payload.attachment_id)
+    return manifest?.room_id && manifest.blob_token === payload.blob_token
+      ? { room_id: manifest.room_id }
+      : undefined
+  }
+
   async uploadToTarget(manifest: ImAttachmentManifest, indexes?: number[]): Promise<void> {
     if (!isImAttachmentManifest(manifest) || manifest.source_node_id !== this.options.nodeId)
       throw new TypeError('invalid local attachment source')
@@ -292,7 +304,9 @@ export class ImAttachmentService {
       if (
         !m ||
         p['blob_token'] !== m.blob_token ||
-        (fromNodeId !== m.source_node_id && fromNodeId !== m.target_node_id)
+        (fromNodeId !== m.source_node_id &&
+          fromNodeId !== m.target_node_id &&
+          this.pending.get(`${id}:${index}`)?.peer !== fromNodeId)
       )
         throw new Error('unauthorized attachment chunk')
       if (
@@ -316,10 +330,7 @@ export class ImAttachmentService {
       await this.checkQuota(m, ciphertext.length)
       this.writeChunk(id, index, ciphertext, nonce)
       const waiter = this.pending.get(`${id}:${index}`)
-      if (waiter) {
-        this.pending.delete(`${id}:${index}`)
-        waiter.resolve({ ciphertext, nonce })
-      }
+      if (waiter) waiter.resolve({ ciphertext, nonce })
       return
     }
     if (type === 'peer.blob.request') {
@@ -393,8 +404,30 @@ export class ImAttachmentService {
       key.fill(0)
     }
   }
+  /** Report persisted encrypted chunk bytes for a known manifest. Read still verifies contents. */
+  cachedBytes(manifest: ImAttachmentManifest): number {
+    if (!isImAttachmentManifest(manifest)) throw new TypeError('invalid attachment manifest')
+    let bytes = 0
+    for (const [index, chunk] of manifest.chunks.entries()) {
+      try {
+        if (
+          statSync(this.chunkPath(manifest.attachment_id, index)).size === chunk.size &&
+          statSync(this.noncePath(manifest.attachment_id, index)).size === 12
+        )
+          bytes += chunk.size - 16
+      } catch {
+        // The chunk has not been cached yet.
+      }
+    }
+    return bytes
+  }
   /** Fetch missing chunks on demand, then verify AES-GCM and whole-file SHA-256. */
-  async read(manifest: ImAttachmentManifest): Promise<Uint8Array> {
+  async read(
+    manifest: ImAttachmentManifest,
+    signal?: AbortSignal,
+    predecessor?: string,
+  ): Promise<Uint8Array> {
+    signal?.throwIfAborted()
     if (!isImAttachmentManifest(manifest)) throw new TypeError('invalid attachment manifest')
     this.registerManifest(manifest)
     const key = Buffer.from(manifest.file_key, 'base64url'),
@@ -402,8 +435,10 @@ export class ImAttachmentService {
       plainHash = createHash('sha256')
     try {
       for (let i = 0; i < manifest.chunks.length; i++) {
+        signal?.throwIfAborted()
         let part = this.getChunk(manifest.attachment_id, i)
-        if (!part) part = await this.fetchChunk(manifest, i)
+        if (!part) part = await this.fetchChunk(manifest, i, predecessor)
+        signal?.throwIfAborted()
         if (hash(part.ciphertext) !== manifest.chunks[i]!.chunk_sha256)
           throw new Error('attachment chunk hash mismatch')
         const body = part.ciphertext.subarray(0, -16),
@@ -426,31 +461,34 @@ export class ImAttachmentService {
   private async fetchChunk(
     m: ImAttachmentManifest,
     index: number,
+    predecessor?: string,
   ): Promise<{ ciphertext: Buffer; nonce: Buffer }> {
-    const target = this.options.nodeId === m.target_node_id ? m.source_node_id : m.target_node_id
+    const target =
+      predecessor ??
+      (this.options.nodeId === m.target_node_id ? m.source_node_id : m.target_node_id)
     if (target === this.options.nodeId) throw new Error('attachment source chunk is missing')
     const key = `${m.attachment_id}:${index}`
+    if (this.pending.has(key)) throw new Error('attachment chunk request already pending')
     const promise = new Promise<{ ciphertext: Buffer; nonce: Buffer }>((resolve, reject) =>
-      this.pending.set(key, { resolve, reject }),
+      this.pending.set(key, { peer: target, resolve, reject }),
     )
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('attachment chunk request timed out')), 30_000)
+    })
     try {
-      await this.options.sendEvent(target, 'peer.blob.request' as PeerEventType, {
+      const send = this.options.sendEvent(target, 'peer.blob.request' as PeerEventType, {
         attachment_id: m.attachment_id,
         blob_token: m.blob_token,
         chunk_indexes: [index],
         requester_node_id: this.options.nodeId,
       })
-    } catch (error) {
+      const [chunk] = await Promise.race([Promise.all([promise, send]), timeout])
+      return chunk
+    } finally {
+      clearTimeout(timer)
       this.pending.delete(key)
-      throw error
     }
-    const timeout = new Promise<never>((_, reject) =>
-      setTimeout(() => {
-        this.pending.delete(key)
-        reject(new Error('attachment chunk request timed out'))
-      }, 30_000),
-    )
-    return Promise.race([promise, timeout])
   }
   private async checkQuota(m: ImAttachmentManifest, incoming: number): Promise<void> {
     if (!m.room_id) return

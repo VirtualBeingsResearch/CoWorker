@@ -10,7 +10,12 @@ import { createRoomAttachmentRoute } from './host/attachmentRoutes.js'
 import { RelaySettings, RelaySettingsError, type RelayCredentials } from './host/relaySettings.js'
 import { IdentityBackup, IdentityBackupError } from './host/identityBackup.js'
 import { voiceIceServers } from './host/voiceNetwork.js'
-import { Workbench, WorkbenchError, type WorkbenchLlm } from './host/workbench/index.js'
+import {
+  Workbench,
+  WorkbenchError,
+  type WorkbenchAgents,
+  type WorkbenchLlm,
+} from './host/workbench/index.js'
 import { IM_ROUTE, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH } from './wire.js'
 
 export const name = '@virtualbeings/dsh-plugin-coworker-im'
@@ -20,6 +25,7 @@ interface PluginContext {
   credentials: RelayCredentials
   profileContext: { dir: string }
   get(key: 'llm'): WorkbenchLlm | undefined
+  get(key: 'agents'): WorkbenchAgents | undefined
   connection: {
     browserPeer: RpcPeer
     admit(request: Request): { peer: RpcPeer } | { rejection: 401 | 403 }
@@ -67,6 +73,7 @@ export function apply(ctx: PluginContext): void {
   }
   const recoveryMode = process.env.COWORKER_DSH_IM_RECOVERY === '1'
   const llm = ctx.get('llm')
+  const agents = ctx.get('agents')
   let disposed = false
   let runtime: Promise<HumanImRuntime> | undefined
   const open = () => {
@@ -95,6 +102,7 @@ export function apply(ctx: PluginContext): void {
     openIm: open,
     ...(localEntryPoint ? { localEntryPoint } : {}),
     ...(llm ? { llm } : {}),
+    ...(agents ? { agents } : {}),
   })
   const browserPeerId = connection.browserPeer.id
   const admit = (request: Request) => connection.admit(request)

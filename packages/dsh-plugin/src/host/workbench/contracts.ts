@@ -1,3 +1,21 @@
+export const reviewedOperations = [
+  'start_local_agent',
+  'resume_local_agent',
+  'cancel_local_agent',
+  'read_conversation',
+] as const
+
+export type ReviewedOperation = (typeof reviewedOperations)[number]
+export interface CommandReview {
+  id: string
+  operation: ReviewedOperation
+  sessionId?: string
+  prompt?: string
+  messages?: { role: 'user' | 'assistant'; text: string }[]
+  ownerAccepted: boolean
+  peerAccepted: boolean
+}
+
 export const WORKBENCH_ERROR_CODES = [
   'invalid_request',
   'unavailable',
@@ -12,6 +30,8 @@ export const WORKBENCH_ERROR_CODES = [
   'pairing_unreachable',
   'pairing_failed',
   'model_unavailable',
+  'command_bridge_unavailable',
+  'command_request_expired',
 ] as const
 
 export type WorkbenchErrorCode = (typeof WORKBENCH_ERROR_CODES)[number]
@@ -33,6 +53,7 @@ export interface WorkbenchStatus {
     adminUrl?: string
     model?: ModelSelection
     pairing: PairState
+    commandBridge?: { active: boolean; reviews: CommandReview[] }
   }
   remote?: { adminUrl: string; pairing: PairState; canPair: boolean }
   llmAvailable: boolean

@@ -518,6 +518,7 @@ function RoomDetail(props: DetailProps) {
           <SpaceOverview
             {...{ room, rooms, select: open, t, action }}
             localNodeId={localActor.nodeId}
+            format={props.format}
           />
         )
       ) : (
