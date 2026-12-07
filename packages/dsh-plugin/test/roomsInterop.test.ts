@@ -237,6 +237,49 @@ it('uses protocol-backed membership, directed voice and private attachment refer
   ).rejects.toThrow('not_room_member')
 }, 15000)
 
+it('reconnects directly to a migrated room when its previous Host is offline', async () => {
+  const old = (await localHuman()).runtime
+  const next = (await localHuman()).runtime
+  const member = await localHuman()
+  const oldId = old.identity().nodeId
+  const nextId = next.identity().nodeId
+  await old.addPairing(next.identity().pairingCode)
+  await next.addPairing(old.identity().pairingCode)
+  await old.addPairing(member.runtime.identity().pairingCode)
+  await member.runtime.addPairing(old.identity().pairingCode)
+  await old.createRoom({ kind: 'group', name: 'Before move', room_id: 'previous-room' })
+  await old.issueRoomInvite({
+    room_id: 'previous-room',
+    host_node_id: oldId,
+    target_node_id: member.runtime.identity().nodeId,
+    target_actor: 'default',
+  })
+  const ticket = member.runtime.listRoomInvites()[0]!.ticket
+  expect(await member.runtime.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
+    status: 'joined',
+  })
+  await member.runtime.close()
+  await old.roomAction('previous-room', oldId, 'room.migrate', {
+    new_room_id: 'destination-room',
+    new_host_node_id: nextId,
+  })
+  await expect.poll(() => old.listRooms()).toEqual([])
+  await old.close()
+  await next.postRoom('destination-room', nextId, 'Available on the new Host')
+  const restored = await member.start()
+  await restored.addPairing(next.identity().pairingCode)
+  await next.addPairing(restored.identity().pairingCode)
+  expect(
+    await restored.roomAction('previous-room', oldId, 'room.migration.recover', {
+      new_room_id: 'destination-room',
+      new_host_node_id: nextId,
+    }),
+  ).toMatchObject({ status: 'accepted', room_id: 'destination-room', host_node_id: nextId })
+  expect(restored.listRooms()).toMatchObject([
+    { room_id: 'destination-room', messages: [{ content: 'Available on the new Host' }] },
+  ])
+}, 15000)
+
 it('automatically syncs a room moved while this DSH node was offline', async () => {
   let clock = Date.now()
   const now = () => clock

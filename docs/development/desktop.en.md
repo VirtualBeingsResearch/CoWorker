@@ -41,7 +41,9 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
   If it is unreachable or the member has not paired with it, the previous host can forward
   encrypted traffic for that room while it is online and multi-hop is enabled. Exchange fresh
   pairing bundles with the previous host before migrating to advertise support. When a DSH node
-  restarts, it syncs its joined rooms one at a time.
+  restarts, it syncs its joined rooms one at a time. If the previous host is offline, pair with
+  the new host, open the old room's settings, and choose **Reconnect to a migrated room**. Enter
+  the room ID supplied by the new host.
 - For Space children on the same host, the host grants membership using Space tags. Rejoining
   grants access to new messages from that point. Cross-host links use the child room’s membership
   by default. The child owner can generate a binding code and give it to a Space admin to enable

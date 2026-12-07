@@ -140,6 +140,10 @@ export const roomEn = {
   'rooms.settings.avatar': 'Avatar URL',
   'rooms.settings.migrate': 'Move to another host',
   'rooms.settings.migrateConfirm': 'Move this room and its history to {host}?',
+  'rooms.settings.recover': 'Reconnect to a migrated room',
+  'rooms.settings.recoverHelp':
+    'If the previous host is offline, select the paired new host and enter the room ID it gave you.',
+  'rooms.settings.recoverRoomId': 'New room ID',
   'rooms.settings.migrateHelp':
     'Posting and settings changes pause until the destination host confirms the migration.',
   'rooms.space.rooms': 'Child rooms',
@@ -392,6 +396,10 @@ export const roomZh: Record<keyof typeof roomEn, string> = {
   'rooms.settings.avatar': '头像网址',
   'rooms.settings.migrate': '迁移到另一托管节点',
   'rooms.settings.migrateConfirm': '将此房间及历史消息迁移到 {host}？',
+  'rooms.settings.recover': '接续已迁移房间',
+  'rooms.settings.recoverHelp':
+    '如果旧 Host 已离线，请选择已配对的新 Host，再输入对方提供的新房间 ID。',
+  'rooms.settings.recoverRoomId': '新房间 ID',
   'rooms.settings.migrateHelp': '目标节点确认迁移之前，发帖和设置修改将暂停。',
   'rooms.space.rooms': '子房间',
   'rooms.space.none': '当前标签没有可见的子房间。',

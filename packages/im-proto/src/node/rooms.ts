@@ -93,6 +93,8 @@ export interface RoomServiceOptions {
   now?: () => number
   canAutoJoin?(inviter: string, actor: string): boolean | Promise<boolean>
   resolvePeer?(id: string): Promise<ImNodeIdentityPublic | undefined>
+  /** Resolve explicitly paired peers for a user-selected recovery target. */
+  resolveMigrationRecoveryPeer?(id: string): Promise<ImNodeIdentityPublic | undefined>
   rememberPeer?(identity: ImNodeIdentityPublic, viaNodeId?: string): Promise<void>
   routeViaOldHost?(id: string, via: string): Promise<boolean>
   /** Rebind imported manifests when this runtime can retrieve chunks from the signed predecessor. */
@@ -125,6 +127,10 @@ interface Operation {
   readonly: boolean
   async: boolean
   migration?: MigrationSync
+  recovery?: {
+    source: NonNullable<PeerRoomSyncRequestPayload['migration_from']>
+    notice?: PeerMigrationNotice
+  }
 }
 function viewKey(host: string, id: string, actor: string): string {
   return `${host}/${id}/${encodeURIComponent(actor)}`
@@ -1295,6 +1301,57 @@ export class RoomService {
     requireRoom(v, 'not_room_member')
     return this.syncPage(room, host, actor, v, waitMs)
   }
+  /** Recover through an explicitly paired destination when the old host is unreachable. */
+  async recoverMigration(
+    input: {
+      old_room_id: string
+      old_host_node_id: string
+      new_room_id: string
+      new_host_node_id: string
+      actor: string
+    },
+    waitMs = 5000,
+  ): Promise<RoomData> {
+    const actor = input.actor
+    this.actor(actor)
+    const oldRoom = roomId(input.old_room_id)
+    const newRoom = roomId(input.new_room_id)
+    const oldHost = input.old_host_node_id
+    const newHost = input.new_host_node_id
+    requireRoom(oldHost !== newHost && newHost !== this.node && oldHost !== this.node, 'wrong_host')
+    requireRoom(this.peek(oldRoom, oldHost, actor), 'not_room_member')
+    requireRoom(
+      (await this.options.resolveMigrationRecoveryPeer?.(oldHost))?.node_id === oldHost,
+      'unknown_old_host',
+    )
+    requireRoom(
+      (await this.options.resolveMigrationRecoveryPeer?.(newHost))?.node_id === newHost,
+      'unknown_new_host',
+    )
+    const id = randomUUID()
+    const source = { room_id: oldRoom, host_node_id: oldHost }
+    const op = this.operation(
+      'peer.room.sync_request',
+      id,
+      newHost,
+      newRoom,
+      actor,
+      {
+        sync_id: id,
+        room_id: newRoom,
+        host_node_id: newHost,
+        actor,
+        cursor: { after_seq: 0, after_event_seq: 0, room_state_version: 0 },
+        migration_from: source,
+      },
+      true,
+    )
+    const recovery: NonNullable<Operation['recovery']> = { source }
+    op.recovery = recovery
+    const result = await this.submit(op, waitMs)
+    if (!recovery.notice || result.status !== 'accepted') return result
+    return this.followMigration(recovery.notice, actor, true)
+  }
   private async syncPage(
     room: string,
     host: string,
@@ -1328,15 +1385,35 @@ export class RoomService {
     op.migration = migration
     return this.submit(op, waitMs)
   }
-  private async followMigration(notice: PeerMigrationNotice, actor: string): Promise<RoomData> {
+  private async verifyRecoveryPeers(notice: PeerMigrationNotice) {
+    const lookup = this.options.resolveMigrationRecoveryPeer
+    const oldHost = await lookup?.(notice.old_host_node_id)
+    const newHost = await lookup?.(notice.new_host.node_id)
+    return Boolean(
+      oldHost?.node_id === notice.old_host_node_id &&
+      newHost?.node_id === notice.new_host.node_id &&
+      newHost.public_key === notice.new_host.public_key &&
+      newHost.enc_public_key === notice.new_host.enc_public_key &&
+      newHost.enc_key_epoch === notice.new_host.enc_key_epoch &&
+      (await verifyMigrationNotice(notice, oldHost)),
+    )
+  }
+  private async followMigration(
+    notice: PeerMigrationNotice,
+    actor: string,
+    recovery = false,
+  ): Promise<RoomData> {
     const from = notice.old_host_node_id
     const to = notice.new_host.node_id
     const oldRoom = notice.old_room_id
     const newRoom = notice.new_room_id
     const key = viewKey(from, oldRoom, actor)
     requireRoom(from !== to && this.peek(oldRoom, from, actor), 'not_room_member')
-    const peer = await this.options.resolvePeer?.(to)
+    const peer = recovery
+      ? await this.options.resolveMigrationRecoveryPeer?.(to)
+      : await this.options.resolvePeer?.(to)
     const canFollowViaSource =
+      !recovery &&
       Boolean(this.peek(oldRoom, from, actor)?.allow_multi_hop) &&
       notice.relay_available_via_old_host
     requireRoom(
@@ -1348,6 +1425,7 @@ export class RoomService {
         : this.options.enableMigrationRelayIdentity && canFollowViaSource,
       'unknown_new_host',
     )
+    if (recovery) requireRoom(await this.verifyRecoveryPeers(notice), 'invalid_migration_signature')
     if (canFollowViaSource) this.migrationRoutes.set(key, { notice, actor })
     const migration: MigrationSync = { notice }
     for (;;) {
@@ -1359,6 +1437,7 @@ export class RoomService {
       if (v.sync_after_seq >= migration.through) break
       requireRoom(page.has_more && v.sync_after_seq > before, 'invalid_snapshot')
     }
+    if (recovery) requireRoom(await this.verifyRecoveryPeers(notice), 'invalid_migration_signature')
     await this.locked(VIEW + key, async () => {
       requireRoom(this.peek(oldRoom, from, actor), 'not_room_member')
       // Persist the destination first. A restart between writes still leaves the old view available.
@@ -2281,6 +2360,41 @@ export class RoomService {
             cursor = req.cursor
           requireRoom(!r.deleted, 'room_not_found')
           const m = this.requireMember(r, from, req.actor)
+          const predecessor = req.migration_from
+          if (predecessor) {
+            const notice = r.migration_imported
+            requireRoom(
+              req.migration_signature === undefined &&
+                !r.migration &&
+                !r.migration_pending &&
+                notice &&
+                notice.old_room_id === predecessor.room_id &&
+                notice.old_host_node_id === predecessor.host_node_id &&
+                notice.new_room_id === req.room_id &&
+                notice.new_host.node_id === this.node,
+              'invalid_migration_signature',
+            )
+            const proof: PeerRoomSyncResponsePayload & { actor: string } = {
+              sync_id: req.sync_id,
+              room_id: req.room_id,
+              host_node_id: this.node,
+              actor: req.actor,
+              room_state_version: r.room_state_version,
+              messages: [],
+              events: [],
+              latest_seq: r.latest_seq,
+              latest_event_seq: r.latest_event_seq,
+              has_more: false,
+              migration_notice: notice,
+            }
+            await this.deliver(
+              [from],
+              'peer.room.sync_response',
+              proof,
+              Boolean(this.options.sendTransient),
+            )
+            return true
+          }
           if (req.migration_signature !== undefined) {
             requireRoom(
               !r.migration && r.migration_imported?.old_host_signature === req.migration_signature,
@@ -2335,6 +2449,30 @@ export class RoomService {
           )
             return false
           const snapshot = p.room_snapshot as RoomData | undefined
+          if (op.recovery) {
+            const { source } = op.recovery
+            const notice = p.migration_notice as PeerMigrationNotice | undefined
+            if (
+              !notice ||
+              notice.old_room_id !== source.room_id ||
+              notice.old_host_node_id !== source.host_node_id ||
+              notice.new_room_id !== op.room ||
+              notice.new_host?.node_id !== op.host ||
+              snapshot ||
+              !this.peek(source.room_id, source.host_node_id, actor) ||
+              !(await this.verifyRecoveryPeers(notice))
+            ) {
+              await this.finish(op, {
+                status: 'rejected',
+                error_code: 'invalid_migration_signature',
+              })
+              return false
+            }
+            op.recovery.notice = structuredClone(notice)
+            await this.finish(op, { status: 'accepted' })
+            return true
+          }
+          if (p.migration_notice !== undefined) return false
           const migration = op.migration
           if (snapshot && (snapshot.room_id !== op.room || snapshot.host_node_id !== op.host))
             return false
@@ -2405,7 +2543,10 @@ export class RoomService {
             (!op || op.host !== from || op.room !== notice.old_room_id || op.actor !== actor)
           )
             return false
-          if (syncId !== undefined && (op?.type !== 'peer.room.sync_request' || op.migration))
+          if (
+            syncId !== undefined &&
+            (op?.type !== 'peer.room.sync_request' || op.migration || op.recovery)
+          )
             return false
           if (
             postId !== undefined &&

@@ -81,6 +81,12 @@ export function RoomSettings({
           action={() => void action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
         />
       </RoomSection>
+      {room.host_node_id !== localActor.nodeId && (
+        <MigrationRecovery
+          peers={peers.filter((peer) => peer.canHost && peer.nodeId !== room.host_node_id)}
+          {...{ action, t }}
+        />
+      )}
       {room.role !== 'member' && (
         <RoomSection title={t('rooms.settings.global')}>
           <Metadata
@@ -116,6 +122,65 @@ export function RoomSettings({
         </RoomSection>
       )}
     </div>
+  )
+}
+
+function MigrationRecovery({
+  peers,
+  t,
+  action,
+}: {
+  peers: readonly RoomPeer[]
+  t: RoomTranslate
+  action: RoomAction
+}) {
+  const [host, setHost] = useState('')
+  const [roomId, setRoomId] = useState('')
+  const [pending, setPending] = useState(false)
+  if (!peers.length) return null
+  return (
+    <details className="cwr-card">
+      <summary>{t('rooms.settings.recover')}</summary>
+      <form
+        className="cwr-stack"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (!host || !roomId.trim() || pending) return
+          setPending(true)
+          try {
+            await action('room.migration.recover', {
+              new_room_id: roomId.trim(),
+              new_host_node_id: host,
+            })
+          } finally {
+            setPending(false)
+          }
+        }}
+      >
+        <p className="cwim-muted">{t('rooms.settings.recoverHelp')}</p>
+        <Label title={t('rooms.host')}>
+          <select required value={host} onChange={(event) => setHost(event.currentTarget.value)}>
+            <option value="" />
+            {peers.map((peer) => (
+              <option key={peer.nodeId} value={peer.nodeId}>
+                {peer.name || peer.nodeId}
+              </option>
+            ))}
+          </select>
+        </Label>
+        <Label title={t('rooms.settings.recoverRoomId')}>
+          <input
+            required
+            maxLength={48}
+            value={roomId}
+            onChange={(event) => setRoomId(event.currentTarget.value)}
+          />
+        </Label>
+        <button className="cwim-button" type="submit" disabled={pending || !host || !roomId.trim()}>
+          {t(pending ? 'rooms.working' : 'rooms.settings.recover')}
+        </button>
+      </form>
+    </details>
   )
 }
 

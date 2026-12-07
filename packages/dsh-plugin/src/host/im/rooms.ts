@@ -382,6 +382,7 @@ export class HumanRooms {
         // The human explicitly accepts a membership invitation from the inbox.
         canAutoJoin: () => false,
         resolvePeer: async (nodeId) => peers.peer(nodeId)?.identity,
+        resolveMigrationRecoveryPeer: async (nodeId) => peers.peer(nodeId)?.identity,
         events: { publish: (event) => this.record(event) },
       })
       this.voice = new RoomVoice(
@@ -459,19 +460,24 @@ export class HumanRooms {
       targets.map(async (target) => {
         const peer = this.peers.peer(target)
         if (
-          type === 'peer.room.action' &&
           payload &&
           typeof payload === 'object' &&
-          'action_id' in payload &&
-          typeof payload.action_id === 'string' &&
           'room_id' in payload &&
           typeof payload.room_id === 'string'
         ) {
-          await this.storage.set<AckExpectation>(
-            EXPECTED_PREFIX + payload.action_id,
-            { target, room: payload.room_id },
-            this.now() + TTL,
-          )
+          const requestId =
+            type === 'peer.room.action' && 'action_id' in payload
+              ? payload.action_id
+              : type === 'peer.room.sync_request' && 'sync_id' in payload
+                ? payload.sync_id
+                : undefined
+          if (typeof requestId === 'string') {
+            await this.storage.set<AckExpectation>(
+              EXPECTED_PREFIX + requestId,
+              { target, room: payload.room_id },
+              this.now() + (type === 'peer.room.sync_request' ? 30_000 : TTL),
+            )
+          }
         }
         const now = this.now()
         const envelope = await signEnvelope(
@@ -722,6 +728,19 @@ export class HumanRooms {
     params: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
     const view = this.view(roomId, hostNodeId)
+    if (action === 'room.migration.recover') {
+      if (typeof params.new_room_id !== 'string' || typeof params.new_host_node_id !== 'string')
+        throw new RoomError('invalid_params')
+      return project(
+        await this.rooms.recoverMigration({
+          old_room_id: roomId,
+          old_host_node_id: hostNodeId,
+          new_room_id: params.new_room_id,
+          new_host_node_id: params.new_host_node_id,
+          actor: HUMAN_ACTOR,
+        }),
+      )
+    }
     if (action === 'room.migrate') {
       if (hostNodeId !== this.identity.node_id || view.role !== 'owner')
         throw new RoomError('forbidden')
