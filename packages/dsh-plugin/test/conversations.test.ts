@@ -8,6 +8,7 @@ import {
 import {
   conversationRows,
   dmKey,
+  isRoomConversation,
   matchesConversation,
   resolveConversation,
   roomKey,
@@ -22,7 +23,13 @@ import {
   pruneDmHistory,
   type LocalRead,
 } from '../src/client/localRead.js'
-import type { InboxRow, RoomMessage, RoomView } from '../src/client/rooms/types.js'
+import {
+  roomDmKey,
+  type RoomDmMessage,
+  type RoomDmRoom,
+  type RoomDmScope,
+} from '../src/client/roomDm.js'
+import { keyOf, type InboxRow, type RoomMessage, type RoomView } from '../src/client/rooms/types.js'
 
 const peer = {
   nodeId: 'paired',
@@ -42,6 +49,42 @@ function room(host: string, kind: RoomView['kind'] = 'group'): RoomView {
     members: [],
     messages: [],
   } as unknown as RoomView
+}
+
+const scopedRecipient = {
+  hostNodeId: 'latest',
+  roomId: 'shared-id',
+  peerNodeId: 'paired',
+  actorId: 'Lin',
+}
+const roomDmPreview: RoomDmMessage = {
+  ...scopedRecipient,
+  id: 'scoped-incoming',
+  direction: 'inbound',
+  status: 'received',
+  text: 'Room private text',
+  timestamp: '2026-01-02T00:00:00.000Z',
+}
+
+function dmRoom(host = 'latest', overrides: Partial<RoomDmRoom> = {}): RoomDmRoom {
+  const member = (node_id: string, actor: string) => ({
+    member_id: `${actor}@${node_id}`,
+    node_id,
+    actor,
+    role: 'member' as const,
+    tag_ids: [],
+    history_visible_from_seq: 1,
+    last_read_seq: 0,
+    room_dm_key_available: true,
+  })
+  return {
+    ...room(host),
+    allow_member_dm: true,
+    member_dm_via_host: true,
+    history_visible_from_seq: 1,
+    members: [member('local', 'human'), member('paired', 'Lin'), member('paired', 'Qian')],
+    ...overrides,
+  }
 }
 
 function event(from: string, to: string, roomId = 'shared-id'): InboxRow {
@@ -71,6 +114,9 @@ function rows(
     peers?: readonly HumanImPeer[]
     roomNoticeIds?: ReadonlyMap<string, readonly string[]>
     unreadPrivateRooms?: ReadonlySet<string>
+    roomDmMessages?: ReadonlyMap<string, readonly RoomDmMessage[]>
+    openedRoomDms?: readonly RoomDmScope[]
+    drafts?: ReadonlyMap<string, string>
   } = {},
 ) {
   const language = options.locale ?? 0
@@ -83,8 +129,10 @@ function rows(
     preferences: options.preferences,
     roomNoticeIds: options.roomNoticeIds,
     unreadPrivateRooms: options.unreadPrivateRooms,
+    roomDmMessages: options.roomDmMessages,
+    openedRoomDms: options.openedRoomDms,
     aliases: { 'latest/shared-id': 'Local alias' },
-    drafts: new Map([[roomKey('latest/shared-id'), 'Unsent room message']]),
+    drafts: options.drafts ?? new Map([[roomKey('latest/shared-id'), 'Unsent room message']]),
     nodeId: 'local',
     locale: language ? 'zh-CN' : 'en',
     t: (key) => strings[key] ?? key,
@@ -232,6 +280,113 @@ describe('unified conversation list', () => {
     expect(decodeLocalRead('broken')).toEqual(new Map())
   })
 
+  it('shows scoped room DMs with member names and per-conversation draft, recency, and unread state', () => {
+    const group = dmRoom('latest', {
+      messages: [
+        {
+          seq: 1,
+          speaker_name: 'Lin from Project',
+          speaker_actor: 'Lin',
+          speaker_node_id: 'paired',
+          content: 'Group message',
+          created_at: '2026-01-01T00:00:00.000Z',
+          attachments: [],
+          mentions: [],
+          mention_all: false,
+          message_id: 'group-message',
+          client_msg_id: 'group-client-message',
+          edit_version: 0,
+          reactions: [],
+        },
+      ],
+    })
+    const key = roomDmKey(scopedRecipient)
+    const other = { ...scopedRecipient, actorId: 'Qian' }
+    const otherKey = roomDmKey(other)
+    const latest: RoomDmMessage = {
+      ...roomDmPreview,
+      id: 'outbound',
+      direction: 'outbound',
+      status: 'failed',
+      timestamp: '2026-02-01T00:00:00.000Z',
+      text: 'Latest reply',
+    }
+    const read = noteIncomingDm(new Map(), key, roomDmPreview)
+    const options = {
+      roomDmMessages: new Map([[keyOf(group), [latest, roomDmPreview]]]),
+      openedRoomDms: [scopedRecipient, other],
+      unreadPrivateRooms: new Set([keyOf(group)]),
+      drafts: new Map([[otherKey, 'Unsent private message']]),
+      localRead: read,
+    }
+    const list = rows([group], options)
+    expect(list[0]).toMatchObject({
+      kind: 'room-dm',
+      key,
+      room: group,
+      scope: scopedRecipient,
+      title: 'Lin from Project',
+      subtitle: 'Local alias',
+      preview: latest.text,
+      time: Date.parse(latest.timestamp),
+      state: 'status.failed',
+      unread: true,
+    })
+    expect(list[0]?.kind === 'room-dm' && list[0].scope).toEqual(scopedRecipient)
+    expect(list.filter((row) => row.key === key)).toHaveLength(1)
+    expect(matchesConversation(list[0]!, 'Lin local private chats', 'Private chats')).toBe(true)
+    expect(list.find((row) => row.key === otherKey)).toMatchObject({
+      title: 'Qian',
+      preview: 'Unsent private message',
+      state: 'Draft',
+      time: undefined,
+      unread: false,
+    })
+    expect(list.find((row) => row.key === dmKey('paired', 'Lin'))?.unread).toBe(false)
+    expect(list.find((row) => row.key === roomKey(keyOf(group)))?.unread).toBe(true)
+    expect(
+      rows([group], { ...options, localRead: markLocalRead(read, key, roomDmPreview.id) })[0]
+        ?.unread,
+    ).toBe(false)
+  })
+
+  it('requires current access for each room DM preview and opened scope', () => {
+    const key = roomDmKey(scopedRecipient)
+    const project = (
+      group: RoomDmRoom,
+      preview: RoomDmMessage = roomDmPreview,
+      scope = scopedRecipient,
+    ) =>
+      rows([group], {
+        roomDmMessages: new Map([[keyOf(group), [preview]]]),
+        openedRoomDms: [scope],
+        drafts: new Map([[key, 'Unsent private message']]),
+      }).filter((row) => row.kind === 'room-dm')
+    const group = dmRoom()
+    for (const current of [
+      { ...group, archived: true as const },
+      { ...group, kind: 'space' as const },
+      { ...group, allow_member_dm: false },
+      { ...group, member_dm_via_host: false },
+      { ...group, actor: 'another-local-actor' },
+      { ...group, members: group.members.filter((member) => member.actor !== 'Lin') },
+      {
+        ...group,
+        members: group.members.map((member) => ({ ...member, room_dm_key_available: false })),
+      },
+      dmRoom('other'),
+    ])
+      expect(project(current)).toEqual([])
+    for (const scope of [
+      { ...scopedRecipient, hostNodeId: 'wrong-host' },
+      { ...scopedRecipient, roomId: 'wrong-room' },
+      { ...scopedRecipient, actorId: 'wrong-actor' },
+      { ...scopedRecipient, peerNodeId: 'local', actorId: 'human' },
+    ])
+      expect(project(group, { ...roomDmPreview, ...scope }, scope)).toEqual([])
+    expect(project(group)).toMatchObject([{ key }])
+  })
+
   it('uses only locally viewed room messages, independent of shared receipts', () => {
     const incoming = {
       seq: 1,
@@ -295,9 +450,54 @@ describe('unified conversation list', () => {
       ]),
     ).toBeUndefined()
   })
+  it('follows migration only for full room rows', () => {
+    const source = dmRoom('retired')
+    const target = dmRoom()
+    const sourceScope = { ...scopedRecipient, hostNodeId: 'retired' }
+    const selected = roomDmKey(sourceScope)
+    const inbox = [event('retired', 'latest')]
+    const withSource = rows([source, target], { openedRoomDms: [sourceScope, scopedRecipient] })
+    expect(resolveConversation(withSource, selected, inbox)?.key).toBe(selected)
+    const updated = rows([target], { openedRoomDms: [sourceScope, scopedRecipient] })
+    expect(resolveConversation(updated, selected, inbox)).toBeUndefined()
+    const retiredGroup = roomKey(keyOf(source))
+    expect(resolveConversation(updated, retiredGroup, inbox)?.key).toBe(roomKey(keyOf(target)))
+    expect(
+      resolveConversation(
+        updated.filter((row) => !isRoomConversation(row)),
+        retiredGroup,
+        inbox,
+      ),
+    ).toBeUndefined()
+  })
 })
 
 describe('local conversation preferences', () => {
+  it('reloads scoped DM preferences separately from direct and room preferences', () => {
+    const values = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    }
+    const key = roomDmKey(scopedRecipient)
+    const store = createConversationPreferenceStore('local', storage)
+    store.setAlias(key, 'Project contact')
+    store.setPinned(key, true)
+    store.setMuted(key, true)
+    const reopened = createConversationPreferenceStore('local', storage)
+    expect(reopened.getSnapshot().get(key)).toEqual({
+      alias: 'Project contact',
+      pinned: true,
+      muted: true,
+    })
+    const list = rows([dmRoom(), dmRoom('other')], {
+      openedRoomDms: [scopedRecipient, { ...scopedRecipient, hostNodeId: 'other' }],
+      preferences: reopened.getSnapshot(),
+    })
+    expect(list[0]).toMatchObject({ key, title: 'Project contact', pinned: true, muted: true })
+    expect(list.slice(1).every((row) => !row.pinned && !row.muted)).toBe(true)
+    expect(reopened.getSnapshot().get(dmKey('paired', 'Lin'))).toBeUndefined()
+  })
   it('persists across panel opens and isolates identities, Actors, and room Hosts', () => {
     const values = new Map<string, string>()
     const storage = {

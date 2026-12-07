@@ -157,6 +157,7 @@ export const conversationStyles = `
 }
 .cwi-direct-header { display: flex; align-items: center; gap: 10px; min-inline-size: 0; }
 .cwi-direct-header > div { min-inline-size: 0; overflow-wrap: anywhere; }
+.cwi-direct-header .cwi-room-dm-source { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .cwi-direct .cwim-timeline { display: flex; flex-direction: column; flex: 1; min-block-size: 4rem; }
 .cwi-direct .cwim-timeline > h3 { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cwi-direct .cwim-message-log { flex: 1; min-block-size: 0; max-block-size: none; border: 0; border-radius: 0; padding: 8px 4px; }

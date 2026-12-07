@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import type { ConversationRow } from './conversations.js'
+import { isRoomConversation, type ConversationRow } from './conversations.js'
 import type { Translate } from './index.js'
 
-export type RoomShortcut = 'open' | 'manage' | 'invite' | 'migration'
+export type RoomShortcut = 'open' | 'manage' | 'invite' | 'migration' | 'private'
 
 export type ConversationActions = {
   alias: (row: ConversationRow) => string
@@ -235,7 +235,7 @@ export function ConversationRowControls({
                   {t('conversations.markRead')}
                 </button>
               )}
-              {row.kind !== 'direct' && (
+              {isRoomConversation(row) && (
                 <>
                   {!row.room.archived &&
                     (row.room.role !== 'member' || row.room.invite_policy !== 'admins_only') && (

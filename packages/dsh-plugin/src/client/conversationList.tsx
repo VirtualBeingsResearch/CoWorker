@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { ConversationRowControls, type ConversationActions } from './conversationActions.js'
 import {
+  isRoomConversation,
   matchesConversation,
   type ConversationKind,
   type ConversationRow,
@@ -17,16 +18,20 @@ const paneLabels = {
 } as const
 
 export function kindLabel(t: Translate, kind: ConversationKind) {
-  return t(kind === 'direct' ? 'conversations.direct' : `rooms.kind.${kind}`)
+  if (kind === 'direct') return t('conversations.direct')
+  if (kind === 'room-dm') return t('rooms.dm.tab')
+  return t(`rooms.kind.${kind}`)
 }
 
 const kindSymbols = { group: '◉', channel: '#', voice: '♪', space: '▦' } as const
 
 export function ConversationAvatar({ kind, title }: Pick<ConversationRow, 'kind' | 'title'>) {
-  const symbol =
-    kind === 'direct' ? (Array.from(title.trim())[0]?.toUpperCase() ?? '•') : kindSymbols[kind]
+  const privateChat = kind === 'direct' || kind === 'room-dm'
+  const symbol = privateChat
+    ? (Array.from(title.trim())[0]?.toUpperCase() ?? '•')
+    : kindSymbols[kind]
   return (
-    <span className={`cwi-avatar cwi-avatar-${kind}`} aria-hidden="true">
+    <span className={`cwi-avatar cwi-avatar-${privateChat ? 'direct' : kind}`} aria-hidden="true">
       {symbol}
     </span>
   )
@@ -153,7 +158,7 @@ export function ConversationList({
           <ul className="cwi-list">
             {matches.map((row) => {
               const eviction =
-                row.kind !== 'direct' &&
+                isRoomConversation(row) &&
                 row.room.role === 'owner' &&
                 row.room.eviction_at !== undefined &&
                 !row.room.archived
@@ -164,6 +169,8 @@ export function ConversationList({
               const metadata = [
                 kindLabel(t, row.kind),
                 row.subtitle !== row.title && row.subtitle,
+                row.kind === 'room-dm' && `${row.scope.actorId}@${row.scope.peerNodeId}`,
+                row.kind === 'room-dm' && row.scope.hostNodeId,
                 row.pinned && t('conversations.pinned'),
                 row.muted && t('conversations.muted'),
               ]
@@ -225,9 +232,16 @@ export function ConversationList({
                         )}
                       </span>
                       <span className="cwi-row-metadata">{metadata}</span>
-                      <span className="cwi-preview cwi-ellipsize" dir="auto" title={preview}>
-                        {row.state && <span className="cwi-row-state">{row.state} · </span>}
-                        {row.preview}
+                      <span className="cwi-row-preview">
+                        {row.kind === 'room-dm' && (
+                          <bdi className="cwi-preview-scope cwi-ellipsize" aria-hidden="true">
+                            {row.subtitle}
+                          </bdi>
+                        )}
+                        <span className="cwi-preview cwi-ellipsize" dir="auto" title={preview}>
+                          {row.state && <span className="cwi-row-state">{row.state} · </span>}
+                          {row.preview}
+                        </span>
                       </span>
                     </span>
                   </button>

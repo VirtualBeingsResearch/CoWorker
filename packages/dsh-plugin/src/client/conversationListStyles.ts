@@ -41,6 +41,16 @@ export const conversationListStyles = `
   white-space: nowrap;
 }
 .cwi-list .cwi-preview { font-size: 12px; line-height: 18px; }
+.cwi-list .cwi-row-preview { display: flex; align-items: baseline; gap: 6px; min-inline-size: 0; }
+.cwi-list .cwi-preview-scope {
+  flex: 0 1 auto;
+  max-inline-size: 45%;
+  border-inline-end: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2);
+  padding-inline-end: 6px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 14px;
+}
 .cwi-list .cwi-action-metadata { padding: 4px 8px; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .cwi-list .cwi-row-more { margin-inline-end: 2px; }
 .cwi-list :is(.cwi-row-button, .cwi-row-more):focus-visible { outline-offset: -2px; }

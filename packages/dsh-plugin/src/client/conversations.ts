@@ -2,11 +2,13 @@ import type { HumanImMessage, HumanImPeer } from './api.js'
 import type { ConversationPreferences } from './conversationPreferences.js'
 import { followRoom, migrationRoutes } from './inboxProjection.js'
 import { hasUnreadDm, type LocalRead } from './localRead.js'
+import { canOpenRoomDm, roomDmKey, type RoomDmMessage, type RoomDmScope } from './roomDm.js'
+import { rosterNames } from './rooms/memberProfile.js'
 import { keyOf, type InboxRow, type RoomKind, type RoomView } from './rooms/types.js'
 
 type Translate = (key: string, args?: Record<string, string | number>) => string
 
-export type ConversationKind = 'direct' | RoomKind
+export type ConversationKind = 'direct' | 'room-dm' | RoomKind
 export type ConversationRow = {
   key: string
   kind: ConversationKind
@@ -19,7 +21,17 @@ export type ConversationRow = {
   roomNotice?: boolean
   pinned: boolean
   muted: boolean
-} & ({ kind: 'direct'; peer: HumanImPeer; actor: string } | { kind: RoomKind; room: RoomView })
+} & (
+  | { kind: 'direct'; peer: HumanImPeer; actor: string }
+  | { kind: 'room-dm'; room: RoomView; scope: RoomDmScope }
+  | { kind: RoomKind; room: RoomView }
+)
+
+export function isRoomConversation(
+  row: ConversationRow,
+): row is Extract<ConversationRow, { kind: RoomKind }> {
+  return row.kind !== 'direct' && row.kind !== 'room-dm'
+}
 
 export const dmKey = (nodeId: string, actor: string) => JSON.stringify(['dm', nodeId, actor])
 export const roomKey = (key: string) => JSON.stringify(['room', key])
@@ -28,6 +40,25 @@ export const threadKey = (key: string, threadId: string) =>
 export type RoomDrafts = {
   drafts: ReadonlyMap<string, string>
   setDraft: (key: string, value: string) => void
+}
+
+function dmPreview(
+  message: HumanImMessage | undefined,
+  draft: string | undefined,
+  localRead: LocalRead,
+  key: string,
+  t: Translate,
+) {
+  return {
+    preview: draft || message?.text || t('conversations.noMessages'),
+    time: message && Date.parse(message.timestamp),
+    state: draft
+      ? t('conversations.draft')
+      : message?.status === 'queued' || message?.status === 'failed'
+        ? t(`status.${message.status}`)
+        : undefined,
+    unread: hasUnreadDm(localRead, key, message),
+  }
 }
 
 export function conversationRows({
@@ -39,6 +70,8 @@ export function conversationRows({
   drafts,
   localRead = new Map(),
   unreadPrivateRooms = new Set(),
+  roomDmMessages,
+  openedRoomDms = [],
   roomNoticeIds = new Map(),
   nodeId,
   t,
@@ -52,6 +85,8 @@ export function conversationRows({
   drafts: ReadonlyMap<string, string>
   localRead?: LocalRead
   unreadPrivateRooms?: ReadonlySet<string>
+  roomDmMessages?: ReadonlyMap<string, readonly RoomDmMessage[]>
+  openedRoomDms?: readonly RoomDmScope[]
   roomNoticeIds?: ReadonlyMap<string, readonly string[]>
   nodeId: string
   t: Translate
@@ -73,14 +108,7 @@ export function conversationRows({
         pinned: preference?.pinned ?? false,
         muted: preference?.muted ?? false,
         subtitle: peer.actors.length > 1 ? peer.name || peer.nodeId : actor,
-        preview: draft || message?.text || t('conversations.noMessages'),
-        time: message && Date.parse(message.timestamp),
-        state: draft
-          ? t('conversations.draft')
-          : message?.status === 'queued' || message?.status === 'failed'
-            ? t(`status.${message.status}`)
-            : undefined,
-        unread: hasUnreadDm(localRead, key, message),
+        ...dmPreview(message, draft, localRead, key, t),
         peer,
         actor,
       }
@@ -124,13 +152,55 @@ export function conversationRows({
       room,
     }
   })
+  const scopesByRoom = new Map<string, RoomDmScope[]>()
+  for (const scope of openedRoomDms) {
+    const roomKey = `${scope.hostNodeId}/${scope.roomId}`
+    const scopes = scopesByRoom.get(roomKey) ?? []
+    scopes.push(scope)
+    scopesByRoom.set(roomKey, scopes)
+  }
+  const scoped = rooms.flatMap((room): ConversationRow[] => {
+    const roomId = keyOf(room)
+    const ownId = `${room.actor}@${nodeId}`
+    const conversations = new Map<string, { scope: RoomDmScope; message?: RoomDmMessage }>()
+    for (const scope of scopesByRoom.get(roomId) ?? []) {
+      if (canOpenRoomDm(room, scope, ownId)) conversations.set(roomDmKey(scope), { scope })
+    }
+    for (const message of roomDmMessages?.get(roomId) ?? []) {
+      if (!canOpenRoomDm(room, message, ownId)) continue
+      const { hostNodeId, roomId, peerNodeId, actorId } = message
+      const scope = { hostNodeId, roomId, peerNodeId, actorId }
+      const key = roomDmKey(scope)
+      const previous = conversations.get(key)?.message
+      if (!previous || Date.parse(message.timestamp) > Date.parse(previous.timestamp)) {
+        conversations.set(key, { scope, message })
+      }
+    }
+    if (!conversations.size) return []
+    const names = rosterNames(room)
+    return Array.from(conversations, ([key, { scope, message }]) => {
+      const preference = preferences?.get(key)
+      return {
+        key,
+        kind: 'room-dm',
+        title:
+          preference?.alias || names.get(`${scope.actorId}@${scope.peerNodeId}`) || scope.actorId,
+        subtitle: aliases[roomId] || room.name,
+        pinned: preference?.pinned ?? false,
+        muted: preference?.muted ?? false,
+        ...dmPreview(message, drafts.get(key), localRead, key, t),
+        room,
+        scope,
+      }
+    })
+  })
   let collator: Intl.Collator
   try {
     collator = new Intl.Collator(locale)
   } catch {
     collator = new Intl.Collator()
   }
-  return [...direct, ...groups].sort(
+  return [...direct, ...groups, ...scoped].sort(
     (a, b) =>
       Number(b.pinned) - Number(a.pinned) ||
       (b.time || 0) - (a.time || 0) ||
@@ -148,7 +218,7 @@ export function resolveConversation(
   const current = byKey.get(selected)
   if (current || !selected) return current
   const rooms = new Map(
-    rows.flatMap((row) => (row.kind === 'direct' ? [] : [[keyOf(row.room), row] as const])),
+    rows.flatMap((row) => (isRoomConversation(row) ? [[keyOf(row.room), row] as const] : [])),
   )
   const routes = migrationRoutes(inbox)
   const source = [...routes.keys()].find((key) => roomKey(key) === selected)
@@ -156,7 +226,12 @@ export function resolveConversation(
 }
 
 export function matchesConversation(row: ConversationRow, query: string, kindLabel: string) {
-  const directNames = row.kind === 'direct' ? [row.peer.name, row.actor] : []
+  const directNames =
+    row.kind === 'direct'
+      ? [row.peer.name, row.actor]
+      : row.kind === 'room-dm'
+        ? [row.scope.actorId, row.room.name]
+        : []
   const haystack = [row.title, row.subtitle, kindLabel, row.preview, ...directNames]
     .map((text) => text.normalize('NFKC').toLowerCase())
     .join('\n')

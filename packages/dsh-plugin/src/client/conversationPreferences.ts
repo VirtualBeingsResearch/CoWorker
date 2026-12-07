@@ -15,6 +15,7 @@ function conversationKind(key: string): 'dm' | 'room' | undefined {
     if (!Array.isArray(parts) || !parts.every((part) => typeof part === 'string' && part)) return
     if (JSON.stringify(parts) !== key) return
     if (parts[0] === 'dm' && parts.length === 3) return 'dm'
+    if (parts[0] === 'room-dm' && parts.length === 5) return 'dm'
     if (parts[0] === 'room' && parts.length === 2) return 'room'
   } catch {
     // Unrecognized cache keys do not correspond to conversation rows.

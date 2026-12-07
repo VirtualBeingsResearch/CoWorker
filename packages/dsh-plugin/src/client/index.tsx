@@ -35,6 +35,7 @@ import { ConversationAvatar, ConversationList, type SecondaryPane } from './conv
 import {
   conversationRows,
   dmKey,
+  isRoomConversation,
   resolveConversation,
   roomKey,
   type ConversationRow,
@@ -45,6 +46,7 @@ import { useLocalRead } from './useLocalRead.js'
 import { hasUnreadDm } from './localRead.js'
 import {
   allowsRoomDm,
+  canOpenRoomDm,
   projectRoomDmThreads,
   roomDmKey,
   ROOM_DM_MAX_BYTES,
@@ -441,6 +443,14 @@ function ImWorkspace({
     () => projectRoomDmThreads(roomDmPreview.data, rooms, `${identity.actorId}@${identity.nodeId}`),
     [roomDmPreview.data, rooms, identity.actorId, identity.nodeId],
   )
+  const [openedRoomDms, setOpenedRoomDms] = useState<ReadonlyMap<string, RoomDmScope>>(
+    () => new Map(),
+  )
+  const validRoomDm = (target: RoomDmScope) =>
+    rooms.some((room) => canOpenRoomDm(room, target, `${identity.actorId}@${identity.nodeId}`))
+  const removedPrivateChat = openedRoomDms.get(selection)
+  const privateChatUnavailable =
+    !directory.loading && removedPrivateChat && !validRoomDm(removedPrivateChat)
   const hasUnreadPrivateChat = (message: RoomDmMessage) =>
     hasUnreadDm(localRead, roomDmKey(message), message)
   const unreadPrivateRooms = useMemo(() => {
@@ -496,6 +506,8 @@ function ImWorkspace({
         peers,
         rooms,
         previews: preview.data?.latest ?? [],
+        roomDmMessages: roomDms.threads,
+        openedRoomDms: [...openedRoomDms.values()],
         localRead,
         unreadPrivateRooms,
         roomNoticeIds: inboxProjection.roomNoticeIds,
@@ -510,6 +522,8 @@ function ImWorkspace({
       peers,
       rooms,
       preview.data?.latest,
+      roomDms.threads,
+      openedRoomDms,
       localRead,
       unreadPrivateRooms,
       inboxProjection.roomNoticeIds,
@@ -529,7 +543,7 @@ function ImWorkspace({
   const onboarding = !directory.loading && !directory.failed && !rows.length && !peers.length
   const pane =
     secondary === 'chat' ? undefined : (secondary ?? (onboarding ? 'pairing' : undefined))
-  const exposedRoom = !pane && selected && selected.kind !== 'direct' ? keyOf(selected.room) : ''
+  const exposedRoom = !pane && selected && isRoomConversation(selected) ? keyOf(selected.room) : ''
   const roomNoticeIds = inboxProjection.exposureNoticeIds.get(exposedRoom)
   useRoomNoticeExposure(roomNoticeSurface, exposedRoom, roomNoticeIds, acknowledgeInbox)
   const { inboxCount } = inboxProjection
@@ -540,10 +554,25 @@ function ImWorkspace({
       searchRef.current?.focus()
   }, [mobileView])
 
+  const unavailablePrivateRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (
+      !pane &&
+      mobileView === 'detail' &&
+      privateChatUnavailable &&
+      document.activeElement === document.body
+    )
+      unavailablePrivateRef.current?.focus()
+  }, [pane, mobileView, privateChatUnavailable])
   const directHeadingRef = useRef<HTMLHeadingElement>(null)
   const focusDirectKey = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (!pane && selected?.kind === 'direct' && selected.key === focusDirectKey.current) {
+    if (
+      !pane &&
+      selected &&
+      !isRoomConversation(selected) &&
+      selected.key === focusDirectKey.current
+    ) {
       focusDirectKey.current = undefined
       directHeadingRef.current?.focus()
     }
@@ -559,6 +588,12 @@ function ImWorkspace({
     setSelection(key)
     setSecondary('chat')
     setMobileView('detail')
+  }
+  function openPrivateChat(target: RoomDmScope) {
+    if (!validRoomDm(target)) return
+    const key = roomDmKey(target)
+    setOpenedRoomDms((current) => (current.has(key) ? current : new Map(current).set(key, target)))
+    openConversation(key, true)
   }
   const openRoom = (key: string) => openConversation(roomKey(key))
   function openInboxRoom(key: string, migration?: boolean) {
@@ -576,6 +611,13 @@ function ImWorkspace({
       readConversations(new Map([[row.key, known.map((message) => message.id)]]))
       return
     }
+    if (row.kind === 'room-dm') {
+      const ids = roomDms.inbound
+        .filter((message) => roomDmKey(message) === row.key)
+        .map((message) => message.id)
+      readConversations(new Map([[row.key, ids]]))
+      return
+    }
     const entries = new Map<string, string[]>([
       [row.key, row.room.messages.map((message) => message.message_id)],
     ])
@@ -586,16 +628,16 @@ function ImWorkspace({
   }
   const actions: ConversationActions = {
     alias: (row) =>
-      row.kind === 'direct'
+      !isRoomConversation(row)
         ? (preferences.get(row.key)?.alias ?? '')
         : (aliases[keyOf(row.room)] ?? ''),
     saveAlias: (row, value) =>
-      row.kind === 'direct' ? setDirectAlias(row.key, value) : setAlias(keyOf(row.room), value),
+      isRoomConversation(row) ? setAlias(keyOf(row.room), value) : setDirectAlias(row.key, value),
     pin: (row, value) => setPinned(row.key, value),
     mute: (row, value) => setMuted(row.key, value),
     read: markChatRead,
     room: (row, next) => {
-      if (row.kind === 'direct') return
+      if (!isRoomConversation(row)) return
       openConversation(row.key)
       setRoomShortcut({ key: row.key, pane: next })
     },
@@ -635,7 +677,7 @@ function ImWorkspace({
     const key = privateScope ? roomDmKey(privateScope) : selectedKey
     if (!signal || sendingConversations.current.has(key)) return
     const direct = selected?.kind === 'direct' ? selected : undefined
-    if (!privateScope && !direct) return
+    if (privateScope ? !validRoomDm(privateScope) : !direct) return
     sendingConversations.current.add(key)
     setSendStates((previous) => new Map(previous).set(key, { sending: true }))
     try {
@@ -688,7 +730,7 @@ function ImWorkspace({
   const activeVoiceRow = rows.find((row) => row.key === voiceKey)
   const renderedRooms = rows.filter(
     (row) =>
-      row.kind !== 'direct' &&
+      isRoomConversation(row) &&
       (row.key === selectedKey || row.key === voiceKey || sendingRooms.has(row.key)),
   )
   function trackRoomSend(key: string, sending: boolean) {
@@ -719,7 +761,8 @@ function ImWorkspace({
         selected={selectedKey}
         select={(key) => {
           const row = rows.find((entry) => entry.key === key)
-          if (row?.kind !== 'direct' && row) actions.room(row, 'open')
+          if (row?.kind === 'room-dm') openPrivateChat(row.scope)
+          else if (row && isRoomConversation(row)) actions.room(row, 'open')
           else openConversation(key, true)
         }}
         actions={actions}
@@ -736,6 +779,11 @@ function ImWorkspace({
             {directory.failed && (
               <p className="cwim-error" role="status">
                 {t('rooms.err.unreachable')}
+              </p>
+            )}
+            {roomDmPreview.error && (
+              <p className="cwim-muted" role="status">
+                {t('rooms.dm.loadFailed')}
               </p>
             )}
             {preview.error && (
@@ -755,7 +803,13 @@ function ImWorkspace({
             type="button"
             onClick={() => {
               setMobileView('list')
-              requestAnimationFrame(() => searchRef.current?.focus())
+              requestAnimationFrame(() => {
+                const search = searchRef.current
+                const selectedRow = search
+                  ?.closest('.cwi-list-pane')
+                  ?.querySelector<HTMLButtonElement>('.cwi-row-button[aria-current="page"]')
+                ;(selectedRow ?? search)?.focus()
+              })
             }}
           >
             <span aria-hidden="true">← </span>
@@ -779,7 +833,7 @@ function ImWorkspace({
           </div>
         )}
         <div className="cwi-main-scroll" hidden={Boolean(pane)}>
-          {selected?.kind === 'direct' ? (
+          {selected && !isRoomConversation(selected) ? (
             <section className="cwi-direct" aria-label={selected.title}>
               <header className="cwi-chat-header cwi-direct-header">
                 <ConversationAvatar {...selected} />
@@ -788,11 +842,27 @@ function ImWorkspace({
                     <bdi>{selected.title}</bdi>
                   </h2>
                   <p className="cwim-muted">
-                    {t('conversations.direct')}
-                    {selected.subtitle !== selected.title && (
+                    {t(selected.kind === 'room-dm' ? 'rooms.dm.detail' : 'conversations.direct')}
+                    {(selected.kind === 'room-dm' || selected.subtitle !== selected.title) && (
                       <>
                         {' '}
-                        · <bdi>{selected.subtitle}</bdi>
+                        ·{' '}
+                        {selected.kind === 'room-dm' ? (
+                          <button
+                            type="button"
+                            className="cwi-action cwi-room-dm-source"
+                            aria-label={t('rooms.dm.back', { room: selected.subtitle })}
+                            onClick={() => {
+                              const key = roomKey(keyOf(selected.room))
+                              openConversation(key)
+                              setRoomShortcut({ key, pane: 'private' })
+                            }}
+                          >
+                            <bdi>{selected.subtitle}</bdi>
+                          </button>
+                        ) : (
+                          <bdi>{selected.subtitle}</bdi>
+                        )}
                       </>
                     )}
                   </p>
@@ -800,8 +870,12 @@ function ImWorkspace({
               </header>
               <Conversation
                 key={selected.key}
-                nodeId={selected.peer.nodeId}
-                actor={selected.actor}
+                nodeId={
+                  selected.kind === 'room-dm' ? selected.scope.peerNodeId : selected.peer.nodeId
+                }
+                actor={selected.kind === 'room-dm' ? selected.scope.actorId : selected.actor}
+                authorName={selected.kind === 'room-dm' ? selected.title : undefined}
+                privateScope={selected.kind === 'room-dm' ? selected.scope : undefined}
                 draft={drafts.get(selected.key) ?? ''}
                 setDraft={updateDirectDraft}
                 sending={sendState?.sending ?? false}
@@ -809,25 +883,35 @@ function ImWorkspace({
                 readVisible={!pane}
                 onRead={(id) => readMessage(selected.key, id)}
                 onReceived={receiveDms}
-                {...{ api, send, refresh, t, locale }}
+                send={(text) =>
+                  send(text, selected.kind === 'room-dm' ? selected.scope : undefined)
+                }
+                {...{ api, refresh, t, locale }}
               />
             </section>
           ) : (
             !selected && (
-              <div className="cwi-placeholder cwim-muted" role="status">
+              <div
+                className="cwi-placeholder cwim-muted"
+                role="status"
+                ref={privateChatUnavailable ? unavailablePrivateRef : undefined}
+                tabIndex={privateChatUnavailable ? -1 : undefined}
+              >
                 {t(
                   directory.loading
                     ? 'loading'
-                    : selection
-                      ? 'conversations.emptySelection'
-                      : 'conversations.select',
+                    : privateChatUnavailable
+                      ? 'rooms.dm.notAllowed'
+                      : selection
+                        ? 'conversations.emptySelection'
+                        : 'conversations.select',
                 )}
               </div>
             )
           )}
           {renderedRooms.map(
             (row) =>
-              row.kind !== 'direct' && (
+              isRoomConversation(row) && (
                 <div
                   className={row.kind === 'group' ? 'cwr cwr-group-frame' : 'cwr'}
                   key={row.key}
@@ -877,28 +961,7 @@ function ImWorkspace({
                     privateChatsBusy={roomDmPreview.busy}
                     privateChatsFailed={Boolean(roomDmPreview.error)}
                     hasUnreadPrivateChat={hasUnreadPrivateChat}
-                    renderPrivateChat={(privateScope, name, readVisible) => {
-                      const key = roomDmKey(privateScope)
-                      const state = sendStates.get(key)
-                      return (
-                        <Conversation
-                          key={key}
-                          privateScope={privateScope}
-                          api={api}
-                          nodeId={privateScope.peerNodeId}
-                          actor={privateScope.actorId}
-                          authorName={name}
-                          draft={drafts.get(key) ?? ''}
-                          setDraft={(value) => updateDraft(key, value)}
-                          sending={state?.sending ?? false}
-                          sendError={state?.error}
-                          send={(text) => send(text, privateScope)}
-                          {...{ t, locale, refresh, readVisible }}
-                          onRead={(id) => readMessage(key, id)}
-                          onReceived={receiveDms}
-                        />
-                      )
-                    }}
+                    openRoomDm={openPrivateChat}
                   />
                 </div>
               ),
