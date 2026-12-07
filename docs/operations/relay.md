@@ -108,6 +108,16 @@ Relay 要求 communication token 使用 `cwct_v1_<32-byte-base64url>` 格式。�
 
 “测试连接”会验证真实的配对或控制连接；它不请求公开 `/status`。
 
+### 本地 Go Relay 互通验收
+
+在一次性测试部署中启动仓库的 Go Relay，将管理端口绑定到 `127.0.0.1`。在运行测试的进程中设定 `COWORKER_DSH_TEST_RELAY_ADMIN`（例如 `http://127.0.0.1:8444`）和 `COWORKER_DSH_TEST_RELAY_TOKEN`（测试部署的管理令牌），然后在仓库根目录运行：
+
+```bash
+pnpm test packages/dsh-plugin/test/relay.test.ts
+```
+
+测试会创建一个临时实例，通过实际 Relay 完成 CoWorker 注册、DSH 内层 TLS 连接和私信投递，结束时撤销该实例。测试模拟送达后的确认失败，验证 DSH 重启后重试同一帧，以及 CoWorker 只交付一次。回环部署覆盖 Go 服务与客户端的协议互通。跨网络验收还需在不同网络的设备上连接实际公网部署，验证公网入口和反向代理是否能维持 WebSocket 连接。
+
 ## 管理、封禁、备份与恢复
 
 ```bash

@@ -123,6 +123,16 @@ must be updated after rotation.
 “Test connection” authenticates a real pairing or control connection; it does not request a public
 `/status`.
 
+### Local Go Relay interoperability test
+
+Start the repository's Go Relay in a disposable deployment with its administration port bound to `127.0.0.1`. Set `COWORKER_DSH_TEST_RELAY_ADMIN` (for example, `http://127.0.0.1:8444`) and `COWORKER_DSH_TEST_RELAY_TOKEN` (the test deployment's administrator token) in the test process, then run from the repository root:
+
+```bash
+pnpm test packages/dsh-plugin/test/relay.test.ts
+```
+
+The test creates a temporary instance, enrolls CoWorker and delivers a DSH private message through the actual Relay using inner TLS. It revokes the instance during cleanup. It simulates a failed acknowledgement after delivery and verifies that DSH retries the same frame after restart and that CoWorker delivers it once. This loopback deployment covers protocol interoperability. Public deployment acceptance also requires clients on separate networks to verify the public ingress and WebSocket forwarding through any reverse proxy.
+
 ## Administration, bans, backup, and restore
 
 ```bash

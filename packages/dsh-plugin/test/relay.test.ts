@@ -221,6 +221,81 @@ async function startRelay(
   }
 }
 
+// Opt-in transport for the same end-to-end assertions, using a disposable Go Relay.
+const relayAdminOrigin = process.env['COWORKER_DSH_TEST_RELAY_ADMIN']
+
+async function startGoRelay(dispatchRequest: (request: Request) => Promise<Response>) {
+  const admin = new URL(relayAdminOrigin!)
+  const adminToken = process.env['COWORKER_DSH_TEST_RELAY_TOKEN']
+  if (
+    admin.origin !== admin.href.slice(0, -1) ||
+    admin.hostname !== loopback ||
+    admin.protocol !== 'http:' ||
+    !adminToken
+  ) {
+    throw new Error('Expected a loopback HTTP Relay admin origin and COWORKER_DSH_TEST_RELAY_TOKEN')
+  }
+  const instances = new URL('/_relay/v1/admin/instances', admin)
+  const headers = { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' }
+  const directory = await mkdtemp(join(tmpdir(), 'coworker-dsh-go-relay-'))
+  const communicationToken = generateRelayCommunicationToken()
+  const config = loadConfig({
+    COWORKER_DATA_DIR: directory,
+    API__COMMUNICATION_TOKEN: communicationToken,
+  })
+  const client = new RelayClient({ config, dispatchRequest, onPersist: () => {} })
+  let createdId: string | undefined
+  async function close() {
+    try {
+      await client.stop()
+      if (createdId) {
+        const response = await fetch(`${instances}/${createdId}`, {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(5_000),
+          redirect: 'error',
+        })
+        if (!response.ok) throw new Error(`Go Relay fixture cleanup failed (${response.status})`)
+        await response.body?.cancel()
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+  try {
+    const response = await fetch(instances, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'DSH IM smoke test' }),
+      signal: AbortSignal.timeout(5_000),
+      redirect: 'error',
+    })
+    if (response.status !== 201)
+      throw new Error(`Go Relay fixture provisioning failed (${response.status})`)
+    const created = (await response.json()) as {
+      instance?: { id?: string }
+      pairing_code?: string
+      relay_url?: string
+    }
+    const id = created.instance?.id
+    if (!id || !/^cw_[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid Go Relay instance ID')
+    createdId = id
+    if (!created.pairing_code || !created.relay_url)
+      throw new Error('Incomplete Go Relay provisioning response')
+    await client.enroll(created.relay_url, created.pairing_code)
+    await vi.waitFor(
+      () => expect(client.snapshot()).toMatchObject({ status: 'connected', auth_key_synced: true }),
+      { timeout: 10_000 },
+    )
+    expect(config.relay.instanceId).toBe(id)
+    const url = new URL(`/i/${id}`, config.relay.url).href
+    return { url, communicationToken, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
 function memoryCredentials() {
   const records = new Map<
     string,
@@ -322,87 +397,94 @@ it('forwards a chunked, signed POST /a2a into Core and accepts a 2048-byte ACK',
   }
 })
 
-it('retries a persisted DSH private message through Infra Relay when delivery is unconfirmed', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'coworker-dsh-relay-runtime-'))
-  const cleanup: Array<() => Promise<void>> = []
-  try {
-    const core = await createImRuntime({
-      dataDir: join(directory, 'core'),
-      endpoints: ['http://127.0.0.1:1/a2a'],
-      name: 'CoWorker',
-      actors: () => [],
-    })
-    cleanup.push(() => core.close())
-    const delivered = vi.fn()
-    core.onEnvelope(delivered)
-    const attempts: Buffer[] = []
-    const receipts: string[] = []
-    const relay = await startRelay(async (request) => {
-      if (request.method !== 'POST' || new URL(request.url).pathname !== '/a2a')
-        return new Response(null, { status: 404 })
-      const body = Buffer.from(await request.arrayBuffer())
-      attempts.push(body)
-      const { status } = await core.receive(body, request.headers)
-      receipts.push(status)
-      if (receipts.length === 1) return new Response(null, { status: 503 })
-      return Response.json({ accepted: true, status }, { status: 202 })
-    })
-    cleanup.push(relay.close)
-    const { credentials } = memoryCredentials()
-    const settings = new RelaySettings(credentials, 'fixture')
-    const directFallback = vi.fn()
-    let clock = Date.now()
-    const openHuman = async () => {
-      const human = await HumanImRuntime.start({
-        credentials,
-        credentialKey: 'fixture/human',
-        databasePath: join(directory, 'human.sqlite'),
-        now: () => clock,
-        retryIntervalMs: 20,
-        relayPost: (target, body, headers, signal, direct) =>
-          settings.post(target, body, headers, signal, () => {
-            directFallback(target)
-            return direct()
-          }),
-      })
-      cleanup.push(() => human.close())
-      return human
-    }
-    const human = await openHuman()
-    const sender = human.identity()
-    const peer = await human.addPairing(await core.pairingCode())
-    await core.peers.addCode(sender.pairingCode)
-    await settings.save(peer.nodeId, relay.url, relay.communicationToken)
+const runtimes = [{ name: 'fixture Relay', start: startRelay }]
+if (relayAdminOrigin) runtimes.push({ name: 'Go Relay', start: startGoRelay })
 
-    const text = '从 DSH 经基础设施中继送达'
-    const queued = await human.sendDm(peer.nodeId, 'main', text)
-    expect(queued.status).toBe('queued')
-    expect(receipts).toEqual(['delivered'])
-    await human.close()
-
-    clock += 2000
-    const restarted = await openHuman()
-    expect(restarted.identity().nodeId).toBe(sender.nodeId)
-    await expect
-      .poll(() => restarted.listMessages(peer.nodeId, 'main'))
-      .toMatchObject([{ id: queued.id, status: 'sent', text }])
-    expect(receipts).toEqual(['delivered', 'duplicate'])
-    expect(attempts[1]).toEqual(attempts[0])
-    expect(delivered).toHaveBeenCalledTimes(1)
-    expect(delivered.mock.calls[0]?.[0]).toMatchObject({
-      type: 'peer.dm',
-      from_node_id: sender.nodeId,
-      payload: { dm_id: queued.id, from_actor: 'default', to_actor: 'main', content: text },
-    })
-    expect(directFallback).not.toHaveBeenCalled()
-  } finally {
+it.each(runtimes)(
+  'retries a persisted DSH private message through $name when delivery is unconfirmed',
+  async ({ start }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'coworker-dsh-relay-runtime-'))
+    const cleanup: Array<() => Promise<void>> = []
     try {
-      for (const close of cleanup.reverse()) await close()
+      const core = await createImRuntime({
+        dataDir: join(directory, 'core'),
+        endpoints: ['http://127.0.0.1:1/a2a'],
+        name: 'CoWorker',
+        actors: () => [],
+      })
+      cleanup.push(() => core.close())
+      const delivered = vi.fn()
+      core.onEnvelope(delivered)
+      const attempts: Buffer[] = []
+      const receipts: string[] = []
+      const relay = await start(async (request) => {
+        if (request.method !== 'POST' || new URL(request.url).pathname !== '/a2a')
+          return new Response(null, { status: 404 })
+        const body = Buffer.from(await request.arrayBuffer())
+        attempts.push(body)
+        const { status } = await core.receive(body, request.headers)
+        receipts.push(status)
+        if (receipts.length === 1) return new Response(null, { status: 503 })
+        return Response.json({ accepted: true, status }, { status: 202 })
+      })
+      cleanup.push(relay.close)
+      const { credentials } = memoryCredentials()
+      const settings = new RelaySettings(credentials, 'fixture')
+      const directFallback = vi.fn()
+      let clock = Date.now()
+      const openHuman = async () => {
+        const human = await HumanImRuntime.start({
+          credentials,
+          credentialKey: 'fixture/human',
+          databasePath: join(directory, 'human.sqlite'),
+          now: () => clock,
+          retryIntervalMs: 20,
+          relayPost: (target, body, headers, signal, direct) =>
+            settings.post(target, body, headers, signal, () => {
+              directFallback(target)
+              return direct()
+            }),
+        })
+        cleanup.push(() => human.close())
+        return human
+      }
+      const human = await openHuman()
+      const sender = human.identity()
+      const peer = await human.addPairing(await core.pairingCode())
+      await core.peers.addCode(sender.pairingCode)
+      await settings.save(peer.nodeId, relay.url, relay.communicationToken)
+
+      const text = '从 DSH 经基础设施中继送达'
+      const queued = await human.sendDm(peer.nodeId, 'main', text)
+      expect(queued.status).toBe('queued')
+      expect(receipts).toEqual(['delivered'])
+      await human.close()
+
+      clock += 2000
+      const restarted = await openHuman()
+      expect(restarted.identity().nodeId).toBe(sender.nodeId)
+      await expect
+        .poll(() => restarted.listMessages(peer.nodeId, 'main'))
+        .toMatchObject([{ id: queued.id, status: 'sent', text }])
+      expect(receipts).toEqual(['delivered', 'duplicate'])
+      expect(attempts[1]).toEqual(attempts[0])
+      expect(delivered).toHaveBeenCalledTimes(1)
+      expect(delivered.mock.calls[0]?.[0]).toMatchObject({
+        type: 'peer.dm',
+        from_node_id: sender.nodeId,
+        payload: { dm_id: queued.id, from_actor: 'default', to_actor: 'main', content: text },
+      })
+      expect(directFallback).not.toHaveBeenCalled()
     } finally {
-      await rm(directory, { recursive: true, force: true })
+      try {
+        for (const close of cleanup.reverse()) await close()
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
     }
-  }
-}, 10000)
+  },
+  30_000,
+)
 
 it('rejects a wrong TLS certificate pin even after entry authentication and never falls back', async () => {
   const entryToken = generateRelayCommunicationToken()
