@@ -14,6 +14,7 @@ import {
 import { expect, it, vi } from 'vitest'
 import { WebSocket, WebSocketServer } from 'ws'
 import { loadConfig } from '../../core/src/config.js'
+import { createImRuntime } from '../../core/src/im/runtime.js'
 import { RelayClient } from '../../core/src/relay/client.js'
 import {
   deriveRelayPrivateKey,
@@ -28,6 +29,7 @@ import {
   signRelayText,
   verifyRelayText,
 } from '../../core/src/relay/crypto.js'
+import { HumanImRuntime } from '../src/host/im/runtime.js'
 import { parseRelayEndpoint, relayImPost } from '../src/host/relay.js'
 import { RelaySettings, type RelayCredentials } from '../src/host/relaySettings.js'
 
@@ -319,6 +321,88 @@ it('forwards a chunked, signed POST /a2a into Core and accepts a 2048-byte ACK',
     await relay.close()
   }
 })
+
+it('retries a persisted DSH private message through Infra Relay when delivery is unconfirmed', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'coworker-dsh-relay-runtime-'))
+  const cleanup: Array<() => Promise<void>> = []
+  try {
+    const core = await createImRuntime({
+      dataDir: join(directory, 'core'),
+      endpoints: ['http://127.0.0.1:1/a2a'],
+      name: 'CoWorker',
+      actors: () => [],
+    })
+    cleanup.push(() => core.close())
+    const delivered = vi.fn()
+    core.onEnvelope(delivered)
+    const attempts: Buffer[] = []
+    const receipts: string[] = []
+    const relay = await startRelay(async (request) => {
+      if (request.method !== 'POST' || new URL(request.url).pathname !== '/a2a')
+        return new Response(null, { status: 404 })
+      const body = Buffer.from(await request.arrayBuffer())
+      attempts.push(body)
+      const { status } = await core.receive(body, request.headers)
+      receipts.push(status)
+      if (receipts.length === 1) return new Response(null, { status: 503 })
+      return Response.json({ accepted: true, status }, { status: 202 })
+    })
+    cleanup.push(relay.close)
+    const { credentials } = memoryCredentials()
+    const settings = new RelaySettings(credentials, 'fixture')
+    const directFallback = vi.fn()
+    let clock = Date.now()
+    const openHuman = async () => {
+      const human = await HumanImRuntime.start({
+        credentials,
+        credentialKey: 'fixture/human',
+        databasePath: join(directory, 'human.sqlite'),
+        now: () => clock,
+        retryIntervalMs: 20,
+        relayPost: (target, body, headers, signal, direct) =>
+          settings.post(target, body, headers, signal, () => {
+            directFallback(target)
+            return direct()
+          }),
+      })
+      cleanup.push(() => human.close())
+      return human
+    }
+    const human = await openHuman()
+    const sender = human.identity()
+    const peer = await human.addPairing(await core.pairingCode())
+    await core.peers.addCode(sender.pairingCode)
+    await settings.save(peer.nodeId, relay.url, relay.communicationToken)
+
+    const text = '从 DSH 经基础设施中继送达'
+    const queued = await human.sendDm(peer.nodeId, 'main', text)
+    expect(queued.status).toBe('queued')
+    expect(receipts).toEqual(['delivered'])
+    await human.close()
+
+    clock += 2000
+    const restarted = await openHuman()
+    expect(restarted.identity().nodeId).toBe(sender.nodeId)
+    await expect
+      .poll(() => restarted.listMessages(peer.nodeId, 'main'))
+      .toMatchObject([{ id: queued.id, status: 'sent', text }])
+    expect(receipts).toEqual(['delivered', 'duplicate'])
+    expect(attempts[1]).toEqual(attempts[0])
+    expect(delivered).toHaveBeenCalledTimes(1)
+    expect(delivered.mock.calls[0]?.[0]).toMatchObject({
+      type: 'peer.dm',
+      from_node_id: sender.nodeId,
+      payload: { dm_id: queued.id, from_actor: 'default', to_actor: 'main', content: text },
+    })
+    expect(directFallback).not.toHaveBeenCalled()
+  } finally {
+    try {
+      for (const close of cleanup.reverse()) await close()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+}, 10000)
 
 it('rejects a wrong TLS certificate pin even after entry authentication and never falls back', async () => {
   const entryToken = generateRelayCommunicationToken()
