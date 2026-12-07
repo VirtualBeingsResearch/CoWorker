@@ -30,6 +30,8 @@ import { conversationLocale } from './conversationLocale.js'
 import { conversationStyles } from './conversationLayout.js'
 import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
 import { conversationRows, dmKey, resolveConversation, roomKey } from './conversations.js'
+import { useLocalRead } from './useLocalRead.js'
+import { useMessageExposure } from './messageExposure.js'
 import type { VoiceApi } from './voice/index.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
 import { WorkbenchPanel, createWorkbenchApi } from './workbench/index.js'
@@ -338,7 +340,12 @@ function ImWorkspace({
   const directory = useRoomDirectory(api.invoke)
   const { rooms, invites, inbox } = directory.data
   const { aliases, setAlias } = useRoomAliases(identity.nodeId)
-  const preview = useRead(api.dmPreviews, refresh, { poll: true, paused: peers.length === 0 })
+  const preview = useRead(api.chatPreviews, refresh, { poll: true, paused: peers.length === 0 })
+  const { state: localRead, receiveDms, readMessage } = useLocalRead(identity.nodeId)
+  const inbound = preview.data?.inbound
+  useEffect(() => {
+    if (inbound) receiveDms(inbound)
+  }, [inbound, receiveDms])
   const [activeVoice, setActiveVoice] = useState<{ key: string; leave: () => void }>()
   const [sendingRooms, setSendingRooms] = useState<ReadonlyMap<string, number>>(() => new Map())
   const voiceApi = useMemo(() => voiceApiFor(api), [api])
@@ -376,14 +383,15 @@ function ImWorkspace({
       conversationRows({
         peers,
         rooms,
-        previews: preview.data ?? [],
+        previews: preview.data?.latest ?? [],
+        localRead,
         aliases,
         drafts,
         nodeId: identity.nodeId,
         t,
         locale,
       }),
-    [peers, rooms, preview.data, aliases, drafts, identity.nodeId, t, locale],
+    [peers, rooms, preview.data?.latest, localRead, aliases, drafts, identity.nodeId, t, locale],
   )
   const selected = useMemo(
     () => resolveConversation(rows, selection, inbox),
@@ -454,12 +462,15 @@ function ImWorkspace({
       )
       if (signal.aborted) return
       updateDraft(selectedKey, '')
-      preview.setData((previous) => [
-        sent,
-        ...(previous ?? []).filter(
-          (entry) => dmKey(entry.peerNodeId, entry.actorId) !== selectedKey,
-        ),
-      ])
+      preview.setData((previous) => ({
+        inbound: previous?.inbound ?? [],
+        latest: [
+          sent,
+          ...(previous?.latest ?? []).filter(
+            (entry) => dmKey(entry.peerNodeId, entry.actorId) !== selectedKey,
+          ),
+        ],
+      }))
       setSendStates((previous) => {
         const next = new Map(previous)
         next.delete(selectedKey)
@@ -582,6 +593,9 @@ function ImWorkspace({
                 setDraft={updateDirectDraft}
                 sending={sendState?.sending ?? false}
                 sendError={sendState?.error}
+                readVisible={!pane}
+                onRead={(id) => readMessage(selected.key, id)}
+                onReceived={receiveDms}
                 {...{ api, send, refresh, t, locale }}
               />
             </section>
@@ -615,6 +629,8 @@ function ImWorkspace({
                     drafts={drafts}
                     setDraft={updateDraft}
                     trackSend={(sending) => trackRoomSend(row.key, sending)}
+                    readVisible={!pane && row.key === selectedKey}
+                    onRead={(id) => readMessage(row.key, id)}
                   />
                 </div>
               ),
@@ -907,6 +923,9 @@ function Conversation({
   t,
   locale,
   refresh,
+  readVisible,
+  onRead,
+  onReceived,
 }: {
   api: ImApi
   nodeId: string
@@ -919,6 +938,9 @@ function Conversation({
   t: Translate
   locale: string
   refresh: number
+  readVisible: boolean
+  onRead: (id: string) => void
+  onReceived: (messages: readonly HumanImMessage[], historyKey: string) => void
 }) {
   const scope = useOwnedSignal()
   const inputHint = useId()
@@ -929,6 +951,9 @@ function Conversation({
     [api, nodeId, actor],
   )
   const { data, setData, error, busy } = useRead(load, refresh, { poll: true, paused: sending })
+  useEffect(() => {
+    if (data) onReceived(data, dmKey(nodeId, actor))
+  }, [data, onReceived, nodeId, actor])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -954,9 +979,7 @@ function Conversation({
         messages={data ?? []}
         busy={busy}
         failed={Boolean(error)}
-        actor={actor}
-        t={t}
-        locale={locale}
+        {...{ actor, t, locale, readVisible, onRead }}
       />
       <form className="cwim-compose" onSubmit={(event) => void submit(event)}>
         <label className="cwim-field">
@@ -1008,6 +1031,8 @@ function Timeline({
   actor,
   t,
   locale,
+  readVisible,
+  onRead,
 }: {
   messages: HumanImMessage[]
   busy: boolean
@@ -1015,9 +1040,21 @@ function Timeline({
   actor: string
   t: Translate
   locale: string
+  readVisible: boolean
+  onRead: (id: string) => void
 }) {
   const title = useId()
   const viewport = useRef<HTMLDivElement>(null)
+  useMessageExposure(
+    viewport,
+    '[data-cwi-received]',
+    JSON.stringify(messages.filter((row) => row.direction === 'inbound').map((row) => row.id)),
+    readVisible,
+    (target) => {
+      const id = target.dataset.cwiReceived
+      if (id) onRead(id)
+    },
+  )
   const follow = useRef(true)
   const timestamp = useMemo(() => {
     const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
@@ -1052,6 +1089,9 @@ function Timeline({
             {messages.map((row) => (
               <li
                 key={`${row.direction}:${row.id}`}
+                data-cwi-received={
+                  row.direction === 'inbound' && row.status === 'received' ? row.id : undefined
+                }
                 className={`cwim-message cwim-${row.direction}`}
               >
                 <div className="cwim-message-byline">

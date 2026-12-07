@@ -119,11 +119,16 @@ export function createImApi(rpc: ConnectionRpc) {
       return { local, peers }
     },
     pair: (code: string, signal: AbortSignal) => call('addPairing', { code }, peer, signal),
-    dmPreviews: (signal: AbortSignal) =>
+    chatPreviews: (signal: AbortSignal) =>
       call(
-        'listDmPreviews',
+        'listChatPreviews',
         {},
-        (value): value is HumanImMessage[] => Array.isArray(value) && value.every(message),
+        (value): value is { latest: HumanImMessage[]; inbound: HumanImMessage[] } =>
+          record(value) &&
+          Array.isArray(value.latest) &&
+          value.latest.every(message) &&
+          Array.isArray(value.inbound) &&
+          value.inbound.every((row) => message(row) && row.direction === 'inbound'),
         signal,
       ),
     messages: (recipient: Recipient, signal: AbortSignal) =>

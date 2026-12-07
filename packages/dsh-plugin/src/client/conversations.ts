@@ -1,4 +1,5 @@
 import type { HumanImMessage, HumanImPeer } from './api.js'
+import { hasUnreadDm, type LocalRead } from './localRead.js'
 import { keyOf, type InboxRow, type RoomKind, type RoomView } from './rooms/types.js'
 
 type Translate = (key: string, args?: Record<string, string | number>) => string
@@ -30,6 +31,7 @@ export function conversationRows({
   previews,
   aliases,
   drafts,
+  localRead = new Map(),
   nodeId,
   t,
   locale,
@@ -39,6 +41,7 @@ export function conversationRows({
   previews: readonly HumanImMessage[]
   aliases: Record<string, string>
   drafts: ReadonlyMap<string, string>
+  localRead?: LocalRead
   nodeId: string
   t: Translate
   locale: string
@@ -63,6 +66,7 @@ export function conversationRows({
           : message?.status === 'queued' || message?.status === 'failed'
             ? t(`status.${message.status}`)
             : undefined,
+        unread: hasUnreadDm(localRead, key, message),
         peer,
         actor,
       }
@@ -72,17 +76,12 @@ export function conversationRows({
     const key = roomKey(keyOf(room))
     const message = room.messages.at(-1)
     const draft = drafts.get(key)
-    const own = room.members.find(
-      (member) => member.node_id === nodeId && member.actor === room.actor,
-    )
-    const unread = Boolean(
-      own &&
-      room.read_receipts_enabled &&
-      room.messages.some(
-        (row) =>
-          row.seq > own.last_read_seq &&
-          (row.speaker_node_id !== nodeId || row.speaker_actor !== room.actor),
-      ),
+    const seen = new Set(localRead.get(key)?.seen)
+    const unread = room.messages.some(
+      (row) =>
+        !row.recalled_at &&
+        !seen.has(row.message_id) &&
+        (row.speaker_node_id !== nodeId || row.speaker_actor !== room.actor),
     )
     return {
       key,

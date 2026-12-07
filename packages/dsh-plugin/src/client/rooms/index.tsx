@@ -242,6 +242,8 @@ type DetailProps = RoomsPanelProps &
     format: FormatDate
     inboxOpen: boolean
     trackSend: (sending: boolean) => void
+    readVisible: boolean
+    onRead: (id: string) => void
   }
 type Pane = 'main' | 'members' | 'manage' | 'invite' | 'extensions'
 export function RoomDetail(props: DetailProps) {
@@ -406,7 +408,11 @@ export function RoomDetail(props: DetailProps) {
         )
       ) : (
         <div hidden={activePane !== 'main'}>
-          <Chat {...props} {...{ ownId, action }} />
+          <Chat
+            {...props}
+            {...{ ownId, action }}
+            readVisible={props.readVisible && activePane === 'main'}
+          />
         </div>
       )}
       {activePane === 'members' && <MemberList {...{ room, ownId, t, action }} />}

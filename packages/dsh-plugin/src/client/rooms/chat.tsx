@@ -32,6 +32,8 @@ type ChatProps = Pick<RoomsPanelProps, 'renderAttachments' | 'uploadAttachment'>
     format: FormatDate
     reload: () => void
     trackSend: (sending: boolean) => void
+    readVisible: boolean
+    onRead: (id: string) => void
   }
 
 type ComposerProps = ChatProps & {
@@ -66,11 +68,14 @@ export function Chat(props: ChatProps) {
   const following = useRef(true)
   const lastMessage = room.messages.at(-1)?.message_id
   const timelineLabel = useId()
+  const shownRoots = roots.slice(-limit)
   const surface = useReadCursor(
     room,
     props.ownId,
     props.call,
-    `${lastMessage}/${threadId}/${limit}`,
+    JSON.stringify([...shownRoots, ...replies].map((message) => message.message_id)),
+    props.readVisible,
+    props.onRead,
   )
   useEffect(() => {
     if (log.current && following.current) log.current.scrollTop = log.current.scrollHeight
@@ -131,7 +136,7 @@ export function Chat(props: ChatProps) {
           >
             {!roots.length && <p className="cwim-muted">{t('rooms.chat.none')}</p>}
             <ol className="cwr-list">
-              {roots.slice(-limit).map((message) => (
+              {shownRoots.map((message) => (
                 <Message
                   key={message.message_id}
                   {...props}
@@ -429,6 +434,7 @@ function Message({
       className="cwr-card cwr-message cwr-stack"
       data-cwr-message={message.message_id}
       data-cwr-seq={message.seq}
+      data-cwi-received={own || recalled ? undefined : message.message_id}
     >
       <div className="cwr-row">
         <strong>

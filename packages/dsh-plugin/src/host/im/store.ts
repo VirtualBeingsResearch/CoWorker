@@ -18,6 +18,7 @@ export interface PendingMessage {
   expiresAt: number
 }
 
+export const DM_HISTORY_LIMIT = 100
 const MAX_PENDING_MESSAGES = 256
 
 /** Queued messages and their encrypted frames share a row for crash-safe writes. */
@@ -133,21 +134,33 @@ export class HumanImStore {
     return (rows as unknown as HumanImMessage[]).reverse()
   }
 
-  dmPreviews(): HumanImMessage[] {
+  chatPreviews(): { latest: HumanImMessage[]; inbound: HumanImMessage[] } {
     const latest = this.db.prepare(`
       SELECT id, peer_node_id AS peerNodeId, actor_id AS actorId, direction, substr(text, 1, 240) AS text,
         timestamp, status FROM human_dm
       WHERE peer_node_id = ? AND actor_id = ?
       ORDER BY timestamp DESC, sequence DESC LIMIT 1
     `)
-    const rows: HumanImMessage[] = []
+    const inbound = this.db.prepare(`
+      SELECT id, peer_node_id AS peerNodeId, actor_id AS actorId, direction, '' AS text,
+        timestamp, status FROM (
+          SELECT sequence, id, peer_node_id, actor_id, direction, timestamp, status
+          FROM human_dm WHERE peer_node_id = ? AND actor_id = ?
+          ORDER BY timestamp DESC, sequence DESC LIMIT ?
+        ) WHERE direction = 'inbound'
+      ORDER BY sequence DESC LIMIT 1
+    `)
+    const latestRows: HumanImMessage[] = []
+    const inboundRows: HumanImMessage[] = []
     for (const peer of this.peers()) {
       for (const actor of peer.actors) {
         const row = latest.get(peer.identity.node_id, actor)
-        if (row) rows.push(row as unknown as HumanImMessage)
+        if (row) latestRows.push(row as unknown as HumanImMessage)
+        const received = inbound.get(peer.identity.node_id, actor, DM_HISTORY_LIMIT)
+        if (received) inboundRows.push(received as unknown as HumanImMessage)
       }
     }
-    return rows.sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+    return { latest: latestRows, inbound: inboundRows }
   }
 
   receive(message: HumanImMessage, eventId: string): boolean {

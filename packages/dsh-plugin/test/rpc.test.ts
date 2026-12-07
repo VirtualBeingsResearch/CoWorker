@@ -14,7 +14,7 @@ function setup() {
     identity: vi.fn(() => me),
     listPeers: vi.fn(() => []),
     addPairing: vi.fn(),
-    listDmPreviews: vi.fn(() => []),
+    listChatPreviews: vi.fn(() => ({ latest: [], inbound: [] })),
     listMessages: vi.fn(() => []),
     sendDm: vi.fn(),
   }
@@ -25,7 +25,7 @@ function setup() {
 describe('Coworker IM RPC', () => {
   it('admits only the authenticated DSH browser peer', async () => {
     const { rpc, open } = setup()
-    for (const method of ['identity', 'listDmPreviews']) {
+    for (const method of ['identity', 'listChatPreviews']) {
       for (const peer of [
         { id: 'api', principal: { kind: 'owner' } },
         { id: 'browser', principal: { kind: 'guest' } },
@@ -147,6 +147,7 @@ describe('Coworker IM Fetch route', () => {
       },
     })
     await expect(api.snapshot(signal)).resolves.toEqual({ local: me, peers: [] })
+    await expect(api.chatPreviews(signal)).resolves.toEqual({ latest: [], inbound: [] })
   })
 
   it('rejects unauthenticated, oversized and malformed input before runtime dispatch', async () => {

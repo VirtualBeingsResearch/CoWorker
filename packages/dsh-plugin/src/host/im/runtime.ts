@@ -31,7 +31,7 @@ import {
   loadHumanIdentity,
   type HumanCredentials,
 } from './identity.js'
-import { HumanImStore, type PendingMessage, type StoredPeer } from './store.js'
+import { DM_HISTORY_LIMIT, HumanImStore, type PendingMessage, type StoredPeer } from './store.js'
 import {
   HumanRelayStore,
   HumanRooms,
@@ -509,12 +509,12 @@ export class HumanImRuntime {
     return publicPeer(peer)
   }
 
-  listDmPreviews(): HumanImMessage[] {
+  listChatPreviews() {
     this.assertActive()
-    return this.store.dmPreviews()
+    return this.store.chatPreviews()
   }
 
-  listMessages(peerNodeId: string, actorId: string, limit = 100): HumanImMessage[] {
+  listMessages(peerNodeId: string, actorId: string, limit = DM_HISTORY_LIMIT): HumanImMessage[] {
     this.peerActor(peerNodeId, actorId)
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
       throw new HumanImError('invalid_limit')

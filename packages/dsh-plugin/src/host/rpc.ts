@@ -5,7 +5,7 @@ export const matchesImRpc = (endpoint: string) => endpoint.startsWith(prefix)
 
 type ImOperations = Pick<
   HumanImRuntime,
-  'identity' | 'listPeers' | 'addPairing' | 'listDmPreviews' | 'listMessages' | 'sendDm'
+  'identity' | 'listPeers' | 'addPairing' | 'listChatPreviews' | 'listMessages' | 'sendDm'
 >
 
 export interface RpcPeer {
@@ -54,8 +54,8 @@ export function createImRpc(
           return success((await getRuntime()).identity())
         case 'listPeers':
           return success((await getRuntime()).listPeers())
-        case 'listDmPreviews':
-          return success((await getRuntime()).listDmPreviews())
+        case 'listChatPreviews':
+          return success((await getRuntime()).listChatPreviews())
         case 'addPairing':
           if (typeof code !== 'string' || code.length > 32_768) return failure('invalid_pairing')
           return success(await (await getRuntime()).addPairing(code))
