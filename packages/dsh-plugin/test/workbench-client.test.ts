@@ -1,0 +1,79 @@
+import { expect, it, vi } from 'vitest'
+import { createWorkbenchApi } from '../src/client/workbench/api.js'
+import type { WorkbenchStatus } from '../src/host/workbench/contracts.js'
+
+const signal = new AbortController().signal
+const instanceId = '3bcabc4d-1eba-41d1-8db9-ff2f4d076a0d'
+const status: WorkbenchStatus = {
+  local: { configured: false, state: 'stopped', pairing: 'idle' },
+  llmAvailable: false,
+  instances: [
+    {
+      id: instanceId,
+      name: 'Second',
+      kind: 'local',
+      local: {
+        configured: true,
+        state: 'stopped',
+        pairing: 'idle',
+        entrySource: 'bundled',
+        resolvedEntryPoint: '/runtime/dist/cli.js',
+      },
+    },
+  ],
+}
+
+it('targets each instance operation explicitly', async () => {
+  const call = vi.fn(async () => status)
+  const api = createWorkbenchApi(call)
+  await api.addInstance({ kind: 'local', name: 'Second' }, signal)
+  await api.updateInstance(instanceId, { entryPoint: null }, signal)
+  await api.start({ adminToken: 'test-token' }, signal, instanceId)
+  await api.stop(signal, instanceId)
+  await api.pair('local', signal, instanceId)
+  await api.enableCommands(signal, instanceId)
+  await api.reviewCommand('review-id', 'decline', signal, instanceId)
+  await api.disableCommands(signal, instanceId)
+  await api.removeInstance(instanceId, signal)
+  expect(call.mock.calls).toEqual([
+    ['workbench.addInstance', { kind: 'local', name: 'Second' }, signal],
+    ['workbench.updateInstance', { instanceId, entryPoint: null }, signal],
+    ['workbench.start', { instanceId, adminToken: 'test-token' }, signal],
+    ['workbench.stop', { instanceId }, signal],
+    ['workbench.pair', { instanceId, target: 'local' }, signal],
+    ['workbench.enableCommands', { instanceId }, signal],
+    ['workbench.reviewCommand', { instanceId, id: 'review-id', decision: 'decline' }, signal],
+    ['workbench.disableCommands', { instanceId }, signal],
+    ['workbench.removeInstance', { instanceId }, signal],
+  ])
+})
+
+it('accepts aggregated pending review counts across multiple local instances', async () => {
+  const api = createWorkbenchApi(async () => 12)
+  await expect(api.reviewCount(signal)).resolves.toBe(12)
+})
+
+it('rejects invalid or ambiguous instance status rows', async () => {
+  for (const instances of [
+    [
+      {
+        id: instanceId,
+        name: 'Second',
+        kind: 'local',
+        local: { configured: true, state: 'unknown', pairing: 'idle' },
+      },
+    ],
+    [...status.instances!, ...status.instances!],
+    [
+      {
+        id: instanceId,
+        name: 'Remote',
+        kind: 'remote',
+        remote: { adminUrl: 'javascript:alert(0)', canPair: true, pairing: 'idle' },
+      },
+    ],
+  ]) {
+    const api = createWorkbenchApi(async () => ({ ...status, instances }))
+    await expect(api.status(signal)).rejects.toMatchObject({ code: 'unavailable' })
+  }
+})

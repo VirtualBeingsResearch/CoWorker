@@ -117,6 +117,7 @@ omit the Host are accepted only when both identities match exactly one room and 
 
 ### Workbench
 
+- Select a local or remote CoWorker in the Workbench **Instances** list. Use **Add instance** to create more instances, and **Instance settings** to rename one, specify a local CLI path, or remove it. Stop a running local process before editing its configuration. Leave the CLI path blank for automatic discovery. The Workbench shows the discovered source and path.
 - To include CoWorker in the plugin directory, run `pnpm --dir packages/dsh-plugin run build:standalone`
   after the build above. Install the `standalone-*` directory printed by the command, or run `npm pack --ignore-scripts`
   there and install the resulting `.tgz`. On the first start, the Workbench copies the runtime into the current

@@ -19,7 +19,7 @@ import {
   type WorkbenchStatus,
 } from './contracts.js'
 import { BundledRuntime } from './bundledRuntime.js'
-import { discoverLocalCoworkerEntry } from './discovery.js'
+import { discoverLocalCoworker } from './discovery.js'
 import { startModelBridge, type WorkbenchLlm } from './llm.js'
 import { launchLocal, type LocalChild } from './local.js'
 import { WorkbenchCommands, type WorkbenchAgents } from './commands.js'
@@ -274,9 +274,7 @@ class InstanceWorkbench {
   private localEntryPoint() {
     const { localEntryPoint, pluginPackageDir, config } = this.options
     const configuredEntry = config.entryPoint ?? localEntryPoint
-    return pluginPackageDir
-      ? discoverLocalCoworkerEntry({ configuredEntry, pluginPackageDir })
-      : configuredEntry
+    return discoverLocalCoworker({ configuredEntry, pluginPackageDir: pluginPackageDir ?? '' })
   }
 
   private async status(): Promise<WorkbenchStatus> {
@@ -288,6 +286,9 @@ class InstanceWorkbench {
     return {
       local: {
         configured: Boolean(entryPoint),
+        ...(entryPoint
+          ? { entrySource: entryPoint.source, resolvedEntryPoint: entryPoint.entry }
+          : {}),
         state: this.state,
         pairing: this.localPair,
         ...(this.local?.endpoint ? { adminUrl: `${this.local.endpoint.origin}/admin` } : {}),
@@ -372,7 +373,7 @@ class InstanceWorkbench {
       const discovered = await this.localEntryPoint()
       signal.throwIfAborted()
       if (!discovered) throw new WorkbenchError('local_unconfigured')
-      const entryPoint = await this.options.bundledRuntime.prepare(discovered)
+      const entryPoint = await this.options.bundledRuntime.prepare(discovered.entry)
       signal.throwIfAborted()
       if (model) {
         const llm = this.options.llm

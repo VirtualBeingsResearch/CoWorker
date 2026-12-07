@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  discoverLocalCoworker,
   discoverLocalCoworkerEntry,
   validateLocalCoworkerEntry,
   type LocalCoworkerDiscoveryOptions,
@@ -60,6 +61,19 @@ describe('local CoWorker CLI discovery', () => {
       env.COWORKER_DSH_LOCAL_ENTRY,
     )
     await expect(discover({ pluginPackageDir: devPlugin })).resolves.toBe(sibling)
+    const opts = { pluginPackageDir: devPlugin, env: {} }
+    await expect(discoverLocalCoworker(opts)).resolves.toEqual({
+      entry: sibling,
+      source: 'workspace',
+    })
+    await expect(discoverLocalCoworker({ ...opts, env })).resolves.toEqual({
+      entry: env.COWORKER_DSH_LOCAL_ENTRY,
+      source: 'environment',
+    })
+    await expect(discoverLocalCoworker({ ...opts, env, configuredEntry })).resolves.toEqual({
+      entry: configuredEntry,
+      source: 'manual',
+    })
   })
 
   it('finds the packaged runtime before a sibling workspace build', async () => {
@@ -74,6 +88,10 @@ describe('local CoWorker CLI discovery', () => {
       bundled,
     )
     await expect(discover()).resolves.toBe(outsideCheckout)
+    await expect(discoverLocalCoworker({ pluginPackageDir, env: {} })).resolves.toEqual({
+      entry: outsideCheckout,
+      source: 'bundled',
+    })
   })
 
   it('requires explicit entries to be absolute readable regular JavaScript files', async () => {

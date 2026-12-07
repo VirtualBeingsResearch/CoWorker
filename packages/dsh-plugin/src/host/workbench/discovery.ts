@@ -107,23 +107,35 @@ async function shimEntry(directory: string): Promise<string | undefined> {
   }
 }
 
-export async function discoverLocalCoworkerEntry({
+export type LocalEntrySource = 'manual' | 'environment' | 'bundled' | 'workspace' | 'installed'
+export type LocalEntry = { entry: string; source: LocalEntrySource }
+
+export async function discoverLocalCoworkerEntry(
+  options: LocalCoworkerDiscoveryOptions,
+): Promise<string | undefined> {
+  return (await discoverLocalCoworker(options))?.entry
+}
+
+export async function discoverLocalCoworker({
   configuredEntry,
   pluginPackageDir,
   env = process.env,
-}: LocalCoworkerDiscoveryOptions): Promise<string | undefined> {
-  if (configuredEntry !== undefined) return validateLocalCoworkerEntry(configuredEntry)
+}: LocalCoworkerDiscoveryOptions): Promise<LocalEntry | undefined> {
+  if (configuredEntry !== undefined) {
+    const entry = await validateLocalCoworkerEntry(configuredEntry)
+    return entry ? { entry, source: 'manual' } : undefined
+  }
   const override = env['COWORKER_DSH_LOCAL_ENTRY']
   if (override) {
     const entry = await validateLocalCoworkerEntry(override)
-    if (entry) return entry
+    if (entry) return { entry, source: 'environment' }
   }
   if (path.isAbsolute(pluginPackageDir)) {
     const bundled = await packageEntry(path.join(pluginPackageDir, 'runtime'))
-    if (bundled) return bundled
+    if (bundled) return { entry: bundled, source: 'bundled' }
   }
   const sibling = await siblingEntry(pluginPackageDir)
-  if (sibling) return sibling
+  if (sibling) return { entry: sibling, source: 'workspace' }
 
   const prefix = env['npm_config_prefix'] ?? env['NPM_CONFIG_PREFIX']
   const npmAppData =
@@ -136,14 +148,14 @@ export async function discoverLocalCoworkerEntry({
         ? path.join(directory, 'node_modules')
         : path.join(directory, 'lib', 'node_modules')
     const entry = await packageEntry(fromNodeModules(modules))
-    if (entry) return entry
+    if (entry) return { entry, source: 'installed' }
   }
   const pnpmHome = env['PNPM_HOME']
   if (pnpmHome && path.isAbsolute(pnpmHome)) {
     const entry = await packageEntry(
       fromNodeModules(path.join(pnpmHome, 'global', '5', 'node_modules')),
     )
-    if (entry) return entry
+    if (entry) return { entry, source: 'installed' }
   }
 
   const pathValue = env['PATH'] ?? (process.platform === 'win32' ? env['Path'] : undefined)
@@ -151,6 +163,6 @@ export async function discoverLocalCoworkerEntry({
     pathValue?.split(path.delimiter).map((value) => value.replace(/^"(.*)"$/, '$1')) ?? [],
   )) {
     const entry = await shimEntry(directory)
-    if (entry) return entry
+    if (entry) return { entry, source: 'installed' }
   }
 }

@@ -68,6 +68,7 @@ CoWorker 信箱中的 `room_dm:` 回复地址包含房间 ID、Host 及双方的
 
 ### 工作台
 
+- 在工作台的 **实例** 列表选择本地或远程 CoWorker。使用 **添加实例** 创建更多实例，在 **实例设置** 中修改名称、指定本地 CLI 路径或移除实例。已有运行进程应先停止再修改本地配置。CLI 路径留空时自动发现，界面显示发现来源和实际路径。
 - 如需在插件目录中包含本地 CoWorker，完成上面的构建后运行 `pnpm --dir packages/dsh-plugin run build:standalone`，
   在 DSH 安装命令输出的 `standalone-*` 目录。也可以在该目录运行 `npm pack --ignore-scripts`，再安装生成的 `.tgz`。
   首次启动时，工作台在当前 DSH profile 中准备运行时副本并重建依赖链接。随后启动会复用这份副本，停用插件时会清理它。
