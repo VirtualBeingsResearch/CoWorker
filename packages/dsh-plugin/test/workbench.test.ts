@@ -122,9 +122,59 @@ it.skipIf(!testBundle && !existsSync(cli))(
         expect.arrayContaining([peers[0]?.nodeId]),
       )
       expect(new Set(runtime.listPeers().map((entry) => entry.nodeId)).size).toBe(2)
+      const otherPeersUrl = new URL('/api/admin/im/peers', other.local.adminUrl)
+      const adminRequest = (url: URL, adminToken: string) =>
+        fetch(url, { headers: { authorization: `Bearer ${adminToken}` } })
+      const [firstWithSecondToken, secondWithFirstToken, secondWithSecondToken] = await Promise.all(
+        [
+          adminRequest(adminPeers, secondToken),
+          adminRequest(otherPeersUrl, token),
+          adminRequest(otherPeersUrl, secondToken),
+        ],
+      )
+      expect(firstWithSecondToken.status).toBe(403)
+      expect(secondWithFirstToken.status).toBe(403)
+      expect(secondWithSecondToken.status).toBe(200)
+      const secondPeerList = await secondWithSecondToken.json()
+      expect(secondPeerList).toMatchObject({
+        peers: [expect.objectContaining({ node_id: runtime.identity().nodeId })],
+      })
+      const pairedNodeIds = runtime
+        .listPeers()
+        .map((entry) => entry.nodeId)
+        .sort()
       await workbench.call('workbench.stop', { instanceId: secondId }, signal)
       await expect(fetch(other.local.adminUrl)).rejects.toThrow()
       expect((await fetch((status as WorkbenchStatus).local.adminUrl!)).status).toBe(200)
+
+      const restarted = (await workbench.call(
+        'workbench.start',
+        {
+          instanceId: secondId,
+          adminToken: secondToken,
+          model: { provider: 'test', model: 'model' },
+        },
+        signal,
+      )) as WorkbenchStatus
+      const restored = restarted.instances?.find((entry) => entry.id === secondId)
+      expect(restored).toMatchObject({ local: { state: 'running', pairing: 'paired' } })
+      if (restored?.kind !== 'local' || !restored.local.adminUrl)
+        throw new Error('Missing restarted local instance')
+      expect(
+        runtime
+          .listPeers()
+          .map((entry) => entry.nodeId)
+          .sort(),
+      ).toEqual(pairedNodeIds)
+      const restoredPeers = await adminRequest(
+        new URL('/api/admin/im/peers', restored.local.adminUrl),
+        secondToken,
+      )
+      expect(restoredPeers.status).toBe(200)
+      expect(await restoredPeers.json()).toMatchObject({
+        peers: [expect.objectContaining({ node_id: runtime.identity().nodeId })],
+      })
+      await workbench.call('workbench.stop', { instanceId: secondId }, signal)
       await expect(workbench.call('workbench.stop', {}, signal)).resolves.toMatchObject({
         local: { state: 'stopped', pairing: 'idle' },
       })
