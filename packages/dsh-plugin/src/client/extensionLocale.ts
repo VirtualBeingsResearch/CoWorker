@@ -134,6 +134,31 @@ const entries = {
   'voice.connecting': ['Connecting…', '正在连接…'],
   'voice.disconnected': ['Could not connect directly', '无法直连'],
   'voice.enableAudio': ['Play call audio', '播放通话声音'],
+  'voice.devices': ['Media devices', '通话设备'],
+  'voice.deviceMicrophone': ['Microphone', '麦克风'],
+  'voice.deviceCamera': ['Camera', '摄像头'],
+  'voice.deviceSpeaker': ['Speaker', '扬声器'],
+  'voice.deviceDefault': ['System default', '系统默认'],
+  'voice.deviceUnnamed': ['Device {number}', '设备 {number}'],
+  'voice.deviceUnavailable': ['Selected device unavailable', '所选设备不可用'],
+  'voice.deviceListFailed': ['Could not list devices.', '无法读取设备列表。'],
+  'voice.devicePermissionHelp': [
+    'Some devices appear only after you grant access to the microphone or camera.',
+    '部分设备需要在授予麦克风或摄像头权限后才会显示。',
+  ],
+  'voice.deviceInputFailed': [
+    'Could not switch the input. Check the device and browser permissions.',
+    '无法切换输入设备，请检查设备和浏览器权限。',
+  ],
+  'voice.deviceOutputFailed': [
+    'Could not use the selected speaker. Some call audio may be muted.',
+    '无法使用所选扬声器，部分通话声音可能已静音。',
+  ],
+  'voice.deviceResetSpeaker': ['Use default speaker', '恢复默认扬声器'],
+  'voice.deviceOutputUnsupported': [
+    'Change the speaker in your system sound settings.',
+    '请在系统声音设置中切换扬声器。',
+  ],
   'voice.errorUnsupported': [
     'WebRTC requires a supported browser on a secure page.',
     'WebRTC 需要在安全页面中使用受支持的浏览器。',

@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { VoiceAudioOutput } from './audioOutput.js'
 import { VoiceCall, type CallError, type CallSnapshot } from './call.js'
+import { VoiceDevices, type VoiceDeviceLabel } from './devices.js'
 import { mediaKinds, type MediaKind, type MediaPeer } from './mesh.js'
 import { VoiceTextOverlay } from './overlay.js'
 import { MAX_PARTICIPANTS, memberKey, splitMemberId, voiceKey, type VoiceApi } from './protocol.js'
@@ -40,6 +42,7 @@ type VoiceLabel =
   | 'pipEnter'
   | 'pipExit'
   | 'pipFailed'
+  | VoiceDeviceLabel
   | CallError
 
 type Translate = (key: `voice.${VoiceLabel}`, args?: Record<string, string>) => string
@@ -82,6 +85,12 @@ function VoiceRoomPanel({
 }: VoiceRoomProps) {
   const title = useId()
   const active = useRef<VoiceCall | undefined>(undefined)
+  const output = useRef<VoiceAudioOutput | undefined>(undefined)
+  const choicePending = useRef(false)
+  const [outputId, setOutputId] = useState('')
+  const [choosing, setChoosing] = useState(false)
+  const [inputFailed, setInputFailed] = useState(false)
+  const [outputFailed, setOutputFailed] = useState(false)
   const [call, setCall] = useState<CallSnapshot>()
   const [error, setError] = useState<CallError | 'errorUnsupported'>()
   const identity = splitMemberId(memberId)
@@ -95,6 +104,8 @@ function VoiceRoomPanel({
       if (!active.current) return
       active.current.close()
       active.current = undefined
+      output.current?.close()
+      output.current = undefined
       setCall(undefined)
       onCallChange?.(undefined)
     }
@@ -105,6 +116,8 @@ function VoiceRoomPanel({
     () => () => {
       active.current?.close()
       active.current = undefined
+      output.current?.close()
+      output.current = undefined
     },
     [],
   )
@@ -115,8 +128,35 @@ function VoiceRoomPanel({
   function leave() {
     active.current?.close()
     active.current = undefined
+    output.current?.close()
+    output.current = undefined
     setCall(undefined)
     onCallChange?.(undefined)
+  }
+
+  async function chooseDevice(kind: MediaDeviceKind, id: string) {
+    const current = active.current
+    const player = output.current
+    if (!current || !player || choicePending.current) return
+    if (kind !== 'audiooutput' && !canSpeak) return
+    choicePending.current = true
+    setChoosing(true)
+    try {
+      if (kind === 'audiooutput') {
+        const ok = await player.select(id)
+        if (active.current !== current) return
+        setOutputFailed(!ok)
+        if (ok) setOutputId(id)
+      } else {
+        const ok = await current.setInputDevice(kind === 'audioinput' ? 'microphone' : 'camera', id)
+        if (active.current === current) setInputFailed(!ok)
+      }
+    } finally {
+      if (active.current === current) {
+        choicePending.current = false
+        setChoosing(false)
+      }
+    }
   }
 
   function join() {
@@ -126,6 +166,14 @@ function VoiceRoomPanel({
       setError('errorUnsupported')
       return
     }
+    choicePending.current = false
+    setChoosing(false)
+    setOutputId('')
+    setInputFailed(false)
+    setOutputFailed(false)
+    const speaker = new VoiceAudioOutput(() => {
+      if (output.current === speaker) setOutputFailed(true)
+    })
     const next = new VoiceCall(
       roomId,
       hostNodeId,
@@ -137,12 +185,15 @@ function VoiceRoomPanel({
       (failure) => {
         if (active.current !== next) return
         active.current = undefined
+        speaker.close()
+        output.current = undefined
         setCall(undefined)
         onCallChange?.(undefined)
         setError(failure)
       },
     )
     active.current = next
+    output.current = speaker
     onCallChange?.(leave)
     next.start()
   }
@@ -211,6 +262,39 @@ function VoiceRoomPanel({
           ) : (
             <p className="cwim-voice-muted">{t('voice.listenOnly')}</p>
           )}
+          <VoiceDevices
+            canSpeak={canSpeak}
+            microphoneOn={!!call.preview.microphone}
+            cameraOn={!!call.preview.camera}
+            selected={{
+              audioinput: call.inputDevices?.microphone ?? '',
+              videoinput: call.inputDevices?.camera ?? '',
+              audiooutput: outputId,
+            }}
+            disabled={choosing || !!call.pending}
+            choose={(kind, id) => void chooseDevice(kind, id)}
+            t={t}
+          />
+          {canSpeak && inputFailed && (
+            <p className="cwim-voice-error" role="status">
+              {t('voice.deviceInputFailed')}
+            </p>
+          )}
+          {outputFailed && (
+            <div className="cwim-voice-controls">
+              <p className="cwim-voice-error" role="status">
+                {t('voice.deviceOutputFailed')}
+              </p>
+              <button
+                type="button"
+                className="cwim-voice-button"
+                aria-disabled={choosing}
+                onClick={() => void chooseDevice('audiooutput', '')}
+              >
+                {t('voice.deviceResetSpeaker')}
+              </button>
+            </div>
+          )}
           {!call.peers.length && <p className="cwim-voice-muted">{t('voice.empty')}</p>}
           <div className="cwim-voice-stage">
             <ul className="cwim-voice-participants">
@@ -226,7 +310,7 @@ function VoiceRoomPanel({
                 </li>
               )}
               {call.peers.map((peer) => (
-                <PeerTile key={voiceKey(peer.presence)} peer={peer} t={t} />
+                <PeerTile key={voiceKey(peer.presence)} peer={peer} output={output.current} t={t} />
               ))}
             </ul>
             <VoiceTextOverlay input={textOverlay} label={t('voice.recentText')} />
@@ -279,14 +363,22 @@ function CaptureButton({
   )
 }
 
-function PeerTile({ peer, t }: { peer: MediaPeer; t: Translate }) {
+function PeerTile({
+  peer,
+  output,
+  t,
+}: {
+  peer: MediaPeer
+  output?: VoiceAudioOutput
+  t: Translate
+}) {
   const { presence, state, streams } = peer
   return (
     <li className="cwim-voice-tile">
       <strong>{memberKey(presence.node_id, presence.actor_id)}</strong>
       <span className="cwim-voice-muted">{t(`voice.${state}`)}</span>
       {presence.muted && <span className="cwim-voice-muted">{t('voice.muted')}</span>}
-      <RemoteAudio stream={presence.muted ? undefined : streams.microphone} t={t} />
+      <RemoteAudio stream={presence.muted ? undefined : streams.microphone} output={output} t={t} />
       {presence.cam_on && streams.camera && (
         <VideoTrack stream={streams.camera} label={t('voice.camera')} t={t} />
       )}
@@ -297,33 +389,62 @@ function PeerTile({ peer, t }: { peer: MediaPeer; t: Translate }) {
   )
 }
 
-function RemoteAudio({ stream, t }: { stream?: MediaStream; t: Translate }) {
+function RemoteAudio({
+  stream,
+  output,
+  t,
+}: {
+  stream?: MediaStream
+  output?: VoiceAudioOutput
+  t: Translate
+}) {
   const audio = useRef<HTMLAudioElement>(null)
   const [blocked, setBlocked] = useState(false)
   useEffect(() => {
     const element = audio.current
     if (!element) return
+    const detach = output?.attach(element)
+    return () => {
+      detach?.()
+    }
+  }, [output])
+  useEffect(() => {
+    const element = audio.current
+    if (!element) return
+    const listeners = new AbortController()
+    let attempt = 0
+    function playAudibly() {
+      if (!element || !stream || element.muted) return
+      const revision = ++attempt
+      void element.play().then(
+        () => {
+          if (!listeners.signal.aborted && attempt === revision) setBlocked(false)
+        },
+        () => {
+          if (!listeners.signal.aborted && attempt === revision && !element.muted) setBlocked(true)
+        },
+      )
+    }
+    element.addEventListener('volumechange', playAudibly, { signal: listeners.signal })
     element.srcObject = stream ?? null
     setBlocked(false)
-    let current = true
-    if (stream)
-      void element.play().catch(() => {
-        if (current) setBlocked(true)
-      })
+    playAudibly()
     return () => {
-      current = false
+      listeners.abort()
       element.srcObject = null
     }
   }, [stream])
   return (
     <>
-      <audio ref={audio} autoPlay />
+      <audio ref={audio} />
       {blocked && (
         <button
           type="button"
           className="cwim-voice-button"
           onClick={() => {
-            void audio.current?.play().then(
+            const element = audio.current
+            if (!element || element.muted) return
+            void element.play().then(
               () => setBlocked(false),
               () => setBlocked(true),
             )

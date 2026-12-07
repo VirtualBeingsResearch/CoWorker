@@ -120,6 +120,61 @@ export class VoiceMesh {
     }
   }
 
+  async switchTrack(
+    kind: MediaKind,
+    track: MediaStreamTrack,
+    signal: AbortSignal,
+    commit: () => boolean,
+  ): Promise<boolean> {
+    const previous = this.tracks[kind]
+    const current = () => !this.closed && this.tracks[kind] === previous
+    const usable = () => current() && !signal.aborted && track.readyState === 'live'
+    const attempted = new Set<RTCRtpSender>()
+    const replaced = new Map<RTCRtpSender, Peer>()
+    let failed = false
+    while (usable() && !failed) {
+      const batch: Promise<void>[] = []
+      for (const peer of this.peers.values()) {
+        const sender = peer.senders[kind]
+        if (!sender || peer.controller.signal.aborted || attempted.has(sender)) continue
+        attempted.add(sender)
+        batch.push(
+          (async () => {
+            try {
+              await sender.replaceTrack(track)
+              replaced.set(sender, peer)
+            } catch {
+              if (!peer.controller.signal.aborted) failed = true
+            }
+          })(),
+        )
+      }
+      if (!batch.length) {
+        if (commit()) {
+          this.tracks[kind] = track
+          return true
+        }
+        break
+      }
+      // A peer can negotiate its senders while earlier replacements are pending.
+      // New senders start with the committed track and join the next batch.
+      await Promise.all(batch)
+    }
+    if (current()) {
+      await Promise.all(
+        [...replaced].map(async ([sender, peer]) => {
+          if (peer.controller.signal.aborted) return
+          try {
+            await sender.replaceTrack(previous ?? null)
+          } catch {
+            if (current()) this.fail(peer)
+          }
+        }),
+      )
+    }
+    return false
+  }
+
   close(): void {
     this.closed = true
     for (const peer of this.peers.values()) this.closePeer(peer)

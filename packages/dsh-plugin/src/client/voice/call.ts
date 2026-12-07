@@ -11,10 +11,12 @@ import {
 } from './protocol.js'
 
 export type CallError = 'errorMedia' | 'errorSignaling' | 'errorCapacity' | 'errorOtherTab'
+export type InputKind = 'microphone' | 'camera'
 export interface CallSnapshot {
   joining: boolean
   peers: MediaPeer[]
   preview: MediaSlots<MediaStream>
+  inputDevices?: Partial<Record<InputKind, string>>
   pending?: MediaKind
   error?: CallError
 }
@@ -30,7 +32,7 @@ export class VoiceCall {
   private readonly mesh: VoiceMesh
   private readonly preview: MediaSlots<MediaStream> = {}
   private readonly captureListeners: MediaSlots<AbortController> = {}
-  private captureEpoch = 0
+  private readonly inputDevices: Partial<Record<InputKind, string>> = {}
   private readonly queue = new Map<number, VoiceSignal>()
   private readonly localKey: string
   private cursor = 0
@@ -39,7 +41,7 @@ export class VoiceCall {
   private peers: MediaPeer[] = []
   private timer?: ReturnType<typeof setTimeout>
   private publish?: Promise<unknown>
-  private pending?: MediaKind
+  private pending?: { kind: MediaKind; controller: AbortController }
   private error?: CallError
   private joining = true
   private announced = false
@@ -96,11 +98,24 @@ export class VoiceCall {
   }
 
   setSpeakPermission(allowed: boolean): void {
-    if (this.canSpeak && !allowed) this.captureEpoch += 1
     this.canSpeak = allowed
     if (!allowed) {
       for (const kind of mediaKinds) this.stopCapture(kind)
     }
+  }
+
+  async setInputDevice(kind: InputKind, deviceId: string): Promise<boolean> {
+    if (this.scope.signal.aborted) return false
+    if ((this.inputDevices[kind] ?? '') === deviceId) return true
+    const previous = this.preview[kind]
+    if (!previous) {
+      if (this.pending?.kind === kind) return false
+      this.inputDevices[kind] = deviceId
+      this.notify()
+      return true
+    }
+    if (!this.canSpeak || this.pending) return false
+    return this.capture(kind, deviceId, previous)
   }
 
   async toggle(kind: MediaKind): Promise<void> {
@@ -110,48 +125,92 @@ export class VoiceCall {
       return
     }
     if (this.pending) return
-    this.pending = kind
-    const epoch = this.captureEpoch
+    await this.capture(kind, kind === 'screen' ? '' : (this.inputDevices[kind] ?? ''))
+  }
+
+  private async capture(
+    kind: MediaKind,
+    deviceId: string,
+    previous?: MediaStream,
+  ): Promise<boolean> {
+    const controller = new AbortController()
+    const { signal } = controller
+    this.pending = { kind, controller }
     this.error = undefined
     this.notify()
+    let track: MediaStreamTrack | undefined
+    const stopCandidate = () => track?.stop()
+    let installed = false
+    let listener: AbortController | undefined
     try {
-      // Call directly from the button gesture, including the transient activation
-      // required by Chromium's screen selection dialog.
+      if (signal.aborted) return false
+      // Start in the button gesture, including the transient activation required
+      // by Chromium's screen selection dialog.
+      const device = deviceId ? { deviceId: { exact: deviceId } } : undefined
       const stream =
         kind === 'screen'
           ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
           : await navigator.mediaDevices.getUserMedia(
               kind === 'microphone'
-                ? { audio: true, video: false }
+                ? { audio: device ?? true, video: false }
                 : {
                     audio: false,
-                    video: { width: { ideal: 640, max: 1280 }, frameRate: { ideal: 24, max: 30 } },
+                    video: {
+                      width: { ideal: 640, max: 1280 },
+                      frameRate: { ideal: 24, max: 30 },
+                      ...device,
+                    },
                   },
             )
-      const track = (kind === 'microphone' ? stream.getAudioTracks() : stream.getVideoTracks())[0]
-      if (
-        this.scope.signal.aborted ||
-        epoch !== this.captureEpoch ||
-        !this.canSpeak ||
-        !track ||
-        track.readyState !== 'live'
-      ) {
-        for (const unused of stream.getTracks()) unused.stop()
-        return
-      }
+      track = (kind === 'microphone' ? stream.getAudioTracks() : stream.getVideoTracks())[0]
       for (const unused of stream.getTracks()) if (unused !== track) unused.stop()
-      this.preview[kind] = new MediaStream([track])
-      const listener = new AbortController()
-      this.captureListeners[kind] = listener
-      track.addEventListener('ended', () => this.stopCapture(kind), {
-        once: true,
-        signal: listener.signal,
-      })
-      this.mesh.setTrack(kind, track)
-      this.heartbeatDue = 0
+      if (signal.aborted) return false
+      if (!track || track.readyState !== 'live') throw new Error('input_capture_unavailable')
+      signal.addEventListener('abort', stopCandidate, { once: true })
+      const captured = track
+      const preview = new MediaStream([captured])
+      listener = new AbortController()
+      const captureListener = listener
+      captured.addEventListener(
+        'ended',
+        () => {
+          if (this.preview[kind] === preview) this.stopCapture(kind)
+        },
+        { once: true, signal: captureListener.signal },
+      )
+      const install = () => {
+        this.captureListeners[kind]?.abort()
+        this.captureListeners[kind] = captureListener
+        this.preview[kind] = preview
+        installed = true
+        this.heartbeatDue = 0
+      }
+      if (previous && kind !== 'screen') {
+        // A staged sender may be ready before the others. Keep the new source
+        // disabled until every sender accepts it and the switch commits.
+        captured.enabled = false
+        return await this.mesh.switchTrack(kind, captured, signal, () => {
+          if (this.preview[kind] !== previous || previous.getTracks()[0]?.readyState !== 'live')
+            return false
+          captured.enabled = true
+          install()
+          this.inputDevices[kind] = deviceId
+          for (const old of previous.getTracks()) old.stop()
+          return true
+        })
+      }
+      install()
+      this.mesh.setTrack(kind, captured)
+      return true
     } catch {
-      if (!this.scope.signal.aborted && this.canSpeak) this.error = 'errorMedia'
+      if (!previous && !signal.aborted) this.error = 'errorMedia'
+      return false
     } finally {
+      signal.removeEventListener('abort', stopCandidate)
+      if (!installed) {
+        listener?.abort()
+        stopCandidate()
+      }
       this.pending = undefined
       this.notify()
     }
@@ -182,6 +241,7 @@ export class VoiceCall {
   }
 
   private stopCapture(kind: MediaKind): void {
+    if (this.pending?.kind === kind) this.pending.controller.abort()
     const stream = this.preview[kind]
     if (!stream) return
     this.captureListeners[kind]?.abort()
@@ -284,7 +344,8 @@ export class VoiceCall {
       joining: this.joining,
       peers: this.peers,
       preview: { ...this.preview },
-      pending: this.pending,
+      inputDevices: { ...this.inputDevices },
+      pending: this.pending?.kind,
       error: this.error,
     })
   }

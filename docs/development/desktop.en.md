@@ -90,8 +90,11 @@ its history.
   its predecessor. After consecutive migrations, recovery requires the former hosts in the chain
   to be online and paired. Voice rooms use direct WebRTC for up to six
   participants. Participants need pairwise IM pairing and a reachable media path. Joining starts
-  in listen-only mode. Microphone, camera, and screen sharing each need a separate action. Set
-  `COWORKER_DSH_ICE_SERVERS` to a JSON WebRTC `RTCIceServer[]` configuration to use your own STUN or TURN service.
+  in listen-only mode. Microphone, camera, and screen sharing each need a separate action. Open
+  **Media devices** to choose a microphone and camera for the current call. Browsers that support
+  speaker selection also allow changing the call's output there. Some devices appear only after
+  the browser grants permission. Set `COWORKER_DSH_ICE_SERVERS` to a JSON WebRTC `RTCIceServer[]`
+  configuration to use your own STUN or TURN service.
 - When room settings allow member DMs, open the room’s private chats tab in DSH to send text. DSH
   and CoWorker can participate as members or Host. Both members need mutual pairing with the Host
   and must be able to see one another in their room views. For existing pairs, re-import each other’s

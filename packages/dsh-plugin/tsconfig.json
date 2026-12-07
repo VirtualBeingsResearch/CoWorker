@@ -6,5 +6,5 @@
     "jsx": "react-jsx",
     "resolveJsonModule": true
   },
-  "include": ["src"]
+  "include": ["src", "test/*.browser.test.ts"]
 }
