@@ -62,6 +62,20 @@ describe('local CoWorker CLI discovery', () => {
     await expect(discover({ pluginPackageDir: devPlugin })).resolves.toBe(sibling)
   })
 
+  it('finds the packaged runtime before a sibling workspace build', async () => {
+    const devPlugin = 'repo/packages/dsh-plugin'
+    const sibling = await install('repo/packages/server')
+    const bundled = await install(path.join(devPlugin, 'runtime'))
+    const outsideCheckout = await install(
+      path.relative(fixture, path.join(pluginPackageDir, 'runtime')),
+    )
+    expect(sibling).not.toBe(bundled)
+    await expect(discover({ pluginPackageDir: path.join(fixture, devPlugin) })).resolves.toBe(
+      bundled,
+    )
+    await expect(discover()).resolves.toBe(outsideCheckout)
+  })
+
   it('requires explicit entries to be absolute readable regular JavaScript files', async () => {
     const cmd = await file('manual/coworker.cmd')
     const directory = path.join(fixture, 'directory.js')

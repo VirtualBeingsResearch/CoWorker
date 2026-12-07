@@ -118,6 +118,10 @@ export async function discoverLocalCoworkerEntry({
     const entry = await validateLocalCoworkerEntry(override)
     if (entry) return entry
   }
+  if (path.isAbsolute(pluginPackageDir)) {
+    const bundled = await packageEntry(path.join(pluginPackageDir, 'runtime'))
+    if (bundled) return bundled
+  }
   const sibling = await siblingEntry(pluginPackageDir)
   if (sibling) return sibling
 

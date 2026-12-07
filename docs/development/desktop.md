@@ -68,7 +68,9 @@ CoWorker 信箱中的 `room_dm:` 回复地址包含房间 ID、Host 及双方的
 
 ### 工作台
 
-- 工作台可自动发现同一工作区构建的本地 CoWorker。工作台以独立子进程启动 CoWorker，使用独立的数据目录和管理令牌。
+- 如需在插件目录中包含本地 CoWorker，完成上面的构建后运行 `pnpm --dir packages/dsh-plugin run build:standalone`，
+  选择命令输出的 `standalone-*` 目录安装。Windows 上的依赖目录使用绝对链接，请保留生成目录的位置。
+  普通开发构建也能自动发现同一工作区的 CoWorker。工作台以独立子进程启动 CoWorker，使用独立的数据目录和管理令牌。
   若插件与已有的 CLI 分开部署，且自动发现未找到它，可将 `COWORKER_DSH_LOCAL_ENTRY` 设为已构建的
   `packages/server/dist/cli.js` 的绝对路径，再重启 DSH。
   可选用 DSH 模型，或在 CoWorker 管理页面完成模型配置。模型可用后，工作台可完成双向配对。

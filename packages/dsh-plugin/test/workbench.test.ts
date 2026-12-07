@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { Workbench, type WorkbenchAgents } from '../src/host/workbench/index.js'
 import type { WorkbenchStatus } from '../src/host/workbench/contracts.js'
+import { discoverLocalCoworkerEntry } from '../src/host/workbench/discovery.js'
 import {
   startModelBridge,
   type WorkbenchLlm,
@@ -21,10 +22,15 @@ import { fileURLToPath } from 'node:url'
 
 const signal = new AbortController().signal
 const cli = fileURLToPath(new URL('../../server/dist/cli.js', import.meta.url))
+const testBundle = process.env['COWORKER_DSH_TEST_BUNDLE']
 
-it.skipIf(!existsSync(cli))(
+it.skipIf(!testBundle && !existsSync(cli))(
   'starts the built CoWorker CLI, performs mutual pairing and stops the owned process',
   async () => {
+    if (testBundle) {
+      const resolved = await discoverLocalCoworkerEntry({ pluginPackageDir: testBundle })
+      expect(resolved).toBe(await realpath(path.join(testBundle, 'runtime', 'dist', 'cli.js')))
+    }
     const profileDirectory = await mkdtemp(path.join(tmpdir(), 'coworker-workbench-local-'))
     const credentials = memoryCredentials()
     const runtime = await HumanImRuntime.start({
@@ -36,7 +42,7 @@ it.skipIf(!existsSync(cli))(
       profileDirectory,
       credentials,
       openIm: async () => runtime,
-      pluginPackageDir: fileURLToPath(new URL('../', import.meta.url)),
+      pluginPackageDir: testBundle ?? fileURLToPath(new URL('../', import.meta.url)),
       agents: { create: vi.fn(), get: () => undefined },
       llm: {
         listProviders: () => [{ id: 'test', name: 'Test' }],
@@ -68,6 +74,12 @@ it.skipIf(!existsSync(cli))(
         },
       })
       expect(JSON.stringify(status)).not.toContain(token)
+      if (testBundle) {
+        const adminPage = await fetch((status as WorkbenchStatus).local.adminUrl!)
+        expect(adminPage.status).toBe(200)
+        expect(adminPage.headers.get('content-type')).toContain('text/html')
+        expect(await adminPage.text()).toContain('/assets/')
+      }
       expect(status).toMatchObject({ local: { commandBridge: { active: false, reviews: [] } } })
       await expect(workbench.call('workbench.enableCommands', {}, signal)).resolves.toMatchObject({
         local: { commandBridge: { active: true, reviews: [] } },

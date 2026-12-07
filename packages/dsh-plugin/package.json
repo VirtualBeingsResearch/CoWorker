@@ -25,6 +25,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:standalone": "node scripts/build.mjs --standalone",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dsh": {

@@ -1,13 +1,15 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
+const workspace = path.resolve(root, '../..')
 const dist = path.join(root, 'dist')
-const bundle = path.join(dist, 'bundle')
-const icon = await readFile(path.join(root, '../../web/public/favicon.png'))
+const standalone = process.argv.includes('--standalone')
+const icon = await readFile(path.join(workspace, 'web/public/favicon.png'))
 const common = { absWorkingDir: root, bundle: true, legalComments: 'linked', write: false }
 
 const [host, client] = await Promise.all([
@@ -47,21 +49,63 @@ ${clientJs.text}
   },
 });\n`
 
-await Promise.all([
-  mkdir(path.join(bundle, 'dist'), { recursive: true }),
-  mkdir(path.join(bundle, 'locale'), { recursive: true }),
-])
-const { scripts: _scripts, devDependencies: _devDependencies, ...standalone } = manifest
-await Promise.all([
-  writeFile(path.join(dist, 'index.js'), hostJs.contents),
-  writeFile(path.join(dist, 'client.js'), clientCode),
-  writeFile(path.join(dist, 'icon.png'), icon),
-  writeFile(path.join(bundle, 'dist', 'index.js'), hostJs.contents),
-  writeFile(path.join(bundle, 'dist', 'client.js'), clientCode),
-  writeFile(path.join(bundle, 'dist', 'icon.png'), icon),
-  writeFile(path.join(bundle, 'package.json'), `${JSON.stringify(standalone, null, 2)}\n`),
-  ...['cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'README.md'].map((file) =>
-    copyFile(path.join(root, file), path.join(bundle, file)),
-  ),
-])
+async function deployRuntime(directory) {
+  const pnpm = process.env.npm_execpath
+  if (!pnpm || !path.isAbsolute(pnpm)) throw new Error('Run this build with pnpm')
+  await new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [pnpm, '--filter', '@coworker/server', 'deploy', '--legacy', '--prod', directory],
+      { cwd: workspace, stdio: 'inherit', shell: false },
+    )
+    child.once('error', reject)
+    child.once('exit', (code, signal) => {
+      if (code === 0) resolve()
+      else reject(new Error(`CoWorker runtime deployment failed (${signal ?? code})`))
+    })
+  })
+  await Promise.all([
+    readFile(path.join(directory, 'dist', 'cli.js')),
+    readFile(path.join(directory, 'public', 'index.html')),
+  ])
+}
+
+await mkdir(dist, { recursive: true })
+// On Windows pnpm deploy creates absolute junctions, so deploy in place.
+const bundle = standalone
+  ? await mkdtemp(path.join(dist, 'standalone-'))
+  : path.join(dist, 'bundle')
+try {
+  if (standalone) {
+    await deployRuntime(path.join(bundle, 'runtime'))
+  } else {
+    await Promise.all([
+      writeFile(path.join(dist, 'index.js'), hostJs.contents),
+      writeFile(path.join(dist, 'client.js'), clientCode),
+      writeFile(path.join(dist, 'icon.png'), icon),
+    ])
+  }
+  const { scripts: _scripts, devDependencies: _devDependencies, ...bundleManifest } = manifest
+  await Promise.all([
+    mkdir(path.join(bundle, 'dist'), { recursive: true }),
+    mkdir(path.join(bundle, 'locale'), { recursive: true }),
+  ])
+  await Promise.all([
+    writeFile(path.join(bundle, 'dist', 'index.js'), hostJs.contents),
+    writeFile(path.join(bundle, 'dist', 'client.js'), clientCode),
+    writeFile(path.join(bundle, 'dist', 'icon.png'), icon),
+    writeFile(path.join(bundle, 'package.json'), `${JSON.stringify(bundleManifest, null, 2)}\n`),
+    ...['cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'README.md'].map((file) =>
+      copyFile(path.join(root, file), path.join(bundle, file)),
+    ),
+  ])
+} catch (error) {
+  if (
+    standalone &&
+    path.dirname(bundle) === dist &&
+    /^standalone-[A-Za-z0-9]+$/.test(path.basename(bundle))
+  )
+    await rm(bundle, { recursive: true, force: true })
+  throw error
+}
 process.stdout.write(`Built ${manifest.name}; install from ${bundle}\n`)
