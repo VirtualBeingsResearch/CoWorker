@@ -68,8 +68,9 @@ CoWorker 信箱中的 `room_dm:` 回复地址包含房间 ID、Host 及双方的
 
 ### 工作台
 
-- 工作台可运行同一工作区构建的本地 CoWorker。独立部署插件时，将 `COWORKER_DSH_LOCAL_ENTRY` 设为已构建的
-  `packages/server/dist/cli.js` 的绝对路径，再重启 DSH。工作台启动子进程时使用独立的数据目录和管理令牌。
+- 工作台可自动发现同一工作区构建的本地 CoWorker。工作台以独立子进程启动 CoWorker，使用独立的数据目录和管理令牌。
+  若插件与已有的 CLI 分开部署，且自动发现未找到它，可将 `COWORKER_DSH_LOCAL_ENTRY` 设为已构建的
+  `packages/server/dist/cli.js` 的绝对路径，再重启 DSH。
   可选用 DSH 模型，或在 CoWorker 管理页面完成模型配置。模型可用后，工作台可完成双向配对。
 - 若要绑定自己管理的远程 CoWorker，在工作台输入它的 HTTPS 源地址和管理令牌。跨机器的双向配对要求远程 CoWorker
   能访问上述 DSH 入站端点。移除管理授权后，保留已有的 IM 配对。

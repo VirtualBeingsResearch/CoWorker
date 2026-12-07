@@ -36,7 +36,7 @@ it.skipIf(!existsSync(cli))(
       profileDirectory,
       credentials,
       openIm: async () => runtime,
-      localEntryPoint: cli,
+      pluginPackageDir: fileURLToPath(new URL('../', import.meta.url)),
       agents: { create: vi.fn(), get: () => undefined },
       llm: {
         listProviders: () => [{ id: 'test', name: 'Test' }],

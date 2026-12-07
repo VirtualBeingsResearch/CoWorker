@@ -18,6 +18,7 @@ import {
   type WorkbenchModelOptions,
   type WorkbenchStatus,
 } from './contracts.js'
+import { discoverLocalCoworkerEntry } from './discovery.js'
 import { startModelBridge, type WorkbenchLlm } from './llm.js'
 import { launchLocal, type LocalChild } from './local.js'
 import { WorkbenchCommands, type WorkbenchAgents } from './commands.js'
@@ -38,6 +39,7 @@ interface WorkbenchOptions {
   credentials: Credentials
   openIm: () => Promise<PairingIm>
   localEntryPoint?: string
+  pluginPackageDir?: string
   llm?: WorkbenchLlm
   agents?: WorkbenchAgents
 }
@@ -254,12 +256,19 @@ export class Workbench {
     }
   }
 
+  private localEntryPoint() {
+    const { localEntryPoint, pluginPackageDir } = this.options
+    return pluginPackageDir
+      ? discoverLocalCoworkerEntry({ configuredEntry: localEntryPoint, pluginPackageDir })
+      : localEntryPoint
+  }
+
   private async status(): Promise<WorkbenchStatus> {
-    const remote = await this.readRemote()
+    const [remote, entryPoint] = await Promise.all([this.readRemote(), this.localEntryPoint()])
     const canPair = remote ? await this.options.openIm().then(canPairRemotely, () => false) : false
     return {
       local: {
-        configured: Boolean(this.options.localEntryPoint),
+        configured: Boolean(entryPoint),
         state: this.state,
         pairing: this.localPair,
         ...(this.local?.endpoint ? { adminUrl: `${this.local.endpoint.origin}/admin` } : {}),
@@ -322,8 +331,6 @@ export class Workbench {
   }
 
   private async startLocal(payload: Record<string, unknown>, request: AbortSignal): Promise<void> {
-    const entryPoint = this.options.localEntryPoint
-    if (!entryPoint) throw new WorkbenchError('local_unconfigured')
     if (this.local) throw new WorkbenchError('local_busy')
     const token = adminToken(payload.adminToken)
     if (token.length < 16) throw new WorkbenchError('invalid_request')
@@ -343,6 +350,9 @@ export class Workbench {
     this.state = 'starting'
     const signal = AbortSignal.any([request, local.controller.signal])
     const launch = async () => {
+      const entryPoint = await this.localEntryPoint()
+      signal.throwIfAborted()
+      if (!entryPoint) throw new WorkbenchError('local_unconfigured')
       if (model) {
         const llm = this.options.llm
         if (

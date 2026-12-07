@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HumanImRuntime, RoomError } from './host/im/runtime.js'
@@ -41,19 +40,6 @@ interface PluginContext {
   effect(setup: () => () => Promise<void>, label: string): void
 }
 
-function localCliPath(): string | undefined {
-  const configured = process.env.COWORKER_DSH_LOCAL_ENTRY?.trim()
-  if (configured) return configured
-  // A local development bundle can use the CLI built in the same checkout.
-  const bundleDist = path.dirname(fileURLToPath(import.meta.url))
-  const packages = path.resolve(bundleDist, '../../../..')
-  if (path.relative(packages, bundleDist) !== path.join('dsh-plugin', 'dist', 'bundle', 'dist')) {
-    return undefined
-  }
-  const entry = path.join(packages, 'server', 'dist', 'cli.js')
-  return existsSync(entry) ? entry : undefined
-}
-
 export function apply(ctx: PluginContext): void {
   const profile = ctx.profileContext.dir
   if (!path.isAbsolute(profile)) throw new Error('invalid_profile_directory')
@@ -65,7 +51,7 @@ export function apply(ctx: PluginContext): void {
   const backup = new IdentityBackup({ credentials, credentialKey, databasePath })
   const relay = new RelaySettings(credentials, profileId)
   const publicEndpoint = process.env.COWORKER_DSH_IM_ENDPOINT?.trim()
-  const localEntryPoint = localCliPath()
+  const pluginPackageDir = fileURLToPath(new URL('../', import.meta.url))
   const portSetting = process.env.COWORKER_DSH_IM_PORT?.trim()
   const port = portSetting ? Number(portSetting) : undefined
   if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65_535)) {
@@ -100,7 +86,7 @@ export function apply(ctx: PluginContext): void {
     profileDirectory: profile,
     credentials,
     openIm: open,
-    ...(localEntryPoint ? { localEntryPoint } : {}),
+    pluginPackageDir,
     ...(llm ? { llm } : {}),
     ...(agents ? { agents } : {}),
   })

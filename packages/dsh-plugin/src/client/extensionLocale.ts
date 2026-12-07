@@ -231,8 +231,8 @@ const entries = {
   ],
   'workbench.remote': ['Your remote CoWorker', '你的远程 CoWorker'],
   'workbench.localUnconfigured': [
-    'Set COWORKER_DSH_LOCAL_ENTRY to the absolute path of the built CoWorker CLI and restart DSH to enable local hosting.',
-    '将 COWORKER_DSH_LOCAL_ENTRY 设为已构建的 CoWorker CLI 绝对路径，再重启 DSH 启用本地托管。',
+    'CoWorker was not found. Build CoWorker in the checkout that contains this plugin, or point COWORKER_DSH_LOCAL_ENTRY to an existing CLI and restart DSH.',
+    '未找到本地 CoWorker。请在此插件所在的工作区构建 CoWorker，或通过 COWORKER_DSH_LOCAL_ENTRY 指定已有 CLI 后重启 DSH。',
   ],
   'workbench.localAdminToken': ['Local Admin token', '本地管理令牌'],
   'workbench.localAdminHelp': [
