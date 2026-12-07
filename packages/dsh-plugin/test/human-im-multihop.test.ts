@@ -682,3 +682,148 @@ it('attempts the migrated room direct first, uses only the old host, and recover
     (await sendFrame({ ...matching, frame: endpoint(matching.frame) }, oldKeys(), next)).status,
   ).toBe(403)
 }, 15000)
+
+it('recovers a migrated room through a configured relay with the previous host offline', async () => {
+  const { runtime: old } = await host()
+  const { runtime: next } = await host()
+  const { runtime: member } = await host()
+  const { runtime: relay } = await host()
+  const oldId = id(old)
+  const nextId = id(next)
+  const memberId = id(member)
+  const relayId = id(relay)
+  const seen: CarrierObservation[] = []
+  let migrationStarted = false
+  let memberToNextStatus: number | undefined
+  const [nextCode, memberCode, relayCode] = await Promise.all([
+    advertiseThroughProxy(
+      next,
+      (from) => (from === memberId ? memberToNextStatus : undefined),
+      seen,
+    ),
+    advertiseThroughProxy(
+      member,
+      (from) => (migrationStarted && (from === oldId || from === nextId) ? 503 : undefined),
+      seen,
+    ),
+    advertiseThroughProxy(relay, () => undefined, seen),
+  ])
+  const oldCode = old.identity().pairingCode
+  for (const code of [nextCode, memberCode]) await old.addPairing(code)
+  for (const code of [oldCode, memberCode, relayCode]) await next.addPairing(code)
+  for (const code of [oldCode, nextCode, relayCode]) await member.addPairing(code)
+  for (const code of [memberCode, nextCode]) await relay.addPairing(code)
+
+  const oldRoom = 'before-neighbor-recovery'
+  const newRoom = 'after-neighbor-recovery'
+  const beforeMove = 'History from the previous host'
+  const afterMove = 'History written after the move'
+  const memberPost = 'Member post through the relay'
+  const hostPost = 'Successor fanout through the relay'
+  const deniedPost = 'Direct authorization denial'
+  await old.createRoom({ room_id: oldRoom, kind: 'group', name: 'Neighbor recovery' })
+  await old.issueRoomInvite({
+    room_id: oldRoom,
+    host_node_id: oldId,
+    target_node_id: memberId,
+    target_actor: 'default',
+  })
+  await expect.poll(() => member.listRoomInvites().length).toBe(1)
+  expect(
+    await member.respondRoomInvite(member.listRoomInvites()[0]!.ticket.invite_id, 'accept'),
+  ).toMatchObject({ status: 'joined' })
+  const contents = (node: HumanImRuntime, roomId: string) =>
+    node
+      .listRooms()
+      .find((room) => room.room_id === roomId)
+      ?.messages.map(({ content }) => content)
+  expect(await old.postRoom(oldRoom, oldId, beforeMove)).toMatchObject({ status: 'accepted' })
+  await expect.poll(() => contents(member, oldRoom)).toEqual([beforeMove])
+
+  migrationStarted = true
+  memberToNextStatus = 503
+  seen.length = 0
+  expect(
+    await old.roomAction(oldRoom, oldId, 'room.migrate', {
+      new_room_id: newRoom,
+      new_host_node_id: nextId,
+    }),
+  ).toMatchObject({ notice: { relay_available_via_old_host: true } })
+  await expect.poll(() => old.listRooms()).toEqual([])
+  await expect.poll(() => seen.some(({ from, to }) => from === oldId && to === memberId)).toBe(true)
+  await old.close()
+  expect(await next.postRoom(newRoom, nextId, afterMove)).toMatchObject({ status: 'accepted' })
+  expect(member.listRooms().map(({ room_id }) => room_id)).toEqual([oldRoom])
+
+  for (const [origin, originNodeId, targetNodeId] of [
+    [member, memberId, nextId],
+    [next, nextId, memberId],
+  ] as const) {
+    await origin.setRelayRoute({ originNodeId, targetNodeId, nextHopNodeId: relayId })
+    await relay.setRelayRoute({ originNodeId, targetNodeId, nextHopNodeId: targetNodeId })
+  }
+  seen.length = 0
+  expect(
+    await member.roomAction(oldRoom, oldId, 'room.migration.recover', {
+      new_room_id: newRoom,
+      new_host_node_id: nextId,
+    }),
+  ).toMatchObject({ status: 'accepted', room_id: newRoom, host_node_id: nextId })
+  expect(member.listRooms().map(({ room_id }) => room_id)).toEqual([newRoom])
+  expect(contents(member, newRoom)).toEqual([beforeMove, afterMove])
+
+  for (const [from, to] of [
+    [memberId, relayId],
+    [relayId, nextId],
+    [nextId, relayId],
+    [relayId, memberId],
+  ]) {
+    expect(seen.some((entry) => entry.from === from && entry.to === to && !entry.migration)).toBe(
+      true,
+    )
+  }
+
+  const postStart = seen.length
+  expect(await member.postRoom(newRoom, nextId, memberPost)).toMatchObject({ status: 'accepted' })
+  expect(contents(next, newRoom)).toEqual([beforeMove, afterMove, memberPost])
+  expect(await next.postRoom(newRoom, nextId, hostPost)).toMatchObject({ status: 'accepted' })
+  await expect
+    .poll(() => contents(member, newRoom))
+    .toEqual([beforeMove, afterMove, memberPost, hostPost])
+
+  const carried = seen.filter(({ from, to }) => from === relayId || to === relayId)
+  expect(carried.length).toBeGreaterThan(0)
+  for (const { from, to, body, migration } of carried) {
+    expect(migration).toBe(false)
+    const frame = JSON.parse(body) as PeerRelayFrame
+    const origin = from === relayId ? frame.origin_node_id : from
+    const target = origin === memberId ? nextId : memberId
+    expect(frame.origin_node_id).toBe(origin)
+    expect(frame.target_node_ids).toEqual([target])
+    expect(frame.encrypted.recipients.map(({ node_id }) => node_id)).toEqual([target])
+    expect(frame.route_trace).toEqual(to === relayId ? [origin] : [origin, relayId])
+    for (const text of [beforeMove, afterMove, memberPost, hostPost])
+      expect(body).not.toContain(text)
+  }
+  const postTraffic = seen.slice(postStart)
+  for (const [from, to] of [
+    [memberId, nextId],
+    [nextId, memberId],
+  ]) {
+    const direct = postTraffic.findIndex((entry) => entry.from === from && entry.to === to)
+    const throughRelay = postTraffic.findIndex(
+      (entry) => entry.from === from && entry.to === relayId,
+    )
+    expect(direct).toBeGreaterThanOrEqual(0)
+    expect(throughRelay).toBeGreaterThan(direct)
+  }
+
+  memberToNextStatus = 403
+  const deniedStart = seen.length
+  expect(await member.postRoom(newRoom, nextId, deniedPost)).toMatchObject({ status: 'pending' })
+  const deniedTraffic = seen.slice(deniedStart)
+  expect(deniedTraffic.some(({ from, to }) => from === memberId && to === nextId)).toBe(true)
+  expect(deniedTraffic.some(({ from, to }) => from === memberId && to === relayId)).toBe(false)
+  expect(contents(next, newRoom)).toEqual([beforeMove, afterMove, memberPost, hostPost])
+  expect(relay.listRooms()).toEqual([])
+}, 15000)

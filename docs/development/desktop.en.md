@@ -74,12 +74,14 @@ its history.
   and routing metadata. For a relayed direct message, **Sent** means the next hop accepted the frame.
   Room owners can disable peer multi-hop forwarding in Settings. Known room traffic then uses a
   direct connection or Infra Relay. After migration, paired DSH members try the new host directly.
-  If it is unreachable or the member has not paired with it, the previous host can forward
-  encrypted traffic for that room while it is online and multi-hop is enabled. Exchange fresh
-  pairing bundles with the previous host before migrating to advertise support. When a DSH node
-  restarts, it syncs its joined rooms one at a time. If the previous host is offline, pair with
-  the new host, open the old room's settings, and choose **Reconnect to a migrated room**. Enter
-  the room ID supplied by the new host.
+  When direct delivery is unavailable and the room allows multi-hop, a configured peer route can
+  carry the traffic. While the previous host remains online, the migration notice can also authorize
+  encrypted forwarding through that host. Exchange fresh pairing bundles with the previous host
+  before migrating to advertise this support. When a DSH node restarts, it syncs its joined rooms
+  one at a time. If the previous host is offline, pair with the new host, open the old room's
+  settings, and choose **Reconnect to a migrated room**. Enter the room ID supplied by the new host.
+  If the member and new host cannot connect directly, set up peer routes in both directions before
+  recovery. Each forwarding node needs to be paired with the member and the new host.
 - For Space children on the same host, the host grants membership using Space tags. Rejoining
   grants access to new messages from that point. Cross-host links use the child room’s membership
   by default. The child owner can generate a binding code and give it to a Space admin to enable

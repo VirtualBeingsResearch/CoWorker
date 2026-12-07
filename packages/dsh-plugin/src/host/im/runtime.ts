@@ -1032,9 +1032,26 @@ export class HumanImRuntime {
       currentPeer?.identity ??
       this.rooms.migrationRelayIdentity(frame.room_id!, frame.origin_node_id, target)
     if (!recipient || !this.roomRecipientMatches(frame, scope, recipient)) return result
+    if (frame.expires_at !== undefined && frame.expires_at <= this.now()) return result
+    // A configured neighbor can carry traffic after the predecessor goes offline.
+    const nextHop = currentPeer && this.relay.nextHop(frame.origin_node_id, target)
+    const neighbor = nextHop && nextHop !== target ? this.store.peer(nextHop) : undefined
+    if (neighbor) {
+      let unavailable = false
+      result = await this.transmit(neighbor.endpoint, neighbor.identity.node_id, directBody, () => {
+        unavailable = true
+      })
+      if (result !== 'retry' || !unavailable || this.abort.signal.aborted) return result
+      const updatedRoute = this.migrationRoute(frame)
+      if (
+        updatedRoute?.oldHostNodeId !== route.oldHostNodeId ||
+        updatedRoute.newHostNodeId !== route.newHostNodeId ||
+        (frame.expires_at !== undefined && frame.expires_at <= this.now())
+      )
+        return result
+    }
     const old = this.store.peer(route.oldHostNodeId)
     if (!old?.migrationRelay) return result
-    if (frame.expires_at !== undefined && frame.expires_at <= this.now()) return result
     const body = migrationBody({ ...frame, hop_limit: 1 })
     if (body.length > MAX_FRAME_BYTES) return 'failed'
     return this.transmit(old.endpoint, route.oldHostNodeId, body)
