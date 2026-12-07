@@ -3199,11 +3199,12 @@ export class RoomService {
             )
               void this.followMigration(notice, member.actor).catch(() => undefined)
             else if (member.node_id !== this.node && member.node_id !== from)
+              // A member can also recover the committed migration on its next sync.
               await this.deliver([member.node_id], 'peer.room.migrated', {
                 notice,
                 room_id: notice.old_room_id,
                 actor: member.actor,
-              })
+              }).catch(() => undefined)
           }
           return true
         }

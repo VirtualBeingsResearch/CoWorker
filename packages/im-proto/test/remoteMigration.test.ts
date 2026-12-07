@@ -33,6 +33,7 @@ async function fixture() {
     destinationPaired: true,
     holdAck: false,
     failDestinationSnapshot: false,
+    failOwnerMigrationNotice: false,
     holdImport: false,
     failImport: false,
     holdRejection: false,
@@ -94,6 +95,14 @@ async function fixture() {
     expect(await verifyEnvelope(envelope, publicImIdentity(identity), { nowMs: now })).toBe(true)
     sent.push({ target, envelope })
     if (route.ownerOffline && target === owner!.node_id) return
+    if (
+      route.failOwnerMigrationNotice &&
+      identity === source &&
+      target === owner!.node_id &&
+      type === 'peer.room.migrated' &&
+      (payload as { sync_id?: unknown }).sync_id === undefined
+    )
+      throw new Error('owner migration notice delivery unavailable')
     if (
       route.failDestinationSnapshot &&
       identity === destination &&
@@ -292,6 +301,26 @@ it('cuts over after a destination ACK and preserves ownership and source-node me
   expect(await f.post(f.ownerRooms, f.ids.destination, newRoomId, 'After migration')).toMatchObject(
     { seq: 3 },
   )
+})
+
+it('notifies other members when the Owner push fails and lets the Owner recover by sync', async () => {
+  const f = await fixture()
+  await f.create(oldRoomId)
+  await f.join(f.memberRooms, f.ids.member)
+  await f.post(f.ownerRooms, f.ids.source, oldRoomId, 'Before cutover')
+  f.route.failOwnerMigrationNotice = true
+
+  expect(await f.request()).toMatchObject({ result: { migration_status: 'migrated' } })
+  await expect
+    .poll(() => f.memberRooms.peek(newRoomId, f.ids.destination, 'default'))
+    .toMatchObject({ messages: [{ seq: 1, content: 'Before cutover' }] })
+  expect(f.ownerRooms.peek(oldRoomId, f.ids.source, 'default')?.role).toBe('owner')
+  expect(await f.ownerRooms.sync(oldRoomId, f.ids.source, 'default')).toMatchObject({
+    status: 'accepted',
+    room_id: newRoomId,
+    host_node_id: f.ids.destination,
+  })
+  expect(f.ownerRooms.peek(oldRoomId, f.ids.source, 'default')).toBeUndefined()
 })
 
 it('keeps the source writable when saving the migration intent fails', async () => {
