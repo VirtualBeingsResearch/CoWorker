@@ -16,11 +16,13 @@ export async function sendSignedFrame(
   peers: PeerRegistry,
   frame: PeerRelayFrame,
   timeoutMs = 5000,
+  options: { roomDm?: boolean } = {},
 ): Promise<void> {
   for (const nodeId of frame.target_node_ids) {
     const configured = await peers.outboundConfig(nodeId),
       peer = configured?.peer
-    if (!peer?.enabled) throw new Error('IM_PEER_UNKNOWN')
+    if (!peer?.enabled || (options.roomDm && !(await peers.getRoomDmPeer(nodeId))))
+      throw new Error('IM_PEER_UNKNOWN')
     const relayToken = configured?.relayToken
     const candidates = [
       ...(peer.relay_url ? [{ url: peer.relay_url, exact: true }] : []),
@@ -71,7 +73,7 @@ export async function sendSignedFrame(
           await response.body?.cancel()
           throw new Error(`IM_HTTP_${response.status}`)
         }
-        if (!(await acceptedFrame(response))) throw new Error('IM_INVALID_RECEIPT')
+        if (!(await acceptedFrame(response, options.roomDm))) throw new Error('IM_INVALID_RECEIPT')
         sent = true
         await peers.markVerified(nodeId)
         break
@@ -111,7 +113,7 @@ export async function authenticateFrame(
   }
 }
 
-async function acceptedFrame(response: Response): Promise<boolean> {
+async function acceptedFrame(response: Response, roomDm = false): Promise<boolean> {
   const reader = response.body?.getReader()
   if (!reader) return false
   const bytes = new Uint8Array(2048)
@@ -132,7 +134,10 @@ async function acceptedFrame(response: Response): Promise<boolean> {
       receipt.accepted === true &&
       'status' in receipt &&
       typeof receipt.status === 'string' &&
-      ['delivered', 'forwarded', 'delivered-and-forwarded', 'duplicate'].includes(receipt.status)
+      (roomDm
+        ? ['delivered', 'duplicate']
+        : ['delivered', 'forwarded', 'delivered-and-forwarded', 'duplicate']
+      ).includes(receipt.status)
     )
   } catch {
     return false

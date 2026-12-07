@@ -585,6 +585,27 @@ describe('address and A2A pairing', () => {
     expect(parseImAddress('im:control')).toEqual({ kind: 'control' })
   })
 
+  it('keeps exact room DM addresses canonical, round-trips Actor delimiters, and accepts legacy addresses', () => {
+    const host = 'im_bbbbbbbbbbbb'
+    const first = { node_id: 'im_aaaaaaaaaaaa', actor: 'main' }
+    const second = { node_id: 'im_cccccccccccc', actor: 'sprite:分析/%' }
+    const exact = `room_dm:planning@${host}:${first.node_id}:main:${second.node_id}:${encodeURIComponent(second.actor)}`
+    const room = { kind: 'room_dm' as const, room_id: 'planning', host_node_id: host }
+    expect(formatImAddress({ ...room, participants: [second, first] })).toBe(exact)
+    expect(parseImAddress(exact)).toEqual({ ...room, participants: [first, second] })
+    expect(parseImAddress(`room_dm:planning@${host}:main:reviewer`)).toEqual({
+      ...room,
+      actors: ['main', 'reviewer'],
+    })
+    for (const invalid of [
+      exact.replace('main:', '%6Dain:'),
+      exact.replace('main:', '%zz:'),
+      exact.replace(first.node_id, 'bad-node'),
+      `room_dm:planning@${host}:${first.node_id}:main:${first.node_id}:main`,
+    ])
+      expect(() => parseImAddress(invalid)).toThrow()
+  })
+
   it('encodes the canonical A2A extension and pairing prefix', async () => {
     const card = await buildImA2aAgentCard({ identity: alice, name: 'Alice' })
     expect(card.capabilities.extensions?.[0]?.uri).toBe(IM_A2A_PEER_EXTENSION_URI)

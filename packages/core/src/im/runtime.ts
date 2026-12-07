@@ -13,12 +13,18 @@ import {
   type PeerRelayFrame as NodePeerRelayFrame,
 } from '@virtualbeings/im-proto/node'
 import { ImAttachmentService } from '@virtualbeings/im-proto/node'
-import { RoomService } from '@virtualbeings/im-proto/node'
+import {
+  RoomDmService,
+  RoomError,
+  RoomService,
+  type RoomDmTarget,
+} from '@virtualbeings/im-proto/node'
 import {
   buildImA2aAgentCard,
   createPeerEventId,
   createPeerRelayFrame,
   decryptEnvelopeForRecipient,
+  IM_ROOM_DM_EXTENSION_URI,
   publicImIdentity,
   signEnvelope,
   verifyEnvelope,
@@ -29,6 +35,7 @@ import {
   type PeerEnvelope,
   type PeerEventType,
   type PeerRelayFrame,
+  type PeerRoomDmPayload,
 } from '@virtualbeings/im-proto/wire'
 import { loadOrCreateIdentity } from './identity.js'
 import { PeerRegistry, type ImPeer } from './peers.js'
@@ -86,6 +93,11 @@ export interface ImRuntime {
     waitMs?: number,
   ): Promise<{ event_id: string; status: 'sent' | 'queued' }>
   sendTransient(targets: string[], type: PeerEventType, payload: unknown): Promise<unknown>
+  sendRoomDm(
+    target: RoomDmTarget,
+    actor: string,
+    text: string,
+  ): Promise<{ event_id: string; status: 'sent' }>
   receive(rawBody: Uint8Array, headers: Headers): Promise<ReceiveFrameResult>
   onEnvelope(listener: ImEnvelopeListener): () => void
   onEvent(listener: (event: NodeEvent) => void | Promise<void>): () => void
@@ -113,6 +125,12 @@ class Runtime implements ImRuntime {
   readonly attachments: ImAttachmentService
   readonly name: string
   private readonly storage: SqliteStorage
+  private readonly roomDm: RoomDmService
+  private readonly directRoomDmRecipients = new WeakSet<
+    PeerRelayFrame['encrypted']['recipients'][number]
+  >()
+  private readonly roomDmInboxWrites = new Map<string, Promise<boolean>>()
+  private roomDmSends = 0
   private readonly envelopeListeners = new Set<ImEnvelopeListener>()
   private readonly eventListeners = new Set<(e: NodeEvent) => void | Promise<void>>()
   private config: ImSettings
@@ -157,13 +175,15 @@ class Runtime implements ImRuntime {
       actors: () => this.actors(),
       canAutoJoin: async (node, actor) =>
         this.config.allow_auto_join_rooms &&
-        !!(await this.peers.get(node)) &&
+        !!(await this.peers.get(node))?.enabled &&
         this.actors().includes(actor),
       resolvePeer: (id) => this.peers.resolve(id),
-      rememberPeer: async (i, via) => {
-        await this.peers.add(i, '', undefined, via)
-      },
-      routeViaOldHost: async (_new, old) => !!(await this.peers.get(old)),
+      routeViaOldHost: async (_new, old) => !!(await this.peers.get(old))?.enabled,
+    })
+    this.roomDm = new RoomDmService(identity, this.rooms, {
+      now: () => this.opts.now?.() ?? Date.now(),
+      transmit: (target, payload) => this.transmitRoomDm(target, payload),
+      receive: (envelope) => this.receiveRoomDm(envelope),
     })
     this.attachments = new ImAttachmentService({
       dataDir: opts.dataDir,
@@ -224,11 +244,13 @@ class Runtime implements ImRuntime {
     return this.settings()
   }
   async card() {
-    return buildImA2aAgentCard({
+    const card = await buildImA2aAgentCard({
       identity: { ...this.publicIdentity, endpoints: this.endpoints(), actors: this.actors() },
       name: this.name,
       url: this.endpoints()[0] ?? '',
     })
+    card.capabilities?.extensions?.push({ uri: IM_ROOM_DM_EXTENSION_URI, required: false })
+    return card
   }
   async pairingCode() {
     const { encodePairingBundle } = await import('@virtualbeings/im-proto/wire')
@@ -320,6 +342,85 @@ class Runtime implements ImRuntime {
   async sendTransient(targets: string[], type: PeerEventType, payload: unknown) {
     return this.sendEvent(targets, type, payload, 'control', 0, true)
   }
+  async sendRoomDm(target: RoomDmTarget, actor: string, text: string) {
+    if (this.closed || !this.identity.capabilities.participant || !this.actors().includes(actor))
+      throw new RoomError('dm_not_allowed')
+    const envelope = await this.roomDm.send(target, createPeerEventId(), actor, this.name, text)
+    return { event_id: envelope.event_id, status: 'sent' as const }
+  }
+
+  private async transmitRoomDm(target: string, payload: PeerRoomDmPayload) {
+    if (this.closed || this.roomDmSends >= 16) throw new RoomError('upstream_unreachable')
+    this.roomDmSends++
+    try {
+      const peer = await this.peers.getRoomDmPeer(target)
+      if (!peer) throw new RoomError('dm_not_allowed')
+      const now = this.opts.now?.() ?? Date.now()
+      const envelope = await signEnvelope(
+        {
+          protocol_version: 1,
+          event_id: createPeerEventId(),
+          from_node_id: this.identity.node_id,
+          timestamp: new Date(now).toISOString(),
+          type: 'peer.room.dm',
+          payload,
+        },
+        this.identity,
+      )
+      const frame = await createPeerRelayFrame(envelope, [peer], {
+        target_node_ids: [target],
+        priority: 'chat',
+        hop_limit: 0,
+        created_at: now,
+        expires_at: payload.frame.expires_at,
+      })
+      try {
+        if (this.opts.transport) await this.opts.transport(peer, frame)
+        else await sendSignedFrame(this.identity, this.peers, frame, 5000, { roomDm: true })
+      } catch (error) {
+        if (error instanceof ImTransportError && error.status === 422)
+          throw new RoomError('dm_not_allowed')
+        if (error instanceof Error && error.message === 'IM_HTTP_422')
+          throw new RoomError('dm_not_allowed')
+        throw new RoomError('upstream_unreachable')
+      }
+    } finally {
+      this.roomDmSends--
+    }
+  }
+
+  private async receiveRoomDm(envelope: Extract<PeerEnvelope, { type: 'peer.dm' }>) {
+    const payload = envelope.payload
+    const key = `im:room-dm-received:${JSON.stringify([
+      payload.host_node_id,
+      payload.room_id,
+      envelope.from_node_id,
+      payload.from_actor,
+      payload.to_actor,
+      envelope.event_id,
+    ])}`
+    const writing = this.roomDmInboxWrites.get(key)
+    if (writing) {
+      await writing
+      return false
+    }
+    if (this.closed || this.roomDmInboxWrites.size >= 16 || !this.envelopeListeners.size)
+      throw new RoomError('upstream_unreachable')
+    const persist = (async () => {
+      if (await this.storage.get(key)) return false
+      for (const listener of this.envelopeListeners) await listener(envelope)
+      const now = this.opts.now?.() ?? Date.now()
+      await this.storage.set(key, true, now + 120_000)
+      return true
+    })()
+    this.roomDmInboxWrites.set(key, persist)
+    try {
+      return await persist
+    } finally {
+      this.roomDmInboxWrites.delete(key)
+    }
+  }
+
   private async dispatchFrame(frame: NodePeerRelayFrame) {
     const wireFrame = frame as unknown as PeerRelayFrame
     const scope =
@@ -421,9 +522,30 @@ class Runtime implements ImRuntime {
       )
     )
       throw new ImTransportError('room relay disabled', 403, 'IM_ROOM_RELAY_DISABLED')
+    if (envelope.type === 'peer.room.dm') {
+      const recipient = wireFrame.encrypted.recipients[0]
+      if (
+        !recipient ||
+        !this.directRoomDmRecipients.has(recipient) ||
+        !(await this.peers.getRoomDmPeer(envelope.from_node_id)) ||
+        !this.identity.capabilities.participant ||
+        (envelope.payload.phase === 'submit' && !this.identity.capabilities.host)
+      )
+        throw new ImTransportError('room DM not allowed', 422, 'IM_ROOM_DM_DENIED')
+      try {
+        await this.roomDm.receive(envelope.from_node_id, envelope.payload)
+      } catch (error) {
+        if (error instanceof RoomError && error.code === 'upstream_unreachable')
+          throw new ImTransportError('room DM recipient unavailable', 503, 'IM_ROOM_DM_UNAVAILABLE')
+        throw new ImTransportError('room DM not allowed', 422, 'IM_ROOM_DM_DENIED')
+      }
+      return
+    }
     await this.handleHostAck(envelope)
     if (envelope.type === 'peer.dm') {
       const p = envelope.payload as PeerDmPayload
+      if (p.to_node_id !== undefined && p.to_node_id !== this.identity.node_id)
+        throw new Error('IM_ROOM_DM_DENIED')
       if (!this.actors().includes(p.to_actor)) throw new Error('IM_ACTOR_DENIED')
       if (
         p.room_id &&
@@ -473,6 +595,18 @@ class Runtime implements ImRuntime {
       if (frame.target_node_ids.length !== 1 || frame.target_node_ids[0] !== this.identity.node_id)
         throw new ImTransportError('relayed frame must target this node', 403, 'IM_ROUTE_DENIED')
     }
+    if (
+      frame.priority === 'chat' &&
+      frame.hop_limit === 0 &&
+      frame.route_trace.length === 1 &&
+      frame.target_node_ids.length === 1 &&
+      frame.target_node_ids[0] === this.identity.node_id &&
+      frame.encrypted.recipients.length === 1 &&
+      frame.expires_at !== undefined
+    ) {
+      // The node engine projects multi-target frames to the local recipient before delivery.
+      this.directRoomDmRecipients.add(frame.encrypted.recipients[0]!)
+    }
     await this.peers.markVerified(hop)
     return this.node.receiveFrame(frame)
   }
@@ -515,6 +649,7 @@ class Runtime implements ImRuntime {
     if (this.closed) return
     this.closed = true
     if (this.timer) clearInterval(this.timer)
+    await Promise.allSettled(this.roomDmInboxWrites.values())
     await this.attachments.close()
     this.storage.close()
   }

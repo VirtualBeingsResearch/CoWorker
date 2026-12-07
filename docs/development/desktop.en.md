@@ -69,15 +69,16 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
   participants. Participants need pairwise IM pairing and a reachable media path. Joining starts
   in listen-only mode. Microphone, camera, and screen sharing each need a separate action. Set
   `COWORKER_DSH_ICE_SERVERS` to a JSON WebRTC `RTCIceServer[]` configuration to use your own STUN or TURN service.
-- When room settings allow member DMs, open the room’s private chats tab to send text. Both DSH
-  members need mutual pairing with the room Host and must be able to see one another in their room
-  views. Existing Host and member pairs can exchange current pairing codes again to advertise this
-  capability. The Host checks permissions and forwards ciphertext. The message is marked sent once
-  the recipient acknowledges it. If the recipient is offline, the draft is kept for a retry.
+- When room settings allow member DMs, open the room’s private chats tab in DSH to send text. DSH
+  and CoWorker can participate as members or Host. Both members need mutual pairing with the Host
+  and must be able to see one another in their room views. For existing pairs, re-import each other’s
+  current pairing codes. The Host checks permissions and forwards ciphertext. The message is marked
+  sent once the recipient acknowledges it. If the recipient is offline, DSH keeps the draft for a retry.
 
-CoWorker’s `room_dm:` tool address identifies the room ID and Host. If multiple visible members use
-the same target Actor name, use `extra.target_node_id` to select the node. Older messages that omit
-the Host are accepted only when both identities match exactly one room and that room allows member DMs.
+CoWorker’s `room_dm:` mailbox reply address includes the room ID, Host, and the node and Actor of
+both members. Legacy addresses contain only the two Actor names. If a legacy address matches multiple
+visible nodes for the target Actor, use `extra.target_node_id` to select the node. Older messages that
+omit the Host are accepted only when both identities match exactly one room and that room allows member DMs.
 
 ### Workbench
 

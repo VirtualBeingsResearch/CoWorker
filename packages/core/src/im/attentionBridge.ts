@@ -1,6 +1,12 @@
+import { createHash } from 'node:crypto'
 import { tr } from '@coworker/i18n'
 import type { ImRuntime } from './runtime.js'
-import type { ImAddress, PeerEnvelope, PeerDmPayload } from '@virtualbeings/im-proto/wire'
+import {
+  formatImAddress,
+  parseImAddress,
+  type ImAddress,
+  type PeerEnvelope,
+} from '@virtualbeings/im-proto/wire'
 import type { NodeEvent, RoomInvite, RoomMessage, RoomView } from '@virtualbeings/im-proto/node'
 import { shortLocalTime } from '../localTime.js'
 import type { AttentionMode } from '../attention/types.js'
@@ -30,15 +36,37 @@ function peerChannel(nodeId: string, actor: string): string {
   return `peer:${nodeId}:${actor}`
 }
 
+type ExactRoomDmAddress = Extract<ImAddress, { participants: unknown }>
+
 type ParsedRoomAddress =
   | { kind: 'room'; roomId: string; hostNodeId: string }
   | { kind: 'room_dm'; roomId: string; hostNodeId: string; actors: string[] }
+  | ExactRoomDmAddress
 
 function parseRoomAddress(channel: string): ParsedRoomAddress | null {
   const room = roomAddress(channel)
   if (room) return { kind: 'room', ...room }
   const roomDm = roomDmAddress(channel)
-  return roomDm ? { kind: 'room_dm', ...roomDm } : null
+  if (roomDm) return { kind: 'room_dm', ...roomDm }
+  try {
+    const address = parseImAddress(channel)
+    return address.kind === 'room_dm' && 'participants' in address ? address : null
+  } catch {
+    return null
+  }
+}
+
+function scopedDmId(
+  kind: 'msg' | 'event',
+  channel: string,
+  origin: string,
+  actor: string,
+  id: string,
+): string {
+  const key = createHash('sha256')
+    .update(JSON.stringify([channel, origin, actor, id]))
+    .digest('hex')
+  return `im_room_dm_${kind}_${key}`
 }
 
 function roomAddress(channel: string): { roomId: string; hostNodeId: string } | null {
@@ -120,6 +148,25 @@ export class ImAttentionBridge {
     }
     const address = parseRoomAddress(channel)
     if (!address) return null
+    if ('participants' in address) {
+      const local = this.runtime.identity.node_id
+      const [left, right] = address.participants
+      const own = (endpoint: typeof left) => endpoint.node_id === local && endpoint.actor === owner
+      if (own(left) === own(right)) return null
+      const other = own(left) ? right : left
+      const room = this.runtime.rooms.memberDmRoomView(
+        address.room_id,
+        other.node_id,
+        local,
+        other.actor,
+        owner,
+        address.host_node_id,
+      )
+      if (!room) return null
+      // A private DM has its own mailbox sequence, independent of the public room timeline.
+      const floor = this.mailbox.getRecipientVisibilityFloor(owner, channel)
+      return { minSeq: floor ?? 1, room: roomInfo(room) }
+    }
     if (address.kind === 'room_dm' && !address.actors.includes(owner)) return null
     const room = this.runtime.rooms.peek(address.roomId, address.hostNodeId, owner)
     if (!room) return null
@@ -174,7 +221,10 @@ export class ImAttentionBridge {
 
   private async onEnvelope(envelope: PeerEnvelope): Promise<void> {
     if (this.closed || envelope.type !== 'peer.dm') return
-    const payload = envelope.payload as PeerDmPayload
+    const payload = envelope.payload
+    const local = this.runtime.identity.node_id
+    const exact = payload.to_node_id !== undefined
+    if (exact && (payload.to_node_id !== local || !payload.room_id || !payload.host_node_id)) return
     if (!payload || typeof payload.content !== 'string' || !payload.from_actor || !payload.to_actor)
       return
     const owner = payload.to_actor
@@ -192,10 +242,23 @@ export class ImAttentionBridge {
         payload.host_node_id,
       )
       if (!room) return
-      channel = roomDmChannel(room.room_id, room.host_node_id, [
-        payload.from_actor,
-        payload.to_actor,
-      ])
+      if (exact) {
+        try {
+          channel = formatImAddress({
+            kind: 'room_dm',
+            room_id: room.room_id,
+            host_node_id: room.host_node_id,
+            participants: [
+              { node_id: envelope.from_node_id, actor: payload.from_actor },
+              { node_id: local, actor: owner },
+            ],
+          })
+        } catch {
+          return
+        }
+      } else {
+        channel = roomDmChannel(room.room_id, room.host_node_id, [payload.from_actor, owner])
+      }
       label = tr('im.room_dm_label', { room: room.name })
     } else {
       channel = peerChannel(envelope.from_node_id, owner)
@@ -203,25 +266,35 @@ export class ImAttentionBridge {
     }
     const createdAt =
       typeof envelope.timestamp === 'string' ? envelope.timestamp : this.now().toISOString()
+    const eventId = exact
+      ? scopedDmId('event', channel, envelope.from_node_id, payload.from_actor, envelope.event_id)
+      : envelope.event_id
+    if (exact && this.mailbox.getMessageByEventId(eventId)) return
     const message = this.mailbox.appendMessage({
       channel_key: channel,
       channel_label: label,
       speaker_kind: 'peer',
-      speaker_id: `${envelope.from_node_id}:${payload.from_actor}`,
+      // The router uses speaker_id as the inbound reply address.
+      speaker_id: exact ? channel : `${envelope.from_node_id}:${payload.from_actor}`,
       speaker_name: payload.from_name || payload.from_actor,
       content: payload.content,
       attachments: payload.attachments ?? [],
       recipient_owner_ids: [owner],
-      message_id: payload.dm_id,
-      event_id: envelope.event_id,
+      message_id: exact
+        ? scopedDmId('msg', channel, envelope.from_node_id, payload.from_actor, payload.dm_id)
+        : payload.dm_id,
+      event_id: eventId,
       created_at: createdAt,
       extra: {
         ...(payload.extra ?? {}),
         im: true,
         ...(direct ? {} : { room_dm: true, room_id: payload.room_id }),
+        ...(exact
+          ? { sender_node_id: envelope.from_node_id, sender_actor: payload.from_actor }
+          : {}),
       },
     })
-    if (message.event_id !== envelope.event_id) return
+    if (message.event_id !== eventId) return
     await this.router.routeInbound(owner, message, {
       is_mention: true,
       is_direct: true,
@@ -425,12 +498,15 @@ export class ImAttentionBridge {
       return room && source ? this.renderRoomMessage(owner, room, source) : undefined
     }
     if (message.channel_key.startsWith('room_dm:')) {
-      return tr('im.room_dm_inbound', {
+      const content = tr('im.room_dm_inbound', {
         room: message.channel_label,
         time: shortLocalTime(message.created_at),
         speaker: message.speaker_name,
         content: message.content,
       })
+      return message.speaker_id === message.channel_key
+        ? `[participant_id=${JSON.stringify(message.channel_key)}]\n${content}`
+        : content
     }
     if (message.channel_key.startsWith('peer:')) {
       const nodeId = message.speaker_id.split(':', 1)[0] ?? ''

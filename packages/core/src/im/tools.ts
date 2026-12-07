@@ -7,7 +7,7 @@ import {
 } from '@virtualbeings/im-proto/wire'
 import type { ImAttachmentManifest } from '@virtualbeings/im-proto/node'
 import type { RoomService, RoomView } from '@virtualbeings/im-proto/node'
-import { roomActions } from '@virtualbeings/im-proto/node'
+import { RoomError, roomActions } from '@virtualbeings/im-proto/node'
 import { tr } from '@coworker/i18n'
 import type { CommunicateDispatchRequest, ConnectionSummary } from '../tools/communicateTools.js'
 import { RootResolver } from '../tools/builtin.js'
@@ -179,14 +179,27 @@ export class ImToolService {
     if (address.kind === 'room_dm') {
       const invalidAddress = () =>
         new Error(tr('im.invalid_address', { target: request.participant_id }))
-      const [left, right] = address.actors
-      if ((left === actor) === (right === actor)) throw invalidAddress()
-      const targetActor = left === actor ? right : left
-      const targetNode = extra['target_node_id']
-      if (targetNode !== undefined && typeof targetNode !== 'string') throw invalidAddress()
-
       const { room_id: roomId, host_node_id: hostNodeId } = address
       const localNodeId = im.identity.node_id
+      let targetActor: string
+      let targetNode = extra['target_node_id']
+      if (targetNode !== undefined && typeof targetNode !== 'string') throw invalidAddress()
+      const exact = 'participants' in address
+      if (exact) {
+        const [left, right] = address.participants
+        const isCaller = (participant: typeof left) =>
+          participant.node_id === localNodeId && participant.actor === actor
+        if (isCaller(left) === isCaller(right)) throw invalidAddress()
+        const other = isCaller(left) ? right : left
+        if (targetNode !== undefined && targetNode !== other.node_id) throw invalidAddress()
+        targetActor = other.actor
+        targetNode = other.node_id
+      } else {
+        const [left, right] = address.actors
+        if ((left === actor) === (right === actor)) throw invalidAddress()
+        targetActor = left === actor ? right : left
+      }
+
       const view = rooms.peek(roomId, hostNodeId, actor)
       const recipients = view?.members.filter(
         (member) =>
@@ -211,6 +224,38 @@ export class ImToolService {
       }
       if (!request.message && !request.attachments?.length)
         throw new Error(tr('im.dm_message_required'))
+      const peer = await im.peers.getExplicit(to.node_id)
+      if (!peer && (await im.peers.get(to.node_id))?.enabled === false) throw invalidAddress()
+      if (!peer || (peer.actors && !peer.actors.includes(targetActor))) {
+        if (request.attachments?.length) {
+          throw new Error(
+            tr('im.action_rejected', {
+              code: 'unsupported_attachment',
+              detail: request.participant_id,
+            }),
+          )
+        }
+        if (!request.message.trim()) throw new Error(tr('im.dm_message_required'))
+        try {
+          await im.sendRoomDm(
+            {
+              room_id: roomId,
+              host_node_id: hostNodeId,
+              to_node_id: to.node_id,
+              to_actor: targetActor,
+            },
+            actor,
+            request.message,
+          )
+        } catch (error) {
+          if (!(error instanceof RoomError)) throw error
+          throw new Error(
+            tr('im.action_rejected', { code: error.code, detail: request.participant_id }),
+            { cause: error },
+          )
+        }
+        return tr('im.dm_sent', { target: request.participant_id })
+      }
       return this.sendDm(
         im,
         actor,
@@ -220,7 +265,7 @@ export class ImToolService {
         request,
         waitMs,
         workspaceRoot,
-        { roomId, hostNodeId },
+        { roomId, hostNodeId, exact },
       )
     }
     const roomId = address.kind === 'space' ? address.space_id : address.room_id
@@ -309,7 +354,7 @@ export class ImToolService {
     request: CommunicateDispatchRequest,
     waitMs: number,
     workspaceRoot?: string,
-    roomScope?: { roomId: string; hostNodeId: string },
+    roomScope?: { roomId: string; hostNodeId: string; exact: boolean },
   ): Promise<string> {
     const attachments = await this.prepareAttachments(im, request.attachments, workspaceRoot, {
       targetNodeId,
@@ -322,7 +367,13 @@ export class ImToolService {
       to_actor: targetActor,
       content: request.message,
       attachments,
-      ...(roomScope ? { room_id: roomScope.roomId, host_node_id: roomScope.hostNodeId } : {}),
+      ...(roomScope
+        ? {
+            room_id: roomScope.roomId,
+            host_node_id: roomScope.hostNodeId,
+            ...(roomScope.exact ? { to_node_id: targetNodeId } : {}),
+          }
+        : {}),
       extra: { auto_generated: true },
     }
     const result = await im.sendEvent([targetNodeId], 'peer.dm', payload, 'chat', waitMs)

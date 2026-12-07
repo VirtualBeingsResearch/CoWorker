@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { tr } from '@coworker/i18n'
+import { RoomError } from '@virtualbeings/im-proto/node'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImRuntime } from '../src/im/runtime.js'
 import { ImToolService } from '../src/im/tools.js'
@@ -13,7 +14,20 @@ const main = { actor: 'main', node_id: localNode }
 const target = { actor: 'reviewer', node_id: firstPeer }
 const secondTarget = { ...target, node_id: secondPeer }
 
-function setup(members = [main, target], allowMemberDm = true) {
+function setup(
+  members = [main, target],
+  allowMemberDm = true,
+  pairedNodes = [firstPeer, secondPeer],
+) {
+  const getPeer = vi.fn(async (node: string) =>
+    pairedNodes.includes(node)
+      ? { paired: true, enabled: true, actors: ['reviewer', 'main', 'sprite:reviewer'] }
+      : undefined,
+  )
+  const sendRoomDm = vi.fn<ImRuntime['sendRoomDm']>(async () => ({
+    event_id: 'routed-id',
+    status: 'sent',
+  }))
   const authorizeMemberDm = vi.fn(async () => allowMemberDm)
   const peek = vi.fn(() => ({ members, allow_member_dm: true }))
   const sendEvent = vi.fn<ImRuntime['sendEvent']>(async () => ({
@@ -28,6 +42,8 @@ function setup(members = [main, target], allowMemberDm = true) {
     settings: () => ({ wait_timeout_ms: 2000 }),
     rooms: { peek, authorizeMemberDm },
     attachments: { prepareFile, uploadToTarget },
+    peers: { get: async () => undefined, getExplicit: getPeer },
+    sendRoomDm,
     sendEvent,
   } as unknown as ImRuntime
   const tool = new ImToolService({ resolveContext: () => ({ im }) })
@@ -37,6 +53,8 @@ function setup(members = [main, target], allowMemberDm = true) {
     tool,
     send,
     sendEvent,
+    sendRoomDm,
+    getPeer,
     peek,
     authorizeMemberDm,
     prepareFile,
@@ -155,6 +173,94 @@ describe('room DM recipient selection', () => {
       },
     )
     expect(uploadToTarget).toHaveBeenCalledExactlyOnceWith(preparedAttachment)
+  })
+
+  it('routes exact replies to the unpaired node even when both participants use the same actor name', async () => {
+    const exact = `room_dm:planning@${hostNode}:${localNode}:main:${secondPeer}:main`
+    const { send, sendEvent, sendRoomDm, getPeer, authorizeMemberDm } = setup(
+      [main, { actor: 'main', node_id: firstPeer }, { actor: 'main', node_id: secondPeer }],
+      true,
+      [firstPeer],
+    )
+    await expect(send(exact, { target_node_id: firstPeer })).rejects.toThrow(invalidAddress(exact))
+    await expect(send(exact)).resolves.toBe(tr('im.dm_sent', { target: exact }))
+    expect(getPeer).toHaveBeenCalledExactlyOnceWith(secondPeer)
+    expect(authorizeMemberDm).toHaveBeenCalledExactlyOnceWith(
+      'planning',
+      localNode,
+      secondPeer,
+      'main',
+      'main',
+      hostNode,
+    )
+    expect(sendRoomDm).toHaveBeenCalledExactlyOnceWith(
+      {
+        room_id: 'planning',
+        host_node_id: hostNode,
+        to_node_id: secondPeer,
+        to_actor: 'main',
+      },
+      'main',
+      'Review this draft',
+    )
+    expect(sendEvent).not.toHaveBeenCalled()
+  })
+
+  it('requires the caller’s exact node in an exact address and preserves the paired reply path', async () => {
+    const sprite = { actor: 'sprite:reviewer', node_id: firstPeer }
+    const { send, sendEvent, sendRoomDm, authorizeMemberDm } = setup([main, sprite])
+    const wrong = `room_dm:planning@${hostNode}:${secondPeer}:main:${firstPeer}:sprite%3Areviewer`
+    await expect(send(wrong)).rejects.toThrow(invalidAddress(wrong))
+    expect(authorizeMemberDm).not.toHaveBeenCalled()
+    const correct = `room_dm:planning@${hostNode}:${firstPeer}:sprite%3Areviewer:${localNode}:main`
+    await send(correct)
+    expect(sendRoomDm).not.toHaveBeenCalled()
+    expect(sendEvent).toHaveBeenCalledExactlyOnceWith(
+      [firstPeer],
+      'peer.dm',
+      expect.objectContaining({
+        room_id: 'planning',
+        host_node_id: hostNode,
+        to_actor: 'sprite:reviewer',
+        to_node_id: firstPeer,
+      }),
+      'chat',
+      2000,
+    )
+  })
+
+  it('uses the Host for an unpaired legacy recipient and rejects attachments before reading files', async () => {
+    const { tool, send, sendEvent, sendRoomDm, prepareFile } = setup([main, target], true, [])
+    await expect(
+      tool.send('main', 'Main', {
+        participant_id: roomAddress,
+        message: 'Message',
+        attachments: [{ path: 'imTools.test.ts' }],
+      }),
+    ).rejects.toThrow('unsupported_attachment')
+    expect(prepareFile).not.toHaveBeenCalled()
+    expect(sendRoomDm).not.toHaveBeenCalled()
+    expect(sendEvent).not.toHaveBeenCalled()
+    await send(roomAddress)
+    expect(sendRoomDm).toHaveBeenCalledExactlyOnceWith(
+      {
+        room_id: 'planning',
+        host_node_id: hostNode,
+        to_actor: 'reviewer',
+        to_node_id: firstPeer,
+      },
+      'main',
+      'Review this draft',
+    )
+  })
+
+  it('reports Host delivery failures without trying a direct send', async () => {
+    const { send, sendEvent, sendRoomDm } = setup([main, target], true, [])
+    sendRoomDm.mockRejectedValueOnce(new RoomError('upstream_unreachable'))
+    await expect(send(roomAddress)).rejects.toThrow(
+      tr('im.action_rejected', { code: 'upstream_unreachable', detail: roomAddress }),
+    )
+    expect(sendEvent).not.toHaveBeenCalled()
   })
 
   it('preserves unscoped peer DMs', async () => {

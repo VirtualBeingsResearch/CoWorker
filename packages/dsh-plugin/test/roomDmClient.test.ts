@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createImApi, errorCode, type ConnectionRpc } from '../src/client/api.js'
 import { conversationRows, dmKey } from '../src/client/conversations.js'
-import { hasUnreadDm, markLocalRead, noteIncomingDm } from '../src/client/localRead.js'
+import {
+  hasUnreadDm,
+  markLocalRead,
+  noteIncomingDm,
+  type LocalRead,
+} from '../src/client/localRead.js'
 import {
   canOpenRoomDm,
   projectRoomDmThreads,
@@ -116,7 +121,7 @@ describe('room private chat client', () => {
       ['host-b/room', [secondHost]],
     ])
     expect(projection.inbound).toEqual([first, secondHost, secondNode])
-    const unread = projection.inbound.reduce(
+    const unread = projection.inbound.reduce<LocalRead>(
       (current, message) => noteIncomingDm(current, roomDmKey(message), message),
       new Map(),
     )

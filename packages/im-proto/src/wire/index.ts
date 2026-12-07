@@ -435,6 +435,7 @@ export interface EncryptedAttachmentTransfer {
   manifest: EncryptedAttachment
   encrypted_chunks: EncryptedAttachmentTransferChunk[]
 }
+type RoomDmParticipant = { node_id: string; actor: string }
 export type ImAddress =
   /** Local extension: a node-only address. */
   | { kind: 'node'; node_id: string }
@@ -442,7 +443,9 @@ export type ImAddress =
   | { kind: 'room'; room_id: string; host_node_id?: string }
   | { kind: 'space'; space_id: string; host_node_id: string }
   | { kind: 'invite'; invite_id: string }
-  | { kind: 'room_dm'; room_id: string; host_node_id: string; actors: [string, string] }
+  | ({ kind: 'room_dm'; room_id: string; host_node_id: string } & (
+      { actors: [string, string] } | { participants: [RoomDmParticipant, RoomDmParticipant] }
+    ))
   /** Local extension: control-plane address. */
   | { kind: 'control' }
 export type ImA2aPeerExtensionParams = ImNodeIdentityPublic
@@ -2314,16 +2317,27 @@ function validateAddress(address: ImAddress): void {
       if (!nonEmpty(address.invite_id) || address.invite_id.includes(':'))
         throw new TypeError('invalid invite address')
       break
-    case 'room_dm':
-      if (
-        !validRoomId(address.room_id) ||
-        !validNodeId(address.host_node_id) ||
+    case 'room_dm': {
+      if (!validRoomId(address.room_id) || !validNodeId(address.host_node_id))
+        throw new TypeError('invalid room DM address')
+      if ('participants' in address) {
+        const [first, second] = address.participants
+        if (
+          address.participants.length !== 2 ||
+          !address.participants.every(
+            ({ node_id, actor }) => validNodeId(node_id) && validRoomDmActor(actor),
+          ) ||
+          (first.node_id === second.node_id && first.actor === second.actor)
+        )
+          throw new TypeError('invalid room DM participants')
+      } else if (
         address.actors.length !== 2 ||
         !address.actors.every((actor) => ADDRESS_ACTOR.test(actor))
       ) {
         throw new TypeError('invalid room DM address')
       }
       break
+    }
     case 'control':
       break
   }
@@ -2342,8 +2356,16 @@ export function formatImAddress(address: ImAddress): string {
       return `space:${address.space_id}@${address.host_node_id}`
     case 'invite':
       return `invite:${address.invite_id}`
-    case 'room_dm':
-      return `room_dm:${address.room_id}@${address.host_node_id}:${address.actors[0]}:${address.actors[1]}`
+    case 'room_dm': {
+      const prefix = `room_dm:${address.room_id}@${address.host_node_id}`
+      if ('participants' in address) {
+        const sides = address.participants
+          .map(({ node_id, actor }) => `${node_id}:${encodeURIComponent(actor)}`)
+          .sort()
+        return `${prefix}:${sides.join(':')}`
+      }
+      return `${prefix}:${address.actors[0]}:${address.actors[1]}`
+    }
     case 'control':
       return 'im:control'
   }
@@ -2368,17 +2390,43 @@ export function parseImAddress(value: string): ImAddress {
     return { kind: 'node', node_id }
   }
   if (value.startsWith('room_dm:')) {
-    const match =
-      /^room_dm:([a-z0-9][a-z0-9_-]{0,47})@(im_[A-Za-z0-9_-]{12}):([A-Za-z0-9][A-Za-z0-9_.@/-]{0,127}):([A-Za-z0-9][A-Za-z0-9_.@/-]{0,127})$/.exec(
-        value,
-      )
-    if (!match) throw new TypeError('invalid room DM address')
-    return {
-      kind: 'room_dm',
-      room_id: match[1]!,
-      host_node_id: match[2]!,
-      actors: [match[3]!, match[4]!],
+    const [scope, ...parts] = value.slice('room_dm:'.length).split(':')
+    const [room_id, host_node_id, ...extra] = scope!.split('@')
+    if (extra.length || !validRoomId(room_id) || !validNodeId(host_node_id))
+      throw new TypeError('invalid room DM address')
+    if (parts.length === 2) {
+      const actors = parts as [string, string]
+      if (actors.every((actor) => ADDRESS_ACTOR.test(actor)))
+        return { kind: 'room_dm', room_id, host_node_id, actors }
     }
+    if (parts.length === 4) {
+      const [firstNode, firstActor, secondNode, secondActor] = parts as [
+        string,
+        string,
+        string,
+        string,
+      ]
+      // Percent encoding keeps Actor delimiters (including `sprite:`) out of the grammar.
+      const decodeActor = (encoded: string) => {
+        if (encoded.length > 128 * 9) throw new TypeError('invalid room DM participant')
+        const actor = decodeURIComponent(encoded)
+        if (encodeURIComponent(actor) !== encoded)
+          throw new TypeError('invalid room DM participant')
+        return actor
+      }
+      const address: ImAddress = {
+        kind: 'room_dm',
+        room_id,
+        host_node_id,
+        participants: [
+          { node_id: firstNode, actor: decodeActor(firstActor) },
+          { node_id: secondNode, actor: decodeActor(secondActor) },
+        ],
+      }
+      validateAddress(address)
+      return address
+    }
+    throw new TypeError('invalid room DM address')
   }
   if (value.startsWith('room:')) {
     const match = /^room:([a-z0-9][a-z0-9_-]{0,47})(?:@(im_[A-Za-z0-9_-]{12}))?$/.exec(value)

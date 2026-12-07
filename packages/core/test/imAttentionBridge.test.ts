@@ -12,7 +12,13 @@ import {
   type ImRuntime,
 } from '../src/index.js'
 import type { NodeEvent, RoomMessage, RoomView } from '@virtualbeings/im-proto/node'
+import type { PeerEnvelope } from '@virtualbeings/im-proto/wire'
 import { ImAttentionBridge } from '../src/im/attentionBridge.js'
+
+const localNode = 'im_aaaaaaaaaaaa'
+const hostNode = 'im_bbbbbbbbbbbb'
+const remoteNode = 'im_cccccccccccc'
+const otherRemote = 'im_dddddddddddd'
 
 const cleanups: Array<() => void> = []
 
@@ -36,7 +42,7 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
   router.registerOwner({ ownerId: 'main', shortTerm, inbox, scorer, getIsSleeping: () => false })
   const room = {
     room_id: 'room-a',
-    host_node_id: 'remote-node',
+    host_node_id: hostNode,
     actor: 'main',
     name: 'Project room',
     kind: 'group',
@@ -66,22 +72,44 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
   }
   room.messages = [message]
   const onEvents: Array<(event: NodeEvent) => void | Promise<void>> = []
+  const onEnvelopes: Array<(envelope: PeerEnvelope) => void | Promise<void>> = []
+  const available = new Set([remoteNode, otherRemote])
   const runtime = {
-    identity: { node_id: 'local-node' },
+    identity: { node_id: localNode },
     actors: () => ['main'],
     settings: () => ({ max_auto_hops: 0 }),
     onEvent: (listener: (event: NodeEvent) => void | Promise<void>) => {
       onEvents.push(listener)
       return () => {}
     },
-    onEnvelope: () => () => {},
+    onEnvelope: (listener: (envelope: PeerEnvelope) => void | Promise<void>) => {
+      onEnvelopes.push(listener)
+      return () => {}
+    },
     rooms: {
       peek: () => room,
+      memberDmRoomView: (
+        id: string,
+        source: string,
+        target: string,
+        from: string,
+        to: string,
+        host?: string,
+      ) =>
+        id === room.room_id &&
+        (host === undefined || host === hostNode) &&
+        available.has(source) &&
+        target === localNode &&
+        from === 'main' &&
+        to === 'main' &&
+        room.allow_member_dm
+          ? room
+          : undefined,
       list: () => [room],
       peekInvites: () => [],
     },
   } as unknown as ImRuntime
-  const channel = 'room:room-a@remote-node'
+  const channel = `room:room-a@${hostNode}`
   if (mode) mailbox.setChannelMode('main', channel, mode)
   const bridge = new ImAttentionBridge({ runtime, router, mailbox })
   cleanups.push(() => {
@@ -102,7 +130,27 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
       })
     }
   }
-  return { mailbox, inbox, emit, channel }
+  const receiveDm = async (origin: string, target?: string, roomScoped = true) => {
+    const event: PeerEnvelope = {
+      protocol_version: 1,
+      event_id: 'shared-dm-event',
+      type: 'peer.dm',
+      from_node_id: origin,
+      timestamp: '2025-01-01T12:00:00.000Z',
+      signature: 'fixture',
+      payload: {
+        dm_id: 'shared-dm-id',
+        from_actor: 'main',
+        to_actor: 'main',
+        from_name: 'Remote',
+        content: 'Private text',
+        ...(roomScoped ? { room_id: room.room_id, host_node_id: hostNode } : {}),
+        ...(target !== undefined ? { to_node_id: target } : {}),
+      },
+    }
+    for (const listener of onEnvelopes) await listener(event)
+  }
+  return { mailbox, inbox, emit, channel, receiveDm, router, room, available }
 }
 
 describe('ImAttentionBridge room defaults', () => {
@@ -118,5 +166,49 @@ describe('ImAttentionBridge room defaults', () => {
     await emit()
     expect(mailbox.getCursor('main', channel).attention_mode).toBe('immediate')
     expect(inbox.size).toBe(1)
+  })
+})
+
+describe('ImAttentionBridge room private replies', () => {
+  it('separates same-name remote actors and exposes an exact reply address', async () => {
+    const { mailbox, inbox, receiveDm, room } = setup()
+    room.history_visible_from_seq = 35
+    const first = `room_dm:room-a@${hostNode}:${localNode}:main:${remoteNode}:main`
+    const second = `room_dm:room-a@${hostNode}:${localNode}:main:${otherRemote}:main`
+    mailbox.setChannelMode('main', first, 'immediate')
+    mailbox.setChannelMode('main', second, 'immediate')
+    const observed: string[] = []
+    inbox.addObserver((event) => observed.push(`${event.participant_id}\n${event.content}`))
+    await receiveDm(remoteNode, otherRemote)
+    await receiveDm(remoteNode, localNode, false)
+    expect(observed).toEqual([])
+    await receiveDm(remoteNode, localNode)
+    await receiveDm(remoteNode, localNode)
+    await receiveDm(otherRemote, localNode)
+    expect(observed).toEqual([
+      expect.stringContaining(`${first}\n[participant_id=${JSON.stringify(first)}]`),
+      expect.stringContaining(`${second}\n[participant_id=${JSON.stringify(second)}]`),
+    ])
+    const firstRows = mailbox.listMessages(first)
+    const secondRows = mailbox.listMessages(second)
+    expect(firstRows).toMatchObject([{ seq: 1, extra: { sender_node_id: remoteNode } }])
+    expect(secondRows).toMatchObject([{ seq: 1, extra: { sender_node_id: otherRemote } }])
+    expect(firstRows[0]!.message_id).not.toBe(secondRows[0]!.message_id)
+    expect(firstRows[0]!.event_id).not.toBe(secondRows[0]!.event_id)
+  })
+
+  it('removes unread access when an exact member disappears and preserves legacy inbox keys', async () => {
+    const { mailbox, receiveDm, router, available } = setup()
+    const exact = `room_dm:room-a@${hostNode}:${localNode}:main:${remoteNode}:main`
+    mailbox.setChannelMode('main', exact, 'badge')
+    await receiveDm(remoteNode, localNode)
+    expect(router.listUnread('main').map(({ channel_key }) => channel_key)).toContain(exact)
+    available.delete(remoteNode)
+    expect(router.listUnread('main').map(({ channel_key }) => channel_key)).not.toContain(exact)
+    available.add(remoteNode)
+    await receiveDm(remoteNode)
+    expect(mailbox.listMessages(`room_dm:room-a@${hostNode}:main:main`)).toMatchObject([
+      { speaker_id: `${remoteNode}:main`, message_id: 'shared-dm-id', event_id: 'shared-dm-event' },
+    ])
   })
 })

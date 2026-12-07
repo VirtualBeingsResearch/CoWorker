@@ -4,6 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decodePairingBundle } from '@virtualbeings/im-proto/wire'
 import { afterEach, expect, it } from 'vitest'
+import { ImAttentionBridge } from '../../core/src/im/attentionBridge.js'
+import { ImToolService } from '../../core/src/im/tools.js'
+import {
+  AttentionRouter,
+  HeuristicAttentionScorer,
+  InboxWatcher,
+  MailboxStore,
+  ShortTermMemory,
+} from '../../core/src/index.js'
 import { createImRuntime } from '../../core/src/im/runtime.js'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
 
@@ -50,7 +59,11 @@ async function localCoworker() {
       res
         .writeHead(result.status === 'rejected' ? 422 : 202, { 'content-type': 'application/json' })
         .end(JSON.stringify({ accepted: result.status !== 'rejected', status: result.status }))
-    })().catch(() => res.writeHead(401).end())
+    })().catch((error: unknown) => {
+      const status =
+        error && typeof error === 'object' && 'status' in error ? Number(error.status) : 500
+      res.writeHead(status).end()
+    })
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -318,6 +331,143 @@ it('delivers sealed private text between unpaired room members through their sha
   ).rejects.toMatchObject({ code: 'dm_not_allowed' })
   expect(alice.listRoomDmPreviews().latest).toEqual([])
 }, 15000)
+
+it.each(['DSH', 'CoWorker'] as const)(
+  'exchanges room-scoped text between DSH and CoWorker via a %s Host',
+  async (kind) => {
+    const human = (await localHuman()).runtime
+    const agent = await localCoworker()
+    const humanHost = kind === 'DSH' ? (await localHuman()).runtime : undefined
+    const agentHost = kind === 'CoWorker' ? await localCoworker() : undefined
+    const hostNodeId = humanHost?.identity().nodeId ?? agentHost!.identity.node_id
+    const humanId = human.identity().nodeId
+    const agentId = agent.identity.node_id
+    const roomId = 'human-agent-private'
+    if (humanHost) {
+      await humanHost.addPairing(human.identity().pairingCode)
+      await human.addPairing(humanHost.identity().pairingCode)
+      await humanHost.addPairing(await agent.pairingCode())
+      await agent.peers.addCode(humanHost.identity().pairingCode)
+      await humanHost.createRoom({ kind: 'group', room_id: roomId, name: 'Human and agent' })
+      expect(
+        await humanHost.roomAction(roomId, hostNodeId, 'room.settings', { allow_member_dm: true }),
+      ).toMatchObject({ status: 'accepted' })
+    } else {
+      await agentHost!.peers.addCode(human.identity().pairingCode)
+      await human.addPairing(await agentHost!.pairingCode())
+      await agentHost!.peers.addCode(await agent.pairingCode())
+      await agent.peers.addCode(await agentHost!.pairingCode())
+      await agentHost!.rooms.create({
+        kind: 'group',
+        room_id: roomId,
+        name: 'Human and agent',
+        actor: 'main',
+      })
+      expect(
+        await agentHost!.rooms.action({
+          room_id: roomId,
+          host_node_id: hostNodeId,
+          actor: 'main',
+          action: 'room.settings',
+          params: { allow_member_dm: true },
+        }),
+      ).toMatchObject({ status: 'accepted' })
+    }
+    async function invite(nodeId: string, actor: string) {
+      const input = {
+        room_id: roomId,
+        host_node_id: hostNodeId,
+        target_node_id: nodeId,
+        target_actor: actor,
+        mode: 'opt_in' as const,
+      }
+      return humanHost
+        ? humanHost.issueRoomInvite(input)
+        : agentHost!.rooms.issueInvite({ ...input, actor: 'main' })
+    }
+    expect(await invite(humanId, 'default')).toMatchObject({ status: 'accepted' })
+    expect(
+      await human.respondRoomInvite(human.listRoomInvites()[0]!.ticket.invite_id, 'accept'),
+    ).toMatchObject({ status: 'joined' })
+    expect(await invite(agentId, 'main')).toMatchObject({ status: 'accepted' })
+    expect(
+      await agent.rooms.respondInvite(
+        agent.rooms.peekInvites('main')[0]!.ticket.invite_id,
+        'main',
+        'accept',
+      ),
+    ).toMatchObject({ status: 'joined' })
+    await expect
+      .poll(() =>
+        human
+          .listRooms()[0]
+          ?.members.some((member) => member.node_id === agentId && member.room_dm_key_available),
+      )
+      .toBe(true)
+    expect(human.listRooms()[0]?.member_dm_via_host).toBe(true)
+    expect(await agent.peers.get(humanId)).toBeUndefined()
+    expect(human.listPeers().map((peer) => peer.nodeId)).toEqual([hostNodeId])
+    const mailbox = new MailboxStore(':memory:')
+    const memory = new ShortTermMemory(':memory:')
+    const inbox = new InboxWatcher()
+    const router = new AttentionRouter({ mailbox })
+    const scorerDir = await mkdtemp(join(tmpdir(), 'dsh-room-dm-scorer-'))
+    cleanups.push(() => rm(scorerDir, { recursive: true, force: true }))
+    router.registerOwner({
+      ownerId: 'main',
+      shortTerm: memory,
+      inbox,
+      scorer: new HeuristicAttentionScorer({ ownerId: 'main', dataDir: scorerDir }),
+    })
+    const bridge = new ImAttentionBridge({ runtime: agent, router, mailbox })
+    cleanups.push(async () => {
+      bridge.close()
+      router.shutdown()
+      mailbox.close()
+      memory.close()
+    })
+    const received: unknown[] = []
+    const hostReceived: unknown[] = []
+    agentHost?.onEnvelope((event) => {
+      if (event.type === 'peer.dm') hostReceived.push(event.payload)
+    })
+    agent.onEnvelope((event) => {
+      if (event.type === 'peer.dm') received.push(event.payload)
+    })
+    const scope = { hostNodeId, roomId, peerNodeId: agentId, actorId: 'main' }
+    expect(await human.sendRoomDm(scope, 'Review the plan')).toMatchObject({ status: 'sent' })
+    expect(received).toMatchObject([
+      {
+        room_id: roomId,
+        host_node_id: hostNodeId,
+        to_node_id: agentId,
+        from_actor: 'default',
+        to_actor: 'main',
+        content: 'Review the plan',
+      },
+    ])
+    const [inbound] = inbox.getPending()
+    expect(inbound?.participant_id).toContain(`room_dm:${roomId}@${hostNodeId}:`)
+    expect(mailbox.listMessages(inbound!.participant_id, { ownerId: 'main' })).toMatchObject([
+      { content: 'Review the plan' },
+    ])
+    expect(mailbox.listMessages(inbound!.participant_id, { ownerId: 'sprite:other' })).toEqual([])
+    const tool = new ImToolService({ resolveContext: () => ({ im: agent }) })
+    expect(
+      await tool.send('main', 'Agent', {
+        participant_id: inbound!.participant_id,
+        message: 'I reviewed it',
+      }),
+    ).toBeTruthy()
+    expect(human.listRoomDmMessages(scope)).toMatchObject([
+      { text: 'Review the plan', direction: 'outbound' },
+      { text: 'I reviewed it', direction: 'inbound' },
+    ])
+    expect(hostReceived).toEqual([])
+    if (humanHost) expect(humanHost.listRoomDmPreviews()).toEqual({ latest: [], inbound: [] })
+  },
+  15000,
+)
 
 it('uses protocol-backed membership, directed voice and private attachment references between human nodes', async () => {
   const left = (await localHuman()).runtime
