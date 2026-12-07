@@ -171,6 +171,24 @@ function options(value: unknown): value is WorkbenchModelOptions {
   return record(value) && isCatalog(value.providers) && isCatalog(value.models)
 }
 
+type InstanceSettingsDraft = { name?: string; entryPoint?: string }
+
+export function instanceSettingsPatch(
+  stored: { name: string; entryPoint?: string },
+  draft: InstanceSettingsDraft,
+): { name?: string; entryPoint?: string | null } {
+  const name = draft.name?.trim()
+  const entryPoint = draft.entryPoint?.trim()
+  return {
+    ...(name !== undefined && name !== stored.name ? { name } : {}),
+    ...(stored.entryPoint !== undefined &&
+    entryPoint !== undefined &&
+    entryPoint !== stored.entryPoint
+      ? { entryPoint: entryPoint || null }
+      : {}),
+  }
+}
+
 export function createWorkbenchApi(call: Call) {
   const action = async (
     method: string,

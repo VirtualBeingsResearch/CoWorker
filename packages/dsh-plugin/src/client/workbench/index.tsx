@@ -8,7 +8,7 @@ import {
   type WorkbenchStatus,
 } from '../../host/workbench/contracts.js'
 
-import { createWorkbenchApi, type LocalStatus } from './api.js'
+import { createWorkbenchApi, instanceSettingsPatch, type LocalStatus } from './api.js'
 export { createWorkbenchApi } from './api.js'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
@@ -472,10 +472,8 @@ function WorkbenchInstancePanel({
     token: string
   }>()
   const [settings, setSettings] = useState(false)
-  const [name, setName] = useState(() => instanceName(instance, t))
-  const [entryPoint, setEntryPoint] = useState(() =>
-    instance.kind === 'local' ? (instance.entryPoint ?? '') : '',
-  )
+  const [nameDraft, setNameDraft] = useState<string>()
+  const [entryDraft, setEntryDraft] = useState<string>()
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [disconnectBinding, setDisconnectBinding] = useState<{
     origin: string
@@ -555,6 +553,15 @@ function WorkbenchInstancePanel({
   const localCanStart = local?.state === 'stopped' || local?.state === 'failed'
   const canEdit = instance.kind === 'remote' || localCanStart
   const storedEntry = instance.kind === 'local' ? (instance.entryPoint ?? '') : ''
+  const storedName = instanceName(instance, t)
+  const name = nameDraft ?? storedName
+  const entryPoint = entryDraft ?? storedEntry
+  const settingsPatch = instanceSettingsPatch(
+    { name: storedName, ...(instance.kind === 'local' ? { entryPoint: storedEntry } : {}) },
+    { name: nameDraft, entryPoint: entryDraft },
+  )
+  const canSaveSettings =
+    canEdit && !pending && Boolean(name.trim()) && Object.keys(settingsPatch).length > 0
   function pairStatus(value: PairState) {
     if (value === 'idle') return null
     return (
@@ -959,8 +966,8 @@ function WorkbenchInstancePanel({
             type="button"
             aria-expanded={settings}
             onClick={() => {
-              setName(instanceName(instance, t))
-              setEntryPoint(storedEntry)
+              setNameDraft(undefined)
+              setEntryDraft(undefined)
               setConfirmRemove(false)
               setSettings(!settings)
             }}
@@ -983,19 +990,10 @@ function WorkbenchInstancePanel({
                 className="cwwb-fields"
                 onSubmit={async (event) => {
                   event.preventDefault()
-                  if (!canEdit || pending) return
+                  if (!canSaveSettings) return
                   const form = event.currentTarget
                   const response = await run((signal) =>
-                    api.updateInstance(
-                      instance.id,
-                      {
-                        ...(name.trim() === instanceName(instance, t) ? {} : { name: name.trim() }),
-                        ...(instance.kind === 'local' && entryPoint.trim() !== storedEntry
-                          ? { entryPoint: entryPoint.trim() || null }
-                          : {}),
-                      },
-                      signal,
-                    ),
+                    api.updateInstance(instance.id, settingsPatch, signal),
                   )
                   if (response) {
                     const document = form.ownerDocument
@@ -1015,7 +1013,7 @@ function WorkbenchInstancePanel({
                     maxLength={80}
                     value={name}
                     disabled={pending || !canEdit}
-                    onChange={(event) => setName(event.target.value)}
+                    onChange={(event) => setNameDraft(event.target.value)}
                   />
                 </label>
                 {instance.kind === 'local' && (
@@ -1025,21 +1023,13 @@ function WorkbenchInstancePanel({
                       <input
                         value={entryPoint}
                         disabled={pending || !canEdit}
-                        onChange={(event) => setEntryPoint(event.target.value)}
+                        onChange={(event) => setEntryDraft(event.target.value)}
                       />
                     </label>
                     <p className="cwwb-muted">{t('workbench.entryHelp')}</p>
                   </>
                 )}
-                <button
-                  type="submit"
-                  disabled={
-                    pending ||
-                    !canEdit ||
-                    !name.trim() ||
-                    (name.trim() === instanceName(instance, t) && entryPoint.trim() === storedEntry)
-                  }
-                >
+                <button type="submit" disabled={!canSaveSettings}>
                   {t('workbench.saveSettings')}
                 </button>
               </form>

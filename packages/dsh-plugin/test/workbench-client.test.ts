@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { createWorkbenchApi } from '../src/client/workbench/api.js'
+import { createWorkbenchApi, instanceSettingsPatch } from '../src/client/workbench/api.js'
 import type { WorkbenchStatus } from '../src/host/workbench/contracts.js'
 
 const signal = new AbortController().signal
@@ -46,6 +46,21 @@ it('targets each instance operation explicitly', async () => {
     ['workbench.disableCommands', { instanceId }, signal],
     ['workbench.removeInstance', { instanceId }, signal],
   ])
+})
+
+it('saves only edited settings after another client updates the instance', async () => {
+  const call = vi.fn(async () => status)
+  const api = createWorkbenchApi(call)
+  const latest = { name: 'Updated elsewhere', entryPoint: '/new/cli.js' }
+  await api.updateInstance(instanceId, instanceSettingsPatch(latest, { name: ' Renamed ' }), signal)
+  await api.updateInstance(instanceId, instanceSettingsPatch(latest, { entryPoint: ' ' }), signal)
+  expect(call.mock.calls).toEqual([
+    ['workbench.updateInstance', { instanceId, name: 'Renamed' }, signal],
+    ['workbench.updateInstance', { instanceId, entryPoint: null }, signal],
+  ])
+  expect(instanceSettingsPatch(latest, {})).toEqual({})
+  expect(instanceSettingsPatch(latest, { name: ' Updated elsewhere ' })).toEqual({})
+  expect(instanceSettingsPatch({ name: 'Remote' }, { entryPoint: '/ignored/cli.js' })).toEqual({})
 })
 
 it('accepts aggregated pending review counts across multiple local instances', async () => {
