@@ -43,7 +43,7 @@ function changedTarget<T>(
 
 function canRestoreFocus(control: HTMLElement): boolean {
   const document = control.ownerDocument
-  return document.activeElement === control || document.activeElement === document.body
+  return control.contains(document.activeElement) || document.activeElement === document.body
 }
 
 function instancesFor(data: WorkbenchStatus, t: Translate): WorkbenchInstanceStatus[] {
@@ -523,6 +523,7 @@ function WorkbenchInstancePanel({
   onReviewFocus: () => void
 }) {
   const reviewHeading = useRef<HTMLHeadingElement>(null)
+  const localHeading = useRef<HTMLHeadingElement>(null)
   const expiryFormat = useMemo(() => {
     const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'medium' }
     try {
@@ -637,6 +638,11 @@ function WorkbenchInstancePanel({
   )
   const canSaveSettings =
     canEdit && !pending && Boolean(name.trim()) && Object.keys(settingsPatch).length > 0
+  function stopLocal(control: HTMLButtonElement) {
+    if (pending) return
+    if (canRestoreFocus(control)) localHeading.current?.focus()
+    void run((signal) => api.stop(signal, instanceId))
+  }
   function pairStatus(value: PairState) {
     if (value === 'idle') return null
     return (
@@ -679,7 +685,9 @@ function WorkbenchInstancePanel({
       {local && (
         <>
           <div className="cwwb-row">
-            <h2 id={localTitle}>{instanceName(instance, t)}</h2>
+            <h2 ref={localHeading} id={localTitle} tabIndex={-1}>
+              {instanceName(instance, t)}
+            </h2>
             <strong role="status">{t(`workbench.state.${local.state}`)}</strong>
           </div>
           {local.failure && (
@@ -691,7 +699,7 @@ function WorkbenchInstancePanel({
             <button
               type="button"
               disabled={pending}
-              onClick={() => void run((signal) => api.stop(signal, instanceId))}
+              onClick={(event) => stopLocal(event.currentTarget)}
             >
               {t('workbench.stop')}
             </button>
@@ -712,12 +720,14 @@ function WorkbenchInstancePanel({
               className="cwwb-fields"
               onSubmit={(event) => {
                 event.preventDefault()
+                if (pending) return
                 const payload = {
                   ...(localToken ? { adminToken: localToken } : {}),
                   background: multi,
                   ...(useModel ? { model: { provider, model: selectedModel } } : {}),
                 }
                 setLocalToken('')
+                if (canRestoreFocus(event.currentTarget)) localHeading.current?.focus()
                 void run((signal) => api.start(payload, signal, instanceId))
               }}
             >
@@ -821,7 +831,7 @@ function WorkbenchInstancePanel({
                 <button
                   type="button"
                   disabled={pending}
-                  onClick={() => void run((signal) => api.stop(signal, instanceId))}
+                  onClick={(event) => stopLocal(event.currentTarget)}
                 >
                   {t('workbench.stop')}
                 </button>
