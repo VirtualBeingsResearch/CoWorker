@@ -183,18 +183,15 @@ export class ImAttentionBridge {
     let channel: string
     let label: string
     if (payload.room_id) {
-      const room = this.runtime.rooms
-        .list(owner)
-        .find((candidate) => candidate.room_id === payload.room_id)
-      if (
-        !room ||
-        !room.allow_member_dm ||
-        !room.members.some(
-          (member) =>
-            member.node_id === envelope.from_node_id && member.actor === payload.from_actor,
-        )
+      const room = this.runtime.rooms.memberDmRoomView(
+        payload.room_id,
+        envelope.from_node_id,
+        this.runtime.identity.node_id,
+        payload.from_actor,
+        payload.to_actor,
+        payload.host_node_id,
       )
-        return
+      if (!room) return
       channel = roomDmChannel(room.room_id, room.host_node_id, [
         payload.from_actor,
         payload.to_actor,

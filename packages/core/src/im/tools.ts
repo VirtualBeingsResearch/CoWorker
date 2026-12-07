@@ -177,28 +177,37 @@ export class ImToolService {
       )
     }
     if (address.kind === 'room_dm') {
-      const view = rooms.peek(address.room_id, address.host_node_id, actor)
-      const from = view?.members.find(
-        (member) => member.actor === actor && member.node_id === im.identity.node_id,
-      )
-      const to = view?.members.find(
+      const invalidAddress = () =>
+        new Error(tr('im.invalid_address', { target: request.participant_id }))
+      const [left, right] = address.actors
+      if ((left === actor) === (right === actor)) throw invalidAddress()
+      const targetActor = left === actor ? right : left
+      const targetNode = extra['target_node_id']
+      if (targetNode !== undefined && typeof targetNode !== 'string') throw invalidAddress()
+
+      const { room_id: roomId, host_node_id: hostNodeId } = address
+      const localNodeId = im.identity.node_id
+      const view = rooms.peek(roomId, hostNodeId, actor)
+      const recipients = view?.members.filter(
         (member) =>
-          member.actor === (address.actors[0] === actor ? address.actors[1] : address.actors[0]),
+          member.actor === targetActor &&
+          (targetNode === undefined || member.node_id === targetNode),
       )
+      const to = recipients?.length === 1 ? recipients[0] : undefined
       if (
-        !view ||
-        !from ||
+        !view?.allow_member_dm ||
+        !view.members.some((member) => member.actor === actor && member.node_id === localNodeId) ||
         !to ||
-        !view.allow_member_dm ||
         !(await rooms.authorizeMemberDm(
-          address.room_id,
-          from.node_id,
+          roomId,
+          localNodeId,
           to.node_id,
-          from.actor,
-          to.actor,
+          actor,
+          targetActor,
+          hostNodeId,
         ))
       ) {
-        throw new Error(tr('im.invalid_address', { target: request.participant_id }))
+        throw invalidAddress()
       }
       if (!request.message && !request.attachments?.length)
         throw new Error(tr('im.dm_message_required'))
@@ -207,11 +216,11 @@ export class ImToolService {
         actor,
         displayName,
         to.node_id,
-        to.actor,
+        targetActor,
         request,
         waitMs,
         workspaceRoot,
-        address.room_id,
+        { roomId, hostNodeId },
       )
     }
     const roomId = address.kind === 'space' ? address.space_id : address.room_id
@@ -300,11 +309,11 @@ export class ImToolService {
     request: CommunicateDispatchRequest,
     waitMs: number,
     workspaceRoot?: string,
-    roomId?: string,
+    roomScope?: { roomId: string; hostNodeId: string },
   ): Promise<string> {
     const attachments = await this.prepareAttachments(im, request.attachments, workspaceRoot, {
       targetNodeId,
-      roomId,
+      roomId: roomScope?.roomId,
     })
     const payload: PeerDmPayload = {
       dm_id: randomUUID(),
@@ -313,7 +322,7 @@ export class ImToolService {
       to_actor: targetActor,
       content: request.message,
       attachments,
-      ...(roomId ? { room_id: roomId } : {}),
+      ...(roomScope ? { room_id: roomScope.roomId, host_node_id: roomScope.hostNodeId } : {}),
       extra: { auto_generated: true },
     }
     const result = await im.sendEvent([targetNodeId], 'peer.dm', payload, 'chat', waitMs)

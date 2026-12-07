@@ -242,6 +242,7 @@ export interface PeerDmPayload {
   from_name: string
   to_actor: string
   room_id?: string
+  host_node_id?: string
   content: string
   attachments?: unknown[]
   extra?: Record<string, unknown>
@@ -1321,6 +1322,8 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
         string(item['from_name']) &&
         nonEmpty(item['to_actor']) &&
         (item['room_id'] === undefined || validRoomId(item['room_id'])) &&
+        (item['host_node_id'] === undefined ||
+          (validRoomId(item['room_id']) && validNodeId(item['host_node_id']))) &&
         string(item['content']) &&
         (item['attachments'] === undefined || Array.isArray(item['attachments'])) &&
         (item['extra'] === undefined || record(item['extra']) !== null)

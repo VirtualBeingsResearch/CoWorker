@@ -25,6 +25,7 @@ import {
   type A2aAgentCard,
   type ImNodeIdentity,
   type ImNodeIdentityPublic,
+  type PeerDmPayload,
   type PeerEnvelope,
   type PeerEventType,
   type PeerRelayFrame,
@@ -422,9 +423,8 @@ class Runtime implements ImRuntime {
       throw new ImTransportError('room relay disabled', 403, 'IM_ROOM_RELAY_DISABLED')
     await this.handleHostAck(envelope)
     if (envelope.type === 'peer.dm') {
-      const p = envelope.payload as { from_actor?: string; to_actor?: string; room_id?: string }
-      if (!p.to_actor || !this.actors().includes(p.to_actor) || !p.from_actor)
-        throw new Error('IM_ACTOR_DENIED')
+      const p = envelope.payload as PeerDmPayload
+      if (!this.actors().includes(p.to_actor)) throw new Error('IM_ACTOR_DENIED')
       if (
         p.room_id &&
         !(await this.rooms.authorizeMemberDm(
@@ -433,6 +433,7 @@ class Runtime implements ImRuntime {
           this.identity.node_id,
           p.from_actor,
           p.to_actor,
+          p.host_node_id,
         ))
       )
         throw new Error('IM_ROOM_DM_DENIED')

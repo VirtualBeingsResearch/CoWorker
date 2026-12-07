@@ -1002,28 +1002,46 @@ export class RoomService {
       ? r.max_attachment_bytes
       : undefined
   }
+  memberDmRoomView(
+    id: string,
+    from: string,
+    to: string,
+    fromActor: string,
+    toActor: string,
+    hostNodeId?: string,
+  ): RoomView | undefined {
+    const localActor = to === this.node ? toActor : from === this.node ? fromActor : undefined
+    if (!localActor || !this.actors.includes(localActor)) return undefined
+    const now = this.now()
+    const matchesParticipants = (view: RoomView) =>
+      view.room_id === id &&
+      view.kind !== 'space' &&
+      view.actor === localActor &&
+      (view.space_access_expires_at === undefined || view.space_access_expires_at > now) &&
+      view.members.some((member) => member.node_id === from && member.actor === fromActor) &&
+      view.members.some((member) => member.node_id === to && member.actor === toActor)
+    if (hostNodeId !== undefined) {
+      const view = this.peek(id, hostNodeId, localActor)
+      return view?.allow_member_dm && matchesParticipants(view) ? view : undefined
+    }
+    // Older peers omit the Host. Accept only when both endpoints identify a
+    // single room, counting eligible rooms even when their member DMs are off.
+    const local = this.peek(id, this.node, localActor)
+    const matches = [...this.views.values()].filter(matchesParticipants)
+    if (local && matchesParticipants(local)) matches.push(local)
+    const view = matches.length === 1 ? matches[0] : undefined
+    return view?.allow_member_dm ? structuredClone(view) : undefined
+  }
+
   async authorizeMemberDm(
     id: string,
     from: string,
     to: string,
-    fromActor?: string,
-    toActor?: string,
+    fromActor: string,
+    toActor: string,
+    hostNodeId?: string,
   ) {
-    const r = this.hosted.get(id)
-    const candidates = r
-      ? [{ ...r, members: this.activeMembers(r) }]
-      : [...this.views.values()].filter(
-          (v) =>
-            v.room_id === id &&
-            (!fromActor || from !== this.node || v.actor === fromActor) &&
-            (!toActor || to !== this.node || v.actor === toActor),
-        )
-    return candidates.some(
-      (v) =>
-        v.allow_member_dm &&
-        v.members.some((m) => m.node_id === from && (!fromActor || m.actor === fromActor)) &&
-        v.members.some((m) => m.node_id === to && (!toActor || m.actor === toActor)),
-    )
+    return Boolean(this.memberDmRoomView(id, from, to, fromActor, toActor, hostNodeId))
   }
   private async createHosted(input: CreateActorRoom) {
     requireRoom(this.options.identity.capabilities.host, 'host_disabled')

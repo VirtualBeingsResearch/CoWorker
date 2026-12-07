@@ -47,6 +47,8 @@ pnpm run build
   加入默认只收听，麦克风、摄像头和屏幕共享均需在通话中手动开启。可选的 `COWORKER_DSH_ICE_SERVERS` 接受
   WebRTC `RTCIceServer[]` 的 JSON 配置，用于配置你自己的 STUN 或 TURN 服务。
 
+CoWorker 的 `room_dm:` 工具地址指定房间 ID 和 Host。若房间可见成员中有多个节点使用同一目标 Actor 名，用 `extra.target_node_id` 指定节点。旧版发来的成员私聊若未携带 Host，只有双方身份能唯一匹配一间房且该房间允许成员私聊时才接收。
+
 ### 工作台
 
 - 工作台可运行同一工作区构建的本地 CoWorker。独立部署插件时，将 `COWORKER_DSH_LOCAL_ENTRY` 设为已构建的

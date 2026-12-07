@@ -70,6 +70,10 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
   in listen-only mode. Microphone, camera, and screen sharing each need a separate action. Set
   `COWORKER_DSH_ICE_SERVERS` to a JSON WebRTC `RTCIceServer[]` configuration to use your own STUN or TURN service.
 
+CoWorker’s `room_dm:` tool address identifies the room ID and Host. If multiple visible members use
+the same target Actor name, use `extra.target_node_id` to select the node. Older messages that omit
+the Host are accepted only when both identities match exactly one room and that room allows member DMs.
+
 ### Workbench
 
 - The Workbench can run the local CoWorker built in the same checkout. For a standalone bundle,
