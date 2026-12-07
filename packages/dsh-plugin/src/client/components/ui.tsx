@@ -2076,6 +2076,14 @@ export const sharedCss = `
 }
 .cw-rail-spacer { flex: 1; }
 .cw-rail-spaces { display: flex; flex-direction: column; gap: 4px; padding-bottom: 2px; }
+.cw-guide-slot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 0 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16));
+}
+.cw-guide-slot .cw-nav-row.cw-nav-row { flex: 1; min-width: 0; }
 
 .cw-sidebar-heading {
   padding: 2px 6px 0;

@@ -1,5 +1,6 @@
 import * as React from 'react'
 import {
+  IconCloseOutlineRegular,
   IconUsersOutlineRegular,
   Menu,
   MenuItemButton,
@@ -14,6 +15,7 @@ import {
   Button,
   ChannelIcon,
   Field,
+  GuideIcon,
   IconButton,
   Modal,
   SpaceIcon,
@@ -223,6 +225,28 @@ export function Sidebar({
         <div role="alert" className="cw-message-error">
           {error}
         </div>
+      )}
+      {!state.userProfile.checklistDismissed && (
+        <>
+          <span style={{ flex: 1 }} />
+          <div className="cw-guide-slot">
+            <Button
+              small
+              variant="ghost"
+              className="cw-nav-row"
+              onClick={() => actions.setView('guide')}
+            >
+              <GuideIcon size={13} className="cw-sidebar-kind" />
+              <span className="cw-sidebar-row-label">{t('guide.title')}</span>
+            </Button>
+            <IconButton
+              title={t('guide.checklist.skip')}
+              onClick={() => void actions.setChecklistDismissed(true)}
+            >
+              <IconCloseOutlineRegular size={12} />
+            </IconButton>
+          </div>
+        </>
       )}
       {edit && (
         <Modal

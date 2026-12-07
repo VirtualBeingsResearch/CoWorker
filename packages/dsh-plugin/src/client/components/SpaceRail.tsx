@@ -2,6 +2,7 @@ import * as React from 'react'
 import {
   IconPlusOutlineRegular,
   IconSettingsOutlineRegular,
+  IconSlidersTwoOutlineRegular,
   IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CoworkerStore } from '../store.js'
@@ -67,6 +68,12 @@ export function SpaceRail({
           state.shellRail === 'settings',
           () => actions.setShellRail('settings'),
           <IconSettingsOutlineRegular size={16} />,
+        )}
+        {tool(
+          t('settings.title'),
+          state.view === 'settings',
+          () => actions.setView('settings'),
+          <IconSlidersTwoOutlineRegular size={16} />,
         )}
         {tool(
           t('guide.title'),
