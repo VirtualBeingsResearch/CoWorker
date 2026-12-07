@@ -645,6 +645,29 @@ function WorkbenchInstancePanel({
       </p>
     )
   }
+  const localTokenFields = (
+    <>
+      <label>
+        {t('workbench.localAdminToken')}
+        <input
+          type="password"
+          autoComplete="new-password"
+          required={!multi}
+          minLength={16}
+          value={localToken}
+          maxLength={4096}
+          onChange={(event) => setLocalToken(event.target.value)}
+          onInvalid={(event) => {
+            const disclosure = event.currentTarget.closest('details')
+            if (disclosure) disclosure.open = true
+          }}
+        />
+      </label>
+      <p className="cwwb-muted">
+        {t(multi ? 'workbench.localAdminHelp' : 'workbench.localAdminLegacyHelp')}
+      </p>
+    </>
+  )
   return (
     <section className="cwwb-card" aria-labelledby={local ? localTitle : remoteTitle}>
       {pending && <p role="status">{t('workbench.working')}</p>}
@@ -657,7 +680,7 @@ function WorkbenchInstancePanel({
         <>
           <div className="cwwb-row">
             <h2 id={localTitle}>{instanceName(instance, t)}</h2>
-            <strong>{t(`workbench.state.${local.state}`)}</strong>
+            <strong role="status">{t(`workbench.state.${local.state}`)}</strong>
           </div>
           {local.failure && (
             <p role="alert" className="cwwb-error">
@@ -673,7 +696,17 @@ function WorkbenchInstancePanel({
               {t('workbench.stop')}
             </button>
           )}
-          {!local.configured && <p className="cwwb-muted">{t('workbench.localUnconfigured')}</p>}
+          {!local.configured && (
+            <p className="cwwb-muted" role="status">
+              {t(
+                !multi
+                  ? 'workbench.localUnconfiguredLegacy'
+                  : storedEntry
+                    ? 'workbench.localInvalidEntry'
+                    : 'workbench.localUnconfigured',
+              )}
+            </p>
+          )}
           {local.configured && localCanStart && (
             <form
               className="cwwb-fields"
@@ -688,21 +721,7 @@ function WorkbenchInstancePanel({
                 void run((signal) => api.start(payload, signal, instanceId))
               }}
             >
-              <label>
-                {t('workbench.localAdminToken')}
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  required={!multi}
-                  minLength={16}
-                  value={localToken}
-                  maxLength={4096}
-                  onChange={(event) => setLocalToken(event.target.value)}
-                />
-              </label>
-              <p className="cwwb-muted">
-                {t(multi ? 'workbench.localAdminHelp' : 'workbench.localAdminLegacyHelp')}
-              </p>
+              {!multi && localTokenFields}
               {llmAvailable && (
                 <label className="cwwb-checkbox">
                   <input
@@ -762,6 +781,12 @@ function WorkbenchInstancePanel({
               >
                 {t('workbench.start')}
               </button>
+              {multi && (
+                <details className="cwwb-entry-info">
+                  <summary>{t('workbench.localAdminOptions')}</summary>
+                  <div className="cwwb-fields">{localTokenFields}</div>
+                </details>
+              )}
             </form>
           )}
           {localReady && (

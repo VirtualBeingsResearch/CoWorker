@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { extensionLocale } from '../src/client/extensionLocale.js'
 import { createWorkbenchApi, instanceSettingsPatch } from '../src/client/workbench/api.js'
 import type { WorkbenchStatus } from '../src/host/workbench/contracts.js'
 
@@ -61,6 +62,19 @@ it('saves only edited settings after another client updates the instance', async
   expect(instanceSettingsPatch(latest, {})).toEqual({})
   expect(instanceSettingsPatch(latest, { name: ' Updated elsewhere ' })).toEqual({})
   expect(instanceSettingsPatch({ name: 'Remote' }, { entryPoint: '/ignored/cli.js' })).toEqual({})
+})
+
+it('provides CLI recovery and startup options in both Workbench locales', () => {
+  const en = extensionLocale(0)
+  const zh = extensionLocale(1)
+  expect(en['workbench.localInvalidEntry']).toContain('clear it to use automatic discovery')
+  expect(zh['workbench.localInvalidEntry']).toContain('清空路径以恢复自动发现')
+  expect(en['workbench.localUnconfiguredLegacy']).toContain('Update the Coworker IM plugin')
+  expect(zh['workbench.localUnconfiguredLegacy']).toContain('更新 Coworker IM 插件')
+  expect(en['workbench.localAdminOptions']).toBe('Admin token options')
+  expect(zh['workbench.localAdminOptions']).toBe('管理令牌选项')
+  expect(en['workbench.remoteConnected']).toBe('Management configured')
+  expect(zh['workbench.remoteConnected']).toBe('已配置管理连接')
 })
 
 it('accepts aggregated pending review counts across multiple local instances', async () => {

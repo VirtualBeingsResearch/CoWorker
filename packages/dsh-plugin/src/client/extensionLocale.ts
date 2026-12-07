@@ -241,7 +241,7 @@ const entries = {
   'workbench.instanceKind': ['Instance type', '实例类型'],
   'workbench.kind.local': ['Local', '本地'],
   'workbench.kind.remote': ['Remote', '远程'],
-  'workbench.remoteConnected': ['Connected', '已连接'],
+  'workbench.remoteConnected': ['Management configured', '已配置管理连接'],
   'workbench.remoteDisconnected': ['Not connected', '未连接'],
   'workbench.instanceSettings': ['Instance settings', '实例设置'],
   'workbench.saveSettings': ['Save settings', '保存设置'],
@@ -272,6 +272,15 @@ const entries = {
     'CoWorker was not found. Install the bundled runtime or specify an existing CLI path in Instance settings.',
     '未找到本地 CoWorker。请安装包含运行时的插件包，或在实例设置中指定已有 CLI 路径。',
   ],
+  'workbench.localInvalidEntry': [
+    'The custom CLI path is unavailable on the DSH Host. Correct it in Instance settings or clear it to use automatic discovery.',
+    'DSH Host 上的自定义 CLI 路径不可用。请在实例设置中修正路径，或清空路径以恢复自动发现。',
+  ],
+  'workbench.localUnconfiguredLegacy': [
+    'CoWorker was not found on the DSH Host. Update the Coworker IM plugin to install the bundled runtime and enable CLI path settings.',
+    'DSH Host 上未找到本地 CoWorker。请更新 Coworker IM 插件以安装内置运行时并使用 CLI 路径设置。',
+  ],
+  'workbench.localAdminOptions': ['Admin token options', '管理令牌选项'],
   'workbench.localAdminToken': ['Local Admin token', '本地管理令牌'],
   'workbench.localAdminHelp': [
     'Leave blank to reuse the saved token or generate one on first start. Enter a new token of at least 16 characters to replace it.',
