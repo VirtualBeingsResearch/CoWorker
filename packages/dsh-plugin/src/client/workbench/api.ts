@@ -175,6 +175,20 @@ function options(value: unknown): value is WorkbenchModelOptions {
   return record(value) && isCatalog(value.providers) && isCatalog(value.models)
 }
 
+export type RemoteCredentialDraft = {
+  origin: string | undefined
+  nodeId: string | undefined
+  token: string
+}
+
+export function reconcileRemoteCredential(
+  draft: RemoteCredentialDraft | undefined,
+  binding: { unavailable: boolean; origin: string | undefined; nodeId: string | undefined },
+): RemoteCredentialDraft | undefined {
+  if (binding.unavailable) return draft
+  return draft?.origin === binding.origin && draft?.nodeId === binding.nodeId ? draft : undefined
+}
+
 type InstanceSettingsDraft = { name?: string; entryPoint?: string }
 
 export function instanceSettingsPatch(

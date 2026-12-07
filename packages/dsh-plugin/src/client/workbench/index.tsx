@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   record,
   WORKBENCH_ERROR_CODES,
@@ -8,7 +8,13 @@ import {
   type WorkbenchStatus,
 } from '../../host/workbench/contracts.js'
 
-import { createWorkbenchApi, instanceSettingsPatch, type LocalStatus } from './api.js'
+import {
+  createWorkbenchApi,
+  instanceSettingsPatch,
+  reconcileRemoteCredential,
+  type LocalStatus,
+  type RemoteCredentialDraft,
+} from './api.js'
 import { createStatusReader } from './statusReader.js'
 export { createWorkbenchApi } from './api.js'
 
@@ -522,11 +528,7 @@ function WorkbenchInstancePanel({
   const [selectedModel, setModel] = useState('')
   const [catalog, setCatalog] = useState<WorkbenchModelOptions>({ providers: [], models: [] })
   const [remoteUrl, setRemoteUrl] = useState('')
-  const [remoteCredential, setRemoteCredential] = useState<{
-    origin: string | undefined
-    nodeId: string | undefined
-    token: string
-  }>()
+  const [remoteCredential, setRemoteCredential] = useState<RemoteCredentialDraft>()
   const [settings, setSettings] = useState(false)
   const [nameDraft, setNameDraft] = useState<string>()
   const [entryDraft, setEntryDraft] = useState<string>()
@@ -537,6 +539,7 @@ function WorkbenchInstancePanel({
   }>()
   const local: LocalStatus | undefined = instance.kind === 'local' ? instance.local : undefined
   const remote = instance.kind === 'remote' ? instance.remote : undefined
+  const bindingUnavailable = instance.kind === 'remote' && instance.bindingUnavailable === true
   const connectedOrigin = remote ? new URL(remote.adminUrl).origin : undefined
   const nodeId = remote?.nodeId ?? null
   const confirmDisconnect =
@@ -552,6 +555,25 @@ function WorkbenchInstancePanel({
   const disconnectButton = useRef<HTMLButtonElement>(null)
   const cancelDisconnectButton = useRef<HTMLButtonElement>(null)
   const remoteUrlField = useRef<HTMLInputElement>(null)
+  const remoteHeading = useRef<HTMLHeadingElement>(null)
+  const remoteControlsHadFocus = useRef(false)
+
+  useLayoutEffect(() => {
+    if (!bindingUnavailable) return
+    const heading = remoteHeading.current
+    const document = heading?.ownerDocument
+    const active = document?.activeElement
+    const removeActions = cancelRemoveButton.current?.parentElement
+    if (
+      (remoteControlsHadFocus.current && active === document?.body) ||
+      removeActions?.contains(active ?? null)
+    ) {
+      heading?.focus()
+    }
+    remoteControlsHadFocus.current = false
+    setConfirmRemove(false)
+    setDisconnectBinding(undefined)
+  }, [bindingUnavailable])
 
   useEffect(() => {
     if (confirmRemove) cancelRemoveButton.current?.focus()
@@ -595,19 +617,27 @@ function WorkbenchInstancePanel({
     return () => controller.abort()
   }, [api, provider, useModel])
 
-  const remoteToken =
-    remoteCredential?.origin === connectedOrigin && remoteCredential?.nodeId === remote?.nodeId
-      ? (remoteCredential?.token ?? '')
-      : ''
+  const remoteToken = bindingUnavailable
+    ? ''
+    : (reconcileRemoteCredential(remoteCredential, {
+        unavailable: false,
+        origin: connectedOrigin,
+        nodeId: remote?.nodeId,
+      })?.token ?? '')
   useEffect(() => {
     setRemoteCredential((draft) =>
-      draft?.origin === connectedOrigin && draft?.nodeId === remote?.nodeId ? draft : undefined,
+      reconcileRemoteCredential(draft, {
+        unavailable: bindingUnavailable,
+        origin: connectedOrigin,
+        nodeId: remote?.nodeId,
+      }),
     )
-  }, [connectedOrigin, remote?.nodeId])
+  }, [bindingUnavailable, connectedOrigin, remote?.nodeId])
   const commandActive = local?.commandBridge?.active === true
   const localReady = local?.state === 'running'
   const localCanStart = local?.state === 'stopped' || local?.state === 'failed'
   const canEdit = instance.kind === 'remote' || localCanStart
+  const canRemove = canEdit && !bindingUnavailable && !pending
   const storedEntry = instance.kind === 'local' ? (instance.entryPoint ?? '') : ''
   const storedName = instanceName(instance, t)
   const name = nameDraft ?? storedName
@@ -915,150 +945,163 @@ function WorkbenchInstancePanel({
       {instance.kind === 'remote' && (
         <>
           <div className="cwwb-row">
-            <h2 id={remoteTitle}>{instanceName(instance, t)}</h2>
+            <h2 ref={remoteHeading} id={remoteTitle} tabIndex={-1}>
+              {instanceName(instance, t)}
+            </h2>
             <strong>{t(remoteStatusKey(instance))}</strong>
           </div>
           <p className="cwwb-muted">{t('workbench.remoteHelp')}</p>
-          {remote && (
-            <>
-              {remote.nodeId && (
-                <details className="cwwb-entry-info">
-                  <summary>{t('workbench.remoteNodeId')}</summary>
-                  <code>{remote.nodeId}</code>
-                </details>
-              )}
-              {remote.pairing === 'idle' ? (
-                <p className="cwwb-muted" role="status">
-                  {t('workbench.pairingUnverified')}
-                </p>
-              ) : (
-                pairStatus(remote.pairing)
-              )}
-              <div className="cwwb-actions">
-                <a href={remote.adminUrl} target="_blank" rel="noopener noreferrer">
-                  {t('workbench.openAdmin')}
-                </a>
-                {remote.canPair && (
-                  <button
-                    type="button"
-                    disabled={pending || confirmDisconnect}
-                    onClick={() => void run((signal) => api.pair('remote', signal, instanceId))}
-                  >
-                    {t('workbench.pair')}
-                  </button>
-                )}
-                {!confirmDisconnect && (
-                  <button
-                    ref={disconnectButton}
-                    type="button"
-                    disabled={pending}
-                    onClick={() => {
-                      if (connectedOrigin) setDisconnectBinding({ origin: connectedOrigin, nodeId })
-                    }}
-                  >
-                    {t('workbench.removeRemote')}
-                  </button>
-                )}
-              </div>
-              {confirmDisconnect && (
-                <div className="cwwb-confirm">
-                  <p role="status">
-                    {t('workbench.confirmDisconnect', { name: instanceName(instance, t) })}
-                  </p>
-                  <div className="cwwb-actions">
-                    <button
-                      ref={cancelDisconnectButton}
-                      type="button"
-                      disabled={pending}
-                      onClick={() => {
-                        setFocusAfterAction('disconnect')
-                        setDisconnectBinding(undefined)
-                      }}
-                    >
-                      {t('workbench.cancel')}
-                    </button>
-                    <button
-                      className="cwwb-error"
-                      type="button"
-                      disabled={pending}
-                      onClick={async (event) => {
-                        if (!confirmDisconnect || !disconnectBinding) return
-                        const control = event.currentTarget
-                        const response = await run((signal) =>
-                          api.removeRemote(
-                            signal,
-                            instanceId,
-                            multi ? disconnectBinding : undefined,
-                          ),
-                        )
-                        if (response) {
-                          if (canRestoreFocus(control)) setFocusAfterAction('remoteUrl')
-                          setDisconnectBinding(undefined)
-                          setRemoteUrl('')
-                          setRemoteCredential(undefined)
-                        }
-                      }}
-                    >
-                      {t('workbench.confirmDisconnectAction')}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-          {instance.bindingUnavailable && (
+          {bindingUnavailable ? (
             <p role="alert">{t('workbench.remoteBindingReadFailed')}</p>
-          )}
-          {!instance.bindingUnavailable && (
-            <form
-              className="cwwb-fields"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (pending || confirmDisconnect) return
-                const payload = { url: connectedOrigin ?? remoteUrl, adminToken: remoteToken }
-                setRemoteCredential(undefined)
-                void run((signal) => api.saveRemote(payload, signal, instanceId))
+          ) : (
+            <div
+              className="cwwb-remote-controls"
+              onFocus={() => {
+                remoteControlsHadFocus.current = true
+              }}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget))
+                  remoteControlsHadFocus.current = false
               }}
             >
-              <label>
-                {t('workbench.remoteUrl')}
-                <input
-                  ref={remoteUrlField}
-                  type="url"
-                  required
-                  value={connectedOrigin ?? remoteUrl}
-                  readOnly={connectedOrigin !== undefined}
-                  disabled={pending || confirmDisconnect}
-                  maxLength={1024}
-                  placeholder="https://"
-                  onChange={(event) => {
-                    setRemoteUrl(event.target.value)
-                    setRemoteCredential(undefined)
-                  }}
-                />
-              </label>
-              <label>
-                {t('workbench.remoteAdminToken')}
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  value={remoteToken}
-                  disabled={pending || confirmDisconnect}
-                  maxLength={4096}
-                  onChange={(event) =>
-                    setRemoteCredential({
-                      origin: connectedOrigin,
-                      nodeId: remote?.nodeId,
-                      token: event.target.value,
-                    })
-                  }
-                />
-              </label>
-              <button type="submit" disabled={pending || confirmDisconnect}>
-                {t(remote ? 'workbench.updateRemoteToken' : 'workbench.saveRemote')}
-              </button>
-            </form>
+              {remote && (
+                <>
+                  {remote.nodeId && (
+                    <details className="cwwb-entry-info">
+                      <summary>{t('workbench.remoteNodeId')}</summary>
+                      <code>{remote.nodeId}</code>
+                    </details>
+                  )}
+                  {remote.pairing === 'idle' ? (
+                    <p className="cwwb-muted" role="status">
+                      {t('workbench.pairingUnverified')}
+                    </p>
+                  ) : (
+                    pairStatus(remote.pairing)
+                  )}
+                  <div className="cwwb-actions">
+                    <a href={remote.adminUrl} target="_blank" rel="noopener noreferrer">
+                      {t('workbench.openAdmin')}
+                    </a>
+                    {remote.canPair && (
+                      <button
+                        type="button"
+                        disabled={pending || confirmDisconnect}
+                        onClick={() => void run((signal) => api.pair('remote', signal, instanceId))}
+                      >
+                        {t('workbench.pair')}
+                      </button>
+                    )}
+                    {!confirmDisconnect && (
+                      <button
+                        ref={disconnectButton}
+                        type="button"
+                        disabled={pending}
+                        onClick={() => {
+                          if (connectedOrigin)
+                            setDisconnectBinding({ origin: connectedOrigin, nodeId })
+                        }}
+                      >
+                        {t('workbench.removeRemote')}
+                      </button>
+                    )}
+                  </div>
+                  {confirmDisconnect && (
+                    <div className="cwwb-confirm">
+                      <p role="status">
+                        {t('workbench.confirmDisconnect', { name: instanceName(instance, t) })}
+                      </p>
+                      <div className="cwwb-actions">
+                        <button
+                          ref={cancelDisconnectButton}
+                          type="button"
+                          disabled={pending}
+                          onClick={() => {
+                            setFocusAfterAction('disconnect')
+                            setDisconnectBinding(undefined)
+                          }}
+                        >
+                          {t('workbench.cancel')}
+                        </button>
+                        <button
+                          className="cwwb-error"
+                          type="button"
+                          disabled={pending}
+                          onClick={async (event) => {
+                            if (!confirmDisconnect || !disconnectBinding) return
+                            const control = event.currentTarget
+                            const response = await run((signal) =>
+                              api.removeRemote(
+                                signal,
+                                instanceId,
+                                multi ? disconnectBinding : undefined,
+                              ),
+                            )
+                            if (response) {
+                              if (canRestoreFocus(control)) setFocusAfterAction('remoteUrl')
+                              setDisconnectBinding(undefined)
+                              setRemoteUrl('')
+                              setRemoteCredential(undefined)
+                            }
+                          }}
+                        >
+                          {t('workbench.confirmDisconnectAction')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+              <form
+                className="cwwb-fields"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  if (bindingUnavailable || pending || confirmDisconnect) return
+                  const payload = { url: connectedOrigin ?? remoteUrl, adminToken: remoteToken }
+                  setRemoteCredential(undefined)
+                  void run((signal) => api.saveRemote(payload, signal, instanceId))
+                }}
+              >
+                <label>
+                  {t('workbench.remoteUrl')}
+                  <input
+                    ref={remoteUrlField}
+                    type="url"
+                    required
+                    value={connectedOrigin ?? remoteUrl}
+                    readOnly={connectedOrigin !== undefined}
+                    disabled={pending || confirmDisconnect}
+                    maxLength={1024}
+                    placeholder="https://"
+                    onChange={(event) => {
+                      setRemoteUrl(event.target.value)
+                      setRemoteCredential(undefined)
+                    }}
+                  />
+                </label>
+                <label>
+                  {t('workbench.remoteAdminToken')}
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    value={remoteToken}
+                    disabled={pending || confirmDisconnect}
+                    maxLength={4096}
+                    onChange={(event) =>
+                      setRemoteCredential({
+                        origin: connectedOrigin,
+                        nodeId: remote?.nodeId,
+                        token: event.target.value,
+                      })
+                    }
+                  />
+                </label>
+                <button type="submit" disabled={pending || confirmDisconnect}>
+                  {t(remote ? 'workbench.updateRemoteToken' : 'workbench.saveRemote')}
+                </button>
+              </form>
+            </div>
           )}
         </>
       )}
@@ -1161,7 +1204,7 @@ function WorkbenchInstancePanel({
                     <button
                       className="cwwb-error"
                       type="button"
-                      disabled={pending || !canEdit}
+                      disabled={!canRemove}
                       onClick={(event) => void onRemove(event.currentTarget)}
                     >
                       {t('workbench.confirmRemove')}
@@ -1172,7 +1215,7 @@ function WorkbenchInstancePanel({
                 <button
                   ref={removeButton}
                   type="button"
-                  disabled={pending || !canEdit}
+                  disabled={!canRemove}
                   onClick={() => setConfirmRemove(true)}
                 >
                   {t('workbench.removeInstance')}
@@ -1198,6 +1241,7 @@ const styles = `
 .cwwb-entry-info { inline-size: 100%; min-inline-size: 0; }
 .cwwb-entry-info summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }
 .cwwb-entry-info code { display: block; padding-block-start: 6px; }
+  .cwwb-remote-controls { display: contents; }
 .cwwb-confirm { display: grid; gap: 8px; }
 .cwwb-confirm p { margin: 0; }
 .cwwb-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }

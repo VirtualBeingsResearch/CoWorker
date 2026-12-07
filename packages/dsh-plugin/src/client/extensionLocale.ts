@@ -243,10 +243,10 @@ const entries = {
   'workbench.kind.remote': ['Remote', '远程'],
   'workbench.remoteConnected': ['Management configured', '已配置管理连接'],
   'workbench.remoteDisconnected': ['Not connected', '未连接'],
-  'workbench.remoteBindingUnavailable': ['Binding unavailable', '绑定状态暂不可用'],
+  'workbench.remoteBindingUnavailable': ['Management status unavailable', '管理连接状态暂不可用'],
   'workbench.remoteBindingReadFailed': [
-    'Could not read the saved management binding. Refresh to try again.',
-    '暂时无法读取已保存的管理绑定。请刷新后重试。',
+    'Couldn’t check the saved management connection. Workbench retries automatically. Select Refresh to retry now.',
+    '暂时无法读取已保存的管理连接。工作台会自动重试，也可以选择「刷新」立即重试。',
   ],
   'workbench.instanceSettings': ['Instance settings', '实例设置'],
   'workbench.saveSettings': ['Save settings', '保存设置'],

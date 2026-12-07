@@ -1,6 +1,10 @@
 import { expect, it, vi } from 'vitest'
 import { extensionLocale } from '../src/client/extensionLocale.js'
-import { createWorkbenchApi, instanceSettingsPatch } from '../src/client/workbench/api.js'
+import {
+  createWorkbenchApi,
+  instanceSettingsPatch,
+  reconcileRemoteCredential,
+} from '../src/client/workbench/api.js'
 import { createStatusReader } from '../src/client/workbench/statusReader.js'
 import type { WorkbenchStatus } from '../src/host/workbench/contracts.js'
 
@@ -107,6 +111,30 @@ it('saves only edited settings after another client updates the instance', async
   expect(instanceSettingsPatch({ name: 'Remote' }, { entryPoint: '/ignored/cli.js' })).toEqual({})
 })
 
+it('preserves an in-memory token draft across a failed binding read only for the same connection', () => {
+  const draft = {
+    origin: 'https://coworker.example.test',
+    nodeId: 'im_fixture',
+    token: 'test-draft',
+  }
+  const unavailable = { unavailable: true, origin: undefined, nodeId: undefined }
+  const recovered = reconcileRemoteCredential(draft, unavailable)
+  expect(recovered).toBe(draft)
+  const known = { unavailable: false, origin: draft.origin, nodeId: draft.nodeId }
+  expect(reconcileRemoteCredential(recovered, known)).toBe(draft)
+  expect(reconcileRemoteCredential(recovered, { ...known, nodeId: 'im_other' })).toBeUndefined()
+  expect(
+    reconcileRemoteCredential(recovered, { ...known, origin: 'https://other.example.test' }),
+  ).toBeUndefined()
+  const disconnected = { ...unavailable, unavailable: false }
+  expect(reconcileRemoteCredential(recovered, disconnected)).toBeUndefined()
+  const firstConnect = { origin: undefined, nodeId: undefined, token: 'test-first-connect' }
+  expect(
+    reconcileRemoteCredential(reconcileRemoteCredential(firstConnect, unavailable), disconnected),
+  ).toBe(firstConnect)
+  expect(reconcileRemoteCredential(firstConnect, known)).toBeUndefined()
+})
+
 it('provides CLI recovery and startup options in both Workbench locales', () => {
   const en = extensionLocale(0)
   const zh = extensionLocale(1)
@@ -118,6 +146,8 @@ it('provides CLI recovery and startup options in both Workbench locales', () => 
   expect(zh['workbench.localAdminOptions']).toBe('管理令牌选项')
   expect(en['workbench.remoteConnected']).toBe('Management configured')
   expect(zh['workbench.remoteConnected']).toBe('已配置管理连接')
+  expect(en['workbench.remoteBindingReadFailed']).toContain('Select Refresh to retry now.')
+  expect(zh['workbench.remoteBindingReadFailed']).toContain('「刷新」立即重试')
 })
 
 it('accepts aggregated pending review counts across multiple local instances', async () => {
