@@ -3179,10 +3179,10 @@ export class RoomService {
                 'untrusted_migration_host',
               )
             }
-            room.migration = notice
-            delete room.migration_pending
-            await this.save(room)
-            return { notice, room }
+            const updated = { ...room, migration: notice }
+            delete updated.migration_pending
+            await this.save(updated)
+            return { notice, room: updated }
           })
           if (!migrated) return false
           const { room, notice } = migrated
@@ -3484,7 +3484,7 @@ export class RoomService {
     const node = params.new_host_node_id
     requireRoom(typeof node === 'string' && IM_NODE_ID_PATTERN.test(node), 'invalid_node_id')
     requireRoom(node !== this.node, 'wrong_migration_target')
-    const { room, notice, migrated } = await this.locked(id, async () => {
+    const { notice, migrated } = await this.locked(id, async () => {
       const room = this.host(id)
       this.requireMigrationOwner(room, from, req.actor)
       requireRoom(!room.deleted, 'room_deleted')
@@ -3494,7 +3494,7 @@ export class RoomService {
           existing.new_host.node_id === node && existing.new_room_id === newRoomId,
           room.migration ? 'room_migrated' : 'migration_pending',
         )
-        if (room.migration) return { room, notice: existing, migrated: true }
+        if (room.migration) return { notice: existing, migrated: true }
       } else {
         this.requireFreshMigrationTarget(room, node, newRoomId)
         requireMigratableTopology(room, node)
@@ -3510,12 +3510,12 @@ export class RoomService {
           destination.endpoints,
           destination.relayAvailable && room.allow_multi_hop,
         ))
-      return { room, notice, migrated: false }
+      return { notice, migrated: false }
     })
     if (!migrated) {
       // Once staged, a transport failure is ambiguous: the destination may already
       // have imported the snapshot. Keep it pending and allow an exact retry.
-      await this.sendMigrationImport(room, notice, req.actor).catch(() => undefined)
+      await this.sendMigrationImport(id, notice, req.actor).catch(() => undefined)
     }
     this.requireMigrationNotRejected(id, notice)
     return {
@@ -3593,16 +3593,15 @@ export class RoomService {
       this.options.identity,
     )
     requireWritable(room, this.now())
-    room.migration_pending = notice
-    await this.save(room)
+    await this.save({ ...room, migration_pending: notice })
     return notice
   }
 
-  private async sendMigrationImport(room: RoomRecord, notice: PeerMigrationNotice, actor: string) {
-    const key = room.room_id
+  private async sendMigrationImport(key: string, notice: PeerMigrationNotice, actor: string) {
+    const room = this.hosted.get(key)
     if (
       this.migrationImports.has(key) ||
-      this.hosted.get(key)?.migration_pending?.old_host_signature !== notice.old_host_signature
+      room?.migration_pending?.old_host_signature !== notice.old_host_signature
     )
       return
     this.migrationImports.add(key)
@@ -3629,19 +3628,18 @@ export class RoomService {
     relayAvailable: boolean,
   ) {
     this.actor(actor)
-    const { room, notice } = await this.locked(id, async () => {
+    const notice = await this.locked(id, async () => {
       const room = this.host(id)
       this.requireMigrationOwner(room, this.node, actor)
       this.requireFreshMigrationTarget(room, newHost.node_id, newRoomId)
       requireMigratableTopology(room, newHost.node_id)
       requireWritable(room, this.now())
-      const notice = await this.stageMigration(room, newRoomId, newHost, endpoints, relayAvailable)
-      return { room, notice }
+      return this.stageMigration(room, newRoomId, newHost, endpoints, relayAvailable)
     })
     const accepted =
       (await this.options.routeViaOldHost?.(notice.new_host.node_id, this.node)) ?? false
     try {
-      await this.sendMigrationImport(room, notice, actor)
+      await this.sendMigrationImport(id, notice, actor)
     } finally {
       this.requireMigrationNotRejected(id, notice)
     }

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { roomRelayScope, roomAllowsMultiHop } from '../src/node/roomRelay.js'
 import { RoomService } from '../src/node/rooms.js'
 import { MemoryStorage } from '../src/storage/memory.js'
@@ -210,6 +210,7 @@ async function fixture() {
     post,
     join,
     imports,
+    sourceStorage,
     reopenSource: () => open(source!, sourceStorage),
     reopenDestination: () => open(destination!, destinationStorage),
     reopenOwner: () => open(owner!, ownerStorage),
@@ -283,6 +284,65 @@ it('cuts over after a destination ACK and preserves ownership and source-node me
   expect(await f.post(f.ownerRooms, f.ids.destination, newRoomId, 'After migration')).toMatchObject(
     { seq: 3 },
   )
+})
+
+it('keeps the source writable when saving the migration intent fails', async () => {
+  const f = await fixture()
+  await f.create(oldRoomId)
+  vi.spyOn(f.sourceStorage, 'set').mockRejectedValueOnce(new Error('storage unavailable'))
+
+  expect(await f.request()).toMatchObject({
+    status: 'rejected',
+    error_code: 'upstream_unreachable',
+  })
+  expect(f.imports()).toHaveLength(0)
+  expect(
+    await f.post(f.ownerRooms, f.ids.source, oldRoomId, 'After the failed write'),
+  ).toMatchObject({
+    status: 'accepted',
+    seq: 1,
+  })
+  expect(await f.request()).toMatchObject({
+    status: 'accepted',
+    result: { migration_status: 'migrated' },
+  })
+  await expect
+    .poll(() => f.ownerRooms.peek(newRoomId, f.ids.destination, 'default'))
+    .toMatchObject({
+      messages: [{ content: 'After the failed write', seq: 1 }],
+    })
+})
+
+it('keeps a pending cutover retryable when saving a destination ACK fails', async () => {
+  const f = await fixture()
+  await f.create(oldRoomId)
+  f.route.holdAck = true
+  expect(await f.request()).toMatchObject({ result: { migration_status: 'pending' } })
+  vi.spyOn(f.sourceStorage, 'set').mockRejectedValueOnce(new Error('storage unavailable'))
+  await f.sourceRooms.receive(f.heldAcks[0]!)
+
+  expect((await f.sourceRooms.listHosted())[0]?.migration).toBeUndefined()
+  expect(f.sent.some(({ envelope }) => envelope.type === 'peer.room.migrated')).toBe(false)
+  expect(
+    await f.post(f.ownerRooms, f.ids.source, oldRoomId, 'During the pending cutover'),
+  ).toMatchObject({
+    status: 'rejected',
+    error_code: 'migration_pending',
+  })
+  f.route.holdAck = false
+  expect(await f.request()).toMatchObject({
+    status: 'accepted',
+    result: { migration_status: 'migrated' },
+  })
+  expect(f.imports()).toHaveLength(2)
+  expect(f.imports()[1]?.envelope.payload).toMatchObject({
+    params: (f.imports()[0]!.envelope.payload as { params: unknown }).params,
+  })
+  const restarted = await f.reopenSource()
+  expect((await restarted.listHosted())[0]?.migration).toEqual({
+    new_host_node_id: f.ids.destination,
+    new_room_id: newRoomId,
+  })
 })
 
 it('resends the same signed intent after transport failure and Host restart', async () => {

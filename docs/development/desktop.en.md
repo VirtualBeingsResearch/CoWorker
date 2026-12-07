@@ -287,6 +287,8 @@ See the [Relay operations guide](../operations/relay.en.md) for the local Go Rel
 An attempt to move a managed Space or its child as a single room returns `migration_requires_space_topology`. The same rule applies if the destination already hosts one of the Space’s external child rooms, because the move would turn that link into a same-host relationship.
 The operation stops before sending an import request. Host relationships and existing member leases stay in effect until normal revocation or expiry. Links to a third Host that manages its own membership can move with the Space.
 
+The single-room regression also exercises two source Host write failures. The source room stays writable if saving the migration intent fails. If saving the cutover after the destination acknowledges it fails, the migration stays pending and the Owner can retry with the same destination Host and room ID.
+
 An entire Space move must coordinate the Space Host, its same-host children, and the cross-host children that accept Tag grants. Test with one local child, one remote child, and tagged, untagged, and offline members.
 
 - The destination prepares the full topology and history before committing the move. Only the old Host accepts writes before commit. After commit, the new Host continues the message sequence, and the old Host serves migration proofs and history recovery.

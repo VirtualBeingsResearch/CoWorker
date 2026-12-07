@@ -218,6 +218,8 @@ pnpm test packages/dsh-plugin/test/voice-input-switch.browser.test.ts packages/d
 受管理的 Space 和子房间发起单房间迁移时返回 `migration_requires_space_topology`。如果目标 Host 已托管 Space 链接的外部子房间，单独迁移 Space 也会被拒绝，因为这会把外部链接变成同 Host 关系。
 拒绝发生在发送导入请求前，原托管关系和成员租约继续有效，直到正常撤销或过期。仍在第三台 Host 上且未委托 Tag 授权的链接可以随 Space 保留。
 
+单房间迁移的回归测试还模拟了源 Host 两次写入失败。迁移意图未保存时，原房间仍可写。收到目标确认但切换未保存时，迁移保持待确认，Owner 可用相同的目标 Host 和房间 ID 重试。
+
 整套迁移需要协调 Space Host、同 Host 子房间和接受 Tag 授权的跨 Host 子房间。验收时应使用一处本地子房间、一处远程子房间，以及有 Tag、无 Tag 和离线的成员，并验证以下条件。
 
 - 目标 Host 准备完整的拓扑和历史后才提交切换。切换前只有旧 Host 可写。提交后，新 Host 接续消息顺序，旧 Host 只提供迁移证明和历史恢复路径。
