@@ -136,10 +136,16 @@ export interface HumanImRuntime {
   close(): Promise<void>
 }
 
+/**
+ * Desktop defaults follow the integration design: the resident DSH node can
+ * host rooms (otherwise every create-room flow fails with `host_disabled`),
+ * relay for paired neighbors, and of course participate. Users can still turn
+ * any capability off in the node settings.
+ */
 const DEFAULT_SETTINGS: HumanImSettings = {
-  capabilities: { participant: true, relay: false, host: false },
+  capabilities: { participant: true, relay: true, host: true },
   allow_auto_join_rooms: true,
-  allow_relay: false,
+  allow_relay: true,
 }
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)

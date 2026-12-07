@@ -781,6 +781,17 @@
     "im.allowRelay": "Relay allowed",
     "im.lastVerified": "Last verified",
     "im.probe": "Probe connection",
-    "room.kind.voice": "Voice room"
+    "room.kind.voice": "Voice room",
+    "im.cap.participant": "Participate",
+    "im.cap.relay": "Relay for peers",
+    "im.cap.host": "Host rooms",
+    "room.hostLocal": "This device",
+    "room.hostHint": "You keep ownership; the hosting peer only stores and relays.",
+    "im.hostDisabledHint": "This node cannot host rooms yet: enable “Host rooms” below, or pick a hosting-capable teammate as the hosting node.",
+    "im.resetTitle": "Local data",
+    "im.resetHint": "Erase every local IM datum (rooms, messages, caches) and start from scratch. Export an identity backup first; peers must pair again afterwards.",
+    "im.resetAction": "Reset local data",
+    "im.resetConfirm": "Erase all local IM data on this device? This cannot be undone.",
+    "im.resetIncludeIdentity": "Also delete this node's identity (a fresh node id will be minted)"
   }
 }

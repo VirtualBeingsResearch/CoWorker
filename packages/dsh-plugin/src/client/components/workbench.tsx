@@ -20,7 +20,6 @@ import { GuideView, GettingStartedChecklist } from './chat/GuideView.js'
 import { OnboardingCard } from './chat/OnboardingCard.js'
 import { Sidebar } from './chat/Sidebar.js'
 import { RoomStage } from './chat/RoomStage.js'
-import { SpaceRail } from './SpaceRail.js'
 import { SystemInboxDrawer } from './SystemInboxDrawer.js'
 import type { Translate } from './chat/shared.js'
 
@@ -35,6 +34,7 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
   const [creating, setCreating] = React.useState(false),
     [name, setName] = React.useState(''),
     [kind, setKind] = React.useState<HumanRoomKind>('group'),
+    [host, setHost] = React.useState(''),
     [busy, setBusy] = React.useState(false),
     [error, setError] = React.useState(''),
     [dm, setDm] = React.useState(''),
@@ -52,6 +52,7 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
     setError('')
     setName('')
     setKind('group')
+    setHost('')
   }
   const closeCreating = React.useCallback(() => setCreating(false), [])
   const submit = async () => {
@@ -59,21 +60,32 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
     setBusy(true)
     setError('')
     try {
-      const created = (await actions.imCall(kind === 'space' ? 'im.createSpace' : 'im.createRoom', {
-        name: name.trim(),
-        kind,
-      })) as HumanRoomView
+      const created =
+        host && kind !== 'space'
+          ? ((await actions.imCall('im.createRoomOnHost', {
+              name: name.trim(),
+              kind,
+              host_node_id: host,
+            })) as HumanRoomView)
+          : ((await actions.imCall(kind === 'space' ? 'im.createSpace' : 'im.createRoom', {
+              name: name.trim(),
+              kind,
+            })) as HumanRoomView)
       await actions.refreshImRooms()
       open(created.room_id, created.host_node_id)
       setCreating(false)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      const message = e instanceof Error ? e.message : String(e)
+      setError(message.includes('host_disabled') ? t('im.hostDisabledHint') : message)
     } finally {
       setBusy(false)
     }
   }
   const admin = () => actions.setView('settings')
   const common = { t, state, actions, onOpenSettings: admin, onCreateRoom: create }
+  const hostCandidates = state.imPeers.filter(
+    (p) => p.enabled !== false && p.capabilities?.host === true,
+  )
   const send = async () => {
     if (!state.activePeer || !dm.trim() || busy) return
     setBusy(true)
@@ -199,10 +211,10 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
     )
   return (
     <div className="cw-workbench" style={{ display: 'flex', height: '100%', minHeight: 0 }}>
-      <SpaceRail {...{ t, state, actions }} onCreate={create} />
       <Sidebar
         {...{ t, state, actions }}
         onOpenRoom={open}
+        onCreate={create}
         onManage={(r) => {
           void actions
             .openRoom(r.room_id, r.host_node_id)
@@ -252,6 +264,22 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
                 }))}
               />
             </Field>
+            {hostCandidates.length > 0 && kind !== 'space' ? (
+              <Field label={t('room.hostNode')} hint={t('room.hostHint')}>
+                <Select
+                  ariaLabel={t('room.hostNode')}
+                  value={host}
+                  onChange={setHost}
+                  options={[
+                    { value: '', label: t('room.hostLocal') },
+                    ...hostCandidates.map((peer) => ({
+                      value: peer.node_id,
+                      label: peer.name || peer.node_id,
+                    })),
+                  ]}
+                />
+              </Field>
+            ) : null}
             {error ? <ErrorBanner message={error} /> : null}
             <div className="cw-modal-footer">
               <Button type="button" onClick={closeCreating} disabled={busy}>

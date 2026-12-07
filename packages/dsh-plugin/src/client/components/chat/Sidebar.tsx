@@ -20,6 +20,7 @@ import {
   TextInput,
   VoiceIcon,
 } from '../ui.js'
+import { SpaceRail } from '../SpaceRail.js'
 import type { Translate } from './shared.js'
 
 function KindIcon({ kind }: { kind: HumanRoomKind }): React.ReactElement {
@@ -35,12 +36,14 @@ export function Sidebar({
   actions,
   onOpenRoom,
   onManage,
+  onCreate,
 }: {
   t: Translate
   state: CoworkerUiState
   actions: CoworkerStore
   onOpenRoom: (id: string, host: string) => void
   onManage: (room: HumanRoomView) => void
+  onCreate: () => void
 }): React.ReactElement {
   const [menu, setMenu] = React.useState<string | null>(null),
     [edit, setEdit] = React.useState<HumanRoomView | null>(null),
@@ -150,15 +153,17 @@ export function Sidebar({
     <nav
       className="cw-sidebar cw-scroll"
       style={{
-        width: 200,
+        width: 236,
         overflow: 'auto',
         display: 'flex',
         flexDirection: 'column',
         padding: 8,
         gap: 4,
         flexShrink: 0,
+        borderRight: '0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16))',
       }}
     >
+      <SpaceRail {...{ t, state, actions }} onCreate={onCreate} />
       {(state.shellRail === 'dm' || state.shellRail === 'home') && (
         <>
           <div className="cw-sidebar-heading">{t('nav.direct')}</div>
@@ -214,13 +219,6 @@ export function Sidebar({
           {error}
         </div>
       )}
-      <span style={{ flex: 1 }} />
-      <Button small variant="ghost" onClick={() => actions.setView('guide')}>
-        {t('guide.title')}
-      </Button>
-      <Button small variant="ghost" onClick={() => actions.setView('settings')}>
-        {t('settings.title')}
-      </Button>
       {edit && (
         <Modal
           title={t('chat.editRemark')}

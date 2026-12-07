@@ -272,6 +272,26 @@ export function HumanImActions(runtime: HumanImRuntime) {
         })
         return { ...withSelfNode(runtime, view), local_prefs: {} }
       }
+      case 'im.createRoomOnHost': {
+        // Remote creation: the named peer hosts; the human stays owner.
+        const target = text(payload, 'host_node_id')
+        const peer = (await runtime.listPeers()).find(
+          (item) => item.node_id === target && item.enabled,
+        )
+        if (!peer || !peer.capabilities.host) throw new Error('host_unavailable')
+        const result = (await runtime.rooms.createOnRemote({
+          ...(typeof payload.room_id === 'string' ? { room_id: payload.room_id } : {}),
+          kind: text(payload, 'kind') as never,
+          name: text(payload, 'name'),
+          actor: ACTOR,
+          host_node_id: peer.node_id,
+        })) as Payload
+        if (result.status !== 'accepted')
+          throw new Error(String(result.error_code ?? 'host_create_failed'))
+        const view = runtime.rooms.peek(String(result.room_id), peer.node_id, ACTOR)
+        if (!view) throw new Error('im_room_not_found')
+        return { ...withSelfNode(runtime, view), local_prefs: {} }
+      }
       case 'im.listInbox':
       case 'im.inbox.list':
         return inbox(runtime)

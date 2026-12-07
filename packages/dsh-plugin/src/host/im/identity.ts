@@ -159,6 +159,26 @@ export class HumanImIdentityStore {
     await this.persist({ identity, created_at: this.now() })
     return this.getPublicInfo()
   }
+
+  /**
+   * Drop the stored identity (credential record plus file fallback) so the
+   * next `initialize()` mints a fresh node. Call only after an export; the
+   * node id changes and old rooms/peers stop trusting this node.
+   */
+  async reset(): Promise<void> {
+    this.current = undefined
+    this.loading = undefined
+    const credentials = this.credentials()
+    if (credentials) {
+      try {
+        await credentials.deleteRecord(HUMAN_IM_IDENTITY_CREDENTIAL_KEY)
+      } catch {
+        // A missing record is fine; file cleanup below still runs.
+      }
+    }
+    rmSync(this.file, { force: true })
+    rmSync(path.join(this.directory, 'public.json'), { force: true })
+  }
   async updateCapabilities(
     capabilities: ImNodeIdentity['capabilities'],
   ): Promise<HumanImIdentityInfo> {

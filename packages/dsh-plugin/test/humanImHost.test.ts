@@ -128,17 +128,22 @@ describe('Human IM Host lifecycle', () => {
       const node = nodeResult.value as Record<string, unknown>
       const initialNodeId = String(node['node_id'])
       expect(initialNodeId).toMatch(/^im_/)
-      expect(node['capabilities']).toEqual({ participant: true, relay: false, host: false })
+      // Desktop defaults follow the integration design: the resident node can
+      // host rooms and relay for peers (create-room works out of the box).
+      expect(node['capabilities']).toEqual({ participant: true, relay: true, host: true })
       expect(JSON.stringify(node)).not.toMatch(/private_key|enc_private_key/i)
       const settings = node['settings'] as Record<string, unknown>
       expect(settings).toEqual({
-        capabilities: { participant: true, relay: false, host: false },
+        capabilities: { participant: true, relay: true, host: true },
         allow_auto_join_rooms: true,
-        allow_relay: false,
+        allow_relay: true,
       })
 
       const changed = await rpc(fixture, 'im.updateSettings', {
-        settings: { allow_auto_join_rooms: false },
+        settings: {
+          capabilities: { participant: true, relay: true, host: false },
+          allow_auto_join_rooms: false,
+        },
       })
       expect(changed.ok).toBe(true)
       const disabledRoom = await rpc(fixture, 'im.room.create', {
@@ -231,7 +236,13 @@ describe('Human IM Host lifecycle', () => {
         expect(existsSync(path.join(fixture.root, 'im', initialNodeId, 'human-im.sqlite'))).toBe(
           true,
         )
-        expect(imported['settings']).toEqual(settings)
+        // Settings live per identity: the imported guest node boots with the
+        // fresh desktop defaults, not the disabled settings of the old node.
+        expect(imported['settings']).toEqual({
+          capabilities: { participant: true, relay: true, host: true },
+          allow_auto_join_rooms: true,
+          allow_relay: true,
+        })
       } finally {
         await guest.close()
       }

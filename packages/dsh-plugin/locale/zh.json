@@ -781,6 +781,17 @@
     "im.allowRelay": "允许 Relay",
     "im.lastVerified": "最近验证",
     "im.probe": "探测连接",
-    "room.kind.voice": "语音房间"
+    "room.kind.voice": "语音房间",
+    "im.cap.participant": "参与聊天",
+    "im.cap.relay": "中继转发",
+    "im.cap.host": "托管房间",
+    "room.hostLocal": "本机",
+    "room.hostHint": "房间归你所有；托管搭档只负责存储与转发。",
+    "im.hostDisabledHint": "本机未开启「托管房间」能力：在搭档设置里打开，或选择一个具备托管能力的搭档作为托管节点。",
+    "im.resetTitle": "本地数据",
+    "im.resetHint": "清除本机全部 IM 数据（房间、消息、缓存），相当于从零开始。建议先在上方导出身份备份；清除后需要重新配对搭档。",
+    "im.resetAction": "清除本地数据",
+    "im.resetConfirm": "确定清除本机全部 IM 数据吗？此操作不可撤销。",
+    "im.resetIncludeIdentity": "同时删除本机身份（将生成全新节点 ID）"
   }
 }

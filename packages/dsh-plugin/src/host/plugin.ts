@@ -1,4 +1,6 @@
 import type { ServerResponse } from 'node:http'
+import { rmSync } from 'node:fs'
+import path from 'node:path'
 import type {
   ApprovalWaterfall,
   DshAttachments,
@@ -128,7 +130,10 @@ export class CoworkerHost {
         const im = this.humanImRuntime
         if (!im || this.disposed) return
         await register(await im.pairingCode())
-        const peer = await im.addPeer(card)
+        // Name the peer after the teammate so lists never show a bare node id.
+        const name =
+          this.pool.list().find((item) => item.id === id)?.displayName ?? `coworker:${id}`
+        const peer = await im.addPeer(card, name)
         for (const [node, route] of this.ownedTransports) {
           if (route.id === id) this.ownedTransports.delete(node)
         }
@@ -428,6 +433,28 @@ export class CoworkerHost {
         const nodeId = text(payload['node_id'])
         this.ownedTransports.delete(nodeId)
         return runtime.removePeer(nodeId)
+      }
+      case 'im.resetLocalData': {
+        const includeIdentity = payload['include_identity'] === true
+        const previous = this.humanImRuntime
+        this.humanImRuntime = null
+        if (previous) await previous.close()
+        // Runtime data: rooms, messages, invites, attachments per node id.
+        rmSync(path.join(this.configValue.dshHome, 'im'), {
+          recursive: true,
+          force: true,
+        })
+        if (includeIdentity) await this.humanImIdentity.reset()
+        await this.humanImIdentity.initialize()
+        const fresh = await this.openHumanImRuntime()
+        this.humanImRuntime = fresh
+        this.watchHumanImRuntime(fresh)
+        // The old node id is gone; paired peers must pair again from scratch.
+        this.ownedTransports.clear()
+        return {
+          node_id: fresh.publicIdentity.node_id,
+          identity_reset: includeIdentity,
+        }
       }
       default:
         if (this.humanActions) return this.humanActions.call(endpoint, payload)

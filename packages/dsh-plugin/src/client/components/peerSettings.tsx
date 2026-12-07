@@ -2,7 +2,15 @@ import * as React from 'react'
 import type { CoworkerStore } from '../store.js'
 import type { CoworkerUiState } from '../types.js'
 import type { Translate } from './chat/shared.js'
-import { Button, CollapsibleSection, Field, SwitchControl, TextInput, copyText } from './ui.js'
+import {
+  Button,
+  CheckboxControl,
+  CollapsibleSection,
+  Field,
+  SwitchControl,
+  TextInput,
+  copyText,
+} from './ui.js'
 
 /** Policy for our node is separate from permissions granted to a direct peer. */
 export function PeerNetworkSettings({
@@ -20,7 +28,8 @@ export function PeerNetworkSettings({
     [card, setCard] = React.useState(''),
     [entry, setEntry] = React.useState(''),
     [busy, setBusy] = React.useState(false),
-    [error, setError] = React.useState('')
+    [error, setError] = React.useState(''),
+    [wipeIdentity, setWipeIdentity] = React.useState(false)
   const run = async (fn: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)
@@ -115,6 +124,26 @@ export function PeerNetworkSettings({
           }
         >
           {t('identity.importAction')}
+        </Button>
+      </CollapsibleSection>
+      <CollapsibleSection title={t('im.resetTitle')} description={t('im.resetHint')}>
+        <CheckboxControl
+          label={t('im.resetIncludeIdentity')}
+          checked={wipeIdentity}
+          onChange={setWipeIdentity}
+        />
+        <Button
+          danger
+          disabled={busy}
+          onClick={() => {
+            if (!window.confirm(t('im.resetConfirm'))) return
+            void run(async () => {
+              await actions.resetLocalData(wipeIdentity)
+              setWipeIdentity(false)
+            })
+          }}
+        >
+          {t('im.resetAction')}
         </Button>
       </CollapsibleSection>
       <Field label={t('peer.addBundle')}>

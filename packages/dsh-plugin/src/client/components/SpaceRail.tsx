@@ -8,9 +8,14 @@ import type { CoworkerStore } from '../store.js'
 import type { CoworkerUiState } from '../types.js'
 import { roomAddress } from '../imViews.js'
 import { roomLabel } from '../navigation.js'
-import { Button, BellIcon, SpaceIcon, ChannelIcon, colors } from './ui.js'
+import { BellIcon, GuideIcon, SpaceIcon } from './ui.js'
 import type { Translate } from './chat/shared.js'
 
+/**
+ * The former standalone rail, merged into the single sidebar column per the
+ * room design's adaptive merge (§6.1): a compact toolbar (home, inbox,
+ * global settings, guide, new) followed by the joined-spaces section.
+ */
 export function SpaceRail({
   t,
   state,
@@ -22,95 +27,76 @@ export function SpaceRail({
   actions: CoworkerStore
   onCreate: () => void
 }): React.ReactElement {
-  const button = (
+  const spaces = state.imRooms.filter((r) => r.kind === 'space')
+  const browsing =
+    state.shellRail === 'home' || state.shellRail === 'rooms' || state.shellRail === 'dm'
+  const tool = (
     label: string,
     active: boolean,
     click: () => void,
     icon: React.ReactNode,
-    key = label,
-  ) => (
-    <Button
-      key={key}
-      aria-label={label}
+    badge?: number,
+  ): React.ReactElement => (
+    <button
+      type="button"
+      className={`cw-rail-tool${active ? ' is-active' : ''}`}
       title={label}
-      small
-      variant={active ? 'outline' : 'ghost'}
+      aria-label={label}
       onClick={click}
     >
-      {icon}
-    </Button>
+      <span className="cw-rail-tool-icon">{icon}</span>
+      {badge ? <span className="cw-rail-tool-badge">{badge > 99 ? '99+' : badge}</span> : null}
+    </button>
   )
   return (
-    <nav
-      aria-label={t('nav.spaces')}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 6,
-        width: 44,
-        padding: '6px 2px',
-        borderRight: `1px solid ${colors.border}`,
-        overflowY: 'auto',
-        flexShrink: 0,
-      }}
-    >
-      {button(
-        t('nav.home'),
-        state.shellRail === 'home',
-        () => actions.setShellRail('home'),
-        <IconUsersOutlineRegular size={16} />,
-      )}
-      {button(
-        t('nav.rooms'),
-        state.shellRail === 'rooms' && !state.activeSpace,
-        () => actions.setShellRail('rooms'),
-        <ChannelIcon size={16} />,
-      )}
-      {state.imRooms
-        .filter((r) => r.kind === 'space')
-        .map((room) =>
-          button(
-            roomLabel(room),
-            state.activeSpace === roomAddress(room),
-            () => actions.selectSpace(roomAddress(room)),
-            <SpaceIcon size={16} />,
-            roomAddress(room),
-          ),
+    <div className="cw-rail">
+      <div className="cw-rail-tools" role="toolbar" aria-label={t('panel.title')}>
+        {tool(
+          t('nav.home'),
+          browsing,
+          () => actions.setShellRail('home'),
+          <IconUsersOutlineRegular size={16} />,
         )}
-      {button(t('nav.newRoom'), false, onCreate, <IconPlusOutlineRegular size={16} />)}
-      <span style={{ flex: 1 }} />
-      {button(
-        t('inbox.title'),
-        state.shellRail === 'inbox',
-        () => actions.setShellRail('inbox'),
-        <span style={{ position: 'relative' }}>
-          <BellIcon size={16} />
-          {state.inboxUnread > 0 && (
-            <span
-              aria-label={t('panel.unread', { count: state.inboxUnread })}
-              style={{
-                position: 'absolute',
-                right: -3,
-                top: -2,
-                width: 7,
-                height: 7,
-                borderRadius: '50%',
-                background: colors.danger,
-                border:
-                  '1.5px solid var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1, #f7f8fa))',
-                boxSizing: 'border-box',
-              }}
-            />
-          )}
-        </span>,
-      )}
-      {button(
-        t('peer.globalSettings'),
-        state.shellRail === 'settings',
-        () => actions.setShellRail('settings'),
-        <IconSettingsOutlineRegular size={16} />,
-      )}
-    </nav>
+        {tool(
+          t('inbox.title'),
+          state.shellRail === 'inbox',
+          () => actions.setShellRail('inbox'),
+          <BellIcon size={16} />,
+          state.inboxUnread,
+        )}
+        {tool(
+          t('peer.globalSettings'),
+          state.shellRail === 'settings',
+          () => actions.setShellRail('settings'),
+          <IconSettingsOutlineRegular size={16} />,
+        )}
+        {tool(
+          t('guide.title'),
+          state.view === 'guide',
+          () => actions.setView('guide'),
+          <GuideIcon size={16} />,
+        )}
+        <span className="cw-rail-spacer" />
+        {tool(t('nav.newRoom'), false, onCreate, <IconPlusOutlineRegular size={16} />)}
+      </div>
+      {spaces.length > 0 ? (
+        <section className="cw-rail-spaces" aria-label={t('nav.spaces')}>
+          <div className="cw-sidebar-heading">{t('nav.spaces')}</div>
+          {spaces.map((room) => (
+            <div className="cw-sidebar-row" key={roomAddress(room)}>
+              <button
+                type="button"
+                className={`cw-nav-row${state.activeSpace === roomAddress(room) ? ' is-active' : ''}`}
+                title={roomLabel(room)}
+                onClick={() => actions.selectSpace(roomAddress(room))}
+              >
+                <SpaceIcon size={13} className="cw-sidebar-kind" />
+                <span className="cw-sidebar-row-label">{roomLabel(room)}</span>
+              </button>
+            </div>
+          ))}
+        </section>
+      ) : null}
+    </div>
   )
 }

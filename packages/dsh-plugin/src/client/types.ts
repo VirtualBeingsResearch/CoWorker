@@ -67,6 +67,7 @@ export interface HumanImPeerView {
   paired?: boolean
   liveness?: string
   last_verified_at?: string
+  capabilities?: { participant?: boolean; relay?: boolean; host?: boolean }
   [key: string]: unknown
 }
 

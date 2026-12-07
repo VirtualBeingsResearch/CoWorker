@@ -404,10 +404,86 @@ export class RoomService {
     })
     return r
   }
+  /**
+   * Host-side half of the remote `room.create` primitive: a paired requester
+   * asks this node to host a room that the requester owns. Only resolvable
+   * (paired/known) peers may squat a hosted room id; the requester keeps full
+   * ownership while this node only provides sequencing, storage and fan-out.
+   */
+  private async createRemoteHosted(from: string, req: PeerRoomActionPayload): Promise<RoomView> {
+    requireRoom(this.options.identity.capabilities.host, 'host_disabled')
+    const params = (req.params ?? {}) as Record<string, unknown>
+    const kind = ['space', 'group', 'channel', 'voice'].includes(String(params['kind']))
+      ? (String(params['kind']) as CreateActorRoom['kind'])
+      : 'group'
+    const name = String(params['name'] ?? '').trim()
+    requireRoom(name.length > 0 && name.length <= 120, 'invalid_params')
+    const actor = validActor(req.actor)
+    const room_id = roomId(req.room_id)
+    const identity = (await this.options.resolvePeer?.(from)) as ImNodeIdentityPublic | undefined
+    requireRoom(Boolean(identity), 'not_room_member')
+    return await this.locked(room_id, async () => {
+      requireRoom(!this.hosted.has(room_id), 'room_exists')
+      const r = newRoom(
+        { room_id, kind, name, actor, owner_node_id: from, owner_actor: actor },
+        this.node,
+        this.now(),
+      )
+      r.members[0]!.identity = await validateImNodeIdentityPublic(identity!)
+      await this.save(r)
+      return viewOf(r, r.members[0]!)
+    })
+  }
   async create(input: CreateActorRoom): Promise<RoomView> {
     this.actor(input.actor)
     const r = await this.createHosted(input)
     return viewOf(r, r.members[0]!)
+  }
+  /**
+   * Requester-side half of remote `room.create`: ask a peer host to host a
+   * room owned by the calling actor, then materialize the local member view
+   * from the owner snapshot carried in the ack. The result is the final
+   * RoomData (`status: 'accepted'` plus `room_snapshot`/`room_id`).
+   */
+  async createOnRemote(
+    input: {
+      room_id?: string
+      kind: CreateActorRoom['kind']
+      name: string
+      actor: string
+      host_node_id: string
+    },
+    waitMs = 2000,
+  ): Promise<RoomData> {
+    this.actor(input.actor)
+    requireRoom(input.host_node_id !== this.node, 'wrong_host')
+    requireRoom(IM_NODE_ID_PATTERN.test(input.host_node_id), 'invalid_node_id')
+    requireRoom(input.name.trim().length > 0, 'invalid_params')
+    const id = randomUUID()
+    const room_id = roomId(input.room_id || randomUUID())
+    const op = this.operation(
+      'peer.room.action',
+      id,
+      input.host_node_id,
+      room_id,
+      input.actor,
+      {
+        action_id: id,
+        room_id,
+        host_node_id: input.host_node_id,
+        actor: input.actor,
+        action: 'room.create',
+        params: { kind: input.kind, name: input.name.trim() },
+      },
+      false,
+    )
+    const result = await this.submit(op, waitMs)
+    const ackResult = (result as Record<string, unknown>)?.['result'] as
+      Record<string, unknown> | undefined
+    const snapshot = ackResult?.['room_snapshot']
+    if (result.status === 'accepted' && snapshot)
+      await this.acceptView(input.host_node_id, input.actor, snapshot as RoomData, 'joined')
+    return result
   }
   private async submit(op: Operation, waitMs: number): Promise<RoomData> {
     requireRoom(!this.pending.has(op.id), 'operation_pending')
@@ -953,6 +1029,19 @@ export class RoomService {
             })
             return true
           }
+          if (req.action === 'room.create') {
+            // Remote creation: a paired node asks this host to host a room the
+            // REQUESTER owns (Owner ≠ Host). The ack carries the owner view so
+            // the requester can materialize its local room projection.
+            const view = await this.createRemoteHosted(from, req)
+            await this.deliver([from], 'peer.room.action_ack', {
+              action_id: req.action_id,
+              room_id: view.room_id,
+              ok: true,
+              result: { room_id: view.room_id, host_node_id: this.node, room_snapshot: view },
+            })
+            return true
+          }
           const outcome = await this.locked(req.room_id, async () => {
             const r = this.host(req.room_id),
               m = member(r, from, req.actor),
@@ -966,10 +1055,6 @@ export class RoomService {
                 previous: issued.previous,
                 inviteDelivery: issued.delivery,
               }
-            }
-            if (req.action === 'room.create') {
-              requireRoom(!r, 'room_exists')
-              return undefined
             }
             if (readActions.has(req.action)) {
               const v = viewOf(r, m)

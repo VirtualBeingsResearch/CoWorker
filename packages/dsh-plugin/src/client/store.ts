@@ -531,7 +531,15 @@ export class CoworkerStore {
 
   async refreshImPeers(): Promise<HumanImPeerView[]> {
     const value = await this.imCall('listPeers')
-    const peers = this.imArray<HumanImPeerView>(value, 'peers')
+    const peers = this.imArray<HumanImPeerView>(value, 'peers').map((peer) => ({
+      ...peer,
+      // Auto-paired peers may arrive unnamed; fall back to the teammate label
+      // so lists never show a bare `im_…` node id.
+      name:
+        peer.name ||
+        this.state.coworkers.find((coworker) => coworker.nodeId === peer.node_id)?.displayName ||
+        peer.node_id,
+    }))
     this.set({ imPeers: peers })
     return peers
   }
@@ -555,6 +563,23 @@ export class CoworkerStore {
   async importImIdentity(bundle: string, passphrase: string): Promise<void> {
     await this.imCall('importIdentity', { bundle, passphrase })
     await this.refreshImNode()
+  }
+
+  /** Wipe every local IM datum (rooms, messages, caches), optionally the identity too. */
+  async resetLocalData(includeIdentity: boolean): Promise<void> {
+    await this.imCall('im.resetLocalData', { include_identity: includeIdentity })
+    this.set({
+      imRooms: [],
+      inbox: [],
+      inboxUnread: 0,
+      totalUnread: 0,
+      dms: {},
+      activeImRoom: null,
+      activeSpace: null,
+      activePeer: null,
+      activePeerRoomId: null,
+    })
+    await this.refreshHumanIm()
   }
 
   selectImRoom(roomId: string | null): void {
