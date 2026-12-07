@@ -21,6 +21,20 @@ export function markLocalRead(state: LocalRead, key: string, id: string): LocalR
   })
 }
 
+/** A manual read clears the currently known unread IDs in one update. */
+export function markConversationRead(
+  state: LocalRead,
+  key: string,
+  ids: readonly string[],
+): LocalRead {
+  const current = state.get(key) ?? empty
+  const seen = new Set(current.seen)
+  for (const id of ids) seen.add(id)
+  for (const message of current.pending) seen.add(message.id)
+  if (!current.pending.length && seen.size === current.seen.length) return state
+  return put(state, key, { seen: [...seen], pending: [] })
+}
+
 /** Keep learned incoming IDs pending when the latest preview becomes an outgoing DM. */
 export function noteIncomingDm(
   state: LocalRead,

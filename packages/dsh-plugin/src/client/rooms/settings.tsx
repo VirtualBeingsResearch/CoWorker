@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Board } from './board.js'
 import { ChildSpaceBinding } from './spaceManagement.js'
 import { Check, Confirm, Label, RoomSection } from './ui.js'
@@ -29,6 +29,7 @@ export function RoomSettings({
   localActor: { nodeId: string }
 }) {
   const [nickname, setNickname] = useState(alias)
+  useEffect(() => setNickname(alias), [alias])
   return (
     <div className="cwr-stack">
       <RoomSection title={t('rooms.settings.info')}>

@@ -58,6 +58,49 @@ export const conversationStyles = `
 .cwi-list-scroll { min-block-size: 0; flex: 1; overflow: auto; overscroll-behavior: contain; }
 .cwi-list { padding: 3px 6px 9px; list-style: none; margin: 0; }
 .cwi-list > li { min-inline-size: 0; }
+.cwi-row-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.cwi-row-more {
+  min-inline-size: 32px;
+  min-block-size: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+.cwi-row-more:hover, .cwi-row-more[aria-expanded='true'] { background: var(--dsw-alias-interactive-bg-hover); }
+.cwi-row-actions {
+  display: grid;
+  gap: 2px;
+  margin: 0 2px 5px;
+  padding: 5px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 7px;
+  background: var(--dsw-alias-bg-overlay);
+}
+.cwi-row-actions > button { text-align: start; overflow-wrap: anywhere; }
+.cwi-row-actions form, .cwi-row-actions label { display: grid; gap: 6px; min-inline-size: 0; }
+.cwi-row-actions form { padding: 4px; }
+.cwi-row-actions input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
+}
+.cwi-row-actions-footer { display: flex; gap: 5px; flex-wrap: wrap; }
+.cwi-row-kind { flex-wrap: wrap; row-gap: 1px; }
+.cwi-row-kind > bdi { flex: 1 1 30px; }
+.cwi-row-flag { white-space: nowrap; }
+.cwi-dot.cwi-dot-muted { background: var(--dsw-alias-label-secondary); }
+.cwi-notice-mark { color: var(--dsw-alias-state-warn-primary); font-weight: 700; }
+.cwi-feedback { font-size: .82em; }
+.cwi-feedback:empty { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
 .cwi-row-button {
   inline-size: 100%;
   display: grid;
@@ -148,7 +191,9 @@ export const conversationStyles = `
   }
 }
 @media (pointer: coarse) {
-  .cwi-search { font-size: max(16px, 1em); }
-  .cwi-action, .cwi-back { min-block-size: 44px; }
+  .cwi-search, .cwi-row-actions input { font-size: max(16px, 1em); }
+  .cwi-row-button { touch-action: pan-y; user-select: none; }
+  .cwi-action, .cwi-back, .cwi-row-more { min-block-size: 44px; }
+  .cwi-row-more { min-inline-size: 44px; }
 }
 `

@@ -30,7 +30,15 @@ import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExp
 import { conversationLocale } from './conversationLocale.js'
 import { conversationStyles } from './conversationLayout.js'
 import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
-import { conversationRows, dmKey, resolveConversation, roomKey } from './conversations.js'
+import {
+  conversationRows,
+  dmKey,
+  resolveConversation,
+  roomKey,
+  type ConversationRow,
+} from './conversations.js'
+import type { ConversationActions, RoomShortcut } from './conversationActions.js'
+import { useConversationPreferences } from './useConversationPreferences.js'
 import { useLocalRead } from './useLocalRead.js'
 import { hasUnreadDm } from './localRead.js'
 import {
@@ -380,12 +388,23 @@ function ImWorkspace({
     })
   }, [inbox, directory.loading])
   const { aliases, setAlias } = useRoomAliases(identity.nodeId)
+  const {
+    preferences,
+    setAlias: setDirectAlias,
+    setPinned,
+    setMuted,
+  } = useConversationPreferences(identity.nodeId)
+  const [roomShortcut, setRoomShortcut] = useState<{ key: string; pane: RoomShortcut }>()
+  const clearRoomShortcut = useCallback((shortcut: { pane: RoomShortcut }) => {
+    setRoomShortcut((current) => (current === shortcut ? undefined : current))
+  }, [])
   const preview = useRead(api.chatPreviews, refresh, { poll: true, paused: peers.length === 0 })
   const {
     state: localRead,
     receiveDms,
     receiveRoomDmPreviews,
     readMessage,
+    readConversations,
   } = useLocalRead(identity.nodeId)
   const roomDmPreview = useRead(api.roomDmPreviews, refresh, {
     poll: true,
@@ -454,6 +473,7 @@ function ImWorkspace({
         unreadPrivateRooms,
         roomNoticeIds: inboxProjection.roomNoticeIds,
         aliases,
+        preferences,
         drafts,
         nodeId: identity.nodeId,
         t,
@@ -467,6 +487,7 @@ function ImWorkspace({
       unreadPrivateRooms,
       inboxProjection.roomNoticeIds,
       aliases,
+      preferences,
       drafts,
       identity.nodeId,
       t,
@@ -506,12 +527,48 @@ function ImWorkspace({
   }, [selected, selection])
 
   function openConversation(key: string, focusHeading = false) {
+    setRoomShortcut(undefined)
     focusDirectKey.current = focusHeading ? key : undefined
     setSelection(key)
     setSecondary('chat')
     setMobileView('detail')
   }
   const openRoom = (key: string) => openConversation(roomKey(key))
+  function markChatRead(row: ConversationRow) {
+    if (row.kind === 'direct') {
+      const known = [...(preview.data?.latest ?? []), ...(preview.data?.inbound ?? [])].filter(
+        (message) =>
+          message.peerNodeId === row.peer.nodeId &&
+          message.actorId === row.actor &&
+          message.direction === 'inbound',
+      )
+      readConversations(new Map([[row.key, known.map((message) => message.id)]]))
+      return
+    }
+    const entries = new Map<string, string[]>([
+      [row.key, row.room.messages.map((message) => message.message_id)],
+    ])
+    for (const thread of roomDms.threads.get(keyOf(row.room)) ?? [])
+      entries.set(roomDmKey(thread), [])
+    for (const message of roomDms.inbound) entries.get(roomDmKey(message))?.push(message.id)
+    readConversations(entries)
+  }
+  const actions: ConversationActions = {
+    alias: (row) =>
+      row.kind === 'direct'
+        ? (preferences.get(row.key)?.alias ?? '')
+        : (aliases[keyOf(row.room)] ?? ''),
+    saveAlias: (row, value) =>
+      row.kind === 'direct' ? setDirectAlias(row.key, value) : setAlias(keyOf(row.room), value),
+    pin: (row, value) => setPinned(row.key, value),
+    mute: (row, value) => setMuted(row.key, value),
+    read: markChatRead,
+    room: (row, next) => {
+      if (row.kind === 'direct') return
+      openConversation(row.key)
+      setRoomShortcut({ key: row.key, pane: next })
+    },
+  }
   function openSecondary(next: SecondaryPane) {
     setSecondary(pane === next && secondary === next && mobileView === 'detail' ? 'chat' : next)
     setMobileView('detail')
@@ -618,7 +675,12 @@ function ImWorkspace({
       <ConversationList
         {...{ rows, pane, query, setQuery, inboxCount, onboarding, locale, t, searchRef }}
         selected={selectedKey}
-        select={openConversation}
+        select={(key) => {
+          const row = rows.find((entry) => entry.key === key)
+          if (row?.kind !== 'direct' && row) actions.room(row, 'open')
+          else openConversation(key, true)
+        }}
+        actions={actions}
         setPane={openSecondary}
         refreshing={snapshot.busy}
         loading={directory.loading && !rows.length}
@@ -733,6 +795,8 @@ function ImWorkspace({
                   <RoomDetail
                     {...roomProps}
                     room={row.room}
+                    shortcut={roomShortcut?.key === row.key ? roomShortcut : undefined}
+                    onShortcutHandled={clearRoomShortcut}
                     rooms={rooms}
                     open={openRoom}
                     alias={aliases[keyOf(row.room)] ?? ''}

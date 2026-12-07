@@ -1,0 +1,292 @@
+import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import type { ConversationRow } from './conversations.js'
+import type { Translate } from './index.js'
+
+export type RoomShortcut = 'open' | 'manage' | 'invite'
+
+export type ConversationActions = {
+  alias: (row: ConversationRow) => string
+  saveAlias: (row: ConversationRow, value: string) => void
+  pin: (row: ConversationRow, value: boolean) => void
+  mute: (row: ConversationRow, value: boolean) => void
+  read: (row: ConversationRow) => void
+  room: (row: ConversationRow, pane: RoomShortcut) => void
+}
+
+export function ConversationRowControls({
+  row,
+  open,
+  toggle,
+  select,
+  restoreFocus,
+  actions,
+  children,
+  t,
+}: {
+  row: ConversationRow
+  open: boolean
+  toggle: (open: boolean) => void
+  select: () => void
+  restoreFocus: () => void
+  actions: ConversationActions
+  children: ReactNode
+  t: Translate
+}) {
+  const id = useId()
+  const item = useRef<HTMLLIElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const firstAction = useRef<HTMLButtonElement>(null)
+  const aliasInput = useRef<HTMLInputElement>(null)
+  const aliasAction = useRef<HTMLButtonElement>(null)
+  const press = useRef<{ timer: number; pointerId: number; x: number; y: number }>()
+  const heldPointer = useRef<number>()
+  const [alias, setAlias] = useState<string>()
+  const focusActions = useRef(true)
+  const editingAlias = alias !== undefined
+
+  function cancelPress() {
+    if (press.current) window.clearTimeout(press.current.timer)
+    press.current = undefined
+  }
+
+  useEffect(() => cancelPress, [])
+  useEffect(() => {
+    if (!open) return
+    function dismiss(event: Event) {
+      if (event.target instanceof Node && !item.current?.contains(event.target)) toggle(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [open, toggle])
+  useEffect(() => {
+    if (open && (editingAlias || focusActions.current)) {
+      ;(editingAlias ? aliasInput : firstAction).current?.focus()
+    }
+  }, [open, editingAlias])
+
+  function startPress(event: PointerEvent<HTMLDivElement>) {
+    cancelPress()
+    heldPointer.current = undefined
+    if (
+      event.pointerType !== 'touch' ||
+      !event.isPrimary ||
+      trigger.current?.contains(event.target as Node)
+    )
+      return
+    const pointerId = event.pointerId
+    press.current = {
+      pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      timer: window.setTimeout(() => {
+        press.current = undefined
+        heldPointer.current = pointerId
+        show(false)
+      }, 500),
+    }
+  }
+
+  function show(focus = true) {
+    focusActions.current = focus
+    setAlias(undefined)
+    toggle(true)
+    if (open && focus) firstAction.current?.focus()
+  }
+
+  function cancelAlias() {
+    setAlias(undefined)
+    requestAnimationFrame(() => aliasAction.current?.focus())
+  }
+
+  function close(focus = false) {
+    toggle(false)
+    if (focus) {
+      // Reordering or renaming can move the button or remove the current search match.
+      requestAnimationFrame(() => {
+        if (trigger.current?.getClientRects().length) trigger.current.focus()
+        else restoreFocus()
+      })
+    }
+  }
+
+  function apply(action: () => void) {
+    action()
+    close(true)
+  }
+
+  return (
+    <li
+      ref={item}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return
+        if (event.key === 'Escape' && open) {
+          event.preventDefault()
+          event.stopPropagation()
+          if (editingAlias) cancelAlias()
+          else close(true)
+        }
+      }}
+    >
+      <div
+        className="cwi-row-controls"
+        onContextMenu={(event) => {
+          event.preventDefault()
+          if (heldPointer.current !== undefined) return
+          if (press.current) {
+            heldPointer.current = press.current.pointerId
+            cancelPress()
+            show(false)
+          } else {
+            show()
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+            event.preventDefault()
+            show()
+          }
+        }}
+        onPointerDown={startPress}
+        onPointerMove={(event) => {
+          const start = press.current
+          if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 9)
+            cancelPress()
+        }}
+        onPointerUp={cancelPress}
+        onPointerCancel={cancelPress}
+        onPointerLeave={cancelPress}
+        onClickCapture={(event) => {
+          const pointerId = heldPointer.current
+          if (pointerId === undefined || event.detail === 0) return
+          const click = event.nativeEvent
+          if ('pointerId' in click && click.pointerId !== pointerId) return
+          heldPointer.current = undefined
+          event.preventDefault()
+          event.stopPropagation()
+        }}
+      >
+        {children}
+        <button
+          ref={trigger}
+          className="cwi-row-more"
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          aria-label={t('conversations.moreFor', { name: row.title })}
+          title={t('conversations.more')}
+          onClick={() => (open ? close() : show())}
+        >
+          <span aria-hidden="true">⋯</span>
+        </button>
+      </div>
+      {open && (
+        <div id={id} className="cwi-row-actions" role="group" aria-label={t('conversations.more')}>
+          {alias === undefined ? (
+            <>
+              <button
+                type="button"
+                className="cwi-action"
+                ref={firstAction}
+                onClick={() => {
+                  close()
+                  select()
+                }}
+              >
+                {t('conversations.open')}
+              </button>
+              <button
+                type="button"
+                className="cwi-action"
+                ref={aliasAction}
+                onClick={() => setAlias(actions.alias(row))}
+              >
+                {t('conversations.editAlias')}
+              </button>
+              <button
+                type="button"
+                className="cwi-action"
+                onClick={() => apply(() => actions.pin(row, !row.pinned))}
+              >
+                {t(row.pinned ? 'conversations.unpin' : 'conversations.pin')}
+              </button>
+              <button
+                type="button"
+                className="cwi-action"
+                onClick={() => apply(() => actions.mute(row, !row.muted))}
+              >
+                {t(row.muted ? 'conversations.unmute' : 'conversations.mute')}
+              </button>
+              {row.unread && (
+                <button
+                  type="button"
+                  className="cwi-action"
+                  onClick={() => apply(() => actions.read(row))}
+                >
+                  {t('conversations.markRead')}
+                </button>
+              )}
+              {row.kind !== 'direct' && (
+                <>
+                  {(row.room.role !== 'member' || row.room.invite_policy !== 'admins_only') && (
+                    <button
+                      type="button"
+                      className="cwi-action"
+                      onClick={() => {
+                        close()
+                        actions.room(row, 'invite')
+                      }}
+                    >
+                      {t('rooms.invite')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="cwi-action"
+                    onClick={() => {
+                      close()
+                      actions.room(row, 'manage')
+                    }}
+                  >
+                    {t('rooms.manage')}
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault()
+                apply(() => actions.saveAlias(row, alias.trim()))
+              }}
+            >
+              <label>
+                {t('rooms.alias')}
+                <input
+                  ref={aliasInput}
+                  maxLength={160}
+                  value={alias}
+                  dir="auto"
+                  onChange={(event) => setAlias(event.currentTarget.value)}
+                />
+              </label>
+              <p className="cwim-muted">{t('rooms.aliasHelp')}</p>
+              <div className="cwi-row-actions-footer">
+                <button type="submit" className="cwim-button">
+                  {t('rooms.save')}
+                </button>
+                <button type="button" className="cwi-action" onClick={cancelAlias}>
+                  {t('rooms.cancel')}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+    </li>
+  )
+}

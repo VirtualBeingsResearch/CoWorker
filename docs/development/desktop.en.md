@@ -14,7 +14,10 @@ channels, Spaces, and voice rooms. As an independent human IM node, DSH can mess
 and exposed sprite actors. Open Pairing and **CoWorker Workbench** from the same panel.
 Unread dots for direct messages and rooms are stored in the current browser. A message is marked as
 read locally after it stays visible in the foreground for 350 ms. Local room reminders also work
-when shared read receipts are disabled.
+when shared read receipts are disabled. Click **⋯**, right-click or touch and hold a conversation
+row to edit its local name, pin it, mute its unread alerts, or mark its messages read locally.
+Muting dims the unread message dot. Room event alerts still appear. The room or Space menu also
+opens Invite or Settings. Confirm leaving or deletion in Settings.
 Open **System inbox** for invitations that need a response and asynchronous failures. Join and migration
 notices for existing conversations appear in the conversation list. Opening the relevant room or
 marking the notice as read in the inbox clears the reminder and keeps the history available.

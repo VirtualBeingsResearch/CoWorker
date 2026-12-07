@@ -248,6 +248,8 @@ export function CreateRoom({
 type DetailProps = RoomsPanelProps &
   RoomDrafts & {
     room: RoomView
+    shortcut?: { pane: 'open' | 'manage' | 'invite' }
+    onShortcutHandled: (shortcut: NonNullable<DetailProps['shortcut']>) => void
     rooms: RoomView[]
     open: (key: string) => void
     alias: string
@@ -290,6 +292,26 @@ export function RoomDetail(props: DetailProps) {
   const privateHeading = useRef<HTMLHeadingElement>(null)
   const roomHeading = useRef<HTMLHeadingElement>(null)
   const focusPrivate = useRef(false)
+  const roomTabs = useRef<HTMLDivElement>(null)
+  const [shortcutDenied, setShortcutDenied] = useState(false)
+  const { shortcut, readVisible, onShortcutHandled } = props
+  useEffect(() => {
+    if (!readVisible || !shortcut) return
+    const denied = shortcut.pane === 'invite' && !showInvite
+    setShortcutDenied(denied)
+    if (shortcut.pane !== 'open' && !denied) setPane(shortcut.pane)
+    const focusFrame = requestAnimationFrame(() => {
+      const tab =
+        !denied && shortcut.pane !== 'open'
+          ? roomTabs.current?.querySelector<HTMLButtonElement>(
+              `[data-room-pane="${shortcut.pane}"]`,
+            )
+          : undefined
+      ;(tab ?? roomHeading.current)?.focus()
+      onShortcutHandled(shortcut)
+    })
+    return () => cancelAnimationFrame(focusFrame)
+  }, [shortcut, readVisible, showInvite, onShortcutHandled])
   const privateNames = useMemo(() => rosterNames(room), [room])
   const privateAddress = ({ actorId, peerNodeId }: RoomDmScope) => `${actorId}@${peerNodeId}`
   const privateName = (scope: RoomDmScope) =>
@@ -424,13 +446,22 @@ export function RoomDetail(props: DetailProps) {
             </p>
           </aside>
         )}
-        <div className="cwr-row">
+        {shortcutDenied && (
+          <p className="cwim-muted" role="status">
+            {t('rooms.err.forbidden')}
+          </p>
+        )}
+        <div className="cwr-row" ref={roomTabs}>
           {menu.map((item) => (
             <button
               className="cwim-button"
               type="button"
               key={item.pane}
-              onClick={() => setPane(item.pane)}
+              data-room-pane={item.pane}
+              onClick={() => {
+                setShortcutDenied(false)
+                setPane(item.pane)
+              }}
               aria-pressed={activePane === item.pane}
             >
               {item.label}

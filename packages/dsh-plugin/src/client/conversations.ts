@@ -1,4 +1,5 @@
 import type { HumanImMessage, HumanImPeer } from './api.js'
+import type { ConversationPreferences } from './conversationPreferences.js'
 import { followRoom, migrationRoutes } from './inboxProjection.js'
 import { hasUnreadDm, type LocalRead } from './localRead.js'
 import { keyOf, type InboxRow, type RoomKind, type RoomView } from './rooms/types.js'
@@ -16,6 +17,8 @@ export type ConversationRow = {
   state?: string
   unread?: boolean
   roomNotice?: boolean
+  pinned: boolean
+  muted: boolean
 } & ({ kind: 'direct'; peer: HumanImPeer; actor: string } | { kind: RoomKind; room: RoomView })
 
 export const dmKey = (nodeId: string, actor: string) => JSON.stringify(['dm', nodeId, actor])
@@ -32,6 +35,7 @@ export function conversationRows({
   rooms,
   previews,
   aliases,
+  preferences,
   drafts,
   localRead = new Map(),
   unreadPrivateRooms = new Set(),
@@ -44,6 +48,7 @@ export function conversationRows({
   rooms: readonly RoomView[]
   previews: readonly HumanImMessage[]
   aliases: Record<string, string>
+  preferences?: ConversationPreferences
   drafts: ReadonlyMap<string, string>
   localRead?: LocalRead
   unreadPrivateRooms?: ReadonlySet<string>
@@ -58,12 +63,15 @@ export function conversationRows({
   const direct = peers.flatMap((peer) =>
     peer.actors.map((actor): ConversationRow => {
       const key = dmKey(peer.nodeId, actor)
+      const preference = preferences?.get(key)
       const message = latest.get(key)
       const draft = drafts.get(key)
       return {
         key,
         kind: 'direct',
-        title: peer.actors.length > 1 ? actor : peer.name || actor,
+        title: preference?.alias || (peer.actors.length > 1 ? actor : peer.name || actor),
+        pinned: preference?.pinned ?? false,
+        muted: preference?.muted ?? false,
         subtitle: peer.actors.length > 1 ? peer.name || peer.nodeId : actor,
         preview: draft || message?.text || t('conversations.noMessages'),
         time: message && Date.parse(message.timestamp),
@@ -80,6 +88,7 @@ export function conversationRows({
   )
   const groups = rooms.map((room): ConversationRow => {
     const key = roomKey(keyOf(room))
+    const preference = preferences?.get(key)
     const message = room.messages.at(-1)
     const draft = drafts.get(key)
     const seen = new Set(localRead.get(key)?.seen)
@@ -95,6 +104,8 @@ export function conversationRows({
       key,
       kind: room.kind,
       title: aliases[keyOf(room)] || room.name,
+      pinned: preference?.pinned ?? false,
+      muted: preference?.muted ?? false,
       subtitle: room.name,
       preview:
         draft ||
@@ -120,7 +131,10 @@ export function conversationRows({
     collator = new Intl.Collator()
   }
   return [...direct, ...groups].sort(
-    (a, b) => (b.time || 0) - (a.time || 0) || collator.compare(a.title, b.title),
+    (a, b) =>
+      Number(b.pinned) - Number(a.pinned) ||
+      (b.time || 0) - (a.time || 0) ||
+      collator.compare(a.title, b.title),
   )
 }
 
@@ -142,7 +156,8 @@ export function resolveConversation(
 }
 
 export function matchesConversation(row: ConversationRow, query: string, kindLabel: string) {
-  const haystack = [row.title, row.subtitle, kindLabel, row.preview]
+  const directNames = row.kind === 'direct' ? [row.peer.name, row.actor] : []
+  const haystack = [row.title, row.subtitle, kindLabel, row.preview, ...directNames]
     .map((text) => text.normalize('NFKC').toLowerCase())
     .join('\n')
   return query

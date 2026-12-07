@@ -1,4 +1,5 @@
-import { useMemo, type ReactNode, type RefObject } from 'react'
+import { useMemo, useState, type ReactNode, type RefObject } from 'react'
+import { ConversationRowControls, type ConversationActions } from './conversationActions.js'
 import {
   matchesConversation,
   type ConversationKind,
@@ -38,6 +39,7 @@ export function ConversationList({
   query,
   setQuery,
   select,
+  actions,
   setPane,
   inboxCount,
   refreshing,
@@ -55,6 +57,7 @@ export function ConversationList({
   query: string
   setQuery: (query: string) => void
   select: (key: string) => void
+  actions: ConversationActions
   setPane: (pane: SecondaryPane) => void
   inboxCount: number
   refreshing: boolean
@@ -66,6 +69,27 @@ export function ConversationList({
   t: Translate
   locale: string
 }) {
+  const [expanded, setExpanded] = useState<string>()
+  const [feedback, setFeedback] = useState('')
+  const withFeedback: ConversationActions = {
+    ...actions,
+    saveAlias(row, value) {
+      actions.saveAlias(row, value)
+      setFeedback(t('conversations.aliasSaved'))
+    },
+    pin(row, value) {
+      actions.pin(row, value)
+      setFeedback(t(value ? 'conversations.pinned' : 'conversations.unpin'))
+    },
+    mute(row, value) {
+      actions.mute(row, value)
+      setFeedback(t(value ? 'conversations.muted' : 'conversations.unmute'))
+    },
+    read(row) {
+      actions.read(row)
+      setFeedback(t('conversations.markedRead'))
+    },
+  }
   const matches = rows.filter((row) => matchesConversation(row, query, kindLabel(t, row.kind)))
   const format = useMemo(() => {
     const formatter = (options: Intl.DateTimeFormatOptions) => {
@@ -116,12 +140,26 @@ export function ConversationList({
           ))}
         </nav>
         {notices}
+        <p className="cwi-feedback cwim-muted" role="status">
+          {feedback}
+        </p>
       </header>
       <nav className="cwi-list-scroll" aria-label={t('conversations.title')}>
         {matches.length > 0 ? (
           <ul className="cwi-list">
             {matches.map((row) => (
-              <li key={row.key}>
+              <ConversationRowControls
+                key={row.key}
+                row={row}
+                open={expanded === row.key}
+                toggle={(open) =>
+                  setExpanded((key) => (open ? row.key : key === row.key ? undefined : key))
+                }
+                select={() => select(row.key)}
+                restoreFocus={() => searchRef.current?.focus()}
+                actions={withFeedback}
+                t={t}
+              >
                 <button
                   className="cwi-row-button"
                   type="button"
@@ -148,14 +186,29 @@ export function ConversationList({
                       {row.kind === 'direct' && row.subtitle !== row.title && (
                         <bdi className="cwi-ellipsize">· {row.subtitle}</bdi>
                       )}
-                      {(row.unread || row.roomNotice) && (
+                      {row.pinned && (
+                        <span className="cwi-row-flag">{t('conversations.pinned')}</span>
+                      )}
+                      {row.muted && (
+                        <span className="cwi-row-flag">{t('conversations.muted')}</span>
+                      )}
+                      {row.unread && (
                         <span
-                          className="cwi-dot"
+                          className={row.muted ? 'cwi-dot cwi-dot-muted' : 'cwi-dot'}
                           role="img"
-                          aria-label={t(
-                            row.unread ? 'conversations.unread' : 'rooms.inbox.roomUnread',
-                          )}
+                          aria-label={t('conversations.unread')}
+                          title={t('conversations.unread')}
                         />
+                      )}
+                      {row.roomNotice && (
+                        <span
+                          className="cwi-notice-mark"
+                          role="img"
+                          aria-label={t('rooms.inbox.roomUnread')}
+                          title={t('rooms.inbox.roomUnread')}
+                        >
+                          !
+                        </span>
                       )}
                     </span>
                     <span className="cwi-preview cwi-ellipsize" dir="auto" title={row.preview}>
@@ -164,7 +217,7 @@ export function ConversationList({
                     </span>
                   </span>
                 </button>
-              </li>
+              </ConversationRowControls>
             ))}
           </ul>
         ) : (

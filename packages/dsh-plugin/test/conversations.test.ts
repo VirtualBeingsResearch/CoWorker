@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { HumanImMessage, HumanImPeer } from '../src/client/api.js'
 import { conversationLocale } from '../src/client/conversationLocale.js'
 import {
+  createConversationPreferenceStore,
+  type ConversationPreferences,
+} from '../src/client/conversationPreferences.js'
+import {
   conversationRows,
   dmKey,
   matchesConversation,
@@ -59,15 +63,26 @@ function event(from: string, to: string, roomId = 'shared-id'): InboxRow {
 
 function rows(
   rooms: RoomView[],
-  options: { previews?: HumanImMessage[]; locale?: 0 | 1; localRead?: LocalRead } = {},
+  options: {
+    previews?: HumanImMessage[]
+    locale?: 0 | 1
+    localRead?: LocalRead
+    preferences?: ConversationPreferences
+    peers?: readonly HumanImPeer[]
+    roomNoticeIds?: ReadonlyMap<string, readonly string[]>
+    unreadPrivateRooms?: ReadonlySet<string>
+  } = {},
 ) {
   const language = options.locale ?? 0
   const strings = conversationLocale(language)
   return conversationRows({
     rooms,
-    peers: [peer],
+    peers: options.peers ?? [peer],
     previews: options.previews ?? [],
     localRead: options.localRead,
+    preferences: options.preferences,
+    roomNoticeIds: options.roomNoticeIds,
+    unreadPrivateRooms: options.unreadPrivateRooms,
     aliases: { 'latest/shared-id': 'Local alias' },
     drafts: new Map([[roomKey('latest/shared-id'), 'Unsent room message']]),
     nodeId: 'local',
@@ -105,6 +120,82 @@ describe('unified conversation list', () => {
       'Host 无法连接',
     )
     expect(threadKey('latest/shared-id', 'post')).not.toBe(threadKey('other/shared-id', 'post'))
+  })
+
+  it('uses direct aliases in titles and matches aliases, peer names, and Actor IDs in search', () => {
+    const store = createConversationPreferenceStore('local')
+    const direct = dmKey(peer.nodeId, 'Lin')
+    store.setAlias(direct, '  Design partner  ')
+    store.setAlias(roomKey('latest/shared-id'), 'Ignored room alias')
+    const project = () => rows([room('latest')], { preferences: store.getSnapshot() })
+    const projected = project()
+    const aliased = projected.find((row) => row.key === direct)!
+    expect(aliased.title).toBe('Design partner')
+    expect(matchesConversation(aliased, 'ｄｅｓｉｇｎ Workstation Lin', 'Direct')).toBe(true)
+    expect(projected.find((row) => row.key === dmKey(peer.nodeId, 'Qian'))?.title).toBe('Qian')
+    expect(projected.find((row) => row.key === roomKey('latest/shared-id'))?.title).toBe(
+      'Local alias',
+    )
+    const singleActor = rows([], {
+      preferences: store.getSnapshot(),
+      peers: [{ ...peer, actors: ['Lin'] }],
+    })[0]!
+    expect(singleActor.title).toBe('Design partner')
+    expect(matchesConversation(singleActor, 'Workstation', 'Direct')).toBe(true)
+    store.setAlias(direct, '  ')
+    expect(project().find((row) => row.key === direct)?.title).toBe('Lin')
+  })
+
+  it('sorts pinned conversations first by activity and keeps muted rows unread for the UI', () => {
+    const pinnedRoom = roomKey('latest/shared-id')
+    const pinnedDirect = dmKey(peer.nodeId, 'Lin')
+    const freshDirect = dmKey(peer.nodeId, 'Qian')
+    const store = createConversationPreferenceStore('local')
+    store.setPinned(pinnedRoom, true)
+    store.setPinned(pinnedDirect, true)
+    store.setMuted(pinnedRoom, true)
+    store.setMuted(pinnedDirect, true)
+    const inbound: HumanImMessage = {
+      id: 'pinned-incoming',
+      peerNodeId: peer.nodeId,
+      actorId: 'Lin',
+      direction: 'inbound',
+      text: 'Unread text',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      status: 'received',
+    }
+    const project = () =>
+      rows([room('other'), room('latest')], {
+        preferences: store.getSnapshot(),
+        roomNoticeIds: new Map([['latest/shared-id', ['joined']]]),
+        unreadPrivateRooms: new Set(['latest/shared-id']),
+        previews: [
+          inbound,
+          { ...inbound, id: 'fresh', actorId: 'Qian', timestamp: '2026-02-01T00:00:00.000Z' },
+        ],
+      })
+    const sorted = project()
+    expect(sorted.map((row) => row.key)).toEqual([
+      pinnedDirect,
+      pinnedRoom,
+      freshDirect,
+      roomKey('other/shared-id'),
+    ])
+    expect(sorted[0]).toMatchObject({
+      pinned: true,
+      muted: true,
+      unread: true,
+      preview: inbound.text,
+    })
+    expect(sorted[1]).toMatchObject({ pinned: true, muted: true, unread: true, roomNotice: true })
+    expect(sorted[2]).toMatchObject({ pinned: false, muted: false, unread: true })
+    store.setPinned(pinnedDirect, false)
+    expect(project().map((row) => row.key)).toEqual([
+      pinnedRoom,
+      freshDirect,
+      pinnedDirect,
+      roomKey('other/shared-id'),
+    ])
   })
 
   it('keeps incoming DMs unread across outbound previews and local reloads', () => {
@@ -203,5 +294,80 @@ describe('unified conversation list', () => {
         event('middle', 'retired'),
       ]),
     ).toBeUndefined()
+  })
+})
+
+describe('local conversation preferences', () => {
+  it('persists across panel opens and isolates identities, Actors, and room Hosts', () => {
+    const values = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    }
+    const direct = dmKey(peer.nodeId, 'Lin')
+    const room = roomKey('host-a/shared-id')
+    const one = createConversationPreferenceStore('node-one', storage)
+    const two = createConversationPreferenceStore('node-two', storage)
+    const observed: ConversationPreferences[] = []
+    const dispose = one.subscribe(() => observed.push(one.getSnapshot()))
+    one.setAlias(direct, 'Partner')
+    one.setPinned(direct, true)
+    one.setMuted(room, true)
+    one.setPinned(direct, true)
+    dispose()
+    one.setMuted(direct, true)
+    two.setMuted(direct, true)
+    expect(observed).toHaveLength(3)
+    expect(observed[0]!.get(direct)).toEqual({ alias: 'Partner', pinned: false, muted: false })
+    const reload = createConversationPreferenceStore('node-one', storage)
+    expect(reload.getSnapshot().get(direct)).toEqual({
+      alias: 'Partner',
+      pinned: true,
+      muted: true,
+    })
+    expect(reload.getSnapshot().get(dmKey(peer.nodeId, 'Qian'))).toBeUndefined()
+    expect(reload.getSnapshot().get(room)).toEqual({ pinned: false, muted: true })
+    expect(reload.getSnapshot().get(roomKey('host-b/shared-id'))).toBeUndefined()
+    expect(
+      createConversationPreferenceStore('node-two', storage).getSnapshot().get(direct),
+    ).toEqual({ pinned: false, muted: true })
+    reload.setAlias(direct, '')
+    reload.setPinned(direct, false)
+    reload.setMuted(direct, false)
+    expect(createConversationPreferenceStore('node-one', storage).getSnapshot().has(direct)).toBe(
+      false,
+    )
+  })
+
+  it('validates cached preferences and keeps working when browser storage is unavailable', () => {
+    const direct = dmKey(peer.nodeId, 'Lin')
+    const room = roomKey('host-a/shared-id')
+    const thread = threadKey('host-a/shared-id', 'nested')
+    const storage = {
+      getItem: () =>
+        JSON.stringify([
+          [direct, { alias: ' Partner ', pinned: 'true', muted: true }],
+          [room, { alias: 'Ignored', pinned: true, muted: 1 }],
+          [thread, { alias: 'Ignored', muted: true }],
+          ['__proto__', { pinned: true }],
+          ['invalid'],
+        ]),
+      setItem: () => {
+        throw new Error('unavailable')
+      },
+    }
+    const store = createConversationPreferenceStore('local', storage)
+    expect([...store.getSnapshot()]).toEqual([
+      [direct, { alias: 'Partner', pinned: false, muted: true }],
+      [room, { pinned: true, muted: false }],
+    ])
+    store.setPinned(direct, true)
+    store.setMuted(thread, true)
+    expect(store.getSnapshot().get(direct)?.pinned).toBe(true)
+    expect(store.getSnapshot().has(thread)).toBe(false)
+    expect(
+      createConversationPreferenceStore('local', { ...storage, getItem: () => '{' }).getSnapshot()
+        .size,
+    ).toBe(0)
   })
 })
