@@ -180,6 +180,60 @@ it('joins CoWorker-hosted Space, posts and persists room state, receipts and inb
   expect(await reopened.listRoomInbox()).toContainEqual({ ...inviteNotice, read: true })
 }, 15000)
 
+it('counts silent members in hidden-roster receipts without revealing their identities', async () => {
+  const host = (await localHuman()).runtime
+  const author = (await localHuman()).runtime
+  const reader = (await localHuman()).runtime
+  const hostId = host.identity().nodeId
+  const roomId = 'hidden-roster'
+  await host.createRoom({
+    kind: 'group',
+    name: 'Hidden roster',
+    room_id: roomId,
+    members_visible: false,
+  })
+  await host.roomAction(roomId, hostId, 'room.settings', { read_receipts_enabled: true })
+  for (const member of [author, reader]) {
+    await host.addPairing(member.identity().pairingCode)
+    await member.addPairing(host.identity().pairingCode)
+    await host.issueRoomInvite({
+      room_id: roomId,
+      host_node_id: hostId,
+      target_node_id: member.identity().nodeId,
+      target_actor: 'default',
+    })
+    const { ticket } = member.listRoomInvites()[0]!
+    expect(await member.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
+      status: 'joined',
+    })
+  }
+  const sent = await author.postRoom(roomId, hostId, 'A message to read')
+  expect(sent).toMatchObject({ status: 'accepted' })
+  expect(author.listRooms()[0]?.members.map((member) => member.node_id)).not.toContain(
+    reader.identity().nodeId,
+  )
+  const receipts = () =>
+    author.roomAction(roomId, hostId, 'read_receipts', { message_id: sent.message_id })
+  expect(await receipts()).toMatchObject({
+    status: 'accepted',
+    result: { read_count: 0, unread_count: 2 },
+  })
+  await expect.poll(() => reader.listRooms()[0]?.latest_seq).toBe(1)
+  expect(await reader.roomAction(roomId, hostId, 'read_cursor', { seq: 1 })).toMatchObject({
+    status: 'accepted',
+  })
+  const result = await receipts()
+  expect(result.result).toEqual({ read_count: 1, unread_count: 1 })
+  expect(
+    await host.roomAction(roomId, hostId, 'read_receipts', { message_id: sent.message_id }),
+  ).toMatchObject({
+    status: 'accepted',
+    read: [`default@${reader.identity().nodeId}`],
+  })
+  await host.close()
+  expect(await receipts()).toMatchObject({ status: 'rejected', error_code: 'upstream_unreachable' })
+}, 15000)
+
 it('uses protocol-backed membership, directed voice and private attachment references between human nodes', async () => {
   const left = (await localHuman()).runtime
   const right = (await localHuman()).runtime

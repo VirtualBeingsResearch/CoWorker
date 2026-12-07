@@ -92,7 +92,12 @@ export const readActions = new Set([
   'read_receipts',
   'forward_messages',
 ])
-export function readRoom(view: RoomView, action: string, p: RoomData): RoomData {
+export function readRoom(
+  view: RoomView,
+  action: string,
+  p: RoomData,
+  receiptMembers: readonly ActorMember[] = view.members,
+): RoomData {
   if (action.startsWith('space.')) requireRoom(view.kind === 'space', 'wrong_room_kind')
   switch (action) {
     case 'room.info':
@@ -112,16 +117,18 @@ export function readRoom(view: RoomView, action: string, p: RoomData): RoomData 
     case 'read_receipts': {
       requireRoom(view.read_receipts_enabled, 'receipts_disabled')
       const message = findMessage(view.messages, p)
-      const eligible = view.members.filter(
+      const eligible = receiptMembers.filter(
         (m) =>
           (m.actor !== message.speaker_actor || m.node_id !== message.speaker_node_id) &&
           m.history_visible_from_seq <= message.seq,
       )
-      const read = eligible.filter((m) => m.last_read_seq >= message.seq).map((m) => m.member_id),
-        unread = eligible.filter((m) => m.last_read_seq < message.seq).map((m) => m.member_id)
-      return view.members_visible || view.role !== 'member'
-        ? { read, unread }
-        : { read_count: read.length, unread_count: unread.length }
+      const read = eligible.filter((m) => m.last_read_seq >= message.seq)
+      if (!view.members_visible && view.role === 'member')
+        return { read_count: read.length, unread_count: eligible.length - read.length }
+      return {
+        read: read.map((m) => m.member_id),
+        unread: eligible.filter((m) => m.last_read_seq < message.seq).map((m) => m.member_id),
+      }
     }
     case 'forward_messages': {
       requireRoom(Array.isArray(p.message_ids) && p.message_ids.length > 0, 'invalid_params')

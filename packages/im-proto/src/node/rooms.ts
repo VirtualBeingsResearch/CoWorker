@@ -1276,11 +1276,19 @@ export class RoomService {
       waitMs,
     )
   }
+  private receiptMembers(view: RoomView): readonly ActorMember[] | undefined {
+    if (view.members_visible || view.role !== 'member') return view.members
+    const room = view.host_node_id === this.node && this.hosted.get(view.room_id)
+    return room ? this.activeMembers(room) : undefined
+  }
+
   private cachedRead(op: Operation) {
     const v = this.peek(op.room, op.host, op.actor)
-    return v && op.type === 'peer.room.action'
-      ? readRoom(v, String(op.payload.action), op.payload.params as RoomData)
-      : undefined
+    if (!v || op.type !== 'peer.room.action') return undefined
+    const action = String(op.payload.action)
+    const receiptMembers = action === 'read_receipts' ? this.receiptMembers(v) : undefined
+    if (action === 'read_receipts' && !receiptMembers) return undefined
+    return readRoom(v, action, op.payload.params as RoomData, receiptMembers)
   }
   async action(
     input: Omit<PeerRoomActionPayload, 'action_id'> & { action_id?: string },
@@ -1301,9 +1309,11 @@ export class RoomService {
       return this.sync(input.room_id, input.host_node_id, input.actor, waitMs)
     if (read && input.params.remote !== true) {
       const cached = this.cachedRead(op)
-      return cached
-        ? { status: 'accepted', action_id: id, ...cached }
-        : { status: 'rejected', error_code: 'not_room_member' }
+      if (cached) return { status: 'accepted', action_id: id, ...cached }
+      // A member's cached view has no silent members when the roster is hidden.
+      // Only the Host can compute the receipt totals for that view.
+      if (input.action !== 'read_receipts' || !this.peek(op.room, op.host, op.actor))
+        return { status: 'rejected', error_code: 'not_room_member' }
     }
     return this.submit(op, waitMs)
   }
@@ -2094,7 +2104,8 @@ export class RoomService {
             }
             if (readActions.has(req.action)) {
               const v = this.hostedView(r, m)
-              return { ok: true, result: readRoom(v, req.action, params) }
+              const members = req.action === 'read_receipts' ? this.receiptMembers(v) : undefined
+              return { ok: true, result: readRoom(v, req.action, params, members) }
             }
             const previous = [...r.members]
             const result = applyGovernance(r, m, req.action, params, this.now())
