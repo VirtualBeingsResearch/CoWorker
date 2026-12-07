@@ -115,8 +115,9 @@ omit the Host are accepted only when both identities match exactly one room and 
 - After starting the managed local CoWorker, enable local agent collaboration in the Workbench.
   CoWorker can request to start, continue, cancel, or read a collaboration session. Each operation
   requires separate confirmation from CoWorker and the DSH owner. The sessions have tools disabled.
-  Read requests preview the exact text to share. Ending collaboration clears pending requests and
-  stops the agents it created.
+  Read requests preview the exact text to share. The **Workbench** button shows how many requests
+  need your approval. Each request displays when its two-minute approval window ends. Ending
+  collaboration clears pending requests and stops the agents it created.
 
 Use **Pairing → Identity backup** to export an encrypted identity file. Restore requires a profile with a
 missing identity, and any existing chat history must match the backed-up node. To restore to a new

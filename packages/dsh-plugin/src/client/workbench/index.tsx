@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   record,
   reviewedOperations,
@@ -11,7 +11,7 @@ import {
 } from '../../host/workbench/contracts.js'
 
 type Call = (method: string, payload: unknown, signal: AbortSignal) => Promise<unknown>
-type Translate = (key: string) => string
+type Translate = (key: string, params?: Record<string, string | number>) => string
 const states = ['stopped', 'starting', 'running', 'stopping', 'failed'] as const
 
 function pairing(value: unknown): value is PairState {
@@ -54,6 +54,10 @@ function commandBridge(value: unknown) {
         reviewedOperations.some((operation) => operation === review.operation) &&
         typeof review.ownerAccepted === 'boolean' &&
         typeof review.peerAccepted === 'boolean' &&
+        typeof review.expiresAt === 'number' &&
+        Number.isSafeInteger(review.expiresAt) &&
+        review.expiresAt > 0 &&
+        review.expiresAt <= 8.64e15 &&
         (review.sessionId === undefined || typeof review.sessionId === 'string') &&
         (review.prompt === undefined ||
           (typeof review.prompt === 'string' && review.prompt.length <= 8000)) &&
@@ -115,6 +119,12 @@ export function createWorkbenchApi(call: Call) {
   }
   return {
     status: (signal: AbortSignal) => action('status', {}, signal),
+    async reviewCount(signal: AbortSignal): Promise<number> {
+      const count = await call('workbench.reviewCount', {}, signal)
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || count > 8)
+        throw new WorkbenchError('unavailable')
+      return count
+    },
     start: (payload: { adminToken: string; model?: ModelSelection }, signal: AbortSignal) =>
       action('start', payload, signal),
     stop: (signal: AbortSignal) => action('stop', {}, signal),
@@ -142,11 +152,22 @@ function errorKey(error: unknown): string {
 export function WorkbenchPanel({
   api,
   t,
+  locale,
 }: {
   api: ReturnType<typeof createWorkbenchApi>
   t: Translate
+  locale: string
 }) {
   const title = useId()
+  const reviewHeading = useRef<HTMLHeadingElement>(null)
+  const expiryFormat = useMemo(() => {
+    const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'medium' }
+    try {
+      return new Intl.DateTimeFormat(locale, options)
+    } catch {
+      return new Intl.DateTimeFormat(undefined, options)
+    }
+  }, [locale])
   const localTitle = useId()
   const remoteTitle = useId()
   const [data, setData] = useState<WorkbenchStatus>()
@@ -260,6 +281,11 @@ export function WorkbenchPanel({
       <style>{styles}</style>
       <header className="cwwb-row cwwb-head">
         <h1 id={title}>{t('workbench.title')}</h1>
+        {data?.local.commandBridge?.reviews.some((review) => !review.ownerAccepted) && (
+          <button type="button" onClick={() => reviewHeading.current?.focus()}>
+            {t('workbench.commands.jumpToReviews')}
+          </button>
+        )}
         <button type="button" onClick={() => void run(api.status)} disabled={pending}>
           {t('workbench.refresh')}
         </button>
@@ -392,7 +418,9 @@ export function WorkbenchPanel({
               </div>
               {local.commandBridge && (
                 <div className="cwwb-command">
-                  <h3>{t('workbench.commands.title')}</h3>
+                  <h3 ref={reviewHeading} tabIndex={-1}>
+                    {t('workbench.commands.title')}
+                  </h3>
                   <p className="cwwb-muted">{t('workbench.commands.help')}</p>
                   <button
                     type="button"
@@ -411,6 +439,14 @@ export function WorkbenchPanel({
                   {local.commandBridge.reviews.map((review) => (
                     <div className="cwwb-review" key={review.id}>
                       <strong>{t(`workbench.commands.${review.operation}`)}</strong>
+                      <time
+                        className="cwwb-muted"
+                        dateTime={new Date(review.expiresAt).toISOString()}
+                      >
+                        {t('workbench.commands.expiresAt', {
+                          time: expiryFormat.format(review.expiresAt),
+                        })}
+                      </time>
                       {review.sessionId && <code>{review.sessionId}</code>}
                       {review.prompt && (
                         <pre className="cwwb-review-text" tabIndex={0}>

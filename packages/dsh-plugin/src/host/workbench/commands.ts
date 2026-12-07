@@ -81,18 +81,38 @@ export class WorkbenchCommands {
     private readonly model?: ModelSelection,
   ) {}
 
+  get reviewCount(): number {
+    const now = Date.now()
+    return [...this.pending.values()].filter(
+      (review) => !review.ownerAccepted && review.expiresAt > now,
+    ).length
+  }
+
   get reviews(): CommandReview[] {
-    return [...this.pending.values()].map(
-      ({ id, operation, prompt, messages, sessionId, ownerAccepted, peerAccepted }) => ({
-        id,
-        operation,
-        ...(prompt ? { prompt } : {}),
-        ...(messages ? { messages } : {}),
-        ...(sessionId ? { sessionId } : {}),
-        ownerAccepted,
-        peerAccepted,
-      }),
-    )
+    const now = Date.now()
+    return [...this.pending.values()]
+      .filter((review) => review.expiresAt > now)
+      .map(
+        ({
+          id,
+          operation,
+          prompt,
+          messages,
+          sessionId,
+          ownerAccepted,
+          peerAccepted,
+          expiresAt,
+        }) => ({
+          id,
+          operation,
+          ...(prompt ? { prompt } : {}),
+          ...(messages ? { messages } : {}),
+          ...(sessionId ? { sessionId } : {}),
+          ownerAccepted,
+          peerAccepted,
+          expiresAt,
+        }),
+      )
   }
 
   receive(frame: unknown): void {
@@ -118,7 +138,12 @@ export class WorkbenchCommands {
     if (!identifier(id) || (decision !== 'accept' && decision !== 'decline'))
       throw new WorkbenchError('invalid_request')
     const request = this.pending.get(id)
-    if (!request || !this.transport.active || this.lifetime.signal.aborted)
+    if (
+      !request ||
+      !this.transport.active ||
+      this.lifetime.signal.aborted ||
+      request.expiresAt <= Date.now()
+    )
       throw new WorkbenchError('command_request_expired')
     if (decision === 'decline') {
       this.track(this.decline(request, 'owner_declined'))
@@ -224,6 +249,7 @@ export class WorkbenchCommands {
         ? safeConversation(agent.session.deriveMessages())
         : undefined
     const id = randomUUID()
+    const expiresAt = Date.now() + REQUEST_EXPIRY
     const timer = setTimeout(() => {
       const item = this.pending.get(id)
       if (item) this.track(this.decline(item, 'request_expired'))
@@ -236,6 +262,7 @@ export class WorkbenchCommands {
       operation,
       ownerAccepted: false,
       peerAccepted: false,
+      expiresAt,
       ...(needsPrompt && typeof prompt === 'string' ? { prompt } : {}),
       ...(messages ? { messages } : {}),
       ...(operation !== 'start_local_agent' && typeof sessionId === 'string' ? { sessionId } : {}),
@@ -260,7 +287,12 @@ export class WorkbenchCommands {
     const id = fields.approval_id
     const item = identifier(id) ? this.pending.get(id) : undefined
     const decision = fields.decision
-    if (!item || (decision !== 'accept' && decision !== 'decline') || item.peerAccepted) {
+    if (
+      !item ||
+      item.expiresAt <= Date.now() ||
+      (decision !== 'accept' && decision !== 'decline') ||
+      item.peerAccepted
+    ) {
       return this.reply(requestId, { ok: false, error: 'no_pending_review' })
     }
     if (decision === 'accept') {

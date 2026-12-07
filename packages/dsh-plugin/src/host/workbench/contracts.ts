@@ -14,6 +14,7 @@ export interface CommandReview {
   messages?: { role: 'user' | 'assistant'; text: string }[]
   ownerAccepted: boolean
   peerAccepted: boolean
+  expiresAt: number
 }
 
 export const WORKBENCH_ERROR_CODES = [

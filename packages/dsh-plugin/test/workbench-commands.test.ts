@@ -103,6 +103,31 @@ it('requires both decisions, isolates agent authority and reviews a fixed transc
   expect(f.dispose).toHaveBeenCalledTimes(1)
 })
 
+it('expires reviews at the displayed deadline even before the timer runs', async () => {
+  vi.useFakeTimers()
+  const f = fixture()
+  try {
+    f.send('one', 'start_local_agent', { prompt: 'Describe a leaf.' })
+    f.send('two', 'start_local_agent', { prompt: 'Describe a flower.' })
+    const [first, second] = f.commands.reviews
+    expect(first?.expiresAt).toBe(Date.now() + 120_000)
+    expect(f.commands.reviewCount).toBe(2)
+    f.commands.ownerDecision(first!.id, 'accept')
+    expect(f.commands.reviewCount).toBe(1)
+    expect(f.commands.reviews).toHaveLength(2)
+    vi.setSystemTime(first!.expiresAt)
+    expect(f.commands.reviewCount).toBe(0)
+    expect(f.commands.reviews).toEqual([])
+    expect(() => f.commands.ownerDecision(second!.id, 'accept')).toThrow('command_request_expired')
+    f.send('late-peer', 'resolve_request', { approval_id: first!.id, decision: 'accept' })
+    expect(f.result('late-peer')).toMatchObject({ ok: false, error: 'no_pending_review' })
+    expect(f.create).not.toHaveBeenCalled()
+  } finally {
+    await f.commands.close()
+    vi.useRealTimers()
+  }
+})
+
 it('rejects other operations, declined reviews and stale approvals after disconnect', async () => {
   const f = fixture()
   try {

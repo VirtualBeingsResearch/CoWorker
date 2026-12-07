@@ -2,8 +2,13 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { Workbench } from '../src/host/workbench/index.js'
-import { startModelBridge, type WorkbenchLlm } from '../src/host/workbench/llm.js'
+import { Workbench, type WorkbenchAgents } from '../src/host/workbench/index.js'
+import type { WorkbenchStatus } from '../src/host/workbench/contracts.js'
+import {
+  startModelBridge,
+  type WorkbenchLlm,
+  type WorkbenchLlmChunk,
+} from '../src/host/workbench/llm.js'
 import {
   buildImA2aAgentCard,
   createImNodeIdentity,
@@ -93,6 +98,221 @@ it.skipIf(!existsSync(cli))(
     }
   },
   40_000,
+)
+
+it.skipIf(!existsSync(cli)).each(['CoWorker', 'DSH'] as const)(
+  'requires bilateral desktop-v2 approval to start a scoped text-only DSH Agent when %s accepts first',
+  async (first) => {
+    const profileDirectory = await mkdtemp(path.join(tmpdir(), 'coworker-workbench-approval-'))
+    const runtime = await HumanImRuntime.start({
+      credentials: memoryCredentials(),
+      credentialKey: 'coworker/test-approval',
+      databasePath: path.join(profileDirectory, 'test.sqlite'),
+    })
+    const prompt = 'Describe the shape of a maple leaf in one sentence.'
+    const trigger = 'workbench-approval-regression-trigger'
+    const model = { provider: 'test', model: 'model' }
+    const peerConsent = Promise.withResolvers<void>()
+    const seenResults: string[] = []
+    let stage: 'discover' | 'request' | 'approve' | 'observe' = 'discover'
+    let participantId: string | undefined
+    let deliveredApprovalId: string | undefined
+    type LiveAgent = NonNullable<ReturnType<WorkbenchAgents['get']>>
+    type AgentScope = Parameters<Parameters<WorkbenchAgents['create']>[0]['setup']>[0]
+    type Tools = NonNullable<ReturnType<AgentScope['get']>>
+    const live = new Map<string, LiveAgent>()
+    const guard = vi.fn<Tools['guard']>(() => () => {})
+    const setExecutor = vi.fn<Tools['setExecutor']>(() => () => {})
+    const followup = vi.fn<LiveAgent['followup']>()
+    const dispose = vi.fn(async () => {
+      live.clear()
+    })
+    const create = vi.fn<WorkbenchAgents['create']>(async ({ sessionId, setup }) => {
+      setup({ get: () => ({ guard, setExecutor }) })
+      const agent: LiveAgent = {
+        id: sessionId,
+        status: 'idle',
+        session: { deriveMessages: () => [] },
+        followup,
+        cancel: vi.fn(),
+      }
+      live.set(sessionId, agent)
+      return { agent, dispose }
+    })
+    function command(name: string, input: object): WorkbenchLlmChunk {
+      return {
+        type: 'tool-call-delta',
+        index: 0,
+        id: `approval-test-${stage}`,
+        name,
+        argumentsDelta: JSON.stringify(input),
+      }
+    }
+    const workbench = new Workbench({
+      profileDirectory,
+      credentials: memoryCredentials(),
+      openIm: async () => runtime,
+      localEntryPoint: cli,
+      agents: { create, get: (id) => live.get(id) },
+      llm: {
+        listProviders: () => [{ id: model.provider, name: 'Test' }],
+        listModels: async () => [{ id: model.model, name: 'Model' }],
+        async *stream({ messages, system, tools }) {
+          const text = [
+            system,
+            ...messages.flatMap((message) =>
+              message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])),
+            ),
+          ].join('\n')
+          const available = (name: string) => tools?.some((tool) => tool.name === name)
+          let call: WorkbenchLlmChunk | undefined
+          if (stage === 'discover' && text.includes(trigger) && available('list_connections')) {
+            call = command('list_connections', {})
+            stage = 'request'
+          } else if (stage === 'request' && available('communicate')) {
+            const toolReplies = messages.flatMap((message) =>
+              message.role === 'tool'
+                ? message.content.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+                : [],
+            )
+            participantId = toolReplies.join('\n').match(/coworker-dsh:d:dsh:[\w.-]+/)?.[0]
+            if (participantId) {
+              call = command('communicate', {
+                participant_id: participantId,
+                extra: {
+                  operation: 'start_local_agent',
+                  prompt,
+                  provider: 'ignored',
+                  model: 'ignored',
+                  cwd: path.dirname(profileDirectory),
+                },
+              })
+              stage = 'approve'
+            }
+          } else if (stage === 'approve' && available('communicate')) {
+            const approvalId = text.match(/"approval_id"\s*:\s*"([0-9a-f-]{36})"/i)?.[1]
+            if (approvalId) {
+              deliveredApprovalId = approvalId
+              stage = 'observe'
+              await peerConsent.promise
+              call = command('communicate', {
+                participant_id: participantId,
+                extra: {
+                  operation: 'resolve_request',
+                  approval_id: approvalId,
+                  decision: 'accept',
+                },
+              })
+            }
+          } else if (stage === 'observe') {
+            seenResults.push(text)
+          }
+          if (call) yield call
+          else yield { type: 'text-delta', index: 0, text: 'Acknowledged.' }
+          yield { type: 'finish', reason: { kind: call ? 'tool-calls' : 'stop' } }
+        },
+      },
+    })
+    const status = async () =>
+      (await workbench.call('workbench.status', {}, signal)) as WorkbenchStatus
+    try {
+      await expect(
+        workbench.call(
+          'workbench.start',
+          { adminToken: 'fake-local-approval-token', model },
+          signal,
+        ),
+      ).resolves.toMatchObject({ local: { state: 'running', pairing: 'paired' } })
+      await expect(workbench.call('workbench.enableCommands', {}, signal)).resolves.toMatchObject({
+        local: { commandBridge: { active: true } },
+      })
+      const peer = runtime.listPeers()[0]!
+      await expect(runtime.sendDm(peer.nodeId, 'main', trigger)).resolves.toMatchObject({
+        status: 'sent',
+      })
+      const review = await vi.waitFor(
+        async () => {
+          const pending = (await status()).local.commandBridge?.reviews[0]
+          expect(pending).toMatchObject({
+            operation: 'start_local_agent',
+            prompt,
+            ownerAccepted: false,
+            peerAccepted: false,
+          })
+          expect(deliveredApprovalId).toBe(pending!.id)
+          return pending!
+        },
+        { timeout: 12_000 },
+      )
+      expect(create).not.toHaveBeenCalled()
+      expect(followup).not.toHaveBeenCalled()
+      expect(await workbench.call('workbench.reviewCount', {}, signal)).toBe(1)
+      const approveInDsh = () =>
+        workbench.call('workbench.reviewCommand', { id: review.id, decision: 'accept' }, signal)
+      if (first === 'DSH') await approveInDsh()
+      else peerConsent.resolve()
+      await vi.waitFor(
+        async () =>
+          expect((await status()).local.commandBridge?.reviews).toEqual([
+            expect.objectContaining({
+              id: review.id,
+              ownerAccepted: first === 'DSH',
+              peerAccepted: first === 'CoWorker',
+            }),
+          ]),
+        { timeout: 8_000 },
+      )
+      expect(create).not.toHaveBeenCalled()
+      expect(followup).not.toHaveBeenCalled()
+      expect(await workbench.call('workbench.reviewCount', {}, signal)).toBe(
+        first === 'DSH' ? 0 : 1,
+      )
+      if (first === 'DSH') peerConsent.resolve()
+      else await approveInDsh()
+      await vi.waitFor(() => expect(followup).toHaveBeenCalledTimes(1))
+      expect(create).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          meta: { cwd: path.join(profileDirectory, 'coworker-workbench', 'local', 'workspace') },
+          agentOptions: model,
+          sessionId: expect.any(String),
+        }),
+      )
+      expect(guard).toHaveBeenCalledTimes(1)
+      expect(guard.mock.calls[0]?.[0]()).toEqual({ reason: 'workbench_tools_disabled' })
+      expect(setExecutor).toHaveBeenCalledTimes(1)
+      const executor = setExecutor.mock.calls[0]![0]
+      expect(executor.describe()).toEqual({ schemas: [] })
+      await expect(executor.execute()).rejects.toThrow('workbench_tools_disabled')
+      expect(followup).toHaveBeenCalledWith(
+        expect.objectContaining({
+          role: 'user',
+          source: { kind: 'user' },
+          content: [{ type: 'text', text: prompt }],
+        }),
+      )
+      const sessionId = create.mock.calls[0]![0].sessionId
+      await vi.waitFor(
+        () => expect(seenResults.some((text) => text.includes(sessionId))).toBe(true),
+        { timeout: 10_000 },
+      )
+      expect((await status()).local.commandBridge?.reviews).toEqual([])
+      expect(await workbench.call('workbench.reviewCount', {}, signal)).toBe(0)
+      await workbench.call('workbench.disableCommands', {}, signal)
+      expect(dispose).toHaveBeenCalledTimes(1)
+    } finally {
+      peerConsent.resolve()
+      try {
+        await workbench.close()
+      } finally {
+        try {
+          await runtime.close()
+        } finally {
+          await rm(profileDirectory, { recursive: true, force: true })
+        }
+      }
+    }
+  },
+  60_000,
 )
 
 type Credential = Awaited<ReturnType<HumanCredentials['modifyRecord']>>

@@ -42,6 +42,7 @@ export function ConversationList({
   actions,
   setPane,
   inboxCount,
+  pendingReviews,
   refreshing,
   loading,
   onboarding,
@@ -60,6 +61,7 @@ export function ConversationList({
   actions: ConversationActions
   setPane: (pane: SecondaryPane) => void
   inboxCount: number
+  pendingReviews: number
   refreshing: boolean
   loading: boolean
   onboarding: boolean
@@ -135,7 +137,9 @@ export function ConversationList({
             >
               {entry === 'inbox' && inboxCount
                 ? t('rooms.inboxCount', { count: inboxCount })
-                : t(paneLabels[entry])}
+                : entry === 'workbench' && pendingReviews
+                  ? t('workbench.commands.reviewCount', { count: pendingReviews })
+                  : t(paneLabels[entry])}
             </button>
           ))}
         </nav>

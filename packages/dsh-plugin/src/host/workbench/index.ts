@@ -59,6 +59,7 @@ type LocalRun = {
 
 const CONTROL_KEYS = new Set([
   'status',
+  'reviewCount',
   'models',
   'start',
   'stop',
@@ -125,6 +126,8 @@ export class Workbench {
     if (!operation.startsWith('workbench.') || !CONTROL_KEYS.has(name) || !record(payload))
       throw new WorkbenchError('invalid_request')
     switch (name) {
+      case 'reviewCount':
+        return this.local?.protocol?.transport.active ? this.local.protocol.commands.reviewCount : 0
       case 'models':
         if (payload.provider !== undefined && !cleanId(payload.provider))
           throw new WorkbenchError('invalid_request')

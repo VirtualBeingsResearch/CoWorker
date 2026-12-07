@@ -255,6 +255,8 @@ function ImPage({
   const [refresh, setRefresh] = useState(0)
   const [secondary, setSecondary] = useState<SecondaryPane | 'chat'>()
   const snapshot = useRead(api.snapshot, refresh, { poll: true })
+  const reviewCount = useRead(workbenchApi.reviewCount, refresh, { poll: true })
+  const pendingReviews = reviewCount.error ? 0 : (reviewCount.data ?? 0)
   const reloadPeers = () => setRefresh((version) => version + 1)
   return (
     <>
@@ -274,6 +276,7 @@ function ImPage({
             reloadPeers,
             secondary,
             setSecondary,
+            pendingReviews,
           }}
           identity={snapshot.data.local}
           peers={snapshot.data.peers}
@@ -300,7 +303,9 @@ function ImPage({
                   onClick={() => setSecondary('workbench')}
                   aria-pressed={secondary === 'workbench'}
                 >
-                  {t('nav.workbench')}
+                  {pendingReviews
+                    ? t('workbench.commands.reviewCount', { count: pendingReviews })
+                    : t('nav.workbench')}
                 </button>
                 <button
                   className="cwim-button"
@@ -313,7 +318,7 @@ function ImPage({
               </div>
             </header>
             {secondary === 'workbench' ? (
-              <WorkbenchPanel api={workbenchApi} t={t} />
+              <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
             ) : snapshot.error ? (
               <>
                 <p className="cwim-error" role="alert">
@@ -345,9 +350,11 @@ function ImWorkspace({
   reloadPeers,
   secondary,
   setSecondary,
+  pendingReviews,
 }: {
   api: ImApi
   workbenchApi: ReturnType<typeof createWorkbenchApi>
+  pendingReviews: number
   t: Translate
   locale: string
   identity: HumanImIdentity
@@ -695,7 +702,18 @@ function ImWorkspace({
   return (
     <section className="cwim cwi-shell" data-mobile-view={mobileView} aria-label={t('title')}>
       <ConversationList
-        {...{ rows, pane, query, setQuery, inboxCount, onboarding, locale, t, searchRef }}
+        {...{
+          rows,
+          pane,
+          query,
+          setQuery,
+          inboxCount,
+          pendingReviews,
+          onboarding,
+          locale,
+          t,
+          searchRef,
+        }}
         selected={selectedKey}
         select={(key) => {
           const row = rows.find((entry) => entry.key === key)
@@ -925,7 +943,7 @@ function ImWorkspace({
               </div>
             ) : pane === 'workbench' ? (
               <div className="cwim-page">
-                <WorkbenchPanel api={workbenchApi} t={t} />
+                <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
               </div>
             ) : (
               <div className="cwr cwr-stack">

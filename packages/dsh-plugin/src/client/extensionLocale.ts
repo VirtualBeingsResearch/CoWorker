@@ -162,7 +162,13 @@ const entries = {
   ],
   'workbench.commands.enable': ['Enable collaboration', '启用协同'],
   'workbench.commands.disable': ['End collaboration', '结束协同'],
-  'workbench.commands.empty': ['No requests awaiting review.', '没有待审核的请求。'],
+  'workbench.commands.empty': ['No pending requests.', '没有待处理的请求。'],
+  'workbench.commands.reviewCount': [
+    'Workbench ({count} pending approvals)',
+    '工作台（{count} 待审批）',
+  ],
+  'workbench.commands.expiresAt': ['Expires at {time}', '有效至 {time}'],
+  'workbench.commands.jumpToReviews': ['Review requests', '查看待审批请求'],
   'workbench.commands.peerAccepted': ['CoWorker confirmed.', 'CoWorker 已确认。'],
   'workbench.commands.peerPending': [
     'Waiting for CoWorker to confirm.',

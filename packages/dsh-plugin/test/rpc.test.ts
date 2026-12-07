@@ -45,6 +45,8 @@ describe('Coworker IM RPC', () => {
     const rpc = createImRpc(browser.id, open, extension)
     for (const method of [
       'workbench.status',
+      'workbench.reviewCount',
+      'workbench.reviewCommand',
       'identity.restore',
       'voice.iceServers',
       'relayRoutes.set',
