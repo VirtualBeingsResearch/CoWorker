@@ -374,10 +374,18 @@ it('relays migrated room traffic without granting a direct peer pairing', async 
   const nextId = id(next)
   const memberId = id(member)
   const seen: CarrierObservation[] = []
+  let memberOffline = false
   const [oldCode, nextCode, memberCode] = await Promise.all([
-    advertiseThroughProxy(old, () => undefined, seen),
+    advertiseThroughProxy(
+      old,
+      (from) => {
+        if (from === memberId) memberOffline = false
+        return undefined
+      },
+      seen,
+    ),
     advertiseThroughProxy(next, () => undefined, seen),
-    advertiseThroughProxy(member, () => undefined, seen),
+    advertiseThroughProxy(member, () => (memberOffline ? 503 : undefined), seen),
   ])
   await old.addPairing(nextCode)
   await old.addPairing(memberCode)
@@ -395,12 +403,19 @@ it('relays migrated room traffic without granting a direct peer pairing', async 
   expect(
     await member.respondRoomInvite(member.listRoomInvites()[0]!.ticket.invite_id, 'accept'),
   ).toMatchObject({ status: 'joined' })
+  memberOffline = true
   expect(
     await old.roomAction('old-unpaired', oldId, 'room.migrate', {
       new_room_id: 'new-unpaired',
       new_host_node_id: nextId,
     }),
   ).toMatchObject({ notice: { relay_available_via_old_host: true } })
+  expect(member.listRooms().map((room) => room.room_id)).toEqual(['old-unpaired'])
+  const stalePost = await member.postRoom('old-unpaired', oldId, 'queued from the old room')
+  expect(['accepted', 'pending']).toContain(stalePost.status)
+  await expect
+    .poll(() => next.listRooms()[0]?.messages.map((message) => message.content))
+    .toEqual(['queued from the old room'])
   await expect
     .poll(() => member.listRooms().some((room) => room.room_id === 'new-unpaired'))
     .toBe(true)
@@ -419,7 +434,11 @@ it('relays migrated room traffic without granting a direct peer pairing', async 
         .find((room) => room.room_id === 'new-unpaired')
         ?.messages.map((msg) => msg.content),
     )
-    .toEqual(['member uses scoped host key', 'host uses scoped member key'])
+    .toEqual([
+      'queued from the old room',
+      'member uses scoped host key',
+      'host uses scoped member key',
+    ])
   expect(
     await member.roomAction('new-unpaired', nextId, 'messages.search', { query: 'member uses' }),
   ).toMatchObject({ status: 'accepted', messages: [{ content: 'member uses scoped host key' }] })
