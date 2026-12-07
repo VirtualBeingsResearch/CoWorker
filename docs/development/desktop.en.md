@@ -69,6 +69,11 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
   participants. Participants need pairwise IM pairing and a reachable media path. Joining starts
   in listen-only mode. Microphone, camera, and screen sharing each need a separate action. Set
   `COWORKER_DSH_ICE_SERVERS` to a JSON WebRTC `RTCIceServer[]` configuration to use your own STUN or TURN service.
+- When room settings allow member DMs, open the room’s private chats tab to send text. Both DSH
+  members need mutual pairing with the room Host and must be able to see one another in their room
+  views. Existing Host and member pairs can exchange current pairing codes again to advertise this
+  capability. The Host checks permissions and forwards ciphertext. The message is marked sent once
+  the recipient acknowledges it. If the recipient is offline, the draft is kept for a retry.
 
 CoWorker’s `room_dm:` tool address identifies the room ID and Host. If multiple visible members use
 the same target Actor name, use `extra.target_node_id` to select the node. Older messages that omit

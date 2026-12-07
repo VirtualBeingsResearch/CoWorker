@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { HumanImMessage } from './api.js'
 import { dmKey } from './conversations.js'
+import { roomDmKey, type RoomDmMessage } from './roomDm.js'
 import {
   decodeLocalRead,
   encodeLocalRead,
@@ -32,14 +33,27 @@ export function useLocalRead(nodeId: string) {
     setState((current) => {
       const next = messages.reduce((next, message) => {
         if (message.direction !== 'inbound' || message.status !== 'received') return next
-        return noteIncomingDm(next, dmKey(message.peerNodeId, message.actorId), message)
+        const key = historyKey ?? dmKey(message.peerNodeId, message.actorId)
+        return noteIncomingDm(next, key, message)
       }, current)
       return historyKey ? pruneDmHistory(next, historyKey, messages) : next
     })
+  }, [])
+  const receiveRoomDmPreviews = useCallback((messages: readonly RoomDmMessage[]) => {
+    changed.current = true
+    setState((current) =>
+      messages.reduce(
+        (next, message) =>
+          message.direction === 'inbound' && message.status === 'received'
+            ? noteIncomingDm(next, roomDmKey(message), message)
+            : next,
+        current,
+      ),
+    )
   }, [])
   const readMessage = useCallback((key: string, id: string) => {
     changed.current = true
     setState((current) => markLocalRead(current, key, id))
   }, [])
-  return { state, receiveDms, readMessage }
+  return { state, receiveDms, receiveRoomDmPreviews, readMessage }
 }

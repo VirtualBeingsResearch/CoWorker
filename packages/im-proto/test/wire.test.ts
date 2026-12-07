@@ -38,7 +38,9 @@ import {
   verifyHopRequestSignature,
   validateImNodeIdentityPublic,
   type ImNodeIdentity,
+  type PeerDmPayload,
   type PeerEnvelopeDraft,
+  type PeerRoomDmPayload,
 } from '../src/wire/index.js'
 
 const encoder = new TextEncoder()
@@ -218,6 +220,160 @@ describe('wire request authentication', () => {
         },
       ),
     ).toBe(false)
+  })
+})
+
+describe('room-scoped direct message carriers', () => {
+  const nowMs = Date.parse(timestamp)
+
+  function dmDraft(payload: Partial<PeerDmPayload> = {}): PeerEnvelopeDraft<PeerDmPayload> {
+    return {
+      protocol_version: 1,
+      event_id: createPeerEventId(),
+      from_node_id: alice.node_id,
+      timestamp,
+      type: 'peer.dm',
+      payload: {
+        dm_id: 'test-dm',
+        from_actor: 'alice',
+        from_name: 'Alice',
+        to_actor: 'bob',
+        content: 'Hello, Bob',
+        ...payload,
+      },
+    }
+  }
+
+  async function roomDm(content = 'Room DM text') {
+    const inner = await signEnvelope(
+      dmDraft({
+        room_id: roomId,
+        host_node_id: carol.node_id,
+        to_node_id: bob.node_id,
+        content,
+      }),
+      alice,
+    )
+    const frame = await createPeerRelayFrame(inner, [bob], {
+      target_node_ids: [bob.node_id],
+      priority: 'chat',
+      hop_limit: 0,
+      expires_at: nowMs + 30_000,
+    })
+    const payload: PeerRoomDmPayload = {
+      phase: 'submit',
+      room_id: roomId,
+      host_node_id: carol.node_id,
+      from_node_id: alice.node_id,
+      from_actor: 'alice',
+      to_node_id: bob.node_id,
+      to_actor: 'bob',
+      frame,
+    }
+    const draft: PeerEnvelopeDraft<PeerRoomDmPayload> = {
+      protocol_version: 1,
+      event_id: createPeerEventId(),
+      from_node_id: alice.node_id,
+      timestamp,
+      type: 'peer.room.dm',
+      payload,
+    }
+    return { draft, inner, frame }
+  }
+
+  it('validates both phases and preserves the inner envelope for its sole recipient', async () => {
+    const { draft, inner, frame } = await roomDm()
+    const submit = await signEnvelope(draft, alice)
+    const delivery = await signEnvelope(
+      {
+        ...draft,
+        from_node_id: carol.node_id,
+        event_id: createPeerEventId(),
+        payload: { ...draft.payload, phase: 'delivery' },
+      },
+      carol,
+    )
+    expect(isPeerEnvelope(submit)).toBe(true)
+    expect(isPeerEnvelope(delivery)).toBe(true)
+    expect(await verifyEnvelope(submit, alice, { nowMs })).toBe(true)
+    expect(await verifyEnvelope(delivery, carol, { nowMs })).toBe(true)
+    const context = getEnvelopeEncryptionContext(inner)
+    expect(await decryptEnvelopeForRecipient(frame.encrypted, bob, context)).toEqual(inner)
+    await expect(decryptEnvelopeForRecipient(frame.encrypted, carol, context)).rejects.toThrow()
+  })
+
+  it('requires one addressed chat frame with the original trace and an expiry', async () => {
+    const { draft, frame } = await roomDm()
+    const envelope = await signEnvelope(draft, alice)
+    const recipient = frame.encrypted.recipients[0]!
+    const malformed = [
+      ['room', { room_id: 'other-room' }],
+      ['origin', { origin_node_id: carol.node_id }],
+      ['target', { target_node_ids: [carol.node_id] }],
+      ['priority', { priority: 'control' }],
+      ['hop limit', { hop_limit: 1 }],
+      ['trace', { route_trace: [carol.node_id] }],
+      ['trace length', { route_trace: [alice.node_id, carol.node_id] }],
+      ['expiry', { expires_at: undefined }],
+      [
+        'wrapped recipient',
+        {
+          encrypted: { ...frame.encrypted, recipients: [{ ...recipient, node_id: carol.node_id }] },
+        },
+      ],
+      [
+        'wrapped recipient count',
+        { encrypted: { ...frame.encrypted, recipients: [recipient, recipient] } },
+      ],
+    ] as const
+    for (const [field, change] of malformed) {
+      expect(
+        isPeerEnvelope({
+          ...envelope,
+          payload: { ...draft.payload, frame: { ...frame, ...change } },
+        }),
+        field,
+      ).toBe(false)
+    }
+    expect(isPeerEnvelope({ ...envelope, payload: { ...draft.payload, phase: 'ack' } })).toBe(false)
+  })
+
+  it('bounds encoded ciphertext and excludes extensions of the sealed frame', async () => {
+    const { draft, frame } = await roomDm()
+    const envelope = await signEnvelope(draft, alice)
+    const { draft: oversized, frame: oversizedFrame } = await roomDm('a'.repeat(25_000))
+    expect(oversizedFrame.encrypted.ciphertext.length).toBeGreaterThan(32 * 1024)
+    await expect(signEnvelope(oversized, alice)).rejects.toThrow('invalid peer envelope draft')
+    expect(
+      isPeerEnvelope({
+        ...envelope,
+        payload: {
+          ...draft.payload,
+          frame: { ...frame, encrypted: { ...frame.encrypted, extension: 'extra' } },
+        },
+      }),
+    ).toBe(false)
+  })
+
+  it('permits a recipient node only on named-room DMs and accepts older DMs', async () => {
+    for (const payload of [
+      {},
+      { room_id: roomId },
+      { room_id: roomId, host_node_id: carol.node_id },
+    ]) {
+      expect(isPeerEnvelope(await signEnvelope(dmDraft(payload), alice))).toBe(true)
+    }
+    const exact = { room_id: roomId, host_node_id: carol.node_id, to_node_id: bob.node_id }
+    expect(isPeerEnvelope(await signEnvelope(dmDraft(exact), alice))).toBe(true)
+    for (const payload of [
+      { to_node_id: bob.node_id },
+      { room_id: roomId, to_node_id: bob.node_id },
+      { ...exact, to_node_id: 'invalid' },
+    ]) {
+      await expect(signEnvelope(dmDraft(payload), alice)).rejects.toThrow(
+        'invalid peer envelope draft',
+      )
+    }
   })
 })
 

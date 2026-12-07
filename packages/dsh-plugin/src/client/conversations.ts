@@ -34,6 +34,7 @@ export function conversationRows({
   aliases,
   drafts,
   localRead = new Map(),
+  unreadPrivateRooms = new Set(),
   roomNoticeIds = new Map(),
   nodeId,
   t,
@@ -45,6 +46,7 @@ export function conversationRows({
   aliases: Record<string, string>
   drafts: ReadonlyMap<string, string>
   localRead?: LocalRead
+  unreadPrivateRooms?: ReadonlySet<string>
   roomNoticeIds?: ReadonlyMap<string, readonly string[]>
   nodeId: string
   t: Translate
@@ -81,12 +83,14 @@ export function conversationRows({
     const message = room.messages.at(-1)
     const draft = drafts.get(key)
     const seen = new Set(localRead.get(key)?.seen)
-    const unread = room.messages.some(
-      (row) =>
-        !row.recalled_at &&
-        !seen.has(row.message_id) &&
-        (row.speaker_node_id !== nodeId || row.speaker_actor !== room.actor),
-    )
+    const unread =
+      unreadPrivateRooms.has(keyOf(room)) ||
+      room.messages.some(
+        (row) =>
+          !row.recalled_at &&
+          !seen.has(row.message_id) &&
+          (row.speaker_node_id !== nodeId || row.speaker_actor !== room.actor),
+      )
     return {
       key,
       kind: room.kind,

@@ -27,6 +27,7 @@ export const PEER_EVENT_TYPES = [
   'peer.room.sync_response',
   'peer.room.migrated',
   'peer.room.migration_ack',
+  'peer.room.dm',
   'peer.dm',
   'peer.voice.presence',
   'peer.voice.signal',
@@ -42,6 +43,7 @@ export const PEER_EVENT_TYPES = [
 export type PeerEventType = (typeof PEER_EVENT_TYPES)[number]
 export const ATTACHMENT_CHUNK_BYTES = 10 * 1024 * 1024
 export const IM_A2A_PEER_EXTENSION_URI = 'urn:virtualbeings:im-proto:v1'
+export const IM_ROOM_DM_EXTENSION_URI = 'urn:virtualbeings:im:room-dm:1'
 export const IM_PAIRING_BUNDLE_PREFIX = 'im-id:v1:'
 export const IM_A2A_PROTOCOL_VERSION = '0.3.0'
 
@@ -243,9 +245,22 @@ export interface PeerDmPayload {
   to_actor: string
   room_id?: string
   host_node_id?: string
+  /** Exact recipient node for a DM addressed to a named room. */
+  to_node_id?: string
   content: string
   attachments?: unknown[]
   extra?: Record<string, unknown>
+}
+/** A signed room DM submission to the Host, or its delivery to the recipient. */
+export interface PeerRoomDmPayload {
+  phase: 'submit' | 'delivery'
+  room_id: string
+  host_node_id: string
+  from_node_id: string
+  from_actor: string
+  to_node_id: string
+  to_actor: string
+  frame: PeerRelayFrame
 }
 /** Minimal V1 presence fields; payloads remain extensible because no closed schema is defined. */
 export interface PeerVoicePresencePayload extends Record<string, unknown> {
@@ -337,6 +352,7 @@ export interface PeerEventPayloadMap {
   'peer.room.sync_response': PeerRoomSyncResponsePayload
   'peer.room.migrated': PeerRoomMigratedPayload
   'peer.room.migration_ack': PeerRoomMigrationAckPayload
+  'peer.room.dm': PeerRoomDmPayload
   'peer.dm': PeerDmPayload
   'peer.voice.presence': PeerVoicePresencePayload
   'peer.voice.signal': PeerVoiceSignalPayload
@@ -1082,6 +1098,77 @@ function validNodeId(value: unknown): value is string {
 function validRoomId(value: unknown): value is string {
   return string(value) && ROOM_ID.test(value)
 }
+function validRoomDmActor(value: unknown): value is string {
+  return (
+    nonEmpty(value) &&
+    value.length <= 128 &&
+    !/[\s@]/u.test(value) &&
+    ![...value].some((character) => {
+      const code = character.codePointAt(0)!
+      return code < 0x20 || code === 0x7f
+    })
+  )
+}
+function validSealedRoomDmFrame(
+  value: unknown,
+  roomId: string,
+  fromNodeId: string,
+  toNodeId: string,
+): boolean {
+  const frame = record(value)
+  if (
+    !frame ||
+    frame['room_id'] !== roomId ||
+    frame['origin_node_id'] !== fromNodeId ||
+    frame['priority'] !== 'chat' ||
+    frame['hop_limit'] !== 0 ||
+    !Number.isFinite(frame['expires_at']) ||
+    !Array.isArray(frame['target_node_ids']) ||
+    frame['target_node_ids'].length !== 1 ||
+    frame['target_node_ids'][0] !== toNodeId ||
+    !Array.isArray(frame['route_trace']) ||
+    frame['route_trace'].length !== 1 ||
+    frame['route_trace'][0] !== fromNodeId ||
+    Object.keys(frame).some((key) => !ROOM_DM_FRAME_FIELDS.has(key))
+  )
+    return false
+
+  // Limit encoded sizes before invoking the general relay frame decoder.
+  const sealed = record(frame['encrypted'])
+  if (!sealed || !Array.isArray(sealed['recipients']) || sealed['recipients'].length !== 1)
+    return false
+  const recipient = record(sealed['recipients'][0])
+  return (
+    Object.keys(sealed).length === 5 &&
+    string(sealed['ephemeral_pub']) &&
+    sealed['ephemeral_pub'].length === 43 &&
+    string(sealed['nonce']) &&
+    sealed['nonce'].length === 16 &&
+    string(sealed['ciphertext']) &&
+    sealed['ciphertext'].length <= 32 * 1024 &&
+    recipient !== null &&
+    Object.keys(recipient).length === 4 &&
+    recipient['node_id'] === toNodeId &&
+    string(recipient['wrap_nonce']) &&
+    recipient['wrap_nonce'].length === 16 &&
+    string(recipient['wrapped_dek']) &&
+    recipient['wrapped_dek'].length === 64 &&
+    isPeerRelayFrame(value)
+  )
+}
+const ROOM_DM_FRAME_FIELDS = new Set([
+  'type',
+  'event_id',
+  'origin_node_id',
+  'target_node_ids',
+  'room_id',
+  'priority',
+  'hop_limit',
+  'route_trace',
+  'encrypted',
+  'created_at',
+  'expires_at',
+])
 function validTimestamp(value: unknown): value is string {
   if (!string(value)) return false
   const match =
@@ -1315,6 +1402,23 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
         validInteger(item['migration_version'], 1) &&
         ['direct', 'via_old_host'].includes(String(item['connected_mode']))
       )
+    case 'peer.room.dm':
+      return (
+        (item['phase'] === 'submit' || item['phase'] === 'delivery') &&
+        validRoomId(item['room_id']) &&
+        validNodeId(item['host_node_id']) &&
+        validNodeId(item['from_node_id']) &&
+        validRoomDmActor(item['from_actor']) &&
+        validNodeId(item['to_node_id']) &&
+        validRoomDmActor(item['to_actor']) &&
+        Object.keys(item).length === 8 &&
+        validSealedRoomDmFrame(
+          item['frame'],
+          item['room_id'],
+          item['from_node_id'],
+          item['to_node_id'],
+        )
+      )
     case 'peer.dm':
       return (
         nonEmpty(item['dm_id']) &&
@@ -1324,6 +1428,8 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
         (item['room_id'] === undefined || validRoomId(item['room_id'])) &&
         (item['host_node_id'] === undefined ||
           (validRoomId(item['room_id']) && validNodeId(item['host_node_id']))) &&
+        (item['to_node_id'] === undefined ||
+          (validNodeId(item['host_node_id']) && validNodeId(item['to_node_id']))) &&
         string(item['content']) &&
         (item['attachments'] === undefined || Array.isArray(item['attachments'])) &&
         (item['extra'] === undefined || record(item['extra']) !== null)

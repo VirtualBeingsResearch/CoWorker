@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react'
+import type { RoomDmScope } from '../roomDm.js'
 import type { DirectRecipient, MemberProfile } from './memberProfile.js'
 import type { RoomTranslate } from './types.js'
 
@@ -37,11 +38,13 @@ export function MemberProfileCard({
   profile,
   onClose,
   openDirect,
+  openRoomDm,
   t,
 }: {
   profile: MemberProfile
   onClose: () => void
   openDirect: (recipient: DirectRecipient) => void
+  openRoomDm: (recipient: RoomDmScope) => void
   t: RoomTranslate
 }) {
   const title = useId()
@@ -54,7 +57,7 @@ export function MemberProfileCard({
     close.current?.focus()
     return () => element.close()
   }, [])
-  const { name, address, role, tags, directRecipient } = profile
+  const { name, address, role, tags, directRecipient, roomRecipient } = profile
   return (
     <dialog
       ref={dialog}
@@ -97,6 +100,18 @@ export function MemberProfileCard({
               }}
             >
               {t('rooms.profile.direct')}
+            </button>
+          )}
+          {roomRecipient && (
+            <button
+              type="button"
+              className="cwim-button cwim-primary"
+              onClick={() => {
+                onClose()
+                openRoomDm(roomRecipient)
+              }}
+            >
+              {t('rooms.dm.open')}
             </button>
           )}
           <button type="button" className="cwim-button" ref={close} onClick={onClose}>

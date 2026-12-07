@@ -192,7 +192,10 @@ it('counts silent members in hidden-roster receipts without revealing their iden
     room_id: roomId,
     members_visible: false,
   })
-  await host.roomAction(roomId, hostId, 'room.settings', { read_receipts_enabled: true })
+  await host.roomAction(roomId, hostId, 'room.settings', {
+    read_receipts_enabled: true,
+    allow_member_dm: true,
+  })
   for (const member of [author, reader]) {
     await host.addPairing(member.identity().pairingCode)
     await member.addPairing(host.identity().pairingCode)
@@ -212,6 +215,17 @@ it('counts silent members in hidden-roster receipts without revealing their iden
   expect(author.listRooms()[0]?.members.map((member) => member.node_id)).not.toContain(
     reader.identity().nodeId,
   )
+  const sendToHiddenMember = () =>
+    author.sendRoomDm(
+      {
+        roomId,
+        hostNodeId: hostId,
+        peerNodeId: reader.identity().nodeId,
+        actorId: 'default',
+      },
+      'A hidden member cannot be contacted by guessing an address',
+    )
+  await expect(sendToHiddenMember()).rejects.toMatchObject({ code: 'dm_not_allowed' })
   const receipts = () =>
     author.roomAction(roomId, hostId, 'read_receipts', { message_id: sent.message_id })
   expect(await receipts()).toMatchObject({
@@ -232,6 +246,77 @@ it('counts silent members in hidden-roster receipts without revealing their iden
   })
   await host.close()
   expect(await receipts()).toMatchObject({ status: 'rejected', error_code: 'upstream_unreachable' })
+}, 15000)
+
+it('delivers sealed private text between unpaired room members through their shared DSH Host', async () => {
+  const host = (await localHuman()).runtime
+  const alice = (await localHuman()).runtime
+  const bobFixture = await localHuman()
+  const bob = bobFixture.runtime
+  const hostNodeId = host.identity().nodeId
+  const aliceId = alice.identity().nodeId
+  const bobId = bob.identity().nodeId
+  const roomId = 'private-text'
+  const target = (peerNodeId: string) => ({ roomId, hostNodeId, peerNodeId, actorId: 'default' })
+  const setPolicy = (allow_member_dm: boolean) =>
+    host.roomAction(roomId, hostNodeId, 'room.settings', { allow_member_dm })
+  await host.createRoom({ kind: 'group', name: 'Private text', room_id: roomId })
+  expect(await setPolicy(true)).toMatchObject({ status: 'accepted' })
+  for (const member of [alice, bob]) {
+    await host.addPairing(member.identity().pairingCode)
+    await member.addPairing(host.identity().pairingCode)
+    expect(
+      await host.issueRoomInvite({
+        room_id: roomId,
+        host_node_id: hostNodeId,
+        target_node_id: member.identity().nodeId,
+        target_actor: 'default',
+      }),
+    ).toMatchObject({ status: 'accepted' })
+    const { ticket } = member.listRoomInvites()[0]!
+    expect(await member.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
+      status: 'joined',
+    })
+  }
+  await expect.poll(() => alice.listRooms()[0]?.members.some((m) => m.node_id === bobId)).toBe(true)
+  const text = 'Only for Bob'
+  const sent = await alice.sendRoomDm(target(bobId), text)
+  expect(sent).toMatchObject({ status: 'sent', direction: 'outbound', text })
+  expect(bob.listRoomDmMessages(target(aliceId))).toEqual([
+    {
+      ...target(aliceId),
+      id: sent.id,
+      direction: 'inbound',
+      text,
+      timestamp: sent.timestamp,
+      status: 'received',
+    },
+  ])
+  expect(alice.listRoomDmMessages(target(bobId))).toEqual([sent])
+  expect(bob.listRoomDmPreviews().inbound).toMatchObject([{ ...target(aliceId), id: sent.id }])
+  expect(host.listRoomDmPreviews()).toEqual({ latest: [], inbound: [] })
+  expect(host.listRooms()[0]?.messages).toEqual([])
+  expect(alice.listPeers().map((p) => p.nodeId)).toEqual([hostNodeId])
+  expect(bob.listPeers().map((p) => p.nodeId)).toEqual([hostNodeId])
+  expect(alice.listChatPreviews()).toEqual({ latest: [], inbound: [] })
+  await bob.close()
+  await expect(alice.sendRoomDm(target(bobId), 'Please retry')).rejects.toMatchObject({
+    code: 'upstream_unreachable',
+  })
+  expect(alice.listRoomDmMessages(target(bobId))).toEqual([sent])
+  const restartedBob = await bobFixture.start()
+  expect(restartedBob.listRoomDmMessages(target(aliceId))[0]).toMatchObject({ id: sent.id, text })
+  expect(await restartedBob.sendRoomDm(target(aliceId), 'Reply')).toMatchObject({ status: 'sent' })
+  expect(alice.listRoomDmMessages(target(bobId)).at(-1)).toMatchObject({
+    text: 'Reply',
+    status: 'received',
+  })
+  expect(await setPolicy(false)).toMatchObject({ status: 'accepted' })
+  await expect.poll(() => alice.listRooms()[0]?.allow_member_dm).toBe(false)
+  await expect(
+    alice.sendRoomDm(target(bobId), 'Room no longer allows private chats'),
+  ).rejects.toMatchObject({ code: 'dm_not_allowed' })
+  expect(alice.listRoomDmPreviews().latest).toEqual([])
 }, 15000)
 
 it('uses protocol-backed membership, directed voice and private attachment references between human nodes', async () => {

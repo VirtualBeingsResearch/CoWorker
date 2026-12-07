@@ -1,4 +1,11 @@
-import type { ActorMember, RoomMessage, RoomPeer, RoomView } from './types.js'
+import { canOpenRoomDm, type RoomDmRoom, type RoomDmScope } from '../roomDm.js'
+import {
+  targetOf,
+  type ActorMember,
+  type RoomMessage,
+  type RoomPeer,
+  type RoomView,
+} from './types.js'
 
 export type ProfileSource = { messageId: string } | { memberId: string }
 export type DirectRecipient = { nodeId: string; actor: string }
@@ -8,6 +15,7 @@ export type MemberProfile = {
   role?: ActorMember['role']
   tags: { tag_id: string; name: string }[]
   directRecipient?: DirectRecipient
+  roomRecipient?: RoomDmScope
 }
 
 export const rosterHidden = (room: RoomView) => !room.members_visible && room.role === 'member'
@@ -35,7 +43,7 @@ export function rosterNames(room: RoomView): ReadonlyMap<string, string> {
 }
 
 export function memberProfile(
-  room: RoomView,
+  room: RoomDmRoom,
   source: ProfileSource,
   ownId: string,
   peers: readonly RoomPeer[],
@@ -65,6 +73,11 @@ export function memberProfile(
     name = rosterNames(room).get(address) ?? address
   }
   const address = `${actor}@${nodeId}`
+  const directRecipient =
+    address !== ownId && peers.some((peer) => peer.nodeId === nodeId && peer.actors.includes(actor))
+      ? { nodeId, actor }
+      : undefined
+  const scope = { ...targetOf(room), peerNodeId: nodeId, actorId: actor }
   return {
     name,
     address,
@@ -74,10 +87,9 @@ export function memberProfile(
           .filter((tag) => member.tag_ids.includes(tag.tag_id))
           .map(({ tag_id, name }) => ({ tag_id, name }))
       : [],
-    directRecipient:
-      address !== ownId &&
-      peers.some((peer) => peer.nodeId === nodeId && peer.actors.includes(actor))
-        ? { nodeId, actor }
-        : undefined,
+    directRecipient,
+    ...(!directRecipient && member && canOpenRoomDm(room, scope, ownId)
+      ? { roomRecipient: scope }
+      : {}),
   }
 }

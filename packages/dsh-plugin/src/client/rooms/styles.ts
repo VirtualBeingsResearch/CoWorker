@@ -50,6 +50,9 @@ export const styles = `
 .cwr .cwr-message .cwr-profile-button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .cwr-profile-initial { flex: none; display: inline-grid; place-items: center; width: 1.65em; height: 1.65em; border-radius: 50%; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-weight: 600; }
 .cwr-profile-dialog { box-sizing: border-box; width: min(24rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1rem; overflow: auto; overflow-wrap: anywhere; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
+.cwr-dm-unread { display: inline-block; flex: none; width: 7px; height: 7px; margin-inline-start: 5px; border-radius: 50%; background: var(--dsw-alias-brand-primary); }
+.cwr-dm-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwr-dm-back { justify-self: start; }
 .cwr-profile-dialog::backdrop { background: color-mix(in srgb, var(--dsw-alias-bg-base) 70%, transparent); }
 .cwr pre { max-width: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 760px) {

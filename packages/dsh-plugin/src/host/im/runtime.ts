@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
+import { RoomDmService, type RoomView } from '@virtualbeings/im-proto/node'
 import {
   buildImA2aAgentCard,
   canonicalJson,
@@ -12,6 +13,7 @@ import {
   encodePairingBundle,
   IM_NODE_ID_PATTERN,
   IM_PAIRING_BUNDLE_PREFIX,
+  IM_ROOM_DM_EXTENSION_URI,
   isImAddress,
   publicImIdentity,
   signEnvelope,
@@ -24,6 +26,7 @@ import {
   type ImNodeIdentityPublic,
   type PeerDmPayload,
   type PeerRelayFrame,
+  type PeerRoomDmPayload,
 } from '@virtualbeings/im-proto/wire'
 import {
   HUMAN_ACTOR,
@@ -31,7 +34,14 @@ import {
   loadHumanIdentity,
   type HumanCredentials,
 } from './identity.js'
-import { DM_HISTORY_LIMIT, HumanImStore, type PendingMessage, type StoredPeer } from './store.js'
+import {
+  DM_HISTORY_LIMIT,
+  HumanImStore,
+  type HumanRoomDmMessage,
+  type PendingMessage,
+  type RoomDmScope,
+  type StoredPeer,
+} from './store.js'
 import {
   HumanRelayStore,
   HumanRooms,
@@ -80,6 +90,11 @@ export interface HumanImPeer {
   endpoint: string
   actors: string[]
   canHost?: boolean
+}
+
+type HumanRoomView = Omit<RoomView, 'members'> & {
+  member_dm_via_host: boolean
+  members: Array<Omit<RoomView['members'][number], 'identity'> & { room_dm_key_available: boolean }>
 }
 
 export interface HumanImMessage {
@@ -223,6 +238,7 @@ export class HumanImRuntime {
   private view?: HumanImIdentity
   private readonly server: Server
   private readonly rooms: HumanRooms
+  private readonly roomDm: RoomDmService
   private readonly authenticated = new WeakMap<
     PeerRelayFrame['encrypted']['recipients'][number],
     { envelope: PeerEnvelope; migrationActors?: readonly string[] }
@@ -230,6 +246,7 @@ export class HumanImRuntime {
   private readonly abort = new AbortController()
   private readonly operations = new Set<Promise<unknown>>()
   private readonly sends = new Set<number>()
+  private roomDmSends = 0
   private relayDrain?: Promise<void>
   private requests = 0
   private retryTimer?: ReturnType<typeof setInterval>
@@ -255,6 +272,29 @@ export class HumanImRuntime {
         this.transmitRoom(frame, multiHop, migration).then((outcome) => outcome === 'sent'),
       async (frame) => this.receiveRoomFrame(frame),
     )
+    this.roomDm = new RoomDmService(identity, this.rooms.rooms, {
+      now,
+      transmit: (nodeId, payload) => this.transmitRoomDm(nodeId, payload),
+      receive: (envelope) => {
+        this.assertActive()
+        const p = envelope.payload
+        return store.saveRoomDm(
+          {
+            id: p.dm_id,
+            roomId: p.room_id!,
+            hostNodeId: p.host_node_id!,
+            peerNodeId: envelope.from_node_id,
+            actorId: p.from_actor,
+            direction: 'inbound',
+            text: p.content,
+            timestamp: new Date(envelope.timestamp).toISOString(),
+            status: 'received',
+          },
+          envelope.from_node_id,
+          envelope.event_id,
+        )
+      },
+    })
     this.server = createServer(
       {
         maxHeaderSize: 8192,
@@ -320,9 +360,16 @@ export class HumanImRuntime {
     }
   }
 
-  listRooms() {
+  listRooms(): HumanRoomView[] {
     this.assertActive()
-    return this.rooms.list()
+    return this.rooms.list().map((room) => ({
+      ...room,
+      member_dm_via_host: this.supportsRoomDm(room.host_node_id),
+      members: room.members.map(({ identity, ...member }) => ({
+        ...member,
+        room_dm_key_available: identity?.node_id === member.node_id,
+      })),
+    }))
   }
   listRoomInvites() {
     this.assertActive()
@@ -408,7 +455,10 @@ export class HumanImRuntime {
       .routes()
       .some((route) => route.originNodeId !== identity.node_id)
     const card = await buildImA2aAgentCard({ identity, name: this.name, url: endpoint })
-    card.capabilities?.extensions?.push({ uri: MIGRATION_EXTENSION, required: false })
+    card.capabilities?.extensions?.push(
+      { uri: MIGRATION_EXTENSION, required: false },
+      { uri: IM_ROOM_DM_EXTENSION_URI, required: false },
+    )
     const pairingCode = await encodePairingBundle(card)
     this.view = { nodeId: identity.node_id, actorId: HUMAN_ACTOR, endpoint, pairingCode }
   }
@@ -500,6 +550,9 @@ export class HumanImRuntime {
         )
           ? { migrationRelay: true }
           : {}),
+        ...(card.capabilities?.extensions?.some((entry) => entry.uri === IM_ROOM_DM_EXTENSION_URI)
+          ? { roomDm: true }
+          : {}),
       }
     } catch {
       throw new HumanImError('invalid_pairing')
@@ -525,6 +578,78 @@ export class HumanImRuntime {
     const peer = this.peerActor(peerNodeId, actorId)
     if (!validText(text)) throw new HumanImError('invalid_message')
     return this.track(this.send(peer, actorId, text))
+  }
+
+  private supportsRoomDm(hostNodeId: string) {
+    return hostNodeId === this.#identity.node_id || this.store.peer(hostNodeId)?.roomDm === true
+  }
+
+  private roomDmView(scope: RoomDmScope) {
+    if (!this.supportsRoomDm(scope.hostNodeId) || scope.peerNodeId === this.#identity.node_id)
+      return undefined
+    return this.rooms.rooms.memberDmRoomView(
+      scope.roomId,
+      this.#identity.node_id,
+      scope.peerNodeId,
+      HUMAN_ACTOR,
+      scope.actorId,
+      scope.hostNodeId,
+    )
+  }
+
+  listRoomDmMessages(scope: RoomDmScope) {
+    this.assertActive()
+    if (!this.roomDmView(scope)) throw new RoomError('dm_not_allowed')
+    return this.store.roomDmMessages(scope, DM_HISTORY_LIMIT)
+  }
+
+  listRoomDmPreviews() {
+    this.assertActive()
+    const { latest, inbound } = this.store.roomDmPreviews()
+    return {
+      latest: latest.filter((message) => this.roomDmView(message)),
+      inbound: inbound.filter((message) => this.roomDmView(message)),
+    }
+  }
+
+  async sendRoomDm(scope: RoomDmScope, text: string) {
+    this.assertActive()
+    if (!validText(text)) throw new HumanImError('invalid_message')
+    if (!this.roomDmView(scope)) throw new RoomError('dm_not_allowed')
+    if (this.roomDmSends >= MAX_SENDS) throw new RoomError('operation_pending')
+    this.roomDmSends++
+    try {
+      return await this.track(this.persistSentRoomDm(scope, text))
+    } finally {
+      this.roomDmSends--
+    }
+  }
+
+  private async persistSentRoomDm(scope: RoomDmScope, text: string) {
+    const id = randomUUID()
+    const envelope = await this.roomDm.send(
+      {
+        room_id: scope.roomId,
+        host_node_id: scope.hostNodeId,
+        to_node_id: scope.peerNodeId,
+        to_actor: scope.actorId,
+      },
+      id,
+      HUMAN_ACTOR,
+      this.name,
+      text,
+    )
+    this.assertActive()
+    const message: HumanRoomDmMessage = {
+      ...scope,
+      id,
+      text,
+      direction: 'outbound',
+      timestamp: envelope.timestamp,
+      status: 'sent',
+    }
+    this.store.saveRoomDm(message, this.#identity.node_id, envelope.event_id)
+    return message
   }
 
   private peerActor(peerNodeId: string, actorId: string): StoredPeer {
@@ -689,6 +814,29 @@ export class HumanImRuntime {
         if (!this.rooms.migrationRelayMatches(frame, envelope, route.newHostNodeId))
           return fail(422, res)
       }
+      if (envelope.type === 'peer.room.dm') {
+        if (
+          migration ||
+          !peer.roomDm ||
+          nodeId !== envelope.from_node_id ||
+          frame.route_trace.length !== 1 ||
+          frame.target_node_ids.length !== 1 ||
+          frame.encrypted.recipients.length !== 1 ||
+          frame.hop_limit !== 0 ||
+          frame.priority !== 'chat' ||
+          frame.expires_at === undefined
+        )
+          return fail(422, res)
+        try {
+          const inserted = await this.roomDm.receive(nodeId, envelope.payload)
+          this.accept(res, inserted ? 'delivered' : 'duplicate')
+        } catch (error) {
+          if (error instanceof RoomError && error.code === 'upstream_unreachable')
+            return fail(503, res)
+          return fail(422, res)
+        }
+        return
+      }
       if (frame.route_trace.length > 1 && !this.rooms.acceptsRelay(envelope)) return fail(422, res)
       if (envelope.type !== 'peer.dm') {
         const recipient = frame.encrypted.recipients.find(
@@ -809,6 +957,33 @@ export class HumanImRuntime {
     const authenticated = recipient && this.authenticated.get(recipient)
     if (!authenticated || this.abort.signal.aborted) throw new RoomError('unauthenticated_event')
     await this.rooms.receive(authenticated.envelope, authenticated.migrationActors)
+  }
+
+  private async transmitRoomDm(nodeId: string, payload: PeerRoomDmPayload) {
+    const peer = this.store.peer(nodeId)
+    if (!peer?.roomDm) throw new RoomError('dm_not_allowed')
+    const now = this.now()
+    const envelope = await signEnvelope(
+      {
+        protocol_version: 1,
+        event_id: createPeerEventId(),
+        from_node_id: this.#identity.node_id,
+        timestamp: new Date(now).toISOString(),
+        type: 'peer.room.dm',
+        payload,
+      },
+      this.#identity,
+    )
+    const frame = await createPeerRelayFrame(envelope, [peer.identity], {
+      target_node_ids: [nodeId],
+      priority: 'chat',
+      hop_limit: 0,
+      created_at: now,
+      expires_at: payload.frame.expires_at,
+    })
+    const result = await this.transmit(peer.endpoint, nodeId, Buffer.from(JSON.stringify(frame)))
+    if (result !== 'sent')
+      throw new RoomError(result === 'retry' ? 'upstream_unreachable' : 'dm_not_allowed')
   }
 
   private async transmitRoom(

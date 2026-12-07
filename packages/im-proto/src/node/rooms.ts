@@ -1002,6 +1002,30 @@ export class RoomService {
       ? r.max_attachment_bytes
       : undefined
   }
+  allowsHostedMemberDm(
+    id: string,
+    fromNode: string,
+    fromActor: string,
+    toNode: string,
+    toActor: string,
+  ) {
+    const room = this.hosted.get(id)
+    if (!room || room.kind === 'space' || !room.allow_member_dm) return false
+    const now = this.now()
+    if (
+      room.deleted ||
+      room.migration ||
+      room.migration_pending ||
+      (room.eviction_at !== undefined && room.eviction_at <= now)
+    )
+      return false
+    const members = this.activeMembers(room)
+    return (
+      members.some((member) => member.node_id === fromNode && member.actor === fromActor) &&
+      members.some((member) => member.node_id === toNode && member.actor === toActor)
+    )
+  }
+
   memberDmRoomView(
     id: string,
     from: string,

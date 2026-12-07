@@ -1,5 +1,11 @@
 import type { HumanImIdentity, HumanImMessage, HumanImPeer } from '../host/im/runtime.js'
 import { IM_CHANNEL, IM_ENDPOINT } from '../wire.js'
+import {
+  sameRoomDmScope,
+  type RoomDmMessage,
+  type RoomDmPreviews,
+  type RoomDmScope,
+} from './roomDm.js'
 
 export type { HumanImIdentity, HumanImMessage, HumanImPeer }
 
@@ -23,6 +29,9 @@ const errorCodes = [
   'unknown_actor',
   'outbox_full',
   'forbidden',
+  'dm_not_allowed',
+  'operation_pending',
+  'upstream_unreachable',
   'unavailable',
 ] as const
 
@@ -81,6 +90,17 @@ function message(value: unknown): value is HumanImMessage {
   )
 }
 
+function roomDmMessage(value: unknown): value is RoomDmMessage {
+  return (
+    record(value) &&
+    typeof value.roomId === 'string' &&
+    value.roomId.length > 0 &&
+    typeof value.hostNodeId === 'string' &&
+    value.hostNodeId.length > 0 &&
+    message(value)
+  )
+}
+
 export function createImApi(rpc: ConnectionRpc) {
   async function call<T>(
     method: string,
@@ -129,6 +149,38 @@ export function createImApi(rpc: ConnectionRpc) {
           value.latest.every(message) &&
           Array.isArray(value.inbound) &&
           value.inbound.every((row) => message(row) && row.direction === 'inbound'),
+        signal,
+      ),
+    roomDmPreviews: (signal: AbortSignal) =>
+      call(
+        'listRoomDmPreviews',
+        {},
+        (value): value is RoomDmPreviews =>
+          record(value) &&
+          Array.isArray(value.latest) &&
+          value.latest.every(roomDmMessage) &&
+          Array.isArray(value.inbound) &&
+          value.inbound.every((row) => roomDmMessage(row) && row.direction === 'inbound'),
+        signal,
+      ),
+    roomDmMessages: (scope: RoomDmScope, signal: AbortSignal) =>
+      call(
+        'listRoomDmMessages',
+        scope,
+        (value): value is RoomDmMessage[] =>
+          Array.isArray(value) &&
+          value.every((row) => roomDmMessage(row) && sameRoomDmScope(row, scope)),
+        signal,
+      ),
+    sendRoomDm: (scope: RoomDmScope, text: string, signal: AbortSignal) =>
+      call(
+        'sendRoomDm',
+        { ...scope, text },
+        (value): value is RoomDmMessage =>
+          roomDmMessage(value) &&
+          value.direction === 'outbound' &&
+          value.status === 'sent' &&
+          sameRoomDmScope(value, scope),
         signal,
       ),
     messages: (recipient: Recipient, signal: AbortSignal) =>

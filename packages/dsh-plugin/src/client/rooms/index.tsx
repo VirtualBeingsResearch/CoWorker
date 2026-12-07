@@ -1,9 +1,21 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { RoomDrafts } from '../conversations.js'
+import {
+  allowsRoomDm,
+  canOpenRoomDm,
+  roomDmKey,
+  type RoomDmMessage,
+  type RoomDmScope,
+} from '../roomDm.js'
 import { Chat } from './chat.js'
 import { EvictionNotice } from './eviction.js'
 import { Inbox, Invitation, type InboxRow } from './inbox.js'
-import { memberProfile, type DirectRecipient, type ProfileSource } from './memberProfile.js'
+import {
+  memberProfile,
+  rosterNames,
+  type DirectRecipient,
+  type ProfileSource,
+} from './memberProfile.js'
 import { MemberProfileCard } from './memberProfileCard.js'
 import { Extensions, RoomSettings } from './settings.js'
 import { MemberList, SpaceOverview } from './space.js'
@@ -247,8 +259,13 @@ type DetailProps = RoomsPanelProps &
     readVisible: boolean
     onRead: (id: string) => void
     openDirect: (recipient: DirectRecipient) => void
+    privateChats: readonly RoomDmMessage[]
+    privateChatsFailed: boolean
+    privateChatsBusy: boolean
+    hasUnreadPrivateChat: (preview: RoomDmMessage) => boolean
+    renderPrivateChat: (scope: RoomDmScope, name: string, readVisible: boolean) => ReactNode
   }
-type Pane = 'main' | 'members' | 'manage' | 'invite' | 'extensions'
+type Pane = 'main' | 'members' | 'manage' | 'invite' | 'extensions' | 'private'
 export function RoomDetail(props: DetailProps) {
   const { room, rooms, open, t, alias, call, localActor, reload, renderVoice, peers, inboxOpen } =
     props
@@ -265,7 +282,39 @@ export function RoomDetail(props: DetailProps) {
   }, [profileSource, profile])
   const target = targetOf(room)
   const showInvite = room.role !== 'member' || room.invite_policy !== 'admins_only'
-  const activePane = pane === 'invite' && !showInvite ? 'main' : pane
+  const showPrivate = allowsRoomDm(room)
+  const activePane =
+    (pane === 'invite' && !showInvite) || (pane === 'private' && !showPrivate) ? 'main' : pane
+  const [privateScope, setPrivateScope] = useState<RoomDmScope>()
+  const [privateRevoked, setPrivateRevoked] = useState(false)
+  const privateHeading = useRef<HTMLHeadingElement>(null)
+  const roomHeading = useRef<HTMLHeadingElement>(null)
+  const focusPrivate = useRef(false)
+  const privateNames = useMemo(() => rosterNames(room), [room])
+  const privateAddress = ({ actorId, peerNodeId }: RoomDmScope) => `${actorId}@${peerNodeId}`
+  const privateName = (scope: RoomDmScope) =>
+    privateNames.get(privateAddress(scope)) ?? scope.actorId
+  const unreadPrivate = props.privateChats.some(props.hasUnreadPrivateChat)
+  const canViewPrivateScope = privateScope && canOpenRoomDm(room, privateScope, ownId)
+  useEffect(() => {
+    if (!privateScope || canViewPrivateScope) return
+    focusPrivate.current = pane === 'private' && props.readVisible
+    setPrivateScope(undefined)
+    setPrivateRevoked(true)
+  }, [privateScope, canViewPrivateScope, pane, props.readVisible])
+  useEffect(() => {
+    if (!props.readVisible || !focusPrivate.current) return
+    focusPrivate.current = false
+    const target = activePane === 'private' ? privateHeading : roomHeading
+    target.current?.focus()
+  }, [activePane, privateScope, props.readVisible])
+  function openPrivate(scope: RoomDmScope) {
+    if (!canOpenRoomDm(room, scope, ownId)) return
+    focusPrivate.current = true
+    setPrivateRevoked(false)
+    setPrivateScope(scope)
+    setPane('private')
+  }
   const hostLabel =
     room.host_node_id === localActor.nodeId
       ? t('rooms.local')
@@ -318,12 +367,13 @@ export function RoomDetail(props: DetailProps) {
     { pane: 'manage', label: t('rooms.manage') },
   ]
   if (showInvite) menu.push({ pane: 'invite', label: t('rooms.invite') })
+  if (showPrivate) menu.splice(2, 0, { pane: 'private', label: t('rooms.dm.tab') })
   if (room.kind !== 'space') menu.push({ pane: 'extensions', label: t('rooms.ext.title') })
   return (
     <section className="cwr-stack" aria-labelledby={heading}>
       <header className="cwr-stack">
         <div className="cwr-row cwr-header">
-          <h3 id={heading}>
+          <h3 id={heading} ref={roomHeading} tabIndex={-1}>
             <bdi>{alias || room.name}</bdi>
           </h3>
           <span className="cwr-room-role">
@@ -384,11 +434,19 @@ export function RoomDetail(props: DetailProps) {
               aria-pressed={activePane === item.pane}
             >
               {item.label}
+              {item.pane === 'private' && unreadPrivate && (
+                <span className="cwr-dm-unread" role="img" aria-label={t('rooms.dm.unread')} />
+              )}
             </button>
           ))}
         </div>
       </header>
       <Feedback text={sync.feedback ?? op.feedback} />
+      {privateRevoked && pane === 'private' && (
+        <p className="cwim-error" role="status">
+          {t('rooms.dm.notAllowed')}
+        </p>
+      )}
       {room.kind === 'voice' &&
         renderVoice?.({
           ...target,
@@ -434,7 +492,93 @@ export function RoomDetail(props: DetailProps) {
           t={t}
           onClose={() => setProfileSource(undefined)}
           openDirect={props.openDirect}
+          openRoomDm={openPrivate}
         />
+      )}
+      {activePane === 'private' && (
+        <section className="cwr-stack" aria-labelledby={`${heading}-private`}>
+          <h4 id={`${heading}-private`} ref={privateHeading} tabIndex={-1}>
+            {privateScope && canViewPrivateScope ? (
+              <bdi>{privateName(privateScope)}</bdi>
+            ) : (
+              t('rooms.dm.tab')
+            )}
+          </h4>
+          {privateScope && canViewPrivateScope ? (
+            <>
+              <p className="cwim-muted">
+                <bdi>{privateAddress(privateScope)}</bdi>
+              </p>
+              <button
+                type="button"
+                className="cwim-button cwr-dm-back"
+                onClick={() => {
+                  focusPrivate.current = true
+                  setPrivateScope(undefined)
+                }}
+              >
+                {t('rooms.dm.back')}
+              </button>
+              {props.renderPrivateChat(privateScope, privateName(privateScope), props.readVisible)}
+            </>
+          ) : (
+            <>
+              {props.privateChatsFailed && (
+                <p className="cwim-error" role="alert">
+                  {t('rooms.dm.loadFailed')}
+                </p>
+              )}
+              {props.privateChats.length ? (
+                <ul className="cwr-list">
+                  {props.privateChats.map((preview) => (
+                    <li key={roomDmKey(preview)}>
+                      <button
+                        type="button"
+                        className="cwr-nav-button"
+                        onClick={() =>
+                          openPrivate({
+                            roomId: preview.roomId,
+                            hostNodeId: preview.hostNodeId,
+                            peerNodeId: preview.peerNodeId,
+                            actorId: preview.actorId,
+                          })
+                        }
+                      >
+                        <span className="cwr-row">
+                          <strong>
+                            <bdi>{privateName(preview)}</bdi>
+                          </strong>
+                          <small>
+                            <bdi>{privateAddress(preview)}</bdi>
+                          </small>
+                          {props.hasUnreadPrivateChat(preview) && (
+                            <span
+                              className="cwr-dm-unread"
+                              role="img"
+                              aria-label={t('rooms.dm.unread')}
+                            />
+                          )}
+                          <time dateTime={preview.timestamp}>
+                            {props.format(preview.timestamp)}
+                          </time>
+                        </span>
+                        <small className="cwr-dm-preview" dir="auto">
+                          {preview.text}
+                        </small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                !props.privateChatsFailed && (
+                  <p className="cwim-muted">
+                    {t(props.privateChatsBusy ? 'rooms.dm.loading' : 'rooms.dm.empty')}
+                  </p>
+                )
+              )}
+            </>
+          )}
+        </section>
       )}
       {activePane === 'manage' && <RoomSettings {...props} action={action} />}
       {activePane === 'invite' && <Invitation {...props} />}

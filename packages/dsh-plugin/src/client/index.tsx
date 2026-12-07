@@ -32,6 +32,15 @@ import { conversationStyles } from './conversationLayout.js'
 import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
 import { conversationRows, dmKey, resolveConversation, roomKey } from './conversations.js'
 import { useLocalRead } from './useLocalRead.js'
+import { hasUnreadDm } from './localRead.js'
+import {
+  allowsRoomDm,
+  projectRoomDmThreads,
+  roomDmKey,
+  ROOM_DM_MAX_BYTES,
+  type RoomDmMessage,
+  type RoomDmScope,
+} from './roomDm.js'
 import { useMessageExposure } from './messageExposure.js'
 import type { VoiceApi } from './voice/index.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
@@ -372,7 +381,33 @@ function ImWorkspace({
   }, [inbox, directory.loading])
   const { aliases, setAlias } = useRoomAliases(identity.nodeId)
   const preview = useRead(api.chatPreviews, refresh, { poll: true, paused: peers.length === 0 })
-  const { state: localRead, receiveDms, readMessage } = useLocalRead(identity.nodeId)
+  const {
+    state: localRead,
+    receiveDms,
+    receiveRoomDmPreviews,
+    readMessage,
+  } = useLocalRead(identity.nodeId)
+  const roomDmPreview = useRead(api.roomDmPreviews, refresh, {
+    poll: true,
+    paused: !rooms.some(allowsRoomDm),
+  })
+  const roomDms = useMemo(
+    () => projectRoomDmThreads(roomDmPreview.data, rooms, `${identity.actorId}@${identity.nodeId}`),
+    [roomDmPreview.data, rooms, identity.actorId, identity.nodeId],
+  )
+  const hasUnreadPrivateChat = (message: RoomDmMessage) =>
+    hasUnreadDm(localRead, roomDmKey(message), message)
+  const unreadPrivateRooms = useMemo(() => {
+    const unread = new Set<string>()
+    for (const [key, threads] of roomDms.threads) {
+      if (threads.some((message) => hasUnreadDm(localRead, roomDmKey(message), message)))
+        unread.add(key)
+    }
+    return unread
+  }, [roomDms.threads, localRead])
+  useEffect(() => {
+    if (roomDms.inbound.length) receiveRoomDmPreviews(roomDms.inbound)
+  }, [roomDms.inbound, receiveRoomDmPreviews])
   const inbound = preview.data?.inbound
   useEffect(() => {
     if (inbound) receiveDms(inbound)
@@ -416,6 +451,7 @@ function ImWorkspace({
         rooms,
         previews: preview.data?.latest ?? [],
         localRead,
+        unreadPrivateRooms,
         roomNoticeIds: inboxProjection.roomNoticeIds,
         aliases,
         drafts,
@@ -428,6 +464,7 @@ function ImWorkspace({
       rooms,
       preview.data?.latest,
       localRead,
+      unreadPrivateRooms,
       inboxProjection.roomNoticeIds,
       aliases,
       drafts,
@@ -502,43 +539,61 @@ function ImWorkspace({
       return next
     })
   }
-  async function send(text: string): Promise<HumanImMessage | undefined> {
+  async function send(
+    text: string,
+    privateScope?: RoomDmScope,
+  ): Promise<HumanImMessage | undefined> {
     const signal = scope.current?.signal
-    if (!signal || selected?.kind !== 'direct' || sendingConversations.current.has(selectedKey))
-      return
-    sendingConversations.current.add(selectedKey)
-    setSendStates((previous) => new Map(previous).set(selectedKey, { sending: true }))
+    const key = privateScope ? roomDmKey(privateScope) : selectedKey
+    if (!signal || sendingConversations.current.has(key)) return
+    const direct = selected?.kind === 'direct' ? selected : undefined
+    if (!privateScope && !direct) return
+    sendingConversations.current.add(key)
+    setSendStates((previous) => new Map(previous).set(key, { sending: true }))
     try {
+      if (privateScope) {
+        const sent = await api.sendRoomDm(privateScope, text, signal)
+        if (signal.aborted) return
+        roomDmPreview.setData((previous) => ({
+          inbound: previous?.inbound ?? [],
+          latest: [sent, ...(previous?.latest ?? []).filter((entry) => roomDmKey(entry) !== key)],
+        }))
+        return finishSend(sent)
+      }
+      if (!direct) return
       const sent = await api.send(
-        { peerNodeId: selected.peer.nodeId, actorId: selected.actor },
+        { peerNodeId: direct.peer.nodeId, actorId: direct.actor },
         text,
         signal,
       )
       if (signal.aborted) return
-      updateDraft(selectedKey, '')
       preview.setData((previous) => ({
         inbound: previous?.inbound ?? [],
         latest: [
           sent,
           ...(previous?.latest ?? []).filter(
-            (entry) => dmKey(entry.peerNodeId, entry.actorId) !== selectedKey,
+            (entry) => dmKey(entry.peerNodeId, entry.actorId) !== key,
           ),
         ],
       }))
-      setSendStates((previous) => {
-        const next = new Map(previous)
-        next.delete(selectedKey)
-        return next
-      })
-      return sent
+      return finishSend(sent)
     } catch (failure) {
       if (!signal.aborted) {
         setSendStates((previous) =>
-          new Map(previous).set(selectedKey, { sending: false, error: errorCode(failure) }),
+          new Map(previous).set(key, { sending: false, error: errorCode(failure) }),
         )
       }
     } finally {
-      sendingConversations.current.delete(selectedKey)
+      sendingConversations.current.delete(key)
+    }
+    function finishSend(sent: HumanImMessage) {
+      updateDraft(key, '')
+      setSendStates((previous) => {
+        const next = new Map(previous)
+        next.delete(key)
+        return next
+      })
+      return sent
     }
   }
   const sendState = sendStates.get(selectedKey)
@@ -691,6 +746,32 @@ function ImWorkspace({
                     readVisible={!pane && row.key === selectedKey}
                     onRead={(id) => readMessage(row.key, id)}
                     openDirect={({ nodeId, actor }) => openConversation(dmKey(nodeId, actor), true)}
+                    privateChats={roomDms.threads.get(keyOf(row.room)) ?? []}
+                    privateChatsBusy={roomDmPreview.busy}
+                    privateChatsFailed={Boolean(roomDmPreview.error)}
+                    hasUnreadPrivateChat={hasUnreadPrivateChat}
+                    renderPrivateChat={(privateScope, name, readVisible) => {
+                      const key = roomDmKey(privateScope)
+                      const state = sendStates.get(key)
+                      return (
+                        <Conversation
+                          key={key}
+                          privateScope={privateScope}
+                          api={api}
+                          nodeId={privateScope.peerNodeId}
+                          actor={privateScope.actorId}
+                          authorName={name}
+                          draft={drafts.get(key) ?? ''}
+                          setDraft={(value) => updateDraft(key, value)}
+                          sending={state?.sending ?? false}
+                          sendError={state?.error}
+                          send={(text) => send(text, privateScope)}
+                          {...{ t, locale, refresh, readVisible }}
+                          onRead={(id) => readMessage(key, id)}
+                          onReceived={receiveDms}
+                        />
+                      )
+                    }}
                   />
                 </div>
               ),
@@ -975,6 +1056,8 @@ function Conversation({
   api,
   nodeId,
   actor,
+  authorName = actor,
+  privateScope,
   draft,
   setDraft,
   sending,
@@ -990,6 +1073,8 @@ function Conversation({
   api: ImApi
   nodeId: string
   actor: string
+  authorName?: string
+  privateScope?: RoomDmScope
   draft: string
   setDraft: (value: string) => void
   sending: boolean
@@ -1004,16 +1089,24 @@ function Conversation({
 }) {
   const scope = useOwnedSignal()
   const inputHint = useId()
-  const tooLong =
-    draft.length > MAX_MESSAGE_LENGTH || encoder.encode(draft).length > MAX_MESSAGE_BYTES
+  const historyKey = privateScope ? roomDmKey(privateScope) : dmKey(nodeId, actor)
+  const tooLong = privateScope
+    ? encoder.encode(draft).length > ROOM_DM_MAX_BYTES
+    : draft.length > MAX_MESSAGE_LENGTH || encoder.encode(draft).length > MAX_MESSAGE_BYTES
+  const { hostNodeId, roomId } = privateScope ?? {}
   const load = useCallback(
-    (signal: AbortSignal) => api.messages({ peerNodeId: nodeId, actorId: actor }, signal),
-    [api, nodeId, actor],
+    (signal: AbortSignal) => {
+      const recipient = { peerNodeId: nodeId, actorId: actor }
+      return roomId && hostNodeId
+        ? api.roomDmMessages({ roomId, hostNodeId, ...recipient }, signal)
+        : api.messages(recipient, signal)
+    },
+    [api, nodeId, actor, roomId, hostNodeId],
   )
   const { data, setData, error, busy } = useRead(load, refresh, { poll: true, paused: sending })
   useEffect(() => {
-    if (data) onReceived(data, dmKey(nodeId, actor))
-  }, [data, onReceived, nodeId, actor])
+    if (data) onReceived(data, historyKey)
+  }, [data, onReceived, historyKey])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1028,18 +1121,35 @@ function Conversation({
     }
   }
 
+  const isDenied = (code: ErrorCode | undefined) =>
+    code === 'dm_not_allowed' || code === 'forbidden'
+  if (privateScope && (isDenied(error) || isDenied(sendError))) {
+    return (
+      <p className="cwim-error" role="alert">
+        {t('rooms.dm.notAllowed')}
+      </p>
+    )
+  }
+  const roomDmError = (code: ErrorCode) => {
+    if (code === 'operation_pending') return t('rooms.dm.busy')
+    if (code === 'upstream_unreachable' || code === 'unavailable') return t('rooms.dm.unreachable')
+    return t('chat.sendFailed', { reason: t(`error.${code}`) })
+  }
+
   return (
     <>
       {error && (
         <p className="cwim-error" role="alert">
-          {t('chat.refreshFailed', { reason: t(`error.${error}`) })}
+          {privateScope
+            ? t('rooms.dm.loadFailed')
+            : t('chat.refreshFailed', { reason: t(`error.${error}`) })}
         </p>
       )}
       <Timeline
         messages={data ?? []}
         busy={busy}
         failed={Boolean(error)}
-        {...{ actor, t, locale, readVisible, onRead }}
+        {...{ actor: authorName, t, locale, readVisible, onRead }}
       />
       <form className="cwim-compose" onSubmit={(event) => void submit(event)}>
         <label className="cwim-field">
@@ -1057,19 +1167,21 @@ function Conversation({
         </label>
         {tooLong && (
           <p className="cwim-error" role="alert">
-            {t('chat.tooLong')}
+            {t(privateScope ? 'rooms.dm.tooLong' : 'chat.tooLong')}
           </p>
         )}
         {sendError && (
           <p className="cwim-error" role="alert">
-            {sendError === 'unavailable'
-              ? t('chat.sendUnconfirmed')
-              : t('chat.sendFailed', { reason: t(`error.${sendError}`) })}
+            {privateScope
+              ? roomDmError(sendError)
+              : sendError === 'unavailable'
+                ? t('chat.sendUnconfirmed')
+                : t('chat.sendFailed', { reason: t(`error.${sendError}`) })}
           </p>
         )}
         <div className="cwim-compose-footer">
           <p id={inputHint} className="cwim-muted">
-            {t('chat.deliveryHelp')}
+            {t(privateScope ? 'rooms.dm.help' : 'chat.deliveryHelp')}
           </p>
           <button
             type="submit"

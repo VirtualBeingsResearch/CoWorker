@@ -8,6 +8,7 @@ export interface StoredPeer {
   name: string
   actors: string[]
   migrationRelay?: true
+  roomDm?: true
 }
 
 export interface PendingMessage {
@@ -18,8 +19,25 @@ export interface PendingMessage {
   expiresAt: number
 }
 
+export interface RoomDmScope {
+  roomId: string
+  hostNodeId: string
+  peerNodeId: string
+  actorId: string
+}
+
+export type HumanRoomDmMessage = HumanImMessage & RoomDmScope
+
 export const DM_HISTORY_LIMIT = 100
 const MAX_PENDING_MESSAGES = 256
+const ROOM_DM_SCOPE_COLUMNS = 'room_id, host_node_id, peer_node_id, actor_id'
+const ROOM_DM_SCOPE_WHERE = 'room_id = ? AND host_node_id = ? AND peer_node_id = ? AND actor_id = ?'
+const ROOM_DM_SCOPE_PROJECTION =
+  'room_id AS roomId, host_node_id AS hostNodeId, peer_node_id AS peerNodeId, actor_id AS actorId'
+
+function roomDmScopeArgs({ roomId, hostNodeId, peerNodeId, actorId }: RoomDmScope) {
+  return [roomId, hostNodeId, peerNodeId, actorId] as const
+}
 
 /** Queued messages and their encrypted frames share a row for crash-safe writes. */
 export class HumanImStore {
@@ -61,6 +79,23 @@ export class HumanImStore {
           ON human_dm (peer_node_id, actor_id, timestamp DESC, sequence DESC);
         CREATE INDEX IF NOT EXISTS human_dm_outbox
           ON human_dm (next_attempt) WHERE status = 'queued';
+        CREATE TABLE IF NOT EXISTS human_room_dm (
+          sequence INTEGER PRIMARY KEY,
+          id TEXT NOT NULL,
+          room_id TEXT NOT NULL,
+          host_node_id TEXT NOT NULL,
+          peer_node_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          text TEXT NOT NULL,
+          timestamp TEXT NOT NULL,
+          status TEXT NOT NULL,
+          origin_node_id TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          UNIQUE (${ROOM_DM_SCOPE_COLUMNS}, origin_node_id, event_id)
+        );
+        CREATE INDEX IF NOT EXISTS human_room_dm_history
+          ON human_room_dm (${ROOM_DM_SCOPE_COLUMNS}, timestamp DESC, sequence DESC);
       `)
     } catch (error) {
       db.close()
@@ -161,6 +196,71 @@ export class HumanImStore {
       }
     }
     return { latest: latestRows, inbound: inboundRows }
+  }
+
+  roomDmMessages(scope: RoomDmScope, limit: number): HumanRoomDmMessage[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, ${ROOM_DM_SCOPE_PROJECTION}, direction, text, timestamp, status
+         FROM human_room_dm WHERE ${ROOM_DM_SCOPE_WHERE}
+         ORDER BY timestamp DESC, sequence DESC LIMIT ?`,
+      )
+      .all(...roomDmScopeArgs(scope), limit)
+    return (rows as unknown as HumanRoomDmMessage[]).reverse()
+  }
+
+  roomDmPreviews(): { latest: HumanRoomDmMessage[]; inbound: HumanRoomDmMessage[] } {
+    const scopes = this.db
+      .prepare(
+        `SELECT DISTINCT ${ROOM_DM_SCOPE_PROJECTION} FROM human_room_dm
+         ORDER BY ${ROOM_DM_SCOPE_COLUMNS}`,
+      )
+      .all() as unknown as RoomDmScope[]
+    const latest = this.db.prepare(`
+      SELECT id, ${ROOM_DM_SCOPE_PROJECTION}, direction, substr(text, 1, 240) AS text,
+        timestamp, status FROM human_room_dm WHERE ${ROOM_DM_SCOPE_WHERE}
+      ORDER BY timestamp DESC, sequence DESC LIMIT 1
+    `)
+    const inbound = this.db.prepare(`
+      SELECT id, ${ROOM_DM_SCOPE_PROJECTION}, direction, '' AS text, timestamp, status FROM (
+        SELECT sequence, id, ${ROOM_DM_SCOPE_COLUMNS}, direction, timestamp, status
+        FROM human_room_dm WHERE ${ROOM_DM_SCOPE_WHERE}
+        ORDER BY timestamp DESC, sequence DESC LIMIT ?
+      ) WHERE direction = 'inbound'
+      ORDER BY sequence DESC LIMIT 1
+    `)
+    const latestRows: HumanRoomDmMessage[] = []
+    const inboundRows: HumanRoomDmMessage[] = []
+    for (const scope of scopes) {
+      const args = roomDmScopeArgs(scope)
+      const row = latest.get(...args)
+      if (row) latestRows.push(row as unknown as HumanRoomDmMessage)
+      const received = inbound.get(...args, DM_HISTORY_LIMIT)
+      if (received) inboundRows.push(received as unknown as HumanRoomDmMessage)
+    }
+    return { latest: latestRows, inbound: inboundRows }
+  }
+
+  /** Store endpoint history atomically with the signed event identity used for replay detection. */
+  saveRoomDm(message: HumanRoomDmMessage, originNodeId: string, eventId: string): boolean {
+    const inserted = this.db
+      .prepare(
+        `INSERT INTO human_room_dm (id, ${ROOM_DM_SCOPE_COLUMNS}, direction, text, timestamp,
+          status, origin_node_id, event_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (${ROOM_DM_SCOPE_COLUMNS}, origin_node_id, event_id) DO NOTHING`,
+      )
+      .run(
+        message.id,
+        ...roomDmScopeArgs(message),
+        message.direction,
+        message.text,
+        message.timestamp,
+        message.status,
+        originNodeId,
+        eventId,
+      )
+    return inserted.changes > 0
   }
 
   receive(message: HumanImMessage, eventId: string): boolean {
