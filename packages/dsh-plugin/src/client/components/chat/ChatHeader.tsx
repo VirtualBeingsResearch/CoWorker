@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Button, Badge } from '../ui.js'
+import { Badge, Button } from '../ui.js'
 import type { DrawerMode } from './RightDrawer.js'
 import type { RoomPanelProps } from './roomPanels.js'
 
@@ -22,17 +22,19 @@ export function ChatHeader({
     modes.push(['invite', 'room.invite.title'])
   if (room.role === 'owner') modes.push(['migration', 'room.migration.sectionTitle'])
   return (
-    <header style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', padding: 8 }}>
-      <strong>{room.local_prefs?.local_alias || room.name}</strong>
+    <header className="cw-chat-header">
+      <strong className="cw-chat-header-title">{room.local_prefs?.local_alias || room.name}</strong>
       <Badge>{t(`room.kind.${room.kind}`)}</Badge>
-      <span>
+      <span className="cw-chat-header-meta">
         {room.member_count} {t('room.members')}
       </span>
-      {modes.map(([mode, key]) => (
-        <Button small variant="ghost" key={mode} onClick={() => onOpen(mode)}>
-          {t(key)}
-        </Button>
-      ))}
+      <span className="cw-chat-header-actions">
+        {modes.map(([mode, key]) => (
+          <Button small variant="ghost" key={mode} onClick={() => onOpen(mode)}>
+            {t(key)}
+          </Button>
+        ))}
+      </span>
     </header>
   )
 }

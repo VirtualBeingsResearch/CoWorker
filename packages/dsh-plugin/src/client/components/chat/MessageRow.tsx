@@ -1,6 +1,17 @@
 import * as React from 'react'
+import { IconTrashOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HumanRoomMessage } from '../../imViews.js'
-import { Button, IconButton, TextInput, colors } from '../ui.js'
+import {
+  Button,
+  DownloadIcon,
+  EditIcon,
+  EyeIcon,
+  IconButton,
+  ReplyIcon,
+  TextInput,
+  ThreadIcon,
+  colors,
+} from '../ui.js'
 import { Markdown, markdownLabels } from '../markdown.js'
 import { quotePreview, type RoomPanelProps } from './roomPanels.js'
 
@@ -81,10 +92,22 @@ export function MessageRow(
       {recalled ? (
         <span>{t('chat.recalled')}</span>
       ) : edit !== null ? (
-        <>
-          <TextInput value={edit} onChange={(event) => setEdit(event.target.value)} />
+        <div className="cw-message-edit">
+          <TextInput
+            autoFocus
+            value={edit}
+            onChange={(event) => setEdit(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setEdit(null)
+              if (event.key === 'Enter' && !event.shiftKey && edit.trim()) {
+                event.preventDefault()
+                void action('im.editMessage', { content: edit.trim() })
+              }
+            }}
+          />
           <Button
             small
+            primary
             disabled={busy || !edit.trim()}
             onClick={() => void action('im.editMessage', { content: edit.trim() })}
           >
@@ -93,7 +116,7 @@ export function MessageRow(
           <Button small onClick={() => setEdit(null)}>
             {t('common.cancel')}
           </Button>
-        </>
+        </div>
       ) : (
         <Markdown text={message.content} labels={labels} />
       )}
@@ -104,18 +127,25 @@ export function MessageRow(
             unknown
           >
           return (
-            <div key={index}>
-              <Button
-                small
+            <div className="cw-message-files" key={index}>
+              <button
+                type="button"
+                className="cw-file-card cw-file-card-button"
                 disabled={!props.onPreview}
                 onClick={() => props.onPreview?.(attachment)}
               >
-                {String(item['filename'] ?? item['name'] ?? t('chat.attachment'))}
-              </Button>
+                <span className="cw-file-card-name">
+                  {String(item['filename'] ?? item['name'] ?? t('chat.attachment'))}
+                </span>
+                <EyeIcon size={13} className="cw-file-card-open" />
+              </button>
               {props.onDownload ? (
-                <Button small onClick={() => props.onDownload?.(attachment)}>
-                  {t('chat.download')}
-                </Button>
+                <IconButton
+                  title={t('chat.download')}
+                  onClick={() => props.onDownload?.(attachment)}
+                >
+                  <DownloadIcon size={13} />
+                </IconButton>
               ) : null}
             </div>
           )
@@ -124,23 +154,28 @@ export function MessageRow(
         <div className="cw-message-actions">
           {props.onQuote ? (
             <IconButton title={t('chat.quote')} onClick={() => props.onQuote?.(message)}>
-              ↩
+              <ReplyIcon size={13} />
             </IconButton>
           ) : null}
           {props.onOpenThread && room.allow_comments && !message.thread_root_id ? (
-            <Button small onClick={() => props.onOpenThread?.(message)}>
-              {t('chat.thread')}
-            </Button>
+            <IconButton title={t('chat.thread')} onClick={() => props.onOpenThread?.(message)}>
+              <ThreadIcon size={13} />
+            </IconButton>
           ) : null}
           {mine && writable ? (
-            <Button small onClick={() => setEdit(message.content)}>
-              {t('chat.edit')}
-            </Button>
+            <IconButton title={t('chat.edit')} onClick={() => setEdit(message.content)}>
+              <EditIcon size={13} />
+            </IconButton>
           ) : null}
           {(mine || room.role !== 'member') && writable ? (
-            <Button small danger disabled={busy} onClick={() => void action('im.recallMessage')}>
-              {t('chat.recallAction')}
-            </Button>
+            <IconButton
+              title={t('chat.recallAction')}
+              danger
+              disabled={busy}
+              onClick={() => void action('im.recallMessage')}
+            >
+              <IconTrashOutlineRegular size={13} />
+            </IconButton>
           ) : null}
           {emojis.map((emoji) => {
             const users = message.reactions.filter((r) => r.emoji === emoji)
@@ -162,7 +197,11 @@ export function MessageRow(
           })}
         </div>
       ) : null}
-      {error ? <div role="alert">{error}</div> : null}
+      {error ? (
+        <div role="alert" className="cw-message-error">
+          {error}
+        </div>
+      ) : null}
     </article>
   )
 }

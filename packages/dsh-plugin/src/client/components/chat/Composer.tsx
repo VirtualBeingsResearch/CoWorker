@@ -1,6 +1,11 @@
 import * as React from 'react'
+import {
+  IconCloseOutlineRegular,
+  IconPaperclipOutlineRegular,
+  IconSendOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HumanRoomMessage } from '../../imViews.js'
-import { Button } from '../ui.js'
+import { Button, ErrorBanner, IconButton } from '../ui.js'
 import { canPost, scope, failureText, uploadFile } from './receipts.js'
 import { quotePreview, type RoomPanelProps } from './roomPanels.js'
 
@@ -83,11 +88,12 @@ export function Composer({
   return (
     <section className="cw-composer" style={{ padding: 8 }}>
       {quote && (
-        <div>
-          {t('chat.quoteReply')}: {quotePreview(quote, t)}{' '}
-          <Button small onClick={clearQuote}>
-            {t('common.cancel')}
-          </Button>
+        <div className="cw-composer-quote">
+          <span className="cw-composer-quote-label">{t('chat.quoteReply')}</span>
+          <span className="cw-composer-quote-text">{quotePreview(quote, t)}</span>
+          <IconButton title={t('common.cancel')} onClick={clearQuote}>
+            <IconCloseOutlineRegular size={12} />
+          </IconButton>
         </div>
       )}
       <textarea
@@ -105,35 +111,45 @@ export function Composer({
         }}
       />
       {mention && (
-        <div>
+        <div className="cw-composer-mentions">
           {['all', ...room.members.map((m) => m.member_id)]
             .filter((s) => s.toLowerCase().includes(mention[1]?.toLowerCase() ?? ''))
             .slice(0, 8)
-            .map((s) => (
-              <Button
-                small
-                key={s}
-                onClick={() => input(draft.slice(0, mention.index) + '@' + s + ' ')}
-              >
-                @{s}
-              </Button>
-            ))}
+            .map((s) => {
+              const label =
+                s === 'all' ? '@all' : `@${room.members.find((m) => m.member_id === s)?.actor || s}`
+              return (
+                <Button
+                  small
+                  variant="ghost"
+                  key={s}
+                  title={s === 'all' ? undefined : s}
+                  onClick={() => input(draft.slice(0, mention.index) + '@' + s + ' ')}
+                >
+                  {label}
+                </Button>
+              )
+            })}
         </div>
       )}
-      {files.map((file, i) => (
-        <Button
-          small
-          disabled={busy}
-          title={t('chat.removeAttachment')}
-          key={i}
-          onClick={() => {
-            reset()
-            setFiles((all) => all.filter((_, idx) => idx !== i))
-          }}
-        >
-          {file.name} ×
-        </Button>
-      ))}
+      {files.length > 0 && (
+        <div className="cw-composer-chips">
+          {files.map((file, i) => (
+            <Button
+              small
+              disabled={busy}
+              title={t('chat.removeAttachment')}
+              key={i}
+              onClick={() => {
+                reset()
+                setFiles((all) => all.filter((_, idx) => idx !== i))
+              }}
+            >
+              {file.name} ×
+            </Button>
+          ))}
+        </div>
+      )}
       <input
         ref={picker}
         hidden
@@ -151,18 +167,33 @@ export function Composer({
           setFiles((all) => [...all, ...added])
         }}
       />
-      <Button small disabled={busy} onClick={() => picker.current?.click()}>
-        {t('chat.attach')}
-      </Button>{' '}
-      <Button
-        primary
-        disabled={busy || (!draft.trim() && !files.length)}
-        onClick={() => void send()}
-      >
-        {t('chat.send')}
-      </Button>
-      {status && <small role="status">{t(status)}</small>}
-      {error && <div role="alert">{error}</div>}
+      <div className="cw-composer-toolbar">
+        <Button
+          small
+          variant="ghost"
+          disabled={busy}
+          icon={<IconPaperclipOutlineRegular size={14} />}
+          onClick={() => picker.current?.click()}
+        >
+          {t('chat.attach')}
+        </Button>
+        <span className="cw-composer-spacer" />
+        {status && (
+          <small className="cw-composer-status" role="status">
+            {t(status)}
+          </small>
+        )}
+        <Button
+          small
+          primary
+          disabled={busy || (!draft.trim() && !files.length)}
+          icon={<IconSendOutlineRegular size={14} />}
+          onClick={() => void send()}
+        >
+          {t('chat.send')}
+        </Button>
+      </div>
+      {error && <ErrorBanner message={error} />}
     </section>
   )
 }

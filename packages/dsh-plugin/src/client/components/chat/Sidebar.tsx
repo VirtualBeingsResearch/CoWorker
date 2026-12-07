@@ -4,7 +4,7 @@ import { roomAddress, type HumanRoomView } from '../../imViews.js'
 import { roomLabel, roomUnread } from '../../navigation.js'
 import type { CoworkerStore } from '../../store.js'
 import type { CoworkerUiState } from '../../types.js'
-import { Badge, Button, Field, TextInput } from '../ui.js'
+import { Badge, BellOffIcon, Button, Field, IconButton, Modal, TextInput } from '../ui.js'
 import type { Translate } from './shared.js'
 
 export function Sidebar({
@@ -58,32 +58,36 @@ export function Sidebar({
     return (
       <div
         key={addr}
-        style={{ display: 'flex' }}
+        className="cw-sidebar-row"
         onContextMenu={(e) => {
           e.preventDefault()
           setMenu(addr)
         }}
       >
-        <Button
-          variant={state.activeImRoom === addr ? 'outline' : 'ghost'}
-          style={{ flex: 1 }}
+        <button
+          type="button"
+          className={`cw-nav-row${state.activeImRoom === addr ? ' is-active' : ''}`}
+          title={roomLabel(room)}
           onClick={() => onOpenRoom(room.room_id, room.host_node_id)}
         >
-          {roomLabel(room)}
-          {count > 0 && !prefs?.muted && <Badge>{count}</Badge>}
-        </Button>
+          <span className="cw-sidebar-row-label">{roomLabel(room)}</span>
+          {prefs?.muted ? <BellOffIcon size={12} className="cw-sidebar-muted" /> : null}
+          {count > 0 && !prefs?.muted && <Badge className="cw-sidebar-unread">{count}</Badge>}
+        </button>
         <Menu
           open={menu === addr}
           onClose={() => setMenu(null)}
           portal
+          align="end"
           anchor={
-            <Button
-              small
+            <IconButton
               title={t('room.settings')}
+              className="cw-sidebar-row-menu"
+              active={menu === addr}
               onClick={() => setMenu(menu === addr ? null : addr)}
             >
               ⋯
-            </Button>
+            </IconButton>
           }
         >
           {item('room.read', () => void run('im.markRead', room, { seq: room.latest_seq }))}
@@ -114,35 +118,39 @@ export function Sidebar({
   }
   return (
     <nav
-      className="cw-sidebar"
+      className="cw-sidebar cw-scroll"
       style={{
         width: 200,
         overflow: 'auto',
         display: 'flex',
         flexDirection: 'column',
         padding: 8,
-        gap: 5,
+        gap: 4,
+        flexShrink: 0,
       }}
     >
       {(state.shellRail === 'dm' || state.shellRail === 'home') && (
         <>
-          <strong>{t('nav.direct')}</strong>
+          <div className="cw-sidebar-heading">{t('nav.direct')}</div>
           {state.imPeers
             .filter((p) => p.enabled !== false)
             .map((p) => (
-              <Button
-                key={p.node_id}
-                variant={p.node_id === state.activePeer ? 'outline' : 'ghost'}
-                onClick={() => actions.selectPeer(p.node_id)}
-              >
-                {p.name || p.node_id}
-              </Button>
+              <div key={p.node_id} className="cw-sidebar-row">
+                <button
+                  type="button"
+                  className={`cw-nav-row${p.node_id === state.activePeer ? ' is-active' : ''}`}
+                  title={p.name || p.node_id}
+                  onClick={() => actions.selectPeer(p.node_id)}
+                >
+                  <span className="cw-sidebar-row-label">{p.name || p.node_id}</span>
+                </button>
+              </div>
             ))}
         </>
       )}
       {space ? (
         <>
-          <strong>{roomLabel(space)}</strong>
+          <div className="cw-sidebar-heading">{roomLabel(space)}</div>
           {row(space)}
           {space.visible_rooms.map((child) => {
             const room = state.imRooms.find(
@@ -151,42 +159,65 @@ export function Sidebar({
             return room ? (
               row(room)
             ) : (
-              <Button
-                key={roomAddress(child)}
-                onClick={() => onOpenRoom(child.room_id, child.host_node_id)}
-              >
-                {child.name}
-              </Button>
+              <div key={roomAddress(child)} className="cw-sidebar-row">
+                <button
+                  type="button"
+                  className="cw-nav-row"
+                  title={child.name}
+                  onClick={() => onOpenRoom(child.room_id, child.host_node_id)}
+                >
+                  <span className="cw-sidebar-row-label">{child.name}</span>
+                </button>
+              </div>
             )
           })}
         </>
       ) : (
         <>
-          <strong>{t('nav.rooms')}</strong>
+          <div className="cw-sidebar-heading">{t('nav.rooms')}</div>
           {standalone.map(row)}
         </>
       )}
-      {edit && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            void run('im.setLocalPrefs', edit, { local_alias: alias.trim() })
-            setEdit(null)
-          }}
-        >
-          <Field label={t('chat.editRemark')}>
-            <TextInput value={alias} onChange={(e) => setAlias(e.target.value)} />
-          </Field>
-          <Button type="submit">{t('settings.save')}</Button>
-          <Button type="button" onClick={() => setEdit(null)}>
-            {t('common.cancel')}
-          </Button>
-        </form>
+      {error && (
+        <div role="alert" className="cw-message-error">
+          {error}
+        </div>
       )}
-      {error && <div role="alert">{error}</div>}
       <span style={{ flex: 1 }} />
-      <Button onClick={() => actions.setView('guide')}>{t('guide.title')}</Button>
-      <Button onClick={() => actions.setView('settings')}>{t('settings.title')}</Button>
+      <Button small variant="ghost" onClick={() => actions.setView('guide')}>
+        {t('guide.title')}
+      </Button>
+      <Button small variant="ghost" onClick={() => actions.setView('settings')}>
+        {t('settings.title')}
+      </Button>
+      {edit && (
+        <Modal
+          title={t('chat.editRemark')}
+          closeLabel={t('common.close')}
+          onClose={() => setEdit(null)}
+        >
+          <form
+            className="cw-modal-body"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void run('im.setLocalPrefs', edit, { local_alias: alias.trim() })
+              setEdit(null)
+            }}
+          >
+            <Field label={t('chat.editRemark')} hint={roomLabel(edit)}>
+              <TextInput autoFocus value={alias} onChange={(e) => setAlias(e.target.value)} />
+            </Field>
+            <div className="cw-modal-footer">
+              <Button type="button" onClick={() => setEdit(null)}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" primary>
+                {t('settings.save')}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </nav>
   )
 }

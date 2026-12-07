@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import {
   Button as DshButton,
   Checkbox as DshCheckbox,
@@ -6,6 +7,7 @@ import {
   IconCheckOutlineRegular,
   IconChevronDownOutlineRegular,
   IconChevronRightOutlineRegular,
+  IconCloseOutlineRegular,
   IconRefreshOutlineRegular,
   IconSlidersTwoOutlineRegular,
   Input as DshInput,
@@ -352,6 +354,7 @@ export function IconButton(props: {
   title: string
   disabled?: boolean
   active?: boolean
+  danger?: boolean
   className?: string
 }): React.ReactElement {
   return (
@@ -363,7 +366,12 @@ export function IconButton(props: {
         aria-label={props.title}
         disabled={props.disabled}
         onClick={props.onClick}
-        className={['cw-icon-button', props.active ? 'is-active' : '', props.className ?? '']
+        className={[
+          'cw-icon-button',
+          props.active ? 'is-active' : '',
+          props.danger ? 'cw-button-danger' : '',
+          props.className ?? '',
+        ]
           .filter(Boolean)
           .join(' ')}
       >
@@ -767,6 +775,65 @@ export function EmptyState(props: { children?: React.ReactNode }): React.ReactEl
 
 export function Spinner(): React.ReactElement {
   return <DshStateDot state="ongoing" size={14} />
+}
+
+/**
+ * Centered dialog over a dimmed overlay, portaled to `document.body` so host
+ * layout transforms can never clip it. Escape and overlay clicks dismiss via
+ * `onClose`; pass `busy` to freeze dismissal while a request is in flight.
+ */
+export function Modal(props: {
+  title: string
+  closeLabel: string
+  onClose: () => void
+  children?: React.ReactNode
+  width?: number
+  busy?: boolean
+}): React.ReactElement {
+  const cardRef = React.useRef<HTMLDivElement>(null)
+  const close = React.useCallback(() => {
+    if (!props.busy) props.onClose()
+  }, [props.busy, props.onClose])
+  React.useEffect(() => {
+    cardRef.current?.focus()
+  }, [])
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault()
+        close()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [close])
+  return createPortal(
+    <div
+      className="cw-modal-overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) close()
+      }}
+    >
+      <div
+        ref={cardRef}
+        className="cw-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={props.title}
+        tabIndex={-1}
+        style={props.width ? { width: props.width } : undefined}
+      >
+        <header className="cw-modal-header">
+          <strong className="cw-modal-title">{props.title}</strong>
+          <IconButton title={props.closeLabel} onClick={props.onClose} disabled={props.busy}>
+            <IconCloseOutlineRegular size={13} />
+          </IconButton>
+        </header>
+        {props.children}
+      </div>
+    </div>,
+    document.body,
+  )
 }
 
 export function StyleSheet(props: { css: string }): React.ReactElement {
@@ -1837,4 +1904,266 @@ export const sharedCss = `
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* --- Modal dialogs ------------------------------------------------------- */
+
+.cw-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.4);
+}
+.cw-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 420px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  padding: 16px 18px 18px;
+  border: 0.5px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.24));
+  border-radius: var(--dsw-radius-lg, 16px);
+  background: var(--dsw-alias-bg-base, #ffffff);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
+  box-sizing: border-box;
+  outline: none;
+}
+.cw-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.cw-modal-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cw-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* --- Sidebar rows --------------------------------------------------------- */
+
+.cw-sidebar-heading {
+  padding: 2px 6px 0;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--dsw-alias-label-tertiary);
+}
+.cw-sidebar-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.cw-sidebar-row .cw-nav-row.cw-nav-row {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  gap: 6px;
+}
+.cw-sidebar-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-sidebar-muted { flex: none; color: var(--dsw-alias-label-tertiary); }
+.cw-sidebar-row-menu.cw-icon-button.cw-icon-button {
+  width: 24px;
+  min-width: 24px;
+  height: 26px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.cw-sidebar-row:hover .cw-sidebar-row-menu.cw-icon-button.cw-icon-button,
+.cw-sidebar-row:focus-within .cw-sidebar-row-menu.cw-icon-button.cw-icon-button,
+.cw-sidebar-row .cw-sidebar-row-menu.cw-icon-button.cw-icon-button.is-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* --- Chat header ----------------------------------------------------------- */
+
+.cw-chat-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16));
+  flex: 0 0 auto;
+}
+.cw-chat-header-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-chat-header-meta {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.cw-chat-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+/* --- Composer --------------------------------------------------------------- */
+
+.cw-composer-quote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 8px;
+  border-left: 2px solid var(--dsw-alias-button-primary-fill, #4d6bfe);
+  border-radius: 6px;
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08));
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.cw-composer-quote-label {
+  flex: none;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-composer-quote-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-composer-mentions,
+.cw-composer-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cw-composer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cw-composer-spacer { flex: 1; min-width: 8px; }
+.cw-composer-status {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* --- Message rows ------------------------------------------------------------ */
+
+.cw-message-row { display: flex; flex-direction: column; gap: 3px; padding: 5px 8px; }
+.cw-message-files {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cw-file-card.cw-file-card-button {
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+.cw-file-card.cw-file-card-button:disabled { cursor: default; opacity: 0.7; }
+.cw-file-card-open { flex: none; color: var(--dsw-alias-label-tertiary); }
+.cw-message-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cw-message-edit .cw-text-input.cw-text-input { flex: 1; width: auto; }
+.cw-message-error {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-state-error-primary, #e5484d);
+}
+.cw-receipt-summary {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* --- Direct-message pane ------------------------------------------------------ */
+
+.cw-dm-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.cw-dm-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16));
+  flex: 0 0 auto;
+}
+.cw-dm-header-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.cw-dm-messages {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+}
+.cw-dm-bubble {
+  max-width: min(70%, 480px);
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  align-self: flex-start;
+}
+.cw-dm-bubble.is-outgoing {
+  align-self: flex-end;
+  background: var(--dsw-alias-button-primary-fill, #4d6bfe);
+  color: var(--dsw-alias-label-primary-foreground, #ffffff);
+}
+.cw-dm-composer { margin-top: auto; }
 `

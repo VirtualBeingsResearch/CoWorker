@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { HumanRoomMessage } from '../../imViews.js'
-import { Button } from '../ui.js'
+import { EmptyState } from '../ui.js'
 import { MessageRow } from './MessageRow.js'
 import { failureText, object, observeReceipts, scope } from './receipts.js'
 import type { RoomPanelProps } from './roomPanels.js'
@@ -46,11 +46,11 @@ function Receipt(props: RoomPanelProps & { message: HumanRoomMessage }): React.R
   }
   return (
     <div>
-      <Button small variant="ghost" onClick={() => void load()}>
+      <button type="button" className="cw-read-receipts" onClick={() => void load()}>
         {t('chat.readReceiptsHint')}
-      </Button>
+      </button>
       {result && (
-        <small>
+        <small className="cw-receipt-summary">
           {t('chat.readBy')}: {summary('read')} · {t('chat.unreadBy')}: {summary('unread')}
         </small>
       )}
@@ -86,7 +86,7 @@ export function MessageList(props: Props): React.ReactElement {
       className="cw-scroll"
       style={{ overflow: 'auto', flex: 1, minHeight: 0, padding: '6px 12px' }}
     >
-      {!messages.length && <p>{t('chat.empty')}</p>}
+      {!messages.length && <EmptyState>{t('chat.empty')}</EmptyState>}
       {messages.map((m) => (
         <div key={m.message_id}>
           <MessageRow

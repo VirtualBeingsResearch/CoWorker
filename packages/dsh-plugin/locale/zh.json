@@ -100,6 +100,7 @@
     "panel.unread": "{count} 条未读",
     "nav.coworkers": "搭档",
     "nav.direct": "私聊",
+    "nav.dmEmpty": "选择一个搭档开始对话。",
     "nav.main": "主线",
     "nav.sprites": "精灵",
     "nav.rooms": "群聊",

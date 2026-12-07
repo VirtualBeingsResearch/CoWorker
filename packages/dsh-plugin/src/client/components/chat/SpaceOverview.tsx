@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { HumanRoomView, ImCall } from '../../imViews.js'
-import { Badge, Button, CheckboxControl, Field, Select, TextInput } from '../ui.js'
+import { Badge, Button, CheckboxControl, ErrorBanner, Field, Select, TextInput } from '../ui.js'
 import { SpaceTagManager } from './SpaceTagManager.js'
 import type { Translate } from './SpaceTagManager.js'
 
@@ -31,75 +31,105 @@ export function SpaceOverview(props: {
     }
   }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <strong>{room.name}</strong>
-      <div>{room.description}</div>
-      <Field label={t('room.spaceRooms')}>
-        {room.visible_rooms.map((child) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 640 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <strong style={{ fontSize: 15, lineHeight: '22px' }}>{room.name}</strong>
+        {room.description ? (
           <div
-            key={`${child.host_node_id}:${child.room_id}`}
-            style={{ display: 'flex', gap: 6, alignItems: 'center' }}
+            style={{ fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' }}
           >
-            <Button small variant="ghost" onClick={() => onOpenRoom?.(child.room_id)}>
-              {child.name}
-            </Button>
-            {child.access_tags.map((id) => {
-              const tag = room.tags.find((candidate) => candidate.tag_id === id)
-              return tag ? <Badge key={id}>{tag.name}</Badge> : null
-            })}
+            {room.description}
           </div>
-        ))}
-      </Field>
+        ) : null}
+      </div>
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div className="cw-sidebar-heading">{t('room.spaceRooms')}</div>
+        {room.visible_rooms.length === 0 ? (
+          <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>
+            {t('chat.empty')}
+          </div>
+        ) : (
+          room.visible_rooms.map((child) => (
+            <div
+              key={`${child.host_node_id}:${child.room_id}`}
+              style={{ display: 'flex', gap: 6, alignItems: 'center' }}
+            >
+              <Button small variant="ghost" onClick={() => onOpenRoom?.(child.room_id)}>
+                {child.name}
+              </Button>
+              {child.access_tags.map((id) => {
+                const tag = room.tags.find((candidate) => candidate.tag_id === id)
+                return tag ? <Badge key={id}>{tag.name}</Badge> : null
+              })}
+            </div>
+          ))
+        )}
+      </section>
       {room.role === 'owner' ? (
         <>
           <SpaceTagManager room={room} call={call} t={t} refresh={refresh} />
-          <Field label={t('room.spaceAddRoom')}>
-            <TextInput value={name} onChange={(event) => setName(event.target.value)} />
-            <Select
-              value={kind}
-              ariaLabel={t('room.type')}
-              options={[
-                { value: 'group', label: t('room.kind.group') },
-                { value: 'channel', label: t('room.kind.channel') },
-              ]}
-              onChange={(value) => setKind(value as 'group' | 'channel')}
-            />
-            {room.tags.map((tag) => (
-              <CheckboxControl
-                key={tag.tag_id}
-                checked={tagIds.includes(tag.tag_id)}
-                label={tag.name}
-                onChange={(checked) =>
-                  setTagIds((ids) =>
-                    checked
-                      ? [...new Set([...ids, tag.tag_id])]
-                      : ids.filter((id) => id !== tag.tag_id),
-                  )
-                }
+          <section
+            className="cw-card"
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          >
+            <div className="cw-sidebar-heading">{t('room.spaceAddRoom')}</div>
+            <Field label={t('room.name')}>
+              <TextInput value={name} onChange={(event) => setName(event.target.value)} />
+            </Field>
+            <Field label={t('room.type')}>
+              <Select
+                value={kind}
+                ariaLabel={t('room.type')}
+                options={[
+                  { value: 'group', label: t('room.kind.group') },
+                  { value: 'channel', label: t('room.kind.channel') },
+                ]}
+                onChange={(value) => setKind(value as 'group' | 'channel')}
               />
-            ))}
-            <Button
-              small
-              disabled={busy || !name.trim()}
-              onClick={() =>
-                void manage('im.space.room.create', {
-                  space_id: room.room_id,
-                  host_node_id: room.host_node_id,
-                  kind,
-                  name: name.trim(),
-                  access_tags: tagIds,
-                }).then(() => {
-                  setName('')
-                  setTagIds([])
-                })
-              }
-            >
-              {t('room.spaceCreateRoom')}
-            </Button>
-          </Field>
+            </Field>
+            {room.tags.length > 0 ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {room.tags.map((tag) => (
+                  <CheckboxControl
+                    key={tag.tag_id}
+                    checked={tagIds.includes(tag.tag_id)}
+                    label={tag.name}
+                    onChange={(checked) =>
+                      setTagIds((ids) =>
+                        checked
+                          ? [...new Set([...ids, tag.tag_id])]
+                          : ids.filter((id) => id !== tag.tag_id),
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            ) : null}
+            {error ? <ErrorBanner message={error} /> : null}
+            <div className="cw-modal-footer">
+              <Button
+                small
+                primary
+                disabled={busy || !name.trim()}
+                onClick={() =>
+                  void manage('im.space.room.create', {
+                    space_id: room.room_id,
+                    host_node_id: room.host_node_id,
+                    kind,
+                    name: name.trim(),
+                    access_tags: tagIds,
+                  }).then(() => {
+                    setName('')
+                    setTagIds([])
+                  })
+                }
+              >
+                {t('room.spaceCreateRoom')}
+              </Button>
+            </div>
+          </section>
         </>
       ) : null}
-      {error ? <div role="alert">{error}</div> : null}
     </div>
   )
 }

@@ -2,7 +2,7 @@ import * as React from 'react'
 import { roomAddress, type HumanRoomView, type HumanRoomKind } from '../imViews.js'
 import type { CoworkerStore } from '../store.js'
 import type { CoworkerUiState } from '../types.js'
-import { Button, EmptyState, Field, Select, TextInput } from './ui.js'
+import { Button, EmptyState, ErrorBanner, Field, Modal, Select, TextInput } from './ui.js'
 import { CoworkerSettings } from './settings.js'
 import { PeerNetworkSettings } from './peerSettings.js'
 import { GuideView, GettingStartedChecklist } from './chat/GuideView.js'
@@ -42,6 +42,7 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
     setName('')
     setKind('group')
   }
+  const closeCreating = React.useCallback(() => setCreating(false), [])
   const submit = async () => {
     if (!name.trim() || busy) return
     setBusy(true)
@@ -102,32 +103,45 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
       />
     )
   else if (state.shellRail === 'dm' && state.activePeer) {
+    const peer = state.imPeers.find((p) => p.node_id === state.activePeer),
+      peerName = peer?.name || state.activePeer
     body = (
-      <>
-        <h3>
-          {state.imPeers.find((p) => p.node_id === state.activePeer)?.name ?? state.activePeer}
-        </h3>
-        {(state.dms[state.activePeer] ?? []).map((msg) => (
-          <p key={msg.id} style={{ textAlign: msg.outgoing ? 'right' : 'left' }}>
-            {msg.text}
-          </p>
-        ))}
+      <div className="cw-dm-pane">
+        <header className="cw-dm-header">
+          <strong className="cw-dm-header-title">{peerName}</strong>
+        </header>
+        <div className="cw-dm-messages cw-scroll">
+          {(state.dms[state.activePeer] ?? []).map((msg) => (
+            <div key={msg.id} className={`cw-dm-bubble${msg.outgoing ? ' is-outgoing' : ''}`}>
+              {msg.text}
+            </div>
+          ))}
+          {!(state.dms[state.activePeer] ?? []).length && (
+            <EmptyState>{t('nav.dmEmpty')}</EmptyState>
+          )}
+        </div>
         <form
+          className="cw-dm-composer"
           onSubmit={(e) => {
             e.preventDefault()
             void send()
           }}
         >
           <TextInput
-            aria-label={t('chat.placeholder', { name: state.activePeer! })}
+            autoFocus
+            aria-label={t('chat.placeholder', { name: peerName })}
+            placeholder={t('chat.placeholder', { name: peerName })}
             value={dm}
             onChange={(e) => setDm(e.target.value)}
           />
-          <Button type="submit" disabled={busy || !dm.trim()}>
-            {t('room.memberDmSend')}
-          </Button>
+          <div className="cw-composer-toolbar">
+            <span className="cw-composer-spacer" />
+            <Button type="submit" primary small disabled={busy || !dm.trim()}>
+              {t('room.memberDmSend')}
+            </Button>
+          </div>
         </form>
-      </>
+      </div>
     )
   } else if (room) {
     body = (
@@ -143,9 +157,11 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
     )
   } else if (!state.ready)
     body = (
-      <Button onClick={() => void actions.loadBaseline()}>
-        {state.loading ? t('common.loading') : t('common.retry')}
-      </Button>
+      <EmptyState>
+        <Button onClick={() => void actions.loadBaseline()}>
+          {state.loading ? t('common.loading') : t('common.retry')}
+        </Button>
+      </EmptyState>
     )
   else if (!state.userProfile.prompted) body = <OnboardingCard {...common} />
   else
@@ -168,10 +184,29 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
             .catch((e) => setError(String(e)))
         }}
       />
-      <main style={{ flex: 1, minWidth: 0, overflow: 'auto', padding: 12 }}>
-        {(error || state.error) && <p role="alert">{error || state.error}</p>}
-        {creating ? (
+      <main
+        className="cw-scroll"
+        style={{
+          flex: 1,
+          minWidth: 0,
+          overflow: 'auto',
+          padding: 12,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        {(error || state.error) && <ErrorBanner message={error || state.error} />}
+        {body}
+      </main>
+      {creating && (
+        <Modal
+          title={t('room.create')}
+          closeLabel={t('common.close')}
+          onClose={closeCreating}
+          busy={busy}
+        >
           <form
+            className="cw-modal-body"
             onSubmit={(e) => {
               e.preventDefault()
               void submit()
@@ -180,26 +215,29 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
             <Field label={t('room.name')}>
               <TextInput autoFocus value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
-            <Select
-              ariaLabel={t('room.type')}
-              value={kind}
-              onChange={(v) => setKind(v as HumanRoomKind)}
-              options={(['group', 'channel', 'voice', 'space'] as const).map((v) => ({
-                value: v,
-                label: t(`room.kind.${v}`),
-              }))}
-            />
-            <Button type="submit" disabled={busy || !name.trim()}>
-              {t('room.createAction')}
-            </Button>
-            <Button type="button" onClick={() => setCreating(false)}>
-              {t('common.cancel')}
-            </Button>
+            <Field label={t('room.type')}>
+              <Select
+                ariaLabel={t('room.type')}
+                value={kind}
+                onChange={(v) => setKind(v as HumanRoomKind)}
+                options={(['group', 'channel', 'voice', 'space'] as const).map((v) => ({
+                  value: v,
+                  label: t(`room.kind.${v}`),
+                }))}
+              />
+            </Field>
+            {error ? <ErrorBanner message={error} /> : null}
+            <div className="cw-modal-footer">
+              <Button type="button" onClick={closeCreating} disabled={busy}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" primary disabled={busy || !name.trim()}>
+                {t('room.createAction')}
+              </Button>
+            </div>
           </form>
-        ) : (
-          body
-        )}
-      </main>
+        </Modal>
+      )}
     </div>
   )
 }

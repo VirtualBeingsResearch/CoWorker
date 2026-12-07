@@ -8,7 +8,7 @@ import type { CoworkerStore } from '../store.js'
 import type { CoworkerUiState } from '../types.js'
 import { roomAddress } from '../imViews.js'
 import { roomLabel } from '../navigation.js'
-import { Button, SpaceIcon, ChannelIcon, colors } from './ui.js'
+import { Button, BellIcon, SpaceIcon, ChannelIcon, colors } from './ui.js'
 import type { Translate } from './chat/shared.js'
 
 export function SpaceRail({
@@ -85,18 +85,21 @@ export function SpaceRail({
         state.shellRail === 'inbox',
         () => actions.setShellRail('inbox'),
         <span style={{ position: 'relative' }}>
-          ✉
+          <BellIcon size={16} />
           {state.inboxUnread > 0 && (
             <span
               aria-label={t('panel.unread', { count: state.inboxUnread })}
               style={{
                 position: 'absolute',
-                right: -4,
-                top: 0,
+                right: -3,
+                top: -2,
                 width: 7,
                 height: 7,
                 borderRadius: '50%',
                 background: colors.danger,
+                border:
+                  '1.5px solid var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1, #f7f8fa))',
+                boxSizing: 'border-box',
               }}
             />
           )}
