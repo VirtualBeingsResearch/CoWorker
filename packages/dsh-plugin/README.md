@@ -3,3 +3,7 @@
 Open **Coworker IM** in the DSH sidebar for direct messages, rooms, and Spaces. Open Pairing or **CoWorker Workbench** from the same panel to connect trusted nodes and manage CoWorker instances. See the workspace’s Desktop/Workbench guide for configuration and connectivity. This bundle supports DeepSeek Harness `0.2.2-rc.5`.
 
 在 DSH 侧栏打开 **Coworker 即时消息**，即可查看私信、房间和 Space。同一面板内可以配对可信节点，也可以打开 **CoWorker 工作台**管理 CoWorker 实例。配置和连接步骤见工作区的 Desktop/Workbench 指南。此插件适用于 DeepSeek Harness `0.2.2-rc.5`。
+
+A standalone build bundles the local CoWorker runtime. Install the generated directory or npm tarball in DSH and open **CoWorker Workbench** to start it. Build for the same operating system and CPU architecture as your DSH Host.
+
+独立构建包含本地 CoWorker 运行时。在 DSH 安装生成的目录或 npm 压缩包后，可打开 **CoWorker 工作台**启动。构建所用的操作系统与 CPU 架构应和 DSH Host 一致。

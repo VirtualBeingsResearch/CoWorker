@@ -18,6 +18,7 @@ import {
   type WorkbenchModelOptions,
   type WorkbenchStatus,
 } from './contracts.js'
+import { BundledRuntime } from './bundledRuntime.js'
 import { discoverLocalCoworkerEntry } from './discovery.js'
 import { startModelBridge, type WorkbenchLlm } from './llm.js'
 import { launchLocal, type LocalChild } from './local.js'
@@ -88,6 +89,7 @@ function errorCode(error: unknown) {
 
 export class Workbench {
   private readonly key: string
+  private readonly bundledRuntime: BundledRuntime
   private readonly lifetime = new AbortController()
   private readonly tasks = new Set<Promise<unknown>>()
   private local?: LocalRun
@@ -100,12 +102,14 @@ export class Workbench {
     if (!path.isAbsolute(options.profileDirectory)) throw new WorkbenchError('invalid_request')
     const id = createHash('sha256').update(options.profileDirectory).digest('hex')
     this.key = `coworker-im/remote-${id}`
+    this.bundledRuntime = new BundledRuntime(options.profileDirectory, options.pluginPackageDir)
   }
 
   async close(): Promise<void> {
     this.lifetime.abort()
     await this.stopLocal()
     await Promise.allSettled([...this.tasks])
+    await this.bundledRuntime.close()
   }
 
   call(operation: string, payload: unknown, signal: AbortSignal): Promise<unknown> {
@@ -350,9 +354,11 @@ export class Workbench {
     this.state = 'starting'
     const signal = AbortSignal.any([request, local.controller.signal])
     const launch = async () => {
-      const entryPoint = await this.localEntryPoint()
+      const discovered = await this.localEntryPoint()
       signal.throwIfAborted()
-      if (!entryPoint) throw new WorkbenchError('local_unconfigured')
+      if (!discovered) throw new WorkbenchError('local_unconfigured')
+      const entryPoint = await this.bundledRuntime.prepare(discovered)
+      signal.throwIfAborted()
       if (model) {
         const llm = this.options.llm
         if (

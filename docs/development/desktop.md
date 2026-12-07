@@ -69,7 +69,9 @@ CoWorker 信箱中的 `room_dm:` 回复地址包含房间 ID、Host 及双方的
 ### 工作台
 
 - 如需在插件目录中包含本地 CoWorker，完成上面的构建后运行 `pnpm --dir packages/dsh-plugin run build:standalone`，
-  选择命令输出的 `standalone-*` 目录安装。Windows 上的依赖目录使用绝对链接，请保留生成目录的位置。
+  在 DSH 安装命令输出的 `standalone-*` 目录。也可以在该目录运行 `npm pack --ignore-scripts`，再安装生成的 `.tgz`。
+  首次启动时，工作台在当前 DSH profile 中准备运行时副本并重建依赖链接。随后启动会复用这份副本，停用插件时会清理它。
+  打包时使用与目标 Host 相同的操作系统和 CPU 架构，以包含匹配的原生依赖。
   普通开发构建也能自动发现同一工作区的 CoWorker。工作台以独立子进程启动 CoWorker，使用独立的数据目录和管理令牌。
   若插件与已有的 CLI 分开部署，且自动发现未找到它，可将 `COWORKER_DSH_LOCAL_ENTRY` 设为已构建的
   `packages/server/dist/cli.js` 的绝对路径，再重启 DSH。

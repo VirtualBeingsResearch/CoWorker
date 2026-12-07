@@ -3,6 +3,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { copyRuntime } from './runtime-payload.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
@@ -71,13 +72,22 @@ async function deployRuntime(directory) {
 }
 
 await mkdir(dist, { recursive: true })
-// On Windows pnpm deploy creates absolute junctions, so deploy in place.
 const bundle = standalone
   ? await mkdtemp(path.join(dist, 'standalone-'))
   : path.join(dist, 'bundle')
 try {
   if (standalone) {
-    await deployRuntime(path.join(bundle, 'runtime'))
+    const staging = await mkdtemp(path.join(dist, 'runtime-stage-'))
+    try {
+      await deployRuntime(staging)
+      await copyRuntime(
+        staging,
+        path.join(bundle, 'runtime'),
+        path.join(workspace, 'packages/server'),
+      )
+    } finally {
+      await rm(staging, { recursive: true, force: true })
+    }
   } else {
     await Promise.all([
       writeFile(path.join(dist, 'index.js'), hostJs.contents),
@@ -86,6 +96,7 @@ try {
     ])
   }
   const { scripts: _scripts, devDependencies: _devDependencies, ...bundleManifest } = manifest
+  if (standalone) bundleManifest.files = [...bundleManifest.files, 'runtime']
   await Promise.all([
     mkdir(path.join(bundle, 'dist'), { recursive: true }),
     mkdir(path.join(bundle, 'locale'), { recursive: true }),

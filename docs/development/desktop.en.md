@@ -118,11 +118,13 @@ omit the Host are accepted only when both identities match exactly one room and 
 ### Workbench
 
 - To include CoWorker in the plugin directory, run `pnpm --dir packages/dsh-plugin run build:standalone`
-  after the build above and install the `standalone-*` directory printed by the command. On Windows,
-  keep the generated directory in place because its dependencies use absolute links. The regular
-  development build also detects CoWorker built in the same checkout. The Workbench starts CoWorker
-  as a child process with a separate data directory and Admin token. If the plugin is installed separately and discovery
-  cannot find an existing CLI, set `COWORKER_DSH_LOCAL_ENTRY` to the absolute path of the built
+  after the build above. Install the `standalone-*` directory printed by the command, or run `npm pack --ignore-scripts`
+  there and install the resulting `.tgz`. On the first start, the Workbench copies the runtime into the current
+  DSH profile and rebuilds its dependency links. Subsequent starts reuse the copy until the plugin is disabled.
+  Build on the target Host’s operating system and CPU architecture to include matching native dependencies.
+  The regular development build also detects CoWorker built in the same checkout. The Workbench starts CoWorker
+  as a child process with a separate data directory and Admin token. If discovery cannot find an existing CLI,
+  set `COWORKER_DSH_LOCAL_ENTRY` to the absolute path of the built
   `packages/server/dist/cli.js`, then restart DSH. Choose a DSH model or configure a model in
   CoWorker Admin. Once a model is available, the Workbench can pair both IM nodes.
 - To connect a remote CoWorker you administer, enter its HTTPS origin and Admin token. Cross-machine

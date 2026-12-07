@@ -109,7 +109,7 @@ it.skipIf(!testBundle && !existsSync(cli))(
       }
     }
   },
-  40_000,
+  testBundle ? 180_000 : 40_000,
 )
 
 it.skipIf(!existsSync(cli)).each(['CoWorker', 'DSH'] as const)(
