@@ -748,20 +748,25 @@ export function CollapsibleSection(props: {
         aria-controls={contentId}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="cw-collapsible-icon">
-          {props.icon ?? <IconSlidersTwoOutlineRegular size={16} />}
+        {/* All custom layout lives inside ONE span: DshButton's own content
+            wrapper is inline flow, so sibling spans would baseline-align and
+            the leading icon would land on the description line. */}
+        <span className="cw-collapsible-row">
+          <span className="cw-collapsible-icon">
+            {props.icon ?? <IconSlidersTwoOutlineRegular size={16} />}
+          </span>
+          <span className="cw-collapsible-text">
+            <span className="cw-collapsible-title">{props.title}</span>
+            {props.description ? (
+              <span className="cw-collapsible-desc">{props.description}</span>
+            ) : null}
+          </span>
+          {open ? (
+            <IconChevronDownOutlineRegular size={14} className="cw-collapsible-chevron" />
+          ) : (
+            <IconChevronRightOutlineRegular size={14} className="cw-collapsible-chevron" />
+          )}
         </span>
-        <span className="cw-collapsible-text">
-          <span className="cw-collapsible-title">{props.title}</span>
-          {props.description ? (
-            <span className="cw-collapsible-desc">{props.description}</span>
-          ) : null}
-        </span>
-        {open ? (
-          <IconChevronDownOutlineRegular size={14} className="cw-collapsible-chevron" />
-        ) : (
-          <IconChevronRightOutlineRegular size={14} className="cw-collapsible-chevron" />
-        )}
       </DshButton>
       {open ? (
         <div className="cw-collapsible-body" id={contentId}>
@@ -1018,10 +1023,7 @@ export const sharedCss = `
   background: transparent;
 }
 .cw-collapsible-header.cw-collapsible-header {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 10px;
+  display: block;
   width: 100%;
   height: auto;
   min-height: 44px;
@@ -1029,6 +1031,14 @@ export const sharedCss = `
   border-radius: 0;
   color: var(--dsw-alias-label-primary);
   text-align: left;
+}
+.cw-collapsible-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
 }
 .cw-collapsible.is-plain .cw-collapsible-header.cw-collapsible-header {
   min-height: 36px;
@@ -1039,6 +1049,7 @@ export const sharedCss = `
   flex: none;
   align-items: center;
   justify-content: center;
+  margin-top: 3px;
   color: var(--dsw-alias-label-secondary);
 }
 .cw-collapsible-text {
@@ -1059,7 +1070,7 @@ export const sharedCss = `
   font-weight: 400;
   color: var(--dsw-alias-label-secondary);
 }
-.cw-collapsible-chevron { flex: none; color: var(--dsw-alias-label-tertiary); }
+.cw-collapsible-chevron { flex: none; margin-top: 4px; color: var(--dsw-alias-label-tertiary); }
 .cw-collapsible-body {
   display: flex;
   flex-direction: column;
