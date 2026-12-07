@@ -118,6 +118,13 @@ pnpm test packages/dsh-plugin/test/relay.test.ts
 
 测试会创建一个临时实例，通过实际 Relay 完成 CoWorker 注册、DSH 内层 TLS 连接和私信投递，结束时撤销该实例。测试模拟送达后的确认失败，验证 DSH 重启后重试同一帧，以及 CoWorker 只交付一次。回环部署覆盖 Go 服务与客户端的协议互通。跨网络验收还需在不同网络的设备上连接实际公网部署，验证公网入口和反向代理是否能维持 WebSocket 连接。
 
+### 公网部署验收
+
+1. 使用独立的测试实例，将 CoWorker 与 DSH 放在不同网络。两端分别访问公网 `/healthz`，确认入口可达。使用部署的公网 origin 和新配对码在 CoWorker 的「远程访问」中注册，确认控制连接已建立。HTTPS 部署需确认反向代理为控制连接和实例连接完成 WebSocket 升级。
+2. 完成 IM 配对。在 DSH 的「节点配对 → 基础设施中继」选择该 CoWorker，保存页面提供的实例 Base URL 和 communication token。发送一条唯一的测试私信并在 CoWorker 收件端确认收到一次。DSH 的发送状态表示传输已受理，收件端记录用于确认实际交付。
+3. 断开测试 CoWorker 的出站 Relay 连接，待恢复后再发一条测试私信，核对控制连接重新建立和新消息实际交付。如需验证 CoWorker 回复 DSH，另行确认 CoWorker 能访问 DSH 配对包公布的入站 `/a2a` 端点，再双向验证。
+4. 记录 UTC 时间、DSH 和 CoWorker 版本、Relay 版本或镜像摘要、公网入口类型（HTTP/WS 或 HTTPS/WSS）、代理版本及首次投递和重连后的收件结果。使用测试消息编号关联收发记录。提交验收记录前移除配对码、令牌和请求认证头。测试结束后撤销临时实例。
+
 ## 管理、封禁、备份与恢复
 
 ```bash

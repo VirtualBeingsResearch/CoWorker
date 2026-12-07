@@ -211,7 +211,15 @@ pnpm test packages/im-proto/test/spaceGrants.test.ts packages/im-proto/test/remo
 pnpm test packages/dsh-plugin/test/voice-input-switch.browser.test.ts packages/dsh-plugin/test/voice-audio-output.browser.test.ts
 ```
 
-本机 Go Relay 测试的运行方式见 [Relay 运维指南](../operations/relay.md)。
+本机 Go Relay 和公网部署的验收步骤见 [Relay 运维指南](../operations/relay.md)。
+
+#### 双设备语音房验收
+
+1. 在两台真实设备上分别启动带 Coworker IM 的 DSH，使用独立 profile 和独立网络，例如宽带与手机热点。通过双方可达的 IM 端点互相配对。先互发一条测试私信，确认双向信令路径可用。创建语音房并邀请另一端，确保两位测试成员均有发言权限。
+2. 两端选择「加入并收听」，确认没有采集提示。双向逐项测试麦克风、摄像头和屏幕共享，每项在收端确认实际声音或画面。展开「通话设备」，验证过程中切换输入。条件允许时复现第二输入启动失败，确认原输入继续工作。离房后确认两端都释放采集设备。
+3. 记录选中的 ICE 候选对类型。如果部署使用 TURN，在需要 TURN 的网络重复测试，并确认至少一端的选中候选类型为 `relay`。在各自 DSH Host 上设置 `COWORKER_DSH_ICE_SERVERS` 并重启 Host 后生效。记录候选类型即可，无需记录 IP 地址或 TURN 凭据。
+
+每次保留 UTC 时间、两端 DSH 与插件版本、浏览器或 WebView 版本、网络类型、信令结果、双方收到的媒体、输入切换和离房释放结果。无法复现的步骤标为未验收。基础设施 Relay 的私信验收独立记录。
 
 #### Space 托管拓扑切换条件
 

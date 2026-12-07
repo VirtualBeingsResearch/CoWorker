@@ -133,6 +133,13 @@ pnpm test packages/dsh-plugin/test/relay.test.ts
 
 The test creates a temporary instance, enrolls CoWorker and delivers a DSH private message through the actual Relay using inner TLS. It revokes the instance during cleanup. It simulates a failed acknowledgement after delivery and verifies that DSH retries the same frame after restart and that CoWorker delivers it once. This loopback deployment covers protocol interoperability. Public deployment acceptance also requires clients on separate networks to verify the public ingress and WebSocket forwarding through any reverse proxy.
 
+### Public deployment acceptance
+
+1. Use a disposable test instance and run CoWorker and DSH on separate networks. Check the public `/healthz` endpoint from both networks. In CoWorker's Remote Access page, enroll using the deployed public origin and a fresh pairing code, then confirm that the control connection is established. For HTTPS, verify that the reverse proxy upgrades both the control and per-instance connections to WebSockets.
+2. Complete IM pairing. In DSH, open **Pairing → Infrastructure Relay**, select the CoWorker peer, and save the instance Base URL and communication token shown in CoWorker. Send a unique test DM and confirm one delivery on the CoWorker side. The DSH send status confirms transport acceptance. Use the recipient record to confirm delivery.
+3. Interrupt the test CoWorker's outbound Relay connection. After it recovers, send another test DM. Verify that the control connection reestablishes and that the new message arrives. To verify replies, separately confirm that CoWorker can reach the inbound `/a2a` endpoint advertised in the DSH pairing bundle, then test both directions.
+4. Record the UTC time, DSH and CoWorker versions, Relay version or image digest, public ingress type (HTTP/WS or HTTPS/WSS), proxy version, and delivery results before and after reconnection. Correlate the sender and recipient records using test message identifiers. Remove pairing codes, tokens, and authorization headers from the evidence. Revoke the disposable instance when finished.
+
 ## Administration, bans, backup, and restore
 
 ```bash

@@ -280,7 +280,15 @@ pnpm test packages/im-proto/test/spaceGrants.test.ts packages/im-proto/test/remo
 pnpm test packages/dsh-plugin/test/voice-input-switch.browser.test.ts packages/dsh-plugin/test/voice-audio-output.browser.test.ts
 ```
 
-See the [Relay operations guide](../operations/relay.en.md) for the local Go Relay test.
+See the [Relay operations guide](../operations/relay.en.md) for the local Go test and the public deployment checks.
+
+#### Two-device voice room acceptance
+
+1. Start DSH with Coworker IM on two physical devices using separate profiles and networks, such as broadband and a mobile hotspot. Pair the devices using mutually reachable IM endpoints. Send a test DM each way to verify the bidirectional signaling path. Create a voice room, invite the other device, and give both test members permission to speak.
+2. Select **Join and listen** on both devices and confirm there is no capture prompt. Test microphone, camera, and screen sharing in each direction. Confirm the actual sound or picture at the receiving device. Use **Media devices** to switch inputs during the call. If you can reproduce a failure starting the second input, confirm the original input still works. Leave and check that both devices release capture.
+3. Record the selected ICE candidate pair types. If the deployment uses TURN, repeat on a network that needs TURN and confirm that at least one selected candidate is of type `relay`. Set `COWORKER_DSH_ICE_SERVERS` on each DSH Host and restart the Host to apply it. Record candidate types without IP addresses or TURN credentials.
+
+Record the UTC time, DSH and plugin versions at both ends, browser or WebView versions, network types, signaling results, media received at each device, and the results of input switching and capture release. Mark any step you could not exercise as unverified. Record Infrastructure Relay DM acceptance separately.
 
 #### Managed Space migration criteria
 
