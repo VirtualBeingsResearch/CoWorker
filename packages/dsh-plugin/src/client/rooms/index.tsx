@@ -452,7 +452,10 @@ export function RoomDetail(props: DetailProps) {
   )
   return (
     <section className={group ? 'cwr-stack cwr-group-room' : 'cwr-stack'} aria-labelledby={heading}>
-      <header className={group ? 'cwr-stack cwr-group-header' : 'cwr-stack'} ref={roomHeader}>
+      <header
+        className={groupChat ? 'cwr-group-header cwi-chat-header' : 'cwr-stack'}
+        ref={roomHeader}
+      >
         <div className="cwr-row cwr-header">
           {group && !groupChat && (
             <button
@@ -478,7 +481,7 @@ export function RoomDetail(props: DetailProps) {
             )}
           </div>
           {groupChat ? (
-            <div className="cwr-row cwr-group-actions">
+            <div className="cwr-row cwr-group-actions cwr-group-inline-actions">
               {unreadPrivate && showPrivate && (
                 <button
                   type="button"

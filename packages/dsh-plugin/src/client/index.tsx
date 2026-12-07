@@ -30,6 +30,7 @@ import { SpaceAccessBanner } from './rooms/inbox.js'
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
 import { conversationLocale } from './conversationLocale.js'
 import { conversationStyles } from './conversationLayout.js'
+import { conversationListStyles } from './conversationListStyles.js'
 import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
 import {
   conversationRows,
@@ -263,6 +264,7 @@ function ImPage({
       <style>{styles}</style>
       <style>{roomStyles}</style>
       <style>{conversationStyles}</style>
+      <style>{conversationListStyles}</style>
       {snapshot.data ? (
         <ImWorkspace
           key={snapshot.data.local.nodeId}
@@ -779,7 +781,7 @@ function ImWorkspace({
         <div className="cwi-main-scroll" hidden={Boolean(pane)}>
           {selected?.kind === 'direct' ? (
             <section className="cwi-direct" aria-label={selected.title}>
-              <header className="cwi-direct-header">
+              <header className="cwi-chat-header cwi-direct-header">
                 <ConversationAvatar {...selected} />
                 <div>
                   <h2 ref={directHeadingRef} tabIndex={-1}>
@@ -1286,20 +1288,30 @@ function Conversation({
         failed={Boolean(error)}
         {...{ actor: authorName, t, locale, readVisible, onRead }}
       />
-      <form className="cwim-compose" onSubmit={(event) => void submit(event)}>
-        <label className="cwim-field">
-          {t('chat.message')}
+      <form className="cwim-compose cwim-dm-compose" onSubmit={(event) => void submit(event)}>
+        <div className="cwim-composer-surface">
           <textarea
             dir="auto"
             value={draft}
-            rows={3}
+            rows={2}
             maxLength={MAX_MESSAGE_LENGTH + 1}
             readOnly={sending}
+            aria-label={t('chat.message')}
+            placeholder={t('chat.message')}
             aria-invalid={tooLong || sendError === 'invalid_message'}
             aria-describedby={inputHint}
             onChange={(event) => setDraft(event.target.value)}
           />
-        </label>
+          <div className="cwim-composer-actions">
+            <button
+              type="submit"
+              className="cwim-button cwim-primary"
+              disabled={sending || !draft.trim() || tooLong}
+            >
+              {t(sending ? 'chat.sending' : 'chat.send')}
+            </button>
+          </div>
+        </div>
         {tooLong && (
           <p className="cwim-error" role="alert">
             {t(privateScope ? 'rooms.dm.tooLong' : 'chat.tooLong')}
@@ -1314,18 +1326,9 @@ function Conversation({
                 : t('chat.sendFailed', { reason: t(`error.${sendError}`) })}
           </p>
         )}
-        <div className="cwim-compose-footer">
-          <p id={inputHint} className="cwim-muted">
-            {t(privateScope ? 'rooms.dm.help' : 'chat.deliveryHelp')}
-          </p>
-          <button
-            type="submit"
-            className="cwim-button cwim-primary"
-            disabled={sending || !draft.trim() || tooLong}
-          >
-            {t(sending ? 'chat.sending' : 'chat.send')}
-          </button>
-        </div>
+        <p id={inputHint} className="cwim-muted cwim-composer-hint">
+          {t(privateScope ? 'rooms.dm.help' : 'chat.deliveryHelp')}
+        </p>
       </form>
     </>
   )
@@ -1419,7 +1422,11 @@ function Timeline({
             ))}
           </ol>
         ) : (
-          !failed && <p className="cwim-muted">{t(busy ? 'chat.loading' : 'chat.empty')}</p>
+          !failed && (
+            <p className="cwim-muted cwim-timeline-empty">
+              {t(busy ? 'chat.loading' : 'chat.empty')}
+            </p>
+          )
         )}
       </div>
     </div>

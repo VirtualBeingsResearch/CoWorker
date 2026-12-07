@@ -194,6 +194,32 @@ export const styles = `
 .cwim-message-status { color: var(--dsw-alias-label-secondary); font-size: .82em; }
 .cwim-status-failed { color: var(--dsw-alias-state-error-primary); }
 .cwim-compose { display: grid; gap: 8px; }
+.cwim-composer-surface {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  padding: 6px;
+  border: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-xl, 16px);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.cwim .cwim-composer-surface > textarea {
+  display: block;
+  padding: 8px;
+  max-block-size: min(25vh, 10rem);
+  min-block-size: 44px;
+  border: 0;
+  background: transparent;
+  resize: none;
+  field-sizing: content;
+}
+.cwim .cwim-composer-surface > textarea:focus-visible { outline: none; }
+.cwim-composer-surface:has(> textarea:focus-visible) { outline: var(--dsw-focus-ring-width, 2px) solid var(--cwi-focus); outline-offset: 1px; }
+.cwim-composer-surface:has(> textarea[aria-invalid='true']) { border-color: var(--dsw-alias-state-error-primary); }
+.cwim-composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.cwim-composer-actions > .cwim-primary { margin-inline-start: auto; }
+.cwim-composer-hint { font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.cwim-timeline-empty { display: grid; place-content: center; min-block-size: 100%; padding: 12px; text-align: center; }
 .cwim-compose-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .cwim-compose-footer p { flex: 1 1 15rem; font-size: .86em; }
 .cwim-nav { display: flex; flex-wrap: wrap; gap: 8px; }

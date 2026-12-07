@@ -151,84 +151,89 @@ export function ConversationList({
       <nav className="cwi-list-scroll" aria-label={t('conversations.title')}>
         {matches.length > 0 ? (
           <ul className="cwi-list">
-            {matches.map((row) => (
-              <ConversationRowControls
-                key={row.key}
-                row={row}
-                open={expanded === row.key}
-                toggle={(open) =>
-                  setExpanded((key) => (open ? row.key : key === row.key ? undefined : key))
-                }
-                select={() => select(row.key)}
-                restoreFocus={() => searchRef.current?.focus()}
-                actions={withFeedback}
-                t={t}
-              >
-                <button
-                  className="cwi-row-button"
-                  type="button"
-                  aria-current={!pane && selected === row.key ? 'page' : undefined}
-                  onClick={() => select(row.key)}
+            {matches.map((row) => {
+              const eviction =
+                row.kind !== 'direct' &&
+                row.room.role === 'owner' &&
+                row.room.eviction_at !== undefined &&
+                !row.room.archived
+              const notices = [
+                eviction && t('rooms.eviction.title'),
+                row.roomNotice && t('rooms.inbox.roomUnread'),
+              ].filter(Boolean)
+              const metadata = [
+                kindLabel(t, row.kind),
+                row.subtitle !== row.title && row.subtitle,
+                row.pinned && t('conversations.pinned'),
+                row.muted && t('conversations.muted'),
+              ]
+                .filter(Boolean)
+                .join(' · ')
+              const preview = row.state ? `${row.state} · ${row.preview}` : row.preview
+              const date = row.time === undefined ? undefined : new Date(row.time)
+              const time = date && Number.isFinite(date.getTime()) ? date : undefined
+              return (
+                <ConversationRowControls
+                  key={row.key}
+                  row={row}
+                  open={expanded === row.key}
+                  toggle={(open) =>
+                    setExpanded((key) => (open ? row.key : key === row.key ? undefined : key))
+                  }
+                  select={() => select(row.key)}
+                  restoreFocus={() => searchRef.current?.focus()}
+                  actions={withFeedback}
+                  metadata={metadata}
+                  t={t}
                 >
-                  <ConversationAvatar {...row} />
-                  <span className="cwi-row-body">
-                    <span className="cwi-row-title">
-                      <bdi className="cwi-ellipsize" title={row.title}>
-                        {row.title}
-                      </bdi>
-                      {row.time !== undefined && Number.isFinite(row.time) && (
-                        <time dateTime={new Date(row.time).toISOString()}>
-                          {(new Date(row.time).toDateString() === today
-                            ? format.time
-                            : format.date
-                          ).format(row.time)}
-                        </time>
-                      )}
-                    </span>
-                    <span className="cwi-row-kind">
-                      <span>{kindLabel(t, row.kind)}</span>
-                      {row.kind === 'direct' && row.subtitle !== row.title && (
-                        <bdi className="cwi-ellipsize">· {row.subtitle}</bdi>
-                      )}
-                      {row.pinned && (
-                        <span className="cwi-row-flag">{t('conversations.pinned')}</span>
-                      )}
-                      {row.muted && (
-                        <span className="cwi-row-flag">{t('conversations.muted')}</span>
-                      )}
-                      {row.unread && (
-                        <span
-                          className={row.muted ? 'cwi-dot cwi-dot-muted' : 'cwi-dot'}
-                          role="img"
-                          aria-label={t('conversations.unread')}
-                          title={t('conversations.unread')}
-                        />
-                      )}
-                      {row.kind !== 'direct' &&
-                        row.room.role === 'owner' &&
-                        row.room.eviction_at !== undefined &&
-                        !row.room.archived && (
-                          <span className="cwi-notice-mark">{t('rooms.eviction.title')}</span>
+                  <button
+                    className="cwi-row-button"
+                    type="button"
+                    aria-current={!pane && selected === row.key ? 'page' : undefined}
+                    onClick={() => select(row.key)}
+                  >
+                    <ConversationAvatar {...row} />
+                    <span className="cwi-row-body">
+                      <span className="cwi-row-title">
+                        <bdi className="cwi-ellipsize" title={`${row.title} · ${metadata}`}>
+                          {row.title}
+                        </bdi>
+                        {time && (
+                          <time className="cwi-ellipsize" dateTime={time.toISOString()}>
+                            {(time.toDateString() === today ? format.time : format.date).format(
+                              time,
+                            )}
+                          </time>
                         )}
-                      {row.roomNotice && (
-                        <span
-                          className="cwi-notice-mark"
-                          role="img"
-                          aria-label={t('rooms.inbox.roomUnread')}
-                          title={t('rooms.inbox.roomUnread')}
-                        >
-                          !
-                        </span>
-                      )}
+                        {row.unread && (
+                          <span
+                            className={row.muted ? 'cwi-dot cwi-dot-muted' : 'cwi-dot'}
+                            role="img"
+                            aria-label={t('conversations.unread')}
+                            title={t('conversations.unread')}
+                          />
+                        )}
+                        {notices.length > 0 && (
+                          <span
+                            className="cwi-notice-mark"
+                            role="img"
+                            aria-label={notices.join(' · ')}
+                            title={notices.join(' · ')}
+                          >
+                            !
+                          </span>
+                        )}
+                      </span>
+                      <span className="cwi-row-metadata">{metadata}</span>
+                      <span className="cwi-preview cwi-ellipsize" dir="auto" title={preview}>
+                        {row.state && <span className="cwi-row-state">{row.state} · </span>}
+                        {row.preview}
+                      </span>
                     </span>
-                    <span className="cwi-preview cwi-ellipsize" dir="auto" title={row.preview}>
-                      {row.state && <span className="cwi-row-state">{row.state} · </span>}
-                      {row.preview}
-                    </span>
-                  </span>
-                </button>
-              </ConversationRowControls>
-            ))}
+                  </button>
+                </ConversationRowControls>
+              )
+            })}
           </ul>
         ) : (
           <div className="cwi-list-empty">

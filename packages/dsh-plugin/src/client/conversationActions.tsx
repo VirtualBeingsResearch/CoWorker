@@ -21,6 +21,7 @@ export function ConversationRowControls({
   restoreFocus,
   actions,
   children,
+  metadata,
   t,
 }: {
   row: ConversationRow
@@ -30,6 +31,7 @@ export function ConversationRowControls({
   restoreFocus: () => void
   actions: ConversationActions
   children: ReactNode
+  metadata: string
   t: Translate
 }) {
   const id = useId()
@@ -186,6 +188,9 @@ export function ConversationRowControls({
       </div>
       {open && (
         <div id={id} className="cwi-row-actions" role="group" aria-label={t('conversations.more')}>
+          <p className="cwi-action-metadata cwim-muted" dir="auto">
+            {metadata}
+          </p>
           {alias === undefined ? (
             <>
               <button

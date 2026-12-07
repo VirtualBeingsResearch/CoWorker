@@ -410,7 +410,7 @@ function Composer({
   )
   const mentionPicker = members.length > 0 && (
     <details>
-      <summary>{t('rooms.chat.mentions')}</summary>
+      <summary className={group ? 'cwim-button' : undefined}>{t('rooms.chat.mentions')}</summary>
       <Label title={t('rooms.chat.mentions')}>
         <select
           multiple
@@ -535,9 +535,9 @@ function Composer({
         </div>
       )}
       {group ? (
-        <div className="cwr-group-entry">
+        <div className="cwim-composer-surface cwr-group-entry">
           {textarea}
-          <div className="cwr-row cwr-group-tools">
+          <div className="cwim-composer-actions cwr-row cwr-group-tools">
             {mayAttach && (
               <>
                 {attachmentInput}
