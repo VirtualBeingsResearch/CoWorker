@@ -238,6 +238,17 @@ export function ChannelIcon(props: IconProps): React.ReactElement {
   )
 }
 
+/** Mic glyph used to distinguish `voice` rooms in room lists. */
+export function VoiceIcon(props: IconProps): React.ReactElement {
+  return (
+    <StrokeIcon {...props}>
+      <rect x="6" y="1.75" width="4" height="7.5" rx="2" />
+      <path d="M3.75 7.25a4.25 4.25 0 0 0 8.5 0" />
+      <path d="M8 11.5v2.75M5.75 14.25h4.5" />
+    </StrokeIcon>
+  )
+}
+
 export function SpaceIcon(props: IconProps): React.ReactElement {
   return (
     <StrokeIcon {...props}>
@@ -1260,6 +1271,12 @@ export const sharedCss = `
 }
 .cw-quick-emoji.cw-quick-emoji:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
 
+.cw-reactions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
 .cw-reaction-pill {
   display: inline-flex;
   align-items: center;
@@ -1988,6 +2005,16 @@ export const sharedCss = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.cw-sidebar-kind { flex: none; color: var(--dsw-alias-label-tertiary); }
+.cw-sidebar-unreachable {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--dsw-alias-label-tertiary, #8f959e);
+  opacity: 0.7;
+  box-sizing: border-box;
 }
 .cw-sidebar-muted { flex: none; color: var(--dsw-alias-label-tertiary); }
 .cw-sidebar-row-menu.cw-icon-button.cw-icon-button {

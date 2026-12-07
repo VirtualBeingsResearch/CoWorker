@@ -1,11 +1,33 @@
 import * as React from 'react'
-import { Menu, MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
-import { roomAddress, type HumanRoomView } from '../../imViews.js'
+import {
+  IconUsersOutlineRegular,
+  Menu,
+  MenuItemButton,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import { roomAddress, type HumanRoomKind, type HumanRoomView } from '../../imViews.js'
 import { roomLabel, roomUnread } from '../../navigation.js'
 import type { CoworkerStore } from '../../store.js'
 import type { CoworkerUiState } from '../../types.js'
-import { Badge, BellOffIcon, Button, Field, IconButton, Modal, TextInput } from '../ui.js'
+import {
+  Badge,
+  BellOffIcon,
+  Button,
+  ChannelIcon,
+  Field,
+  IconButton,
+  Modal,
+  SpaceIcon,
+  TextInput,
+  VoiceIcon,
+} from '../ui.js'
 import type { Translate } from './shared.js'
+
+function KindIcon({ kind }: { kind: HumanRoomKind }): React.ReactElement {
+  if (kind === 'channel') return <ChannelIcon size={13} className="cw-sidebar-kind" />
+  if (kind === 'voice') return <VoiceIcon size={13} className="cw-sidebar-kind" />
+  if (kind === 'space') return <SpaceIcon size={13} className="cw-sidebar-kind" />
+  return <IconUsersOutlineRegular size={13} className="cw-sidebar-kind" />
+}
 
 export function Sidebar({
   t,
@@ -70,7 +92,15 @@ export function Sidebar({
           title={roomLabel(room)}
           onClick={() => onOpenRoom(room.room_id, room.host_node_id)}
         >
+          <KindIcon kind={room.kind} />
           <span className="cw-sidebar-row-label">{roomLabel(room)}</span>
+          {!room.reachable && (
+            <span
+              className="cw-sidebar-unreachable"
+              title={t('stage.unreachable')}
+              aria-label={t('stage.unreachable')}
+            />
+          )}
           {prefs?.muted ? <BellOffIcon size={12} className="cw-sidebar-muted" /> : null}
           {count > 0 && !prefs?.muted && <Badge className="cw-sidebar-unread">{count}</Badge>}
         </button>
@@ -166,6 +196,7 @@ export function Sidebar({
                   title={child.name}
                   onClick={() => onOpenRoom(child.room_id, child.host_node_id)}
                 >
+                  <KindIcon kind={child.kind} />
                   <span className="cw-sidebar-row-label">{child.name}</span>
                 </button>
               </div>

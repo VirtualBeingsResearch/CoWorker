@@ -59,7 +59,10 @@ export function MessageRow(
     }
   }
   const self = `${room.actor}@${room['self_node_id']}`
-  const emojis = [...new Set([...message.reactions.map((reaction) => reaction.emoji), '👍'])]
+  const reactions = [...new Set(message.reactions.map((reaction) => reaction.emoji))].map(
+    (emoji) => ({ emoji, users: message.reactions.filter((r) => r.emoji === emoji) }),
+  )
+  const speaker = message.speaker_name || `${message.speaker_actor}@${message.speaker_node_id}`
   return (
     <article
       className="cw-message-row"
@@ -68,7 +71,7 @@ export function MessageRow(
       data-seq={message.seq || undefined}
     >
       <header style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <strong>{message.speaker_name || message.speaker_actor}</strong>
+        <strong>{speaker}</strong>
         <time dateTime={message.created_at} style={{ color: colors.labelTertiary, fontSize: 11 }}>
           {new Date(message.created_at).toLocaleTimeString([], {
             hour: '2-digit',
@@ -86,7 +89,9 @@ export function MessageRow(
           disabled={!reply}
           onClick={() => reply && props.onScrollTo?.(reply.message_id)}
         >
-          {reply ? quotePreview(reply, t) : t('chat.quoteUnavailable')}
+          {reply
+            ? `${reply.speaker_name || reply.speaker_actor}: ${quotePreview(reply, t)}`
+            : t('chat.quoteUnavailable')}
         </button>
       ) : null}
       {recalled ? (
@@ -177,22 +182,39 @@ export function MessageRow(
               <IconTrashOutlineRegular size={13} />
             </IconButton>
           ) : null}
-          {emojis.map((emoji) => {
-            const users = message.reactions.filter((r) => r.emoji === emoji)
+          {writable ? (
+            <button
+              type="button"
+              className="cw-quick-emoji"
+              title={t('chat.reactWith', { emoji: '👍' })}
+              disabled={busy}
+              onClick={() => void action('im.react', { emoji: '👍', reaction: 'add' })}
+            >
+              👍
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {!recalled && reactions.length > 0 ? (
+        <div className="cw-reactions">
+          {reactions.map(({ emoji, users }) => {
             const pressed = users.some((r) => r.member_id === self)
             return (
-              <Button
-                small
+              <button
+                type="button"
                 key={emoji}
+                className={`cw-reaction-pill${pressed ? ' is-active' : ''}`}
                 title={t('chat.reactWith', { emoji })}
                 aria-pressed={pressed}
+                aria-label={`${emoji} ${users.length}`}
                 disabled={busy || !writable}
                 onClick={() =>
                   void action('im.react', { emoji, reaction: pressed ? 'remove' : 'add' })
                 }
               >
-                {emoji} {users.length || ''}
-              </Button>
+                <span>{emoji}</span>
+                <span>{users.length}</span>
+              </button>
             )
           })}
         </div>
