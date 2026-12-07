@@ -63,6 +63,17 @@ const SPACE_CLOCK_SKEW_MS = 5_000
 const MAX_SPACE_GRANTS = 256
 const SPACE_BINDING_ID = /^[a-f0-9-]{36}$/
 const managedLinkKey = (host: string, id: string) => `${host}/${id}`
+
+function requireMigratableTopology(room: RoomRecord) {
+  // A single snapshot cannot relocate the related rooms or transfer lease authority.
+  requireRoom(
+    !room.space_access &&
+      room.parent_space?.host_node_id !== room.host_node_id &&
+      !room.children.some((child) => child.host_node_id === room.host_node_id) &&
+      !Object.keys(room.managed_links ?? {}).length,
+    'migration_requires_space_topology',
+  )
+}
 type ManagedPolicyAck = {
   target: string
   child: string
@@ -1632,6 +1643,7 @@ export class RoomService {
     )
     requireRoom(
       Array.isArray(snapshot.members) &&
+        Array.isArray(snapshot.children) &&
         Array.isArray(snapshot.messages) &&
         Array.isArray(snapshot.events) &&
         Number.isSafeInteger(snapshot.latest_seq) &&
@@ -1650,6 +1662,7 @@ export class RoomService {
       ),
       'invalid_migration_snapshot',
     )
+    requireMigratableTopology(snapshot)
     const imported = await this.locked(req.room_id, async () => {
       const existing = this.hosted.get(req.room_id)
       if (existing) {
@@ -2823,7 +2836,7 @@ export class RoomService {
       const r = this.host(id),
         owner = this.requireMember(r, this.node, actor)
       requireRoom(owner.role === 'owner', 'forbidden')
-      requireRoom(!r.space_access, 'space_managed_membership')
+      requireMigratableTopology(r)
       requireWritable(r, this.now())
       const version = (r.migration?.migration_version ?? 0) + 1
       const notice = await signMigrationNotice(

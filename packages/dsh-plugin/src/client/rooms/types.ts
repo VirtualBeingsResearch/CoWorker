@@ -108,6 +108,8 @@ export function localizedOutcome(t: RoomTranslate, result: RoomOutcome | undefin
       return t('rooms.err.expired')
     case 'upstream_unreachable':
       return t('rooms.err.unreachable')
+    case 'migration_requires_space_topology':
+      return t('rooms.err.migrationTopology')
     case 'invalid_reference':
       return t('rooms.err.reference')
     default:

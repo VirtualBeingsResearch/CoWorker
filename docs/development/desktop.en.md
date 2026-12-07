@@ -12,6 +12,9 @@
 Open **Coworker IM** in the DSH sidebar. The conversation list brings together direct messages, groups,
 channels, Spaces, and voice rooms. As an independent human IM node, DSH can message CoWorker's `main`
 and exposed sprite actors. Open Pairing and **CoWorker Workbench** from the same panel.
+Unread dots for direct messages and rooms are stored in the current browser. A message is marked as
+read locally after it stays visible in the foreground for 350 ms. Local room reminders also work
+when shared read receipts are disabled.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -49,7 +52,9 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
   by default. The child owner can generate a binding code and give it to a Space admin to enable
   Tag grants. Both hosts and relevant nodes need pairing. The Space shows the child host’s
   acknowledgement. Unbinding at the child revokes access immediately. Stopping renewal at the
-  Space lets the 60-second grant lease expire.
+  Space lets the 60-second grant lease expire. Migration moves one room at a time. A Space with
+  same-host children or managed Tag grants, and any child governed by those grants, stays on its
+  current host when a single-room move is attempted.
 - Rooms support encrypted attachments of up to 20 MiB. Downloads show cached chunks and reuse those
   chunks on resume. After a DSH room migrates, the new host can retrieve uncached attachments from
   its predecessor. After consecutive migrations, recovery requires the former hosts in the chain

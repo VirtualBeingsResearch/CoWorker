@@ -237,6 +237,41 @@ it('uses protocol-backed membership, directed voice and private attachment refer
   ).rejects.toThrow('not_room_member')
 }, 15000)
 
+it('keeps a Space and its managed child available when a single-room move is rejected', async () => {
+  const old = (await localHuman()).runtime
+  const next = (await localHuman()).runtime
+  const oldId = old.identity().nodeId
+  const nextId = next.identity().nodeId
+  await old.addPairing(next.identity().pairingCode)
+  await next.addPairing(old.identity().pairingCode)
+  await old.createRoom({ kind: 'space', name: 'Team Space', room_id: 'team-space' })
+  expect(
+    await old.roomAction('team-space', oldId, 'space.room.create', {
+      kind: 'group',
+      name: 'Team Chat',
+      room_id: 'team-chat',
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  for (const roomId of ['team-space', 'team-chat']) {
+    await expect(
+      old.roomAction(roomId, oldId, 'room.migrate', {
+        new_room_id: roomId,
+        new_host_node_id: nextId,
+      }),
+    ).rejects.toMatchObject({ code: 'migration_requires_space_topology' })
+  }
+  await expect(old.postRoom('team-chat', oldId, 'Still writable')).resolves.toMatchObject({
+    status: 'accepted',
+  })
+  expect(old.listRooms()).toContainEqual(
+    expect.objectContaining({
+      room_id: 'team-space',
+      visible_rooms: [expect.objectContaining({ room_id: 'team-chat', host_node_id: oldId })],
+    }),
+  )
+  expect(next.listRooms()).toEqual([])
+})
+
 it('reconnects directly to a migrated room when its previous Host is offline', async () => {
   const old = (await localHuman()).runtime
   const next = (await localHuman()).runtime

@@ -107,6 +107,8 @@ export const roomEn = {
   'rooms.err.transfer': 'Transfer ownership before leaving.',
   'rooms.err.expired': 'This invitation has expired.',
   'rooms.err.unreachable': 'Could not reach the room host.',
+  'rooms.err.migrationTopology':
+    'This room is part of a managed Space. Moving it requires transferring the Space and its access rules together.',
   'rooms.err.reference': 'The referenced message is unavailable.',
   'rooms.err.parse': 'Enter valid JSON.',
   'rooms.err.attach': 'Could not prepare the attachments. Keep your draft and try again.',
@@ -364,6 +366,8 @@ export const roomZh: Record<keyof typeof roomEn, string> = {
   'rooms.err.transfer': '退出前请先转让所有权。',
   'rooms.err.expired': '邀请已过期。',
   'rooms.err.unreachable': '无法连接房间托管节点。',
+  'rooms.err.migrationTopology':
+    '此房间与 Space 的授权规则绑定，需要连同 Space 和访问规则一起迁移。',
   'rooms.err.reference': '引用的消息不可用。',
   'rooms.err.parse': '请输入有效的 JSON。',
   'rooms.err.attach': '无法准备附件。草稿已保留，请重试。',
