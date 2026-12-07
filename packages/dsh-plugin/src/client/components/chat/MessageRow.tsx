@@ -7,6 +7,7 @@ import {
   EditIcon,
   EyeIcon,
   IconButton,
+  Pill,
   ReplyIcon,
   TextInput,
   ThreadIcon,
@@ -74,9 +75,14 @@ export function MessageRow(
       data-seq={message.seq || undefined}
     >
       <header style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <button type="button" className="cw-message-speaker" onClick={() => setProfileOpen(true)}>
+        <Button
+          small
+          variant="ghost"
+          className="cw-message-speaker"
+          onClick={() => setProfileOpen(true)}
+        >
           {speaker}
-        </button>
+        </Button>
         <time dateTime={message.created_at} style={{ color: colors.labelTertiary, fontSize: 11 }}>
           {new Date(message.created_at).toLocaleTimeString([], {
             hour: '2-digit',
@@ -89,15 +95,19 @@ export function MessageRow(
         ) : null}
       </header>
       {!recalled && message.reply_to_id ? (
-        <button
+        <Button
+          small
+          variant="ghost"
           className="cw-message-reply"
           disabled={!reply}
           onClick={() => reply && props.onScrollTo?.(reply.message_id)}
         >
-          {reply
-            ? `${reply.speaker_name || reply.speaker_actor}: ${quotePreview(reply, t)}`
-            : t('chat.quoteUnavailable')}
-        </button>
+          <span>
+            {reply
+              ? `${reply.speaker_name || reply.speaker_actor}: ${quotePreview(reply, t)}`
+              : t('chat.quoteUnavailable')}
+          </span>
+        </Button>
       ) : null}
       {recalled ? (
         <span>{t('chat.recalled')}</span>
@@ -138,9 +148,10 @@ export function MessageRow(
           >
           return (
             <div className="cw-message-files" key={index}>
-              <button
-                type="button"
-                className="cw-file-card cw-file-card-button"
+              <Button
+                small
+                variant="ghost"
+                className="cw-file-card"
                 disabled={!props.onPreview}
                 onClick={() => props.onPreview?.(attachment)}
               >
@@ -148,7 +159,7 @@ export function MessageRow(
                   {String(item['filename'] ?? item['name'] ?? t('chat.attachment'))}
                 </span>
                 <EyeIcon size={13} className="cw-file-card-open" />
-              </button>
+              </Button>
               {props.onDownload ? (
                 <IconButton
                   title={t('chat.download')}
@@ -188,15 +199,14 @@ export function MessageRow(
             </IconButton>
           ) : null}
           {writable ? (
-            <button
-              type="button"
+            <Pill
               className="cw-quick-emoji"
               title={t('chat.reactWith', { emoji: '👍' })}
               disabled={busy}
               onClick={() => void action('im.react', { emoji: '👍', reaction: 'add' })}
             >
               👍
-            </button>
+            </Pill>
           ) : null}
         </div>
       ) : null}
@@ -205,10 +215,10 @@ export function MessageRow(
           {reactions.map(({ emoji, users }) => {
             const pressed = users.some((r) => r.member_id === self)
             return (
-              <button
-                type="button"
+              <Pill
                 key={emoji}
-                className={`cw-reaction-pill${pressed ? ' is-active' : ''}`}
+                active={pressed}
+                className="cw-reaction-pill"
                 title={t('chat.reactWith', { emoji })}
                 aria-pressed={pressed}
                 aria-label={`${emoji} ${users.length}`}
@@ -219,7 +229,7 @@ export function MessageRow(
               >
                 <span>{emoji}</span>
                 <span>{users.length}</span>
-              </button>
+              </Pill>
             )
           })}
         </div>

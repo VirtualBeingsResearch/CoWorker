@@ -89,9 +89,10 @@ export function Sidebar({
           setMenu(addr)
         }}
       >
-        <button
-          type="button"
-          className={`cw-nav-row${state.activeImRoom === addr ? ' is-active' : ''}`}
+        <Button
+          small
+          variant={state.activeImRoom === addr ? 'outline' : 'ghost'}
+          className="cw-nav-row"
           title={roomLabel(room)}
           onClick={() => onOpenRoom(room.room_id, room.host_node_id)}
         >
@@ -106,7 +107,7 @@ export function Sidebar({
           )}
           {prefs?.muted ? <BellOffIcon size={12} className="cw-sidebar-muted" /> : null}
           {count > 0 && !prefs?.muted && <Badge className="cw-sidebar-unread">{count}</Badge>}
-        </button>
+        </Button>
         <Menu
           open={menu === addr}
           onClose={() => setMenu(null)}
@@ -171,14 +172,15 @@ export function Sidebar({
             .filter((p) => p.enabled !== false)
             .map((p) => (
               <div key={p.node_id} className="cw-sidebar-row">
-                <button
-                  type="button"
-                  className={`cw-nav-row${p.node_id === state.activePeer ? ' is-active' : ''}`}
+                <Button
+                  small
+                  variant={p.node_id === state.activePeer ? 'outline' : 'ghost'}
+                  className="cw-nav-row"
                   title={p.name || p.node_id}
                   onClick={() => actions.selectPeer(p.node_id)}
                 >
                   <span className="cw-sidebar-row-label">{p.name || p.node_id}</span>
-                </button>
+                </Button>
               </div>
             ))}
         </>
@@ -195,15 +197,16 @@ export function Sidebar({
               row(room)
             ) : (
               <div key={roomAddress(child)} className="cw-sidebar-row">
-                <button
-                  type="button"
+                <Button
+                  small
+                  variant="ghost"
                   className="cw-nav-row"
                   title={child.name}
                   onClick={() => onOpenRoom(child.room_id, child.host_node_id)}
                 >
                   <KindIcon kind={child.kind} />
                   <span className="cw-sidebar-row-label">{child.name}</span>
-                </button>
+                </Button>
               </div>
             )
           })}

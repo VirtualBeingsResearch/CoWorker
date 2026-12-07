@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { HumanRoomMessage } from '../../imViews.js'
-import { EmptyState, Modal } from '../ui.js'
+import { Button, EmptyState, Modal, Pill } from '../ui.js'
 import { MessageRow } from './MessageRow.js'
 import { failureText, object, observeReceipts, scope } from './receipts.js'
 import type { RoomPanelProps } from './roomPanels.js'
@@ -67,9 +67,9 @@ function Receipt(props: RoomPanelProps & { message: HumanRoomMessage }): React.R
   }
   return (
     <div>
-      <button type="button" className="cw-read-receipts" onClick={() => void load()}>
+      <Button small variant="ghost" className="cw-read-receipts" onClick={() => void load()}>
         {t('chat.readReceiptsHint')}
-      </button>
+      </Button>
       {error && <small role="alert">{error}</small>}
       {open && result ? (
         <Modal
@@ -136,13 +136,9 @@ export function MessageList(props: Props): React.ReactElement {
               />
               {room.allow_comments && props.onThread ? (
                 <div className="cw-channel-comments">
-                  <button
-                    type="button"
-                    className="cw-thread-bar"
-                    onClick={() => props.onThread?.(m)}
-                  >
+                  <Pill className="cw-thread-bar" onClick={() => props.onThread?.(m)}>
                     💬 {t('chat.thread')} · {commentCount(m.message_id)}
-                  </button>
+                  </Pill>
                 </div>
               ) : null}
             </section>

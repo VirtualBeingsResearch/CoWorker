@@ -8,13 +8,15 @@ import type { CoworkerStore } from '../store.js'
 import type { CoworkerUiState } from '../types.js'
 import { roomAddress } from '../imViews.js'
 import { roomLabel } from '../navigation.js'
-import { BellIcon, GuideIcon, SpaceIcon } from './ui.js'
+import { BellIcon, Button, GuideIcon, IconButton, SpaceIcon } from './ui.js'
 import type { Translate } from './chat/shared.js'
 
 /**
  * The former standalone rail, merged into the single sidebar column per the
  * room design's adaptive merge (§6.1): a compact toolbar (home, inbox,
- * global settings, guide, new) followed by the joined-spaces section.
+ * global settings, guide, new) followed by the joined-spaces section. Every
+ * control is a DSH primitive — tooltip'd ghost icon buttons for the toolbar
+ * and ghost buttons for the space rows.
  */
 export function SpaceRail({
   t,
@@ -37,16 +39,12 @@ export function SpaceRail({
     icon: React.ReactNode,
     badge?: number,
   ): React.ReactElement => (
-    <button
-      type="button"
-      className={`cw-rail-tool${active ? ' is-active' : ''}`}
-      title={label}
-      aria-label={label}
-      onClick={click}
-    >
-      <span className="cw-rail-tool-icon">{icon}</span>
+    <span className="cw-rail-tool">
+      <IconButton title={label} active={active} onClick={click}>
+        {icon}
+      </IconButton>
       {badge ? <span className="cw-rail-tool-badge">{badge > 99 ? '99+' : badge}</span> : null}
-    </button>
+    </span>
   )
   return (
     <div className="cw-rail">
@@ -84,15 +82,16 @@ export function SpaceRail({
           <div className="cw-sidebar-heading">{t('nav.spaces')}</div>
           {spaces.map((room) => (
             <div className="cw-sidebar-row" key={roomAddress(room)}>
-              <button
-                type="button"
-                className={`cw-nav-row${state.activeSpace === roomAddress(room) ? ' is-active' : ''}`}
+              <Button
+                small
+                variant={state.activeSpace === roomAddress(room) ? 'outline' : 'ghost'}
+                className="cw-nav-row"
                 title={roomLabel(room)}
                 onClick={() => actions.selectSpace(roomAddress(room))}
               >
                 <SpaceIcon size={13} className="cw-sidebar-kind" />
                 <span className="cw-sidebar-row-label">{roomLabel(room)}</span>
-              </button>
+              </Button>
             </div>
           ))}
         </section>
