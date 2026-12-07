@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { ImNode } from '../src/node/index.js'
+import { roomAllowsMultiHop, roomRelayScope } from '../src/node/roomRelay.js'
 import { MemoryStorage } from '../src/storage/memory.js'
 import {
   EVENT_ID_PATTERN,
@@ -148,6 +149,52 @@ describe('wire identity and event signatures', () => {
         nowMs: Date.parse(timestamp),
       }),
     ).toBe(false)
+  })
+
+  it('validates migration discovery and applies the predecessor relay policy', async () => {
+    const cursor = { after_seq: 0, room_state_version: 0, after_event_seq: 0 }
+    const predecessor = { room_id: roomId, host_node_id: bob.node_id }
+    const payload = {
+      sync_id: 'discovery-1',
+      room_id: roomId,
+      host_node_id: carol.node_id,
+      actor: 'alice',
+      cursor,
+      migration_from: predecessor,
+      discover_migration: true as const,
+    }
+    const signed = await signEnvelope(
+      { ...postDraft(alice), type: 'peer.room.sync_request', payload },
+      alice,
+    )
+    expect(await verifyEnvelope(signed, alice, { nowMs: Date.parse(timestamp) })).toBe(true)
+
+    const scope = roomRelayScope('peer.room.sync_request', payload, alice.node_id, [carol.node_id])
+    expect(scope).toEqual({ roomId, hostNodeIds: [bob.node_id] })
+    expect(
+      roomAllowsMultiHop(scope, (room, host) => !(room === roomId && host === bob.node_id)),
+    ).toBe(false)
+
+    for (const patch of [
+      { discover_migration: false },
+      { migration_from: undefined },
+      { room_id: 'successor-room' },
+      { host_node_id: bob.node_id },
+      { host_node_id: 'bad-node-id' },
+      { migration_signature: signed.signature },
+      { limit: 1 },
+      { actor: undefined },
+      { actor: ' ' },
+      { actor: 'alice@node' },
+      { cursor: { ...cursor, after_seq: 1 } },
+      { cursor: { ...cursor, after_event_seq: 1 } },
+      { cursor: { ...cursor, room_state_version: 1 } },
+    ]) {
+      expect(
+        isPeerEnvelope({ ...signed, payload: { ...payload, ...patch } }),
+        Object.keys(patch).join(', '),
+      ).toBe(false)
+    }
   })
 
   it('keeps underspecified event payloads and local eviction notices extensible', async () => {

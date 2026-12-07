@@ -196,9 +196,12 @@ export interface PeerRoomSyncRequestPayload {
   room_id: string
   host_node_id: string
   cursor: PeerRoomSyncCursor
+  actor?: string
   limit?: number
   migration_signature?: string
   migration_from?: { room_id: string; host_node_id: string }
+  /** Request the successor's signed migration notice using the predecessor room ID. */
+  discover_migration?: true
 }
 export interface PeerRoomSyncResponsePayload {
   sync_id: string
@@ -1121,7 +1124,7 @@ function validNodeId(value: unknown): value is string {
 function validRoomId(value: unknown): value is string {
   return string(value) && ROOM_ID.test(value)
 }
-function validRoomDmActor(value: unknown): value is string {
+function validRoomActor(value: unknown): value is string {
   return (
     nonEmpty(value) &&
     value.length <= 128 &&
@@ -1393,17 +1396,16 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
         optionalString(item, 'error_code')
       )
     case 'peer.room.sync_request': {
+      const cursor = record(item['cursor'])
       const migrationFrom = record(item['migration_from'])
       return (
         nonEmpty(item['sync_id']) &&
         validRoomId(item['room_id']) &&
         validNodeId(item['host_node_id']) &&
-        Boolean(
-          record(item['cursor']) &&
-          validInteger(record(item['cursor'])!['after_seq']) &&
-          validInteger(record(item['cursor'])!['room_state_version']) &&
-          validInteger(record(item['cursor'])!['after_event_seq']),
-        ) &&
+        cursor !== null &&
+        validInteger(cursor['after_seq']) &&
+        validInteger(cursor['room_state_version']) &&
+        validInteger(cursor['after_event_seq']) &&
         (item['limit'] === undefined ||
           (validInteger(item['limit'], 1) && Number(item['limit']) <= 500)) &&
         (item['migration_signature'] === undefined ||
@@ -1413,7 +1415,16 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
             migrationFrom !== null &&
             validRoomId(migrationFrom['room_id']) &&
             validNodeId(migrationFrom['host_node_id']) &&
-            migrationFrom['host_node_id'] !== item['host_node_id']))
+            migrationFrom['host_node_id'] !== item['host_node_id'])) &&
+        (item['discover_migration'] === undefined ||
+          (item['discover_migration'] === true &&
+            migrationFrom !== null &&
+            migrationFrom['room_id'] === item['room_id'] &&
+            item['limit'] === undefined &&
+            validRoomActor(item['actor']) &&
+            cursor['after_seq'] === 0 &&
+            cursor['room_state_version'] === 0 &&
+            cursor['after_event_seq'] === 0))
       )
     }
     case 'peer.room.sync_response':
@@ -1460,9 +1471,9 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
         validRoomId(item['room_id']) &&
         validNodeId(item['host_node_id']) &&
         validNodeId(item['from_node_id']) &&
-        validRoomDmActor(item['from_actor']) &&
+        validRoomActor(item['from_actor']) &&
         validNodeId(item['to_node_id']) &&
-        validRoomDmActor(item['to_actor']) &&
+        validRoomActor(item['to_actor']) &&
         Object.keys(item).length === 8 &&
         validSealedRoomDmFrame(
           item['frame'],
@@ -2374,7 +2385,7 @@ function validateAddress(address: ImAddress): void {
         if (
           address.participants.length !== 2 ||
           !address.participants.every(
-            ({ node_id, actor }) => validNodeId(node_id) && validRoomDmActor(actor),
+            ({ node_id, actor }) => validNodeId(node_id) && validRoomActor(actor),
           ) ||
           (first.node_id === second.node_id && first.actor === second.actor)
         )

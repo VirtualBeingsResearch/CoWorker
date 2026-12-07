@@ -30,6 +30,8 @@ import {
   type PeerEnvelope,
   type PeerEventType,
   type PeerMigrationNotice,
+  type PeerRoomSyncRequestPayload,
+  type PeerRoomSyncResponsePayload,
   type PeerRelayFrame,
   type SignedInviteTicket,
 } from '@virtualbeings/im-proto/wire'
@@ -416,6 +418,11 @@ export class HumanRooms {
         canAutoJoin: () => false,
         resolvePeer: async (nodeId) => peers.peer(nodeId)?.identity,
         resolveMigrationRecoveryPeer: async (nodeId) => peers.peer(nodeId)?.identity,
+        migrationRecoveryCandidates: () =>
+          peers
+            .peers()
+            .filter((peer) => peer.identity.capabilities.host)
+            .map((peer) => peer.identity.node_id),
         resolveMigrationDestination: async (nodeId) => {
           const peer = peers.peer(nodeId)
           if (!peer?.identity.capabilities.host) return
@@ -595,6 +602,24 @@ export class HumanRooms {
   }
 
   acceptsRelay(envelope: PeerEnvelope): boolean {
+    if (envelope.type === 'peer.room.sync_request') {
+      const request = envelope.payload as PeerRoomSyncRequestPayload & { actor: string }
+      if (request.discover_migration && request.migration_from) {
+        const source = request.migration_from
+        const room = this.rooms.migrationDiscoveryRoom(
+          source.room_id,
+          source.host_node_id,
+          envelope.from_node_id,
+          request.actor,
+        )
+        return room !== undefined && this.rooms.roomMultiHop(room, this.identity.node_id) === true
+      }
+    }
+    if (envelope.type === 'peer.room.sync_response') {
+      const notice = (envelope.payload as PeerRoomSyncResponsePayload).migration_notice
+      if (notice && this.rooms.roomMultiHop(notice.old_room_id, notice.old_host_node_id) === false)
+        return false
+    }
     const scope = this.relayScope(
       envelope.type,
       envelope.payload,

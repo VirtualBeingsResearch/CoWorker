@@ -195,6 +195,23 @@ it('recovers via the selected paired destination using the stored proof while th
         .map(({ envelope }) => envelope.type),
     ).toEqual(['peer.room.action_ack'])
   }
+  for (const [identity, requester, predecessor] of [
+    [stranger, actor, oldRoom],
+    [member, 'other', oldRoom],
+    [member, actor, 'wrong-room'],
+  ] as const) {
+    const before = sent.length
+    await send(identity, next.node_id, 'peer.room.sync_request', {
+      sync_id: randomUUID(),
+      room_id: predecessor,
+      host_node_id: next.node_id,
+      actor: requester,
+      cursor: { after_seq: 0, after_event_seq: 0, room_state_version: 0 },
+      migration_from: { room_id: predecessor, host_node_id: old.node_id },
+      discover_migration: true,
+    })
+    expect(sent.slice(before).some((item) => item.to === identity.node_id)).toBe(false)
+  }
   editProof = ({ migration_notice: _notice, ...response }) => response
   await expect(participant.recoverMigration(input, 750)).resolves.toMatchObject({
     status: 'rejected',

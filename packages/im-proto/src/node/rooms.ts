@@ -146,6 +146,8 @@ export interface RoomServiceOptions {
   resolvePeer?(id: string): Promise<ImNodeIdentityPublic | undefined>
   /** Resolve explicitly paired peers for a user-selected recovery target. */
   resolveMigrationRecoveryPeer?(id: string): Promise<ImNodeIdentityPublic | undefined>
+  /** The local runtime may opt in to querying its explicitly paired hosts. */
+  migrationRecoveryCandidates?(): readonly string[]
   /** Align paging and recovery waits with the host transport's failover budget. */
   migrationTiming?: { pageWaitMs: number; recoveryBudgetMs: number }
   /** Resolve a hosting-capable peer explicitly paired by the current Host. */
@@ -191,6 +193,7 @@ interface Operation {
   migration?: MigrationSync
   recovery?: {
     source: NonNullable<PeerRoomSyncRequestPayload['migration_from']>
+    discover?: true
     notice?: PeerMigrationNotice
   }
 }
@@ -262,6 +265,7 @@ export class RoomService {
   private readonly removed = new Map<string, number>()
   private readonly moved = new Map<string, true | { notice: PeerMigrationNotice; actor: string }>()
   private readonly migrationSyncs = new Map<string, Promise<RoomData>>()
+  private readonly migrationProbeCursors = new Map<string, string>()
   private readonly migrationImports = new Set<string>()
   private readonly migrationRoutes = new Map<
     string,
@@ -986,8 +990,37 @@ export class RoomService {
     const next = ordered.find(([key]) => cursor === undefined || key > cursor) ?? ordered[0]
     if (!next) return undefined
     const [key, view] = next
-    await this.syncPage(view.room_id, view.host_node_id, actor, view, 2000).catch(() => undefined)
+    const result = await this.syncPage(view.room_id, view.host_node_id, actor, view, 2000).catch(
+      () => undefined,
+    )
+    if (result?.error_code === 'upstream_unreachable' && !this.migrationSyncs.has(key)) {
+      await this.discoverMigration(key, view, actor).catch(() => undefined)
+    } else {
+      this.migrationProbeCursors.delete(key)
+    }
+    for (const probeKey of this.migrationProbeCursors.keys()) {
+      if (!this.views.has(probeKey)) this.migrationProbeCursors.delete(probeKey)
+    }
     return key
+  }
+
+  private async discoverMigration(key: string, view: RoomView, actor: string) {
+    if (!this.peek(view.room_id, view.host_node_id, actor)) return
+    const candidates = this.options.migrationRecoveryCandidates?.()
+    if (!candidates?.length) return
+    const previous = this.migrationProbeCursors.get(key)
+    const ordered = [...new Set(candidates)]
+      .filter((id) => id !== view.host_node_id && id !== this.node && IM_NODE_ID_PATTERN.test(id))
+      .sort()
+    const candidate = ordered.find((id) => previous === undefined || id > previous) ?? ordered[0]
+    if (!candidate) return
+    this.migrationProbeCursors.set(key, candidate)
+    await this.recoverMigration({
+      old_room_id: view.room_id,
+      old_host_node_id: view.host_node_id,
+      new_host_node_id: candidate,
+      actor,
+    })
   }
   peekInvites(actor: string): RoomInvite[] {
     return [...this.invites.values()]
@@ -1135,6 +1168,32 @@ export class RoomService {
     )
       return undefined
     return structuredClone(notice)
+  }
+
+  /** Resolve a single active import only for one of its current members. */
+  migrationDiscoveryRoom(oldRoom: string, oldHost: string, origin: string, actor: string) {
+    let match: RoomRecord | undefined
+    for (const room of this.hosted.values()) {
+      const notice = room.migration_imported
+      if (
+        room.deleted ||
+        room.migration ||
+        room.migration_pending ||
+        notice?.old_room_id !== oldRoom ||
+        notice.old_host_node_id !== oldHost ||
+        notice.new_room_id !== room.room_id ||
+        notice.new_host.node_id !== this.node
+      )
+        continue
+      if (match) return undefined
+      match = room
+    }
+    if (
+      !match ||
+      !this.activeMembers(match).some((entry) => entry.node_id === origin && entry.actor === actor)
+    )
+      return undefined
+    return match.room_id
   }
 
   /** Authorize a single predecessor hop for an exact migrated room and endpoint pair. */
@@ -1666,7 +1725,7 @@ export class RoomService {
     input: {
       old_room_id: string
       old_host_node_id: string
-      new_room_id: string
+      new_room_id?: string
       new_host_node_id: string
       actor: string
     },
@@ -1677,7 +1736,8 @@ export class RoomService {
     const actor = input.actor
     this.actor(actor)
     const oldRoom = roomId(input.old_room_id)
-    const newRoom = roomId(input.new_room_id)
+    const discover = input.new_room_id === undefined
+    const newRoom = discover ? oldRoom : roomId(input.new_room_id)
     const oldHost = input.old_host_node_id
     const newHost = input.new_host_node_id
     requireRoom(oldHost !== newHost && newHost !== this.node && oldHost !== this.node, 'wrong_host')
@@ -1705,10 +1765,14 @@ export class RoomService {
         actor,
         cursor: { after_seq: 0, after_event_seq: 0, room_state_version: 0 },
         migration_from: source,
+        ...(discover ? { discover_migration: true } : {}),
       },
       true,
     )
-    const recovery: NonNullable<Operation['recovery']> = { source }
+    const recovery: NonNullable<Operation['recovery']> = {
+      source,
+      ...(discover ? { discover: true } : {}),
+    }
     op.recovery = recovery
     const result = await this.submit(
       op,
@@ -2852,11 +2916,21 @@ export class RoomService {
         case 'peer.room.sync_request': {
           const req = p as unknown as PeerRoomSyncRequestPayload & { actor: string }
           requireRoom(req.host_node_id === this.node, 'wrong_host')
-          const r = this.host(req.room_id),
+          const predecessor = req.migration_from
+          const discoveryRoom =
+            req.discover_migration && predecessor
+              ? this.migrationDiscoveryRoom(
+                  predecessor.room_id,
+                  predecessor.host_node_id,
+                  from,
+                  req.actor,
+                )
+              : undefined
+          if (req.discover_migration && !discoveryRoom) return false
+          const r = this.host(discoveryRoom ?? req.room_id),
             cursor = req.cursor
           requireRoom(!r.deleted, 'room_not_found')
           const m = this.requireMember(r, from, req.actor)
-          const predecessor = req.migration_from
           if (predecessor) {
             const notice = r.migration_imported
             requireRoom(
@@ -2866,13 +2940,13 @@ export class RoomService {
                 notice &&
                 notice.old_room_id === predecessor.room_id &&
                 notice.old_host_node_id === predecessor.host_node_id &&
-                notice.new_room_id === req.room_id &&
+                notice.new_room_id === r.room_id &&
                 notice.new_host.node_id === this.node,
               'invalid_migration_signature',
             )
             const proof: PeerRoomSyncResponsePayload & { actor: string } = {
               sync_id: req.sync_id,
-              room_id: req.room_id,
+              room_id: r.room_id,
               host_node_id: this.node,
               actor: req.actor,
               room_state_version: r.room_state_version,
@@ -2941,7 +3015,7 @@ export class RoomService {
             op.actor !== actor ||
             op.host !== from ||
             op.host !== p.host_node_id ||
-            op.room !== p.room_id
+            (!op.recovery?.discover && op.room !== p.room_id)
           )
             return false
           const snapshot = p.room_snapshot as RoomData | undefined
@@ -2952,8 +3026,9 @@ export class RoomService {
               !notice ||
               notice.old_room_id !== source.room_id ||
               notice.old_host_node_id !== source.host_node_id ||
-              notice.new_room_id !== op.room ||
+              notice.new_room_id !== p.room_id ||
               notice.new_host?.node_id !== op.host ||
+              Number(p.latest_seq) < notice.migrated_at_seq ||
               snapshot ||
               !this.peek(source.room_id, source.host_node_id, actor) ||
               !(await this.verifyRecoveryPeers(notice))

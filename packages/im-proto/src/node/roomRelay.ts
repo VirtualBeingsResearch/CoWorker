@@ -24,6 +24,19 @@ export function roomRelayScope(
 ): RoomRelayScope | undefined {
   const fields = object(payload)
   if (!fields) return undefined
+  if (type === 'peer.room.sync_request' && fields.discover_migration === true) {
+    const predecessor = object(fields.migration_from)
+    const roomId = predecessor?.room_id
+    const host = predecessor?.host_node_id
+    if (
+      typeof roomId === 'string' &&
+      roomId &&
+      typeof host === 'string' &&
+      IM_NODE_ID_PATTERN.test(host)
+    ) {
+      return { roomId, hostNodeIds: [host] }
+    }
+  }
   const ticket = type === 'peer.room.invite_delivery' ? object(fields.ticket) : undefined
   const notice = type === 'peer.room.migrated' ? object(fields.notice) : undefined
   const result = type === 'peer.room.action_ack' ? object(fields.result) : undefined

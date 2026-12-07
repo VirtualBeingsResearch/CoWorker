@@ -34,7 +34,7 @@ async function directory() {
   return path
 }
 
-async function host() {
+async function host(now?: () => number) {
   const databasePath = join(await directory(), 'im.sqlite')
   let record: Awaited<ReturnType<HumanCredentials['modifyRecord']>>
   const credentials: HumanCredentials = {
@@ -49,6 +49,7 @@ async function host() {
       credentialKey: 'coworker-im/human',
       databasePath,
       retryIntervalMs: 20,
+      now,
     })
     cleanup.push(() => runtime.close())
     return runtime
@@ -687,11 +688,28 @@ it('attempts the migrated room direct first, uses only the old host, and recover
   ).toBe(403)
 }, 15000)
 
-it('recovers a migrated room through a configured relay when direct sync replies stall', async () => {
-  const { runtime: old } = await host()
-  const { runtime: next } = await host()
-  const { runtime: member, privateIdentity: memberKeys } = await host()
-  const { runtime: relay } = await host()
+const recoveryCases = [
+  ['recovers a migrated room through a configured relay when direct sync replies stall', 'manual'],
+  [
+    'automatically discovers a migrated room through a configured relay with its old host offline',
+    'automatic',
+  ],
+] as const
+
+it.each(recoveryCases)('%s', async (_title, mode) => verifyRelayRecovery(mode), 25000)
+
+async function verifyRelayRecovery(mode: 'manual' | 'automatic') {
+  let clock = Date.now()
+  const now = () => clock
+  const { runtime: old } = await host(now)
+  const first = await host(now)
+  const second = await host(now)
+  // Discovery visits candidates in node-ID order. Put the non-host relay first.
+  const [relayFixture, nextFixture] =
+    id(first.runtime) < id(second.runtime) ? [first, second] : [second, first]
+  const { runtime: next, privateIdentity: nextKeys } = nextFixture
+  const { runtime: relay, privateIdentity: relayKeys } = relayFixture
+  const { runtime: member, privateIdentity: memberKeys } = await host(now)
   const oldId = id(old)
   const nextId = id(next)
   const memberId = id(member)
@@ -701,7 +719,7 @@ it('recovers a migrated room through a configured relay when direct sync replies
   let memberToNextStatus: number | undefined
   let recoveryStartedAt: number | undefined
   const stalledPhases = new Set<'proof' | 'catch-up'>()
-  const [nextCode, memberCode, relayCode] = await Promise.all([
+  const [nextCode, memberCode, relayHostCode] = await Promise.all([
     advertiseThroughProxy(
       next,
       (from) => (from === memberId ? memberToNextStatus : undefined),
@@ -727,6 +745,19 @@ it('recovers a migrated room through a configured relay when direct sync replies
     ),
     advertiseThroughProxy(relay, () => undefined, seen),
   ])
+  const relayCode =
+    mode === 'automatic'
+      ? await encodePairingBundle(
+          await buildImA2aAgentCard({
+            identity: {
+              ...relayKeys(),
+              capabilities: { participant: true, relay: true, host: false },
+            },
+            name: 'Relay without host capability',
+            url: (await decodePairingBundle(relayHostCode)).card.url,
+          }),
+        )
+      : relayHostCode
   const oldCode = old.identity().pairingCode
   for (const code of [nextCode, memberCode]) await old.addPairing(code)
   for (const code of [oldCode, memberCode, relayCode]) await next.addPairing(code)
@@ -782,15 +813,66 @@ it('recovers a migrated room through a configured relay when direct sync replies
     await relay.setRelayRoute({ originNodeId, targetNodeId, nextHopNodeId: targetNodeId })
   }
   seen.length = 0
-  recoveryStartedAt = performance.now()
-  const recovery = await member.roomAction(oldRoom, oldId, 'room.migration.recover', {
-    new_room_id: newRoom,
-    new_host_node_id: nextId,
-  })
-  expect(recovery).toMatchObject({ status: 'accepted', room_id: newRoom, host_node_id: nextId })
-  expect([...stalledPhases]).toEqual(['proof', 'catch-up'])
-  expect(performance.now() - recoveryStartedAt).toBeGreaterThanOrEqual(2 * REQUEST_TIMEOUT_MS - 100)
-  recoveryStartedAt = undefined
+  if (mode === 'manual') {
+    recoveryStartedAt = performance.now()
+    const recovery = await member.roomAction(oldRoom, oldId, 'room.migration.recover', {
+      new_room_id: newRoom,
+      new_host_node_id: nextId,
+    })
+    expect(recovery).toMatchObject({ status: 'accepted', room_id: newRoom, host_node_id: nextId })
+    expect([...stalledPhases]).toEqual(['proof', 'catch-up'])
+    expect(performance.now() - recoveryStartedAt).toBeGreaterThanOrEqual(
+      2 * REQUEST_TIMEOUT_MS - 100,
+    )
+    recoveryStartedAt = undefined
+  } else {
+    // Let the background poll fail against the closed predecessor and then probe paired Hosts.
+    clock += 10_000
+    await expect
+      .poll(() => contents(member, newRoom), { timeout: 6000 })
+      .toEqual([beforeMove, afterMove])
+
+    const viaRelay = async (target: string, keys: () => ImNodeIdentity) =>
+      Promise.all(
+        seen
+          .filter(({ from, to }) => from === relayId && to === target)
+          .map(({ body }) => {
+            const frame = JSON.parse(body) as PeerRelayFrame
+            return decryptEnvelopeForRecipient(frame.encrypted, keys(), frame)
+          }),
+      )
+    const requests = (await viaRelay(nextId, nextKeys)).flatMap((envelope) =>
+      envelope.type === 'peer.room.sync_request' ? [envelope.payload] : [],
+    )
+    const proof = (await viaRelay(memberId, memberKeys)).flatMap((envelope) =>
+      envelope.type === 'peer.room.sync_response' && envelope.payload.migration_notice
+        ? [envelope.payload]
+        : [],
+    )
+    expect(proof).toEqual([
+      expect.objectContaining({
+        sync_id: requests[0]?.sync_id,
+        migration_notice: expect.objectContaining({
+          old_room_id: oldRoom,
+          old_host_node_id: oldId,
+          new_room_id: newRoom,
+        }),
+      }),
+    ])
+    expect(requests).toEqual([
+      expect.objectContaining({
+        host_node_id: nextId,
+        room_id: oldRoom,
+        migration_from: { host_node_id: oldId, room_id: oldRoom },
+        discover_migration: true,
+      }),
+      expect.objectContaining({
+        host_node_id: nextId,
+        room_id: newRoom,
+        migration_signature: expect.any(String),
+      }),
+    ])
+  }
   expect(member.listRooms().map(({ room_id }) => room_id)).toEqual([newRoom])
   expect(contents(member, newRoom)).toEqual([beforeMove, afterMove])
 
@@ -848,4 +930,4 @@ it('recovers a migrated room through a configured relay when direct sync replies
   expect(deniedTraffic.some(({ from, to }) => from === memberId && to === relayId)).toBe(false)
   expect(contents(next, newRoom)).toEqual([beforeMove, afterMove, memberPost, hostPost])
   expect(relay.listRooms()).toEqual([])
-}, 25000)
+}
