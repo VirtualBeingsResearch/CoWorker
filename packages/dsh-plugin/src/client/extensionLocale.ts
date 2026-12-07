@@ -243,6 +243,11 @@ const entries = {
   'workbench.kind.remote': ['Remote', '远程'],
   'workbench.remoteConnected': ['Management configured', '已配置管理连接'],
   'workbench.remoteDisconnected': ['Not connected', '未连接'],
+  'workbench.remoteBindingUnavailable': ['Binding unavailable', '绑定状态暂不可用'],
+  'workbench.remoteBindingReadFailed': [
+    'Could not read the saved management binding. Refresh to try again.',
+    '暂时无法读取已保存的管理绑定。请刷新后重试。',
+  ],
   'workbench.instanceSettings': ['Instance settings', '实例设置'],
   'workbench.saveSettings': ['Save settings', '保存设置'],
   'workbench.entryPoint': ['CLI path (optional)', 'CLI 路径（选填）'],

@@ -128,6 +128,7 @@ function instanceStatus(value: unknown): value is WorkbenchInstanceStatus {
       value.id !== 'remote-default' &&
       localStatus(value.local) &&
       value.remote === undefined &&
+      value.bindingUnavailable === undefined &&
       (value.entryPoint === undefined || typeof value.entryPoint === 'string')
     )
   }
@@ -136,7 +137,10 @@ function instanceStatus(value: unknown): value is WorkbenchInstanceStatus {
     value.id !== 'local-default' &&
     value.local === undefined &&
     value.entryPoint === undefined &&
-    (value.remote === undefined || remoteStatus(value.remote))
+    (value.bindingUnavailable === true
+      ? value.remote === undefined
+      : value.bindingUnavailable === undefined &&
+        (value.remote === undefined || remoteStatus(value.remote)))
   )
 }
 

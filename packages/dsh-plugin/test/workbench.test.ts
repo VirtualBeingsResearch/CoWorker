@@ -454,6 +454,68 @@ function memoryCredentials() {
   }
 }
 
+it('keeps other instances manageable when one remote binding cannot be read', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'coworker-workbench-binding-read-'))
+  const credentials = memoryCredentials()
+  const workbench = new Workbench({
+    profileDirectory: directory,
+    credentials,
+    openIm: async () => {
+      throw new Error('IM unavailable')
+    },
+  })
+  const key = `coworker-im/remote-${createHash('sha256').update(directory).digest('hex')}`
+  const binding = { origin: 'https://coworker.example.test', adminToken: 'fake-token' }
+  const readRecord = credentials.readRecord.bind(credentials)
+  try {
+    await credentials.modifyRecord(key, async () => ({ kind: 'grant', payload: binding }))
+    const fault = vi.spyOn(credentials, 'readRecord').mockImplementation(async (id) => {
+      if (id === key) throw new Error('Credential storage unavailable')
+      return readRecord(id)
+    })
+    const [updated, added] = await Promise.all([
+      workbench.call(
+        'workbench.updateInstance',
+        { instanceId: 'local-default', name: 'Local renamed' },
+        signal,
+      ),
+      workbench.call('workbench.addInstance', { kind: 'remote', name: 'Second remote' }, signal),
+    ])
+    expect(updated).toMatchObject({
+      instances: expect.arrayContaining([
+        { id: 'local-default', kind: 'local', name: 'Local renamed', local: expect.any(Object) },
+        { id: 'remote-default', kind: 'remote', name: 'Remote CoWorker', bindingUnavailable: true },
+      ]),
+    })
+    const addedId = (added as WorkbenchStatus).createdInstanceId
+    expect(addedId).toBeDefined()
+    await expect(
+      workbench.call('workbench.removeInstance', { instanceId: addedId }, signal),
+    ).resolves.toMatchObject({
+      instances: expect.arrayContaining([
+        expect.objectContaining({ id: 'remote-default', bindingUnavailable: true }),
+      ]),
+    })
+    expect((await readRecord(key))?.kind).toBe('grant')
+    fault.mockRestore()
+    await expect(workbench.call('workbench.status', {}, signal)).resolves.toMatchObject({
+      remote: { adminUrl: `${binding.origin}/admin` },
+      instances: expect.arrayContaining([
+        expect.objectContaining({ id: 'local-default', name: 'Local renamed' }),
+        {
+          id: 'remote-default',
+          kind: 'remote',
+          name: 'Remote CoWorker',
+          remote: expect.objectContaining({ adminUrl: `${binding.origin}/admin` }),
+        },
+      ]),
+    })
+  } finally {
+    await workbench.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 it('stores an authenticated remote binding without exposing the token or claiming loopback pairing', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'coworker-workbench-test-'))
   const credentials = memoryCredentials()

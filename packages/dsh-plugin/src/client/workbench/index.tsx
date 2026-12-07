@@ -68,6 +68,11 @@ function instanceName(instance: WorkbenchInstanceStatus, t: Translate) {
   return instance.name
 }
 
+function remoteStatusKey(instance: Extract<WorkbenchInstanceStatus, { kind: 'remote' }>) {
+  if (instance.bindingUnavailable) return 'workbench.remoteBindingUnavailable'
+  return instance.remote ? 'workbench.remoteConnected' : 'workbench.remoteDisconnected'
+}
+
 function pendingReviews(instance: WorkbenchInstanceStatus) {
   return instance.kind === 'local'
     ? (instance.local.commandBridge?.reviews.filter((review) => !review.ownerAccepted).length ?? 0)
@@ -104,7 +109,7 @@ export function WorkbenchPanel({
   const reviewCount = instances.reduce((count, instance) => count + pendingReviews(instance), 0)
   const needsPolling = instances.some((instance) =>
     instance.kind === 'remote'
-      ? instance.remote !== undefined
+      ? instance.remote !== undefined || instance.bindingUnavailable === true
       : Boolean(
           instance.local.commandBridge?.active ||
           instance.local.state === 'running' ||
@@ -284,11 +289,7 @@ export function WorkbenchPanel({
                   const state =
                     instance.kind === 'local'
                       ? t(`workbench.state.${instance.local.state}`)
-                      : t(
-                          instance.remote
-                            ? 'workbench.remoteConnected'
-                            : 'workbench.remoteDisconnected',
-                        )
+                      : t(remoteStatusKey(instance))
                   return (
                     <option key={instance.id} value={instance.id}>
                       {instanceName(instance, t)} · {t(`workbench.kind.${instance.kind}`)} · {state}
@@ -936,9 +937,7 @@ function WorkbenchInstancePanel({
         <>
           <div className="cwwb-row">
             <h2 id={remoteTitle}>{instanceName(instance, t)}</h2>
-            <strong>
-              {t(remote ? 'workbench.remoteConnected' : 'workbench.remoteDisconnected')}
-            </strong>
+            <strong>{t(remoteStatusKey(instance))}</strong>
           </div>
           <p className="cwwb-muted">{t('workbench.remoteHelp')}</p>
           {remote && (
@@ -1028,55 +1027,60 @@ function WorkbenchInstancePanel({
               )}
             </>
           )}
-          <form
-            className="cwwb-fields"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (pending || confirmDisconnect) return
-              const payload = { url: connectedOrigin ?? remoteUrl, adminToken: remoteToken }
-              setRemoteCredential(undefined)
-              void run((signal) => api.saveRemote(payload, signal, instanceId))
-            }}
-          >
-            <label>
-              {t('workbench.remoteUrl')}
-              <input
-                ref={remoteUrlField}
-                type="url"
-                required
-                value={connectedOrigin ?? remoteUrl}
-                readOnly={connectedOrigin !== undefined}
-                disabled={pending || confirmDisconnect}
-                maxLength={1024}
-                placeholder="https://"
-                onChange={(event) => {
-                  setRemoteUrl(event.target.value)
-                  setRemoteCredential(undefined)
-                }}
-              />
-            </label>
-            <label>
-              {t('workbench.remoteAdminToken')}
-              <input
-                type="password"
-                autoComplete="new-password"
-                required
-                value={remoteToken}
-                disabled={pending || confirmDisconnect}
-                maxLength={4096}
-                onChange={(event) =>
-                  setRemoteCredential({
-                    origin: connectedOrigin,
-                    nodeId: remote?.nodeId,
-                    token: event.target.value,
-                  })
-                }
-              />
-            </label>
-            <button type="submit" disabled={pending || confirmDisconnect}>
-              {t(remote ? 'workbench.updateRemoteToken' : 'workbench.saveRemote')}
-            </button>
-          </form>
+          {instance.bindingUnavailable && (
+            <p role="alert">{t('workbench.remoteBindingReadFailed')}</p>
+          )}
+          {!instance.bindingUnavailable && (
+            <form
+              className="cwwb-fields"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (pending || confirmDisconnect) return
+                const payload = { url: connectedOrigin ?? remoteUrl, adminToken: remoteToken }
+                setRemoteCredential(undefined)
+                void run((signal) => api.saveRemote(payload, signal, instanceId))
+              }}
+            >
+              <label>
+                {t('workbench.remoteUrl')}
+                <input
+                  ref={remoteUrlField}
+                  type="url"
+                  required
+                  value={connectedOrigin ?? remoteUrl}
+                  readOnly={connectedOrigin !== undefined}
+                  disabled={pending || confirmDisconnect}
+                  maxLength={1024}
+                  placeholder="https://"
+                  onChange={(event) => {
+                    setRemoteUrl(event.target.value)
+                    setRemoteCredential(undefined)
+                  }}
+                />
+              </label>
+              <label>
+                {t('workbench.remoteAdminToken')}
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  value={remoteToken}
+                  disabled={pending || confirmDisconnect}
+                  maxLength={4096}
+                  onChange={(event) =>
+                    setRemoteCredential({
+                      origin: connectedOrigin,
+                      nodeId: remote?.nodeId,
+                      token: event.target.value,
+                    })
+                  }
+                />
+              </label>
+              <button type="submit" disabled={pending || confirmDisconnect}>
+                {t(remote ? 'workbench.updateRemoteToken' : 'workbench.saveRemote')}
+              </button>
+            </form>
+          )}
         </>
       )}
       {multi && (

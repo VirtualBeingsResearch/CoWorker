@@ -17,6 +17,7 @@ import {
   type ModelSelection,
   type PairState,
   type WorkbenchModelOptions,
+  type WorkbenchInstanceStatus,
   type WorkbenchStatus,
 } from './contracts.js'
 import { BundledRuntime } from './bundledRuntime.js'
@@ -190,6 +191,8 @@ class InstanceWorkbench {
     if (!operation.startsWith('workbench.') || !CONTROL_KEYS.has(name) || !record(payload))
       throw new WorkbenchError('invalid_request')
     switch (name) {
+      case 'status':
+        return this.status()
       case 'reviewCount':
         return this.local?.protocol?.transport.active ? this.local.protocol.commands.reviewCount : 0
       case 'models':
@@ -294,7 +297,6 @@ class InstanceWorkbench {
           })
         } else throw new WorkbenchError('invalid_request')
     }
-    return this.status()
   }
 
   private async enableCommands(signal: AbortSignal) {
@@ -630,19 +632,23 @@ export class Workbench {
     const configs = await this.registry.list()
     signal.throwIfAborted()
     const entries = await Promise.all(
-      configs.map(async (config) => {
-        const status = (await this.instance(config).call(
-          'workbench.status',
-          {},
-          signal,
-        )) as WorkbenchStatus
-        return config.kind === 'local'
-          ? { ...config, kind: 'local' as const, local: status.local }
-          : {
-              ...config,
-              kind: 'remote' as const,
-              ...(status.remote ? { remote: status.remote } : {}),
-            }
+      configs.map(async (config): Promise<WorkbenchInstanceStatus> => {
+        const instance = this.instance(config)
+        if (config.kind === 'local') {
+          const { local } = (await instance.call('workbench.status', {}, signal)) as WorkbenchStatus
+          return { ...config, kind: 'local', local }
+        }
+        try {
+          const { remote } = (await instance.call(
+            'workbench.status',
+            {},
+            signal,
+          )) as WorkbenchStatus
+          return { ...config, kind: 'remote', ...(remote ? { remote } : {}) }
+        } catch {
+          signal.throwIfAborted()
+          return { ...config, kind: 'remote', bindingUnavailable: true }
+        }
       }),
     )
     const local = entries.find((entry) => entry.kind === 'local' && entry.id === 'local-default')

@@ -73,7 +73,7 @@ export type WorkbenchInstanceStatus = {
   name: string
 } & (
   | { kind: 'local'; entryPoint?: string; local: WorkbenchStatus['local'] }
-  | { kind: 'remote'; remote?: NonNullable<WorkbenchStatus['remote']> }
+  | { kind: 'remote'; remote?: NonNullable<WorkbenchStatus['remote']>; bindingUnavailable?: true }
 )
 
 export class WorkbenchError extends Error {
