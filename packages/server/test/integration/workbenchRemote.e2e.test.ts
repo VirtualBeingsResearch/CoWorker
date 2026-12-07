@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer, request } from 'node:https'
@@ -21,7 +22,7 @@ const fixtureHost = 'coworker-relay-inner-v1' // CN of the generated fixture cer
 
 type Credential = NonNullable<Awaited<ReturnType<HumanCredentials['modifyRecord']>>>
 
-it('pairs two remote Workbench instances through authenticated HTTPS Admin routes', async () => {
+it('upgrades a legacy remote binding and retains two HTTPS pairings across restart', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'coworker-workbench-https-'))
   const cleanups: (() => Promise<void> | void)[] = []
   const cleanupErrors: unknown[] = []
@@ -87,12 +88,13 @@ it('pairs two remote Workbench instances through authenticated HTTPS Admin route
   try {
     const first = await startCoworker('first', 'fixture-admin-first')
     const second = await startCoworker('second', 'fixture-admin-second')
-    const human = await HumanImRuntime.start({
+    const humanOptions = {
       databasePath: join(directory, 'im.sqlite'),
       credentials,
       credentialKey: 'test/human',
       publicEndpoint: 'https://dsh.example.test/a2a',
-    })
+    }
+    const human = await HumanImRuntime.start(humanOptions)
     cleanups.push(() => human.close())
     // Resolve the fixture names on loopback and trust only their generated certificates.
     // Keep SNI, certificate identity checks, bearer headers, methods and response status intact.
@@ -134,9 +136,9 @@ it('pairs two remote Workbench instances through authenticated HTTPS Admin route
     cleanups.push(() => {
       transport.mockRestore()
     })
-    const open = () =>
-      new Workbench({ profileDirectory: directory, credentials, openIm: async () => human })
-    const workbench = open()
+    const open = (runtime: HumanImRuntime) =>
+      new Workbench({ profileDirectory: directory, credentials, openIm: async () => runtime })
+    const workbench = open(human)
     cleanups.push(() => workbench.close())
     const signal = AbortSignal.timeout(20_000)
     const added = (await workbench.call(
@@ -152,12 +154,14 @@ it('pairs two remote Workbench instances through authenticated HTTPS Admin route
         signal,
       ),
     ).rejects.toMatchObject({ code: 'admin_unauthorized' })
+    const legacyKey = `coworker-im/remote-${createHash('sha256').update(directory).digest('hex')}`
+    const legacyBinding = { origin: first.origin, adminToken: first.adminToken }
+    records.set(legacyKey, { kind: 'grant', payload: legacyBinding })
+    const legacy = (await workbench.call('workbench.status', {}, signal)) as WorkbenchStatus
+    expect(legacy.remote).toMatchObject({ adminUrl: `${first.origin}/admin`, canPair: true })
+    expect(legacy.remote).not.toHaveProperty('nodeId')
     await Promise.all([
-      workbench.call(
-        'workbench.saveRemote',
-        { url: first.origin, adminToken: first.adminToken },
-        signal,
-      ),
+      workbench.call('workbench.pair', { target: 'remote' }, signal),
       workbench.call(
         'workbench.saveRemote',
         { instanceId, url: second.origin, adminToken: second.adminToken },
@@ -173,18 +177,61 @@ it('pairs two remote Workbench instances through authenticated HTTPS Admin route
       remote: { nodeId: second.im.publicIdentity.node_id, pairing: 'paired' },
     })
     expect(JSON.stringify(paired)).not.toContain('fixture-admin-')
+    expect(records.get(legacyKey)).toMatchObject({
+      kind: 'grant',
+      payload: {
+        ...legacyBinding,
+        identity: { nodeId: first.im.publicIdentity.node_id, publicKey: expect.any(String) },
+      },
+    })
+    const secondKey = `${legacyKey}/${instanceId}`
+    expect(records.get(secondKey)).toMatchObject({
+      kind: 'grant',
+      payload: {
+        origin: second.origin,
+        adminToken: second.adminToken,
+        identity: { nodeId: second.im.publicIdentity.node_id, publicKey: expect.any(String) },
+      },
+    })
+    const pairedNodeIds = [first.im.publicIdentity.node_id, second.im.publicIdentity.node_id].sort()
     expect(
       human
         .listPeers()
         .map(({ nodeId }) => nodeId)
         .sort(),
-    ).toEqual([first.im.publicIdentity.node_id, second.im.publicIdentity.node_id].sort())
+    ).toEqual(pairedNodeIds)
     for (const remote of [first, second]) {
       expect(await remote.im.peers.list()).toMatchObject([{ node_id: human.identity().nodeId }])
     }
     await workbench.close()
-    const reloaded = open()
+    const originalNodeId = human.identity().nodeId
+    await human.close()
+    const restartedHuman = await HumanImRuntime.start(humanOptions)
+    cleanups.push(() => restartedHuman.close())
+    expect(restartedHuman.identity().nodeId).toBe(originalNodeId)
+    expect(
+      restartedHuman
+        .listPeers()
+        .map(({ nodeId }) => nodeId)
+        .sort(),
+    ).toEqual(pairedNodeIds)
+
+    const reloaded = open(restartedHuman)
     cleanups.push(() => reloaded.close())
+    const reloadedStatus = (await reloaded.call('workbench.status', {}, signal)) as WorkbenchStatus
+    expect(reloadedStatus.remote).toMatchObject({ nodeId: first.im.publicIdentity.node_id })
+    expect(reloadedStatus.instances?.find((row) => row.id === instanceId)).toMatchObject({
+      name: 'Second',
+      remote: { nodeId: second.im.publicIdentity.node_id },
+    })
+    const secondPaired = (await reloaded.call(
+      'workbench.pair',
+      { target: 'remote', instanceId },
+      signal,
+    )) as WorkbenchStatus
+    expect(secondPaired.instances?.find((row) => row.id === instanceId)).toMatchObject({
+      remote: { nodeId: second.im.publicIdentity.node_id, pairing: 'paired' },
+    })
     await reloaded.call(
       'workbench.removeRemote',
       { instanceId, expected: { origin: second.origin, nodeId: second.im.publicIdentity.node_id } },
@@ -203,8 +250,15 @@ it('pairs two remote Workbench instances through authenticated HTTPS Admin route
     await expect(
       reloaded.call('workbench.pair', { target: 'remote', instanceId }, signal),
     ).rejects.toMatchObject({ code: 'remote_unconfigured' })
-    expect(human.listPeers()).toHaveLength(2)
-    expect(await second.im.peers.list()).toMatchObject([{ node_id: human.identity().nodeId }])
+    expect(
+      restartedHuman
+        .listPeers()
+        .map(({ nodeId }) => nodeId)
+        .sort(),
+    ).toEqual(pairedNodeIds)
+    expect(records.has(secondKey)).toBe(false)
+    expect(records.get(legacyKey)).toMatchObject({ payload: legacyBinding })
+    expect(await second.im.peers.list()).toMatchObject([{ node_id: originalNodeId }])
   } finally {
     for (const close of cleanups.reverse()) {
       try {
