@@ -101,6 +101,7 @@ class InstanceWorkbench {
   private readonly tasks = new Set<Promise<unknown>>()
   private local?: LocalRun
   private state: WorkbenchStatus['local']['state'] = 'stopped'
+  private localFailure?: WorkbenchStatus['local']['failure']
   private localPair: PairState = 'idle'
   private remotePair: PairState = 'idle'
   private remoteBusy = false
@@ -153,6 +154,7 @@ class InstanceWorkbench {
         await this.startLocal(payload, signal)
         break
       case 'stop':
+        this.localFailure = undefined
         await this.stopLocal()
         break
       case 'enableCommands':
@@ -290,6 +292,7 @@ class InstanceWorkbench {
           ? { entrySource: entryPoint.source, resolvedEntryPoint: entryPoint.entry }
           : {}),
         state: this.state,
+        ...(this.localFailure ? { failure: this.localFailure } : {}),
         pairing: this.localPair,
         ...(this.local?.endpoint ? { adminUrl: `${this.local.endpoint.origin}/admin` } : {}),
         ...(this.local?.model ? { model: this.local.model } : {}),
@@ -351,6 +354,10 @@ class InstanceWorkbench {
   }
 
   private async startLocal(payload: Record<string, unknown>, request: AbortSignal): Promise<void> {
+    request.throwIfAborted()
+    if (payload.background !== undefined && typeof payload.background !== 'boolean')
+      throw new WorkbenchError('invalid_request')
+    const background = payload.background === true
     if (this.local) throw new WorkbenchError('local_busy')
     const token = adminToken(payload.adminToken)
     if (token.length < 16) throw new WorkbenchError('invalid_request')
@@ -367,8 +374,11 @@ class InstanceWorkbench {
     const local: LocalRun = { controller: new AbortController(), ...(model ? { model } : {}) }
     this.local = local
     this.localPair = 'idle'
+    this.localFailure = undefined
     this.state = 'starting'
-    const signal = AbortSignal.any([request, local.controller.signal])
+    const signal = background
+      ? local.controller.signal
+      : AbortSignal.any([request, local.controller.signal])
     const launch = async () => {
       const discovered = await this.localEntryPoint()
       signal.throwIfAborted()
@@ -406,20 +416,29 @@ class InstanceWorkbench {
         this.local = undefined
         this.localPair = 'idle'
         this.state = 'failed'
+        this.localFailure = 'local_start_failed'
       })
       const result = await this.pair(local.endpoint, signal)
       if (this.local === local && !local.stopping) this.localPair = result
     }
     local.task = launch()
-    try {
-      await local.task
-    } catch (error) {
-      if (!local.stopping) {
+    const completion = local.task.catch(async (error: unknown) => {
+      const code = error instanceof WorkbenchError ? error.code : 'local_start_failed'
+      if (this.local === local && !local.stopping) {
         await this.stopLocal()
-        this.state = 'failed'
+        if (!this.local) {
+          this.state = 'failed'
+          this.localFailure = code
+        }
       }
-      throw new WorkbenchError(error instanceof WorkbenchError ? error.code : 'local_start_failed')
+      throw new WorkbenchError(code)
+    })
+    if (background) {
+      // Accepted starts belong to the managed instance, not the browser request.
+      void completion.catch(() => undefined)
+      return
     }
+    await completion
   }
 
   private async stopLocal(): Promise<void> {

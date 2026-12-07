@@ -423,6 +423,20 @@ function WorkbenchInstancePanel({
             <h2 id={localTitle}>{instanceName(instance, t)}</h2>
             <strong>{t(`workbench.state.${local.state}`)}</strong>
           </div>
+          {local.failure && (
+            <p role="alert" className="cwwb-error">
+              {t(`workbench.error.${local.failure}`)}
+            </p>
+          )}
+          {local.state === 'starting' && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => void run((signal) => api.stop(signal, instanceId))}
+            >
+              {t('workbench.stop')}
+            </button>
+          )}
           {!local.configured && <p className="cwwb-muted">{t('workbench.localUnconfigured')}</p>}
           {local.configured && localCanStart && (
             <form
@@ -431,6 +445,7 @@ function WorkbenchInstancePanel({
                 event.preventDefault()
                 const payload = {
                   adminToken: localToken,
+                  background: multi,
                   ...(useModel ? { model: { provider, model: selectedModel } } : {}),
                 }
                 setLocalToken('')

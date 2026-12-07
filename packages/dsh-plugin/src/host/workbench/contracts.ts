@@ -52,6 +52,7 @@ export interface WorkbenchStatus {
     configured: boolean
     entrySource?: 'manual' | 'environment' | 'bundled' | 'workspace' | 'installed'
     resolvedEntryPoint?: string
+    failure?: WorkbenchErrorCode
     state: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed'
     adminUrl?: string
     model?: ModelSelection

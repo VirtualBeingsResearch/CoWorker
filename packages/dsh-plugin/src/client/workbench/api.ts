@@ -86,6 +86,7 @@ function localStatus(value: unknown): value is LocalStatus {
     record(value) &&
     typeof value.configured === 'boolean' &&
     states.some((state) => state === value.state) &&
+    (value.failure === undefined || WORKBENCH_ERROR_CODES.some((code) => code === value.failure)) &&
     pairing(value.pairing) &&
     (value.model === undefined || model(value.model)) &&
     (value.adminUrl === undefined || adminLink(value.adminUrl, true)) &&
@@ -195,7 +196,7 @@ export function createWorkbenchApi(call: Call) {
     removeInstance: (instanceId: string, signal: AbortSignal) =>
       action('removeInstance', { instanceId }, signal),
     start: (
-      payload: { adminToken: string; model?: ModelSelection },
+      payload: { adminToken: string; model?: ModelSelection; background?: boolean },
       signal: AbortSignal,
       instanceId?: string,
     ) => action('start', targeted(payload, instanceId), signal),

@@ -513,6 +513,74 @@ it.skipIf(!existsSync(cli))(
   60_000,
 )
 
+it.skipIf(!existsSync(cli))(
+  'continues an accepted background start after the browser request is aborted',
+  async () => {
+    const profileDirectory = await mkdtemp(path.join(tmpdir(), 'coworker-background-start-'))
+    const runtime = await HumanImRuntime.start({
+      credentials: memoryCredentials(),
+      credentialKey: 'coworker/start',
+      databasePath: path.join(profileDirectory, 'im.sqlite'),
+    })
+    const workbench = new Workbench({
+      profileDirectory,
+      credentials: memoryCredentials(),
+      openIm: async () => runtime,
+      localEntryPoint: cli,
+    })
+    const request = new AbortController()
+    try {
+      const accepted = await workbench.call(
+        'workbench.start',
+        { adminToken: 'fake-admin-token-background', background: true },
+        request.signal,
+      )
+      expect(accepted).toMatchObject({ local: { state: 'starting' } })
+      request.abort()
+      await vi.waitFor(
+        async () => {
+          expect(await workbench.call('workbench.status', {}, signal)).toMatchObject({
+            local: { state: 'running', pairing: 'setup_required' },
+          })
+        },
+        { timeout: 30_000, interval: 100 },
+      )
+      await workbench.call('workbench.stop', {}, signal)
+      expect(await workbench.call('workbench.status', {}, signal)).toMatchObject({
+        local: { state: 'stopped' },
+      })
+      await workbench.call(
+        'workbench.start',
+        {
+          adminToken: 'fake-admin-token-background',
+          background: true,
+          model: { provider: 'missing', model: 'missing' },
+        },
+        signal,
+      )
+      await vi.waitFor(async () => {
+        expect(await workbench.call('workbench.status', {}, signal)).toMatchObject({
+          local: { state: 'failed', failure: 'model_unavailable' },
+        })
+      })
+      await workbench.call(
+        'workbench.start',
+        { adminToken: 'fake-admin-token-background', background: true },
+        signal,
+      )
+      await workbench.call('workbench.stop', {}, signal)
+      expect(await workbench.call('workbench.status', {}, signal)).toMatchObject({
+        local: { state: 'stopped' },
+      })
+    } finally {
+      await workbench.close()
+      await runtime.close()
+      await rm(profileDirectory, { recursive: true, force: true })
+    }
+  },
+  60_000,
+)
+
 it('pins the local authenticated model bridge to its selected model and streams tool calls', async () => {
   const stream = vi.fn<WorkbenchLlm['stream']>(async function* () {
     yield { type: 'text-delta', index: 0, text: 'hello' }
