@@ -3,6 +3,8 @@ import type { RoomDrafts } from '../conversations.js'
 import { Chat } from './chat.js'
 import { EvictionNotice } from './eviction.js'
 import { Inbox, Invitation, type InboxRow } from './inbox.js'
+import { memberProfile, type DirectRecipient, type ProfileSource } from './memberProfile.js'
+import { MemberProfileCard } from './memberProfileCard.js'
 import { Extensions, RoomSettings } from './settings.js'
 import { MemberList, SpaceOverview } from './space.js'
 import { styles } from './styles.js'
@@ -244,6 +246,7 @@ type DetailProps = RoomsPanelProps &
     trackSend: (sending: boolean) => void
     readVisible: boolean
     onRead: (id: string) => void
+    openDirect: (recipient: DirectRecipient) => void
   }
 type Pane = 'main' | 'members' | 'manage' | 'invite' | 'extensions'
 export function RoomDetail(props: DetailProps) {
@@ -251,9 +254,15 @@ export function RoomDetail(props: DetailProps) {
     props
   const heading = useId()
   const [pane, setPane] = useState<Pane>('main')
+  const [profileSource, setProfileSource] = useState<ProfileSource>()
   const op = useOperation(t)
   const sync = useOperation(t)
   const ownId = `${localActor.actorId}@${localActor.nodeId}`
+  const profile =
+    props.readVisible && profileSource && memberProfile(room, profileSource, ownId, peers)
+  useEffect(() => {
+    if (profileSource && !profile) setProfileSource(undefined)
+  }, [profileSource, profile])
   const target = targetOf(room)
   const showInvite = room.role !== 'member' || room.invite_policy !== 'admins_only'
   const activePane = pane === 'invite' && !showInvite ? 'main' : pane
@@ -412,10 +421,21 @@ export function RoomDetail(props: DetailProps) {
             {...props}
             {...{ ownId, action }}
             readVisible={props.readVisible && activePane === 'main'}
+            onProfile={setProfileSource}
           />
         </div>
       )}
-      {activePane === 'members' && <MemberList {...{ room, ownId, t, action }} />}
+      {activePane === 'members' && (
+        <MemberList {...{ room, ownId, t, action }} onProfile={setProfileSource} />
+      )}
+      {profile && (
+        <MemberProfileCard
+          profile={profile}
+          t={t}
+          onClose={() => setProfileSource(undefined)}
+          openDirect={props.openDirect}
+        />
+      )}
       {activePane === 'manage' && <RoomSettings {...props} action={action} />}
       {activePane === 'invite' && <Invitation {...props} />}
       {activePane === 'extensions' && <Extensions {...{ room, t, action }} />}

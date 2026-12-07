@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { rosterHidden, rosterMembers, rosterNames, type ProfileSource } from './memberProfile.js'
+import { MemberProfileButton } from './memberProfileCard.js'
 import { CrossHostManagement } from './spaceManagement.js'
 import { Check, Confirm, Label, RoomSection } from './ui.js'
 import {
@@ -537,19 +539,22 @@ export function MemberList({
   ownId,
   t,
   action,
+  onProfile,
 }: {
   room: RoomView
   ownId: string
   t: RoomTranslate
   action: RoomAction
+  onProfile: (source: ProfileSource) => void
 }) {
   const [filter, setFilter] = useState('')
+  const hidden = rosterHidden(room)
+  const filterTag = hidden ? '' : filter
+  const names = rosterNames(room)
   return (
     <div className="cwr-stack">
-      {!room.members_visible && room.role === 'member' && (
-        <p className="cwim-muted">{t('rooms.member.hidden')}</p>
-      )}
-      {!!room.tags.length && (
+      {hidden && <p className="cwim-muted">{t('rooms.member.hidden')}</p>}
+      {!hidden && !!room.tags.length && (
         <Label title={t('rooms.space.filter')}>
           <select value={filter} onChange={(event) => setFilter(event.currentTarget.value)}>
             <option value="">{t('rooms.search.all')}</option>
@@ -562,17 +567,21 @@ export function MemberList({
         </Label>
       )}
       <ul className="cwr-list">
-        {room.members
-          .filter((member) => !filter || member.tag_ids.includes(filter))
+        {rosterMembers(room, ownId)
+          .filter((member) => !filterTag || member.tag_ids.includes(filterTag))
           .map((member) => (
             <li className="cwr-card" key={member.member_id}>
               <div className="cwr-row">
-                <strong>
-                  <bdi>{member.member_id}</bdi>
-                </strong>
+                <MemberProfileButton
+                  name={names.get(`${member.actor}@${member.node_id}`) ?? member.member_id}
+                  onOpen={() => onProfile({ memberId: member.member_id })}
+                  t={t}
+                />
                 <span>{t(`rooms.role.${member.role}`)}</span>
               </div>
-              {!!room.tags.length && <Tags tags={room.tags} ids={member.tag_ids} t={t} />}
+              {!!room.tags.length && (!hidden || member.member_id === ownId) && (
+                <Tags tags={room.tags} ids={member.tag_ids} t={t} />
+              )}
               {room.kind === 'space' && room.role !== 'member' && !!room.tags.length && (
                 <AssignTags
                   key={JSON.stringify(member.tag_ids)}

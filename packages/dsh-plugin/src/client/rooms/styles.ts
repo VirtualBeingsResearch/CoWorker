@@ -44,6 +44,10 @@ export const styles = `
 .cwr-receipts > .cwr-card { margin-block-start: 6px; }
 .cwr-receipts li { gap: 2px; }
 .cwr-message .cwim-button { font-size: .86em; min-height: 30px; }
+.cwr .cwr-profile-button { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; text-align: start; }
+.cwr-profile-initial { flex: none; display: inline-grid; place-items: center; width: 1.65em; height: 1.65em; border-radius: 50%; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-weight: 600; }
+.cwr-profile-dialog { box-sizing: border-box; width: min(24rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1rem; overflow: auto; overflow-wrap: anywhere; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
+.cwr-profile-dialog::backdrop { background: color-mix(in srgb, var(--dsw-alias-bg-base) 70%, transparent); }
 .cwr pre { max-width: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .cwr-layout { grid-template-columns: minmax(0,1fr); }

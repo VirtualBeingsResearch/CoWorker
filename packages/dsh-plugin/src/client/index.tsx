@@ -680,6 +680,7 @@ function ImWorkspace({
                     trackSend={(sending) => trackRoomSend(row.key, sending)}
                     readVisible={!pane && row.key === selectedKey}
                     onRead={(id) => readMessage(row.key, id)}
+                    openDirect={({ nodeId, actor }) => openConversation(dmKey(nodeId, actor))}
                   />
                 </div>
               ),

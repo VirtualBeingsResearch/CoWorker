@@ -18,6 +18,10 @@ when shared read receipts are disabled.
 Open **System inbox** for invitations that need a response and asynchronous failures. Join and migration
 notices for existing conversations appear in the conversation list. Opening the relevant room or
 marking the notice as read in the inbox clears the reminder and keeps the history available.
+Select a message author or a name in the member list to open a profile. Profiles show roles and tags
+according to the room’s permissions and can open existing direct chats with paired members. When the
+member list is hidden, ordinary members can view their own profile, room administrators, and members
+who have posted in the group or channel. Their read receipts show aggregate counts only.
 
 ```bash
 pnpm install --frozen-lockfile

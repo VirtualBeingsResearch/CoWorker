@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
+import { messageAuthor, rosterHidden, rosterMembers, type ProfileSource } from './memberProfile.js'
+import { MemberProfileButton } from './memberProfileCard.js'
 import { ReadReceipts } from './receipts.js'
 import { useReadCursor } from './readCursor.js'
 import { Check, Confirm, Feedback, Label, RoomSection, useOperation } from './ui.js'
@@ -34,6 +36,7 @@ type ChatProps = Pick<RoomsPanelProps, 'renderAttachments' | 'uploadAttachment'>
     trackSend: (sending: boolean) => void
     readVisible: boolean
     onRead: (id: string) => void
+    onProfile: (source: ProfileSource) => void
   }
 
 type ComposerProps = ChatProps & {
@@ -43,8 +46,7 @@ type ComposerProps = ChatProps & {
 }
 const writablePost = (room: RoomView) =>
   room.kind !== 'space' && (room.post_policy === 'all' || room.role !== 'member')
-const author = (message: RoomMessage) =>
-  message.speaker_name || `${message.speaker_actor}@${message.speaker_node_id}`
+const author = messageAuthor
 const authorId = (message: RoomMessage) => `${message.speaker_actor}@${message.speaker_node_id}`
 
 export function Chat(props: ChatProps) {
@@ -228,7 +230,9 @@ function Composer({
   drafts,
   setDraft,
   trackSend,
+  ownId,
 }: ComposerProps) {
+  const members = rosterMembers(room, ownId)
   const draftKey = thread ? threadKey(keyOf(room), thread.message_id) : roomKey(keyOf(room))
   const content = drafts.get(draftKey) ?? ''
   const [files, setFiles] = useState<File[]>([])
@@ -270,8 +274,10 @@ function Composer({
                 options: {
                   thread_root_id: thread?.message_id,
                   reply_to_id: quote?.message_id,
-                  mentions,
-                  mention_all: everyone,
+                  mentions: mentions.filter((id) =>
+                    members.some((member) => member.member_id === id),
+                  ),
+                  mention_all: room.role !== 'member' && everyone,
                   attachmentIds,
                 },
               },
@@ -311,13 +317,13 @@ function Composer({
           onChange={(event) => setDraft(draftKey, event.currentTarget.value)}
         />
       </Label>
-      {room.members.length > 0 && (
+      {members.length > 0 && (
         <details>
           <summary>{t('rooms.chat.mentions')}</summary>
           <Label title={t('rooms.chat.mentions')}>
             <select
               multiple
-              size={Math.min(5, room.members.length)}
+              size={Math.min(5, members.length)}
               value={mentions}
               disabled={op.pending}
               onChange={(event) =>
@@ -326,7 +332,7 @@ function Composer({
                 )
               }
             >
-              {room.members.map((member) => (
+              {members.map((member) => (
                 <option key={member.member_id} value={member.member_id}>
                   {member.member_id}
                 </option>
@@ -437,9 +443,11 @@ function Message({
       data-cwi-received={own || recalled ? undefined : message.message_id}
     >
       <div className="cwr-row">
-        <strong>
-          <bdi>{author(message)}</bdi>
-        </strong>
+        <MemberProfileButton
+          name={author(message)}
+          onOpen={() => props.onProfile({ messageId: message.message_id })}
+          t={t}
+        />
         {author(message) !== authorId(message) && (
           <small className="cwim-muted">
             <bdi>{authorId(message)}</bdi>
@@ -661,7 +669,9 @@ function Search({
   call,
   format,
   select,
+  ownId,
 }: ChatProps & { select: (message: RoomMessage) => void }) {
+  const members = rosterMembers(room, ownId)
   const [results, setResults] = useState<RoomMessage[]>()
   const op = useOperation(t)
   return (
@@ -671,7 +681,7 @@ function Search({
         onSubmit={(event) => {
           event.preventDefault()
           const form = new FormData(event.currentTarget)
-          const member = room.members.find((entry) => entry.member_id === form.get('member'))
+          const member = members.find((entry) => entry.member_id === form.get('member'))
           const from = String(form.get('from') ?? '')
           const to = String(form.get('to') ?? '')
           setResults(undefined)
@@ -685,7 +695,7 @@ function Search({
                   query: form.get('query'),
                   speaker_actor: member?.actor,
                   speaker_node_id: member?.node_id,
-                  tag_id: form.get('tag') || undefined,
+                  tag_id: rosterHidden(room) ? undefined : form.get('tag') || undefined,
                   from: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
                   to: to ? new Date(`${to}T23:59:59.999`).toISOString() : undefined,
                   has_attachments: form.has('attachments'),
@@ -708,14 +718,14 @@ function Search({
           <Label title={t('rooms.search.actor')}>
             <select name="member">
               <option value="">{t('rooms.search.all')}</option>
-              {room.members.map((member) => (
+              {members.map((member) => (
                 <option key={member.member_id} value={member.member_id}>
                   {member.member_id}
                 </option>
               ))}
             </select>
           </Label>
-          {!!room.tags.length && (
+          {!rosterHidden(room) && !!room.tags.length && (
             <Label title={t('rooms.search.tag')}>
               <select name="tag">
                 <option value="">{t('rooms.search.all')}</option>
