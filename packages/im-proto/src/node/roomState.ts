@@ -4,6 +4,7 @@ import {
   IM_NODE_ID_PATTERN,
   type ImNodeIdentityPublic,
   type PeerMigrationNotice,
+  type PeerRoomMigrationRejection,
   type PeerRoomEventPayload,
   type PeerRoomPostPayload,
   type SignedInviteTicket,
@@ -101,6 +102,8 @@ export interface RoomInfo extends RoomPolicies {
   updated_at: number
 }
 export interface RoomView extends RoomInfo {
+  /** Most recent migration refusal for this Owner, if any. */
+  migration_rejection?: PeerRoomMigrationRejection
   /** Host retirement deadline disclosed only to the room owner. */
   eviction_at?: number
   /** The Host has stopped accepting room writes. */
@@ -144,6 +147,7 @@ export interface RoomRecord extends RoomInfo {
   migration?: PeerMigrationNotice
   migration_pending?: PeerMigrationNotice
   migration_imported?: PeerMigrationNotice
+  migration_rejections?: Array<PeerRoomMigrationRejection & { owner_member_id: string }>
   eviction_at?: number
   quota_bytes?: number
   deleted?: boolean
@@ -270,6 +274,7 @@ export function viewOf(room: RoomRecord, member: ActorMember, withMessages = tru
     migration: _migration,
     migration_pending: _pending,
     migration_imported: _imported,
+    migration_rejections,
     eviction_at,
     space_access,
     managed_links: _managed_links,
@@ -288,8 +293,14 @@ export function viewOf(room: RoomRecord, member: ActorMember, withMessages = tru
       m.member_id === member.member_id ||
       messages.some((msg) => msg.speaker_node_id === m.node_id && msg.speaker_actor === m.actor),
   )
+  const rejection =
+    member.member_id === room.owner_member_id && member.role === 'owner'
+      ? migration_rejections?.findLast((entry) => entry.owner_member_id === member.member_id)
+      : undefined
+  const { owner_member_id: _rejectedOwner, ...rejectionDetails } = rejection ?? {}
   return structuredClone({
     ...info,
+    ...(rejection ? { migration_rejection: rejectionDetails as PeerRoomMigrationRejection } : {}),
     ...(member.role === 'owner' && eviction_at !== undefined ? { eviction_at } : {}),
     ...(space_access && member.member_id !== room.owner_member_id
       ? { space_access_expires_at: space_access.expires_at }

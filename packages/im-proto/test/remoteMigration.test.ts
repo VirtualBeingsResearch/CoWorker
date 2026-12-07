@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { roomRelayScope, roomAllowsMultiHop } from '../src/node/roomRelay.js'
 import { RoomService } from '../src/node/rooms.js'
 import { MemoryStorage } from '../src/storage/memory.js'
 import {
@@ -25,11 +26,16 @@ async function fixture() {
   )
   const services = new Map<string, RoomService>()
   const sourceStorage = new MemoryStorage()
+  const destinationStorage = new MemoryStorage()
+  const ownerStorage = new MemoryStorage()
+  const notifications: Array<{ node: string; type: string; details?: Record<string, unknown> }> = []
   const route = {
     destinationPaired: true,
     holdAck: false,
     holdImport: false,
     failImport: false,
+    holdRejection: false,
+    ownerOffline: false,
   }
   const sent: Array<{ target: string; envelope: PeerEnvelope }> = []
   const heldAcks: PeerEnvelope[] = []
@@ -39,6 +45,11 @@ async function fixture() {
       identity,
       storage,
       now: () => now,
+      events: {
+        publish: async (event) => {
+          notifications.push({ ...event, node: identity.node_id })
+        },
+      },
       resolvePeer: async (node) => {
         const peer = [owner!, source!, destination!, member!].find((p) => p.node_id === node)
         return peer && publicImIdentity(peer)
@@ -81,6 +92,13 @@ async function fixture() {
     )
     expect(await verifyEnvelope(envelope, publicImIdentity(identity), { nowMs: now })).toBe(true)
     sent.push({ target, envelope })
+    if (route.ownerOffline && target === owner!.node_id) return
+    if (
+      route.holdRejection &&
+      type === 'peer.room.action_ack' &&
+      (payload as { result?: { migration_rejection?: unknown } }).result?.migration_rejection
+    )
+      return
     if (route.holdAck && type === 'peer.room.migration_ack') {
       heldAcks.push(envelope)
       return
@@ -94,9 +112,9 @@ async function fixture() {
     }
     await services.get(target)!.receive(envelope)
   }
-  const ownerRooms = await open(owner!)
+  const ownerRooms = await open(owner!, ownerStorage)
   const sourceRooms = await open(source!, sourceStorage)
-  const destinationRooms = await open(destination!)
+  const destinationRooms = await open(destination!, destinationStorage)
   const memberRooms = await open(member!)
   const create = (
     id: string,
@@ -176,6 +194,8 @@ async function fixture() {
       member: member!.node_id,
     },
     ownerRooms,
+    notifications,
+    destinationStorage,
     sourceRooms,
     destinationRooms,
     memberRooms,
@@ -191,6 +211,11 @@ async function fixture() {
     join,
     imports,
     reopenSource: () => open(source!, sourceStorage),
+    reopenDestination: () => open(destination!, destinationStorage),
+    reopenOwner: () => open(owner!, ownerStorage),
+    destinationIdentity: publicImIdentity(destination!),
+    sendDestination: (target: string, type: PeerEventType, payload: unknown) =>
+      send(destination!, target, type, payload),
     sendMember: (target: string, type: PeerEventType, payload: unknown) =>
       send(member!, target, type, payload),
   }
@@ -403,4 +428,164 @@ it('serializes pending migrations against same-Host Space attachment', async () 
     })
   }
   expect(f.imports()).toHaveLength(1)
+})
+
+it('reports a definitive collision and permits a fresh, authenticated migration', async () => {
+  const f = await fixture()
+  await f.create(oldRoomId)
+  await f.destinationRooms.create({
+    room_id: newRoomId,
+    name: 'Existing room',
+    actor: 'default',
+    kind: 'group',
+  })
+  expect(await f.request()).toMatchObject({
+    status: 'rejected',
+    error_code: 'migration_destination_conflict',
+  })
+  expect(f.notifications.filter(({ type }) => type === 'room.migration_rejected')).toMatchObject([
+    {
+      node: f.ids.owner,
+      details: { error_code: 'migration_destination_conflict', new_room_id: newRoomId },
+    },
+  ])
+  expect(await f.post(f.ownerRooms, f.ids.source, oldRoomId, 'Writes resumed')).toMatchObject({
+    seq: 1,
+  })
+  const params = { new_room_id: 'fresh-room', new_host_node_id: f.ids.destination }
+  expect(await f.request({ params })).toMatchObject({
+    status: 'accepted',
+    result: { migration_status: 'migrated' },
+  })
+  expect((await f.sourceRooms.listHosted())[0]?.migration?.new_room_id).toBe(params.new_room_id)
+})
+
+it('persists a no-import decision, restores an offline Owner notice, and ignores invalid and stale receipts', async () => {
+  const f = await fixture()
+  await f.create(oldRoomId)
+  await f.join(f.memberRooms, f.ids.member)
+  await f.destinationRooms.create({
+    room_id: newRoomId,
+    name: 'Existing room',
+    actor: 'default',
+    kind: 'group',
+  })
+  f.route.holdRejection = true
+  expect(await f.request()).toMatchObject({
+    status: 'accepted',
+    result: { migration_status: 'pending' },
+  })
+  expect(await f.post(f.ownerRooms, f.ids.source, oldRoomId, 'Ambiguous collision')).toMatchObject({
+    error_code: 'migration_pending',
+  })
+  const findReceipt = () =>
+    f.sent.findLast(
+      ({ envelope }) =>
+        envelope.type === 'peer.room.action_ack' &&
+        (envelope.payload as { result?: { migration_rejection?: unknown } }).result
+          ?.migration_rejection,
+    )!.envelope
+  const receipt = findReceipt().payload as {
+    result: {
+      old_room_id: string
+      migration_rejection: {
+        migration_signature: string
+        migration_version: number
+        new_room_id: string
+      }
+    }
+  }
+  expect(
+    roomAllowsMultiHop(
+      roomRelayScope('peer.room.action_ack', receipt, f.ids.destination, [f.ids.source]),
+      (room, host) => (room === oldRoomId && host === f.ids.source ? false : undefined),
+    ),
+  ).toBe(false)
+  f.route.holdRejection = false
+  await f.sendMember(f.ids.source, 'peer.room.action_ack', receipt)
+  await f.sendDestination(f.ids.source, 'peer.room.action_ack', {
+    ...receipt,
+    result: {
+      ...receipt.result,
+      migration_rejection: { ...receipt.result.migration_rejection, migration_version: 2 },
+    },
+  })
+  expect(await f.post(f.ownerRooms, f.ids.source, oldRoomId, 'Still frozen')).toMatchObject({
+    error_code: 'migration_pending',
+  })
+  await f.destinationStorage.delete(`rooms:v1:host:${newRoomId}`)
+  const destination = await f.reopenDestination()
+  const source = await f.reopenSource()
+  f.route.ownerOffline = true
+  await destination.receive(f.imports()[0]!.envelope)
+  expect(await destination.listHosted()).toEqual([])
+  f.route.ownerOffline = false
+  const owner = await f.reopenOwner()
+  expect(await owner.sync(oldRoomId, f.ids.source, 'default')).toMatchObject({ status: 'accepted' })
+  expect(await f.post(owner, f.ids.source, oldRoomId, 'Restart recovered')).toMatchObject({
+    seq: 1,
+  })
+  const rejected = () => f.notifications.filter(({ type }) => type === 'room.migration_rejected')
+  expect(rejected()).toMatchObject([
+    {
+      node: f.ids.owner,
+      details: { migration_signature: receipt.result.migration_rejection.migration_signature },
+    },
+  ])
+  expect(
+    f.memberRooms.peek(oldRoomId, f.ids.source, 'default')?.migration_rejection,
+  ).toBeUndefined()
+  expect(await f.request({ requester: owner })).toMatchObject({
+    error_code: 'migration_destination_conflict',
+  })
+  f.route.holdAck = true
+  const params = { new_room_id: 'fresh-room', new_host_node_id: f.ids.destination }
+  expect(await f.request({ requester: owner, params })).toMatchObject({
+    result: { migration_status: 'pending' },
+  })
+  expect(await source.receive(findReceipt())).toBe(false)
+  await f.sendDestination(f.ids.source, 'peer.room.migration_ack', {
+    old_room_id: oldRoomId,
+    new_room_id: params.new_room_id,
+    migration_version: 1,
+    connected_mode: 'direct',
+  })
+  expect((await source.listHosted())[0]?.migration).toBeUndefined()
+  expect(await source.receive(f.heldAcks[0]!)).toBe(true)
+  expect(await source.receive(findReceipt())).toBe(false)
+  expect((await source.listHosted())[0]?.migration?.new_room_id).toBe(params.new_room_id)
+  await f.reopenOwner()
+  expect(rejected()).toHaveLength(1)
+})
+
+it('returns the exact collision code to a local Owner and resumes writes', async () => {
+  const f = await fixture()
+  await f.sourceRooms.create({
+    room_id: oldRoomId,
+    name: 'Local room',
+    actor: 'default',
+    kind: 'group',
+  })
+  await f.destinationRooms.create({
+    room_id: newRoomId,
+    name: 'Existing room',
+    actor: 'default',
+    kind: 'group',
+  })
+  await expect(
+    f.sourceRooms.migrate(
+      oldRoomId,
+      'default',
+      newRoomId,
+      f.destinationIdentity,
+      [hostEndpoint],
+      true,
+    ),
+  ).rejects.toMatchObject({ code: 'migration_destination_conflict' })
+  expect(await f.post(f.sourceRooms, f.ids.source, oldRoomId, 'Writes resumed')).toMatchObject({
+    seq: 1,
+  })
+  expect(f.notifications.filter(({ type }) => type === 'room.migration_rejected')).toMatchObject([
+    { node: f.ids.source, details: { error_code: 'migration_destination_conflict' } },
+  ])
 })

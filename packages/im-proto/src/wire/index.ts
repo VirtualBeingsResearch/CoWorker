@@ -237,7 +237,21 @@ export interface PeerRoomMigrationAckPayload {
   new_room_id: string
   migration_version: number
   connected_mode: 'direct' | 'via_old_host'
+  migration_signature?: string
 }
+
+export interface PeerMigrationRejection {
+  migration_signature: string
+  migration_version: number
+  new_room_id: string
+  new_host_node_id: string
+  error_code: 'migration_destination_conflict'
+}
+
+export interface PeerRoomMigrationRejection extends PeerMigrationRejection {
+  rejected_at: number
+}
+
 export interface PeerDmPayload {
   dm_id: string
   from_actor: string
@@ -1212,6 +1226,18 @@ function validateInviteTicket(value: unknown): value is SignedInviteTicket {
     return false
   return Date.parse(item['expires_at']) > Date.parse(item['issued_at'])
 }
+export function isMigrationRejection(value: unknown): value is PeerMigrationRejection {
+  const item = record(value)
+  return Boolean(
+    item &&
+    signatureIsValid(item['migration_signature']) &&
+    validInteger(item['migration_version'], 1) &&
+    validRoomId(item['new_room_id']) &&
+    validNodeId(item['new_host_node_id']) &&
+    item['error_code'] === 'migration_destination_conflict',
+  )
+}
+
 function validateMigrationNotice(value: unknown): value is PeerMigrationNotice {
   const item = record(value)
   return Boolean(
@@ -1403,7 +1429,8 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
         validRoomId(item['old_room_id']) &&
         validRoomId(item['new_room_id']) &&
         validInteger(item['migration_version'], 1) &&
-        ['direct', 'via_old_host'].includes(String(item['connected_mode']))
+        ['direct', 'via_old_host'].includes(String(item['connected_mode'])) &&
+        (item['migration_signature'] === undefined || signatureIsValid(item['migration_signature']))
       )
     case 'peer.room.dm':
       return (

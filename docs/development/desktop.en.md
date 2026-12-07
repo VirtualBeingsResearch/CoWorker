@@ -12,6 +12,9 @@
 Open **Coworker IM** in the DSH sidebar. The conversation list brings together direct messages, groups,
 channels, Spaces, and voice rooms. As an independent human IM node, DSH can message CoWorker's `main`
 and exposed sprite actors. Open Pairing and **CoWorker Workbench** from the same panel.
+A group opens to its message history, with text and attachments available in the composer at the
+bottom. Search messages from the header or open **Group details** to see announcements, members,
+and the management options available to your role.
 Unread dots for direct messages and rooms are stored in the current browser. A message is marked as
 read locally after it stays visible in the foreground for 350 ms. Local room reminders also work
 when shared read receipts are disabled. Click **⋯**, right-click or touch and hold a conversation
@@ -43,7 +46,10 @@ it has not joined them. Confirm retirement to start a seven-day grace period. Th
 the deadline in the conversation and system inbox and can open the migration form from the notice.
 A remote Owner can move the room to their own DSH node or choose another host-capable node. The
 current Host must be paired with the destination. The room switches Hosts after the destination
-confirms. After the deadline, the room becomes read-only and retains its history.
+confirms. If the destination reports that the room ID is already in use, the current Host ends that
+attempt and the Owner can reopen the migration form from the system inbox. An offline destination
+leaves the request awaiting confirmation. After the deadline, the room becomes read-only and retains
+its history.
 
 ### Connectivity and attachments
 

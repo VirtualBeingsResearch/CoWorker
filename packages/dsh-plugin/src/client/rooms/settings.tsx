@@ -4,6 +4,7 @@ import { ChildSpaceBinding } from './spaceManagement.js'
 import { Check, Confirm, Label, RoomSection } from './ui.js'
 import {
   succeeded,
+  type MigrationAttempt,
   type RoomAction,
   type RoomPeer,
   type RoomTranslate,
@@ -184,51 +185,69 @@ export function Migration({
   peers,
   remote = false,
   feedback,
+  attempt,
+  saveAttempt,
+  trackSend,
+  wasRejected,
   t,
   action,
 }: {
   peers: readonly RoomPeer[]
   remote?: boolean
   feedback?: string
+  attempt?: MigrationAttempt
+  saveAttempt: (attempt: MigrationAttempt) => void
+  trackSend: (sending: boolean) => void
+  wasRejected: (nodeId: string, roomId: string) => boolean
   t: RoomTranslate
   action: RoomAction
 }) {
-  const [targetId, setTarget] = useState('')
+  const [targetId, setTarget] = useState(attempt?.nodeId ?? '')
   const [pending, setPending] = useState(false)
-  const [state, setState] = useState<'queued' | 'requested' | 'migrated'>()
   const statusRef = useRef<HTMLParagraphElement>(null)
-  const request = useRef<{ nodeId: string; roomId: string } | undefined>(undefined)
   const running = useRef(false)
   const target = peers.find((peer) => peer.nodeId === targetId)
+  const rejected =
+    attempt && (attempt.status === 'conflict' || wasRejected(attempt.nodeId, attempt.roomId))
+  const activeState = rejected ? undefined : attempt?.status
   if (!peers.length) return null
 
   async function submit(nodeId: string) {
-    if (running.current || state === 'migrated') return
-    if (request.current?.nodeId !== nodeId)
-      request.current = { nodeId, roomId: crypto.randomUUID() }
+    if (running.current || activeState === 'migrated') return
+    const roomId = !rejected && attempt?.nodeId === nodeId ? attempt.roomId : crypto.randomUUID()
+    const request = { nodeId, roomId }
     running.current = true
+    saveAttempt({ ...request, status: activeState })
     setPending(true)
-    statusRef.current?.focus()
+    trackSend(true)
+    requestAnimationFrame(() => statusRef.current?.focus())
     try {
       const result = await action('room.migrate', {
-        new_room_id: request.current.roomId,
+        new_room_id: roomId,
         new_host_node_id: nodeId,
       })
       if (!succeeded(result)) {
-        if (result) setState(undefined)
+        if (result)
+          saveAttempt({
+            ...request,
+            status: result.error_code === 'migration_destination_conflict' ? 'conflict' : undefined,
+          })
         return
       }
       const status = result?.result?.migration_status
-      setState(
-        status === 'migrated'
-          ? 'migrated'
-          : status === 'pending' || result?.notice
-            ? 'requested'
-            : 'queued',
-      )
+      saveAttempt({
+        ...request,
+        status:
+          status === 'migrated'
+            ? 'migrated'
+            : status === 'pending' || result?.notice
+              ? 'requested'
+              : 'queued',
+      })
     } finally {
       running.current = false
       setPending(false)
+      trackSend(false)
     }
   }
 
@@ -241,7 +260,7 @@ export function Migration({
         <Label title={t('rooms.settings.newHost')}>
           <select
             value={target?.nodeId ?? ''}
-            disabled={pending || state !== undefined}
+            disabled={pending || activeState !== undefined}
             onChange={(event) => setTarget(event.currentTarget.value)}
           >
             <option value="" />
@@ -255,20 +274,22 @@ export function Migration({
         <p tabIndex={-1} ref={statusRef} className="cwr-feedback" role="status">
           {pending
             ? t('rooms.working')
-            : state === 'migrated'
-              ? t('rooms.settings.migrateConfirmed')
-              : state === 'requested'
-                ? t('rooms.settings.migrateRequested')
-                : state === 'queued'
-                  ? t('rooms.settings.migrateQueued')
-                  : feedback}
+            : rejected
+              ? t('rooms.err.migrationConflict')
+              : activeState === 'migrated'
+                ? t('rooms.settings.migrateConfirmed')
+                : activeState === 'requested'
+                  ? t('rooms.settings.migrateRequested')
+                  : activeState === 'queued'
+                    ? t('rooms.settings.migrateQueued')
+                    : feedback}
         </p>
-        {remote && state && state !== 'migrated' && target && !pending && (
+        {remote && activeState && activeState !== 'migrated' && target && !pending && (
           <button type="button" className="cwim-button" onClick={() => void submit(target.nodeId)}>
             {t('rooms.settings.migrateRetry')}
           </button>
         )}
-        {target && !pending && !state && (
+        {target && !pending && !activeState && (
           <Confirm
             key={target.nodeId}
             label={t('rooms.settings.migrate')}

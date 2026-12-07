@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { projectInbox } from '../src/client/inboxProjection.js'
+import { projectInbox, rejectedMigration } from '../src/client/inboxProjection.js'
 import type { InboxRow, RoomInvite, RoomView } from '../src/client/rooms/types.js'
 
 const room = (host: string, name = host): RoomView =>
@@ -47,6 +47,27 @@ function migrate(from: string, to: string, id = `${from}-${to}`): InboxRow {
 }
 
 describe('unified inbox notification projection', () => {
+  it('matches a migration conflict only to the exact source room, destination and Owner', () => {
+    const source = { ...room('source'), role: 'owner' as const }
+    const event: InboxRow = {
+      ...notice('collision', 'source'),
+      type: 'room.migration_rejected',
+      details: {
+        error_code: 'migration_destination_conflict',
+        new_host_node_id: 'next',
+        new_room_id: 'new-id',
+      },
+    }
+    const attempt = { hostNodeId: 'next', roomId: 'new-id' }
+    expect(rejectedMigration([event], source, attempt)).toBe(true)
+    expect(rejectedMigration([event], source, { ...attempt, roomId: 'second-id' })).toBe(false)
+    expect(rejectedMigration([event], source, { ...attempt, hostNodeId: 'other' })).toBe(false)
+    expect(rejectedMigration([event], { ...source, host_node_id: 'other' }, attempt)).toBe(false)
+    const member = { ...source, role: 'member' as const }
+    expect(rejectedMigration([event], member, attempt)).toBe(false)
+    expect(projectInbox({ events: [event], rooms: [source], invites: [] }).inboxCount).toBe(1)
+    expect(projectInbox({ events: [event], rooms: [member], invites: [] }).entries).toEqual([])
+  })
   it('prioritizes an active Owner retirement without a second alert in the inbox', () => {
     const deadline = 100_000
     const owner = { ...room('owner-host'), role: 'owner' as const, eviction_at: deadline }

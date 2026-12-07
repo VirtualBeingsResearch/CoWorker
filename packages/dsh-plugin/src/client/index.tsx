@@ -24,7 +24,7 @@ import {
   useRoomDirectory,
   type RoomsPanelProps,
 } from './rooms/index.js'
-import { keyOf } from './rooms/types.js'
+import { keyOf, type MigrationAttempt } from './rooms/types.js'
 import { projectInbox } from './inboxProjection.js'
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
 import { conversationLocale } from './conversationLocale.js'
@@ -361,6 +361,9 @@ function ImWorkspace({
   const [selection, setSelection] = useState('')
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list')
   const [drafts, setDrafts] = useState(emptyDrafts)
+  const [migrationAttempts, setMigrationAttempts] = useState(
+    () => new Map<string, MigrationAttempt>(),
+  )
   const [sendStates, setSendStates] = useState(
     () => new Map<string, { sending: boolean; error?: ErrorCode }>(),
   )
@@ -805,7 +808,7 @@ function ImWorkspace({
             (row) =>
               row.kind !== 'direct' && (
                 <div
-                  className="cwr"
+                  className={row.kind === 'group' ? 'cwr cwr-group-frame' : 'cwr'}
                   key={row.key}
                   ref={keyOf(row.room) === exposedRoom ? roomNoticeSurface : undefined}
                   hidden={row.key !== selectedKey}
@@ -813,6 +816,11 @@ function ImWorkspace({
                   <RoomDetail
                     {...roomProps}
                     room={row.room}
+                    inbox={inbox}
+                    migrationAttempt={migrationAttempts.get(row.key)}
+                    saveMigrationAttempt={(attempt) =>
+                      setMigrationAttempts((current) => new Map(current).set(row.key, attempt))
+                    }
                     shortcut={roomShortcut?.key === row.key ? roomShortcut : undefined}
                     onShortcutHandled={clearRoomShortcut}
                     rooms={rooms}

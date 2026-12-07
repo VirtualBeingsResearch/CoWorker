@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ConversationAvatar } from '../conversationList.js'
 import type { RoomDrafts } from '../conversations.js'
+import { rejectedMigration } from '../inboxProjection.js'
 import {
   allowsRoomDm,
   canOpenRoomDm,
@@ -27,6 +29,7 @@ import {
   migrationTargets,
   targetOf,
   type FormatDate,
+  type MigrationAttempt,
   type RoomCall,
   type RoomInvite,
   type RoomKind,
@@ -249,6 +252,9 @@ export function CreateRoom({
 type DetailProps = RoomsPanelProps &
   RoomDrafts & {
     room: RoomView
+    inbox: readonly InboxRow[]
+    migrationAttempt?: MigrationAttempt
+    saveMigrationAttempt: (attempt: MigrationAttempt) => void
     shortcut?: { pane: 'open' | 'manage' | 'invite' | 'migration' }
     onShortcutHandled: (shortcut: NonNullable<DetailProps['shortcut']>) => void
     rooms: RoomView[]
@@ -274,6 +280,12 @@ export function RoomDetail(props: DetailProps) {
     props
   const heading = useId()
   const [pane, setPane] = useState<Pane>('main')
+  const [groupSearchOpen, setGroupSearchOpen] = useState(false)
+  const group = room.kind === 'group'
+  const groupDetailsButton = useRef<HTMLButtonElement>(null)
+  const groupSearchButton = useRef<HTMLButtonElement>(null)
+  const groupBackButton = useRef<HTMLButtonElement>(null)
+  const groupAnnouncement = useRef<HTMLElement>(null)
   const [profileSource, setProfileSource] = useState<ProfileSource>()
   const op = useOperation(t)
   const sync = useOperation(t)
@@ -316,7 +328,8 @@ export function RoomDetail(props: DetailProps) {
     setShortcutDenied(denied)
     if ((shortcut.pane === 'manage' || shortcut.pane === 'invite') && !denied)
       setPane(shortcut.pane)
-    if (shortcut.pane === 'migration') setPane('main')
+    if (shortcut.pane === 'migration') setPane(group || deadline === undefined ? 'manage' : 'main')
+    if (shortcut.pane === 'open' && group) setPane('main')
     const focusFrame = requestAnimationFrame(() => {
       if (shortcut.pane === 'migration') {
         const form = roomHeader.current?.querySelector<HTMLDetailsElement>('[data-room-migration]')
@@ -339,7 +352,7 @@ export function RoomDetail(props: DetailProps) {
       onShortcutHandled(shortcut)
     })
     return () => cancelAnimationFrame(focusFrame)
-  }, [shortcut, readVisible, showInvite, onShortcutHandled])
+  }, [shortcut, readVisible, showInvite, onShortcutHandled, deadline, group])
   const privateNames = useMemo(() => rosterNames(room), [room])
   const privateAddress = ({ actorId, peerNodeId }: RoomDmScope) => `${actorId}@${peerNodeId}`
   const privateName = (scope: RoomDmScope) =>
@@ -419,47 +432,139 @@ export function RoomDetail(props: DetailProps) {
   if (showInvite) menu.push({ pane: 'invite', label: t('rooms.invite') })
   if (showPrivate) menu.splice(2, 0, { pane: 'private', label: t('rooms.dm.tab') })
   if (room.kind !== 'space') menu.push({ pane: 'extensions', label: t('rooms.ext.title') })
+  const title = alias || room.name
+  const groupChat = group && activePane === 'main'
+  const syncButton = (
+    <button
+      type="button"
+      className="cwim-button"
+      disabled={sync.pending}
+      onClick={() =>
+        void sync.run(async (signal) => {
+          const result = await call<RoomOutcome>('syncRoom', target, signal)
+          if (!signal.aborted) reload()
+          return result
+        })
+      }
+    >
+      {t(sync.pending ? 'rooms.working' : 'rooms.sync')}
+    </button>
+  )
   return (
-    <section className="cwr-stack" aria-labelledby={heading}>
-      <header className="cwr-stack" ref={roomHeader}>
+    <section className={group ? 'cwr-stack cwr-group-room' : 'cwr-stack'} aria-labelledby={heading}>
+      <header className={group ? 'cwr-stack cwr-group-header' : 'cwr-stack'} ref={roomHeader}>
         <div className="cwr-row cwr-header">
-          <h3 id={heading} ref={roomHeading} tabIndex={-1}>
-            <bdi>{alias || room.name}</bdi>
-          </h3>
-          <span className="cwr-room-role">
-            {t(`rooms.kind.${room.kind}`)} ·{' '}
-            {t('rooms.yourRole', { role: t(`rooms.role.${room.role}`) })}
-          </span>
-          <button
-            type="button"
-            className="cwim-button"
-            disabled={sync.pending}
-            onClick={() =>
-              void sync.run(async (signal) => {
-                const result = await call<RoomOutcome>('syncRoom', target, signal)
-                if (!signal.aborted) reload()
-                return result
-              })
-            }
-          >
-            {t(sync.pending ? 'rooms.working' : 'rooms.sync')}
-          </button>
+          {group && !groupChat && (
+            <button
+              ref={groupBackButton}
+              type="button"
+              className="cwi-action"
+              onClick={() => {
+                setPane('main')
+                requestAnimationFrame(() => groupDetailsButton.current?.focus())
+              }}
+            >
+              <span aria-hidden="true">‹ </span>
+              {t('rooms.chat.backToChat')}
+            </button>
+          )}
+          {group && <ConversationAvatar kind="group" title={title} />}
+          <div className={group ? 'cwr-group-title' : undefined}>
+            <h3 id={heading} ref={roomHeading} tabIndex={-1}>
+              <bdi>{title}</bdi>
+            </h3>
+            {group && (
+              <p className="cwim-muted">{t('rooms.members', { count: room.member_count })}</p>
+            )}
+          </div>
+          {groupChat ? (
+            <div className="cwr-row cwr-group-actions">
+              {unreadPrivate && showPrivate && (
+                <button
+                  type="button"
+                  className="cwi-action"
+                  onClick={() => {
+                    setPane('private')
+                    requestAnimationFrame(() => privateHeading.current?.focus())
+                  }}
+                >
+                  {t('rooms.dm.tab')}
+                  <span className="cwr-dm-unread" role="img" aria-label={t('rooms.dm.unread')} />
+                </button>
+              )}
+              <button
+                ref={groupSearchButton}
+                type="button"
+                className="cwi-action"
+                aria-expanded={groupSearchOpen}
+                onClick={() => setGroupSearchOpen((open) => !open)}
+              >
+                {t('rooms.search.title')}
+              </button>
+              <button
+                ref={groupDetailsButton}
+                type="button"
+                className="cwi-action"
+                onClick={() => {
+                  setGroupSearchOpen(false)
+                  setPane('members')
+                  requestAnimationFrame(() => groupBackButton.current?.focus())
+                }}
+              >
+                {t('rooms.chat.details')}
+              </button>
+            </div>
+          ) : (
+            <>
+              <span className="cwr-room-role">
+                {t(`rooms.kind.${room.kind}`)} ·{' '}
+                {t('rooms.yourRole', { role: t(`rooms.role.${room.role}`) })}
+              </span>
+              {syncButton}
+            </>
+          )}
         </div>
-        <p className="cwim-muted cwr-room-identity">
-          {t('rooms.host')}: <bdi title={room.host_node_id}>{hostLabel}</bdi>
-          <span aria-hidden="true"> · </span>
-          {t('rooms.owner')}: <bdi>{room.owner_member_id}</bdi>
-        </p>
-        {deadline !== undefined && (
+        {!groupChat && (
+          <p className="cwim-muted cwr-room-identity">
+            {t('rooms.host')}: <bdi title={room.host_node_id}>{hostLabel}</bdi>
+            <span aria-hidden="true"> · </span>
+            {t('rooms.owner')}: <bdi>{room.owner_member_id}</bdi>
+          </p>
+        )}
+        {deadline !== undefined && (!group || !groupChat || !room.archived) && (
           <EvictionNotice {...{ deadline, countdown, t }} format={props.format} />
         )}
+        {groupChat && countdown && canMigrate && destinations.length > 0 && (
+          <button
+            type="button"
+            className="cwi-action cwr-group-migrate"
+            onClick={() => {
+              setPane('manage')
+              requestAnimationFrame(() => {
+                const form =
+                  roomHeader.current?.querySelector<HTMLDetailsElement>('[data-room-migration]')
+                if (!form) return
+                form.open = true
+                form.querySelector('summary')?.focus()
+              })
+            }}
+          >
+            {t('rooms.settings.migrate')}
+          </button>
+        )}
         {canMigrate && (
-          <div hidden={!countdown && activePane !== 'manage'}>
+          <div hidden={group ? activePane !== 'manage' : !countdown && activePane !== 'manage'}>
             {destinations.length > 0 ? (
               <Migration
                 peers={destinations}
                 remote={room.host_node_id !== localActor.nodeId}
                 feedback={migration.feedback}
+                attempt={props.migrationAttempt}
+                saveAttempt={props.saveMigrationAttempt}
+                trackSend={props.trackSend}
+                wasRejected={(nodeId, roomId) =>
+                  rejectedMigration(props.inbox, room, { hostNodeId: nodeId, roomId })
+                }
                 t={t}
                 action={(name, params) =>
                   migration.run(async (signal) => {
@@ -488,8 +593,26 @@ export function RoomDetail(props: DetailProps) {
             {t('rooms.unreachable')}
           </p>
         )}
-        {room.announcement?.content && (
-          <aside className="cwr-card">
+        {groupChat && room.announcement?.content && (
+          <button
+            type="button"
+            className="cwi-action cwr-group-announcement"
+            onClick={() => {
+              setGroupSearchOpen(false)
+              setPane('members')
+              requestAnimationFrame(() => groupAnnouncement.current?.focus())
+            }}
+          >
+            <strong>{t('rooms.settings.announcement')}</strong>
+            <bdi>{room.announcement.content}</bdi>
+          </button>
+        )}
+        {!groupChat && room.announcement?.content && (
+          <aside
+            ref={group ? groupAnnouncement : undefined}
+            tabIndex={group ? -1 : undefined}
+            className="cwr-card"
+          >
             <strong>{t('rooms.settings.announcement')}</strong>
             <p className="cwr-text" dir="auto">
               {room.announcement.content}
@@ -501,8 +624,8 @@ export function RoomDetail(props: DetailProps) {
             {t('rooms.err.forbidden')}
           </p>
         )}
-        <div className="cwr-row" ref={roomTabs}>
-          {menu.map((item) => (
+        <div className="cwr-row" ref={roomTabs} hidden={groupChat}>
+          {(group ? menu.filter((item) => item.pane !== 'main') : menu).map((item) => (
             <button
               className="cwim-button"
               type="button"
@@ -557,10 +680,13 @@ export function RoomDetail(props: DetailProps) {
           />
         )
       ) : (
-        <div hidden={activePane !== 'main'}>
+        <div className={group ? 'cwr-group-chat-slot' : undefined} hidden={activePane !== 'main'}>
           <Chat
             {...props}
             {...{ ownId, action }}
+            searchOpen={group ? groupSearchOpen : undefined}
+            onSearchOpenChange={group ? setGroupSearchOpen : undefined}
+            onSearchDismiss={group ? () => groupSearchButton.current?.focus() : undefined}
             readVisible={props.readVisible && activePane === 'main'}
             onProfile={setProfileSource}
           />

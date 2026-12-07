@@ -694,6 +694,62 @@ it('lets the remote Owner move a retiring DSH room to their own node', async () 
   ])
 }, 15000)
 
+it('restores writes after a DSH migration conflict and accepts a new destination ID', async () => {
+  const host = (await localHuman()).runtime
+  const owner = (await localHuman()).runtime
+  const hostId = host.identity().nodeId
+  const ownerId = owner.identity().nodeId
+  await host.addPairing(owner.identity().pairingCode)
+  await owner.addPairing(host.identity().pairingCode)
+  await owner.createRoom({ kind: 'group', name: 'Occupied', room_id: 'occupied-room' })
+  await owner.createRoom({ kind: 'group', name: 'Original', room_id: 'original-room' }, hostId)
+  const migrate = (newRoomId: string) =>
+    owner.roomAction('original-room', hostId, 'room.migrate', {
+      new_room_id: newRoomId,
+      new_host_node_id: ownerId,
+    })
+  const conflict = await migrate('occupied-room')
+  expect(conflict).toMatchObject({
+    status: 'rejected',
+    error_code: 'migration_destination_conflict',
+  })
+  await expect
+    .poll(async () =>
+      (await owner.listRoomInbox()).filter((event) => event.type === 'room.migration_rejected'),
+    )
+    .toMatchObject([
+      {
+        room_id: 'original-room',
+        host_node_id: hostId,
+        details: {
+          error_code: 'migration_destination_conflict',
+          new_room_id: 'occupied-room',
+          new_host_node_id: ownerId,
+        },
+      },
+    ])
+  expect(await owner.postRoom('original-room', hostId, 'Still writable')).toMatchObject({
+    status: 'accepted',
+  })
+  await owner.syncRoom('original-room', hostId)
+  expect(
+    (await owner.listRoomInbox()).filter((event) => event.type === 'room.migration_rejected'),
+  ).toHaveLength(1)
+  await migrate('replacement-room')
+  await expect
+    .poll(() => owner.listRooms())
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ room_id: 'occupied-room', name: 'Occupied', messages: [] }),
+        expect.objectContaining({
+          room_id: 'replacement-room',
+          name: 'Original',
+          messages: [expect.objectContaining({ content: 'Still writable' })],
+        }),
+      ]),
+    )
+}, 15000)
+
 it('automatically syncs a room moved while this DSH node was offline', async () => {
   let clock = Date.now()
   const now = () => clock

@@ -1,4 +1,4 @@
-import { IM_NODE_ID_PATTERN, type PeerEventType } from '../wire/index.js'
+import { IM_NODE_ID_PATTERN, isMigrationRejection, type PeerEventType } from '../wire/index.js'
 
 export interface RoomRelayScope {
   roomId: string
@@ -27,6 +27,17 @@ export function roomRelayScope(
   const ticket = type === 'peer.room.invite_delivery' ? object(fields.ticket) : undefined
   const notice = type === 'peer.room.migrated' ? object(fields.notice) : undefined
   const result = type === 'peer.room.action_ack' ? object(fields.result) : undefined
+  // Import ACKs correlate on the destination ID while the refusal concerns the source room.
+  if (
+    result &&
+    fields.ok === false &&
+    typeof result.old_room_id === 'string' &&
+    result.old_room_id &&
+    isMigrationRejection(result.migration_rejection) &&
+    fields.room_id === result.migration_rejection.new_room_id &&
+    origin === result.migration_rejection.new_host_node_id
+  )
+    return { roomId: result.old_room_id, hostNodeIds: [...new Set([origin, ...targets])] }
   const snapshot =
     type === 'peer.room.event'
       ? object(fields.view)

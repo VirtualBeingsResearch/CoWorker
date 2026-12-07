@@ -7,6 +7,8 @@ import {
   verifyInviteTicket,
   signMigrationNotice,
   verifyMigrationNotice,
+  isMigrationRejection,
+  type PeerMigrationRejection,
   validateImNodeIdentityPublic,
   type ImNodeIdentity,
   type ImNodeIdentityPublic,
@@ -90,7 +92,9 @@ const HOST = 'rooms:v1:host:',
   INVITE = 'rooms:v1:invite:',
   PENDING = 'rooms:v1:pending:',
   MOVED = 'rooms:v1:moved:',
-  EVICTION_NOTICE = 'rooms:v1:eviction-notice:'
+  EVICTION_NOTICE = 'rooms:v1:eviction-notice:',
+  MIGRATION_NO_IMPORT = 'rooms:v1:migration-no-import:',
+  MIGRATION_REJECTION_NOTICE = 'rooms:v1:migration-rejection-notice:'
 export interface RoomServiceOptions {
   identity: ImNodeIdentity
   storage: JsonKeyValueStore
@@ -267,7 +271,10 @@ export class RoomService {
       e.value.async = true
       this.pending.set(e.value.id, e.value)
     }
-    for (const view of this.views.values()) await this.publishEviction(view)
+    for (const view of this.views.values()) {
+      await this.publishEviction(view)
+      await this.publishMigrationRejection(view)
+    }
     for (const room of this.hosted.values()) {
       await this.publishHostedEviction(room)
       if (room.kind !== 'space') continue
@@ -628,7 +635,10 @@ export class RoomService {
       this.views.set(key, view)
       return true
     })
-    if (authoritative && accepted) await this.publishEviction(view)
+    if (authoritative && accepted) {
+      await this.publishEviction(view)
+      await this.publishMigrationRejection(view)
+    }
   }
   private async dropView(host: string, id: string, actor: string, version?: number) {
     const key = viewKey(host, id, actor)
@@ -677,12 +687,33 @@ export class RoomService {
       await this.options.storage.set(key, true)
     })
   }
+  private async publishMigrationRejection(view: RoomView) {
+    const { actor, host_node_id, room_id, migration_rejection: result } = view
+    if (
+      !this.options.events ||
+      view.role !== 'owner' ||
+      view.owner_member_id !== memberId(actor, this.node) ||
+      !this.actors.includes(actor) ||
+      !result
+    )
+      return
+    const key = `${MIGRATION_REJECTION_NOTICE}${viewKey(host_node_id, room_id, actor)}/${result.migration_signature}`
+    await this.locked(key, async () => {
+      if (await this.options.storage.get(key)) return
+      await this.emit('room.migration_rejected', room_id, { ...result, actor, host_node_id })
+      await this.options.storage.set(key, true)
+    })
+  }
   private async publishHostedEviction(room: RoomRecord) {
-    if (room.deleted || room.migration || room.eviction_at === undefined) return
+    if (room.deleted || room.migration) return
     const owner = this.activeMembers(room).find(
       (m) => m.member_id === room.owner_member_id && m.node_id === this.node,
     )
-    if (owner) await this.publishEviction(this.hostedView(room, owner, false))
+    if (owner) {
+      const view = this.hostedView(room, owner, false)
+      await this.publishEviction(view)
+      await this.publishMigrationRejection(view)
+    }
   }
   private async deliver(
     targets: string[],
@@ -1704,6 +1735,34 @@ export class RoomService {
     )
       delete v.eviction_at
     if (v.archived !== true) delete v.archived
+    const rejection = v.migration_rejection
+    if (
+      v.role !== 'owner' ||
+      v.owner_member_id !== memberId(actor, this.node) ||
+      !rejection ||
+      !isMigrationRejection(rejection) ||
+      !Number.isSafeInteger(rejection.rejected_at) ||
+      rejection.rejected_at <= 0
+    )
+      delete v.migration_rejection
+    else {
+      const {
+        migration_signature,
+        migration_version,
+        new_room_id,
+        new_host_node_id,
+        error_code,
+        rejected_at,
+      } = rejection
+      v.migration_rejection = {
+        migration_signature,
+        migration_version,
+        new_room_id,
+        new_host_node_id,
+        error_code,
+        rejected_at,
+      }
+    }
     const same = old && mode !== 'joined'
     v.messages = same ? old.messages.filter((m) => m.seq >= v.history_visible_from_seq) : []
     v.sync_after_seq = same
@@ -1805,14 +1864,16 @@ export class RoomService {
       'invalid_migration_snapshot',
     )
     requireMigratableTopology(snapshot)
+    const refusalKey = `${MIGRATION_NO_IMPORT}${from}/${req.room_id}/${notice.old_host_signature}`
     const imported = await this.locked(req.room_id, async () => {
       const existing = this.hosted.get(req.room_id)
-      if (existing) {
-        requireRoom(
-          existing.migration_imported?.old_host_signature === notice.old_host_signature,
-          'room_exists',
-        )
+      if (existing?.migration_imported?.old_host_signature === notice.old_host_signature)
         return existing
+      if (await this.options.storage.get(refusalKey)) return
+      if (existing) {
+        // Only the persisted collision decision can authorize the source to resume writes.
+        await this.options.storage.set(refusalKey, true)
+        return
       }
       const sourceOwner = snapshot.members.find((m) => m.member_id === snapshot.owner_member_id)
       requireRoom(sourceOwner, 'invalid_owner')
@@ -1899,12 +1960,32 @@ export class RoomService {
       }
       delete room.migration
       delete room.migration_pending
+      delete room.migration_rejections
       delete room.eviction_at
       room.room_state_version++
       addEvent(room, { event_type: 'member_changed', migration_imported: true }, this.now())
       await this.save(room)
       return room
     })
+    if (!imported) {
+      await this.deliver([from], 'peer.room.action_ack', {
+        action_id: req.action_id,
+        room_id: req.room_id,
+        ok: false,
+        error_code: 'migration_destination_conflict',
+        result: {
+          old_room_id: notice.old_room_id,
+          migration_rejection: {
+            migration_signature: notice.old_host_signature,
+            migration_version: notice.migration_version,
+            new_room_id: notice.new_room_id,
+            new_host_node_id: this.node,
+            error_code: 'migration_destination_conflict',
+          } satisfies PeerMigrationRejection,
+        },
+      })
+      return
+    }
     await this.options.rememberPeer?.(trusted, from)
     for (const actor of this.actors) {
       if (imported.members.some((m) => m.node_id === this.node && m.actor === actor))
@@ -1915,6 +1996,7 @@ export class RoomService {
       old_room_id: notice.old_room_id,
       new_room_id: notice.new_room_id,
       migration_version: notice.migration_version,
+      migration_signature: notice.old_host_signature,
       connected_mode: 'direct',
     })
     return imported
@@ -2126,6 +2208,7 @@ export class RoomService {
           }
           if (req.action === 'room.migration.import') {
             const imported = await this.importMigration(from, req)
+            if (!imported) return true
             await this.deliver([from], 'peer.room.action_ack', {
               action_id: req.action_id,
               room_id: req.room_id,
@@ -2311,6 +2394,22 @@ export class RoomService {
           return true
         }
         case 'peer.room.action_ack': {
+          const receipt = p.result as RoomData | undefined
+          const rejection = receipt?.migration_rejection
+          if (rejection !== undefined) {
+            if (
+              p.ok !== false ||
+              !isMigrationRejection(rejection) ||
+              p.room_id !== rejection.new_room_id ||
+              p.error_code !== rejection.error_code
+            )
+              return false
+            return await this.acceptMigrationRejection(
+              from,
+              roomId(receipt?.old_room_id),
+              rejection,
+            )
+          }
           const actionId = String(p.action_id)
           const policy = this.managedPolicyActions.get(actionId)
           if (policy) {
@@ -2764,6 +2863,8 @@ export class RoomService {
             if (
               !notice ||
               notice.migration_version !== p.migration_version ||
+              (p.migration_signature !== undefined &&
+                notice.old_host_signature !== p.migration_signature) ||
               notice.new_room_id !== p.new_room_id ||
               notice.new_host.node_id !== from
             )
@@ -2999,6 +3100,73 @@ export class RoomService {
         })
       }
   }
+  /** The caller is the authenticated destination of this particular migration. */
+  private async acceptMigrationRejection(
+    from: string,
+    id: string,
+    rejection: PeerMigrationRejection,
+  ) {
+    const failed = await this.locked(id, async () => {
+      const room = this.hosted.get(id)
+      const notice = room?.migration_pending
+      if (
+        !room ||
+        room.migration ||
+        !notice ||
+        notice.old_host_signature !== rejection.migration_signature ||
+        notice.migration_version !== rejection.migration_version ||
+        notice.new_room_id !== rejection.new_room_id ||
+        notice.new_host.node_id !== from ||
+        rejection.new_host_node_id !== from
+      )
+        return
+      const owner = room.members.find((member) => member.member_id === room.owner_member_id)
+      if (!owner) return
+      if (owner.node_id !== this.node) await this.trustedMigrationDestination(from, notice.new_host)
+      else {
+        const destination = await this.options.resolvePeer?.(from)
+        requireRoom(
+          destination?.node_id === from && destination.public_key === notice.new_host.public_key,
+          'untrusted_migration_host',
+        )
+      }
+      const { migration_signature, migration_version, new_room_id, new_host_node_id, error_code } =
+        rejection
+      const entry = {
+        migration_signature,
+        migration_version,
+        new_room_id,
+        new_host_node_id,
+        error_code,
+        rejected_at: this.now(),
+        owner_member_id: room.owner_member_id,
+      }
+      const updated = {
+        ...room,
+        migration_rejections: [...(room.migration_rejections ?? []), entry],
+        room_state_version: room.room_state_version + 1,
+        events: [...room.events],
+      }
+      delete updated.migration_pending
+      addEvent(updated, { event_type: 'member_changed' }, this.now())
+      await this.save(updated)
+      return { room: updated, owner }
+    })
+    if (!failed) return false
+    const { room, owner } = failed
+    const view = this.hostedView(room, owner, false)
+    if (owner.node_id === this.node) await this.publishMigrationRejection(view)
+    else
+      await this.deliver([owner.node_id], 'peer.room.event', {
+        room_id: id,
+        event_seq: room.latest_event_seq,
+        event_type: 'member_changed',
+        actor: owner.actor,
+        view,
+      })
+    return true
+  }
+
   private async requestMigration(from: string, req: PeerRoomActionPayload) {
     const id = roomId(req.room_id)
     const params = req.params
@@ -3027,6 +3195,7 @@ export class RoomService {
         )
         if (room.migration) return { room, notice: existing, migrated: true }
       } else {
+        this.requireFreshMigrationTarget(room, node, newRoomId)
         requireMigratableTopology(room)
         requireWritable(room, this.now())
       }
@@ -3047,6 +3216,7 @@ export class RoomService {
       // have imported the snapshot. Keep it pending and allow an exact retry.
       await this.sendMigrationImport(room, notice, req.actor).catch(() => undefined)
     }
+    this.requireMigrationNotRejected(id, notice)
     return {
       migration_status:
         this.hosted.get(id)?.migration?.old_host_signature === notice.old_host_signature
@@ -3080,6 +3250,22 @@ export class RoomService {
     requireRoom(owner.role === 'owner' && owner.member_id === room.owner_member_id, 'forbidden')
   }
 
+  private requireFreshMigrationTarget(room: RoomRecord, node: string, id: string) {
+    const rejected = room.migration_rejections?.find(
+      (entry) => entry.new_host_node_id === node && entry.new_room_id === id,
+    )
+    if (rejected) throw new RoomError(rejected.error_code)
+  }
+
+  private requireMigrationNotRejected(id: string, notice: PeerMigrationNotice) {
+    const rejected = this.hosted
+      .get(id)
+      ?.migration_rejections?.find(
+        (entry) => entry.migration_signature === notice.old_host_signature,
+      )
+    if (rejected) throw new RoomError(rejected.error_code)
+  }
+
   private async stageMigration(
     room: RoomRecord,
     newRoomId: string,
@@ -3089,7 +3275,11 @@ export class RoomService {
   ) {
     const notice = await signMigrationNotice(
       {
-        migration_version: (room.migration?.migration_version ?? 0) + 1,
+        migration_version:
+          Math.max(
+            room.migration?.migration_version ?? 0,
+            room.migration_rejections?.at(-1)?.migration_version ?? 0,
+          ) + 1,
         old_room_id: room.room_id,
         new_room_id: roomId(newRoomId),
         old_host_node_id: this.node,
@@ -3141,6 +3331,7 @@ export class RoomService {
     const { room, notice } = await this.locked(id, async () => {
       const room = this.host(id)
       this.requireMigrationOwner(room, this.node, actor)
+      this.requireFreshMigrationTarget(room, newHost.node_id, newRoomId)
       requireMigratableTopology(room)
       requireWritable(room, this.now())
       const notice = await this.stageMigration(room, newRoomId, newHost, endpoints, relayAvailable)
@@ -3148,7 +3339,11 @@ export class RoomService {
     })
     const accepted =
       (await this.options.routeViaOldHost?.(notice.new_host.node_id, this.node)) ?? false
-    await this.sendMigrationImport(room, notice, actor)
+    try {
+      await this.sendMigrationImport(room, notice, actor)
+    } finally {
+      this.requireMigrationNotRejected(id, notice)
+    }
     return { ...notice, connected_mode: accepted ? 'via_old_host' : 'direct' }
   }
 }

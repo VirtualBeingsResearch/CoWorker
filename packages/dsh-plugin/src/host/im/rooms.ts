@@ -261,6 +261,7 @@ const INBOX_EVENTS = new Set([
   'room.invite.result',
   'room.removed',
   'room.migrated',
+  'room.migration_rejected',
   'room.eviction',
 ])
 const ROOM_KINDS = new Set(['group', 'channel', 'space', 'voice'])
@@ -679,6 +680,16 @@ export class HumanRooms {
       return
     const incoming = event.details
     const eviction = event.type === 'room.eviction'
+    const migrationRejected = event.type === 'room.migration_rejected'
+    if (
+      migrationRejected &&
+      (typeof incoming.host_node_id !== 'string' ||
+        typeof incoming.new_room_id !== 'string' ||
+        typeof incoming.new_host_node_id !== 'string' ||
+        typeof incoming.migration_signature !== 'string' ||
+        incoming.error_code !== 'migration_destination_conflict')
+    )
+      return
     const deadline = incoming.eviction_at
     if (
       eviction &&
@@ -690,7 +701,13 @@ export class HumanRooms {
       return
     const details: Record<string, unknown> = eviction
       ? { eviction_at: deadline }
-      : project(incoming)
+      : migrationRejected
+        ? {
+            new_room_id: incoming.new_room_id,
+            new_host_node_id: incoming.new_host_node_id,
+            error_code: incoming.error_code,
+          }
+        : project(incoming)
     const ticket = details.ticket as SignedInviteTicket | undefined
     const notice = details.notice as PeerMigrationNotice | undefined
     const host = incoming.host_node_id ?? ticket?.host.node_id ?? notice?.old_host_node_id
@@ -699,16 +716,21 @@ export class HumanRooms {
     // Completed operations already report their result in the active panel.
     if (
       event.type === 'room.result' &&
-      (details.action === 'read_cursor' || (successful && !details.async))
+      (details.action === 'read_cursor' ||
+        (details.action === 'room.migrate' &&
+          details.error_code === 'migration_destination_conflict') ||
+        (successful && !details.async))
     )
       return
     const identity = eviction
       ? [deadline]
-      : event.type === 'room.invite.result' && ticket
-        ? [ticket.invite_id, status]
-        : event.type === 'room.migrated' && notice
-          ? [notice.old_host_signature]
-          : undefined
+      : migrationRejected
+        ? [incoming.migration_signature]
+        : event.type === 'room.invite.result' && ticket
+          ? [ticket.invite_id, status]
+          : event.type === 'room.migrated' && notice
+            ? [notice.old_host_signature]
+            : undefined
     const id = identity
       ? createHash('sha256')
           .update(JSON.stringify([event.type, host, event.room_id, ...identity]))
@@ -843,15 +865,21 @@ export class HumanRooms {
       }
       const peer = this.peers.peer(params.new_host_node_id)
       if (!peer?.identity.capabilities.host) throw new RoomError('host_disabled')
-      const notice = await this.rooms.migrate(
-        roomId,
-        HUMAN_ACTOR,
-        params.new_room_id,
-        peer.identity,
-        [peer.endpoint],
-        view.allow_multi_hop && peer.migrationRelay === true,
-      )
-      return project({ status: 'pending', notice })
+      try {
+        const notice = await this.rooms.migrate(
+          roomId,
+          HUMAN_ACTOR,
+          params.new_room_id,
+          peer.identity,
+          [peer.endpoint],
+          view.allow_multi_hop && peer.migrationRelay === true,
+        )
+        return project({ status: 'pending', notice })
+      } catch (error) {
+        if (error instanceof RoomError && error.code === 'migration_destination_conflict')
+          return { status: 'rejected', error_code: error.code }
+        throw error
+      }
     }
     if (action === 'space.room.create') {
       if (view.kind !== 'space' || view.role === 'member' || hostNodeId !== this.identity.node_id)

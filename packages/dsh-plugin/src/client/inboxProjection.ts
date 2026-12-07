@@ -103,6 +103,36 @@ export function retirementDeadline(event: InboxRow): number | undefined {
     : undefined
 }
 
+export function isMigrationConflict(event: InboxRow): boolean {
+  return (
+    event.type === 'room.migration_rejected' &&
+    event.details?.error_code === 'migration_destination_conflict' &&
+    identifier(event.details.new_host_node_id) !== undefined &&
+    identifier(event.details.new_room_id) !== undefined
+  )
+}
+
+export function rejectedMigration(
+  events: readonly InboxRow[],
+  room: RoomView,
+  destination: { hostNodeId: string; roomId: string },
+) {
+  if (room.role !== 'owner') return false
+  const latest = room.migration_rejection
+  if (
+    latest?.new_host_node_id === destination.hostNodeId &&
+    latest.new_room_id === destination.roomId
+  )
+    return true
+  return events.some(
+    (event) =>
+      directRoom(event) === keyOf(room) &&
+      isMigrationConflict(event) &&
+      event.details?.new_host_node_id === destination.hostNodeId &&
+      event.details?.new_room_id === destination.roomId,
+  )
+}
+
 export interface InboxEntry {
   event: InboxRow
   room?: RoomView
@@ -180,6 +210,11 @@ export function projectInbox({
         : roomByKey.get(directRoom(event) ?? '')
     const deadline = retirementDeadline(event)
     if (event.type === 'room.eviction' && (!deadline || (room && room.role !== 'owner'))) continue
+    if (
+      event.type === 'room.migration_rejected' &&
+      (!isMigrationConflict(event) || (room && room.role !== 'owner'))
+    )
+      continue
     const activeRetirement = Boolean(deadline && room?.eviction_at === deadline && !room?.archived)
     const unreadIds = group.filter(unread).map((row) => row.id)
     entries.push({

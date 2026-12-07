@@ -50,6 +50,11 @@ export type RoomOutcome = {
   result?: Record<string, unknown>
   [key: string]: unknown
 }
+export type MigrationAttempt = {
+  nodeId: string
+  roomId: string
+  status?: 'queued' | 'requested' | 'migrated' | 'conflict'
+}
 export type RoomAction = (
   action: string,
   params?: Record<string, unknown>,
@@ -126,6 +131,8 @@ export function localizedOutcome(t: RoomTranslate, result: RoomOutcome | undefin
       return t('rooms.err.migrationTopology')
     case 'untrusted_migration_host':
       return t('rooms.err.migrationHost')
+    case 'migration_destination_conflict':
+      return t('rooms.err.migrationConflict')
     case 'migration_pending':
       return t('rooms.settings.migrateRequested')
     case 'room_archived':

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   eventTicket,
+  isMigrationConflict,
   retirementDeadline,
   type ActiveInvite,
   type InboxEntry as InboxEntryModel,
@@ -357,7 +358,18 @@ function InboxEntry({
   const ticket = eventTicket(event)
   const deadline = retirementDeadline(event)
   const countdown = useRetirementCountdown(activeRetirement ? deadline : undefined)
-  const startMigration = Boolean(room && countdown && canMigrate(room))
+  const conflict = isMigrationConflict(event)
+  const canOpenMigration =
+    room?.role === 'owner' &&
+    !room.archived &&
+    (room.eviction_at === undefined || room.eviction_at > Date.now()) &&
+    canMigrate(room)
+  const latestRejection = room?.migration_rejection
+  const currentConflict =
+    conflict &&
+    latestRejection?.new_host_node_id === details.new_host_node_id &&
+    latestRejection?.new_room_id === details.new_room_id
+  const startMigration = Boolean(canOpenMigration && (countdown || currentConflict))
   return (
     <li className={activeRetirement ? 'cwr-card cwr-stack cwr-eviction' : 'cwr-card cwr-stack'}>
       <div className="cwr-row">
@@ -383,6 +395,10 @@ function InboxEntry({
         <p>{t('rooms.inbox.migrated')}</p>
       ) : event.type === 'room.removed' ? (
         <p>{t('rooms.inbox.removed')}</p>
+      ) : conflict ? (
+        <p>
+          {t('rooms.inbox.migrationConflict')} <bdi>{String(details.new_host_node_id)}</bdi>
+        </p>
       ) : details.status === 'pending' ? (
         <p>{t('rooms.pending')}</p>
       ) : details.error_code || details.status === 'rejected' || details.status === 'failed' ? (
@@ -404,7 +420,9 @@ function InboxEntry({
           >
             {t(
               startMigration
-                ? 'rooms.settings.migrate'
+                ? currentConflict
+                  ? 'rooms.inbox.startNewMigration'
+                  : 'rooms.settings.migrate'
                 : activeRetirement
                   ? 'rooms.eviction.open'
                   : 'rooms.inbox.open',

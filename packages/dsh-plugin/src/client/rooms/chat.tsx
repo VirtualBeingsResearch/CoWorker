@@ -35,6 +35,9 @@ type ChatProps = Pick<RoomsPanelProps, 'renderAttachments' | 'uploadAttachment'>
     reload: () => void
     trackSend: (sending: boolean) => void
     readVisible: boolean
+    searchOpen?: boolean
+    onSearchOpenChange?: (open: boolean) => void
+    onSearchDismiss?: () => void
     onRead: (id: string) => void
     onProfile: (source: ProfileSource) => void
   }
@@ -52,9 +55,16 @@ const authorId = (message: RoomMessage) => `${message.speaker_actor}@${message.s
 export function Chat(props: ChatProps) {
   const { room, t } = props
   const [threadId, setThread] = useState('')
+  const [threadSending, setThreadSending] = useState(false)
   const [quote, setQuote] = useState<RoomMessage>()
   const [limit, setLimit] = useState(WINDOW_SIZE)
-  const [showSearch, setSearch] = useState(false)
+  const [searchExpanded, setSearchExpanded] = useState(false)
+  const group = room.kind === 'group'
+  const showSearch = (group ? props.searchOpen : undefined) ?? searchExpanded
+  const setSearch = (open: boolean) => {
+    if (!group || props.searchOpen === undefined) setSearchExpanded(open)
+    if (group) props.onSearchOpenChange?.(open)
+  }
   const byId = useMemo(
     () => new Map(room.messages.map((message) => [message.message_id, message])),
     [room.messages],
@@ -67,9 +77,13 @@ export function Chat(props: ChatProps) {
     ? room.messages.filter((message) => message.thread_root_id === thread.message_id)
     : []
   const log = useRef<HTMLDivElement>(null)
+  const threadLog = useRef<HTMLDivElement>(null)
   const following = useRef(true)
+  const followingThread = useRef(true)
   const lastMessage = room.messages.at(-1)?.message_id
+  const lastReply = replies.at(-1)?.message_id
   const timelineLabel = useId()
+  const threadLabel = useId()
   const shownRoots = roots.slice(-limit)
   const surface = useReadCursor(
     room,
@@ -79,56 +93,154 @@ export function Chat(props: ChatProps) {
     props.readVisible,
     props.onRead,
   )
+  const mainVisible = props.readVisible && (!group || !thread)
   useEffect(() => {
-    if (log.current && following.current) log.current.scrollTop = log.current.scrollHeight
-  }, [lastMessage])
+    if (mainVisible && log.current && following.current)
+      log.current.scrollTop = log.current.scrollHeight
+  }, [lastMessage, mainVisible])
+  const threadVisible = props.readVisible && group && Boolean(thread)
+  useEffect(() => {
+    if (threadVisible && threadLog.current && followingThread.current)
+      threadLog.current.scrollTop = threadLog.current.scrollHeight
+  }, [lastReply, threadId, threadVisible])
+
+  function dismissSearch() {
+    setSearch(false)
+    if (props.onSearchDismiss) {
+      props.onSearchDismiss()
+    } else {
+      const currentLog = thread ? threadLog.current : log.current
+      currentLog?.focus({ preventScroll: true })
+    }
+  }
+
+  function jumpToMessage(id: string) {
+    requestAnimationFrame(() => {
+      const nodes = surface.current?.querySelectorAll<HTMLElement>('[data-cwr-message]') ?? []
+      const item = Array.from(nodes).find(
+        (node) => node.dataset.cwrMessage === id && !node.closest('[hidden]'),
+      )
+      item?.scrollIntoView({ block: 'nearest' })
+      if (group) item?.focus({ preventScroll: true })
+    })
+  }
+
+  function cite(message: RoomMessage) {
+    setQuote(message)
+    if (group) {
+      const pane = thread ? '.cwr-group-thread' : '.cwr-group-main'
+      surface.current
+        ?.querySelector<HTMLTextAreaElement>(`${pane} .cwr-group-compose textarea`)
+        ?.focus({ preventScroll: true })
+    }
+  }
+
+  const older = roots.length > limit && (
+    <button
+      type="button"
+      className="cwim-button cwr-load-older"
+      onClick={() => {
+        following.current = false
+        const currentHeight = log.current?.scrollHeight ?? 0
+        const currentScroll = log.current?.scrollTop ?? 0
+        const previousFirst = shownRoots[0]?.message_id
+        setLimit((current) => current + WINDOW_SIZE)
+        if (group)
+          requestAnimationFrame(() => {
+            if (!log.current) return
+            log.current.scrollTop = currentScroll + log.current.scrollHeight - currentHeight
+            if (previousFirst && roots.length <= limit + WINDOW_SIZE) {
+              const focusable = Array.from(
+                log.current.querySelectorAll<HTMLElement>('[data-cwr-message]'),
+              ).find((node) => node.dataset.cwrMessage === previousFirst)
+              focusable?.focus({ preventScroll: true })
+            }
+          })
+      }}
+    >
+      {t('rooms.chat.loadOlder')}
+    </button>
+  )
+
   return (
-    <div className="cwr-stack" ref={surface}>
-      <div className="cwr-row">
-        <button
-          className="cwim-button"
-          type="button"
-          aria-expanded={showSearch}
-          onClick={() => setSearch((open) => !open)}
-        >
-          {t('rooms.search.title')}
-        </button>
-      </div>
-      {showSearch && (
-        <Search
-          {...props}
-          select={(message) => {
-            setLimit(roots.length)
-            setThread(message.thread_root_id ?? '')
-            requestAnimationFrame(() =>
-              Array.from(surface.current?.querySelectorAll<HTMLElement>('[data-cwr-message]') ?? [])
-                .find((node) => node.dataset.cwrMessage === message.message_id)
-                ?.scrollIntoView({ block: 'nearest' }),
-            )
-          }}
-        />
+    <div className={group ? 'cwr-group-chat' : 'cwr-stack'} ref={surface}>
+      {(!group || props.searchOpen === undefined) && (
+        <div className="cwr-row">
+          <button
+            className="cwim-button"
+            type="button"
+            aria-expanded={showSearch}
+            onClick={() => setSearch(!showSearch)}
+          >
+            {t('rooms.search.title')}
+          </button>
+        </div>
       )}
-      <div className={room.kind === 'channel' && thread ? 'cwr-channel-split' : 'cwr-stack'}>
-        <div className="cwr-stack">
-          <h3 id={timelineLabel}>
-            {t(room.kind === 'channel' ? 'rooms.chat.posts' : 'rooms.chat.timeline')}
-          </h3>
-          {roots.length > limit && (
-            <button
-              type="button"
-              className="cwim-button"
-              onClick={() => {
+      {showSearch && (
+        <div
+          className={group ? 'cwr-group-search' : undefined}
+          onKeyDown={
+            group
+              ? (event) => {
+                  if (
+                    event.key !== 'Escape' ||
+                    event.defaultPrevented ||
+                    event.nativeEvent.isComposing
+                  )
+                    return
+                  event.preventDefault()
+                  dismissSearch()
+                }
+              : undefined
+          }
+        >
+          <Search
+            {...props}
+            close={group ? dismissSearch : undefined}
+            canSelect={
+              group ? (message) => !threadSending && byId.has(message.message_id) : undefined
+            }
+            select={(message) => {
+              if (group) {
                 following.current = false
-                setLimit((current) => current + WINDOW_SIZE)
-              }}
-            >
-              {t('rooms.chat.loadOlder')}
-            </button>
+                followingThread.current = false
+              }
+              setLimit(roots.length)
+              setThread(message.thread_root_id ?? '')
+              if (group) setSearch(false)
+              jumpToMessage(message.message_id)
+            }}
+          />
+        </div>
+      )}
+      <div
+        className={
+          group
+            ? 'cwr-group-stage'
+            : room.kind === 'channel' && thread
+              ? 'cwr-channel-split'
+              : 'cwr-stack'
+        }
+      >
+        <div className={group ? 'cwr-group-main' : 'cwr-stack'} hidden={group && Boolean(thread)}>
+          {!group && (
+            <h3 id={timelineLabel}>
+              {t(room.kind === 'channel' ? 'rooms.chat.posts' : 'rooms.chat.timeline')}
+            </h3>
           )}
+          {!group && older}
           <div
-            className={room.kind === 'channel' ? 'cwr-log cwr-channel-feed' : 'cwr-log'}
+            className={
+              room.kind === 'channel'
+                ? 'cwr-log cwr-channel-feed'
+                : group
+                  ? 'cwr-group-log'
+                  : 'cwr-log'
+            }
             role="log"
-            aria-labelledby={timelineLabel}
+            aria-label={group ? t('rooms.chat.timeline') : undefined}
+            aria-labelledby={group ? undefined : timelineLabel}
+            aria-relevant={group ? 'additions text' : undefined}
             tabIndex={0}
             ref={log}
             onScroll={(event) => {
@@ -136,8 +248,13 @@ export function Chat(props: ChatProps) {
               following.current = scrollHeight - scrollTop - clientHeight < 42
             }}
           >
-            {!roots.length && <p className="cwim-muted">{t('rooms.chat.none')}</p>}
-            <ol className="cwr-list">
+            {group && older}
+            {!roots.length && (
+              <p className={group ? 'cwim-muted cwr-group-empty' : 'cwim-muted'}>
+                {t('rooms.chat.none')}
+              </p>
+            )}
+            <ol className={group ? 'cwr-list cwr-group-messages' : 'cwr-list'}>
               {shownRoots.map((message) => (
                 <Message
                   key={message.message_id}
@@ -148,12 +265,19 @@ export function Chat(props: ChatProps) {
                     room.allow_comments ||
                     room.messages.some((entry) => entry.thread_root_id === message.message_id)
                       ? () => {
+                          followingThread.current = true
                           setThread(message.message_id)
                           setQuote(undefined)
+                          if (group)
+                            requestAnimationFrame(() => {
+                              surface.current
+                                ?.querySelector<HTMLButtonElement>('.cwr-group-thread-close')
+                                ?.focus()
+                            })
                         }
                       : undefined
                   }
-                  quote={writablePost(room) ? () => setQuote(message) : undefined}
+                  quote={writablePost(room) ? () => cite(message) : undefined}
                   replies={
                     room.messages.filter((entry) => entry.thread_root_id === message.message_id)
                       .length
@@ -176,44 +300,70 @@ export function Chat(props: ChatProps) {
           ) : null}
         </div>
         {thread && (
-          <RoomSection
-            title={t(room.kind === 'channel' ? 'rooms.chat.commentThread' : 'rooms.chat.thread')}
+          <section
+            className={group ? 'cwr-group-thread' : 'cwr-section'}
+            aria-labelledby={threadLabel}
           >
-            <button
-              type="button"
-              className="cwim-button"
-              onClick={() => {
-                setThread('')
-                setQuote(undefined)
-              }}
+            <div className={group ? 'cwr-row cwr-group-thread-header' : undefined}>
+              <h3 id={threadLabel}>
+                {t(room.kind === 'channel' ? 'rooms.chat.commentThread' : 'rooms.chat.thread')}
+              </h3>
+              <button
+                type="button"
+                className={group ? 'cwim-button cwr-group-thread-close' : 'cwim-button'}
+                disabled={group && threadSending}
+                onClick={() => {
+                  setThread('')
+                  setQuote(undefined)
+                  if (group) jumpToMessage(thread.message_id)
+                }}
+              >
+                {t('rooms.close')}
+              </button>
+            </div>
+            <div
+              className={group ? 'cwr-group-log' : undefined}
+              role={group ? 'log' : undefined}
+              aria-labelledby={group ? threadLabel : undefined}
+              tabIndex={group ? 0 : undefined}
+              ref={group ? threadLog : undefined}
+              onScroll={
+                group
+                  ? (event) => {
+                      const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+                      followingThread.current = scrollHeight - scrollTop - clientHeight < 42
+                    }
+                  : undefined
+              }
             >
-              {t('rooms.close')}
-            </button>
-            <ol className="cwr-list">
-              {[thread, ...replies].map((message) => (
-                <Message
-                  key={message.message_id}
-                  {...props}
-                  message={message}
-                  reply={message.reply_to_id ? byId.get(message.reply_to_id) : undefined}
-                  quote={
-                    room.allow_comments && !room.archived ? () => setQuote(message) : undefined
-                  }
-                />
-              ))}
-            </ol>
+              <ol className={group ? 'cwr-list cwr-group-messages' : 'cwr-list'}>
+                {[thread, ...replies].map((message) => (
+                  <Message
+                    key={message.message_id}
+                    {...props}
+                    message={message}
+                    reply={message.reply_to_id ? byId.get(message.reply_to_id) : undefined}
+                    quote={room.allow_comments && !room.archived ? () => cite(message) : undefined}
+                  />
+                ))}
+              </ol>
+            </div>
             {room.allow_comments && !room.archived && !thread.recalled_at ? (
               <Composer
                 key={thread.message_id}
                 {...props}
                 thread={thread}
+                trackSend={(sending) => {
+                  setThreadSending(sending)
+                  props.trackSend(sending)
+                }}
                 quote={quote}
                 clearQuote={() => setQuote(undefined)}
               />
             ) : !room.archived ? (
               <p className="cwim-muted">{t('rooms.chat.commentsOff')}</p>
             ) : null}
-          </RoomSection>
+          </section>
         )}
       </div>
     </div>
@@ -243,10 +393,85 @@ function Composer({
   const [attachmentError, setAttachmentError] = useState(false)
   const op = useOperation(t)
   const prepared = useRef(new Map<File, string>())
+  const group = room.kind === 'group'
+  const fileInput = useRef<HTMLInputElement>(null)
   const oversize = files.some((file) => file.size > room.max_attachment_bytes)
+  const textarea = (
+    <textarea
+      dir="auto"
+      rows={group ? 2 : 3}
+      aria-label={group ? t('rooms.chat.message') : undefined}
+      placeholder={group ? t('rooms.chat.message') : undefined}
+      maxLength={8000}
+      value={content}
+      readOnly={op.pending}
+      onChange={(event) => setDraft(draftKey, event.currentTarget.value)}
+    />
+  )
+  const mentionPicker = members.length > 0 && (
+    <details>
+      <summary>{t('rooms.chat.mentions')}</summary>
+      <Label title={t('rooms.chat.mentions')}>
+        <select
+          multiple
+          size={Math.min(5, members.length)}
+          value={mentions}
+          disabled={op.pending}
+          onChange={(event) =>
+            setMentions(Array.from(event.currentTarget.selectedOptions, (option) => option.value))
+          }
+        >
+          {members.map((member) => (
+            <option key={member.member_id} value={member.member_id}>
+              {member.member_id}
+            </option>
+          ))}
+        </select>
+      </Label>
+      {room.role !== 'member' && (
+        <Check
+          label={t('rooms.chat.everyone')}
+          checked={everyone}
+          change={setEveryone}
+          disabled={op.pending}
+        />
+      )}
+    </details>
+  )
+  const mayAttach = Boolean(uploadAttachment && room.max_attachment_bytes > 0)
+  const attachmentInput = (
+    <input
+      type="file"
+      ref={fileInput}
+      hidden={group}
+      aria-label={t('rooms.chat.attach')}
+      multiple
+      disabled={op.pending}
+      onChange={(event) => {
+        const selected = Array.from(event.currentTarget.files ?? [])
+        setFiles((current) => [...current, ...selected].slice(0, 8))
+        event.currentTarget.value = ''
+      }}
+    />
+  )
+  const sendButton = (
+    <button
+      type="submit"
+      className="cwim-button cwim-primary"
+      disabled={op.pending || oversize || (!content.trim() && !files.length)}
+    >
+      {t(
+        op.pending
+          ? 'rooms.working'
+          : room.kind === 'channel' && !thread
+            ? 'rooms.chat.post'
+            : 'rooms.chat.send',
+      )}
+    </button>
+  )
   return (
     <form
-      className="cwr-card cwr-stack"
+      className={group ? 'cwr-group-compose' : 'cwr-card cwr-stack'}
       onSubmit={(event) => {
         event.preventDefault()
         if ((!content.trim() && !files.length) || oversize) return
@@ -302,68 +527,40 @@ function Composer({
       }}
     >
       {quote && (
-        <div className="cwr-row">
+        <div className={group ? 'cwr-row cwr-group-citing' : 'cwr-row'}>
           <p>{t('rooms.chat.citing', { member: author(quote) })}</p>
           <button type="button" className="cwim-button" onClick={clearQuote}>
             {t('rooms.cancel')}
           </button>
         </div>
       )}
-      <Label title={t('rooms.chat.message')}>
-        <textarea
-          dir="auto"
-          rows={3}
-          maxLength={8000}
-          value={content}
-          readOnly={op.pending}
-          onChange={(event) => setDraft(draftKey, event.currentTarget.value)}
-        />
-      </Label>
-      {members.length > 0 && (
-        <details>
-          <summary>{t('rooms.chat.mentions')}</summary>
-          <Label title={t('rooms.chat.mentions')}>
-            <select
-              multiple
-              size={Math.min(5, members.length)}
-              value={mentions}
-              disabled={op.pending}
-              onChange={(event) =>
-                setMentions(
-                  Array.from(event.currentTarget.selectedOptions, (option) => option.value),
-                )
-              }
-            >
-              {members.map((member) => (
-                <option key={member.member_id} value={member.member_id}>
-                  {member.member_id}
-                </option>
-              ))}
-            </select>
-          </Label>
-          {room.role !== 'member' && (
-            <Check
-              label={t('rooms.chat.everyone')}
-              checked={everyone}
-              change={setEveryone}
-              disabled={op.pending}
-            />
-          )}
-        </details>
-      )}
-      {uploadAttachment && room.max_attachment_bytes > 0 && (
-        <Label title={t('rooms.chat.attach')}>
-          <input
-            type="file"
-            multiple
-            disabled={op.pending}
-            onChange={(event) => {
-              const selected = Array.from(event.currentTarget.files ?? [])
-              setFiles((current) => [...current, ...selected].slice(0, 8))
-              event.currentTarget.value = ''
-            }}
-          />
-        </Label>
+      {group ? (
+        <div className="cwr-group-entry">
+          {textarea}
+          <div className="cwr-row cwr-group-tools">
+            {mayAttach && (
+              <>
+                {attachmentInput}
+                <button
+                  type="button"
+                  className="cwim-button"
+                  disabled={op.pending}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  {t('rooms.chat.attach')}
+                </button>
+              </>
+            )}
+            {mentionPicker}
+            {sendButton}
+          </div>
+        </div>
+      ) : (
+        <>
+          <Label title={t('rooms.chat.message')}>{textarea}</Label>
+          {mentionPicker}
+          {mayAttach && <Label title={t('rooms.chat.attach')}>{attachmentInput}</Label>}
+        </>
       )}
       {!!files.length && (
         <ul className="cwr-list">
@@ -395,19 +592,7 @@ function Composer({
           {t('rooms.err.attach')}
         </p>
       )}
-      <button
-        type="submit"
-        className="cwim-button cwim-primary"
-        disabled={op.pending || oversize || (!content.trim() && !files.length)}
-      >
-        {t(
-          op.pending
-            ? 'rooms.working'
-            : room.kind === 'channel' && !thread
-              ? 'rooms.chat.post'
-              : 'rooms.chat.send',
-        )}
-      </button>
+      {!group && sendButton}
       {!attachmentError && <Feedback text={op.feedback} />}
     </form>
   )
@@ -437,14 +622,92 @@ function Message({
   const recalled = Boolean(message.recalled_at)
   const attachments = recalled ? [] : projectAttachments(message.attachments)
   const targets = rooms.filter((entry) => writablePost(entry) && entry.room_id !== room.room_id)
+  const group = room.kind === 'group'
+  const controls = (
+    <div className="cwr-row">
+      {REACTIONS.map((emoji) => {
+        const selected = message.reactions.some(
+          (reaction) => reaction.emoji === emoji && reaction.member_id === ownId,
+        )
+        const count = message.reactions.filter((reaction) => reaction.emoji === emoji).length
+        return (
+          <button
+            key={emoji}
+            className="cwim-button"
+            type="button"
+            aria-label={t('rooms.chat.reaction', { emoji })}
+            aria-pressed={selected}
+            disabled={room.archived}
+            onClick={() =>
+              void action('react', {
+                message_id: message.message_id,
+                emoji,
+                reaction: selected ? 'remove' : 'add',
+              })
+            }
+          >
+            {emoji}
+            {count > 0 && ` ${count}`}
+          </button>
+        )
+      })}
+      {onThread && (
+        <button className="cwim-button" type="button" onClick={onThread}>
+          {t(room.kind === 'channel' ? 'rooms.chat.comments' : 'rooms.chat.replies', {
+            count: replies ?? 0,
+          })}
+        </button>
+      )}
+      {quote && (
+        <button className="cwim-button" type="button" onClick={quote}>
+          {t('rooms.chat.quote')}
+        </button>
+      )}
+      {own && !room.archived && !editing && (
+        <button
+          type="button"
+          className="cwim-button"
+          onClick={() => {
+            setEdit(message.content)
+            setEditing(true)
+          }}
+        >
+          {t('rooms.chat.edit')}
+        </button>
+      )}
+      {!room.archived && (own || room.role !== 'member') && (
+        <Confirm
+          label={t('rooms.chat.recall')}
+          question={t('rooms.chat.recallConfirm')}
+          action={() => void action('recall_message', { message_id: message.message_id })}
+          t={t}
+        />
+      )}
+      {targets.length > 0 && message.content && (
+        <button
+          type="button"
+          className="cwim-button"
+          aria-expanded={forward}
+          onClick={() => setForward((value) => !value)}
+        >
+          {t('rooms.chat.forward')}
+        </button>
+      )}
+    </div>
+  )
   return (
     <li
-      className="cwr-card cwr-message cwr-stack"
+      className={
+        group
+          ? `cwr-message cwr-group-message${own ? ' cwr-group-own' : ''}`
+          : 'cwr-card cwr-message cwr-stack'
+      }
+      tabIndex={group ? -1 : undefined}
       data-cwr-message={message.message_id}
       data-cwr-seq={message.seq}
       data-cwi-received={own || recalled ? undefined : message.message_id}
     >
-      <div className="cwr-row">
+      <div className={group ? 'cwr-row cwr-group-byline' : 'cwr-row'}>
         <MemberProfileButton
           name={author(message)}
           onOpen={() => props.onProfile({ messageId: message.message_id })}
@@ -512,7 +775,11 @@ function Message({
               </div>
             </form>
           ) : (
-            <p className="cwr-text" dir="auto">
+            <p
+              className={group ? 'cwim-bubble' : 'cwr-text'}
+              dir="auto"
+              hidden={group && !message.content}
+            >
               {message.content}
             </p>
           )}
@@ -526,76 +793,38 @@ function Message({
                 ))}
               </ul>
             ))}
-          <div className="cwr-row">
-            {REACTIONS.map((emoji) => {
-              const selected = message.reactions.some(
-                (reaction) => reaction.emoji === emoji && reaction.member_id === ownId,
-              )
-              const count = message.reactions.filter((reaction) => reaction.emoji === emoji).length
-              return (
-                <button
-                  key={emoji}
-                  className="cwim-button"
-                  type="button"
-                  aria-label={t('rooms.chat.reaction', { emoji })}
-                  aria-pressed={selected}
-                  disabled={room.archived}
-                  onClick={() =>
-                    void action('react', {
-                      message_id: message.message_id,
-                      emoji,
-                      reaction: selected ? 'remove' : 'add',
-                    })
-                  }
-                >
-                  {emoji}
-                  {count > 0 && ` ${count}`}
+          {group ? (
+            <div className="cwr-row cwr-group-message-tools">
+              {onThread && Boolean(replies) && (
+                <button type="button" className="cwim-button" onClick={onThread}>
+                  {t('rooms.chat.replies', { count: replies ?? 0 })}
                 </button>
-              )
-            })}
-            {onThread && (
-              <button className="cwim-button" type="button" onClick={onThread}>
-                {t(room.kind === 'channel' ? 'rooms.chat.comments' : 'rooms.chat.replies', {
-                  count: replies ?? 0,
-                })}
-              </button>
-            )}
-            {quote && (
-              <button className="cwim-button" type="button" onClick={quote}>
-                {t('rooms.chat.quote')}
-              </button>
-            )}
-            {own && !room.archived && !editing && (
-              <button
-                type="button"
-                className="cwim-button"
-                onClick={() => {
-                  setEdit(message.content)
-                  setEditing(true)
-                }}
-              >
-                {t('rooms.chat.edit')}
-              </button>
-            )}
-            {!room.archived && (own || room.role !== 'member') && (
-              <Confirm
-                label={t('rooms.chat.recall')}
-                question={t('rooms.chat.recallConfirm')}
-                action={() => void action('recall_message', { message_id: message.message_id })}
-                t={t}
-              />
-            )}
-            {targets.length > 0 && message.content && (
-              <button
-                type="button"
-                className="cwim-button"
-                aria-expanded={forward}
-                onClick={() => setForward((value) => !value)}
-              >
-                {t('rooms.chat.forward')}
-              </button>
-            )}
-          </div>
+              )}
+              {REACTIONS.map((emoji) => {
+                const count = message.reactions.filter(
+                  (reaction) => reaction.emoji === emoji,
+                ).length
+                if (!count) return null
+                return (
+                  <span key={emoji} className="cwr-group-reaction">
+                    {emoji} {count}
+                  </span>
+                )
+              })}
+              <details className="cwr-group-message-menu">
+                <summary
+                  className="cwim-button"
+                  aria-label={t('rooms.chat.messageActions')}
+                  title={t('rooms.chat.messageActions')}
+                >
+                  <span aria-hidden="true">⋯</span>
+                </summary>
+                {controls}
+              </details>
+            </div>
+          ) : (
+            controls
+          )}
           {own && room.read_receipts_enabled && (
             <ReadReceipts room={room} message={message} t={t} call={call} />
           )}
@@ -674,13 +903,29 @@ function Search({
   call,
   format,
   select,
+  canSelect,
+  close,
   ownId,
-}: ChatProps & { select: (message: RoomMessage) => void }) {
+}: ChatProps & {
+  select: (message: RoomMessage) => void
+  canSelect?: (message: RoomMessage) => boolean
+  close?: () => void
+}) {
   const members = rosterMembers(room, ownId)
   const [results, setResults] = useState<RoomMessage[]>()
+  const query = useRef<HTMLInputElement>(null)
+  const group = room.kind === 'group'
+  useEffect(() => {
+    if (group) query.current?.focus({ preventScroll: true })
+  }, [group])
   const op = useOperation(t)
   return (
     <RoomSection title={t('rooms.search.title')}>
+      {close && (
+        <button type="button" className="cwim-button cwr-group-search-close" onClick={close}>
+          {t('rooms.close')}
+        </button>
+      )}
       <form
         className="cwr-stack"
         onSubmit={(event) => {
@@ -717,7 +962,7 @@ function Search({
         }}
       >
         <Label title={t('rooms.search.query')}>
-          <input name="query" type="search" maxLength={500} />
+          <input ref={query} name="query" type="search" maxLength={500} />
         </Label>
         <div className="cwr-grid">
           <Label title={t('rooms.search.actor')}>
@@ -769,9 +1014,15 @@ function Search({
           {results.map((message) => (
             <li className="cwr-card" key={message.message_id}>
               <div className="cwr-row">
-                <button type="button" className="cwim-button" onClick={() => select(message)}>
-                  <bdi>{author(message)}</bdi>
-                </button>
+                {!canSelect || canSelect(message) ? (
+                  <button type="button" className="cwim-button" onClick={() => select(message)}>
+                    <bdi>{author(message)}</bdi>
+                  </button>
+                ) : (
+                  <strong>
+                    <bdi>{author(message)}</bdi>
+                  </strong>
+                )}
                 <time dateTime={message.created_at}>{format(message.created_at)}</time>
               </div>
               <p className="cwr-text" dir="auto">
