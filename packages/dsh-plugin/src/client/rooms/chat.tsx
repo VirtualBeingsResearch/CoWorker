@@ -450,7 +450,9 @@ function Message({
         />
         {author(message) !== authorId(message) && (
           <small className="cwim-muted">
-            <bdi>{authorId(message)}</bdi>
+            <bdi>
+              @{message.speaker_actor} · {message.speaker_node_id.slice(-8)}
+            </bdi>
           </small>
         )}
         <time dateTime={message.created_at}>{format(message.created_at)}</time>

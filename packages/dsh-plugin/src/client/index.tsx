@@ -455,11 +455,21 @@ function ImWorkspace({
       searchRef.current?.focus()
   }, [mobileView])
 
+  const directHeadingRef = useRef<HTMLHeadingElement>(null)
+  const focusDirectKey = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!pane && selected?.kind === 'direct' && selected.key === focusDirectKey.current) {
+      focusDirectKey.current = undefined
+      directHeadingRef.current?.focus()
+    }
+  }, [pane, selected])
+
   useEffect(() => {
     if (selected && selected.key !== selection) setSelection(selected.key)
   }, [selected, selection])
 
-  function openConversation(key: string) {
+  function openConversation(key: string, focusHeading = false) {
+    focusDirectKey.current = focusHeading ? key : undefined
     setSelection(key)
     setSecondary('chat')
     setMobileView('detail')
@@ -615,7 +625,7 @@ function ImWorkspace({
               <header className="cwi-direct-header">
                 <ConversationAvatar {...selected} />
                 <div>
-                  <h2>
+                  <h2 ref={directHeadingRef} tabIndex={-1}>
                     <bdi>{selected.title}</bdi>
                   </h2>
                   <p className="cwim-muted">
@@ -680,7 +690,7 @@ function ImWorkspace({
                     trackSend={(sending) => trackRoomSend(row.key, sending)}
                     readVisible={!pane && row.key === selectedKey}
                     onRead={(id) => readMessage(row.key, id)}
-                    openDirect={({ nodeId, actor }) => openConversation(dmKey(nodeId, actor))}
+                    openDirect={({ nodeId, actor }) => openConversation(dmKey(nodeId, actor), true)}
                   />
                 </div>
               ),
