@@ -441,13 +441,15 @@ class RelayTlsSession {
 function defaultCreateWebSocket(url: string): RelayWebSocketLike {
   const WsCtor = (
     globalThis as unknown as {
-      WebSocket?: new (u: string) => RelayWebSocketLike
+      WebSocket?: new (u: string) => RelayWebSocketLike & { binaryType: 'arraybuffer' | 'blob' }
     }
   ).WebSocket
   if (!WsCtor) {
     throw new RelayConnectionError('WebSocket constructor is not available')
   }
-  return new WsCtor(url)
+  const socket = new WsCtor(url)
+  socket.binaryType = 'arraybuffer'
+  return socket
 }
 
 async function wsConnect(

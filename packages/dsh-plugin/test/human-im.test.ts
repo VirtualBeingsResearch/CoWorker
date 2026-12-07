@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { createServer, type RequestListener } from 'node:http'
+import { createServer, request as httpRequest, type RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -184,7 +184,7 @@ it('exchanges real CoWorker DMs by actor and persists conversation history', asy
   const view = await decodePairingBundle(local.pairingCode)
   expect(view.peerExtension).toMatchObject({
     actors: ['default'],
-    capabilities: { participant: true, relay: false, host: false },
+    capabilities: { participant: true, relay: false, host: true },
   })
   expect(view.card.url).toBe(local.endpoint)
   expect(view.peerExtension).not.toHaveProperty('private_key')
@@ -319,9 +319,22 @@ it('fails closed on unauthorized, stale, or misaddressed frames and deduplicates
       })
     ).status,
   ).toBe(401)
-  expect(
-    (await fetch(local.endpoint, { ...request, body: Buffer.alloc(MAX_FRAME_BYTES + 1) })).status,
-  ).toBe(413)
+  const oversizedStatus = await new Promise<number | undefined>((resolve, reject) => {
+    const incoming = httpRequest(
+      local.endpoint,
+      {
+        method: 'POST',
+        headers: { ...request.headers, 'content-length': MAX_FRAME_BYTES + 1 },
+      },
+      (response) => {
+        response.resume()
+        resolve(response.statusCode)
+      },
+    )
+    incoming.on('error', reject)
+    incoming.flushHeaders()
+  })
+  expect(oversizedStatus).toBe(413)
   expect(
     (
       await fetch(

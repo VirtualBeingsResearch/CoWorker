@@ -36,6 +36,32 @@ describe('Coworker IM RPC', () => {
     expect(open).not.toHaveBeenCalled()
   })
 
+  it('keeps management, recovery and routing operations behind the same owner-browser check', async () => {
+    const { open } = setup()
+    const extension = vi.fn(async () => ({ configured: true }))
+    const rpc = createImRpc(browser.id, open, extension)
+    for (const method of [
+      'workbench.status',
+      'identity.restore',
+      'voice.iceServers',
+      'relayRoutes.set',
+    ]) {
+      await expect(
+        rpc(`coworkerIm.${method}`, {}, signal, {
+          id: 'another-owner',
+          principal: { kind: 'owner' },
+        }),
+      ).resolves.toMatchObject({ ok: false, error: { code: 'forbidden' } })
+    }
+    expect(extension).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+    await expect(rpc('coworkerIm.workbench.status', {}, signal, browser)).resolves.toEqual({
+      ok: true,
+      value: { configured: true },
+    })
+    expect(extension).toHaveBeenCalledWith('workbench.status', {}, signal)
+  })
+
   it('routes only its RPC namespace and validates wire inputs', async () => {
     const { rpc, open, me, ops } = setup()
     expect(matchesImRpc('coworkerIm.identity')).toBe(true)

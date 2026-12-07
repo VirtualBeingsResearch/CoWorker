@@ -164,6 +164,15 @@ export const styles = `
 .cwim-compose { display: grid; gap: 8px; }
 .cwim-compose-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .cwim-compose-footer p { flex: 1 1 15rem; font-size: .86em; }
+.cwim-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.cwim-nav button[aria-pressed='true'] {
+  background: var(--dsw-alias-state-business-tertiary);
+  border-color: var(--dsw-alias-state-business-primary);
+}
+.cwim-onboarding-title { margin: 0; font-size: 1rem; }
+.cwim-files { list-style: none; padding: 0; display: grid; gap: 6px; }
+.cwim-files li { display: flex; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.cwim-files a { color: var(--dsw-alias-state-business-primary); }
 @media (pointer: coarse) {
   .cwim select, .cwim textarea { font-size: max(16px, 1em); }
   .cwim-button, .cwim select { min-block-size: 44px; }

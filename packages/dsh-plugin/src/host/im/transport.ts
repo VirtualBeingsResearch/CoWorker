@@ -2,7 +2,9 @@ import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 
 export const LOOPBACK = '127.0.0.1'
-export const MAX_FRAME_BYTES = 128 * 1024
+// CoWorker's /a2a carrier also accepts 20 MiB, including the sealed envelope
+// around one 10 MiB encrypted attachment chunk.
+export const MAX_FRAME_BYTES = 20 * 1024 * 1024
 export const REQUEST_TIMEOUT_MS = 5000
 const MAX_ACK_BYTES = 2048
 
@@ -40,6 +42,26 @@ export async function readBody(req: IncomingMessage, limit: number): Promise<Buf
 
 export type SendOutcome = 'sent' | 'retry' | 'failed'
 
+export function frameOutcome(status: number, bytes?: Buffer): SendOutcome {
+  if (status < 200 || status >= 300) {
+    return [401, 403, 408, 425, 429].includes(status) || status >= 500 ? 'retry' : 'failed'
+  }
+  if (!bytes || bytes.length > MAX_ACK_BYTES) return 'failed'
+  try {
+    const ack: unknown = JSON.parse(bytes.toString('utf8'))
+    return ack !== null &&
+      typeof ack === 'object' &&
+      'accepted' in ack &&
+      ack.accepted === true &&
+      'status' in ack &&
+      (ack.status === 'delivered' || ack.status === 'duplicate' || ack.status === 'forwarded')
+      ? 'sent'
+      : 'failed'
+  } catch {
+    return 'failed'
+  }
+}
+
 export function postFrame(
   endpoint: string,
   body: Buffer,
@@ -72,30 +94,14 @@ export function postFrame(
             const status = response.statusCode ?? 500
             if (status < 200 || status >= 300) {
               response.destroy()
-              resolve(
-                [401, 403, 408, 425, 429].includes(status) || status >= 500 ? 'retry' : 'failed',
-              )
+              resolve(frameOutcome(status))
               return
             }
             const bytes = await readBody(response, MAX_ACK_BYTES)
-            if (!bytes) {
-              response.destroy()
-              resolve('failed')
-              return
-            }
-            const ack: unknown = JSON.parse(bytes.toString('utf8'))
-            resolve(
-              ack !== null &&
-                typeof ack === 'object' &&
-                'accepted' in ack &&
-                ack.accepted === true &&
-                'status' in ack &&
-                (ack.status === 'delivered' || ack.status === 'duplicate')
-                ? 'sent'
-                : 'failed',
-            )
-          } catch (error) {
-            resolve(error instanceof SyntaxError ? 'failed' : 'retry')
+            if (!bytes) response.destroy()
+            resolve(frameOutcome(status, bytes))
+          } catch {
+            resolve('retry')
           }
         })()
       },

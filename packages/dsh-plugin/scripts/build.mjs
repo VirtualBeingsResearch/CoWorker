@@ -16,6 +16,10 @@ const [host, client] = await Promise.all([
     platform: 'node',
     target: 'node24',
     format: 'esm',
+    banner: {
+      js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+    },
+    define: { 'process.env.WS_NO_BUFFER_UTIL': 'true', 'process.env.WS_NO_UTF_8_VALIDATE': 'true' },
     outfile: 'dist/index.js',
   }),
   build({

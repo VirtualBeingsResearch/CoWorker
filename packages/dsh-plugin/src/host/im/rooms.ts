@@ -1,0 +1,887 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import {
+  ImAttachmentService,
+  ImNode,
+  RoomError,
+  RoomService,
+  isImAttachmentManifest,
+  type CreateActorRoom,
+  type ImAttachmentManifest,
+  type NodeEvent,
+  type PeerRelayFrame as NodePeerRelayFrame,
+  type RelayPriority,
+  type RoomView,
+} from '@virtualbeings/im-proto/node'
+import { SqliteStorage } from '@virtualbeings/im-proto/storage-sqlite'
+import {
+  createPeerEventId,
+  createPeerRelayFrame,
+  publicImIdentity,
+  signEnvelope,
+  type ImNodeIdentity,
+  type PeerEnvelope,
+  type PeerEventType,
+  type PeerRelayFrame,
+} from '@virtualbeings/im-proto/wire'
+import { HUMAN_ACTOR, HUMAN_MAX_HOPS } from './identity.js'
+import { RoomVoice } from './voice.js'
+import type { HumanImStore } from './store.js'
+
+export { RoomError }
+export type { RoomView, RoomInvite } from '@virtualbeings/im-proto/node'
+export type { HumanVoicePresenceInput, HumanVoiceSignalInput } from './voice.js'
+export type HumanRoomInput = Omit<CreateActorRoom, 'actor' | 'owner_node_id' | 'owner_actor'>
+export type HumanRoomInviteInput = Omit<Parameters<RoomService['issueInvite']>[0], 'actor'>
+
+export interface HumanImRelayRoute {
+  originNodeId: string
+  targetNodeId: string
+  nextHopNodeId: string
+}
+
+interface RelayDelivery {
+  originNodeId: string
+  targetNodeId: string
+  eventId: string
+  previousHop: string
+  body: Uint8Array
+  expiresAt: number
+  attempts: number
+}
+
+const MAX_RELAY_ROUTES = 128
+const MAX_RELAY_QUEUE = 64
+const MAX_RELAY_QUEUE_BYTES = 32 * 1024 * 1024
+const MAX_RELAY_ORIGIN_QUEUE = 8
+const MAX_RELAY_RECEIPTS = 2048
+const MAX_RELAY_ORIGIN_RECEIPTS = 128
+
+/** Durable blind transit, including replay receipts, independently of room membership. */
+export class HumanRelayStore {
+  private readonly db: DatabaseSync
+
+  constructor(filename: string) {
+    const db = new DatabaseSync(filename)
+    try {
+      db.exec(`
+        PRAGMA busy_timeout = 3000;
+        CREATE TABLE IF NOT EXISTS human_relay_routes (
+          originNodeId TEXT NOT NULL,
+          targetNodeId TEXT NOT NULL,
+          nextHopNodeId TEXT NOT NULL,
+          PRIMARY KEY (originNodeId, targetNodeId)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS human_relay_frames (
+          originNodeId TEXT NOT NULL,
+          targetNodeId TEXT NOT NULL,
+          eventId TEXT NOT NULL,
+          previousHop TEXT NOT NULL,
+          body BLOB,
+          digest TEXT NOT NULL,
+          priority INTEGER NOT NULL,
+          expiresAt INTEGER NOT NULL,
+          nextAttempt INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (originNodeId, targetNodeId, eventId)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS human_relay_due ON human_relay_frames (priority, nextAttempt) WHERE body IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS human_relay_expiry ON human_relay_frames (expiresAt);
+      `)
+    } catch (error) {
+      db.close()
+      throw error
+    }
+    this.db = db
+  }
+
+  routes(): HumanImRelayRoute[] {
+    return this.db
+      .prepare('SELECT * FROM human_relay_routes ORDER BY originNodeId, targetNodeId')
+      .all() as unknown as HumanImRelayRoute[]
+  }
+
+  nextHop(origin: string, target: string): string | undefined {
+    const route = this.db
+      .prepare(
+        'SELECT nextHopNodeId FROM human_relay_routes WHERE originNodeId = ? AND targetNodeId = ?',
+      )
+      .get(origin, target)
+    return route?.nextHopNodeId as string | undefined
+  }
+
+  setRoute(origin: string, target: string, nextHop: string | null): boolean {
+    if (nextHop === null) {
+      this.db
+        .prepare('DELETE FROM human_relay_routes WHERE originNodeId = ? AND targetNodeId = ?')
+        .run(origin, target)
+      return true
+    }
+    return (
+      this.db
+        .prepare(
+          `INSERT INTO human_relay_routes (originNodeId, targetNodeId, nextHopNodeId)
+      SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM human_relay_routes WHERE originNodeId = ? AND targetNodeId = ?)
+        OR (SELECT count(*) FROM human_relay_routes) < ?
+      ON CONFLICT (originNodeId, targetNodeId) DO UPDATE SET nextHopNodeId = excluded.nextHopNodeId`,
+        )
+        .run(origin, target, nextHop, origin, target, MAX_RELAY_ROUTES).changes > 0
+    )
+  }
+
+  enqueue(
+    frame: PeerRelayFrame,
+    previousHop: string,
+    body: Buffer,
+    digest: string,
+    now: number,
+  ): 'forwarded' | 'full' | 'conflict' {
+    const origin = frame.origin_node_id
+    const target = frame.target_node_ids[0]!
+    this.prune(now)
+    const priority = frame.priority === 'control' ? 0 : frame.priority === 'chat' ? 1 : 2
+    const inserted = this.db
+      .prepare(
+        `INSERT INTO human_relay_frames
+      (originNodeId, targetNodeId, eventId, previousHop, body, digest, priority, expiresAt, nextAttempt)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+      WHERE (SELECT count(*) FROM human_relay_frames) < ?
+        AND (SELECT count(*) FROM human_relay_frames WHERE originNodeId = ?) < ?
+        AND (SELECT count(*) FROM human_relay_frames WHERE body IS NOT NULL) < ?
+        AND (SELECT count(*) FROM human_relay_frames WHERE originNodeId = ? AND body IS NOT NULL) < ?
+        AND (SELECT coalesce(sum(length(body)), 0) FROM human_relay_frames WHERE body IS NOT NULL) + ? <= ?
+      ON CONFLICT DO NOTHING`,
+      )
+      .run(
+        origin,
+        target,
+        frame.event_id,
+        previousHop,
+        body,
+        digest,
+        priority,
+        frame.expires_at ?? now + TTL,
+        now,
+        MAX_RELAY_RECEIPTS,
+        origin,
+        MAX_RELAY_ORIGIN_RECEIPTS,
+        MAX_RELAY_QUEUE,
+        origin,
+        MAX_RELAY_ORIGIN_QUEUE,
+        body.byteLength,
+        MAX_RELAY_QUEUE_BYTES,
+      )
+    if (inserted.changes) return 'forwarded'
+    const receipt = this.db
+      .prepare(
+        'SELECT digest FROM human_relay_frames WHERE originNodeId = ? AND targetNodeId = ? AND eventId = ?',
+      )
+      .get(origin, target, frame.event_id)
+    return !receipt ? 'full' : receipt.digest === digest ? 'forwarded' : 'conflict'
+  }
+
+  due(now: number, limit: number): RelayDelivery[] {
+    this.prune(now)
+    return this.db
+      .prepare(
+        `SELECT originNodeId, targetNodeId, eventId, previousHop, body, expiresAt, attempts
+      FROM human_relay_frames WHERE body IS NOT NULL AND nextAttempt <= ?
+      ORDER BY priority, nextAttempt LIMIT ?`,
+      )
+      .all(now, limit) as unknown as RelayDelivery[]
+  }
+
+  defer(frame: RelayDelivery, nextAttempt: number): void {
+    this.db
+      .prepare(
+        `UPDATE human_relay_frames SET nextAttempt = ?, attempts = attempts + 1
+      WHERE originNodeId = ? AND targetNodeId = ? AND eventId = ?`,
+      )
+      .run(nextAttempt, frame.originNodeId, frame.targetNodeId, frame.eventId)
+  }
+
+  finish(frame: RelayDelivery, sent: boolean): void {
+    this.db
+      .prepare(
+        `${sent ? 'UPDATE human_relay_frames SET body = NULL' : 'DELETE FROM human_relay_frames'}
+      WHERE originNodeId = ? AND targetNodeId = ? AND eventId = ?`,
+      )
+      .run(frame.originNodeId, frame.targetNodeId, frame.eventId)
+  }
+
+  private prune(now: number): void {
+    this.db.prepare('DELETE FROM human_relay_frames WHERE expiresAt <= ?').run(now)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}
+export interface HumanRoomPostOptions {
+  thread_root_id?: string
+  reply_to_id?: string
+  mentions?: string[]
+  mention_all?: boolean
+  attachmentIds?: string[]
+}
+export interface HumanRoomInboxItem {
+  id: string
+  type: string
+  room_id: string
+  host_node_id?: string
+  timestamp: string
+  details: Record<string, unknown>
+}
+export interface HumanRoomAttachment {
+  attachment_id: string
+  filename: string
+  media_type: string
+  size: number
+}
+
+const MAX_ATTACHMENT = 20 * 1024 * 1024
+const TTL = 23 * 60 * 60 * 1000
+const INBOX_PREFIX = 'dsh:room:inbox:'
+const UPLOAD_PREFIX = 'dsh:room:upload:'
+const EXPECTED_PREFIX = 'dsh:room:ack:'
+const INBOX_EVENTS = new Set(['room.result', 'room.invite.result', 'room.removed', 'room.migrated'])
+const ROOM_KINDS = new Set(['group', 'channel', 'space', 'voice'])
+const WAIT_MS = 2000
+
+function publicAttachment(manifest: ImAttachmentManifest): HumanRoomAttachment {
+  const { attachment_id, filename, media_type, size } = manifest
+  return { attachment_id, filename, media_type, size }
+}
+
+/** JSON projection keeps protocol manifests and nested private fields in the Host. */
+function project<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value, (key, entry: unknown) => {
+      if (
+        key === 'blob_token' ||
+        key === 'file_key' ||
+        key === 'private_key' ||
+        key === 'enc_private_key'
+      )
+        return undefined
+      return isImAttachmentManifest(entry) ? publicAttachment(entry) : entry
+    }),
+  ) as T
+}
+
+type AckExpectation = { target: string; room: string }
+type Send = (frame: PeerRelayFrame) => Promise<boolean>
+
+export class HumanRooms {
+  readonly node: ImNode
+  readonly rooms: RoomService
+  readonly voice: RoomVoice
+  private readonly storage: SqliteStorage
+  private readonly attachments?: ImAttachmentService
+  private maintenance?: Promise<void>
+  private readonly attachmentJobs = new Set<Promise<unknown>>()
+  private readonly activeDownloads = new Map<string, Promise<Uint8Array>>()
+  private readonly busyUploads = new Set<string>()
+  private closed = false
+
+  constructor(
+    private readonly identity: ImNodeIdentity,
+    private readonly name: string,
+    databasePath: string,
+    private readonly peers: HumanImStore,
+    private readonly now: () => number,
+    send: Send,
+    deliver: (frame: PeerRelayFrame) => Promise<void>,
+  ) {
+    this.storage = new SqliteStorage(databasePath, { now })
+    try {
+      const transport = async (frame: PeerRelayFrame) => {
+        const target = frame.target_node_ids[0]
+        const peer = target ? peers.peer(target) : undefined
+        if (!peer || !(await send(frame))) throw new RoomError('upstream_unreachable')
+        // The durable transport knows it obtained a hop acknowledgement from this direct peer.
+        await this.node.acknowledge(frame.event_id, target!)
+      }
+      this.node = new ImNode({
+        identity: publicImIdentity(identity),
+        storage: this.storage,
+        transport: { sendFrame: transport },
+        deliver: (frame: NodePeerRelayFrame) => deliver(frame as PeerRelayFrame),
+        now,
+        allowRelay: false,
+        maxHops: HUMAN_MAX_HOPS,
+        outboxTtl: { controlMs: TTL, chatMs: TTL, blobMs: TTL },
+      })
+      this.rooms = new RoomService({
+        identity,
+        storage: this.storage,
+        sendEvent: (targets, type, payload, priority) =>
+          this.sendEvent(targets, type, payload, priority),
+        sendTransient: (targets, type, payload) =>
+          this.sendEvent(targets, type, payload, 'control', true),
+        actors: () => [HUMAN_ACTOR],
+        now,
+        // The human explicitly accepts a membership invitation from the inbox.
+        canAutoJoin: () => false,
+        resolvePeer: async (nodeId) => peers.peer(nodeId)?.identity,
+        events: { publish: (event) => this.record(event) },
+      })
+      this.voice = new RoomVoice(
+        identity.node_id,
+        now,
+        (room, host) => this.rooms.peek(room, host, HUMAN_ACTOR),
+        async (nodeId, type, payload) => {
+          await this.sendEvent([nodeId], type, payload, 'control', true)
+        },
+        (nodeId) => Boolean(peers.peer(nodeId)),
+      )
+      if (databasePath !== ':memory:') {
+        this.attachments = new ImAttachmentService({
+          dataDir: dirname(databasePath),
+          nodeId: identity.node_id,
+          now,
+          sendEvent: (target, type, payload) =>
+            this.sendEvent([target], type, payload, 'blob', true),
+          roomUploadLimit: (room, from, actor) =>
+            this.rooms.roomUploadLimit(room, from, actor ?? HUMAN_ACTOR),
+        })
+      }
+    } catch (error) {
+      this.storage.close()
+      throw error
+    }
+  }
+
+  async start() {
+    await this.rooms.hydrate()
+  }
+
+  tick() {
+    if (this.closed) return Promise.resolve()
+    this.maintenance ??= Promise.allSettled([
+      this.rooms.retryPendingJoins(),
+      this.node.flushOutbox(),
+    ])
+      .then(() => undefined)
+      .finally(() => {
+        this.maintenance = undefined
+      })
+    return this.maintenance
+  }
+
+  stopTransfers() {
+    this.closed = true
+    this.attachments?.close()
+    return Promise.allSettled([this.maintenance, ...this.attachmentJobs])
+  }
+
+  async close() {
+    await this.stopTransfers()
+    this.storage.close()
+  }
+
+  private async sendEvent(
+    targets: string[],
+    type: PeerEventType,
+    payload: unknown,
+    priority: RelayPriority = 'control',
+    transient = false,
+  ) {
+    if (this.closed) throw new RoomError('upstream_unreachable')
+    // Use one frame per direct peer so an offline member cannot block ack for the rest.
+    const results = await Promise.all(
+      targets.map(async (target) => {
+        const peer = this.peers.peer(target)
+        if (!peer) throw new RoomError('unknown_peer')
+        if (
+          type === 'peer.room.action' &&
+          payload &&
+          typeof payload === 'object' &&
+          'action_id' in payload &&
+          typeof payload.action_id === 'string' &&
+          'room_id' in payload &&
+          typeof payload.room_id === 'string'
+        ) {
+          await this.storage.set<AckExpectation>(
+            EXPECTED_PREFIX + payload.action_id,
+            { target, room: payload.room_id },
+            this.now() + TTL,
+          )
+        }
+        const now = this.now()
+        const envelope = await signEnvelope(
+          {
+            protocol_version: 1,
+            event_id: createPeerEventId(),
+            from_node_id: this.identity.node_id,
+            timestamp: new Date(now).toISOString(),
+            type,
+            // RoomService operation DTOs can hold undefined optional fields in memory.
+            payload: JSON.parse(JSON.stringify(payload)),
+          },
+          this.identity,
+        )
+        const frame = await createPeerRelayFrame(envelope, [peer.identity], {
+          target_node_ids: [target],
+          priority,
+          hop_limit: HUMAN_MAX_HOPS,
+          created_at: now,
+          expires_at: now + (transient ? 30000 : TTL),
+        })
+        const result = transient
+          ? await this.node.sendTransient(frame)
+          : await this.node.send(frame)
+        return { event_id: frame.event_id, status: result.status }
+      }),
+    )
+    return {
+      event_id: results[0]?.event_id ?? '',
+      status: results.some((result) => result.status === 'queued') ? 'queued' : 'sent',
+    }
+  }
+
+  async receive(envelope: PeerEnvelope): Promise<void> {
+    if (envelope.type === 'peer.room.action_ack') {
+      const p = envelope.payload as { action_id: string; room_id: string }
+      const expected = await this.storage.get<AckExpectation>(EXPECTED_PREFIX + p.action_id)
+      if (!expected || expected.target !== envelope.from_node_id || expected.room !== p.room_id)
+        throw new RoomError('unexpected_room_ack')
+    }
+    if (envelope.type === 'peer.voice.presence' || envelope.type === 'peer.voice.signal') {
+      this.voice.receive(envelope)
+      return
+    }
+    if (envelope.type === 'peer.blob.chunk' || envelope.type === 'peer.blob.request') {
+      if (!this.attachments) throw new RoomError('attachment_unavailable')
+      const payload = envelope.payload as { attachment_id: string; blob_token: string }
+      if (envelope.type === 'peer.blob.request') {
+        await this.checkBlobRequester(
+          payload.attachment_id,
+          payload.blob_token,
+          envelope.from_node_id,
+        )
+      }
+      await this.attachments.receive(envelope.from_node_id, envelope.type, envelope.payload)
+      return
+    }
+    if (!envelope.type.startsWith('peer.room.') && envelope.type !== 'peer.space.view')
+      throw new RoomError('unsupported_event')
+    const payload = envelope.payload as {
+      room_id?: string
+      host_node_id?: string
+      actor?: string
+      speaker_actor?: string
+      removed?: boolean
+    }
+    if (
+      ['peer.room.post', 'peer.room.action', 'peer.room.invite_response'].includes(envelope.type)
+    ) {
+      const actor = envelope.type === 'peer.room.post' ? payload.speaker_actor : payload.actor
+      if (!actor || !this.peers.peer(envelope.from_node_id)?.actors.includes(actor))
+        throw new RoomError('unknown_actor')
+    }
+    const removal =
+      envelope.type === 'peer.room.event' &&
+      payload.removed &&
+      payload.actor === HUMAN_ACTOR &&
+      payload.room_id &&
+      this.rooms.peek(payload.room_id, envelope.from_node_id, HUMAN_ACTOR)
+    const handled = await this.rooms.receive(envelope)
+    if (!handled) throw new RoomError('room_event_rejected')
+    if (removal)
+      await this.record({
+        type: 'room.removed',
+        room_id: removal.room_id,
+        at: this.now(),
+        node_id: this.identity.node_id,
+        details: { actor: HUMAN_ACTOR, host_node_id: envelope.from_node_id, room: removal.name },
+      })
+    // Register manifests from admitted room views before accepting unsolicited chunks.
+    if (
+      ['peer.room.post', 'peer.room.message', 'peer.room.sync_response'].includes(envelope.type) &&
+      payload.room_id &&
+      payload.host_node_id
+    ) {
+      this.registerViewManifests(payload.room_id, payload.host_node_id)
+    }
+  }
+
+  private async record(event: NodeEvent) {
+    if (event.type === 'room.message' && event.room_id) {
+      const message = event.details?.message as
+        { speaker_node_id?: string; attachments?: unknown[] } | undefined
+      for (const entry of message?.attachments ?? []) {
+        if (!isImAttachmentManifest(entry, MAX_ATTACHMENT) || !message?.speaker_node_id) continue
+        const manifest = this.rooms.hostedAttachment(
+          event.room_id,
+          entry.attachment_id,
+          message.speaker_node_id,
+        )
+        if (manifest) this.attachments?.registerManifest(manifest)
+      }
+    }
+    if (
+      !event.room_id ||
+      !event.details ||
+      !INBOX_EVENTS.has(event.type) ||
+      event.details.actor !== HUMAN_ACTOR
+    )
+      return
+    const id = randomUUID()
+    const details = project(event.details) as Record<string, unknown>
+    const host = details.host_node_id
+    const item: HumanRoomInboxItem = {
+      id,
+      type: event.type,
+      room_id: event.room_id,
+      timestamp: new Date(event.at).toISOString(),
+      details,
+      ...(typeof host === 'string' ? { host_node_id: host } : {}),
+    }
+    await this.storage.set(INBOX_PREFIX + id, item, this.now() + 30 * 24 * 60 * 60 * 1000)
+    const entries = await this.listInbox()
+    for (const old of entries.slice(200)) await this.readInbox(old.id)
+  }
+
+  async listInbox() {
+    return (await this.storage.entries<HumanRoomInboxItem>(INBOX_PREFIX))
+      .map(({ value }) => value)
+      .sort(
+        (left, right) =>
+          right.timestamp.localeCompare(left.timestamp) || right.id.localeCompare(left.id),
+      )
+  }
+
+  async readInbox(id: string) {
+    await this.storage.delete(INBOX_PREFIX + id)
+  }
+
+  list() {
+    return project(this.rooms.list(HUMAN_ACTOR))
+  }
+
+  invites() {
+    return project(this.rooms.peekInvites(HUMAN_ACTOR))
+  }
+
+  async create(
+    input: HumanRoomInput,
+    hostNodeId?: string,
+  ): Promise<RoomView | Record<string, unknown>> {
+    const name = input.name.trim()
+    if (!name || name.length > 120 || !ROOM_KINDS.has(input.kind))
+      throw new RoomError('invalid_params')
+    const { kind, room_id, members_visible } = input
+    if (hostNodeId && hostNodeId !== this.identity.node_id) {
+      const peer = this.peers.peer(hostNodeId)
+      if (!peer?.identity.capabilities.host) throw new RoomError('host_disabled')
+      return project(
+        await this.rooms.createOnRemote(
+          { kind, name, room_id, actor: HUMAN_ACTOR, host_node_id: hostNodeId },
+          WAIT_MS,
+        ),
+      )
+    }
+    return project(
+      await this.rooms.create({ kind, name, room_id, members_visible, actor: HUMAN_ACTOR }),
+    )
+  }
+
+  async sync(roomId: string, hostNodeId: string): Promise<Record<string, unknown>> {
+    return project(await this.rooms.sync(roomId, hostNodeId, HUMAN_ACTOR, WAIT_MS))
+  }
+
+  async action(
+    roomId: string,
+    hostNodeId: string,
+    action: string,
+    params: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> {
+    const view = this.view(roomId, hostNodeId)
+    if (action === 'room.migrate') {
+      if (hostNodeId !== this.identity.node_id || view.role !== 'owner')
+        throw new RoomError('forbidden')
+      if (typeof params.new_room_id !== 'string' || typeof params.new_host_node_id !== 'string')
+        throw new RoomError('invalid_params')
+      const peer = this.peers.peer(params.new_host_node_id)
+      if (!peer?.identity.capabilities.host) throw new RoomError('host_disabled')
+      const notice = await this.rooms.migrate(
+        roomId,
+        HUMAN_ACTOR,
+        params.new_room_id,
+        peer.identity,
+        [peer.endpoint],
+        false,
+      )
+      return project({ status: 'pending', notice })
+    }
+    if (action === 'space.room.create') {
+      if (view.kind !== 'space' || view.role === 'member' || hostNodeId !== this.identity.node_id)
+        throw new RoomError('forbidden')
+      const name = typeof params.name === 'string' ? params.name.trim() : ''
+      const kind = params.kind as HumanRoomInput['kind']
+      const childId = params.room_id ?? randomUUID()
+      if (
+        typeof childId !== 'string' ||
+        !name ||
+        name.length > 120 ||
+        kind === 'space' ||
+        !ROOM_KINDS.has(kind)
+      )
+        throw new RoomError('invalid_params')
+      if ((await this.rooms.listHosted()).some((room) => room.room_id === childId))
+        throw new RoomError('room_exists')
+      const result = await this.rooms.action(
+        {
+          room_id: roomId,
+          host_node_id: hostNodeId,
+          actor: HUMAN_ACTOR,
+          action,
+          params: { ...params, kind, name, room_id: childId, host_node_id: hostNodeId },
+        },
+        WAIT_MS,
+      )
+      if (result.status === 'accepted')
+        await this.rooms.create({
+          room_id: childId,
+          kind,
+          name,
+          actor: HUMAN_ACTOR,
+          parent_space: { room_id: roomId, host_node_id: hostNodeId },
+        })
+      return project(result)
+    }
+    // Invitation tickets and special remote-host creation use the dedicated entry points.
+    if (['room.create', 'members.issue_invite', 'space.issue_invite'].includes(action))
+      throw new RoomError('invalid_action')
+    return project(
+      await this.rooms.action(
+        { room_id: roomId, host_node_id: hostNodeId, actor: HUMAN_ACTOR, action, params },
+        WAIT_MS,
+      ),
+    )
+  }
+
+  async issueInvite(input: HumanRoomInviteInput): Promise<Record<string, unknown>> {
+    const peer = this.peers.peer(input.target_node_id)
+    if (
+      input.target_node_id !== this.identity.node_id &&
+      !peer?.actors.includes(input.target_actor)
+    )
+      throw new RoomError('unknown_target_actor')
+    return project(await this.rooms.issueInvite({ ...input, actor: HUMAN_ACTOR }, WAIT_MS))
+  }
+
+  async respondInvite(inviteId: string, decision: 'accept' | 'decline') {
+    return project(await this.rooms.respondInvite(inviteId, HUMAN_ACTOR, decision, WAIT_MS))
+  }
+
+  async post(
+    roomId: string,
+    hostNodeId: string,
+    content: string,
+    options: HumanRoomPostOptions = {},
+  ): Promise<Record<string, unknown>> {
+    const view = this.view(roomId, hostNodeId)
+    const ids = [...new Set(options.attachmentIds ?? [])]
+    if (ids.length > 8 || Buffer.byteLength(content) > 8192 || (!content.trim() && !ids.length))
+      throw new RoomError('invalid_message')
+    if (ids.some((id) => this.busyUploads.has(id))) throw new RoomError('operation_pending')
+    for (const id of ids) this.busyUploads.add(id)
+    try {
+      const manifests = await Promise.all(
+        ids.map(async (id) => {
+          const manifest = await this.storage.get<ImAttachmentManifest>(UPLOAD_PREFIX + id)
+          if (
+            !isImAttachmentManifest(manifest, MAX_ATTACHMENT) ||
+            manifest.room_id !== roomId ||
+            manifest.target_node_id !== hostNodeId ||
+            manifest.size > view.max_attachment_bytes
+          )
+            throw new RoomError('invalid_attachment')
+          return manifest
+        }),
+      )
+      const result = await this.rooms.post(
+        {
+          room_id: roomId,
+          host_node_id: hostNodeId,
+          speaker_actor: HUMAN_ACTOR,
+          speaker_name: this.name,
+          content,
+          thread_root_id: options.thread_root_id,
+          reply_to_id: options.reply_to_id,
+          mentions: options.mentions,
+          mention_all: options.mention_all,
+          attachments: manifests,
+          extra: { auto_generated: false },
+        },
+        WAIT_MS,
+      )
+      if (['accepted', 'duplicate', 'pending'].includes(String(result.status))) {
+        for (const id of ids) await this.storage.delete(UPLOAD_PREFIX + id)
+        if (
+          hostNodeId !== this.identity.node_id &&
+          result.status !== 'pending' &&
+          this.attachments
+        ) {
+          const service = this.attachments
+          const upload = Promise.allSettled(
+            manifests.map((manifest) => service.uploadToTarget(manifest)),
+          )
+          this.attachmentJobs.add(upload)
+          void upload.finally(() => this.attachmentJobs.delete(upload))
+        }
+      }
+      return project(result)
+    } finally {
+      for (const id of ids) this.busyUploads.delete(id)
+    }
+  }
+
+  async prepareAttachment(
+    roomId: string,
+    hostNodeId: string,
+    filename: string,
+    mime: string,
+    bytes: Uint8Array,
+  ) {
+    const service = this.attachments
+    if (!service) throw new RoomError('attachment_unavailable')
+    const view = this.view(roomId, hostNodeId)
+    const maxBytes = Math.min(MAX_ATTACHMENT, view.max_attachment_bytes)
+    if (
+      view.kind === 'space' ||
+      !filename.trim() ||
+      filename.length > 256 ||
+      !/^[\w.+-]+\/[\w.+-]+$/.test(mime) ||
+      mime.length > 120 ||
+      bytes.length > maxBytes
+    )
+      throw new RoomError('invalid_attachment')
+    const dir = await mkdtemp(join(tmpdir(), 'coworker-im-upload-'))
+    const file = join(dir, 'input')
+    try {
+      await writeFile(file, bytes, { mode: 0o600, flag: 'wx' })
+      const manifest = await service.prepareFile(file, {
+        filename,
+        mediaType: mime,
+        roomId,
+        hostNodeId,
+        maxBytes,
+      })
+      await this.storage.set(UPLOAD_PREFIX + manifest.attachment_id, manifest, this.now() + TTL)
+      return publicAttachment(manifest)
+    } finally {
+      await rm(file, { force: true })
+      await rmdir(dir).catch(() => undefined)
+    }
+  }
+
+  async openAttachment(roomId: string, hostNodeId: string, seq: number, attachmentId: string) {
+    const service = this.attachments
+    if (!service) throw new RoomError('attachment_unavailable')
+    const view = this.view(roomId, hostNodeId)
+    const message = view.messages.find(
+      (row) => row.seq === seq && !row.recalled_at && row.seq >= view.history_visible_from_seq,
+    )
+    const manifest = message?.attachments.find(
+      (item) =>
+        isImAttachmentManifest(item, MAX_ATTACHMENT) &&
+        item.attachment_id === attachmentId &&
+        item.room_id === roomId &&
+        item.target_node_id === hostNodeId &&
+        item.source_node_id === message.speaker_node_id,
+    ) as ImAttachmentManifest | undefined
+    if (!manifest) throw new RoomError('attachment_not_found')
+    const bytes = await this.readManifest(manifest)
+    // A concurrent kick, recall or policy change can invalidate the original permission.
+    if (
+      !this.view(roomId, hostNodeId).messages.some(
+        (row) =>
+          row.seq === seq &&
+          !row.recalled_at &&
+          row.attachments.some(
+            (item) =>
+              isImAttachmentManifest(item) &&
+              item.attachment_id === attachmentId &&
+              item.sha256 === manifest.sha256,
+          ),
+      )
+    )
+      throw new RoomError('attachment_not_found')
+    return { ...publicAttachment(manifest), bytes }
+  }
+
+  private registerViewManifests(roomId: string, hostNodeId: string) {
+    const view = this.rooms.peek(roomId, hostNodeId, HUMAN_ACTOR)
+    if (!view || !this.attachments) return
+    for (const message of view.messages) {
+      for (const manifest of message.attachments) {
+        if (
+          isImAttachmentManifest(manifest, MAX_ATTACHMENT) &&
+          manifest.room_id === roomId &&
+          manifest.target_node_id === hostNodeId &&
+          manifest.source_node_id === message.speaker_node_id
+        )
+          this.attachments.registerManifest(manifest)
+      }
+    }
+  }
+
+  private async readManifest(manifest: ImAttachmentManifest) {
+    const key = JSON.stringify([manifest.attachment_id, manifest.sha256, manifest.blob_token])
+    const active = this.activeDownloads.get(key)
+    if (active) return active
+    if (!this.attachments || this.closed) throw new RoomError('attachment_unavailable')
+    const transfer = this.attachments.read(manifest)
+    this.activeDownloads.set(key, transfer)
+    try {
+      return await transfer
+    } finally {
+      this.activeDownloads.delete(key)
+    }
+  }
+
+  private async checkBlobRequester(attachmentId: string, token: string, requester: string) {
+    for (const room of await this.rooms.listHosted()) {
+      const manifest = this.rooms.hostedAttachment(room.room_id, attachmentId, requester)
+      if (!isImAttachmentManifest(manifest, MAX_ATTACHMENT) || manifest.blob_token !== token)
+        continue
+      this.attachments?.registerManifest(manifest)
+      if (manifest.source_node_id !== this.identity.node_id) await this.readManifest(manifest)
+      const verified = this.rooms.hostedAttachment(room.room_id, attachmentId, requester)
+      if (verified?.sha256 === manifest.sha256 && verified.blob_token === manifest.blob_token)
+        return
+      throw new RoomError('attachment_not_found')
+    }
+    for (const room of this.rooms.list(HUMAN_ACTOR)) {
+      if (requester !== room.host_node_id) continue
+      const authorized = room.messages.some(
+        (message) =>
+          !message.recalled_at &&
+          message.speaker_node_id === this.identity.node_id &&
+          message.attachments.some(
+            (item) =>
+              isImAttachmentManifest(item, MAX_ATTACHMENT) &&
+              item.attachment_id === attachmentId &&
+              item.blob_token === token &&
+              item.room_id === room.room_id &&
+              item.target_node_id === requester &&
+              item.source_node_id === message.speaker_node_id,
+          ),
+      )
+      if (authorized) return
+    }
+    throw new RoomError('attachment_not_found')
+  }
+
+  private view(roomId: string, hostNodeId: string): RoomView {
+    const view = this.rooms.peek(roomId, hostNodeId, HUMAN_ACTOR)
+    if (!view) throw new RoomError('not_room_member')
+    return view
+  }
+}

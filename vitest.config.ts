@@ -29,7 +29,13 @@ Object.assign(alias, {
 })
 
 export default defineConfig({
-  resolve: { alias },
+  resolve: {
+    alias: {
+      '@coworker/core/relay/crypto': path.join(root, 'packages/core/src/relay/crypto.ts'),
+      '@coworker/core/relay/protocol': path.join(root, 'packages/core/src/relay/protocol.ts'),
+      ...alias,
+    },
+  },
   test: {
     environment: 'node',
     include: ['packages/*/test/**/*.test.ts', 'scripts/test/**/*.test.ts'],

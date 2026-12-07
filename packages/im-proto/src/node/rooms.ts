@@ -23,12 +23,14 @@ import {
   type RelayPriority,
 } from '../wire/index.js'
 import type { NodeEventBus } from './types.js'
+import { isImAttachmentManifest, type ImAttachmentManifest } from './attachments.js'
 import { applyGovernance, readActions, readRoom } from './roomGovernance.js'
 import {
   RoomError,
   addEvent,
   addMember,
   appendMessage,
+  canSeeChild,
   memberId,
   newRoom,
   requireRoom,
@@ -56,6 +58,7 @@ export type {
 const DAY = 86400000
 const HOST = 'rooms:v1:host:',
   VIEW = 'rooms:v1:view:',
+  REMOVED = 'rooms:v1:removed:',
   INVITE = 'rooms:v1:invite:',
   PENDING = 'rooms:v1:pending:'
 export interface RoomServiceOptions {
@@ -147,6 +150,7 @@ function mergeMessage(view: RoomView, m: RoomMessage): boolean {
 }
 export class RoomService {
   private readonly views = new Map<string, RoomView>()
+  private readonly removed = new Map<string, number>()
   private readonly hosted = new Map<string, RoomRecord>()
   private readonly invites = new Map<string, RoomInvite>()
   private readonly pending = new Map<string, Operation>()
@@ -169,13 +173,22 @@ export class RoomService {
   async hydrate(): Promise<void> {
     const s = this.options.storage
     for (const e of await s.entries<RoomRecord>(HOST)) this.hosted.set(e.value.room_id, e.value)
+    for (const e of await s.entries<number>(REMOVED))
+      this.removed.set(e.key.slice(REMOVED.length), e.value)
     for (const e of await s.entries<RoomView>(VIEW))
-      this.views.set(e.key.slice(VIEW.length), e.value)
+      if (e.value.room_state_version > (this.removed.get(e.key.slice(VIEW.length)) ?? 0))
+        this.views.set(e.key.slice(VIEW.length), e.value)
     for (const e of await s.entries<RoomInvite>(INVITE))
       this.invites.set(e.value.ticket.invite_id, e.value)
     for (const e of await s.entries<Operation>(PENDING)) {
       e.value.async = true
       this.pending.set(e.value.id, e.value)
+    }
+    for (const space of this.hosted.values()) {
+      if (space.kind !== 'space') continue
+      for (const { room, previous } of await this.reconcileChildren(space)) {
+        await this.snapshots(room, previous)
+      }
     }
   }
   private async locked<T>(id: string, fn: () => Promise<T>): Promise<T> {
@@ -207,15 +220,114 @@ export class RoomService {
     requireRoom(room, 'room_not_found')
     return structuredClone(room)
   }
+  private managedChild(room: RoomRecord) {
+    return room.kind !== 'space' && room.parent_space?.host_node_id === this.node
+      ? room.parent_space.room_id
+      : undefined
+  }
+
+  private eligibleSpaceMembers(room: RoomRecord): ActorMember[] | undefined {
+    const parent = this.managedChild(room)
+    if (!parent) return undefined
+    const space = this.hosted.get(parent)
+    const child = space?.children.find(
+      (entry) => entry.room_id === room.room_id && entry.host_node_id === this.node,
+    )
+    if (!space || space.kind !== 'space' || space.deleted || space.migration || !child) return []
+    return space.members.filter((member) => canSeeChild(member, child))
+  }
+
+  private activeMembers(room: RoomRecord) {
+    const eligible = this.eligibleSpaceMembers(room)
+    if (!eligible) return room.members
+    const ids = new Set(eligible.map((entry) => entry.member_id))
+    return room.members.filter((member) => ids.has(member.member_id))
+  }
+
+  private hostedView(room: RoomRecord, member: ActorMember, withMessages = true) {
+    return viewOf({ ...room, members: this.activeMembers(room) }, member, withMessages)
+  }
+
+  private requireMember(room: RoomRecord, node: string, actor: string) {
+    return member({ ...room, members: this.activeMembers(room) }, node, actor)
+  }
+
+  private projectSpaceMembership(room: RoomRecord) {
+    const parent = this.managedChild(room)
+    if (!parent || room.deleted || room.migration) return false
+    const previous = JSON.stringify([room.members, room.tags])
+    const eligible = this.eligibleSpaceMembers(room) ?? []
+    room.members = this.activeMembers(room)
+    for (const entry of eligible) {
+      // Eligibility starts at the next message on first grant and after a revocation.
+      const joined = addMember(
+        room,
+        entry.node_id,
+        entry.actor,
+        room.latest_seq + 1,
+        entry.identity,
+      )
+      if (joined.member_id === room.owner_member_id) joined.role = 'owner'
+      joined.tag_ids = [...entry.tag_ids]
+    }
+    room.tags = structuredClone(this.hosted.get(parent)?.tags ?? [])
+    return JSON.stringify([room.members, room.tags]) !== previous
+  }
+
+  private async reconcileChild(id: string, attachTo?: string) {
+    return this.locked(id, async () => {
+      const current = this.hosted.get(id)
+      if (!current || current.deleted || current.migration) return undefined
+      const room = structuredClone(current)
+      if (attachTo) room.parent_space = { room_id: attachTo, host_node_id: this.node }
+      if (!this.projectSpaceMembership(room) && !attachTo) return undefined
+      room.room_state_version++
+      addEvent(room, { event_type: 'member_changed' }, this.now())
+      await this.save(room)
+      return { room, previous: current.members }
+    })
+  }
+
+  private async reconcileChildren(space: RoomRecord, attach?: string) {
+    const changes: Array<{ room: RoomRecord; previous: ActorMember[] }> = []
+    for (const child of space.children) {
+      if (child.host_node_id !== this.node) continue
+      const room = this.hosted.get(child.room_id)
+      const attachTo = attach === child.room_id && !room?.parent_space ? space.room_id : undefined
+      if (!attachTo && room?.parent_space?.room_id !== space.room_id) continue
+      const change = await this.reconcileChild(child.room_id, attachTo)
+      if (change) changes.push(change)
+    }
+    return changes
+  }
+
   private async saveView(view: RoomView) {
     const key = viewKey(view.host_node_id, view.room_id, view.actor)
-    await this.options.storage.set(VIEW + key, view)
-    this.views.set(key, view)
+    await this.locked(VIEW + key, async () => {
+      if (
+        view.room_state_version <= (this.removed.get(key) ?? 0) ||
+        (this.views.get(key)?.room_state_version ?? 0) > view.room_state_version
+      )
+        return
+      await this.options.storage.set(VIEW + key, view)
+      this.views.set(key, view)
+    })
   }
-  private async dropView(host: string, id: string, actor: string) {
+  private async dropView(host: string, id: string, actor: string, version?: number) {
     const key = viewKey(host, id, actor)
-    this.views.delete(key)
-    await this.options.storage.delete(VIEW + key)
+    await this.locked(VIEW + key, async () => {
+      if (version !== undefined) {
+        if (
+          version <= (this.removed.get(key) ?? 0) ||
+          version < (this.views.get(key)?.room_state_version ?? 0)
+        )
+          return
+        await this.options.storage.set(REMOVED + key, version)
+        this.removed.set(key, version)
+      }
+      this.views.delete(key)
+      await this.options.storage.delete(VIEW + key)
+    })
   }
   private async saveInvite(invite: RoomInvite) {
     await this.options.storage.set(INVITE + invite.ticket.invite_id, invite)
@@ -257,8 +369,8 @@ export class RoomService {
     if (!this.actors.includes(actor)) return undefined
     if (host === this.node) {
       const r = this.hosted.get(id)
-      const m = r?.members.find((m) => m.actor === actor && m.node_id === this.node)
-      return r && m && !r.migration && !r.deleted ? viewOf(r, m) : undefined
+      const m = r && this.activeMembers(r).find((m) => m.actor === actor && m.node_id === this.node)
+      return r && m && !r.migration && !r.deleted ? this.hostedView(r, m) : undefined
     }
     const v = this.views.get(viewKey(host, id, actor))
     return v ? structuredClone(v) : undefined
@@ -294,12 +406,12 @@ export class RoomService {
         kind: r.kind,
         name: r.name,
         owner_member_id: r.owner_member_id,
-        member_count: r.members.length,
+        member_count: this.activeMembers(r).length,
         latest_seq: r.latest_seq,
         updated_at: r.updated_at,
         quota_bytes: r.quota_bytes,
         eviction_at: r.eviction_at,
-        is_local_member: r.members.some(
+        is_local_member: this.activeMembers(r).some(
           (m) => m.node_id === this.node && this.actors.includes(m.actor),
         ),
         migration: r.migration && {
@@ -311,7 +423,7 @@ export class RoomService {
   async audit(id: string, actor: string) {
     const r = this.host(id)
     this.actor(actor)
-    return viewOf(r, member(r, this.node, actor))
+    return this.hostedView(r, this.requireMember(r, this.node, actor))
   }
   async setQuota(id: string, bytes: number) {
     requireRoom(Number.isSafeInteger(bytes) && bytes >= 0, 'invalid_quota')
@@ -325,31 +437,68 @@ export class RoomService {
   async retire(id: string) {
     const room = await this.locked(id, async () => {
       const r = this.host(id)
-      r.eviction_at ??= this.now() + 7 * DAY
-      await this.save(r)
+      if (r.eviction_at === undefined) {
+        r.eviction_at = this.now() + 7 * DAY
+        r.room_state_version++
+        addEvent(r, { event_type: 'member_changed' }, this.now())
+        await this.save(r)
+      }
       return r
     })
-    const owner = room.members.find((m) => m.member_id === room.owner_member_id)
-    if (owner) {
-      if (owner.node_id === this.node)
-        await this.emit('room.eviction', id, {
-          room: viewOf(room, owner, false),
-          actor: owner.actor,
-          eviction_at: room.eviction_at,
-        })
-      else
-        await this.deliver([owner.node_id], 'peer.room.event', {
-          room_id: id,
-          event_seq: Math.max(1, room.latest_event_seq),
-          event_type: 'member_changed',
-          actor: owner.actor,
-          eviction_at: room.eviction_at,
-        })
+    const owner = this.activeMembers(room).find((m) => m.member_id === room.owner_member_id)
+    if (owner?.node_id === this.node) {
+      await this.emit('room.eviction', id, {
+        room: this.hostedView(room, owner, false),
+        actor: owner.actor,
+        eviction_at: room.eviction_at,
+      })
+    } else if (owner) {
+      await this.deliver([owner.node_id], 'peer.room.event', {
+        room_id: id,
+        event_seq: room.latest_event_seq,
+        event_type: 'member_changed',
+        actor: owner.actor,
+        view: this.hostedView(room, owner, false),
+      })
     }
     return room.eviction_at!
   }
+  /** Return a manifest only for an active hosted message and an eligible authenticated reader. */
+  hostedAttachment(
+    roomId: string,
+    attachmentId: string,
+    requesterNodeId: string,
+  ): ImAttachmentManifest | undefined {
+    const room = this.hosted.get(roomId)
+    if (!room || room.deleted || room.migration) return undefined
+    const readers = this.activeMembers(room).filter((member) => member.node_id === requesterNodeId)
+    for (const message of room.messages) {
+      if (
+        message.recalled_at ||
+        !readers.some((reader) => reader.history_visible_from_seq <= message.seq)
+      )
+        continue
+      const manifest = message.attachments.find(
+        (entry): entry is ImAttachmentManifest =>
+          isImAttachmentManifest(entry) &&
+          entry.attachment_id === attachmentId &&
+          entry.room_id === roomId &&
+          entry.target_node_id === this.node &&
+          entry.source_node_id === message.speaker_node_id,
+      )
+      if (manifest) return structuredClone(manifest)
+    }
+    return undefined
+  }
+
   async authorizeActor(id: string, node: string, actor: string) {
-    return !!this.hosted.get(id)?.members.some((m) => m.node_id === node && m.actor === actor)
+    const room = this.hosted.get(id)
+    return (
+      !!room &&
+      !room.deleted &&
+      !room.migration &&
+      this.activeMembers(room).some((m) => m.node_id === node && m.actor === actor)
+    )
   }
   async roomUploadLimit(id: string, node: string, actor: string) {
     const r = this.hosted.get(id)
@@ -359,7 +508,7 @@ export class RoomService {
       !r.migration_pending &&
       (!r.eviction_at || r.eviction_at > this.now()) &&
       r.kind !== 'space' &&
-      r.members.some(
+      this.activeMembers(r).some(
         (m) =>
           m.node_id === node &&
           m.actor === actor &&
@@ -377,7 +526,7 @@ export class RoomService {
   ) {
     const r = this.hosted.get(id)
     const candidates = r
-      ? [r]
+      ? [{ ...r, members: this.activeMembers(r) }]
       : [...this.views.values()].filter(
           (v) =>
             v.room_id === id &&
@@ -400,8 +549,17 @@ export class RoomService {
         r.members[0]!.node_id === this.node
           ? publicImIdentity(this.options.identity)
           : await this.options.resolvePeer?.(r.members[0]!.node_id)
+      if (this.managedChild(r)) {
+        requireRoom(
+          this.eligibleSpaceMembers(r)?.some((entry) => entry.member_id === r.owner_member_id),
+          'space_access_denied',
+        )
+        if (this.projectSpaceMembership(r))
+          addEvent(r, { event_type: 'member_changed' }, this.now())
+      }
       await this.save(r)
     })
+    if (this.managedChild(r)) await this.snapshots(r, [])
     return r
   }
   /**
@@ -642,10 +800,14 @@ export class RoomService {
     return this.submit(op, waitMs)
   }
   private async snapshots(r: RoomRecord, previous: ActorMember[]) {
-    for (const m of previous.filter(
-      (old) => !r.members.some((m) => m.member_id === old.member_id),
-    )) {
-      if (m.node_id !== this.node)
+    const members = this.activeMembers(r)
+    for (const m of previous.filter((old) => !members.some((m) => m.member_id === old.member_id))) {
+      const current = this.hosted.get(r.room_id)
+      if (
+        m.node_id !== this.node &&
+        current &&
+        !this.activeMembers(current).some((entry) => entry.member_id === m.member_id)
+      )
         await this.deliver([m.node_id], 'peer.room.event', {
           room_id: r.room_id,
           event_seq: r.latest_event_seq,
@@ -655,9 +817,16 @@ export class RoomService {
           room_state_version: r.room_state_version,
         })
     }
-    for (const m of r.members) {
-      if (m.node_id === this.node) continue
-      const view = viewOf(r, m, false)
+    for (const m of members) {
+      const current = this.hosted.get(r.room_id)
+      if (
+        m.node_id === this.node ||
+        !current ||
+        current.room_state_version > r.room_state_version ||
+        !this.activeMembers(current).some((entry) => entry.member_id === m.member_id)
+      )
+        continue
+      const view = this.hostedView(r, m, false)
       await this.deliver([m.node_id], 'peer.room.event', {
         room_id: r.room_id,
         event_seq: r.latest_event_seq,
@@ -665,7 +834,12 @@ export class RoomService {
         actor: m.actor,
         view,
       })
-      if (r.kind === 'space')
+      const latest = this.hosted.get(r.room_id)
+      if (
+        r.kind === 'space' &&
+        latest?.room_state_version === r.room_state_version &&
+        latest.members.some((entry) => entry.member_id === m.member_id)
+      )
         await this.deliver([m.node_id], 'peer.space.view', {
           space_id: r.room_id,
           actor: m.actor,
@@ -697,7 +871,11 @@ export class RoomService {
         Number.isSafeInteger(v.history_visible_from_seq),
       'invalid_snapshot',
     )
-    if (from === this.node) return
+    if (
+      from === this.node ||
+      v.room_state_version <= (this.removed.get(viewKey(from, v.room_id, actor)) ?? 0)
+    )
+      return
     const old = this.peek(v.room_id, from, actor)
     if (!old && mode !== 'joined') {
       const parent =
@@ -721,29 +899,34 @@ export class RoomService {
     await this.saveView(v)
   }
   private async broadcastMessage(room: RoomRecord, message: RoomMessage) {
-    const targets = [
-      ...new Set(room.members.filter((m) => m.node_id !== this.node).map((m) => m.node_id)),
-    ]
-    for (const node of targets) {
-      for (const m of room.members.filter((m) => m.node_id === node)) {
-        await this.deliver([node], 'peer.room.message', {
-          room_id: room.room_id,
-          host_node_id: this.node,
-          room_state_version: room.room_state_version,
-          message,
-          mentions: message.mentions,
-          actor: m.actor,
-          ...(message.speaker_node_id === node
-            ? {
-                piggyback_ack: {
-                  client_msg_id: message.client_msg_id,
-                  speaker_node_id: message.speaker_node_id,
-                  seq: message.seq,
-                },
-              }
-            : {}),
-        } as unknown as PeerRoomMessagePayload)
-      }
+    for (const recipient of this.activeMembers(room)) {
+      // A Space action can revoke a grant while a preceding recipient is being sent a message.
+      const current = this.hosted.get(room.room_id)
+      const member =
+        current &&
+        !current.deleted &&
+        !current.migration &&
+        this.activeMembers(current).find((entry) => entry.member_id === recipient.member_id)
+      if (!member || member.node_id === this.node || message.seq < member.history_visible_from_seq)
+        continue
+      const node = member.node_id
+      await this.deliver([node], 'peer.room.message', {
+        room_id: room.room_id,
+        host_node_id: this.node,
+        room_state_version: room.room_state_version,
+        message,
+        mentions: message.mentions,
+        actor: member.actor,
+        ...(message.speaker_node_id === node
+          ? {
+              piggyback_ack: {
+                client_msg_id: message.client_msg_id,
+                speaker_node_id: message.speaker_node_id,
+                seq: message.seq,
+              },
+            }
+          : {}),
+      } as unknown as PeerRoomMessagePayload)
     }
   }
   private async importMigration(from: string, req: PeerRoomActionPayload) {
@@ -872,6 +1055,14 @@ export class RoomService {
     const target_node_id = String(p.target_node_id ?? '')
     requireRoom(IM_NODE_ID_PATTERN.test(target_node_id), 'invalid_node_id')
     const target_actor = validActor(p.target_actor)
+    const eligible = this.eligibleSpaceMembers(r)
+    requireRoom(
+      !eligible ||
+        eligible.some(
+          (member) => member.node_id === target_node_id && member.actor === target_actor,
+        ),
+      'space_access_denied',
+    )
     if (target_node_id === this.node)
       requireRoom(this.actors.includes(target_actor), 'unknown_target_actor')
     const mode = (p.mode ?? 'opt_in') as SignedInviteTicket['mode'],
@@ -936,7 +1127,7 @@ export class RoomService {
           requireRoom(payload.host_node_id === this.node, 'wrong_host')
           const outcome = await this.locked(payload.room_id, async () => {
             const r = this.host(payload.room_id),
-              m = member(r, from, payload.speaker_actor)
+              m = this.requireMember(r, from, payload.speaker_actor)
             const duplicate = r.messages.find(
               (x) =>
                 x.client_msg_id === payload.client_msg_id &&
@@ -1044,7 +1235,7 @@ export class RoomService {
           }
           const outcome = await this.locked(req.room_id, async () => {
             const r = this.host(req.room_id),
-              m = member(r, from, req.actor),
+              m = this.requireMember(r, from, req.actor),
               params = req.params
             if (req.action === 'members.issue_invite' || req.action === 'space.issue_invite') {
               const issued = await this.issueHostedInvite(r, m, from, req.action, params)
@@ -1057,15 +1248,38 @@ export class RoomService {
               }
             }
             if (readActions.has(req.action)) {
-              const v = viewOf(r, m)
+              const v = this.hostedView(r, m)
               return { ok: true, result: readRoom(v, req.action, params) }
             }
             const previous = [...r.members]
             const result = applyGovernance(r, m, req.action, params, this.now())
+            const child = result.child as
+              { room_id: string; host_node_id: string; kind: string } | undefined
+            let attach: string | undefined
+            if (child?.host_node_id === this.node && req.action === 'space.room.attach') {
+              const hosted = this.host(child.room_id)
+              requireRoom(
+                hosted.kind === child.kind &&
+                  !hosted.deleted &&
+                  !hosted.migration &&
+                  hosted.owner_member_id === m.member_id &&
+                  (!hosted.parent_space || this.managedChild(hosted) === r.room_id),
+                'invalid_child',
+              )
+              attach = child.room_id
+            }
+            if (this.managedChild(r))
+              requireRoom(
+                !['room.leave', 'members.kick'].includes(req.action),
+                'space_managed_membership',
+              )
             await this.save(r)
-            return { ok: true, result, room: r, previous }
+            const children = r.kind === 'space' ? await this.reconcileChildren(r, attach) : []
+            return { ok: true, result, room: r, previous, children }
           })
           if (outcome?.room) await this.snapshots(outcome.room, outcome.previous!)
+          for (const { room, previous } of outcome.children ?? [])
+            await this.snapshots(room, previous)
           if (outcome?.inviteDelivery) {
             await this.deliver(
               [outcome.inviteDelivery.target_node_id],
@@ -1109,11 +1323,18 @@ export class RoomService {
             await this.acceptView(from, actor, p.view as RoomData)
             return true
           }
-          if (!v) return false
           if (p.removed) {
-            await this.dropView(from, id, actor)
+            const version = Number(p.room_state_version)
+            if (!this.actors.includes(actor) || (!v && !Number.isSafeInteger(version))) return false
+            await this.dropView(
+              from,
+              roomId(id),
+              actor,
+              Number.isSafeInteger(version) && version > 0 ? version : undefined,
+            )
             return true
           }
+          if (!v) return false
           if (Number(p.event_seq) <= v.sync_after_event_seq) return true
           if (p.event_type === 'edit' || p.event_type === 'recall' || p.event_type === 'reaction') {
             const msg = v.messages.find((m) => m.message_id === p.message_id)
@@ -1192,35 +1413,47 @@ export class RoomService {
           requireRoom(req.host_node_id === this.node, 'wrong_host')
           const result:
             | { status: 'declined' }
-            | { status: 'joined'; room: RoomRecord; member: ActorMember; previous: ActorMember[] } =
-            await this.locked(req.room_id, async () => {
-              const r = this.host(req.room_id)
-              requireWritable(r, this.now())
-              const inv = r.invites.find((i) => i.ticket.invite_id === req.invite_id)
-              requireRoom(inv, 'invite_not_found')
-              requireRoom(
-                inv.status === 'pending' && Date.parse(inv.ticket.expires_at) > this.now(),
-                'invite_expired',
-              )
-              requireRoom(
-                from === inv.ticket.target_node_id && req.actor === inv.target_actor,
-                'wrong_invitee',
-              )
-              if (req.decision === 'decline') {
-                inv.status = 'declined'
-                await this.save(r)
-                return { status: 'declined' } as const
-              }
-              const floor = inv.floor,
-                identity = await validateImNodeIdentityPublic(req.invitee)
-              requireRoom(identity.node_id === from, 'identity_mismatch')
-              const previous = [...r.members],
-                joined = addMember(r, from, req.actor, floor, identity)
-              inv.status = 'joined'
-              r.room_state_version++
+            | {
+                status: 'joined'
+                room: RoomRecord
+                member: ActorMember
+                previous: ActorMember[]
+                children: Array<{ room: RoomRecord; previous: ActorMember[] }>
+              } = await this.locked(req.room_id, async () => {
+            const r = this.host(req.room_id)
+            requireWritable(r, this.now())
+            const inv = r.invites.find((i) => i.ticket.invite_id === req.invite_id)
+            requireRoom(inv, 'invite_not_found')
+            requireRoom(
+              inv.status === 'pending' && Date.parse(inv.ticket.expires_at) > this.now(),
+              'invite_expired',
+            )
+            requireRoom(
+              from === inv.ticket.target_node_id && req.actor === inv.target_actor,
+              'wrong_invitee',
+            )
+            if (req.decision === 'decline') {
+              inv.status = 'declined'
               await this.save(r)
-              return { status: 'joined', room: r, member: joined, previous } as const
-            })
+              return { status: 'declined' } as const
+            }
+            const eligible = this.eligibleSpaceMembers(r)
+            requireRoom(
+              !eligible ||
+                eligible.some((entry) => entry.node_id === from && entry.actor === req.actor),
+              'space_access_denied',
+            )
+            const floor = eligible ? r.latest_seq + 1 : inv.floor,
+              identity = await validateImNodeIdentityPublic(req.invitee)
+            requireRoom(identity.node_id === from, 'identity_mismatch')
+            const previous = [...r.members],
+              joined = addMember(r, from, req.actor, floor, identity)
+            inv.status = 'joined'
+            r.room_state_version++
+            await this.save(r)
+            const children = r.kind === 'space' ? await this.reconcileChildren(r) : []
+            return { status: 'joined', room: r, member: joined, previous, children } as const
+          })
           if (result.status === 'joined') {
             await this.snapshots(result.room, result.previous)
             await this.deliver([from], 'peer.room.invite_confirmed', {
@@ -1232,6 +1465,7 @@ export class RoomService {
               room_state_version: result.room.room_state_version,
               history_visible_from_seq: result.member.history_visible_from_seq,
             })
+            for (const { room, previous } of result.children) await this.snapshots(room, previous)
           } else
             await this.deliver([from], 'peer.room.invite_confirmed', {
               invite_id: req.invite_id,
@@ -1271,19 +1505,23 @@ export class RoomService {
           const req = p as unknown as PeerRoomSyncRequestPayload & { actor: string }
           requireRoom(req.host_node_id === this.node, 'wrong_host')
           const r = this.host(req.room_id),
-            m = member(r, from, req.actor),
+            m = this.requireMember(r, from, req.actor),
             cursor = req.cursor
           const messages = r.messages
             .filter((x) => x.seq > cursor.after_seq && x.seq >= m.history_visible_from_seq)
             .slice(0, Math.min(500, Math.max(1, req.limit ?? 100)))
-          const events = r.events.filter((e) => e.event_seq > cursor.after_event_seq)
+          const events = r.events.filter(
+            (e) =>
+              e.event_seq > cursor.after_event_seq &&
+              (e.seq === undefined || e.seq >= m.history_visible_from_seq),
+          )
           const response: PeerRoomSyncResponsePayload & { actor: string } = {
             sync_id: req.sync_id,
             room_id: req.room_id,
             host_node_id: this.node,
             actor: req.actor,
             room_state_version: r.room_state_version,
-            room_snapshot: viewOf(r, m, false) as unknown as Record<string, unknown>,
+            room_snapshot: this.hostedView(r, m, false) as unknown as Record<string, unknown>,
             messages,
             events,
             latest_seq: r.latest_seq,
@@ -1429,7 +1667,8 @@ export class RoomService {
     waitMs = 2000,
   ): Promise<RoomData> {
     this.actor(input.actor)
-    requireRoom(this.peek(input.room_id, input.host_node_id, input.actor), 'not_room_member')
+    const view = this.peek(input.room_id, input.host_node_id, input.actor)
+    requireRoom(view, 'not_room_member')
     requireRoom(
       input.target_node_id !== this.node || this.actors.includes(input.target_actor),
       'unknown_target_actor',
@@ -1455,7 +1694,7 @@ export class RoomService {
         room_id: input.room_id,
         host_node_id: input.host_node_id,
         actor: input.actor,
-        action: 'members.issue_invite',
+        action: view.kind === 'space' ? 'space.issue_invite' : 'members.issue_invite',
         params,
       },
       false,
@@ -1589,7 +1828,7 @@ export class RoomService {
     this.actor(actor)
     const created = await this.locked(id, async () => {
       const r = this.host(id),
-        owner = member(r, this.node, actor)
+        owner = this.requireMember(r, this.node, actor)
       requireRoom(owner.role === 'owner', 'forbidden')
       requireWritable(r, this.now())
       const version = (r.migration?.migration_version ?? 0) + 1

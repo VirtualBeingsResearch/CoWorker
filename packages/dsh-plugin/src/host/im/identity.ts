@@ -6,7 +6,8 @@ import {
 } from '@virtualbeings/im-proto/wire'
 
 export const HUMAN_ACTOR = 'default'
-const CAPABILITIES = { participant: true, relay: false, host: false }
+export const HUMAN_MAX_HOPS = 4
+const CAPABILITIES = { participant: true, relay: false, host: true }
 
 type CredentialRecord =
   | { readonly kind: 'grant'; readonly payload: unknown }

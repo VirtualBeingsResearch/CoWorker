@@ -97,6 +97,15 @@ export function createImApi(rpc: ConnectionRpc) {
 
   type Recipient = { peerNodeId: string; actorId: string }
   return {
+    async invoke<T>(method: string, payload: unknown, signal: AbortSignal): Promise<T> {
+      const deadline = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(method === 'workbench.start' ? 55_000 : 25_000),
+      ])
+      const result = await rpc.call(IM_CHANNEL, IM_ENDPOINT, { method, payload }, deadline)
+      if (!result.ok) throw new ImRpcError(result.error.code)
+      return result.value as T
+    },
     async snapshot(signal: AbortSignal) {
       const [local, peers] = await Promise.all([
         call('identity', {}, identity, signal),

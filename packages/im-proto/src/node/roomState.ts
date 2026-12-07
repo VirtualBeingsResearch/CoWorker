@@ -101,6 +101,8 @@ export interface RoomInfo extends RoomPolicies {
   updated_at: number
 }
 export interface RoomView extends RoomInfo {
+  /** Host retirement deadline disclosed only to the room owner. */
+  eviction_at?: number
   actor: string
   role: MemberRole
   member_count: number
@@ -254,7 +256,7 @@ export function viewOf(room: RoomRecord, member: ActorMember, withMessages = tru
     migration: _migration,
     migration_pending: _pending,
     migration_imported: _imported,
-    eviction_at: _deadline,
+    eviction_at,
     quota_bytes: _quota,
     deleted: _deleted,
     messages: allMessages,
@@ -272,6 +274,7 @@ export function viewOf(room: RoomRecord, member: ActorMember, withMessages = tru
   )
   return structuredClone({
     ...info,
+    ...(member.role === 'owner' && eviction_at !== undefined ? { eviction_at } : {}),
     actor: member.actor,
     role: member.role,
     member_count: members.length,

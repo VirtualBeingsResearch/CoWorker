@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Coworker IM",
-    "description": "Exchange plain-text direct messages with a CoWorker actor running on the same computer as DeepSeek Harness. Open Coworker IM in the sidebar, exchange pairing codes in both directions with CoWorker Admin → IM Network & Peers, and select an actor to start messaging."
+    "description": "Discover Coworker IM and CoWorker Workbench in the DeepSeek Harness sidebar. Pair trusted nodes, exchange direct messages, join rooms and spaces, make WebRTC calls, and manage your CoWorker instances."
   },
   "ui": {
     "title": "Coworker IM",
@@ -10,7 +10,7 @@
     "loading": "Loading Coworker IM…",
     "refreshFailed": "Could not refresh the local node or paired peers. {reason}",
     "pairing.title": "Pair a CoWorker node",
-    "pairing.description": "This version pairs with CoWorker on the same computer. Import each node’s code on the other side and exchange codes only with a CoWorker instance you trust.",
+    "pairing.description": "Exchange codes only with trusted nodes. Both nodes must import each other’s code. For separate machines, configure reachable HTTPS endpoints before exchanging codes.",
     "pairing.thisNode": "This Harness node",
     "pairing.nodeId": "Node ID",
     "pairing.actorId": "Local actor",

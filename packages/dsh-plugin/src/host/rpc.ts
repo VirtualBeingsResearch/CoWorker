@@ -18,7 +18,13 @@ function failure(code: string) {
 }
 
 function success(value: unknown) {
-  return { ok: true as const, value }
+  return { ok: true as const, value: value ?? null }
+}
+
+export class ExtensionRpcError extends Error {
+  constructor(readonly code: string) {
+    super(code)
+  }
 }
 
 function record(payload: unknown): Record<string, unknown> | undefined {
@@ -26,7 +32,15 @@ function record(payload: unknown): Record<string, unknown> | undefined {
   return payload as Record<string, unknown>
 }
 
-export function createImRpc(browserPeerId: string, getRuntime: () => Promise<ImOperations>) {
+export function createImRpc(
+  browserPeerId: string,
+  getRuntime: () => Promise<ImOperations>,
+  extension?: (
+    method: string,
+    fields: Record<string, unknown>,
+    signal: AbortSignal,
+  ) => Promise<unknown>,
+) {
   return async (endpoint: string, payload: unknown, signal: AbortSignal, peer: RpcPeer) => {
     if (peer.principal.kind !== 'owner' || peer.id !== browserPeerId) return failure('forbidden')
     if (signal.aborted) return failure('unavailable')
@@ -54,10 +68,16 @@ export function createImRpc(browserPeerId: string, getRuntime: () => Promise<ImO
           return success(await (await getRuntime()).sendDm(peerNodeId, actorId, text))
         }
         default:
-          return failure('invalid_request')
+          return extension
+            ? success(await extension(action, fields, signal))
+            : failure('invalid_request')
       }
     } catch (error) {
-      return failure(error instanceof HumanImError ? error.code : 'unavailable')
+      return failure(
+        error instanceof HumanImError || error instanceof ExtensionRpcError
+          ? error.code
+          : 'unavailable',
+      )
     }
   }
 }

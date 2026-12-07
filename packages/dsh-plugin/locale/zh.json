@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Coworker 即时消息",
-    "description": "在 DeepSeek Harness 中与同一台电脑上运行的 CoWorker 角色互发纯文本私信。在侧栏打开「Coworker 即时消息」，通过 CoWorker 管理界面的「IM 网络与好友」交换并导入双方的配对码，然后选择角色开始聊天。"
+    "description": "在 DeepSeek Harness 侧栏打开 Coworker 即时消息和 CoWorker 工作台。配对可信节点、收发私信、加入房间与空间、使用 WebRTC 通话，并管理你的 CoWorker 实例。"
   },
   "ui": {
     "title": "Coworker 即时消息",
@@ -10,7 +10,7 @@
     "loading": "正在加载 Coworker 即时消息…",
     "refreshFailed": "无法刷新本地节点或已配对节点。{reason}",
     "pairing.title": "配对 CoWorker 节点",
-    "pairing.description": "此版本支持与同一台电脑上的 CoWorker 配对。双方都需要导入对方的配对码。请只与信任的 CoWorker 实例交换配对码。",
+    "pairing.description": "只与可信节点交换配对码，双方都需要导入对方的配对码。跨电脑连接时，请先配置双方可访问的 HTTPS 端点。",
     "pairing.thisNode": "当前 Harness 节点",
     "pairing.nodeId": "节点 ID",
     "pairing.actorId": "本地角色",

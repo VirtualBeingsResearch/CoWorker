@@ -1,14 +1,16 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
 import {
   buildImA2aAgentCard,
+  canonicalJson,
   createPeerEventId,
   createPeerRelayFrame,
   decodePairingBundle,
   decryptEnvelopeForRecipient,
   encodePairingBundle,
+  IM_NODE_ID_PATTERN,
   IM_PAIRING_BUNDLE_PREFIX,
   isImAddress,
   publicImIdentity,
@@ -17,14 +19,52 @@ import {
   validatePeerRelayFrame,
   verifyEnvelope,
   verifyHopRequestSignature,
+  type PeerEnvelope,
   type ImNodeIdentity,
   type PeerDmPayload,
+  type PeerRelayFrame,
 } from '@virtualbeings/im-proto/wire'
-import { HUMAN_ACTOR, loadHumanIdentity, type HumanCredentials } from './identity.js'
+import {
+  HUMAN_ACTOR,
+  HUMAN_MAX_HOPS,
+  loadHumanIdentity,
+  type HumanCredentials,
+} from './identity.js'
 import { HumanImStore, type PendingMessage, type StoredPeer } from './store.js'
-import { directEndpoint, LOOPBACK, MAX_FRAME_BYTES, postFrame, readBody } from './transport.js'
+import {
+  HumanRelayStore,
+  HumanRooms,
+  RoomError,
+  type HumanImRelayRoute,
+  type HumanRoomInput,
+  type HumanRoomInviteInput,
+  type HumanRoomPostOptions,
+  type HumanVoicePresenceInput,
+  type HumanVoiceSignalInput,
+} from './rooms.js'
+import {
+  directEndpoint,
+  LOOPBACK,
+  MAX_FRAME_BYTES,
+  postFrame,
+  readBody,
+  type SendOutcome,
+} from './transport.js'
 
 export type { HumanCredentials } from './identity.js'
+export { RoomError } from './rooms.js'
+export type {
+  HumanImRelayRoute,
+  HumanRoomInput,
+  HumanRoomInviteInput,
+  HumanRoomPostOptions,
+  HumanRoomInboxItem,
+  HumanRoomAttachment,
+  HumanVoicePresenceInput,
+  HumanVoiceSignalInput,
+  RoomView,
+  RoomInvite,
+} from './rooms.js'
 
 export interface HumanImIdentity {
   nodeId: string
@@ -38,6 +78,7 @@ export interface HumanImPeer {
   name: string
   endpoint: string
   actors: string[]
+  canHost?: boolean
 }
 
 export interface HumanImMessage {
@@ -57,6 +98,8 @@ export type HumanImErrorCode =
   | 'unknown_actor'
   | 'invalid_limit'
   | 'outbox_full'
+  | 'invalid_relay_route'
+  | 'relay_routes_full'
 
 export class HumanImError extends Error {
   constructor(readonly code: HumanImErrorCode) {
@@ -72,6 +115,14 @@ export interface HumanImRuntimeOptions<Key extends string = string> {
   label?: string
   /** Explicit test or deployment override. Omit to reuse the persisted loopback port. */
   port?: number
+  publicEndpoint?: string
+  relayPost?: (
+    peerNodeId: string,
+    body: Buffer,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+    fallback: () => Promise<SendOutcome>,
+  ) => Promise<SendOutcome>
   now?: () => number
   retryIntervalMs?: number
 }
@@ -81,6 +132,7 @@ const MAX_PAIRING_BYTES = 16 * 1024
 const MAX_REQUESTS = 16
 const MAX_SENDS = 4
 const OUTBOX_TTL = 23 * 60 * 60 * 1000
+const MAX_RELAY_SENDS = 2
 const DECODER = new TextDecoder('utf-8', { fatal: true })
 
 function publicPeer(peer: StoredPeer): HumanImPeer {
@@ -89,6 +141,7 @@ function publicPeer(peer: StoredPeer): HumanImPeer {
     name: peer.name,
     endpoint: peer.endpoint,
     actors: [...peer.actors],
+    canHost: peer.identity.capabilities.host,
   }
 }
 
@@ -121,9 +174,15 @@ export class HumanImRuntime {
   readonly #identity: ImNodeIdentity
   private view?: HumanImIdentity
   private readonly server: Server
+  private readonly rooms: HumanRooms
+  private readonly authenticated = new WeakMap<
+    PeerRelayFrame['encrypted']['recipients'][number],
+    PeerEnvelope
+  >()
   private readonly abort = new AbortController()
   private readonly operations = new Set<Promise<unknown>>()
   private readonly sends = new Set<number>()
+  private relayDrain?: Promise<void>
   private requests = 0
   private retryTimer?: ReturnType<typeof setInterval>
   private closing?: Promise<void>
@@ -132,9 +191,24 @@ export class HumanImRuntime {
     identity: ImNodeIdentity,
     private readonly name: string,
     private readonly store: HumanImStore,
+    private readonly relay: HumanRelayStore,
     private readonly now: () => number,
+    databasePath: string,
+    private readonly relayPost?: HumanImRuntimeOptions['relayPost'],
   ) {
     this.#identity = identity
+    this.rooms = new HumanRooms(
+      identity,
+      name,
+      databasePath,
+      store,
+      now,
+      (frame) =>
+        this.transmitOrigin(frame.target_node_ids[0]!, Buffer.from(JSON.stringify(frame))).then(
+          (outcome) => outcome === 'sent',
+        ),
+      async (frame) => this.receiveRoomFrame(frame),
+    )
     this.server = createServer(
       {
         maxHeaderSize: 8192,
@@ -156,6 +230,7 @@ export class HumanImRuntime {
     }
     const store = new HumanImStore(options.databasePath)
     let runtime: HumanImRuntime | undefined
+    let relay: HumanRelayStore | undefined
     try {
       const saved = store.settings()
       const identity = await loadHumanIdentity(
@@ -164,36 +239,163 @@ export class HumanImRuntime {
         saved?.node_id,
       )
       store.bindIdentity(identity.node_id)
+      relay = new HumanRelayStore(options.databasePath)
       const name = options.label?.trim().slice(0, 160) || identity.node_id
-      runtime = new HumanImRuntime(identity, name, store, options.now ?? Date.now)
+      runtime = new HumanImRuntime(
+        identity,
+        name,
+        store,
+        relay,
+        options.now ?? Date.now,
+        options.databasePath,
+        options.relayPost,
+      )
+      await runtime.rooms.start()
       const port = await listen(runtime.server, options.port ?? saved?.port ?? 0)
       if (options.port === undefined) store.retainPort(port)
-      const endpoint = `http://${LOOPBACK}:${port}/a2a`
-      const card = await buildImA2aAgentCard({
-        identity: { ...publicImIdentity(identity), endpoints: [endpoint] },
-        name,
-        url: endpoint,
-      })
-      runtime.view = {
-        nodeId: identity.node_id,
-        actorId: HUMAN_ACTOR,
-        endpoint,
-        pairingCode: await encodePairingBundle(card),
-      }
+      const endpoint = options.publicEndpoint
+        ? directEndpoint(options.publicEndpoint)
+        : `http://${LOOPBACK}:${port}/a2a`
+      if (options.publicEndpoint && !endpoint.startsWith('https://'))
+        throw new TypeError('invalid_endpoint')
+      identity.endpoints = [endpoint]
+      await runtime.refreshIdentity(endpoint)
       runtime.retryTimer = setInterval(() => runtime?.retry(), options.retryIntervalMs ?? 1000)
       runtime.retryTimer.unref()
       runtime.retry()
       return runtime
     } catch (error) {
       if (runtime) await runtime.close()
-      else store.close()
+      else {
+        relay?.close()
+        store.close()
+      }
       throw error
     }
+  }
+
+  listRooms() {
+    this.assertActive()
+    return this.rooms.list()
+  }
+  listRoomInvites() {
+    this.assertActive()
+    return this.rooms.invites()
+  }
+  listRoomInbox() {
+    this.assertActive()
+    return this.track(this.rooms.listInbox())
+  }
+  readRoomInbox(id: string) {
+    this.assertActive()
+    return this.track(this.rooms.readInbox(id))
+  }
+  createRoom(input: HumanRoomInput, hostNodeId?: string) {
+    this.assertActive()
+    return this.track(this.rooms.create(input, hostNodeId))
+  }
+  syncRoom(roomId: string, hostNodeId: string) {
+    this.assertActive()
+    return this.track(this.rooms.sync(roomId, hostNodeId))
+  }
+  postRoom(roomId: string, hostNodeId: string, content: string, options?: HumanRoomPostOptions) {
+    this.assertActive()
+    return this.track(this.rooms.post(roomId, hostNodeId, content, options))
+  }
+  roomAction(roomId: string, hostNodeId: string, action: string, params?: Record<string, unknown>) {
+    this.assertActive()
+    return this.track(this.rooms.action(roomId, hostNodeId, action, params))
+  }
+  issueRoomInvite(input: HumanRoomInviteInput) {
+    this.assertActive()
+    return this.track(this.rooms.issueInvite(input))
+  }
+  respondRoomInvite(inviteId: string, decision: 'accept' | 'decline') {
+    this.assertActive()
+    return this.track(this.rooms.respondInvite(inviteId, decision))
+  }
+  prepareRoomAttachment(
+    roomId: string,
+    hostNodeId: string,
+    filename: string,
+    mime: string,
+    bytes: Uint8Array,
+  ) {
+    this.assertActive()
+    return this.track(this.rooms.prepareAttachment(roomId, hostNodeId, filename, mime, bytes))
+  }
+  openRoomAttachment(roomId: string, hostNodeId: string, seq: number, attachmentId: string) {
+    this.assertActive()
+    return this.track(this.rooms.openAttachment(roomId, hostNodeId, seq, attachmentId))
+  }
+  setVoicePresence(roomId: string, hostNodeId: string, presence: HumanVoicePresenceInput) {
+    this.assertActive()
+    return this.track(this.rooms.voice.setPresence(roomId, hostNodeId, presence))
+  }
+  sendVoiceSignal(roomId: string, hostNodeId: string, signal: HumanVoiceSignalInput) {
+    this.assertActive()
+    return this.track(this.rooms.voice.sendSignal(roomId, hostNodeId, signal))
+  }
+  pollRoomVoice(roomId: string, hostNodeId: string, cursor = 0) {
+    this.assertActive()
+    return this.rooms.voice.poll(roomId, hostNodeId, cursor)
   }
 
   identity(): HumanImIdentity {
     this.assertActive()
     return { ...this.view! }
+  }
+
+  private async refreshIdentity(endpoint: string) {
+    const identity = publicImIdentity(this.#identity)
+    identity.capabilities.relay = this.relay
+      .routes()
+      .some((route) => route.originNodeId !== identity.node_id)
+    const pairingCode = await encodePairingBundle(
+      await buildImA2aAgentCard({ identity, name: this.name, url: endpoint }),
+    )
+    this.view = { nodeId: identity.node_id, actorId: HUMAN_ACTOR, endpoint, pairingCode }
+  }
+
+  async listRelayRoutes(): Promise<HumanImRelayRoute[]> {
+    this.assertActive()
+    return this.relay.routes()
+  }
+
+  setRelayRoute(
+    route: Omit<HumanImRelayRoute, 'nextHopNodeId'> & { nextHopNodeId: string | null },
+  ): Promise<HumanImRelayRoute[]> {
+    this.assertActive()
+    return this.track(this.updateRelayRoute(route))
+  }
+
+  private async updateRelayRoute({
+    originNodeId,
+    targetNodeId,
+    nextHopNodeId,
+  }: Omit<HumanImRelayRoute, 'nextHopNodeId'> & { nextHopNodeId: string | null }) {
+    const local = this.#identity.node_id
+    const ids =
+      nextHopNodeId === null
+        ? [originNodeId, targetNodeId]
+        : [originNodeId, targetNodeId, nextHopNodeId]
+    if (
+      ids.some((id) => typeof id !== 'string' || !IM_NODE_ID_PATTERN.test(id)) ||
+      targetNodeId === local ||
+      originNodeId === targetNodeId ||
+      nextHopNodeId === local ||
+      nextHopNodeId === originNodeId ||
+      (originNodeId === local && nextHopNodeId === targetNodeId)
+    ) {
+      throw new HumanImError('invalid_relay_route')
+    }
+    if (nextHopNodeId !== null && ids.some((id) => id !== local && !this.store.peer(id))) {
+      throw new HumanImError('unknown_peer')
+    }
+    if (!this.relay.setRoute(originNodeId, targetNodeId, nextHopNodeId))
+      throw new HumanImError('relay_routes_full')
+    await this.refreshIdentity(this.view!.endpoint)
+    return this.relay.routes()
   }
 
   listPeers(): HumanImPeer[] {
@@ -296,7 +498,7 @@ export class HumanImRuntime {
     const frame = await createPeerRelayFrame(envelope, [peer.identity], {
       target_node_ids: [peerNodeId],
       priority: 'chat',
-      hop_limit: 1,
+      hop_limit: HUMAN_MAX_HOPS,
       created_at: now,
       expires_at: expiresAt,
     })
@@ -359,44 +561,55 @@ export class HumanImRuntime {
     let eventId: string
     try {
       const frame = validatePeerRelayFrame(JSON.parse(DECODER.decode(raw)))
-      if (
-        frame.origin_node_id !== nodeId ||
-        frame.route_trace.length !== 1 ||
-        frame.route_trace[0] !== nodeId
-      )
+      if (frame.route_trace[0] !== frame.origin_node_id || frame.route_trace.at(-1) !== nodeId)
         return fail(401, res)
+      const local = this.#identity.node_id
       if (
-        frame.target_node_ids.length !== 1 ||
-        frame.target_node_ids[0] !== this.#identity.node_id ||
-        frame.priority !== 'chat' ||
-        frame.room_id ||
-        frame.hop_limit > 4 ||
+        frame.route_trace.includes(local) ||
+        new Set(frame.route_trace).size !== frame.route_trace.length ||
+        frame.route_trace.length + frame.hop_limit > HUMAN_MAX_HOPS + 1 ||
         (frame.expires_at !== undefined && frame.expires_at <= now)
       )
         return fail(422, res)
+      const origin = frame.origin_node_id === nodeId ? peer : this.store.peer(frame.origin_node_id)
+      if (!origin) return fail(401, res)
+      if (!frame.target_node_ids.includes(local)) return this.forward(frame, nodeId, res, now)
       eventId = frame.event_id
       const envelope = await decryptEnvelopeForRecipient(frame.encrypted, this.#identity, {
         event_id: eventId,
-        origin_node_id: nodeId,
+        origin_node_id: frame.origin_node_id,
+        ...(frame.room_id ? { room_id: frame.room_id } : {}),
       })
       if (
-        envelope.from_node_id !== nodeId ||
-        !(await verifyEnvelope(envelope, peer.identity, { nowMs: now }))
+        envelope.from_node_id !== frame.origin_node_id ||
+        !(await verifyEnvelope(envelope, origin.identity, { nowMs: now }))
       )
         return fail(401, res)
-      if (envelope.type !== 'peer.dm') return fail(422, res)
+      if (envelope.type !== 'peer.dm') {
+        const recipient = frame.encrypted.recipients.find(
+          (entry) => entry.node_id === this.#identity.node_id,
+        )
+        if (!recipient) return fail(422, res)
+        this.authenticated.set(recipient, envelope)
+        const result = await this.rooms.node.receiveFrame(frame)
+        if (result.status !== 'delivered' && result.status !== 'duplicate') return fail(422, res)
+        this.accept(res, result.status)
+        return
+      }
+      if (frame.target_node_ids.length !== 1 || frame.priority !== 'chat' || frame.room_id)
+        return fail(422, res)
       const payload = envelope.payload as PeerDmPayload
       if (
         payload.room_id ||
         payload.dm_id.length > 128 ||
         payload.to_actor !== HUMAN_ACTOR ||
-        !peer.actors.includes(payload.from_actor) ||
+        !origin.actors.includes(payload.from_actor) ||
         !validText(payload.content)
       )
         return fail(422, res)
       message = {
         id: payload.dm_id,
-        peerNodeId: nodeId,
+        peerNodeId: frame.origin_node_id,
         actorId: payload.from_actor,
         direction: 'inbound',
         text: payload.content,
@@ -408,9 +621,119 @@ export class HumanImRuntime {
     }
     if (this.abort.signal.aborted || res.destroyed) return
     const inserted = this.store.receive(message, eventId)
-    res
-      .writeHead(202, { 'content-type': 'application/json', connection: 'close' })
-      .end(JSON.stringify({ accepted: true, status: inserted ? 'delivered' : 'duplicate' }))
+    this.accept(res, inserted ? 'delivered' : 'duplicate')
+  }
+
+  private forward(
+    frame: PeerRelayFrame,
+    previousHop: string,
+    res: ServerResponse,
+    now: number,
+  ): void {
+    const target = frame.target_node_ids[0]
+    if (
+      !target ||
+      frame.target_node_ids.length !== 1 ||
+      frame.hop_limit < 1 ||
+      target === frame.origin_node_id
+    )
+      return fail(422, res)
+    const nextHop = this.relay.nextHop(frame.origin_node_id, target)
+    if (!nextHop || !this.store.peer(target) || !this.store.peer(nextHop)) return fail(403, res)
+    if (frame.route_trace.includes(nextHop) || frame.route_trace.includes(target))
+      return fail(422, res)
+    const forwarded: PeerRelayFrame = {
+      ...frame,
+      hop_limit: frame.hop_limit - 1,
+      route_trace: [...frame.route_trace, this.#identity.node_id],
+      expires_at: Math.min(frame.expires_at ?? now + OUTBOX_TTL, now + OUTBOX_TTL),
+    }
+    const body = Buffer.from(JSON.stringify(forwarded))
+    if (body.length > MAX_FRAME_BYTES) return fail(413, res)
+    // Bind the receipt to sealed content so duplicate submissions cannot switch its payload.
+    const digest = createHash('sha256')
+      .update(canonicalJson([frame.room_id ?? null, frame.encrypted]))
+      .digest('hex')
+    const outcome = this.relay.enqueue(forwarded, previousHop, body, digest, now)
+    if (outcome === 'full') return fail(429, res)
+    if (outcome === 'conflict') return fail(409, res)
+    this.accept(res, 'forwarded')
+  }
+
+  private accept(res: ServerResponse, status: 'delivered' | 'duplicate' | 'forwarded') {
+    if (!res.destroyed)
+      res
+        .writeHead(202, { 'content-type': 'application/json', connection: 'close' })
+        .end(JSON.stringify({ accepted: true, status }))
+  }
+
+  private async receiveRoomFrame(frame: PeerRelayFrame) {
+    // ImNode projects the authenticated frame to this recipient before dispatch.
+    const recipient = frame.encrypted.recipients[0]
+    const envelope = recipient && this.authenticated.get(recipient)
+    if (!envelope || this.abort.signal.aborted) throw new RoomError('unauthenticated_event')
+    await this.rooms.receive(envelope)
+  }
+
+  private async transmit(endpoint: string, nodeId: string, body: Buffer) {
+    const timestamp = new Date(this.now()).toISOString()
+    const headers = {
+      'x-im-node-id': this.#identity.node_id,
+      'x-im-timestamp': timestamp,
+      'x-im-signature': await signHopRequest(body, this.#identity, timestamp),
+    }
+    const signal = this.abort.signal
+    const fallback = () => postFrame(endpoint, body, headers, signal)
+    return this.relayPost ? this.relayPost(nodeId, body, headers, signal, fallback) : fallback()
+  }
+
+  private async transmitOrigin(target: string, body: Buffer): Promise<SendOutcome> {
+    if (body.length > MAX_FRAME_BYTES) return 'failed'
+    const nextHop = this.relay.nextHop(this.#identity.node_id, target) ?? target
+    const peer = this.store.peer(nextHop)
+    if (!peer) return 'failed'
+    return this.transmit(peer.endpoint, nextHop, body)
+  }
+
+  private drainRelay(): void {
+    if (this.relayDrain) return
+    this.relayDrain = this.track(this.flushRelay())
+      .catch(() => undefined)
+      .finally(() => {
+        this.relayDrain = undefined
+      })
+  }
+
+  private async flushRelay(): Promise<void> {
+    await Promise.allSettled(
+      this.relay.due(this.now(), MAX_RELAY_SENDS).map(async (entry) => {
+        const nextHop = this.relay.nextHop(entry.originNodeId, entry.targetNodeId)
+        const peer = nextHop ? this.store.peer(nextHop) : undefined
+        if (
+          !nextHop ||
+          !peer ||
+          nextHop === entry.previousHop ||
+          !this.store.peer(entry.targetNodeId)
+        ) {
+          this.relay.finish(entry, false)
+          return
+        }
+        const body = Buffer.from(entry.body)
+        const frame = validatePeerRelayFrame(JSON.parse(DECODER.decode(body)))
+        if (frame.route_trace.includes(nextHop)) {
+          this.relay.finish(entry, false)
+          return
+        }
+        const outcome = await this.transmit(peer.endpoint, nextHop, body)
+        if (this.abort.signal.aborted) return
+        if (outcome === 'retry') {
+          const delay = Math.min(60_000, 1000 * 2 ** Math.min(entry.attempts, 6))
+          this.relay.defer(entry, Math.min(this.now() + delay, entry.expiresAt))
+        } else {
+          this.relay.finish(entry, outcome === 'sent')
+        }
+      }),
+    )
   }
 
   private async deliver(pending: PendingMessage): Promise<HumanImMessage['status']> {
@@ -426,24 +749,7 @@ export class HumanImRuntime {
         this.store.finish(pending.sequence, 'failed')
         return 'failed'
       }
-      const peer = this.store.peer(pending.peerNodeId)
-      if (!peer) {
-        this.store.finish(pending.sequence, 'failed')
-        return 'failed'
-      }
-      const body = Buffer.from(pending.frame)
-      const timestamp = new Date(this.now()).toISOString()
-      const signature = await signHopRequest(body, this.#identity, timestamp)
-      const outcome = await postFrame(
-        peer.endpoint,
-        body,
-        {
-          'x-im-node-id': this.#identity.node_id,
-          'x-im-timestamp': timestamp,
-          'x-im-signature': signature,
-        },
-        this.abort.signal,
-      )
+      const outcome = await this.transmitOrigin(pending.peerNodeId, Buffer.from(pending.frame))
       if (this.abort.signal.aborted) return 'queued'
       if (outcome === 'retry') {
         const delay = Math.min(60_000, 1000 * 2 ** Math.min(pending.attempts, 6))
@@ -458,7 +764,10 @@ export class HumanImRuntime {
   }
 
   private retry(): void {
-    if (this.abort.signal.aborted || this.sends.size >= MAX_SENDS) return
+    if (this.abort.signal.aborted) return
+    void this.rooms.tick()
+    this.drainRelay()
+    if (this.sends.size >= MAX_SENDS) return
     try {
       for (const pending of this.store.due(this.now(), MAX_SENDS)) {
         void this.track(this.deliver(pending)).catch(() => undefined)
@@ -488,7 +797,10 @@ export class HumanImRuntime {
     if (this.retryTimer) clearInterval(this.retryTimer)
     const closed = new Promise<void>((resolve) => this.server.close(() => resolve()))
     this.server.closeAllConnections()
-    await Promise.all([closed, Promise.allSettled(this.operations)])
+    const closingRooms = this.rooms.stopTransfers()
+    await Promise.all([closed, closingRooms, Promise.allSettled(this.operations)])
+    await this.rooms.close()
+    this.relay.close()
     this.store.close()
   }
 }

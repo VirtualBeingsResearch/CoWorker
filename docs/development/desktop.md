@@ -8,27 +8,48 @@
 
 ## 在 DSH 中使用 Coworker IM
 
-首版通过双方交换节点配对包，把 DSH 作为独立的人类节点接入 CoWorker IM。它支持与 CoWorker
-的 `main` 和已公开的精灵 Actor 收发纯文字私聊。两端需要运行在同一台机器上。DSH 的入站端口
-只监听 `127.0.0.1`。群聊、Space、频道、实时媒体、中继和工作台管理留给后续版本。
+**Coworker 即时消息**在 DSH 侧栏提供「私信」「房间与空间」「节点配对」。DSH 作为独立人类节点，可与 CoWorker
+的 `main` 和已公开的精灵 Actor 私聊，也可托管或加入群聊、频道、Space 和语音房。独立的 **CoWorker 工作台**
+负责本地和远程 CoWorker 实例。
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm --filter @virtualbeings/im-proto build
-pnpm --filter @virtualbeings/dsh-plugin-coworker-im build
+pnpm run build
 ```
 
-1. 在 DSH `0.2.2-rc.5` 打开 **插件 → 添加插件**，选择构建生成的本地目录
-   `packages/dsh-plugin/dist/bundle`。
-2. 打开 DSH 侧栏的 **Coworker IM**，复制 DSH 的配对包。在 CoWorker 管理台的
-   **IM 网络与好友 → 直接好友** 粘贴并添加。
-3. 在 CoWorker 同一页面点 **本机节点 → 复制配对包**，粘贴到 DSH 的 **Coworker IM** 并添加。
-   选择对应的 Actor 即可发消息。配对包应从可信渠道获得。
+在 DSH `0.2.2-rc.5` 打开 **插件 → 添加插件**，选择构建生成的 `packages/dsh-plugin/dist/bundle` 目录。
+安装后，在配对页与 CoWorker 管理台的 **IM 网络与好友** 交换并导入双方的配对包。配对包应来自可信渠道。
+首次打开插件会直接显示配对步骤。已有配对的节点可以重新交换配对包，以更新端点和托管能力。
 
-CoWorker 的配对包需要包含从 DSH Host 可访问的 `/a2a` 地址。同机 HTTP 地址可以使用
-`127.0.0.1`。发送前消息会进入本地 SQLite 队列。连接暂时不可用时，插件会自动重试，最长 23 小时。
-界面显示的发送成功表示对端接收了消息帧。DSH 将节点私钥保存在 Credentials 中，并将配对关系和
-聊天记录保存在当前 profile 的 `coworker-im/messages.sqlite`。停用插件会停止收发，保留这些数据。
+### 连接与附件
+
+- 同机部署默认使用 `127.0.0.1`。跨机器时，为 DSH Host 设置 `COWORKER_DSH_IM_PORT`（固定本机端口）和
+  `COWORKER_DSH_IM_ENDPOINT`（例如 `https://im.example.com/a2a`），重启 DSH。反向代理只需将这一条
+  `POST /a2a` 转发到该端口的 `/a2a`，保留请求体及签名请求头，并允许最多 20 MiB。交换新的配对包后，双方使用
+  对方公布的端点。
+- 若 CoWorker 已配置基础设施中继，在 **节点配对** 选择该节点并填写 CoWorker 远程访问页面的 Base URL 和通信令牌。
+  此设置用于从 DSH 发往该节点的帧。反向消息仍需要可达的 DSH 入站端点。
+- 「节点转发路由」用于已配对的 IM 节点。每个转发者需为来源与目标明确配置下一跳。消息仍通过原始来源签名验证，
+  转发者只接触转发所需的元数据和密文。私信经中继发送时，送达状态表示下一跳已接收该帧。
+- 同一 Host 上的 Space 子房间由 Host 按 Tag 分配成员。重新获得访问权时，从重新加入后的消息开始接收。
+  跨 Host 目录链接的房间继续使用各自的成员权限。
+- 房间文件上限为 20 MiB，使用 IM 协议加密传输。语音房使用最多 6 人的 WebRTC 直连，成员之间需互相配对且媒体网络可达。
+  加入默认只收听，麦克风、摄像头和屏幕共享均需在通话中手动开启。可选的 `COWORKER_DSH_ICE_SERVERS` 接受
+  WebRTC `RTCIceServer[]` 的 JSON 配置，用于配置你自己的 STUN 或 TURN 服务。
+
+### 工作台
+
+- 工作台可运行同一工作区构建的本地 CoWorker。独立部署插件时，将 `COWORKER_DSH_LOCAL_ENTRY` 设为已构建的
+  `packages/server/dist/cli.js` 的绝对路径，再重启 DSH。工作台启动子进程时使用独立的数据目录和管理令牌。
+  可选用 DSH 模型，或在 CoWorker 管理页面完成模型配置。模型可用后，工作台可完成双向配对。
+- 若要绑定自己管理的远程 CoWorker，在工作台输入它的 HTTPS 源地址和管理令牌。跨机器的双向配对要求远程 CoWorker
+  能访问上述 DSH 入站端点。移除管理授权后，保留已有的 IM 配对。
+
+在「节点配对 → 身份备份」可导出加密身份文件。恢复只允许写入缺少身份的配置，且已有聊天记录时必须匹配原节点。
+如需将身份恢复到新配置，在启动 DSH 前设置 `COWORKER_DSH_IM_RECOVERY=1`，让插件等待导入。身份备份文件不含聊天记录。
+
+DSH 将私钥和令牌保存在 Credentials 中，将配对关系和聊天记录保存在当前 profile 的 `coworker-im/messages.sqlite`。
+停用插件停止收发，保留这些数据。私信在临时连接故障时最多重试 23 小时。发送成功表示对端接收了消息帧。
 
 ## 协议概览
 

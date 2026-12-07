@@ -268,7 +268,8 @@ class Runtime implements ImRuntime {
         from_node_id: this.identity.node_id,
         timestamp: new Date().toISOString(),
         type,
-        payload,
+        // Optional room fields are omitted on the wire. Sign that same JSON representation.
+        payload: JSON.parse(JSON.stringify(payload)) as unknown,
       } as never,
       this.identity,
     )
@@ -405,13 +406,23 @@ class Runtime implements ImRuntime {
       throw new ImTransportError(x.message, x.status ?? 401, x.code ?? 'IM_AUTH_FAILED')
     }
     const frame = authenticated.frame
-    await this.peers.markVerified(authenticated.peer.node_id)
-    if (frame.origin_node_id !== authenticated.peer.node_id)
-      throw new ImTransportError(
-        'origin does not match authenticated sender',
-        401,
-        'IM_ORIGIN_MISMATCH',
-      )
+    const hop = authenticated.peer.node_id
+    if (
+      frame.route_trace[0] !== frame.origin_node_id ||
+      frame.route_trace.at(-1) !== hop ||
+      new Set(frame.route_trace).size !== frame.route_trace.length ||
+      frame.route_trace.length + frame.hop_limit > 5
+    )
+      throw new ImTransportError('invalid authenticated route', 401, 'IM_ROUTE_INVALID')
+    if (frame.origin_node_id !== hop) {
+      const origin = await this.peers.resolve(frame.origin_node_id)
+      if (!origin) throw new ImTransportError('unknown origin peer', 401, 'IM_PEER_UNKNOWN')
+      // This extends final delivery to paired origins and hops, without granting
+      // relayed traffic new transit privileges in the CoWorker relay.
+      if (frame.target_node_ids.length !== 1 || frame.target_node_ids[0] !== this.identity.node_id)
+        throw new ImTransportError('relayed frame must target this node', 403, 'IM_ROUTE_DENIED')
+    }
+    await this.peers.markVerified(hop)
     return this.node.receiveFrame(frame)
   }
   onEnvelope(listener: ImEnvelopeListener) {

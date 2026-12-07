@@ -9,32 +9,59 @@
 
 ## Use Coworker IM in DSH
 
-Exchange pairing bundles to connect DSH as an independent human node on the CoWorker IM network.
-This release supports direct text messages with CoWorker's `main` and exposed sprite actors. Run
-DSH and CoWorker on the same machine for bidirectional messaging. DSH listens for inbound messages
-on `127.0.0.1`. Group chats, spaces, channels, live media, relay, and workbench management are
-future work.
+**Coworker IM** in the DSH sidebar provides Direct messages, Rooms & Spaces, and Pairing. As an independent
+human IM node, DSH can message CoWorker's `main` and exposed sprite actors, and host or join groups,
+channels, Spaces, and voice rooms. A separate **CoWorker Workbench** manages local and remote instances.
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm --filter @virtualbeings/im-proto build
-pnpm --filter @virtualbeings/dsh-plugin-coworker-im build
+pnpm run build
 ```
 
-1. In DSH `0.2.2-rc.5`, open **Plugins → Add plugin** and select the built local directory
-   `packages/dsh-plugin/dist/bundle`.
-2. Open **Coworker IM** from the DSH sidebar and copy the DSH pairing bundle. Paste it into
-   **IM Network & Peers → Direct peers** in CoWorker Admin and add the peer.
-3. Copy the bundle under **Local node → Copy pairing bundle** on the same CoWorker page. Paste
-   it into **Coworker IM** in DSH, add the peer, and select an actor to start chatting. Obtain
-   pairing bundles through a trusted channel.
+In DSH `0.2.2-rc.5`, open **Plugins → Add plugin** and select the built `packages/dsh-plugin/dist/bundle`
+directory. Open **Coworker IM → Pairing** and exchange pairing bundles with **IM Network & Peers** in
+CoWorker Admin. Obtain bundles through a trusted channel. Pairing steps are visible on first use.
+Existing peers can exchange new bundles to update endpoints and advertised hosting support.
 
-The CoWorker pairing bundle must include an `/a2a` address reachable by the DSH Host. Same-host
-HTTP can use `127.0.0.1`. Messages go into the local SQLite outbox before sending. The plugin
-retries temporary failures for up to 23 hours. The sent status means the peer accepted the message
-frame. DSH stores the private keys in Credentials and keeps peers and chat history in
-`coworker-im/messages.sqlite` in the current profile. Disabling the plugin stops messaging and
-retains this data.
+### Connectivity and attachments
+
+- Same-host messaging uses `127.0.0.1` by default. For separate machines, set `COWORKER_DSH_IM_PORT`
+  to a fixed local port and `COWORKER_DSH_IM_ENDPOINT` to a reachable HTTPS URL such as
+  `https://im.example.com/a2a`, then restart DSH. Configure your reverse proxy to forward only this
+  `POST /a2a` route to the DSH port, keeping the body and signed request headers intact and allowing
+  up to 20 MiB. Exchange fresh pairing bundles to publish the new route.
+- If CoWorker uses Infra Relay, select the peer under **Pairing** and enter the Base URL and
+  communication token from its Remote Access page. This setting covers frames sent from DSH to
+  that peer. Replies require a reachable DSH inbound endpoint.
+- **Peer relay routes** use paired IM nodes. Each relay needs an explicit next hop for the selected
+  origin and destination. Recipients verify the original sender signature. Relays handle ciphertext
+  and routing metadata. For a relayed direct message, **Sent** means the next hop accepted the frame.
+- For Space children on the same host, the host grants membership using Space tags. Rejoining
+  grants access to new messages from that point. Directory links to rooms on other hosts use each
+  room’s membership policy.
+- Rooms support encrypted attachments of up to 20 MiB. Voice rooms use direct WebRTC for up to six
+  participants. Participants need pairwise IM pairing and a reachable media path. Joining starts
+  in listen-only mode. Microphone, camera, and screen sharing each need a separate action. Set
+  `COWORKER_DSH_ICE_SERVERS` to a JSON WebRTC `RTCIceServer[]` configuration to use your own STUN or TURN service.
+
+### Workbench
+
+- The Workbench can run the local CoWorker built in the same checkout. For a standalone bundle,
+  set `COWORKER_DSH_LOCAL_ENTRY` to the absolute path of `packages/server/dist/cli.js`, then restart
+  DSH. The Workbench starts the child with a separate data directory and Admin token. Choose a DSH model or configure a model in
+  CoWorker Admin. Once a model is available, the Workbench can pair both IM nodes.
+- To connect a remote CoWorker you administer, enter its HTTPS origin and Admin token. Cross-machine
+  mutual pairing requires that the remote CoWorker can reach the DSH inbound endpoint described
+  above. Removing management access keeps existing IM pairs.
+
+Use **Pairing → Identity backup** to export an encrypted identity file. Restore requires a profile with a
+missing identity, and any existing chat history must match the backed-up node. To restore to a new
+profile, start DSH with `COWORKER_DSH_IM_RECOVERY=1` so the plugin waits for an import. Chat history is
+stored separately.
+
+DSH stores keys and tokens in Credentials and keeps peers and chat history in `coworker-im/messages.sqlite`
+in the current profile. Disabling the plugin stops messaging and retains the data. Direct messages
+retry temporary failures for up to 23 hours. The sent status means a peer accepted the message frame.
 
 ## Protocol overview
 

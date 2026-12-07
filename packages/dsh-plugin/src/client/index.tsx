@@ -12,23 +12,44 @@ import {
   type ImApi,
 } from './api.js'
 import { styles } from './styles.js'
+import { RoomsPanel, roomEn, roomZh } from './rooms/index.js'
+import type { VoiceApi } from './voice/index.js'
+import { ConnectedVoiceRoom } from './voiceNetwork.js'
+import { WorkbenchPanel, createWorkbenchApi } from './workbench/index.js'
+import { RelayPanel } from './relay.js'
+import { PeerRoutes } from './peerRoutes.js'
+import { IdentityBackupPanel } from './identityBackup.js'
+import { extensionLocale } from './extensionLocale.js'
+import { renderRoomAttachments, uploadRoomAttachment } from './attachments.js'
 
 const NS = 'coworker.im'
 const PANEL = 'coworker-im'
 const POLL_MS = 5_000
+const IM_TABS = ['direct', 'rooms', 'pairing'] as const
+const voiceApiFor = (api: ImApi): VoiceApi => ({
+  setVoicePresence: (roomId, hostNodeId, input, signal) =>
+    api.invoke('setVoicePresence', { roomId, hostNodeId, input }, signal),
+  sendVoiceSignal: (roomId, hostNodeId, input, signal) =>
+    api.invoke('sendVoiceSignal', { roomId, hostNodeId, input }, signal),
+  pollRoomVoice: (roomId, hostNodeId, cursor, signal) =>
+    api.invoke('pollRoomVoice', { roomId, hostNodeId, cursor }, signal),
+})
 const MAX_PAIRING_BYTES = 16 * 1024
 const MAX_MESSAGE_BYTES = 8 * 1024
 const MAX_MESSAGE_LENGTH = 8_000
 const encoder = new TextEncoder()
 
-type Translate = (key: keyof typeof en.ui, args?: Record<string, string>) => string
+export type Translate = (key: string, args?: Record<string, string | number>) => string
 type PageProps = { t: Translate }
 type IconProps = { size: number; active: boolean }
 
 interface ClientContext {
   connection: { rpc: ConnectionRpc }
   locale: {
-    register(namespace: string, dictionaries: { en: typeof en.ui; zh: typeof en.ui }): () => void
+    register(
+      namespace: string,
+      dictionaries: { en: Record<string, string>; zh: Record<string, string> },
+    ): () => void
     bind(namespace: string): Translate
     getLocale(): { active: string }
   }
@@ -50,23 +71,59 @@ export const inject = ['slots', 'connection', 'locale']
 
 export function apply(ctx: ClientContext): void {
   const api = createImApi(ctx.connection.rpc)
-  ctx.effect(() => ctx.locale.register(NS, { en: en.ui, zh: zh.ui }), 'coworker-im: locale')
+  const workbenchApi = createWorkbenchApi(api.invoke)
+  ctx.effect(
+    () =>
+      ctx.locale.register(NS, {
+        en: { ...en.ui, ...extensionLocale(0), ...roomEn },
+        zh: { ...zh.ui, ...extensionLocale(1), ...roomZh },
+      }),
+    'coworker-im: locale',
+  )
   const t = ctx.locale.bind(NS)
   function Main({ t: translate }: PageProps) {
     return <ImPage api={api} t={translate} locale={ctx.locale.getLocale().active} />
   }
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, Main))
-  ctx.slots.inject('sidebar.panellist', () =>
-    ctx.slots.register(
+  function WorkbenchPage({ t: translate }: PageProps) {
+    return (
+      <main className="cwim">
+        <style>{styles}</style>
+        <div className="cwim-page">
+          <WorkbenchPanel api={workbenchApi} t={translate} />
+        </div>
+      </main>
+    )
+  }
+  ctx.slots.inject('main', () => {
+    const main = ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, Main)
+    const workbench = ctx.slots.register(
+      { name: 'main', key: `${PANEL}-workbench`, locale: NS },
+      WorkbenchPage,
+    )
+    return () => {
+      workbench()
+      main()
+    }
+  })
+  ctx.slots.inject('sidebar.panellist', () => {
+    const main = ctx.slots.register(
+      { name: 'sidebar.panellist', id: PANEL, order: 40, label: () => t('title') },
+      PanelIcon,
+    )
+    const workbench = ctx.slots.register(
       {
         name: 'sidebar.panellist',
-        id: PANEL,
-        order: 40,
-        label: () => t('title'),
+        id: `${PANEL}-workbench`,
+        order: 41,
+        label: () => t('nav.workbench'),
       },
-      PanelIcon,
-    ),
-  )
+      WorkbenchIcon,
+    )
+    return () => {
+      workbench()
+      main()
+    }
+  })
 }
 
 function PanelIcon({ size, active }: IconProps) {
@@ -88,6 +145,33 @@ function PanelIcon({ size, active }: IconProps) {
         d="M15 14H9l-4 3v-3a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3Z"
       />
       <path d="M13 18h4l4 3v-4a3 3 0 0 0 1-2v-4a3 3 0 0 0-1-2M7 8.5h7" />
+    </svg>
+  )
+}
+
+function WorkbenchIcon({ size, active }: IconProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect
+        x="3"
+        y="7"
+        width="18"
+        height="13"
+        rx="2"
+        fill={active ? 'currentColor' : 'none'}
+        fillOpacity=".15"
+      />
+      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18m-9 0v3" />
     </svg>
   )
 }
@@ -170,6 +254,9 @@ function ImPage({ api, t, locale }: { api: ImApi; t: Translate; locale: string }
   const sendingConversations = useRef(new Set<string>())
   const scope = useOwnedSignal()
   const { data, setData, error, busy } = useRead(api.snapshot, refresh)
+  const [tab, setTab] = useState<(typeof IM_TABS)[number]>()
+  const activeTab = tab ?? (data?.peers.length ? 'direct' : 'pairing')
+  const voiceApi = useMemo(() => voiceApiFor(api), [api])
   const selectedPeer =
     data?.peers.find((peer) => peer.nodeId === selection.nodeId) ?? data?.peers[0]
   const selectedActor =
@@ -237,6 +324,19 @@ function ImPage({ api, t, locale }: { api: ImApi; t: Translate; locale: string }
             {t(busy && data ? 'refreshing' : 'refresh')}
           </button>
         </header>
+        <nav aria-label={t('title')} className="cwim-nav">
+          {IM_TABS.map((item) => (
+            <button
+              key={item}
+              className="cwim-button"
+              type="button"
+              aria-pressed={activeTab === item}
+              onClick={() => setTab(item)}
+            >
+              {t(`nav.${item}`)}
+            </button>
+          ))}
+        </nav>
         {error && (
           <p className="cwim-error" role="alert">
             {t('refreshFailed', { reason: t(`error.${error}`) })}
@@ -247,87 +347,113 @@ function ImPage({ api, t, locale }: { api: ImApi; t: Translate; locale: string }
             {t('loading')}
           </p>
         )}
+        {error && !data && activeTab === 'pairing' && (
+          <IdentityBackupPanel api={api} t={t} restore onRestored={onRefresh} />
+        )}
         {data && (
           <>
-            <Pairing
-              local={data.local}
-              api={api}
-              t={t}
-              initiallyOpen={!data.peers.length}
-              onPaired={(peer) => {
-                setData(
-                  (current) =>
-                    current && {
-                      ...current,
-                      peers: [
-                        ...current.peers.filter((entry) => entry.nodeId !== peer.nodeId),
-                        peer,
-                      ],
-                    },
-                )
-                setSelection({ nodeId: peer.nodeId, actor: '' })
-                onRefresh()
-              }}
-            />
-            <section className="cwim-card cwim-chat" aria-labelledby={chatTitle}>
-              <h2 id={chatTitle}>{t('chat.title')}</h2>
-              {!selectedPeer ? (
-                <p className="cwim-muted">{t('chat.noPeers')}</p>
-              ) : (
-                <>
-                  <div className="cwim-grid">
-                    <label className="cwim-field">
-                      {t('chat.peer')}
-                      <select
-                        value={selectedPeer.nodeId}
-                        onChange={(event) =>
-                          setSelection({ nodeId: event.target.value, actor: '' })
-                        }
-                      >
-                        {data.peers.map((peer) => (
-                          <option key={peer.nodeId} value={peer.nodeId}>
-                            {peer.name ? `${peer.name} (${peer.nodeId})` : peer.nodeId}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="cwim-field">
-                      {t('chat.actor')}
-                      <select
-                        value={selectedActor ?? ''}
-                        disabled={!selectedActor}
-                        onChange={(event) =>
-                          setSelection({ nodeId: selectedPeer.nodeId, actor: event.target.value })
-                        }
-                      >
-                        {!selectedActor && <option value="">{t('chat.noActors')}</option>}
-                        {selectedPeer.actors.map((actor) => (
-                          <option key={actor} value={actor}>
-                            {actor}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  {selectedActor && (
-                    <Conversation
-                      key={conversationKey}
-                      api={api}
-                      nodeId={selectedPeer.nodeId}
-                      actor={selectedActor}
-                      draft={drafts.get(conversationKey) ?? ''}
-                      setDraft={updateDraft}
-                      sending={sendState?.sending ?? false}
-                      sendError={sendState?.error}
-                      send={send}
-                      refresh={refresh}
-                      t={t}
-                      locale={locale}
-                    />
-                  )}
-                </>
-              )}
-            </section>
+            {activeTab === 'pairing' && (
+              <>
+                <Pairing
+                  local={data.local}
+                  api={api}
+                  t={t}
+                  initiallyOpen={!data.peers.length}
+                  onPaired={(peer) => {
+                    setData(
+                      (current) =>
+                        current && {
+                          ...current,
+                          peers: [
+                            ...current.peers.filter((entry) => entry.nodeId !== peer.nodeId),
+                            peer,
+                          ],
+                        },
+                    )
+                    setSelection({ nodeId: peer.nodeId, actor: '' })
+                    onRefresh()
+                  }}
+                />
+                <RelayPanel api={api} peers={data.peers} t={t} />
+                <PeerRoutes api={api} local={data.local} peers={data.peers} t={t} />
+                <IdentityBackupPanel api={api} t={t} restore={false} onRestored={onRefresh} />
+              </>
+            )}
+            {activeTab === 'rooms' && (
+              <RoomsPanel
+                call={api.invoke}
+                t={t}
+                peers={data.peers}
+                localActor={data.local}
+                locale={locale}
+                renderVoice={(props) => (
+                  <ConnectedVoiceRoom {...props} api={voiceApi} connection={api} t={t} />
+                )}
+                renderAttachments={renderRoomAttachments}
+                uploadAttachment={uploadRoomAttachment}
+              />
+            )}
+            {activeTab === 'direct' && (
+              <section className="cwim-card cwim-chat" aria-labelledby={chatTitle}>
+                <h2 id={chatTitle}>{t('chat.title')}</h2>
+                {!selectedPeer ? (
+                  <p className="cwim-muted">{t('chat.noPeers')}</p>
+                ) : (
+                  <>
+                    <div className="cwim-grid">
+                      <label className="cwim-field">
+                        {t('chat.peer')}
+                        <select
+                          value={selectedPeer.nodeId}
+                          onChange={(event) =>
+                            setSelection({ nodeId: event.target.value, actor: '' })
+                          }
+                        >
+                          {data.peers.map((peer) => (
+                            <option key={peer.nodeId} value={peer.nodeId}>
+                              {peer.name ? `${peer.name} (${peer.nodeId})` : peer.nodeId}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="cwim-field">
+                        {t('chat.actor')}
+                        <select
+                          value={selectedActor ?? ''}
+                          disabled={!selectedActor}
+                          onChange={(event) =>
+                            setSelection({ nodeId: selectedPeer.nodeId, actor: event.target.value })
+                          }
+                        >
+                          {!selectedActor && <option value="">{t('chat.noActors')}</option>}
+                          {selectedPeer.actors.map((actor) => (
+                            <option key={actor} value={actor}>
+                              {actor}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    {selectedActor && (
+                      <Conversation
+                        key={conversationKey}
+                        api={api}
+                        nodeId={selectedPeer.nodeId}
+                        actor={selectedActor}
+                        draft={drafts.get(conversationKey) ?? ''}
+                        setDraft={updateDraft}
+                        sending={sendState?.sending ?? false}
+                        sendError={sendState?.error}
+                        send={send}
+                        refresh={refresh}
+                        t={t}
+                        locale={locale}
+                      />
+                    )}
+                  </>
+                )}
+              </section>
+            )}
           </>
         )}
       </div>
@@ -406,18 +532,22 @@ function Pairing({
   return (
     <section className="cwim-card" aria-labelledby={title}>
       <h2 id={title}>
-        <button
-          type="button"
-          className="cwim-disclosure"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={() => setOpen((value) => !value)}
-        >
-          {t('pairing.title')}
-          <Chevron />
-        </button>
+        {initiallyOpen ? (
+          <span className="cwim-onboarding-title">{t('pairing.title')}</span>
+        ) : (
+          <button
+            type="button"
+            className="cwim-disclosure"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => setOpen((value) => !value)}
+          >
+            {t('pairing.title')}
+            <Chevron />
+          </button>
+        )}
       </h2>
-      <div id={bodyId} hidden={!open} className="cwim-pairing">
+      <div id={bodyId} hidden={!initiallyOpen && !open} className="cwim-pairing">
         <p className="cwim-muted">{t('pairing.description')}</p>
         <h3>{t('pairing.thisNode')}</h3>
         <dl className="cwim-identity">

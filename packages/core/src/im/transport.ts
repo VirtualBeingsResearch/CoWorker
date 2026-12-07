@@ -1,5 +1,6 @@
 import {
   signHopRequest,
+  validatePeerRelayFrame,
   verifyHopRequestSignature,
   type ImNodeIdentity,
   type ImNodeIdentityPublic,
@@ -35,6 +36,7 @@ export async function sendSignedFrame(
       } catch {
         continue
       }
+      if (url.username || url.password) continue
       if (
         url.protocol !== 'https:' &&
         !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
@@ -65,8 +67,11 @@ export async function sendSignedFrame(
           body,
           signal: abort.signal,
         })
-        const text = await response.text()
-        if (!response.ok) throw new Error(`IM_HTTP_${response.status}:${text.slice(0, 200)}`)
+        if (!response.ok) {
+          await response.body?.cancel()
+          throw new Error(`IM_HTTP_${response.status}`)
+        }
+        if (!(await acceptedFrame(response))) throw new Error('IM_INVALID_RECEIPT')
         sent = true
         await peers.markVerified(nodeId)
         break
@@ -96,11 +101,42 @@ export async function authenticateFrame(
       status: 401,
       code: 'IM_SIGNATURE_INVALID',
     })
-  let frame: unknown
   try {
-    frame = JSON.parse(new TextDecoder().decode(raw))
+    const frame = validatePeerRelayFrame(
+      JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)),
+    )
+    return { frame, peer }
   } catch {
     throw Object.assign(new Error('IM_FRAME_INVALID'), { status: 400, code: 'IM_FRAME_INVALID' })
   }
-  return { frame: frame as PeerRelayFrame, peer }
+}
+
+async function acceptedFrame(response: Response): Promise<boolean> {
+  const reader = response.body?.getReader()
+  if (!reader) return false
+  const bytes = new Uint8Array(2048)
+  let offset = 0
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (!value || offset + value.byteLength > bytes.length) return false
+      bytes.set(value, offset)
+      offset += value.byteLength
+    }
+    const receipt: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, offset)))
+    return (
+      receipt !== null &&
+      typeof receipt === 'object' &&
+      'accepted' in receipt &&
+      receipt.accepted === true &&
+      'status' in receipt &&
+      typeof receipt.status === 'string' &&
+      ['delivered', 'forwarded', 'delivered-and-forwarded', 'duplicate'].includes(receipt.status)
+    )
+  } catch {
+    return false
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
 }

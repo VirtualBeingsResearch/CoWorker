@@ -121,15 +121,24 @@ importers:
 
   packages/dsh-plugin:
     devDependencies:
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../core
       '@types/react':
         specifier: ^18.3.12
         version: 18.3.32
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
       '@virtualbeings/im-proto':
         specifier: workspace:*
         version: link:../im-proto
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
+      ws:
+        specifier: ^8.23.0
+        version: 8.23.0
 
   packages/i18n:
     dependencies:

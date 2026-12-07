@@ -1,0 +1,562 @@
+import { useState } from 'react'
+import { Check, Confirm, Label, RoomSection } from './ui.js'
+import {
+  KINDS,
+  keyOf,
+  matchesTags,
+  succeeded,
+  type ActorMember,
+  type RoomAction,
+  type RoomKind,
+  type RoomTag,
+  type RoomTranslate,
+  type RoomView,
+  type SpaceChild,
+} from './types.js'
+
+export function Tags({ tags, ids, t }: { tags: RoomTag[]; ids: string[]; t: RoomTranslate }) {
+  const selected = tags.filter((tag) => ids.includes(tag.tag_id))
+  return selected.length ? (
+    <ul className="cwr-tags">
+      {selected.map((tag) => (
+        <li key={tag.tag_id} title={tag.description}>
+          <bdi>{tag.name}</bdi>
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <p className="cwim-muted">{t('rooms.space.noTags')}</p>
+  )
+}
+
+function TagSelect({
+  title,
+  tags,
+  ids,
+  onChange,
+}: {
+  title: string
+  tags: RoomTag[]
+  ids: string[]
+  onChange: (ids: string[]) => void
+}) {
+  if (!tags.length) return null
+  return (
+    <fieldset className="cwr-tag-select">
+      <legend>{title}</legend>
+      {tags.map((tag) => (
+        <Check
+          key={tag.tag_id}
+          label={tag.name}
+          checked={ids.includes(tag.tag_id)}
+          change={(enabled) =>
+            onChange(enabled ? [...ids, tag.tag_id] : ids.filter((id) => id !== tag.tag_id))
+          }
+        />
+      ))}
+    </fieldset>
+  )
+}
+
+export function SpaceOverview({
+  room,
+  rooms,
+  select,
+  action,
+  t,
+  localNodeId,
+}: {
+  room: RoomView
+  rooms: RoomView[]
+  select: (key: string) => void
+  action: RoomAction
+  t: RoomTranslate
+  localNodeId: string
+}) {
+  const [preview, setPreview] = useState<string[] | null>(null)
+  const children = room.visible_rooms.filter(
+    (child) => preview === null || matchesTags(child, preview),
+  )
+  return (
+    <div className="cwr-stack">
+      {room.description && (
+        <p className="cwr-text" dir="auto">
+          {room.description}
+        </p>
+      )}
+      <RoomSection title={t('rooms.space.myTags')}>
+        <Tags tags={room.tags} ids={room.self_tag_ids} t={t} />
+      </RoomSection>
+      <RoomSection title={t('rooms.space.rooms')}>
+        {room.role !== 'member' &&
+          (preview === null ? (
+            <button type="button" className="cwim-button" onClick={() => setPreview([])}>
+              {t('rooms.space.preview')}
+            </button>
+          ) : (
+            <>
+              <TagSelect
+                title={t('rooms.space.preview')}
+                tags={room.tags}
+                ids={preview}
+                onChange={setPreview}
+              />
+              <button type="button" className="cwim-button" onClick={() => setPreview(null)}>
+                {t('rooms.space.previewOff')}
+              </button>
+            </>
+          ))}
+        {children.length === 0 && <p className="cwim-muted">{t('rooms.space.none')}</p>}
+        <ul className="cwr-list">
+          {children.map((child) => {
+            const joined = rooms.some((entry) => keyOf(entry) === keyOf(child))
+            return (
+              <li key={keyOf(child)} className="cwr-card">
+                <div className="cwr-row">
+                  <button
+                    type="button"
+                    className="cwim-button"
+                    disabled={!joined}
+                    onClick={() => select(keyOf(child))}
+                  >
+                    <bdi>{child.name}</bdi>
+                  </button>
+                  <span className="cwim-muted">{t(`rooms.kind.${child.kind}`)}</span>
+                </div>
+                {!joined && (
+                  <p className="cwim-muted">
+                    {t(
+                      child.host_node_id === room.host_node_id
+                        ? 'rooms.space.syncLocalChild'
+                        : 'rooms.space.syncChild',
+                    )}
+                  </p>
+                )}
+                {room.role !== 'member' && (
+                  <ChildAccess
+                    key={JSON.stringify([child.access_tags, child.tag_match_mode])}
+                    child={child}
+                    tags={room.tags}
+                    t={t}
+                    action={action}
+                  />
+                )}
+              </li>
+            )
+          })}
+        </ul>
+        <p className="cwim-muted">{t('rooms.space.tagVisibility')}</p>
+        {room.role !== 'member' && (
+          <ChildForm
+            room={room}
+            rooms={rooms}
+            action={action}
+            t={t}
+            canCreate={room.host_node_id === localNodeId}
+          />
+        )}
+      </RoomSection>
+      {room.role !== 'member' && (
+        <RoomSection title={t('rooms.space.manageTags')}>
+          {room.tags.map((tag) => (
+            <TagForm key={JSON.stringify(tag)} tag={tag} room={room} t={t} action={action} />
+          ))}
+          <TagForm room={room} t={t} action={action} />
+        </RoomSection>
+      )}
+    </div>
+  )
+}
+
+function ChildAccess({
+  child,
+  tags,
+  t,
+  action,
+}: {
+  child: SpaceChild
+  tags: RoomTag[]
+  t: RoomTranslate
+  action: RoomAction
+}) {
+  const [ids, setIds] = useState(child.access_tags)
+  const [match, setMatch] = useState(child.tag_match_mode)
+  return (
+    <details>
+      <summary>{t('rooms.space.access')}</summary>
+      <form
+        className="cwr-stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void action('space.room.set_tags', {
+            room_id: child.room_id,
+            host_node_id: child.host_node_id,
+            access_tags: ids,
+            tag_match_mode: match,
+          })
+        }}
+      >
+        <TagSelect title={t('rooms.space.access')} tags={tags} ids={ids} onChange={setIds} />
+        <TagMatch t={t} match={match} setMatch={setMatch} />
+        {!ids.length && <p className="cwim-muted">{t('rooms.space.everyone')}</p>}
+        <button className="cwim-button" type="submit">
+          {t('rooms.save')}
+        </button>
+      </form>
+    </details>
+  )
+}
+
+function TagMatch({
+  t,
+  match,
+  setMatch,
+}: {
+  t: RoomTranslate
+  match: 'any' | 'all'
+  setMatch: (value: 'any' | 'all') => void
+}) {
+  return (
+    <Label title={t('rooms.space.match')}>
+      <select
+        value={match}
+        onChange={(event) => setMatch(event.currentTarget.value === 'all' ? 'all' : 'any')}
+      >
+        <option value="any">{t('rooms.space.any')}</option>
+        <option value="all">{t('rooms.space.all')}</option>
+      </select>
+    </Label>
+  )
+}
+
+function ChildForm({
+  room,
+  rooms,
+  t,
+  action,
+  canCreate,
+}: {
+  room: RoomView
+  rooms: RoomView[]
+  t: RoomTranslate
+  action: RoomAction
+  canCreate: boolean
+}) {
+  const [kind, setKind] = useState<Exclude<RoomKind, 'space'>>('group')
+  const [name, setName] = useState('')
+  const [existing, setExisting] = useState('')
+  const [ids, setIds] = useState<string[]>([])
+  const [match, setMatch] = useState<'any' | 'all'>('any')
+  const attachable = rooms.filter(
+    (candidate) =>
+      candidate.kind !== 'space' &&
+      candidate.role === 'owner' &&
+      !candidate.parent_space &&
+      !room.visible_rooms.some((child) => keyOf(child) === keyOf(candidate)),
+  )
+  const selected = attachable.find((entry) => keyOf(entry) === existing)
+  if (!canCreate && !attachable.length) return null
+  return (
+    <details className="cwr-card">
+      <summary>{t(canCreate ? 'rooms.space.createChild' : 'rooms.space.attachChild')}</summary>
+      <form
+        className="cwr-stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!selected && (!canCreate || !name.trim() || existing)) return
+          const params = selected
+            ? {
+                room_id: selected.room_id,
+                host_node_id: selected.host_node_id,
+                kind: selected.kind,
+                name: selected.name,
+              }
+            : { room_id: crypto.randomUUID(), kind, name: name.trim() }
+          void action(selected ? 'space.room.attach' : 'space.room.create', {
+            ...params,
+            access_tags: ids,
+            tag_match_mode: match,
+          }).then((result) => {
+            if (succeeded(result)) {
+              setName('')
+              setExisting('')
+              setIds([])
+            }
+          })
+        }}
+      >
+        {!!attachable.length && (
+          <Label title={t('rooms.space.attachChild')}>
+            <select value={existing} onChange={(event) => setExisting(event.currentTarget.value)}>
+              <option value="">
+                {t(canCreate ? 'rooms.space.createChild' : 'rooms.search.all')}
+              </option>
+              {attachable.map((entry) => (
+                <option value={keyOf(entry)} key={keyOf(entry)}>
+                  {entry.name}
+                </option>
+              ))}
+            </select>
+          </Label>
+        )}
+        {canCreate && !existing && (
+          <div className="cwr-grid">
+            <Label title={t('rooms.name')}>
+              <input
+                value={name}
+                onChange={(event) => setName(event.currentTarget.value)}
+                maxLength={160}
+                required
+              />
+            </Label>
+            <Label title={t('rooms.kind')}>
+              <select
+                value={kind}
+                onChange={(event) => setKind(event.currentTarget.value as typeof kind)}
+              >
+                {KINDS.filter((value) => value !== 'space').map((value) => (
+                  <option key={value} value={value}>
+                    {t(`rooms.kind.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </Label>
+          </div>
+        )}
+        <TagSelect title={t('rooms.space.access')} tags={room.tags} ids={ids} onChange={setIds} />
+        <TagMatch t={t} match={match} setMatch={setMatch} />
+        <button
+          className="cwim-button cwim-primary"
+          type="submit"
+          disabled={!selected && (!canCreate || !name.trim() || Boolean(existing))}
+        >
+          {t(existing || !canCreate ? 'rooms.space.attachChild' : 'rooms.space.createChild')}
+        </button>
+      </form>
+    </details>
+  )
+}
+
+function TagForm({
+  tag,
+  room,
+  t,
+  action,
+}: {
+  tag?: RoomTag
+  room: RoomView
+  t: RoomTranslate
+  action: RoomAction
+}) {
+  const [name, setName] = useState(tag?.name ?? '')
+  const [color, setColor] = useState(tag?.color ?? '')
+  const [description, setDescription] = useState(tag?.description ?? '')
+  return (
+    <details className="cwr-card">
+      <summary>{tag ? <bdi>{tag.name}</bdi> : t('rooms.space.tagCreate')}</summary>
+      <form
+        className="cwr-stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!name.trim()) return
+          void action(tag ? 'space.tag.update' : 'space.tag.create', {
+            tag_id: tag?.tag_id,
+            name: name.trim(),
+            ...(color ? { color } : {}),
+            description,
+          }).then((result) => {
+            if (!tag && succeeded(result)) {
+              setName('')
+              setColor('')
+              setDescription('')
+            }
+          })
+        }}
+      >
+        {tag && (
+          <p className="cwim-muted">
+            {t('rooms.space.tagUsage', {
+              members: room.members.filter((member) => member.tag_ids.includes(tag.tag_id)).length,
+              rooms: room.visible_rooms.filter((child) => child.access_tags.includes(tag.tag_id))
+                .length,
+            })}
+          </p>
+        )}
+        <div className="cwr-grid">
+          <Label title={t('rooms.space.tagName')}>
+            <input
+              value={name}
+              onChange={(event) => setName(event.currentTarget.value)}
+              maxLength={80}
+              required
+            />
+          </Label>
+          <Label title={t('rooms.space.tagColor')}>
+            <input
+              value={color}
+              onChange={(event) => setColor(event.currentTarget.value)}
+              pattern="#[0-9A-Fa-f]{6}"
+              placeholder="#3668AB"
+            />
+          </Label>
+        </div>
+        <Label title={t('rooms.description')}>
+          <input
+            value={description}
+            onChange={(event) => setDescription(event.currentTarget.value)}
+            maxLength={256}
+          />
+        </Label>
+        <div className="cwr-row">
+          <button type="submit" className="cwim-button">
+            {t('rooms.save')}
+          </button>
+          {tag && (
+            <Confirm
+              label={t('rooms.delete')}
+              question={t('rooms.space.tagDeleteConfirm')}
+              t={t}
+              action={() => void action('space.tag.delete', { tag_id: tag.tag_id })}
+            />
+          )}
+        </div>
+      </form>
+    </details>
+  )
+}
+
+export function MemberList({
+  room,
+  ownId,
+  t,
+  action,
+}: {
+  room: RoomView
+  ownId: string
+  t: RoomTranslate
+  action: RoomAction
+}) {
+  const [filter, setFilter] = useState('')
+  return (
+    <div className="cwr-stack">
+      {!room.members_visible && room.role === 'member' && (
+        <p className="cwim-muted">{t('rooms.member.hidden')}</p>
+      )}
+      {!!room.tags.length && (
+        <Label title={t('rooms.space.filter')}>
+          <select value={filter} onChange={(event) => setFilter(event.currentTarget.value)}>
+            <option value="">{t('rooms.search.all')}</option>
+            {room.tags.map((tag) => (
+              <option key={tag.tag_id} value={tag.tag_id}>
+                {tag.name}
+              </option>
+            ))}
+          </select>
+        </Label>
+      )}
+      <ul className="cwr-list">
+        {room.members
+          .filter((member) => !filter || member.tag_ids.includes(filter))
+          .map((member) => (
+            <li className="cwr-card" key={member.member_id}>
+              <div className="cwr-row">
+                <strong>
+                  <bdi>{member.member_id}</bdi>
+                </strong>
+                <span>{t(`rooms.role.${member.role}`)}</span>
+              </div>
+              {!!room.tags.length && <Tags tags={room.tags} ids={member.tag_ids} t={t} />}
+              {room.kind === 'space' && room.role !== 'member' && !!room.tags.length && (
+                <AssignTags
+                  key={JSON.stringify(member.tag_ids)}
+                  member={member}
+                  tags={room.tags}
+                  action={action}
+                  t={t}
+                />
+              )}
+              {room.role !== 'member' && member.role !== 'owner' && member.member_id !== ownId && (
+                <div className="cwr-row">
+                  {(room.role === 'owner' || member.role === 'member') && (
+                    <Confirm
+                      label={t('rooms.member.remove')}
+                      question={t('rooms.member.removeConfirm', { member: member.member_id })}
+                      action={() =>
+                        void action(room.kind === 'space' ? 'space.members.kick' : 'members.kick', {
+                          member_id: member.member_id,
+                        })
+                      }
+                      t={t}
+                    />
+                  )}
+                  {room.role === 'owner' && (
+                    <>
+                      <button
+                        className="cwim-button"
+                        type="button"
+                        onClick={() =>
+                          void action(
+                            room.kind === 'space' ? 'space.members.set_role' : 'members.set_role',
+                            {
+                              member_id: member.member_id,
+                              role: member.role === 'admin' ? 'member' : 'admin',
+                            },
+                          )
+                        }
+                      >
+                        {t(
+                          member.role === 'admin' ? 'rooms.member.demote' : 'rooms.member.promote',
+                        )}
+                      </button>
+                      <Confirm
+                        label={t('rooms.member.transfer')}
+                        question={t('rooms.member.transferConfirm', { member: member.member_id })}
+                        action={() =>
+                          void action(
+                            room.kind === 'space' ? 'space.transfer_owner' : 'room.transfer_owner',
+                            { member_id: member.member_id },
+                          )
+                        }
+                        t={t}
+                      />
+                    </>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+      </ul>
+    </div>
+  )
+}
+
+function AssignTags({
+  member,
+  tags,
+  t,
+  action,
+}: {
+  member: ActorMember
+  tags: RoomTag[]
+  t: RoomTranslate
+  action: RoomAction
+}) {
+  const [ids, setIds] = useState(member.tag_ids)
+  return (
+    <details>
+      <summary>{t('rooms.space.assign')}</summary>
+      <form
+        className="cwr-stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void action('space.member.set_tags', { member_id: member.member_id, tag_ids: ids })
+        }}
+      >
+        <TagSelect title={t('rooms.space.assign')} tags={tags} ids={ids} onChange={setIds} />
+        <button type="submit" className="cwim-button">
+          {t('rooms.save')}
+        </button>
+      </form>
+    </details>
+  )
+}
