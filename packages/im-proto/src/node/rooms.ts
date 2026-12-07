@@ -3500,7 +3500,7 @@ export class RoomService {
         if (room.migration) return { notice: existing, migrated: true }
       } else {
         this.requireFreshMigrationTarget(room, node, newRoomId)
-        requireMigratableTopology(room, node)
+        this.requireMigratableSourceTopology(room, node)
         requireWritable(room, this.now())
       }
       const destination = await this.trustedMigrationDestination(node, existing?.new_host)
@@ -3552,6 +3552,20 @@ export class RoomService {
   private requireMigrationOwner(room: RoomRecord, node: string, actor: string) {
     const owner = this.requireMember(room, node, actor)
     requireRoom(owner.role === 'owner' && owner.member_id === room.owner_member_id, 'forbidden')
+  }
+
+  private requireMigratableSourceTopology(room: RoomRecord, destination: string) {
+    requireMigratableTopology(room, destination)
+    // A local attachment can persist the parent link before saving the child.
+    for (const space of this.hosted.values()) {
+      if (space.kind !== 'space' || space.deleted || space.migration) continue
+      requireRoom(
+        !space.children.some(
+          (child) => child.host_node_id === this.node && child.room_id === room.room_id,
+        ),
+        'migration_requires_space_topology',
+      )
+    }
   }
 
   private requireFreshMigrationTarget(room: RoomRecord, node: string, id: string) {
@@ -3635,7 +3649,7 @@ export class RoomService {
       const room = this.host(id)
       this.requireMigrationOwner(room, this.node, actor)
       this.requireFreshMigrationTarget(room, newHost.node_id, newRoomId)
-      requireMigratableTopology(room, newHost.node_id)
+      this.requireMigratableSourceTopology(room, newHost.node_id)
       requireWritable(room, this.now())
       return this.stageMigration(room, newRoomId, newHost, endpoints, relayAvailable)
     })

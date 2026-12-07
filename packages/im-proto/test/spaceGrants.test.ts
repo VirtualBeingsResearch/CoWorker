@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { NodeEvent } from '../src/node/types.js'
 import { RoomService } from '../src/node/rooms.js'
 import { MemoryStorage } from '../src/storage/memory.js'
@@ -139,6 +139,7 @@ async function fixture() {
     invite,
     accept,
     outbound,
+    storage,
     notices,
     accessNotices,
     publishAccess: (handler?: typeof publishAccess) => {
@@ -581,6 +582,55 @@ describe('same-host Space grants', () => {
     expect(await f.post('independent', f.alice, 'unmanaged')).toMatchObject({ status: 'accepted' })
   })
 
+  it('blocks a child migration after only the parent link was persisted', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    await f.host.rooms.create({ kind: 'group', room_id: CHILD, name: 'Planning', actor: ACTOR })
+    const storage = f.storage.get(f.hostId)!
+    const set = storage.set.bind(storage)
+    const fault = vi.spyOn(storage, 'set').mockImplementation(async (key, value, options) => {
+      if (key === `rooms:v1:host:${CHILD}`) throw new Error('child write unavailable')
+      return set(key, value, options)
+    })
+    const attachment = { room_id: CHILD, kind: 'group', name: 'Planning' }
+    try {
+      expect(await f.action('space.room.attach', attachment)).toMatchObject({
+        status: 'rejected',
+        error_code: 'upstream_unreachable',
+      })
+    } finally {
+      fault.mockRestore()
+    }
+
+    const source = f.connect(f.host.identity)
+    await source.rooms.hydrate()
+    expect(f.peek(source, SPACE)?.visible_rooms).toMatchObject([{ room_id: CHILD }])
+    expect(f.peek(source)?.parent_space).toBeUndefined()
+    const destination = f.connect(
+      await createImNodeIdentity({
+        actors: [ACTOR],
+        capabilities: { host: true, relay: false, participant: true },
+      }),
+    )
+    const target = { new_room_id: 'successor', new_host_node_id: f.id(destination) }
+    await expect(f.action('room.migrate', target, CHILD, source)).resolves.toMatchObject({
+      status: 'rejected',
+      error_code: 'migration_requires_space_topology',
+    })
+    await expect(
+      source.rooms.migrate(
+        CHILD,
+        ACTOR,
+        target.new_room_id,
+        publicImIdentity(destination.identity),
+        [],
+        false,
+      ),
+    ).rejects.toMatchObject({ code: 'migration_requires_space_topology' })
+    expect(f.outbound.some(({ to }) => to === f.id(destination))).toBe(false)
+    expect(await destination.rooms.listHosted()).toEqual([])
+  })
+
   it('requires a child owner binding and expires delegated membership across a partition', async () => {
     const f = await fixture()
     const child = f.connect(
@@ -764,6 +814,11 @@ describe('same-host Space grants', () => {
       expect(childView(peer)).toBeUndefined()
       expect(await child.rooms.authorizeActor(CHILD, f.id(peer), ACTOR)).toBe(false)
     }
+    await expect(childAction('room.migrate', migration)).resolves.toMatchObject({
+      status: 'rejected',
+      error_code: 'migration_requires_space_topology',
+    })
+    expect(await destination.rooms.listHosted()).toEqual([])
     const before = f.outbound.length
     expect(await childPost('After lease expiry')).toMatchObject({ seq: 3 })
     expect(
