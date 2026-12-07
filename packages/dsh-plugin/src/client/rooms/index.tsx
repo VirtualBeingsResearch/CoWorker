@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { RoomDrafts } from '../conversations.js'
 import { Chat } from './chat.js'
 import { EvictionNotice } from './eviction.js'
-import { groupInbox, Inbox, Invitation, type InboxRow } from './inbox.js'
+import { Inbox, Invitation, type InboxRow } from './inbox.js'
 import { Extensions, RoomSettings } from './settings.js'
 import { MemberList, SpaceOverview } from './space.js'
 import { styles } from './styles.js'
@@ -140,7 +140,7 @@ export function useRoomDateFormat(locale: string) {
   }, [locale])
 }
 
-export { groupInbox, Inbox, styles as roomStyles }
+export { Inbox, styles as roomStyles }
 
 export function CreateRoom({
   localActor,

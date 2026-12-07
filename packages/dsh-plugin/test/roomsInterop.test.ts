@@ -147,18 +147,37 @@ it('joins CoWorker-hosted Space, posts and persists room state, receipts and inb
   expect(
     await human.runtime.roomAction('general', peer.nodeId, 'messages.search', { query: 'hello' }),
   ).toMatchObject({ status: 'accepted', messages: [{ content: 'Room hello' }] })
-  expect(await human.runtime.listRoomInbox()).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ type: 'room.invite.result', room_id: space.room_id }),
-    ]),
+  const inbox = await human.runtime.listRoomInbox()
+  const inviteNotice = inbox.find(
+    (item) => item.type === 'room.invite.result' && item.room_id === space.room_id,
   )
+  expect(inviteNotice).toMatchObject({ host_node_id: peer.nodeId, details: { status: 'joined' } })
+  expect(inbox.some((item) => item.details.client_msg_id === sent.client_msg_id)).toBe(false)
+  await Promise.all([
+    human.runtime.readRoomInbox(inviteNotice!.id),
+    human.runtime.readRoomInbox(inviteNotice!.id),
+  ])
+  const snapshot = human.runtime.listRooms().find((room) => room.room_id === space.room_id)
+  expect(
+    await coworker.sendEvent([nodeId], 'peer.room.invite_confirmed', {
+      invite_id: id,
+      room_id: space.room_id,
+      host_node_id: peer.nodeId,
+      status: 'joined',
+      room_snapshot: snapshot,
+    }),
+  ).toMatchObject({ status: 'sent' })
+  const inviteHistory = (await human.runtime.listRoomInbox()).filter(
+    (item) => item.type === 'room.invite.result' && item.room_id === space.room_id,
+  )
+  expect(inviteHistory).toEqual([{ ...inviteNotice, read: true }])
   await human.runtime.close()
   const reopened = await human.start()
   expect(reopened.identity().nodeId).toBe(nodeId)
   expect(reopened.listRooms().find((room) => room.room_id === 'general')?.messages).toMatchObject([
     { content: 'Room hello' },
   ])
-  expect(await reopened.listRoomInbox()).not.toHaveLength(0)
+  expect(await reopened.listRoomInbox()).toContainEqual({ ...inviteNotice, read: true })
 }, 15000)
 
 it('uses protocol-backed membership, directed voice and private attachment references between human nodes', async () => {
@@ -358,6 +377,17 @@ it('automatically syncs a room moved while this DSH node was offline', async () 
         messages: [{ content: 'Posted while offline' }],
       },
     ])
+  const migrations = async () =>
+    (await restored.listRoomInbox()).filter((item) => item.type === 'room.migrated')
+  await expect.poll(migrations).toHaveLength(1)
+  const [migration] = await migrations()
+  expect(migration).toMatchObject({
+    room_id: 'offline-room',
+    host_node_id: oldId,
+    details: { notice: { new_room_id: 'online-room', new_host: { node_id: nextId } } },
+  })
+  await restored.readRoomInbox(migration!.id)
+  expect(await migrations()).toEqual([{ ...migration, read: true }])
 }, 15000)
 
 it('retrieves uncached attachments after two consecutive Host migrations', async () => {

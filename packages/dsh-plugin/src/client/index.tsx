@@ -14,7 +14,6 @@ import {
 import { styles } from './styles.js'
 import {
   CreateRoom,
-  groupInbox,
   Inbox,
   RoomDetail,
   roomEn,
@@ -26,6 +25,8 @@ import {
   type RoomsPanelProps,
 } from './rooms/index.js'
 import { keyOf } from './rooms/types.js'
+import { projectInbox } from './inboxProjection.js'
+import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
 import { conversationLocale } from './conversationLocale.js'
 import { conversationStyles } from './conversationLayout.js'
 import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
@@ -339,6 +340,36 @@ function ImWorkspace({
   const format = useRoomDateFormat(locale)
   const directory = useRoomDirectory(api.invoke)
   const { rooms, invites, inbox } = directory.data
+  const refreshRooms = directory.refresh
+  const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(() => new Set())
+  const roomNoticeSurface = useRef<HTMLDivElement>(null)
+  const inboxProjection = useMemo(
+    () => projectInbox({ events: inbox, invites, rooms, acknowledged }),
+    [inbox, invites, rooms, acknowledged],
+  )
+  const acknowledgeInbox = useCallback<AcknowledgeInbox>(
+    async (ids, signal) => {
+      if (!ids.length) return { status: 'accepted' }
+      const results = await Promise.allSettled(
+        ids.map((id) => api.invoke('readRoomInbox', { id }, signal)),
+      )
+      const read = ids.filter((_, index) => results[index]?.status === 'fulfilled')
+      if (!signal.aborted && read.length) {
+        setAcknowledged((previous) => new Set([...previous, ...read]))
+        refreshRooms()
+      }
+      return { status: read.length === ids.length ? 'accepted' : 'rejected' }
+    },
+    [api, refreshRooms],
+  )
+  useEffect(() => {
+    if (!inbox.length && directory.loading) return
+    const unconfirmed = new Set(inbox.filter((event) => !event.read).map((event) => event.id))
+    setAcknowledged((previous) => {
+      const next = new Set([...previous].filter((id) => unconfirmed.has(id)))
+      return next.size === previous.size ? previous : next
+    })
+  }, [inbox, directory.loading])
   const { aliases, setAlias } = useRoomAliases(identity.nodeId)
   const preview = useRead(api.chatPreviews, refresh, { poll: true, paused: peers.length === 0 })
   const { state: localRead, receiveDms, readMessage } = useLocalRead(identity.nodeId)
@@ -385,13 +416,25 @@ function ImWorkspace({
         rooms,
         previews: preview.data?.latest ?? [],
         localRead,
+        roomNoticeIds: inboxProjection.roomNoticeIds,
         aliases,
         drafts,
         nodeId: identity.nodeId,
         t,
         locale,
       }),
-    [peers, rooms, preview.data?.latest, localRead, aliases, drafts, identity.nodeId, t, locale],
+    [
+      peers,
+      rooms,
+      preview.data?.latest,
+      localRead,
+      inboxProjection.roomNoticeIds,
+      aliases,
+      drafts,
+      identity.nodeId,
+      t,
+      locale,
+    ],
   )
   const selected = useMemo(
     () => resolveConversation(rows, selection, inbox),
@@ -401,9 +444,10 @@ function ImWorkspace({
   const onboarding = !directory.loading && !directory.failed && !rows.length && !peers.length
   const pane =
     secondary === 'chat' ? undefined : (secondary ?? (onboarding ? 'pairing' : undefined))
-  const inboxCount =
-    invites.filter((invite) => invite.status === 'pending').length +
-    groupInbox(invites, inbox).length
+  const exposedRoom = !pane && selected && selected.kind !== 'direct' ? keyOf(selected.room) : ''
+  const roomNoticeIds = inboxProjection.roomNoticeIds.get(exposedRoom)
+  useRoomNoticeExposure(roomNoticeSurface, exposedRoom, roomNoticeIds, acknowledgeInbox)
+  const { inboxCount } = inboxProjection
 
   useEffect(() => {
     if (mobileView === 'detail' && backRef.current?.getClientRects().length) backRef.current.focus()
@@ -615,7 +659,12 @@ function ImWorkspace({
           {renderedRooms.map(
             (row) =>
               row.kind !== 'direct' && (
-                <div className="cwr" key={row.key} hidden={row.key !== selectedKey}>
+                <div
+                  className="cwr"
+                  key={row.key}
+                  ref={keyOf(row.room) === exposedRoom ? roomNoticeSurface : undefined}
+                  hidden={row.key !== selectedKey}
+                >
                   <RoomDetail
                     {...roomProps}
                     room={row.room}
@@ -677,9 +726,9 @@ function ImWorkspace({
               <div className="cwr cwr-stack">
                 {pane === 'inbox' ? (
                   <Inbox
-                    events={inbox}
-                    invites={invites}
-                    rooms={rooms}
+                    entries={inboxProjection.entries}
+                    activeInvites={inboxProjection.activeInvites}
+                    acknowledge={acknowledgeInbox}
                     {...{ t, format, setAlias }}
                     call={api.invoke}
                     reload={directory.refresh}

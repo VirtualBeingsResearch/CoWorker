@@ -1,4 +1,5 @@
 import type { HumanImMessage, HumanImPeer } from './api.js'
+import { followRoom, migrationRoutes } from './inboxProjection.js'
 import { hasUnreadDm, type LocalRead } from './localRead.js'
 import { keyOf, type InboxRow, type RoomKind, type RoomView } from './rooms/types.js'
 
@@ -14,6 +15,7 @@ export type ConversationRow = {
   time?: number
   state?: string
   unread?: boolean
+  roomNotice?: boolean
 } & ({ kind: 'direct'; peer: HumanImPeer; actor: string } | { kind: RoomKind; room: RoomView })
 
 export const dmKey = (nodeId: string, actor: string) => JSON.stringify(['dm', nodeId, actor])
@@ -32,6 +34,7 @@ export function conversationRows({
   aliases,
   drafts,
   localRead = new Map(),
+  roomNoticeIds = new Map(),
   nodeId,
   t,
   locale,
@@ -42,6 +45,7 @@ export function conversationRows({
   aliases: Record<string, string>
   drafts: ReadonlyMap<string, string>
   localRead?: LocalRead
+  roomNoticeIds?: ReadonlyMap<string, readonly string[]>
   nodeId: string
   t: Translate
   locale: string
@@ -101,6 +105,7 @@ export function conversationRows({
           ? t('conversations.offline')
           : undefined,
       unread,
+      roomNotice: roomNoticeIds.has(keyOf(room)),
       room,
     }
   })
@@ -122,39 +127,14 @@ export function resolveConversation(
   inbox: readonly InboxRow[],
 ) {
   const byKey = new Map(rows.map((row) => [row.key, row]))
-  if (!selected || byKey.has(selected)) return byKey.get(selected)
-  const transitions = new Map<string, string>()
-  for (const event of inbox) {
-    if (event.type !== 'room.migrated') continue
-    const notice = event.details?.notice as
-      | {
-          old_host_node_id?: unknown
-          old_room_id?: unknown
-          new_host?: { node_id?: unknown }
-          new_room_id?: unknown
-        }
-      | undefined
-    if (
-      typeof notice?.old_host_node_id !== 'string' ||
-      typeof notice.old_room_id !== 'string' ||
-      typeof notice.new_host?.node_id !== 'string' ||
-      typeof notice.new_room_id !== 'string' ||
-      event.room_id !== notice.old_room_id
-    )
-      continue
-    const from = roomKey(`${notice.old_host_node_id}/${notice.old_room_id}`)
-    const to = roomKey(`${notice.new_host.node_id}/${notice.new_room_id}`)
-    if (!transitions.has(from)) transitions.set(from, to)
-  }
-  const seen = new Set<string>()
-  let current: string | undefined = selected
-  while (current && !seen.has(current)) {
-    const row = byKey.get(current)
-    if (row) return row
-    seen.add(current)
-    current = transitions.get(current)
-  }
-  return undefined
+  const current = byKey.get(selected)
+  if (current || !selected) return current
+  const rooms = new Map(
+    rows.flatMap((row) => (row.kind === 'direct' ? [] : [[keyOf(row.room), row] as const])),
+  )
+  const routes = migrationRoutes(inbox)
+  const source = [...routes.keys()].find((key) => roomKey(key) === selected)
+  return followRoom(rooms, routes, source)
 }
 
 export function matchesConversation(row: ConversationRow, query: string, kindLabel: string) {

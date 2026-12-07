@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -29,7 +29,9 @@ import {
   type ImNodeIdentity,
   type PeerEnvelope,
   type PeerEventType,
+  type PeerMigrationNotice,
   type PeerRelayFrame,
+  type SignedInviteTicket,
 } from '@virtualbeings/im-proto/wire'
 import { HUMAN_ACTOR, HUMAN_MAX_HOPS } from './identity.js'
 import { RoomVoice } from './voice.js'
@@ -237,6 +239,7 @@ export interface HumanRoomInboxItem {
   room_id: string
   host_node_id?: string
   timestamp: string
+  read?: boolean
   details: Record<string, unknown>
 }
 export interface HumanRoomAttachment {
@@ -249,6 +252,7 @@ export interface HumanRoomAttachment {
 const MAX_ATTACHMENT = 20 * 1024 * 1024
 const TTL = 23 * 60 * 60 * 1000
 const INBOX_PREFIX = 'dsh:room:inbox:'
+const INBOX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const UPLOAD_PREFIX = 'dsh:room:upload:'
 const EXPECTED_PREFIX = 'dsh:room:ack:'
 const RELAY_SCOPE_PREFIX = 'dsh:room:relay-scope:'
@@ -323,6 +327,7 @@ export class HumanRooms {
   private readonly storage: SqliteStorage
   private readonly attachments?: ImAttachmentService
   private maintenance?: Promise<void>
+  private inboxWrites = Promise.resolve()
   private syncCursor?: string
   private nextRoomSync = 0
   private readonly attachmentJobs = new Set<Promise<unknown>>()
@@ -657,9 +662,29 @@ export class HumanRooms {
       event.details.actor !== HUMAN_ACTOR
     )
       return
-    const id = randomUUID()
     const details = project(event.details) as Record<string, unknown>
-    const host = details.host_node_id
+    const ticket = details.ticket as SignedInviteTicket | undefined
+    const notice = details.notice as PeerMigrationNotice | undefined
+    const host = details.host_node_id ?? ticket?.host.node_id ?? notice?.old_host_node_id
+    const status = details.status
+    const successful = status === 'accepted' || status === 'joined' || status === 'declined'
+    // Completed operations already report their result in the active panel.
+    if (
+      event.type === 'room.result' &&
+      (details.action === 'read_cursor' || (successful && !details.async))
+    )
+      return
+    const identity =
+      event.type === 'room.invite.result' && ticket
+        ? [ticket.invite_id, status]
+        : event.type === 'room.migrated' && notice
+          ? [notice.old_host_signature]
+          : undefined
+    const id = identity
+      ? createHash('sha256')
+          .update(JSON.stringify([event.type, host, event.room_id, ...identity]))
+          .digest('hex')
+      : randomUUID()
     const item: HumanRoomInboxItem = {
       id,
       type: event.type,
@@ -667,10 +692,21 @@ export class HumanRooms {
       timestamp: new Date(event.at).toISOString(),
       details,
       ...(typeof host === 'string' ? { host_node_id: host } : {}),
+      ...(event.type === 'room.invite.result' && status === 'declined' ? { read: true } : {}),
     }
-    await this.storage.set(INBOX_PREFIX + id, item, this.now() + 30 * 24 * 60 * 60 * 1000)
-    const entries = await this.listInbox()
-    for (const old of entries.slice(200)) await this.readInbox(old.id)
+    await this.writeInbox(async () => {
+      const key = INBOX_PREFIX + id
+      if (identity && (await this.storage.get(key))) return
+      await this.storage.set(key, item, event.at + INBOX_RETENTION_MS)
+      const entries = await this.listInbox()
+      for (const old of entries.slice(200)) await this.storage.delete(INBOX_PREFIX + old.id)
+    })
+  }
+
+  private writeInbox(write: () => Promise<void>) {
+    const task = this.inboxWrites.then(write)
+    this.inboxWrites = task.catch(() => undefined)
+    return task
   }
 
   async listInbox() {
@@ -682,8 +718,17 @@ export class HumanRooms {
       )
   }
 
-  async readInbox(id: string) {
-    await this.storage.delete(INBOX_PREFIX + id)
+  readInbox(id: string) {
+    return this.writeInbox(async () => {
+      const key = INBOX_PREFIX + id
+      const item = await this.storage.get<HumanRoomInboxItem>(key)
+      if (item && !item.read)
+        await this.storage.set(
+          key,
+          { ...item, read: true },
+          Date.parse(item.timestamp) + INBOX_RETENTION_MS,
+        )
+    })
   }
 
   list() {

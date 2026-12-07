@@ -18,6 +18,7 @@ export type InboxRow = {
   room_id?: string
   host_node_id?: string
   timestamp: number | string
+  read?: boolean
   details?: Record<string, unknown>
 }
 export type RoomTarget = { roomId: string; hostNodeId: string }

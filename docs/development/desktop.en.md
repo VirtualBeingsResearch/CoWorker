@@ -15,6 +15,9 @@ and exposed sprite actors. Open Pairing and **CoWorker Workbench** from the same
 Unread dots for direct messages and rooms are stored in the current browser. A message is marked as
 read locally after it stays visible in the foreground for 350 ms. Local room reminders also work
 when shared read receipts are disabled.
+Open **System inbox** for invitations that need a response and asynchronous failures. Join and migration
+notices for existing conversations appear in the conversation list. Opening the relevant room or
+marking the notice as read in the inbox clears the reminder and keeps the history available.
 
 ```bash
 pnpm install --frozen-lockfile

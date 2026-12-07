@@ -1,10 +1,15 @@
 import { useState } from 'react'
+import {
+  eventTicket,
+  type ActiveInvite,
+  type InboxEntry as InboxEntryModel,
+} from '../inboxProjection.js'
+import type { AcknowledgeInbox } from '../useRoomNoticeExposure.js'
 import { Feedback, Label, RoomSection, useOperation } from './ui.js'
 import {
   keyOf,
   succeeded,
   type FormatDate,
-  type InboxRow,
   type RoomCall,
   type RoomInvite,
   type RoomOutcome,
@@ -157,40 +162,10 @@ export function Invitation({
   )
 }
 
-function eventTicket(event: InboxRow): Partial<RoomInvite['ticket']> | undefined {
-  const details = event.details
-  const result = details?.result as Record<string, unknown> | undefined
-  const ticket = details?.ticket ?? result?.ticket
-  return ticket && typeof ticket === 'object'
-    ? (ticket as Partial<RoomInvite['ticket']>)
-    : undefined
-}
-
-export function groupInbox(invites: RoomInvite[], events: InboxRow[]) {
-  const activeTickets = new Set(invites.map((invite) => invite.ticket.invite_id))
-  const entries = new Map<string, { event: InboxRow; ids: string[] }>()
-  for (const event of events) {
-    const details = event.details
-    const ticket = eventTicket(event)
-    const ticketId =
-      ticket?.invite_id ?? (typeof details?.invite_id === 'string' ? details.invite_id : undefined)
-    if (ticketId && activeTickets.has(ticketId)) continue
-    const key = ticketId ? `invite:${ticketId}` : `event:${event.id}`
-    const entry = entries.get(key)
-    if (!entry) {
-      entries.set(key, { event, ids: [event.id] })
-      continue
-    }
-    entry.ids.push(event.id)
-    if (event.type === 'room.invite.result' && entry.event.type !== event.type) entry.event = event
-  }
-  return [...entries.values()]
-}
-
 export function Inbox({
-  events,
-  invites,
-  rooms,
+  entries,
+  activeInvites,
+  acknowledge,
   t,
   call,
   format,
@@ -198,9 +173,9 @@ export function Inbox({
   open,
   setAlias,
 }: {
-  events: InboxRow[]
-  invites: RoomInvite[]
-  rooms: RoomView[]
+  entries: InboxEntryModel[]
+  activeInvites: ActiveInvite[]
+  acknowledge: AcknowledgeInbox
   t: RoomTranslate
   call: RoomCall
   format: FormatDate
@@ -208,43 +183,25 @@ export function Inbox({
   open: (key: string) => void
   setAlias: (key: string, alias: string) => void
 }) {
-  const visible = groupInbox(invites, events)
   return (
     <RoomSection title={t('rooms.inbox')}>
-      {invites.length === 0 && visible.length === 0 && (
+      {activeInvites.length === 0 && entries.length === 0 && (
         <p className="cwim-muted">{t('rooms.inbox.empty')}</p>
       )}
       <ul className="cwr-list">
-        {invites.map((invite) => (
+        {activeInvites.map(({ invite, room, unreadIds }) => (
           <InviteCard
-            key={invite.ticket.invite_id}
-            invite={invite}
-            t={t}
-            call={call}
-            format={format}
-            reload={reload}
-            setAlias={setAlias}
-            open={
-              rooms.some(
-                (room) => keyOf(room) === `${invite.ticket.host.node_id}/${invite.ticket.room_id}`,
-              )
-                ? () => open(`${invite.ticket.host.node_id}/${invite.ticket.room_id}`)
-                : undefined
-            }
+            key={JSON.stringify([
+              invite.ticket.host.node_id,
+              invite.ticket.room_id,
+              invite.ticket.invite_id,
+            ])}
+            {...{ invite, unreadIds, acknowledge, t, call, format, reload, setAlias }}
+            open={room ? () => open(keyOf(room)) : undefined}
           />
         ))}
-        {visible.map(({ event, ids }) => (
-          <InboxEntry
-            key={event.id}
-            event={event}
-            ids={ids}
-            rooms={rooms}
-            t={t}
-            call={call}
-            format={format}
-            reload={reload}
-            open={open}
-          />
+        {entries.map((entry) => (
+          <InboxEntry key={entry.event.id} {...{ entry, acknowledge, t, format, open }} />
         ))}
       </ul>
     </RoomSection>
@@ -253,6 +210,8 @@ export function Inbox({
 
 function InviteCard({
   invite,
+  unreadIds,
+  acknowledge,
   t,
   call,
   format,
@@ -261,6 +220,8 @@ function InviteCard({
   open,
 }: {
   invite: RoomInvite
+  unreadIds: string[]
+  acknowledge: AcknowledgeInbox
   t: RoomTranslate
   call: RoomCall
   format: FormatDate
@@ -279,9 +240,12 @@ function InviteCard({
         signal,
       )
       if (!signal.aborted) {
-        if (decision === 'accept' && alias.trim() && succeeded(result))
-          setAlias(`${ticket.host.node_id}/${ticket.room_id}`, alias.trim())
-        reload()
+        if (succeeded(result)) {
+          if (decision === 'accept' && alias.trim())
+            setAlias(`${ticket.host.node_id}/${ticket.room_id}`, alias.trim())
+          await acknowledge(unreadIds, signal)
+        }
+        if (!signal.aborted) reload()
       }
       return result
     })
@@ -357,92 +321,73 @@ function InviteCard({
 }
 
 function InboxEntry({
-  event,
-  ids,
-  rooms,
+  entry: { event, room, inviteStatus, unreadIds },
+  acknowledge,
   t,
-  call,
   format,
-  reload,
   open,
 }: {
-  event: InboxRow
-  ids: string[]
-  rooms: RoomView[]
+  entry: InboxEntryModel
+  acknowledge: AcknowledgeInbox
   t: RoomTranslate
-  call: RoomCall
   format: FormatDate
-  reload: () => void
   open: (key: string) => void
 }) {
   const op = useOperation(t)
   const details = event.details ?? {}
   const ticket = eventTicket(event)
-  const host = event.host_node_id ?? ticket?.host?.node_id ?? details.host_node_id
-  const matches = rooms.filter(
-    (candidate) =>
-      candidate.room_id === event.room_id &&
-      (host === undefined || host === candidate.host_node_id),
-  )
-  const room = matches.length === 1 ? matches[0] : undefined
-  const status = details.status as RoomInvite['status'] | undefined
-  const inviteEvent =
-    event.type === 'room.invite.result' || Boolean(ticket) || typeof details.invite_id === 'string'
-  function markRead(destination?: RoomView) {
-    void op.run(async (signal) => {
-      const results = await Promise.allSettled(
-        ids.map((id) => call('readRoomInbox', { id }, signal)),
-      )
-      if (signal.aborted) return { status: 'rejected' }
-      reload()
-      if (destination) open(keyOf(destination))
-      return {
-        status: results.every((result) => result.status === 'fulfilled') ? 'accepted' : 'rejected',
-      }
-    })
-  }
   return (
     <li className="cwr-card cwr-stack">
       <div className="cwr-row">
         <strong>
           <bdi>
             {room?.name ??
-              ticket?.room_name ??
-              (typeof details.room_name === 'string' ? details.room_name : t('rooms.inbox.event'))}
+              (typeof ticket?.room_name === 'string' ? ticket.room_name : undefined) ??
+              (typeof details.room_name === 'string' ? details.room_name : undefined) ??
+              (typeof details.room === 'string' ? details.room : t('rooms.inbox.event'))}
           </bdi>
         </strong>
         <time>{format(event.timestamp)}</time>
       </div>
-      {inviteEvent &&
-      status &&
-      ['pending', 'pending_join', 'joined', 'declined', 'expired', 'revoked', 'rejected'].includes(
-        status,
-      ) ? (
-        <p>{t(`rooms.invite.${status}`)}</p>
+      {inviteStatus ? (
+        <p>{t(`rooms.invite.${inviteStatus}`)}</p>
+      ) : event.type === 'room.migrated' ? (
+        <p>{t('rooms.inbox.migrated')}</p>
+      ) : event.type === 'room.removed' ? (
+        <p>{t('rooms.inbox.removed')}</p>
       ) : details.status === 'pending' ? (
         <p>{t('rooms.pending')}</p>
-      ) : details.status === 'rejected' ? (
+      ) : details.error_code || details.status === 'rejected' || details.status === 'failed' ? (
         <p>{t('rooms.err.failed')}</p>
       ) : null}
+      {typeof details.inviter_note === 'string' && details.inviter_note && (
+        <p className="cwr-text" dir="auto">
+          {details.inviter_note}
+        </p>
+      )}
       <div className="cwr-row">
         {room && (
           <button
             type="button"
             className="cwim-button"
             disabled={op.pending}
-            onClick={() => markRead(room)}
+            onClick={() => open(keyOf(room))}
           >
             {t('rooms.inbox.open')}
           </button>
         )}
-        <button
-          type="button"
-          className="cwim-button"
-          disabled={op.pending}
-          onClick={() => markRead()}
-        >
-          {t('rooms.inbox.read')}
-        </button>
+        {unreadIds.length > 0 ? (
+          <button
+            type="button"
+            className="cwim-button"
+            disabled={op.pending}
+            onClick={() => void op.run((signal) => acknowledge(unreadIds, signal))}
+          >
+            {t('rooms.inbox.read')}
+          </button>
+        ) : (
+          <span className="cwim-muted">{t('rooms.inbox.wasRead')}</span>
+        )}
       </div>
       <Feedback text={op.feedback} />
     </li>

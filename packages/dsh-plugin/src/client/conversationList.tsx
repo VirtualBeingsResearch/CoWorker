@@ -148,11 +148,13 @@ export function ConversationList({
                       {row.kind === 'direct' && row.subtitle !== row.title && (
                         <bdi className="cwi-ellipsize">· {row.subtitle}</bdi>
                       )}
-                      {row.unread && (
+                      {(row.unread || row.roomNotice) && (
                         <span
                           className="cwi-dot"
                           role="img"
-                          aria-label={t('conversations.unread')}
+                          aria-label={t(
+                            row.unread ? 'conversations.unread' : 'rooms.inbox.roomUnread',
+                          )}
                         />
                       )}
                     </span>
