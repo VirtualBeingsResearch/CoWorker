@@ -972,13 +972,17 @@ function WorkbenchInstancePanel({
                       <code>{remote.nodeId}</code>
                     </details>
                   )}
-                  {remote.pairing === 'idle' ? (
+                  {remote.savedPeer && remote.pairing !== 'paired' && (
+                    <p className="cwwb-muted" role="status">
+                      {t('workbench.savedPeer')}
+                    </p>
+                  )}
+                  {!remote.savedPeer && remote.pairing === 'idle' && (
                     <p className="cwwb-muted" role="status">
                       {t('workbench.pairingUnverified')}
                     </p>
-                  ) : (
-                    pairStatus(remote.pairing)
                   )}
+                  {pairStatus(remote.pairing)}
                   <div className="cwwb-actions">
                     <a href={remote.adminUrl} target="_blank" rel="noopener noreferrer">
                       {t('workbench.openAdmin')}
@@ -989,7 +993,7 @@ function WorkbenchInstancePanel({
                         disabled={pending || confirmDisconnect}
                         onClick={() => void run((signal) => api.pair('remote', signal, instanceId))}
                       >
-                        {t('workbench.pair')}
+                        {t(remote.savedPeer ? 'workbench.pairAgain' : 'workbench.pair')}
                       </button>
                     )}
                     {!confirmDisconnect && (

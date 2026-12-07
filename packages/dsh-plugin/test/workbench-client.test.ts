@@ -148,11 +148,33 @@ it('provides CLI recovery and startup options in both Workbench locales', () => 
   expect(zh['workbench.remoteConnected']).toBe('已配置管理连接')
   expect(en['workbench.remoteBindingReadFailed']).toContain('Select Refresh to retry now.')
   expect(zh['workbench.remoteBindingReadFailed']).toContain('「刷新」立即重试')
+  expect(en['workbench.savedPeer']).toBe('IM peer saved in DSH')
+  expect(zh['workbench.savedPeer']).toBe('DSH 已保存此 IM 节点')
+  expect(en['workbench.pairAgain']).toBe('Pair IM nodes again')
+  expect(zh['workbench.pairAgain']).toBe('重新配对即时消息节点')
 })
 
 it('accepts aggregated pending review counts across multiple local instances', async () => {
   const api = createWorkbenchApi(async () => 12)
   await expect(api.reviewCount(signal)).resolves.toBe(12)
+})
+
+it('accepts the saved IM peer indicator only with a pinned remote node', async () => {
+  const pinned = {
+    adminUrl: 'https://coworker.example.test/admin',
+    pairing: 'idle',
+    canPair: true,
+    nodeId: 'im_abcdefghijkl',
+    savedPeer: true,
+  }
+  const api = (remote: unknown) => createWorkbenchApi(async () => ({ ...status, remote }))
+  await expect(api(pinned).status(signal)).resolves.toMatchObject({ remote: pinned })
+  await expect(api({ ...pinned, nodeId: undefined }).status(signal)).rejects.toMatchObject({
+    code: 'unavailable',
+  })
+  await expect(api({ ...pinned, savedPeer: 'true' }).status(signal)).rejects.toMatchObject({
+    code: 'unavailable',
+  })
 })
 
 it('rejects invalid or ambiguous instance status rows', async () => {

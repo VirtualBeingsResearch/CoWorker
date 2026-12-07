@@ -219,11 +219,32 @@ it('upgrades a legacy remote binding and retains two HTTPS pairings across resta
     const reloaded = open(restartedHuman)
     cleanups.push(() => reloaded.close())
     const reloadedStatus = (await reloaded.call('workbench.status', {}, signal)) as WorkbenchStatus
-    expect(reloadedStatus.remote).toMatchObject({ nodeId: first.im.publicIdentity.node_id })
+    expect(reloadedStatus.remote).toMatchObject({
+      nodeId: first.im.publicIdentity.node_id,
+      savedPeer: true,
+      pairing: 'idle',
+    })
     expect(reloadedStatus.instances?.find((row) => row.id === instanceId)).toMatchObject({
       name: 'Second',
-      remote: { nodeId: second.im.publicIdentity.node_id },
+      remote: { nodeId: second.im.publicIdentity.node_id, savedPeer: true, pairing: 'idle' },
     })
+    const savedBinding = records.get(legacyKey)!
+    records.set(legacyKey, {
+      kind: 'grant',
+      payload: {
+        ...legacyBinding,
+        identity: {
+          nodeId: first.im.publicIdentity.node_id,
+          publicKey: second.im.publicIdentity.public_key,
+        },
+      },
+    })
+    const mismatched = (await reloaded.call('workbench.status', {}, signal)) as WorkbenchStatus
+    expect(mismatched.remote).not.toHaveProperty('savedPeer')
+    expect(mismatched.instances?.find((row) => row.id === instanceId)).toMatchObject({
+      remote: { savedPeer: true },
+    })
+    records.set(legacyKey, savedBinding)
     const secondPaired = (await reloaded.call(
       'workbench.pair',
       { target: 'remote', instanceId },

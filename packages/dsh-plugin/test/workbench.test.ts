@@ -529,7 +529,7 @@ it('stores an authenticated remote binding without exposing the token or claimin
   const workbench = new Workbench({
     profileDirectory: directory,
     credentials,
-    openIm: async () => ({ identity: () => local, addPairing }),
+    openIm: async () => ({ identity: () => local, addPairing, hasPeerIdentity: () => false }),
   })
   const endpoint = 'https://coworker.example.test'
   const token = 'fake-owner-token'

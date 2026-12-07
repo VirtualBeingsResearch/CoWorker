@@ -138,7 +138,7 @@ omit the Host are accepted only when both identities match exactly one room and 
 
 The Workbench Host stores its instance registry in `coworker-workbench/instances.json` in the current profile. On first load, it assigns stable default IDs to the existing local instance and remote binding, retaining their original data directory and credential record. Additional local instances use `coworker-workbench/instances/<id>`. Remote Admin tokens are stored per instance in Credentials. Removing an instance preserves local data and IM pairs.
 
-A remote binding records the verified IM node ID and public key. The Workbench checks that identity when updating the Admin token or retrying pairing. Existing bindings record the identity on the first successful verification. To switch to a different node, disconnect management access and then connect the new node. Disconnecting retains IM pairings.
+A remote binding records the verified IM node ID and public key. After a restart, Workbench shows **IM peer saved in DSH** when the local peer record matches both values. Select **Pair IM nodes again** to exchange pairing information again. The Workbench checks the remote identity when updating the Admin token or retrying pairing. Existing bindings record the identity on the first successful verification. To switch to a different node, disconnect management access and then connect the new node. Disconnecting retains IM pairings.
 
 Use **Pairing → Identity backup** to export an encrypted identity file. Restore requires a profile with a
 missing identity, and any existing chat history must match the backed-up node. To restore to a new

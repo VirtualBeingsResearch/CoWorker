@@ -61,7 +61,14 @@ export interface WorkbenchStatus {
     pairing: PairState
     commandBridge?: { active: boolean; reviews: CommandReview[] }
   }
-  remote?: { adminUrl: string; pairing: PairState; canPair: boolean; nodeId?: string }
+  remote?: {
+    adminUrl: string
+    pairing: PairState
+    canPair: boolean
+    nodeId?: string
+    /** The local IM roster contains the pinned identity. */
+    savedPeer?: true
+  }
   llmAvailable: boolean
   instances?: WorkbenchInstanceStatus[]
   /** Present only on a successful addInstance response. */

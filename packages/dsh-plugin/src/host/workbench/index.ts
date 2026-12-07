@@ -369,7 +369,16 @@ class InstanceWorkbench {
       this.options.config.kind === 'remote' ? this.readRemote() : undefined,
       this.options.config.kind === 'local' ? this.localEntryPoint() : undefined,
     ])
-    const canPair = remote ? await this.options.openIm().then(canPairRemotely, () => false) : false
+    const im = remote ? await this.options.openIm().catch(() => undefined) : undefined
+    const canPair = im ? canPairRemotely(im) : false
+    let savedPeer = false
+    if (im && remote?.identity) {
+      try {
+        savedPeer = im.hasPeerIdentity(remote.identity.nodeId, remote.identity.publicKey)
+      } catch {
+        // The roster is supplementary to the management binding.
+      }
+    }
     return {
       local: {
         configured: Boolean(entryPoint),
@@ -395,6 +404,7 @@ class InstanceWorkbench {
             remote: {
               adminUrl: `${remote.origin}/admin`,
               ...(remote.identity ? { nodeId: remote.identity.nodeId } : {}),
+              ...(savedPeer ? { savedPeer: true } : {}),
               pairing: canPair ? this.remotePair : 'pairing_unreachable',
               canPair,
             },

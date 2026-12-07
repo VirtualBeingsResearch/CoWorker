@@ -336,6 +336,8 @@ const entries = {
     'Connect an instance you administer. Removing management access keeps existing IM peers. To pair, set COWORKER_DSH_IM_ENDPOINT to this node’s reachable HTTPS /a2a endpoint and restart DSH.',
     '连接由你管理的实例。移除管理权限会保留已配对的即时消息节点。配对前，请将 COWORKER_DSH_IM_ENDPOINT 设为对方可访问的本节点 HTTPS /a2a 端点，再重启 DSH。',
   ],
+  'workbench.savedPeer': ['IM peer saved in DSH', 'DSH 已保存此 IM 节点'],
+  'workbench.pairAgain': ['Pair IM nodes again', '重新配对即时消息节点'],
   'workbench.pairingUnverified': [
     'IM pairing has not been verified in this session.',
     '本次会话尚未验证即时消息配对。',

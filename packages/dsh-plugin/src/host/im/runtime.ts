@@ -517,6 +517,11 @@ export class HumanImRuntime {
     return this.store.peers().map(publicPeer)
   }
 
+  hasPeerIdentity(nodeId: string, publicKey: string): boolean {
+    this.assertActive()
+    return this.store.peer(nodeId)?.identity.public_key === publicKey
+  }
+
   addPairing(code: string): Promise<HumanImPeer> {
     this.assertActive()
     return this.track(this.pair(code))

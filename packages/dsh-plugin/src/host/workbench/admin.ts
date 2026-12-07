@@ -5,7 +5,7 @@ import { record, WorkbenchError } from './contracts.js'
 export type OwnedEndpoint = { origin: string; adminToken: string }
 export type RemoteIdentity = { nodeId: string; publicKey: string }
 export type PairingOffer = RemoteIdentity & { code: string }
-export type PairingIm = Pick<HumanImRuntime, 'identity' | 'addPairing'>
+export type PairingIm = Pick<HumanImRuntime, 'identity' | 'addPairing' | 'hasPeerIdentity'>
 const PAIR_LIMIT = 16 * 1024
 const ADMIN_LIMIT = 96 * 1024
 const PAIR_ROUTE = '/api/admin/im/pairing'

@@ -104,6 +104,7 @@ function remoteStatus(value: unknown): value is NonNullable<WorkbenchStatus['rem
     typeof value.canPair === 'boolean' &&
     (value.nodeId === undefined ||
       (typeof value.nodeId === 'string' && /^im_[A-Za-z0-9_-]{12}$/.test(value.nodeId))) &&
+    (value.savedPeer === undefined || (value.savedPeer === true && value.nodeId !== undefined)) &&
     pairing(value.pairing)
   )
 }
