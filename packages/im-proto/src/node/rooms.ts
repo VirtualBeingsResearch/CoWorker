@@ -146,6 +146,8 @@ export interface RoomServiceOptions {
   resolvePeer?(id: string): Promise<ImNodeIdentityPublic | undefined>
   /** Resolve explicitly paired peers for a user-selected recovery target. */
   resolveMigrationRecoveryPeer?(id: string): Promise<ImNodeIdentityPublic | undefined>
+  /** Align paging and recovery waits with the host transport's failover budget. */
+  migrationTiming?: { pageWaitMs: number; recoveryBudgetMs: number }
   /** Resolve a hosting-capable peer explicitly paired by the current Host. */
   resolveMigrationDestination?(id: string): Promise<
     | {
@@ -1668,8 +1670,10 @@ export class RoomService {
       new_host_node_id: string
       actor: string
     },
-    waitMs = 5000,
+    waitMs = this.options.migrationTiming?.pageWaitMs ?? 5000,
   ): Promise<RoomData> {
+    const budget = this.options.migrationTiming?.recoveryBudgetMs
+    const deadline = budget === undefined ? undefined : performance.now() + budget
     const actor = input.actor
     this.actor(actor)
     const oldRoom = roomId(input.old_room_id)
@@ -1706,9 +1710,12 @@ export class RoomService {
     )
     const recovery: NonNullable<Operation['recovery']> = { source }
     op.recovery = recovery
-    const result = await this.submit(op, waitMs)
+    const result = await this.submit(
+      op,
+      Math.min(waitMs, (deadline ?? Infinity) - performance.now()),
+    )
     if (!recovery.notice || result.status !== 'accepted') return result
-    return this.followMigration(recovery.notice, actor, true)
+    return this.followMigration(recovery.notice, actor, true, deadline)
   }
   private async syncPage(
     room: string,
@@ -1760,6 +1767,7 @@ export class RoomService {
     notice: PeerMigrationNotice,
     actor: string,
     recovery = false,
+    deadline?: number,
   ): Promise<RoomData> {
     const from = notice.old_host_node_id
     const to = notice.new_host.node_id
@@ -1793,9 +1801,12 @@ export class RoomService {
     if (recovery) requireRoom(await this.verifyRecoveryPeers(notice), 'invalid_migration_signature')
     if (canFollowViaSource) this.migrationRoutes.set(key, { notice, actor })
     const migration: MigrationSync = { notice }
+    const pageWaitMs = this.options.migrationTiming?.pageWaitMs ?? 2000
     for (;;) {
+      const waitMs = Math.min(pageWaitMs, (deadline ?? Infinity) - performance.now())
+      if (waitMs <= 0) return { status: 'rejected', error_code: 'upstream_unreachable' }
       const before = migration.view?.sync_after_seq ?? 0
-      const page = await this.syncPage(newRoom, to, actor, migration.view, 2000, migration)
+      const page = await this.syncPage(newRoom, to, actor, migration.view, waitMs, migration)
       if (page.status !== 'accepted') return page
       const v = migration.view
       requireRoom(v && migration.through !== undefined, 'invalid_snapshot')
@@ -3282,7 +3293,9 @@ export class RoomService {
         await this.finish(op, { status: 'rejected', error_code: 'operation_expired' })
         continue
       }
-      if (op.next > this.now()) continue
+      // Recovery and migration paging each issue a single transient request. Retrying it
+      // while the reply is taking an alternate route can fill the relay's control queue.
+      if (op.recovery || op.migration || op.next > this.now()) continue
       op.next = this.now() + Math.min(30000, (op.next - this.now()) * 2)
       if (op.type === 'peer.room.invite_response') {
         const inv = this.invites.get(op.id)

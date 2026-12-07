@@ -9,6 +9,7 @@ import {
   createPeerEventId,
   createPeerRelayFrame,
   decodePairingBundle,
+  decryptEnvelopeForRecipient,
   encodePairingBundle,
   signEnvelope,
   signHopRequest,
@@ -20,7 +21,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest'
 import { createImRuntime } from '../../core/src/im/runtime.js'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
-import { readBody, MAX_FRAME_BYTES } from '../src/host/im/transport.js'
+import { readBody, MAX_FRAME_BYTES, REQUEST_TIMEOUT_MS } from '../src/host/im/transport.js'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -485,9 +486,11 @@ it('relays migrated room traffic without granting a direct peer pairing', async 
 }, 15000)
 type CarrierObservation = { from: string; to: string; body: string; migration: boolean }
 
+type ProxyResponse = number | 'stall' | undefined
+
 async function advertiseThroughProxy(
   runtime: HumanImRuntime,
-  policy: (from: string, to: string) => number | undefined,
+  policy: (from: string, to: string, body: string) => ProxyResponse | Promise<ProxyResponse>,
   observed: CarrierObservation[],
 ) {
   const address = await listen(
@@ -500,8 +503,9 @@ async function advertiseThroughProxy(
         const body = raw.toString('utf8')
         const migration = JSON.parse(body).type === migrationCarrierType
         observed.push({ from, to, body, migration })
-        const denied = policy(from, to)
-        if (denied) return void res.writeHead(denied).end()
+        const response = await policy(from, to, body)
+        if (response === 'stall') return
+        if (response) return void res.writeHead(response).end()
         const upstream = await fetch(runtime.identity().endpoint, {
           method: 'POST',
           body: raw,
@@ -683,10 +687,10 @@ it('attempts the migrated room direct first, uses only the old host, and recover
   ).toBe(403)
 }, 15000)
 
-it('recovers a migrated room through a configured relay with the previous host offline', async () => {
+it('recovers a migrated room through a configured relay when direct sync replies stall', async () => {
   const { runtime: old } = await host()
   const { runtime: next } = await host()
-  const { runtime: member } = await host()
+  const { runtime: member, privateIdentity: memberKeys } = await host()
   const { runtime: relay } = await host()
   const oldId = id(old)
   const nextId = id(next)
@@ -695,6 +699,8 @@ it('recovers a migrated room through a configured relay with the previous host o
   const seen: CarrierObservation[] = []
   let migrationStarted = false
   let memberToNextStatus: number | undefined
+  let recoveryStartedAt: number | undefined
+  const stalledPhases = new Set<'proof' | 'catch-up'>()
   const [nextCode, memberCode, relayCode] = await Promise.all([
     advertiseThroughProxy(
       next,
@@ -703,7 +709,20 @@ it('recovers a migrated room through a configured relay with the previous host o
     ),
     advertiseThroughProxy(
       member,
-      (from) => (migrationStarted && (from === oldId || from === nextId) ? 503 : undefined),
+      async (from, _to, body) => {
+        if (!migrationStarted) return
+        if (from === oldId) return 503
+        if (from !== nextId) return
+        if (recoveryStartedAt !== undefined) {
+          const frame = JSON.parse(body) as PeerRelayFrame
+          const reply = await decryptEnvelopeForRecipient(frame.encrypted, memberKeys(), frame)
+          if (reply.type === 'peer.room.sync_response') {
+            stalledPhases.add(reply.payload.migration_notice ? 'proof' : 'catch-up')
+            return 'stall'
+          }
+        }
+        return 503
+      },
       seen,
     ),
     advertiseThroughProxy(relay, () => undefined, seen),
@@ -763,12 +782,15 @@ it('recovers a migrated room through a configured relay with the previous host o
     await relay.setRelayRoute({ originNodeId, targetNodeId, nextHopNodeId: targetNodeId })
   }
   seen.length = 0
-  expect(
-    await member.roomAction(oldRoom, oldId, 'room.migration.recover', {
-      new_room_id: newRoom,
-      new_host_node_id: nextId,
-    }),
-  ).toMatchObject({ status: 'accepted', room_id: newRoom, host_node_id: nextId })
+  recoveryStartedAt = performance.now()
+  const recovery = await member.roomAction(oldRoom, oldId, 'room.migration.recover', {
+    new_room_id: newRoom,
+    new_host_node_id: nextId,
+  })
+  expect(recovery).toMatchObject({ status: 'accepted', room_id: newRoom, host_node_id: nextId })
+  expect([...stalledPhases]).toEqual(['proof', 'catch-up'])
+  expect(performance.now() - recoveryStartedAt).toBeGreaterThanOrEqual(2 * REQUEST_TIMEOUT_MS - 100)
+  recoveryStartedAt = undefined
   expect(member.listRooms().map(({ room_id }) => room_id)).toEqual([newRoom])
   expect(contents(member, newRoom)).toEqual([beforeMove, afterMove])
 
@@ -826,4 +848,4 @@ it('recovers a migrated room through a configured relay with the previous host o
   expect(deniedTraffic.some(({ from, to }) => from === memberId && to === relayId)).toBe(false)
   expect(contents(next, newRoom)).toEqual([beforeMove, afterMove, memberPost, hostPost])
   expect(relay.listRooms()).toEqual([])
-}, 15000)
+}, 25000)

@@ -3,7 +3,7 @@ import { createImApi } from '../src/client/api.js'
 import { createImFetch } from '../src/host/fetch.js'
 import { HumanImError } from '../src/host/im/runtime.js'
 import { createImRpc, matchesImRpc } from '../src/host/rpc.js'
-import { IM_ENDPOINT, IM_ROUTE } from '../src/wire.js'
+import { IM_ENDPOINT, IM_ROUTE, MIGRATION_RECOVERY_BUDGET_MS } from '../src/wire.js'
 
 const browser = { id: 'browser', principal: { kind: 'owner' } }
 const signal = new AbortController().signal
@@ -121,6 +121,18 @@ const makeRequest = (body: string) =>
   })
 
 describe('Coworker IM Fetch route', () => {
+  it('lets manual recovery finish within the Host budget', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(signal)
+    const api = createImApi({ call: async () => ({ ok: true, value: {} }) })
+    try {
+      await api.invoke('roomAction', { action: 'room.migration.recover' }, signal)
+      expect(timeout).toHaveBeenLastCalledWith(MIGRATION_RECOVERY_BUDGET_MS + 5_000)
+      await api.invoke('roomAction', { action: 'room.settings' }, signal)
+      expect(timeout).toHaveBeenLastCalledWith(25_000)
+    } finally {
+      timeout.mockRestore()
+    }
+  })
   it('round-trips the Client API through the DSH unary envelope', async () => {
     const { me, rpc } = setup()
     const handler = createImFetch(() => ({ peer: browser }), rpc)

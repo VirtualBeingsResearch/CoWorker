@@ -1,5 +1,5 @@
 import type { HumanImIdentity, HumanImMessage, HumanImPeer } from '../host/im/runtime.js'
-import { IM_CHANNEL, IM_ENDPOINT } from '../wire.js'
+import { IM_CHANNEL, IM_ENDPOINT, MIGRATION_RECOVERY_BUDGET_MS } from '../wire.js'
 import {
   sameRoomDmScope,
   type RoomDmMessage,
@@ -118,10 +118,11 @@ export function createImApi(rpc: ConnectionRpc) {
   type Recipient = { peerNodeId: string; actorId: string }
   return {
     async invoke<T>(method: string, payload: unknown, signal: AbortSignal): Promise<T> {
-      const deadline = AbortSignal.any([
-        signal,
-        AbortSignal.timeout(method === 'workbench.start' ? 55_000 : 25_000),
-      ])
+      let timeoutMs = 25_000
+      if (method === 'workbench.start') timeoutMs = 55_000
+      if (method === 'roomAction' && record(payload) && payload.action === 'room.migration.recover')
+        timeoutMs = MIGRATION_RECOVERY_BUDGET_MS + 5_000
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       const result = await rpc.call(IM_CHANNEL, IM_ENDPOINT, { method, payload }, deadline)
       if (!result.ok) throw new ImRpcError(result.error.code)
       return result.value as T

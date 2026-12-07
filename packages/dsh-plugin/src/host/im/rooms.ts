@@ -33,7 +33,9 @@ import {
   type PeerRelayFrame,
   type SignedInviteTicket,
 } from '@virtualbeings/im-proto/wire'
+import { MIGRATION_RECOVERY_BUDGET_MS } from '../../wire.js'
 import { HUMAN_ACTOR, HUMAN_MAX_HOPS } from './identity.js'
+import { REQUEST_TIMEOUT_MS } from './transport.js'
 import { RoomVoice } from './voice.js'
 import type { HumanImStore } from './store.js'
 
@@ -399,6 +401,11 @@ export class HumanRooms {
         storage: this.storage,
         rehomeMigrationAttachments: true,
         enableMigrationRelayIdentity: true,
+        migrationTiming: {
+          // A round trip may have to wait for direct transport in both directions.
+          pageWaitMs: 3 * REQUEST_TIMEOUT_MS,
+          recoveryBudgetMs: MIGRATION_RECOVERY_BUDGET_MS,
+        },
         sendEvent: (targets, type, payload, priority) =>
           this.sendEvent(targets, type, payload, priority),
         sendTransient: (targets, type, payload) =>
