@@ -8,7 +8,7 @@ import {
   type RoomDmScope,
 } from '../roomDm.js'
 import { Chat } from './chat.js'
-import { EvictionNotice } from './eviction.js'
+import { EvictionNotice, useRetirementCountdown } from './eviction.js'
 import { Inbox, Invitation, type InboxRow } from './inbox.js'
 import {
   memberProfile,
@@ -17,13 +17,14 @@ import {
   type ProfileSource,
 } from './memberProfile.js'
 import { MemberProfileCard } from './memberProfileCard.js'
-import { Extensions, RoomSettings } from './settings.js'
+import { Extensions, Migration, RoomSettings } from './settings.js'
 import { MemberList, SpaceOverview } from './space.js'
 import { styles } from './styles.js'
 import {
   KINDS,
   keyOf,
   succeeded,
+  migrationTargets,
   targetOf,
   type FormatDate,
   type RoomCall,
@@ -248,7 +249,7 @@ export function CreateRoom({
 type DetailProps = RoomsPanelProps &
   RoomDrafts & {
     room: RoomView
-    shortcut?: { pane: 'open' | 'manage' | 'invite' }
+    shortcut?: { pane: 'open' | 'manage' | 'invite' | 'migration' }
     onShortcutHandled: (shortcut: NonNullable<DetailProps['shortcut']>) => void
     rooms: RoomView[]
     open: (key: string) => void
@@ -294,14 +295,40 @@ export function RoomDetail(props: DetailProps) {
   const roomHeading = useRef<HTMLHeadingElement>(null)
   const focusPrivate = useRef(false)
   const roomTabs = useRef<HTMLDivElement>(null)
+  const roomHeader = useRef<HTMLElement>(null)
+  const deadline =
+    room.role === 'owner' && Number.isFinite(room.eviction_at) ? room.eviction_at : undefined
+  const countdown = useRetirementCountdown(deadline)
+  const canMigrate =
+    room.role === 'owner' && !room.archived && (deadline === undefined || !!countdown)
+  const migration = useOperation(t)
+  const destinations = migrationTargets(
+    room.host_node_id,
+    localActor.nodeId,
+    peers,
+    t('rooms.local'),
+  )
   const [shortcutDenied, setShortcutDenied] = useState(false)
   const { shortcut, readVisible, onShortcutHandled } = props
   useEffect(() => {
     if (!readVisible || !shortcut) return
     const denied = shortcut.pane === 'invite' && !showInvite
     setShortcutDenied(denied)
-    if (shortcut.pane !== 'open' && !denied) setPane(shortcut.pane)
+    if ((shortcut.pane === 'manage' || shortcut.pane === 'invite') && !denied)
+      setPane(shortcut.pane)
+    if (shortcut.pane === 'migration') setPane('main')
     const focusFrame = requestAnimationFrame(() => {
+      if (shortcut.pane === 'migration') {
+        const form = roomHeader.current?.querySelector<HTMLDetailsElement>('[data-room-migration]')
+        if (form) form.open = true
+        const field = form?.querySelector<HTMLSelectElement>('select')
+        ;(field && !field.disabled
+          ? field
+          : (form?.querySelector('summary') ?? roomHeading.current)
+        )?.focus()
+        onShortcutHandled(shortcut)
+        return
+      }
       const tab =
         !denied && shortcut.pane !== 'open'
           ? roomTabs.current?.querySelector<HTMLButtonElement>(
@@ -394,7 +421,7 @@ export function RoomDetail(props: DetailProps) {
   if (room.kind !== 'space') menu.push({ pane: 'extensions', label: t('rooms.ext.title') })
   return (
     <section className="cwr-stack" aria-labelledby={heading}>
-      <header className="cwr-stack">
+      <header className="cwr-stack" ref={roomHeader}>
         <div className="cwr-row cwr-header">
           <h3 id={heading} ref={roomHeading} tabIndex={-1}>
             <bdi>{alias || room.name}</bdi>
@@ -423,17 +450,34 @@ export function RoomDetail(props: DetailProps) {
           <span aria-hidden="true"> · </span>
           {t('rooms.owner')}: <bdi>{room.owner_member_id}</bdi>
         </p>
-        {room.role === 'owner' &&
-          typeof room.eviction_at === 'number' &&
-          Number.isFinite(room.eviction_at) && (
-            <EvictionNotice
-              key={room.eviction_at}
-              deadline={room.eviction_at}
-              format={props.format}
-              localHost={room.host_node_id === localActor.nodeId}
-              {...{ peers, action, t }}
-            />
-          )}
+        {deadline !== undefined && (
+          <EvictionNotice {...{ deadline, countdown, t }} format={props.format} />
+        )}
+        {canMigrate && (
+          <div hidden={!countdown && activePane !== 'manage'}>
+            {destinations.length > 0 ? (
+              <Migration
+                peers={destinations}
+                remote={room.host_node_id !== localActor.nodeId}
+                feedback={migration.feedback}
+                t={t}
+                action={(name, params) =>
+                  migration.run(async (signal) => {
+                    const result = await call<RoomOutcome>(
+                      'roomAction',
+                      { ...target, action: name, params },
+                      signal,
+                    )
+                    if (!signal.aborted) reload()
+                    return result
+                  })
+                }
+              />
+            ) : (
+              <p className="cwim-muted">{t('rooms.eviction.noHost')}</p>
+            )}
+          </div>
+        )}
         {room.archived && (
           <p className="cwim-muted" role="status">
             {t('rooms.eviction.archived')}

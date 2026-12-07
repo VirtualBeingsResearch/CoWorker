@@ -178,6 +178,31 @@ class Runtime implements ImRuntime {
         !!(await this.peers.get(node))?.enabled &&
         this.actors().includes(actor),
       resolvePeer: (id) => this.peers.resolve(id),
+      resolveMigrationDestination: async (id) => {
+        const peer = await this.peers.getExplicit(id)
+        if (peer?.capabilities.host !== true) return
+        const endpoints = [...new Set([peer.endpoint, ...(peer.endpoints ?? [])])].filter(
+          (endpoint): endpoint is string => {
+            const url = endpoint ? URL.parse(endpoint) : null
+            return Boolean(
+              url &&
+              !url.username &&
+              !url.password &&
+              !url.search &&
+              !url.hash &&
+              (url.protocol === 'https:' ||
+                (url.protocol === 'http:' &&
+                  ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))),
+            )
+          },
+        )
+        return {
+          identity: publicImIdentity({ ...peer, endpoints }),
+          endpoints,
+          // CoWorker does not implement DSH's predecessor migration relay transport.
+          relayAvailable: false,
+        }
+      },
       routeViaOldHost: async (_new, old) => !!(await this.peers.get(old))?.enabled,
     })
     this.roomDm = new RoomDmService(identity, this.rooms, {

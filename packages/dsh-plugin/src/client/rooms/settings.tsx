@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Board } from './board.js'
 import { ChildSpaceBinding } from './spaceManagement.js'
 import { Check, Confirm, Label, RoomSection } from './ui.js'
@@ -107,13 +107,6 @@ export function RoomSettings({
               {room.kind !== 'space' && room.parent_space?.host_node_id !== room.host_node_id && (
                 <ChildSpaceBinding {...{ room, rooms, action, t }} />
               )}
-              {room.host_node_id === localActor.nodeId && (
-                <Migration
-                  peers={peers.filter((peer) => peer.canHost && peer.nodeId !== localActor.nodeId)}
-                  t={t}
-                  action={action}
-                />
-              )}
               <Confirm
                 label={t('rooms.settings.delete')}
                 question={t('rooms.settings.deleteConfirm')}
@@ -189,24 +182,66 @@ function MigrationRecovery({
 
 export function Migration({
   peers,
+  remote = false,
+  feedback,
   t,
   action,
 }: {
   peers: readonly RoomPeer[]
+  remote?: boolean
+  feedback?: string
   t: RoomTranslate
   action: RoomAction
 }) {
   const [targetId, setTarget] = useState('')
+  const [pending, setPending] = useState(false)
+  const [state, setState] = useState<'queued' | 'requested' | 'migrated'>()
+  const statusRef = useRef<HTMLParagraphElement>(null)
+  const request = useRef<{ nodeId: string; roomId: string } | undefined>(undefined)
+  const running = useRef(false)
   const target = peers.find((peer) => peer.nodeId === targetId)
   if (!peers.length) return null
+
+  async function submit(nodeId: string) {
+    if (running.current || state === 'migrated') return
+    if (request.current?.nodeId !== nodeId)
+      request.current = { nodeId, roomId: crypto.randomUUID() }
+    running.current = true
+    setPending(true)
+    statusRef.current?.focus()
+    try {
+      const result = await action('room.migrate', {
+        new_room_id: request.current.roomId,
+        new_host_node_id: nodeId,
+      })
+      if (!succeeded(result)) {
+        if (result) setState(undefined)
+        return
+      }
+      const status = result?.result?.migration_status
+      setState(
+        status === 'migrated'
+          ? 'migrated'
+          : status === 'pending' || result?.notice
+            ? 'requested'
+            : 'queued',
+      )
+    } finally {
+      running.current = false
+      setPending(false)
+    }
+  }
+
   return (
-    <details className="cwr-card">
+    <details className="cwr-card" data-room-migration="">
       <summary>{t('rooms.settings.migrate')}</summary>
       <div className="cwr-stack">
         <p className="cwim-muted">{t('rooms.settings.migrateHelp')}</p>
-        <Label title={t('rooms.host')}>
+        {remote && <p className="cwim-muted">{t('rooms.settings.migrateRemote')}</p>}
+        <Label title={t('rooms.settings.newHost')}>
           <select
             value={target?.nodeId ?? ''}
+            disabled={pending || state !== undefined}
             onChange={(event) => setTarget(event.currentTarget.value)}
           >
             <option value="" />
@@ -217,20 +252,29 @@ export function Migration({
             ))}
           </select>
         </Label>
-        {target && (
+        <p tabIndex={-1} ref={statusRef} className="cwr-feedback" role="status">
+          {pending
+            ? t('rooms.working')
+            : state === 'migrated'
+              ? t('rooms.settings.migrateConfirmed')
+              : state === 'requested'
+                ? t('rooms.settings.migrateRequested')
+                : state === 'queued'
+                  ? t('rooms.settings.migrateQueued')
+                  : feedback}
+        </p>
+        {remote && state && state !== 'migrated' && target && !pending && (
+          <button type="button" className="cwim-button" onClick={() => void submit(target.nodeId)}>
+            {t('rooms.settings.migrateRetry')}
+          </button>
+        )}
+        {target && !pending && !state && (
           <Confirm
             key={target.nodeId}
             label={t('rooms.settings.migrate')}
             question={t('rooms.settings.migrateConfirm', { host: target.name || target.nodeId })}
             t={t}
-            action={() => {
-              void action('room.migrate', {
-                new_room_id: crypto.randomUUID(),
-                new_host_node_id: target.nodeId,
-              }).then((result) => {
-                if (succeeded(result)) setTarget('')
-              })
-            }}
+            action={() => void submit(target.nodeId)}
           />
         )}
       </div>

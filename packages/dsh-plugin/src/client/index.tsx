@@ -548,6 +548,10 @@ function ImWorkspace({
     setMobileView('detail')
   }
   const openRoom = (key: string) => openConversation(roomKey(key))
+  function openInboxRoom(key: string, migration?: boolean) {
+    openRoom(key)
+    if (migration) setRoomShortcut({ key: roomKey(key), pane: 'migration' })
+  }
   function markChatRead(row: ConversationRow) {
     if (row.kind === 'direct') {
       const known = [...(preview.data?.latest ?? []), ...(preview.data?.inbound ?? [])].filter(
@@ -908,7 +912,11 @@ function ImWorkspace({
                     {...{ t, format, setAlias }}
                     call={api.invoke}
                     reload={directory.refresh}
-                    open={openRoom}
+                    open={openInboxRoom}
+                    canMigrate={(room) =>
+                      room.host_node_id !== identity.nodeId ||
+                      peers.some((peer) => peer.canHost && peer.nodeId !== room.host_node_id)
+                    }
                   />
                 ) : (
                   <CreateRoom

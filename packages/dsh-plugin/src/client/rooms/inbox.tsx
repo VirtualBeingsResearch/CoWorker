@@ -173,6 +173,7 @@ export function Inbox({
   format,
   reload,
   open,
+  canMigrate,
   setAlias,
 }: {
   entries: InboxEntryModel[]
@@ -182,7 +183,8 @@ export function Inbox({
   call: RoomCall
   format: FormatDate
   reload: () => void
-  open: (key: string) => void
+  open: (key: string, migration?: boolean) => void
+  canMigrate: (room: RoomView) => boolean
   setAlias: (key: string, alias: string) => void
 }) {
   return (
@@ -194,7 +196,10 @@ export function Inbox({
         {entries
           .filter((entry) => entry.activeRetirement)
           .map((entry) => (
-            <InboxEntry key={entry.event.id} {...{ entry, acknowledge, t, format, open }} />
+            <InboxEntry
+              key={entry.event.id}
+              {...{ entry, acknowledge, t, format, open, canMigrate }}
+            />
           ))}
         {activeInvites.map(({ invite, room, unreadIds }) => (
           <InviteCard
@@ -210,7 +215,10 @@ export function Inbox({
         {entries
           .filter((entry) => !entry.activeRetirement)
           .map((entry) => (
-            <InboxEntry key={entry.event.id} {...{ entry, acknowledge, t, format, open }} />
+            <InboxEntry
+              key={entry.event.id}
+              {...{ entry, acknowledge, t, format, open, canMigrate }}
+            />
           ))}
       </ul>
     </RoomSection>
@@ -335,18 +343,21 @@ function InboxEntry({
   t,
   format,
   open,
+  canMigrate,
 }: {
   entry: InboxEntryModel
   acknowledge: AcknowledgeInbox
   t: RoomTranslate
   format: FormatDate
-  open: (key: string) => void
+  open: (key: string, migration?: boolean) => void
+  canMigrate: (room: RoomView) => boolean
 }) {
   const op = useOperation(t)
   const details = event.details ?? {}
   const ticket = eventTicket(event)
   const deadline = retirementDeadline(event)
   const countdown = useRetirementCountdown(activeRetirement ? deadline : undefined)
+  const startMigration = Boolean(room && countdown && canMigrate(room))
   return (
     <li className={activeRetirement ? 'cwr-card cwr-stack cwr-eviction' : 'cwr-card cwr-stack'}>
       <div className="cwr-row">
@@ -389,9 +400,15 @@ function InboxEntry({
             type="button"
             className="cwim-button"
             disabled={op.pending}
-            onClick={() => open(keyOf(room))}
+            onClick={() => open(keyOf(room), startMigration)}
           >
-            {t(activeRetirement ? 'rooms.eviction.open' : 'rooms.inbox.open')}
+            {t(
+              startMigration
+                ? 'rooms.settings.migrate'
+                : activeRetirement
+                  ? 'rooms.eviction.open'
+                  : 'rooms.inbox.open',
+            )}
           </button>
         )}
         {unreadIds.length > 0 ? (

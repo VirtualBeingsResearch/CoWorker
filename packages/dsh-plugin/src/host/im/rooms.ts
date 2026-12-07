@@ -394,6 +394,15 @@ export class HumanRooms {
         canAutoJoin: () => false,
         resolvePeer: async (nodeId) => peers.peer(nodeId)?.identity,
         resolveMigrationRecoveryPeer: async (nodeId) => peers.peer(nodeId)?.identity,
+        resolveMigrationDestination: async (nodeId) => {
+          const peer = peers.peer(nodeId)
+          if (!peer?.identity.capabilities.host) return
+          return {
+            identity: peer.identity,
+            endpoints: [peer.endpoint],
+            relayAvailable: peer.migrationRelay === true,
+          }
+        },
         events: { publish: (event) => this.record(event) },
       })
       this.voice = new RoomVoice(
@@ -815,10 +824,23 @@ export class HumanRooms {
       )
     }
     if (action === 'room.migrate') {
-      if (hostNodeId !== this.identity.node_id || view.role !== 'owner')
-        throw new RoomError('forbidden')
+      if (view.role !== 'owner') throw new RoomError('forbidden')
+      if (view.archived) throw new RoomError('room_archived')
       if (typeof params.new_room_id !== 'string' || typeof params.new_host_node_id !== 'string')
         throw new RoomError('invalid_params')
+      if (hostNodeId !== this.identity.node_id) {
+        const outcome = await this.rooms.action(
+          {
+            room_id: roomId,
+            host_node_id: hostNodeId,
+            actor: HUMAN_ACTOR,
+            action,
+            params: { new_room_id: params.new_room_id, new_host_node_id: params.new_host_node_id },
+          },
+          WAIT_MS,
+        )
+        return project(outcome.status === 'accepted' ? { ...outcome, status: 'pending' } : outcome)
+      }
       const peer = this.peers.peer(params.new_host_node_id)
       if (!peer?.identity.capabilities.host) throw new RoomError('host_disabled')
       const notice = await this.rooms.migrate(

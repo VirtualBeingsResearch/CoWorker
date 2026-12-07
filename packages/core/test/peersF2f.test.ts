@@ -170,6 +170,112 @@ describe('secure IM runtime', () => {
     await send('ambiguous legacy')
     expect(received).toEqual(['legacy', 'named'])
   })
+  it('honors a signed Owner migration request using the Host’s current explicit pairing', async () => {
+    const byNodeId = new Map<string, ImRuntime>()
+    async function start(name: string, endpoints: string[]) {
+      const runtime = await createImRuntime({
+        dataDir: dataDir(),
+        name,
+        endpoints: () => endpoints,
+        transport: async (peer, frame) => {
+          const raw = new TextEncoder().encode(JSON.stringify(frame))
+          const timestamp = new Date().toISOString()
+          await byNodeId.get(peer.node_id)!.receive(
+            raw,
+            new Headers({
+              'x-im-node-id': runtime.identity.node_id,
+              'x-im-timestamp': timestamp,
+              'x-im-signature': await signHopRequest(raw, runtime.identity, timestamp),
+            }),
+          )
+        },
+      })
+      runtimes.push(runtime)
+      byNodeId.set(runtime.identity.node_id, runtime)
+      return runtime
+    }
+    const host = await start('Current Host', ['https://old.test/a2a'])
+    const owner = await start('Remote Owner', ['https://owner.test/a2a'])
+    const targetEndpoints = ['https://previous.test/a2a']
+    const target = await start('Destination', targetEndpoints)
+    const latestEndpoint = 'https://new.test/a2a'
+    const notices: unknown[] = []
+    owner.onEnvelope((envelope) => {
+      if (envelope.type === 'peer.room.migrated') notices.push(envelope.payload.notice)
+    })
+    const hostId = host.identity.node_id
+    const targetId = target.identity.node_id
+    const roomId = 'remote-owner-source'
+    const newRoomId = 'remote-owner-destination'
+    await host.peers.add(owner.publicIdentity)
+    await owner.peers.add(host.publicIdentity)
+    await owner.peers.add(target.publicIdentity)
+    await target.peers.add(host.publicIdentity)
+    await target.peers.add(owner.publicIdentity)
+    expect(
+      await owner.rooms.createOnRemote({
+        room_id: roomId,
+        host_node_id: hostId,
+        actor: 'main',
+        kind: 'group',
+        name: 'Remote Owner room',
+      }),
+    ).toMatchObject({ status: 'accepted', room_id: roomId })
+
+    const request = () =>
+      owner.rooms.action({
+        room_id: roomId,
+        host_node_id: hostId,
+        actor: 'main',
+        action: 'room.migrate',
+        params: { new_room_id: newRoomId, new_host_node_id: targetId },
+      })
+    await host.peers.add(target.publicIdentity, target.name, undefined, hostId)
+    expect(await request()).toMatchObject({
+      status: 'rejected',
+      error_code: 'untrusted_migration_host',
+    })
+    await host.peers.remove(targetId)
+    await host.peers.addCode(await target.pairingCode())
+    await host.peers.update(targetId, { enabled: false })
+    expect(await request()).toMatchObject({
+      status: 'rejected',
+      error_code: 'untrusted_migration_host',
+    })
+    await host.peers.update(targetId, { enabled: true })
+    const capabilities = target.settings().capabilities
+    await target.configure({ capabilities: { ...capabilities, host: false } })
+    await host.peers.addCode(await target.pairingCode())
+    expect(await request()).toMatchObject({
+      status: 'rejected',
+      error_code: 'untrusted_migration_host',
+    })
+    await target.configure({ capabilities })
+    targetEndpoints.splice(0, 1, latestEndpoint, 'https://invalid.test/a2a?token=test')
+    await host.peers.addCode(await target.pairingCode())
+    await host.peers.update(targetId, {
+      relay_url: 'https://local-relay.test/private',
+      relay_token: 'local-secret',
+    })
+    expect(await request()).toMatchObject({ status: 'accepted' })
+    expect(notices).toMatchObject([
+      {
+        new_host: { node_id: targetId, endpoints: [latestEndpoint] },
+        new_host_endpoints: [latestEndpoint],
+        relay_available_via_old_host: false,
+      },
+    ])
+    await expect
+      .poll(() => owner.rooms.peek(newRoomId, targetId, 'main'))
+      .toMatchObject({
+        room_id: newRoomId,
+        role: 'owner',
+      })
+    expect(await host.rooms.listHosted()).toMatchObject([
+      { room_id: roomId, migration: { new_room_id: newRoomId, new_host_node_id: targetId } },
+    ])
+  })
+
   it('rejects an invalid outer signature before frame processing', async () => {
     const receiver = await createImRuntime({ dataDir: dataDir() })
     runtimes.push(receiver)

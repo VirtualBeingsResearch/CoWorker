@@ -108,6 +108,15 @@ export interface RoomServiceOptions {
   resolvePeer?(id: string): Promise<ImNodeIdentityPublic | undefined>
   /** Resolve explicitly paired peers for a user-selected recovery target. */
   resolveMigrationRecoveryPeer?(id: string): Promise<ImNodeIdentityPublic | undefined>
+  /** Resolve a hosting-capable peer explicitly paired by the current Host. */
+  resolveMigrationDestination?(id: string): Promise<
+    | {
+        identity: ImNodeIdentityPublic
+        endpoints: string[]
+        relayAvailable: boolean
+      }
+    | undefined
+  >
   rememberPeer?(identity: ImNodeIdentityPublic, viaNodeId?: string): Promise<void>
   routeViaOldHost?(id: string, via: string): Promise<boolean>
   /** Rebind imported manifests when this runtime can retrieve chunks from the signed predecessor. */
@@ -213,6 +222,7 @@ export class RoomService {
   private readonly removed = new Map<string, number>()
   private readonly moved = new Map<string, true | { notice: PeerMigrationNotice; actor: string }>()
   private readonly migrationSyncs = new Map<string, Promise<RoomData>>()
+  private readonly migrationImports = new Set<string>()
   private readonly migrationRoutes = new Map<
     string,
     { notice: PeerMigrationNotice; actor: string }
@@ -357,11 +367,27 @@ export class RoomService {
     return JSON.stringify([room.members, room.tags]) !== previous
   }
 
-  private async reconcileChild(id: string, attachTo?: string) {
+  private async reconcileChild(
+    id: string,
+    attachment?: { space: RoomRecord; ownerId: string; kind: string },
+  ) {
     return this.locked(id, async () => {
       const current = this.hosted.get(id)
-      if (!current || current.deleted || current.migration) return undefined
+      if (attachment) {
+        requireRoom(
+          current &&
+            current.kind === attachment.kind &&
+            current.owner_member_id === attachment.ownerId &&
+            (!current.parent_space || this.managedChild(current) === attachment.space.room_id),
+          'invalid_child',
+        )
+        requireWritable(current, this.now())
+        await this.save(attachment.space)
+      }
+      if (!current || current.deleted || current.migration || current.migration_pending)
+        return undefined
       const room = structuredClone(current)
+      const attachTo = attachment && !room.parent_space ? attachment.space.room_id : undefined
       if (attachTo) room.parent_space = { room_id: attachTo, host_node_id: this.node }
       if (!this.projectSpaceMembership(room) && !attachTo) return undefined
       room.room_state_version++
@@ -371,14 +397,13 @@ export class RoomService {
     })
   }
 
-  private async reconcileChildren(space: RoomRecord, attach?: string) {
+  private async reconcileChildren(space: RoomRecord, skip?: string) {
     const changes: Array<{ room: RoomRecord; previous: ActorMember[] }> = []
     for (const child of space.children) {
-      if (child.host_node_id !== this.node) continue
+      if (child.host_node_id !== this.node || child.room_id === skip) continue
       const room = this.hosted.get(child.room_id)
-      const attachTo = attach === child.room_id && !room?.parent_space ? space.room_id : undefined
-      if (!attachTo && room?.parent_space?.room_id !== space.room_id) continue
-      const change = await this.reconcileChild(child.room_id, attachTo)
+      if (room?.parent_space?.room_id !== space.room_id) continue
+      const change = await this.reconcileChild(child.room_id)
       if (change) changes.push(change)
     }
     return changes
@@ -1520,14 +1545,21 @@ export class RoomService {
     const oldRoom = notice.old_room_id
     const newRoom = notice.new_room_id
     const key = viewKey(from, oldRoom, actor)
-    requireRoom(from !== to && this.peek(oldRoom, from, actor), 'not_room_member')
+    const localSource = () => {
+      if (from !== this.node) return this.peek(oldRoom, from, actor)
+      const room = this.hosted.get(oldRoom)
+      if (!room || room.migration?.old_host_signature !== notice.old_host_signature) return
+      const member = this.activeMembers(room).find(
+        (entry) => entry.node_id === from && entry.actor === actor,
+      )
+      return member && this.hostedView(room, member, false)
+    }
+    requireRoom(from !== to && localSource(), 'not_room_member')
     const peer = recovery
       ? await this.options.resolveMigrationRecoveryPeer?.(to)
       : await this.options.resolvePeer?.(to)
     const canFollowViaSource =
-      !recovery &&
-      Boolean(this.peek(oldRoom, from, actor)?.allow_multi_hop) &&
-      notice.relay_available_via_old_host
+      !recovery && Boolean(localSource()?.allow_multi_hop) && notice.relay_available_via_old_host
     requireRoom(
       peer
         ? peer.node_id === to &&
@@ -1551,7 +1583,7 @@ export class RoomService {
     }
     if (recovery) requireRoom(await this.verifyRecoveryPeers(notice), 'invalid_migration_signature')
     await this.locked(VIEW + key, async () => {
-      requireRoom(this.peek(oldRoom, from, actor), 'not_room_member')
+      requireRoom(localSource(), 'not_room_member')
       // Persist the destination first. A restart between writes still leaves the old view available.
       await this.saveView(migration.view!, true)
       requireRoom(this.peek(newRoom, to, actor), 'not_room_member')
@@ -1784,6 +1816,8 @@ export class RoomService {
       }
       const sourceOwner = snapshot.members.find((m) => m.member_id === snapshot.owner_member_id)
       requireRoom(sourceOwner, 'invalid_owner')
+      // Only a local Owner transfer moves the source node's actor identities.
+      const remapSourceActors = sourceOwner.node_id === from
       // A destination actor may already belong to the room. Preserve that actor's
       // membership and history boundary when the old host's actor maps to it.
       const destinationMembers = new Set(
@@ -1791,7 +1825,7 @@ export class RoomService {
       )
       const members = await Promise.all(
         snapshot.members.flatMap((m) => {
-          if (m.node_id !== from) {
+          if (!remapSourceActors || m.node_id !== from) {
             return [
               (async () => {
                 if (!m.identity || !this.options.enableMigrationRelayIdentity) return m
@@ -1821,7 +1855,7 @@ export class RoomService {
       owner.role = 'owner'
       const remapMemberId = (id: string) => {
         const m = snapshot.members.find((x) => x.member_id === id)
-        return m?.node_id === from ? memberId(m.actor, this.node) : id
+        return remapSourceActors && m?.node_id === from ? memberId(m.actor, this.node) : id
       }
       const room: RoomRecord = {
         ...structuredClone(snapshot),
@@ -1838,7 +1872,9 @@ export class RoomService {
           : {}),
         messages: snapshot.messages.map((m) => ({
           ...m,
-          ...(m.speaker_node_id === from ? { speaker_node_id: this.node } : {}),
+          ...(remapSourceActors && m.speaker_node_id === from
+            ? { speaker_node_id: this.node }
+            : {}),
           attachments: m.attachments.map((entry) => {
             if (
               !this.options.rehomeMigrationAttachments ||
@@ -1852,7 +1888,8 @@ export class RoomService {
               ...entry,
               room_id: req.room_id,
               target_node_id: this.node,
-              source_node_id: m.speaker_node_id === from ? this.node : entry.source_node_id,
+              source_node_id:
+                remapSourceActors && m.speaker_node_id === from ? this.node : entry.source_node_id,
             }
           }),
           reactions: m.reactions.map((r) => ({ ...r, member_id: remapMemberId(r.member_id) })),
@@ -2077,6 +2114,16 @@ export class RoomService {
         case 'peer.room.action': {
           const req = p as unknown as PeerRoomActionPayload
           requireRoom(req.host_node_id === this.node, 'wrong_host')
+          if (req.action === 'room.migrate') {
+            const result = await this.requestMigration(from, req)
+            await this.deliver([from], 'peer.room.action_ack', {
+              action_id: req.action_id,
+              room_id: req.room_id,
+              ok: true,
+              result,
+            })
+            return true
+          }
           if (req.action === 'room.migration.import') {
             const imported = await this.importMigration(from, req)
             await this.deliver([from], 'peer.room.action_ack', {
@@ -2214,27 +2261,25 @@ export class RoomService {
             const result = applyGovernance(r, m, req.action, params, now)
             const child = result.child as
               { room_id: string; host_node_id: string; kind: string } | undefined
-            let attach: string | undefined
-            if (child?.host_node_id === this.node && req.action === 'space.room.attach') {
-              const hosted = this.host(child.room_id)
-              requireRoom(!roomArchived(hosted, this.now()), 'room_archived')
-              requireRoom(
-                hosted.kind === child.kind &&
-                  !hosted.deleted &&
-                  !hosted.migration &&
-                  hosted.owner_member_id === m.member_id &&
-                  (!hosted.parent_space || this.managedChild(hosted) === r.room_id),
-                'invalid_child',
-              )
-              attach = child.room_id
-            }
             if (this.managedChild(r))
               requireRoom(
                 !['room.leave', 'members.kick'].includes(req.action),
                 'space_managed_membership',
               )
-            await this.save(r)
-            const children = r.kind === 'space' ? await this.reconcileChildren(r, attach) : []
+            let attached: Awaited<ReturnType<RoomService['reconcileChild']>>
+            let attachedId: string | undefined
+            if (child?.host_node_id === this.node && req.action === 'space.room.attach') {
+              // Keep the Space→child lock order while storing the attachment.
+              requireRoom(child.room_id !== r.room_id, 'invalid_child')
+              attachedId = child.room_id
+              attached = await this.reconcileChild(child.room_id, {
+                space: r,
+                kind: child.kind,
+                ownerId: m.member_id,
+              })
+            } else await this.save(r)
+            const children = r.kind === 'space' ? await this.reconcileChildren(r, attachedId) : []
+            if (attached) children.push(attached)
             return { ok: true, result, room: r, previous, children }
           })
           if (outcome?.room?.kind === 'space') await this.refreshSpacePolicies()
@@ -2711,35 +2756,54 @@ export class RoomService {
           return true
         }
         case 'peer.room.migration_ack': {
-          const r = this.hosted.get(String(p.old_room_id))
-          if (
-            !r?.migration_pending ||
-            r.migration_pending.migration_version !== p.migration_version ||
-            r.migration_pending.new_room_id !== p.new_room_id ||
-            r.migration_pending.new_host.node_id !== from
-          )
-            return false
-          const destination = await this.options.resolvePeer?.(from)
-          requireRoom(
-            destination &&
-              destination.node_id === from &&
-              destination.public_key === r.migration_pending.new_host.public_key,
-            'untrusted_migration_host',
-          )
-          const notice = r.migration_pending
-          await this.locked(r.room_id, async () => {
-            const current = this.host(r.room_id)
-            current.migration = current.migration_pending
-            delete current.migration_pending
-            await this.save(current)
+          const id = roomId(p.old_room_id)
+          const migrated = await this.locked(id, async () => {
+            if (!this.hosted.has(id)) return
+            const room = this.host(id)
+            const notice = room.migration_pending
+            if (
+              !notice ||
+              notice.migration_version !== p.migration_version ||
+              notice.new_room_id !== p.new_room_id ||
+              notice.new_host.node_id !== from
+            )
+              return
+            const localOwner = room.members.some(
+              (member) => member.member_id === room.owner_member_id && member.node_id === this.node,
+            )
+            if (!localOwner) await this.trustedMigrationDestination(from, notice.new_host)
+            else {
+              const destination = await this.options.resolvePeer?.(from)
+              requireRoom(
+                destination?.node_id === from &&
+                  destination.public_key === notice.new_host.public_key,
+                'untrusted_migration_host',
+              )
+            }
+            room.migration = notice
+            delete room.migration_pending
+            await this.save(room)
+            return { notice, room }
           })
-          for (const m of r.members)
-            if (m.node_id !== this.node && m.node_id !== from)
-              await this.deliver([m.node_id], 'peer.room.migrated', {
+          if (!migrated) return false
+          const { room, notice } = migrated
+          const preserveLocalMembers = room.members.some(
+            (member) => member.member_id === room.owner_member_id && member.node_id !== this.node,
+          )
+          for (const member of room.members) {
+            if (
+              member.node_id === this.node &&
+              preserveLocalMembers &&
+              this.actors.includes(member.actor)
+            )
+              void this.followMigration(notice, member.actor).catch(() => undefined)
+            else if (member.node_id !== this.node && member.node_id !== from)
+              await this.deliver([member.node_id], 'peer.room.migrated', {
                 notice,
                 room_id: notice.old_room_id,
-                actor: m.actor,
+                actor: member.actor,
               })
+          }
           return true
         }
         default:
@@ -2935,6 +2999,136 @@ export class RoomService {
         })
       }
   }
+  private async requestMigration(from: string, req: PeerRoomActionPayload) {
+    const id = roomId(req.room_id)
+    const params = req.params
+    requireRoom(
+      params &&
+        !Array.isArray(params) &&
+        typeof params === 'object' &&
+        Object.keys(params).length === 2 &&
+        Object.hasOwn(params, 'new_room_id') &&
+        Object.hasOwn(params, 'new_host_node_id'),
+      'invalid_params',
+    )
+    const newRoomId = roomId(params.new_room_id)
+    const node = params.new_host_node_id
+    requireRoom(typeof node === 'string' && IM_NODE_ID_PATTERN.test(node), 'invalid_node_id')
+    requireRoom(node !== this.node, 'wrong_migration_target')
+    const { room, notice, migrated } = await this.locked(id, async () => {
+      const room = this.host(id)
+      this.requireMigrationOwner(room, from, req.actor)
+      requireRoom(!room.deleted, 'room_deleted')
+      const existing = room.migration ?? room.migration_pending
+      if (existing) {
+        requireRoom(
+          existing.new_host.node_id === node && existing.new_room_id === newRoomId,
+          room.migration ? 'room_migrated' : 'migration_pending',
+        )
+        if (room.migration) return { room, notice: existing, migrated: true }
+      } else {
+        requireMigratableTopology(room)
+        requireWritable(room, this.now())
+      }
+      const destination = await this.trustedMigrationDestination(node, existing?.new_host)
+      const notice =
+        existing ??
+        (await this.stageMigration(
+          room,
+          newRoomId,
+          destination.identity,
+          destination.endpoints,
+          destination.relayAvailable && room.allow_multi_hop,
+        ))
+      return { room, notice, migrated: false }
+    })
+    if (!migrated) {
+      // Once staged, a transport failure is ambiguous: the destination may already
+      // have imported the snapshot. Keep it pending and allow an exact retry.
+      await this.sendMigrationImport(room, notice, req.actor).catch(() => undefined)
+    }
+    return {
+      migration_status:
+        this.hosted.get(id)?.migration?.old_host_signature === notice.old_host_signature
+          ? 'migrated'
+          : 'pending',
+      new_room_id: notice.new_room_id,
+      new_host_node_id: notice.new_host.node_id,
+    }
+  }
+
+  private async trustedMigrationDestination(node: string, expected?: ImNodeIdentityPublic) {
+    const destination = await this.options.resolveMigrationDestination?.(node)
+    const peer = await this.options.resolvePeer?.(node)
+    const matches = (candidate: ImNodeIdentityPublic) =>
+      peer?.node_id === candidate.node_id &&
+      peer.public_key === candidate.public_key &&
+      peer.enc_public_key === candidate.enc_public_key &&
+      peer.enc_key_epoch === candidate.enc_key_epoch
+    requireRoom(
+      destination?.identity.node_id === node &&
+        destination.identity.capabilities.host &&
+        matches(destination.identity) &&
+        (!expected || matches(expected)),
+      'untrusted_migration_host',
+    )
+    return destination
+  }
+
+  private requireMigrationOwner(room: RoomRecord, node: string, actor: string) {
+    const owner = this.requireMember(room, node, actor)
+    requireRoom(owner.role === 'owner' && owner.member_id === room.owner_member_id, 'forbidden')
+  }
+
+  private async stageMigration(
+    room: RoomRecord,
+    newRoomId: string,
+    newHost: ImNodeIdentityPublic,
+    endpoints: string[],
+    relayAvailable: boolean,
+  ) {
+    const notice = await signMigrationNotice(
+      {
+        migration_version: (room.migration?.migration_version ?? 0) + 1,
+        old_room_id: room.room_id,
+        new_room_id: roomId(newRoomId),
+        old_host_node_id: this.node,
+        new_host: newHost,
+        new_host_endpoints: endpoints,
+        migrated_at_seq: room.latest_seq,
+        migrated_at: new Date(this.now()).toISOString(),
+        relay_available_via_old_host: relayAvailable,
+      },
+      this.options.identity,
+    )
+    requireWritable(room, this.now())
+    room.migration_pending = notice
+    await this.save(room)
+    return notice
+  }
+
+  private async sendMigrationImport(room: RoomRecord, notice: PeerMigrationNotice, actor: string) {
+    const key = room.room_id
+    if (
+      this.migrationImports.has(key) ||
+      this.hosted.get(key)?.migration_pending?.old_host_signature !== notice.old_host_signature
+    )
+      return
+    this.migrationImports.add(key)
+    try {
+      await this.deliver([notice.new_host.node_id], 'peer.room.action', {
+        action_id: randomUUID(),
+        room_id: notice.new_room_id,
+        host_node_id: notice.new_host.node_id,
+        actor,
+        action: 'room.migration.import',
+        params: { snapshot: structuredClone(room), notice },
+      } as PeerRoomActionPayload)
+    } finally {
+      this.migrationImports.delete(key)
+    }
+  }
+
   async migrate(
     id: string,
     actor: string,
@@ -2944,42 +3138,18 @@ export class RoomService {
     relayAvailable: boolean,
   ) {
     this.actor(actor)
-    const created = await this.locked(id, async () => {
-      const r = this.host(id),
-        owner = this.requireMember(r, this.node, actor)
-      requireRoom(owner.role === 'owner', 'forbidden')
-      requireMigratableTopology(r)
-      requireWritable(r, this.now())
-      const version = (r.migration?.migration_version ?? 0) + 1
-      const notice = await signMigrationNotice(
-        {
-          migration_version: version,
-          old_room_id: id,
-          new_room_id: roomId(newRoomId),
-          old_host_node_id: this.node,
-          new_host: await validateImNodeIdentityPublic(newHost),
-          new_host_endpoints: endpoints,
-          migrated_at_seq: r.latest_seq,
-          migrated_at: new Date(this.now()).toISOString(),
-          relay_available_via_old_host: relayAvailable,
-        },
-        this.options.identity,
-      )
-      r.migration_pending = notice
-      await this.save(r)
-      return { r, notice }
+    const { room, notice } = await this.locked(id, async () => {
+      const room = this.host(id)
+      this.requireMigrationOwner(room, this.node, actor)
+      requireMigratableTopology(room)
+      requireWritable(room, this.now())
+      const notice = await this.stageMigration(room, newRoomId, newHost, endpoints, relayAvailable)
+      return { room, notice }
     })
     const accepted =
-      (await this.options.routeViaOldHost?.(created.notice.new_host.node_id, this.node)) ?? false
-    await this.deliver([created.notice.new_host.node_id], 'peer.room.action', {
-      action_id: randomUUID(),
-      room_id: created.notice.new_room_id,
-      host_node_id: created.notice.new_host.node_id,
-      actor,
-      action: 'room.migration.import',
-      params: { snapshot: structuredClone(created.r), notice: created.notice },
-    } as PeerRoomActionPayload)
-    return { ...created.notice, connected_mode: accepted ? 'via_old_host' : 'direct' }
+      (await this.options.routeViaOldHost?.(notice.new_host.node_id, this.node)) ?? false
+    await this.sendMigrationImport(room, notice, actor)
+    return { ...notice, connected_mode: accepted ? 'via_old_host' : 'direct' }
   }
 }
 export default RoomService

@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Migration } from './settings.js'
-import type { FormatDate, RoomAction, RoomPeer, RoomTranslate } from './types.js'
+import type { FormatDate, RoomTranslate } from './types.js'
 
 export function useRetirementCountdown(deadline?: number) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
-    if (deadline === undefined || deadline <= Date.now()) return
+    if (deadline === undefined) return
     const update = () => setNow(Date.now())
-    const timer = setInterval(update, 30_000)
-    const end = setTimeout(update, Math.min(deadline - Date.now(), 2_147_483_647))
+    const end = setTimeout(update, Math.min(Math.max(0, deadline - Date.now()), 2_147_483_647))
+    const timer = deadline > Date.now() ? setInterval(update, 30_000) : undefined
     document.addEventListener('visibilitychange', update)
     return () => {
       clearInterval(timer)
@@ -29,20 +28,14 @@ export function useRetirementCountdown(deadline?: number) {
 export function EvictionNotice({
   deadline,
   format,
-  localHost,
-  peers,
-  action,
+  countdown,
   t,
 }: {
   deadline: number
   format: FormatDate
-  localHost: boolean
-  peers: readonly RoomPeer[]
-  action: RoomAction
+  countdown: ReturnType<typeof useRetirementCountdown>
   t: RoomTranslate
 }) {
-  const countdown = useRetirementCountdown(deadline)
-  const hosts = localHost ? peers.filter((peer) => peer.canHost) : []
   return (
     <aside className="cwr-card cwr-stack cwr-eviction" aria-label={t('rooms.eviction.title')}>
       <strong>{t('rooms.eviction.title')}</strong>
@@ -52,12 +45,6 @@ export function EvictionNotice({
         })}
       </p>
       {countdown && <p className="cwim-muted">{t('rooms.eviction.remaining', countdown)}</p>}
-      {countdown &&
-        (hosts.length ? (
-          <Migration {...{ peers: hosts, t, action }} />
-        ) : (
-          <p>{t(localHost ? 'rooms.eviction.noHost' : 'rooms.eviction.remote')}</p>
-        ))}
     </aside>
   )
 }

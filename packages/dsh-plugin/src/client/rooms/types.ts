@@ -28,6 +28,19 @@ export type RoomPeer = {
   actors: readonly string[]
   canHost?: boolean
 }
+export function migrationTargets(
+  host: string,
+  localNode: string,
+  peers: readonly RoomPeer[],
+  localLabel: string,
+): RoomPeer[] {
+  const candidates = peers.filter(
+    (peer) => peer.canHost && peer.nodeId !== host && peer.nodeId !== localNode,
+  )
+  if (host !== localNode) candidates.unshift({ nodeId: localNode, name: localLabel, actors: [] })
+  return candidates
+}
+
 export type AttachmentRef = { attachmentId: string; filename: string; size: number; mime: string }
 export type RoomTag = RoomView['tags'][number]
 export type RoomKind = RoomView['kind']
@@ -111,6 +124,12 @@ export function localizedOutcome(t: RoomTranslate, result: RoomOutcome | undefin
       return t('rooms.err.unreachable')
     case 'migration_requires_space_topology':
       return t('rooms.err.migrationTopology')
+    case 'untrusted_migration_host':
+      return t('rooms.err.migrationHost')
+    case 'migration_pending':
+      return t('rooms.settings.migrateRequested')
+    case 'room_archived':
+      return t('rooms.eviction.archived')
     case 'invalid_reference':
       return t('rooms.err.reference')
     default:

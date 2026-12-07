@@ -661,6 +661,39 @@ it('syncs an Owner retirement notice after being offline and preserves its read 
   expect(await notices(reopened)).toEqual([{ ...notice, read: true }])
 }, 15000)
 
+it('lets the remote Owner move a retiring DSH room to their own node', async () => {
+  const host = (await localHuman()).runtime
+  const owner = (await localHuman()).runtime
+  const hostId = host.identity().nodeId
+  const ownerId = owner.identity().nodeId
+  await host.addPairing(owner.identity().pairingCode)
+  await owner.addPairing(host.identity().pairingCode)
+  await owner.createRoom({ kind: 'group', name: 'Moving', room_id: 'moving-room' }, hostId)
+  await owner.postRoom('moving-room', hostId, 'Before the move')
+  const { eviction_at } = await host.retireHostedRoom('moving-room')
+  await expect.poll(() => owner.listRooms()[0]?.eviction_at).toBe(eviction_at)
+  expect(
+    await owner.roomAction('moving-room', hostId, 'room.migrate', {
+      new_room_id: 'moved-room',
+      new_host_node_id: ownerId,
+    }),
+  ).toMatchObject({ status: 'pending' })
+  await expect
+    .poll(() => owner.listRooms())
+    .toMatchObject([
+      {
+        room_id: 'moved-room',
+        host_node_id: ownerId,
+        role: 'owner',
+        messages: [{ content: 'Before the move', speaker_node_id: ownerId }],
+      },
+    ])
+  expect(owner.listRooms()[0]?.eviction_at).toBeUndefined()
+  expect(await host.listHostedRooms()).toMatchObject([
+    { room_id: 'moving-room', migration: { new_room_id: 'moved-room', new_host_node_id: ownerId } },
+  ])
+}, 15000)
+
 it('automatically syncs a room moved while this DSH node was offline', async () => {
   let clock = Date.now()
   const now = () => clock

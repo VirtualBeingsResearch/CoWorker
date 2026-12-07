@@ -40,9 +40,10 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
 
 Under **Coworker IM → Pairing → Hosted rooms**, you can manage rooms hosted by this node even when
 it has not joined them. Confirm retirement to start a seven-day grace period. The room Owner sees
-the deadline in the conversation and system inbox. If the Owner is on the hosting node, the notice
-opens the migration form. Owners of remotely hosted rooms currently need to coordinate migration
-with the Host. After the deadline, the room becomes read-only and retains its history.
+the deadline in the conversation and system inbox and can open the migration form from the notice.
+A remote Owner can move the room to their own DSH node or choose another host-capable node. The
+current Host must be paired with the destination. The room switches Hosts after the destination
+confirms. After the deadline, the room becomes read-only and retains its history.
 
 ### Connectivity and attachments
 

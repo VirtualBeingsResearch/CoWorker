@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode }
 import type { ConversationRow } from './conversations.js'
 import type { Translate } from './index.js'
 
-export type RoomShortcut = 'open' | 'manage' | 'invite'
+export type RoomShortcut = 'open' | 'manage' | 'invite' | 'migration'
 
 export type ConversationActions = {
   alias: (row: ConversationRow) => string
