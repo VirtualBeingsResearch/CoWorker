@@ -269,6 +269,32 @@ Related implementation and guides:
 - [`packages/server/src/streamHub.ts`](../../packages/server/src/streamHub.ts)
 - [Relay protocol](../operations/relay-protocol.en.md)
 
+### Communications acceptance tests
+
+| Scenario | Automated coverage | Deployment check |
+| --- | --- | --- |
+| Voice room | Directed signaling between two IM nodes. Test doubles exercise device switching, recovery after an input fails, and audio output. | Join from two devices on separate networks using separate DSH profiles. Start in listen-only mode. Enable the mic, camera, and screen share one at a time and confirm the other device receives the expected sound or picture. Switch inputs and confirm the previous input still works if switching fails. Leave and confirm the browser releases capture. Record both browser versions, the connection type, and the result of each check. |
+| Infra Relay | Local Go Relay enrollment, inner TLS, and a DSH restart that resends the same frame and results in one delivery. | Enroll and send a private message through the deployed public address. If an HTTPS reverse proxy is present, verify WSS and reconnection after a disconnect. For a reply to DSH, separately verify its inbound endpoint. Record the deployment version and delivery result. |
+| Managed Space migration | The single-room migration guard covers same-host children and cross-host Tag grants. The cross-host test checks both Hosts, member views, and leases, then exercises a partition and revocation. | The current version moves individual rooms. The criteria below apply to a future move of an entire managed Space. |
+
+```bash
+pnpm test packages/im-proto/test/spaceGrants.test.ts packages/im-proto/test/remoteMigration.test.ts packages/dsh-plugin/test/roomsInterop.test.ts
+pnpm test packages/dsh-plugin/test/voice-input-switch.browser.test.ts packages/dsh-plugin/test/voice-audio-output.browser.test.ts
+```
+
+See the [Relay operations guide](../operations/relay.en.md) for the local Go Relay test.
+
+#### Managed Space migration criteria
+
+An attempt to move a managed Space or its child as a single room returns `migration_requires_space_topology`.
+The operation stops before sending an import request. Host relationships and existing member leases stay in effect until normal revocation or expiry.
+
+An entire Space move must coordinate the Space Host, its same-host children, and the cross-host children that accept Tag grants. Test with one local child, one remote child, and tagged, untagged, and offline members.
+
+- The destination prepares the full topology and history before committing the move. Only the old Host accepts writes before commit. After commit, the new Host continues the message sequence, and the old Host serves migration proofs and history recovery.
+- Preserve tags, ownership, each member's history visibility floor, and attachment access boundaries. Cross-host children accept leases only from the current authority. When offline members reconnect, they can verify the migration proof and recover the history they are authorized to read.
+- Exercise a partial import, a lost commit acknowledgement, process restarts, and network partitions. Before commit, the prepared state can be discarded. After commit, resume or complete the same transaction so only one side can write or renew grants. When the authority cannot be confirmed, access expires with the original lease.
+
 ## Versioning and releases
 
 The root `VERSION` file is the single product version source. The root `package.json`, every

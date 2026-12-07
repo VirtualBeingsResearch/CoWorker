@@ -673,6 +673,38 @@ describe('same-host Space grants', () => {
         space_access_expires_at: expect.any(Number),
       })
     }
+    const destination = f.connect(
+      await createImNodeIdentity({
+        actors: [ACTOR],
+        capabilities: { host: true, relay: false, participant: true },
+      }),
+    )
+    const destinationIdentity = publicImIdentity(destination.identity)
+    const hostedBefore = await Promise.all([f.host.rooms.listHosted(), child.rooms.listHosted()])
+    const viewsBefore = [childView(), childView(f.bob)]
+    const outboundBefore = f.outbound.length
+    const migration = { new_host_node_id: f.id(destination), new_room_id: 'successor' }
+    for (const [rooms, roomId, request] of [
+      [f.host.rooms, SPACE, () => f.action('room.migrate', migration)],
+      [child.rooms, CHILD, () => childAction('room.migrate', migration)],
+    ] as const) {
+      await expect(request()).resolves.toMatchObject({
+        status: 'rejected',
+        error_code: 'migration_requires_space_topology',
+      })
+      await expect(
+        rooms.migrate(roomId, ACTOR, migration.new_room_id, destinationIdentity, [], false),
+      ).rejects.toMatchObject({ code: 'migration_requires_space_topology' })
+    }
+    expect(f.outbound.slice(outboundBefore).some(({ to }) => to === f.id(destination))).toBe(false)
+    expect(await destination.rooms.listHosted()).toEqual([])
+    expect(await Promise.all([f.host.rooms.listHosted(), child.rooms.listHosted()])).toEqual(
+      hostedBefore,
+    )
+    expect([childView(), childView(f.bob)]).toEqual(viewsBefore)
+    expect(await f.action('space.room.management', link)).toMatchObject({
+      result: { managed: true, applied: true },
+    })
     const old = f.outbound.findLast(
       ({ envelope }) =>
         envelope.type === 'peer.room.action' &&

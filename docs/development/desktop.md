@@ -198,6 +198,32 @@ pnpm test packages/channels/test/desktopBridge.test.ts packages/server/test/stre
 - [`packages/server/src/streamHub.ts`](../../packages/server/src/streamHub.ts)
 - [Relay 协议](../operations/relay-protocol.md)
 
+### 通信验收
+
+| 场景 | 自动化覆盖 | 现场验收 |
+| --- | --- | --- |
+| 语音房 | 两个 IM 节点之间的定向信令，以及替身媒体设备的输入切换、失败回退和音频输出。 | 两台设备使用独立 DSH 配置，在不同网络入房。先以只听模式加入，再逐项开启麦克风、摄像头和屏幕共享，由对端确认实际声音和画面。切换输入设备，确认失败时保留原输入。离房后确认浏览器释放采集设备。记录浏览器版本、连接方式和各项结果。 |
+| 基础设施 Relay | 本机 Go Relay 注册、内层 TLS，以及 DSH 重启后重试同一帧并只交付一次。 | 在部署的公网地址完成注册和私信投递。若使用 HTTPS 反向代理，验证 WSS 和断线重连。向 DSH 回消息时另行核对 DSH 入站端点。记录部署版本和投递结果。 |
+| Space 托管迁移 | 同 Host 子房间及跨 Host 的 Tag 授权均受单房间迁移保护。跨 Host 回归检查两端托管状态、成员视图和租约，并模拟网络分区与撤权。 | 现有版本支持独立房间迁移。整套 Space 托管迁移的验收条件见下文。 |
+
+```bash
+pnpm test packages/im-proto/test/spaceGrants.test.ts packages/im-proto/test/remoteMigration.test.ts packages/dsh-plugin/test/roomsInterop.test.ts
+pnpm test packages/dsh-plugin/test/voice-input-switch.browser.test.ts packages/dsh-plugin/test/voice-audio-output.browser.test.ts
+```
+
+本机 Go Relay 测试的运行方式见 [Relay 运维指南](../operations/relay.md)。
+
+#### Space 托管拓扑切换条件
+
+受管理的 Space 和子房间发起单房间迁移时返回 `migration_requires_space_topology`。
+拒绝发生在发送导入请求前，原托管关系和成员租约继续有效，直到正常撤销或过期。
+
+整套迁移需要协调 Space Host、同 Host 子房间和接受 Tag 授权的跨 Host 子房间。验收时应使用一处本地子房间、一处远程子房间，以及有 Tag、无 Tag 和离线的成员，并验证以下条件。
+
+- 目标 Host 准备完整的拓扑和历史后才提交切换。切换前只有旧 Host 可写。提交后，新 Host 接续消息顺序，旧 Host 只提供迁移证明和历史恢复路径。
+- 迁移保留 Tag、Owner、成员的历史读取起点和附件访问边界。跨 Host 子房间只接受当前租约签发方。离线成员重连时能校验迁移证明并补齐其有权读取的历史。
+- 模拟部分导入成功、提交确认丢失、进程重启和网络分区。提交前允许撤销准备状态。提交后由同一事务恢复或完成切换，避免两端同时写入或续签租约。无法确认签发方时，准入随原租约到期失效。
+
 ## 版本与发布
 
 根目录 `VERSION` 是唯一产品版本源。根 `package.json`、`packages/*/package.json`、
