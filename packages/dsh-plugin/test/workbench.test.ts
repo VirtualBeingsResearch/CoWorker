@@ -78,7 +78,7 @@ it.skipIf(!testBundle && !existsSync(cli))(
       await writeFile(overridesPath, JSON.stringify(savedOverrides), 'utf8')
       const status = await workbench.call(
         'workbench.start',
-        { adminToken: token, model: { provider: 'test', model: 'model' } },
+        { model: { provider: 'test', model: 'model' } },
         signal,
       )
       expect(status).toMatchObject({
@@ -118,14 +118,9 @@ it.skipIf(!testBundle && !existsSync(cli))(
         signal,
       )) as WorkbenchStatus
       const secondId = second.createdInstanceId!
-      const secondToken = 'second-fake-local-admin-token'
       const otherStatus = (await workbench.call(
         'workbench.start',
-        {
-          instanceId: secondId,
-          adminToken: secondToken,
-          model: { provider: 'test', model: 'model' },
-        },
+        { instanceId: secondId, model: { provider: 'test', model: 'model' } },
         signal,
       )) as WorkbenchStatus
       const other = otherStatus.instances?.find((entry) => entry.id === secondId)
@@ -133,6 +128,16 @@ it.skipIf(!testBundle && !existsSync(cli))(
       if (other?.kind !== 'local' || !other.local.adminUrl)
         throw new Error('Missing second local instance')
       expect(other.local.adminUrl).not.toBe((status as WorkbenchStatus).local.adminUrl)
+      const readAdminToken = (adminUrl: string) =>
+        workbench.call('workbench.localAdminToken', { instanceId: secondId, adminUrl }, signal)
+      const secondToken = (await readAdminToken(other.local.adminUrl)) as string
+      expect(secondToken).toMatch(/^[A-Za-z0-9_-]{43}$/)
+      expect(JSON.stringify(otherStatus)).not.toContain(secondToken)
+      await expect(
+        readAdminToken((status as WorkbenchStatus).local.adminUrl!),
+      ).rejects.toMatchObject({
+        code: 'local_unconfigured',
+      })
       expect(runtime.listPeers().map((entry) => entry.nodeId)).toEqual(
         expect.arrayContaining([peers[0]?.nodeId]),
       )
@@ -164,11 +169,7 @@ it.skipIf(!testBundle && !existsSync(cli))(
 
       const restarted = (await workbench.call(
         'workbench.start',
-        {
-          instanceId: secondId,
-          adminToken: secondToken,
-          model: { provider: 'test', model: 'model' },
-        },
+        { instanceId: secondId, model: { provider: 'test', model: 'model' } },
         signal,
       )) as WorkbenchStatus
       const restored = restarted.instances?.find((entry) => entry.id === secondId)
@@ -190,6 +191,20 @@ it.skipIf(!testBundle && !existsSync(cli))(
         peers: [expect.objectContaining({ node_id: runtime.identity().nodeId })],
       })
       await workbench.call('workbench.stop', { instanceId: secondId }, signal)
+      await expect(readAdminToken(restored.local.adminUrl)).rejects.toMatchObject({
+        code: 'local_unconfigured',
+      })
+      const localKey = `coworker-im/local-admin-${createHash('sha256').update(profileDirectory).digest('hex')}`
+      await expect(credentials.readRecord(`${localKey}/${secondId}`)).resolves.toEqual({
+        kind: 'api-key',
+        key: secondToken,
+      })
+      await workbench.call('workbench.removeInstance', { instanceId: secondId }, signal)
+      await expect(credentials.readRecord(`${localKey}/${secondId}`)).resolves.toBeUndefined()
+      await expect(credentials.readRecord(`${localKey}/local-default`)).resolves.toEqual({
+        kind: 'api-key',
+        key: token,
+      })
       await expect(workbench.call('workbench.stop', {}, signal)).resolves.toMatchObject({
         local: { state: 'stopped', pairing: 'idle' },
       })

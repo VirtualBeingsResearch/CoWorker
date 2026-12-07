@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { HumanCredentials } from '../im/identity.js'
 import {
@@ -49,6 +49,7 @@ interface WorkbenchOptions {
 
 interface InstanceOptions extends WorkbenchOptions {
   remoteKey: string
+  localKey: string
   dataDirectory: string
   bundledRuntime: BundledRuntime
   config: InstanceConfig
@@ -75,6 +76,7 @@ const CONTROL_KEYS = new Set([
   'models',
   'start',
   'stop',
+  'localAdminToken',
   'saveRemote',
   'removeRemote',
   'pair',
@@ -201,6 +203,16 @@ class InstanceWorkbench {
         this.localFailure = undefined
         await this.stopLocal()
         break
+      case 'localAdminToken': {
+        const endpoint = this.local?.endpoint
+        if (
+          !endpoint ||
+          this.state !== 'running' ||
+          payload.adminUrl !== `${endpoint.origin}/admin`
+        )
+          throw new WorkbenchError('local_unconfigured')
+        return endpoint.adminToken
+      }
       case 'enableCommands':
         await this.enableCommands(signal)
         break
@@ -431,8 +443,10 @@ class InstanceWorkbench {
       throw new WorkbenchError('invalid_request')
     const background = payload.background === true
     if (this.local) throw new WorkbenchError('local_busy')
-    const token = adminToken(payload.adminToken)
-    if (token.length < 16) throw new WorkbenchError('invalid_request')
+    const requestedToken =
+      payload.adminToken === undefined ? undefined : adminToken(payload.adminToken)
+    if (requestedToken !== undefined && requestedToken.length < 16)
+      throw new WorkbenchError('invalid_request')
     let model: ModelSelection | undefined
     if (payload.model !== undefined) {
       if (
@@ -467,6 +481,22 @@ class InstanceWorkbench {
         signal.throwIfAborted()
         local.bridge = await startModelBridge(llm, model)
       }
+      const stored = await this.options.credentials.modifyRecord(
+        this.options.localKey,
+        async (current) => {
+          signal.throwIfAborted()
+          if (current && requestedToken === undefined) return undefined
+          return { kind: 'api-key', key: requestedToken ?? randomBytes(32).toString('base64url') }
+        },
+      )
+      signal.throwIfAborted()
+      if (
+        stored?.kind !== 'api-key' ||
+        typeof stored.key !== 'string' ||
+        !/^[\x21-\x7e]{16,4096}$/.test(stored.key)
+      )
+        throw new WorkbenchError('unavailable')
+      const token = stored.key
       local.child = await launchLocal(
         {
           entryPoint,
@@ -555,6 +585,10 @@ export class Workbench {
     return id === 'remote-default' ? legacy : `${legacy}/${id}`
   }
 
+  private localCredentialKey(id: string) {
+    return `coworker-im/local-admin-${this.profileId}/${id}`
+  }
+
   private instance(config: InstanceConfig): InstanceWorkbench {
     const existing = this.instances.get(config.id)
     if (existing) return existing
@@ -567,6 +601,7 @@ export class Workbench {
       ...this.options,
       config,
       remoteKey: this.credentialKey(config.id),
+      localKey: this.localCredentialKey(config.id),
       dataDirectory,
       bundledRuntime: this.bundledRuntime,
     })
@@ -688,12 +723,9 @@ export class Workbench {
           })
           instance.updateConfig(updated)
         } else {
-          await this.registry.remove(
-            id,
-            config.kind === 'remote'
-              ? () => this.options.credentials.deleteRecord(this.credentialKey(id))
-              : undefined,
-          )
+          const key =
+            config.kind === 'remote' ? this.credentialKey(id) : this.localCredentialKey(id)
+          await this.registry.remove(id, () => this.options.credentials.deleteRecord(key))
           await instance.close()
           this.instances.delete(id)
         }
@@ -704,9 +736,18 @@ export class Workbench {
     }
     const allowed =
       config.kind === 'local'
-        ? ['start', 'stop', 'pair', 'enableCommands', 'disableCommands', 'reviewCommand']
+        ? [
+            'start',
+            'stop',
+            'localAdminToken',
+            'pair',
+            'enableCommands',
+            'disableCommands',
+            'reviewCommand',
+          ]
         : ['saveRemote', 'removeRemote', 'pair']
     if (!allowed.includes(action)) throw new WorkbenchError('invalid_request')
+    if (action === 'localAdminToken') return instance.call(operation, payload, signal)
     await instance.call(
       operation,
       { ...payload, ...(action === 'pair' ? { target: config.kind } : {}) },

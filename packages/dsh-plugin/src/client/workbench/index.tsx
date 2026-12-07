@@ -420,6 +420,81 @@ export function WorkbenchPanel({
   )
 }
 
+function LocalAdminTokenButton({
+  readToken,
+  disabled,
+  t,
+}: {
+  readToken: (signal: AbortSignal) => Promise<string>
+  disabled: boolean
+  t: Translate
+}) {
+  const copying = useRef<AbortController>()
+  const [pending, setPending] = useState(false)
+  const [feedback, setFeedback] = useState<'copied' | 'clipboardUnavailable' | 'copyFailed'>()
+  const [manualToken, setManualToken] = useState<string>()
+  useEffect(() => () => copying.current?.abort(), [])
+
+  async function copy() {
+    if (copying.current) return
+    const reveal = feedback === 'clipboardUnavailable'
+    const controller = new AbortController()
+    copying.current = controller
+    setPending(true)
+    setFeedback(undefined)
+    setManualToken(undefined)
+    try {
+      const token = await readToken(controller.signal)
+      if (controller.signal.aborted) return
+      if (reveal) {
+        setManualToken(token)
+      } else {
+        try {
+          await navigator.clipboard.writeText(token)
+          if (!controller.signal.aborted) setFeedback('copied')
+        } catch {
+          if (!controller.signal.aborted) setFeedback('clipboardUnavailable')
+        }
+      }
+    } catch {
+      if (!controller.signal.aborted) setFeedback('copyFailed')
+    } finally {
+      copying.current = undefined
+      if (!controller.signal.aborted) setPending(false)
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={disabled || pending}
+        onClick={() => (manualToken ? setManualToken(undefined) : void copy())}
+      >
+        {t(
+          manualToken
+            ? 'workbench.hideAdminToken'
+            : feedback === 'clipboardUnavailable'
+              ? 'workbench.showAdminToken'
+              : 'workbench.copyAdminToken',
+        )}
+      </button>
+      {feedback && <span role="status">{t(`workbench.adminToken.${feedback}`)}</span>}
+      {manualToken && (
+        <label className="cwwb-fields">
+          {t('workbench.adminToken.copyManually')}
+          <input
+            readOnly
+            autoComplete="off"
+            value={manualToken}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </label>
+      )}
+    </>
+  )
+}
+
 function WorkbenchInstancePanel({
   instance,
   api,
@@ -605,7 +680,7 @@ function WorkbenchInstancePanel({
               onSubmit={(event) => {
                 event.preventDefault()
                 const payload = {
-                  adminToken: localToken,
+                  ...(localToken ? { adminToken: localToken } : {}),
                   background: multi,
                   ...(useModel ? { model: { provider, model: selectedModel } } : {}),
                 }
@@ -618,14 +693,16 @@ function WorkbenchInstancePanel({
                 <input
                   type="password"
                   autoComplete="new-password"
-                  required
+                  required={!multi}
                   minLength={16}
                   value={localToken}
                   maxLength={4096}
                   onChange={(event) => setLocalToken(event.target.value)}
                 />
               </label>
-              <p className="cwwb-muted">{t('workbench.localAdminHelp')}</p>
+              <p className="cwwb-muted">
+                {t(multi ? 'workbench.localAdminHelp' : 'workbench.localAdminLegacyHelp')}
+              </p>
               {llmAvailable && (
                 <label className="cwwb-checkbox">
                   <input
@@ -700,6 +777,14 @@ function WorkbenchInstancePanel({
                   <a href={local.adminUrl} target="_blank" rel="noopener noreferrer">
                     {t('workbench.openAdmin')}
                   </a>
+                )}
+                {multi && local.adminUrl && (
+                  <LocalAdminTokenButton
+                    key={local.adminUrl}
+                    readToken={(signal) => api.localAdminToken(local.adminUrl!, signal, instanceId)}
+                    disabled={pending}
+                    t={t}
+                  />
                 )}
                 <button
                   type="button"

@@ -122,6 +122,7 @@ omit the Host are accepted only when both identities match exactly one room and 
 - Select a local or remote CoWorker in the Workbench **Instances** list. Use **Add instance** to create more instances, and **Instance settings** to rename one, specify a local CLI path, or remove it. Stop a running local process before editing its configuration. Leave the CLI path blank for automatic discovery. The Workbench shows the discovered source and path.
 - On the first start, the Workbench copies the bundled runtime into the current DSH profile and rebuilds its dependency links. Subsequent starts reuse the copy until the plugin is disabled.
   A linked development bundle also detects CoWorker in the same checkout. Workbench starts each CoWorker as a child process with its own data directory and Admin token.
+  Leave the Admin token blank to generate one on first start. Workbench stores it per instance in DSH Credentials and reuses it on later starts. Enter a new token to replace the saved value. While the instance is running, use **Copy Admin token** to sign in to CoWorker Admin.
   At startup, a Workbench-managed child uses the Admin and communication tokens supplied by Workbench ahead of any saved token overrides.
   To use another CoWorker version, specify the absolute path of its built `cli.js` in the instance settings. `COWORKER_DSH_LOCAL_ENTRY` remains available as a Host-wide path setting.
   Choose a DSH model or configure a model in CoWorker Admin. Once a model is available, Workbench can pair both IM nodes.

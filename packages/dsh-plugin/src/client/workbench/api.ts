@@ -218,8 +218,18 @@ export function createWorkbenchApi(call: Call) {
     ) => action('updateInstance', { ...change, instanceId }, signal),
     removeInstance: (instanceId: string, signal: AbortSignal) =>
       action('removeInstance', { instanceId }, signal),
+    async localAdminToken(adminUrl: string, signal: AbortSignal, instanceId?: string) {
+      const token = await call(
+        'workbench.localAdminToken',
+        targeted({ adminUrl }, instanceId),
+        signal,
+      )
+      if (typeof token !== 'string' || token.length < 16 || token.length > 4096)
+        throw new WorkbenchError('unavailable')
+      return token
+    },
     start: (
-      payload: { adminToken: string; model?: ModelSelection; background?: boolean },
+      payload: { adminToken?: string; model?: ModelSelection; background?: boolean },
       signal: AbortSignal,
       instanceId?: string,
     ) => action('start', targeted(payload, instanceId), signal),

@@ -46,6 +46,7 @@ describe('Coworker IM RPC', () => {
     for (const method of [
       'workbench.status',
       'workbench.reviewCount',
+      'workbench.localAdminToken',
       'workbench.reviewCommand',
       'identity.restore',
       'voice.iceServers',
