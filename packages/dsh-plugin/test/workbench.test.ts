@@ -880,6 +880,9 @@ it.skipIf(!testBundle && !existsSync(cli))(
             expect(locals.map(({ id, local }) => [id, local.state, local.pairing])).toEqual(
               instanceIds.map((id) => [id, 'running', 'paired']),
             )
+            if (testBundle) {
+              expect(locals.map(({ local }) => local.entrySource)).toEqual(['bundled', 'bundled'])
+            }
             const urls = locals.map(({ local }) => local.adminUrl!)
             expect(new Set(urls).size).toBe(2)
             return urls
@@ -944,6 +947,20 @@ it.skipIf(!testBundle && !existsSync(cli))(
           peers: [expect.objectContaining({ node_id: identity.nodeId })],
         })
       }
+      const stopped: WorkbenchStatus = await call('workbench.stop', { instanceId: secondId })
+      expect(stopped.local).toMatchObject({ state: 'running', adminUrl: restartedUrls[0] })
+      expect(stopped.instances?.find(({ id }) => id === secondId)).toMatchObject({
+        local: { state: 'stopped' },
+      })
+      await expect(fetch(restartedUrls[1]!)).rejects.toThrow()
+      const remaining = await fetch(new URL('/api/admin/im/peers', restartedUrls[0]!), {
+        headers: { authorization: `Bearer ${tokens[0]}` },
+      })
+      expect(remaining.status).toBe(200)
+      expect(await remaining.json()).toMatchObject({
+        peers: [expect.objectContaining({ node_id: identity.nodeId })],
+      })
+      expect(await pairedPeers()).toEqual(after)
     } finally {
       try {
         await dispose?.()

@@ -282,6 +282,19 @@ pnpm test packages/dsh-plugin/test/voice-input-switch.browser.test.ts packages/d
 
 See the [Relay operations guide](../operations/relay.en.md) for the local Go test and the public deployment checks.
 
+#### Standalone bundle test with two local instances
+
+Run the following from the repository root. Set `COWORKER_DSH_TEST_BUNDLE` to the extracted `package` directory containing `dist` and `runtime`, or to the installed plugin package directory. Set `$dshNode` to the Node executable shipped with DSH.
+
+```powershell
+$dshNode = 'C:\path\to\DSH\node.exe'
+$env:COWORKER_DSH_TEST_BUNDLE = 'C:\path\to\package'
+$env:COWORKER_DSH_LOCAL_ENTRY = $null
+& $dshNode node_modules/vitest/vitest.mjs run packages/dsh-plugin/test/workbench.test.ts -t 'restores two local IM pairings'
+```
+
+The test uses a temporary profile and checks that both instances use the bundled runtime and retain their separate node identities, IM pairings, and Admin tokens after reload. The first instance's Admin endpoint still responds after the second instance stops.
+
 #### Two-device voice room acceptance
 
 1. Start DSH with Coworker IM on two physical devices using separate profiles and networks, such as broadband and a mobile hotspot. Pair the devices using mutually reachable IM endpoints. Send a test DM each way to verify the bidirectional signaling path. Create a voice room, invite the other device, and give both test members permission to speak.

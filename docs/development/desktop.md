@@ -213,6 +213,19 @@ pnpm test packages/dsh-plugin/test/voice-input-switch.browser.test.ts packages/d
 
 本机 Go Relay 和公网部署的验收步骤见 [Relay 运维指南](../operations/relay.md)。
 
+#### 独立安装包双实例回归
+
+从仓库根目录执行以下命令。`COWORKER_DSH_TEST_BUNDLE` 指向解压产物中包含 `dist` 和 `runtime` 的 `package` 目录，也可指向当前已安装的插件包目录。`$dshNode` 指向 DSH 自带的 Node 可执行文件。
+
+```powershell
+$dshNode = 'C:\path\to\DSH\node.exe'
+$env:COWORKER_DSH_TEST_BUNDLE = 'C:\path\to\package'
+$env:COWORKER_DSH_LOCAL_ENTRY = $null
+& $dshNode node_modules/vitest/vitest.mjs run packages/dsh-plugin/test/workbench.test.ts -t 'restores two local IM pairings'
+```
+
+测试使用临时 profile，检查两个实例都使用随包运行时，重载后各自保留节点身份、配对和管理令牌。停止第二个实例后，第一个实例的管理端点仍可用。
+
 #### 双设备语音房验收
 
 1. 在两台真实设备上分别启动带 Coworker IM 的 DSH，使用独立 profile 和独立网络，例如宽带与手机热点。通过双方可达的 IM 端点互相配对。先互发一条测试私信，确认双向信令路径可用。创建语音房并邀请另一端，确保两位测试成员均有发言权限。
