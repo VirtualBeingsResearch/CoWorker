@@ -4,11 +4,12 @@ import type { HumanCredentials } from '../im/identity.js'
 import {
   adminToken,
   canPairRemotely,
-  getPairingCode,
+  getPairingOffer,
   pairOwned,
   remoteOrigin,
   type OwnedEndpoint,
   type PairingIm,
+  type RemoteIdentity,
 } from './admin.js'
 import {
   record,
@@ -89,6 +90,49 @@ function cleanId(input: unknown): input is string {
     input.length <= 256 &&
     Array.from(input).every((character) => character >= ' ' && character !== '\x7f')
   )
+}
+
+type RemoteBinding = OwnedEndpoint & { identity?: RemoteIdentity }
+
+function remoteBinding(
+  stored: Awaited<ReturnType<Credentials['readRecord']>>,
+): RemoteBinding | undefined {
+  if (stored?.kind !== 'grant' || !record(stored.payload)) return
+  const { origin, adminToken: token, identity } = stored.payload
+  if (
+    identity !== undefined &&
+    (!record(identity) ||
+      typeof identity.nodeId !== 'string' ||
+      !/^im_[A-Za-z0-9_-]{12}$/.test(identity.nodeId) ||
+      typeof identity.publicKey !== 'string' ||
+      !/^[A-Za-z0-9_-]{43}$/.test(identity.publicKey))
+  ) {
+    throw new WorkbenchError('unavailable')
+  }
+  return {
+    origin: remoteOrigin(origin),
+    adminToken: adminToken(token),
+    ...(identity
+      ? { identity: { nodeId: identity.nodeId as string, publicKey: identity.publicKey as string } }
+      : {}),
+  }
+}
+
+function checkRemoteBinding(
+  current: RemoteBinding | undefined,
+  origin: string,
+  identity?: RemoteIdentity,
+) {
+  if (
+    current &&
+    (current.origin !== origin ||
+      (identity &&
+        current.identity &&
+        (current.identity.nodeId !== identity.nodeId ||
+          current.identity.publicKey !== identity.publicKey)))
+  ) {
+    throw new WorkbenchError('remote_identity_changed')
+  }
 }
 
 function errorCode(error: unknown) {
@@ -173,17 +217,36 @@ class InstanceWorkbench {
             origin: remoteOrigin(payload.url),
             adminToken: adminToken(payload.adminToken),
           }
-          const pairingCode = await getPairingCode(endpoint, signal)
-          signal.throwIfAborted()
-          await this.options.credentials.modifyRecord(this.key, async () => ({
-            kind: 'grant',
-            payload: endpoint,
-          }))
-          this.remotePair = await this.pair(endpoint, signal, pairingCode)
+          checkRemoteBinding(await this.readRemote(), endpoint.origin)
+          const { code, nodeId, publicKey } = await getPairingOffer(endpoint, signal)
+          const identity = { nodeId, publicKey }
+          await this.options.credentials.modifyRecord(this.key, async (current) => {
+            signal.throwIfAborted()
+            checkRemoteBinding(remoteBinding(current), endpoint.origin, identity)
+            return { kind: 'grant', payload: { ...endpoint, identity } }
+          })
+          this.remotePair = await this.pair(endpoint, signal, code)
         })
         break
       case 'removeRemote':
         await this.withRemote(async () => {
+          if (payload.expected !== undefined) {
+            const expected = payload.expected
+            if (
+              !record(expected) ||
+              typeof expected.origin !== 'string' ||
+              (expected.nodeId !== null && typeof expected.nodeId !== 'string')
+            )
+              throw new WorkbenchError('invalid_request')
+            const current = await this.readRemote()
+            if (
+              !current ||
+              current.origin !== expected.origin ||
+              (current.identity?.nodeId ?? null) !== expected.nodeId
+            )
+              throw new WorkbenchError('remote_binding_changed')
+          }
+          signal.throwIfAborted()
           await this.options.credentials.deleteRecord(this.key)
           this.remotePair = 'idle'
         })
@@ -202,7 +265,20 @@ class InstanceWorkbench {
           await this.withRemote(async () => {
             const remote = await this.readRemote()
             if (!remote) throw new WorkbenchError('remote_unconfigured')
-            this.remotePair = await this.pair(remote, signal)
+            const { code, nodeId, publicKey } = await getPairingOffer(remote, signal)
+            const identity = { nodeId, publicKey }
+            checkRemoteBinding(remote, remote.origin, identity)
+            if (!remote.identity) {
+              await this.options.credentials.modifyRecord(this.key, async (currentRecord) => {
+                signal.throwIfAborted()
+                const current = remoteBinding(currentRecord)
+                if (!current || current.adminToken !== remote.adminToken)
+                  throw new WorkbenchError('remote_unconfigured')
+                checkRemoteBinding(current, remote.origin, identity)
+                return { kind: 'grant', payload: { ...current, identity } }
+              })
+            }
+            this.remotePair = await this.pair(remote, signal, code)
           })
         } else throw new WorkbenchError('invalid_request')
     }
@@ -264,13 +340,8 @@ class InstanceWorkbench {
     }
   }
 
-  private async readRemote(): Promise<OwnedEndpoint | undefined> {
-    const stored = await this.options.credentials.readRecord(this.key)
-    if (stored?.kind !== 'grant' || !record(stored.payload)) return
-    return {
-      origin: remoteOrigin(stored.payload.origin),
-      adminToken: adminToken(stored.payload.adminToken),
-    }
+  private async readRemote(): Promise<RemoteBinding | undefined> {
+    return remoteBinding(await this.options.credentials.readRecord(this.key))
   }
 
   private localEntryPoint() {
@@ -309,6 +380,7 @@ class InstanceWorkbench {
         ? {
             remote: {
               adminUrl: `${remote.origin}/admin`,
+              ...(remote.identity ? { nodeId: remote.identity.nodeId } : {}),
               pairing: canPair ? this.remotePair : 'pairing_unreachable',
               canPair,
             },
@@ -575,8 +647,8 @@ export class Workbench {
       if (payload.kind !== 'local' && payload.kind !== 'remote')
         throw new WorkbenchError('invalid_request')
       if (typeof payload.name !== 'string') throw new WorkbenchError('invalid_request')
-      await this.registry.add(payload.kind, payload.name)
-      return this.status(signal)
+      const created = await this.registry.add(payload.kind, payload.name)
+      return { ...(await this.status(signal)), createdInstanceId: created.id }
     }
     const configs = await this.registry.list()
     signal.throwIfAborted()

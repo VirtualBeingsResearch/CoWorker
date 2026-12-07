@@ -25,6 +25,8 @@ export const WORKBENCH_ERROR_CODES = [
   'local_busy',
   'remote_unconfigured',
   'remote_url_invalid',
+  'remote_identity_changed',
+  'remote_binding_changed',
   'admin_unauthorized',
   'admin_unreachable',
   'setup_required',
@@ -59,9 +61,11 @@ export interface WorkbenchStatus {
     pairing: PairState
     commandBridge?: { active: boolean; reviews: CommandReview[] }
   }
-  remote?: { adminUrl: string; pairing: PairState; canPair: boolean }
+  remote?: { adminUrl: string; pairing: PairState; canPair: boolean; nodeId?: string }
   llmAvailable: boolean
   instances?: WorkbenchInstanceStatus[]
+  /** Present only on a successful addInstance response. */
+  createdInstanceId?: string
 }
 
 export type WorkbenchInstanceStatus = {

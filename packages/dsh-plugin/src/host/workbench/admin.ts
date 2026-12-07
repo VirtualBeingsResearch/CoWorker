@@ -3,6 +3,8 @@ import type { HumanImRuntime } from '../im/runtime.js'
 import { record, WorkbenchError } from './contracts.js'
 
 export type OwnedEndpoint = { origin: string; adminToken: string }
+export type RemoteIdentity = { nodeId: string; publicKey: string }
+export type PairingOffer = RemoteIdentity & { code: string }
 export type PairingIm = Pick<HumanImRuntime, 'identity' | 'addPairing'>
 const PAIR_LIMIT = 16 * 1024
 const ADMIN_LIMIT = 96 * 1024
@@ -115,10 +117,10 @@ function cardEndpoint(input: string): URL {
   return url
 }
 
-export async function getPairingCode(
+export async function getPairingOffer(
   endpoint: OwnedEndpoint,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<PairingOffer> {
   const result = await adminCall(endpoint, PAIR_ROUTE, signal)
   if (
     !record(result) ||
@@ -133,10 +135,14 @@ export async function getPairingCode(
       cardEndpoint(card.url || peerExtension.endpoints?.[0] || '').origin !== endpoint.origin
     )
       throw new Error()
+    return {
+      code: result.pairing_code,
+      nodeId: peerExtension.node_id,
+      publicKey: peerExtension.public_key,
+    }
   } catch {
     throw new WorkbenchError('pairing_failed')
   }
-  return result.pairing_code
 }
 
 export function canPairRemotely(im: PairingIm): boolean {
@@ -157,7 +163,7 @@ export async function pairOwned(
   const identity = im.identity()
   if (!isLoopback(new URL(endpoint.origin)) && !canPairRemotely(im))
     throw new WorkbenchError('pairing_unreachable')
-  const pairingCode = code ?? (await getPairingCode(endpoint, signal))
+  const pairingCode = code ?? (await getPairingOffer(endpoint, signal)).code
   signal.throwIfAborted()
   await adminCall(endpoint, PEER_ROUTE, signal, { pairing_code: identity.pairingCode })
   signal.throwIfAborted()

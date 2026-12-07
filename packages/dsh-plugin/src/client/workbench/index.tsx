@@ -20,6 +20,31 @@ function errorKey(error: unknown): string {
 
 type WorkbenchApi = ReturnType<typeof createWorkbenchApi>
 type Action = (signal: AbortSignal) => Promise<WorkbenchStatus>
+const addTarget = Symbol('addInstance')
+type ActionTarget = string | typeof addTarget
+
+type PanelScope = {
+  controller: AbortController
+  active: Set<ActionTarget>
+  revision: number
+  refresh(): Promise<void>
+}
+
+function changedTarget<T>(
+  states: ReadonlyMap<ActionTarget, T>,
+  target: ActionTarget,
+  value?: T,
+): Map<ActionTarget, T> {
+  const next = new Map(states)
+  if (value === undefined) next.delete(target)
+  else next.set(target, value)
+  return next
+}
+
+function canRestoreFocus(control: HTMLElement): boolean {
+  const document = control.ownerDocument
+  return document.activeElement === control || document.activeElement === document.body
+}
 
 function instancesFor(data: WorkbenchStatus, t: Translate): WorkbenchInstanceStatus[] {
   return (
@@ -62,11 +87,14 @@ export function WorkbenchPanel({
   const [data, setData] = useState<WorkbenchStatus>()
   const [selectedId, setSelectedId] = useState('local-default')
   const selectionRevision = useRef(0)
-  const [pending, setPending] = useState(false)
-  const active = useRef<AbortController>()
-  const actionRevision = useRef(0)
-  const scope = useRef<AbortController>()
-  const [failure, setFailure] = useState<{ key: string; target?: string }>()
+  const [pending, setPending] = useState<ReadonlyMap<ActionTarget, true>>(new Map())
+  const [failures, setFailures] = useState<ReadonlyMap<ActionTarget, string>>(new Map())
+  const [statusFailure, setStatusFailure] = useState<string>()
+  const [refreshing, setRefreshing] = useState(false)
+  const scope = useRef<PanelScope>()
+  const instanceSelect = useRef<HTMLSelectElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const addName = useRef<HTMLInputElement>(null)
   const [adding, setAdding] = useState(false)
   const [newKind, setNewKind] = useState<'local' | 'remote'>('local')
   const [newName, setNewName] = useState('')
@@ -91,90 +119,115 @@ export function WorkbenchPanel({
     setReviewTarget(undefined)
     setAdding(false)
     setNewName('')
-    setFailure(undefined)
   }
 
   useEffect(() => {
     const controller = new AbortController()
-    scope.current = controller
-    actionRevision.current++
+    const { signal } = controller
+    let reading: Promise<void> | undefined
+    const current: PanelScope = {
+      controller,
+      active: new Set(),
+      revision: 0,
+      refresh() {
+        reading ??= (async () => {
+          try {
+            // Mutation replies include aggregate snapshots taken at different times. Use
+            // one status reader and discard any read overlapped by a completed mutation.
+            while (!signal.aborted) {
+              const revision = current.revision
+              try {
+                const response = await api.status(signal)
+                if (signal.aborted) return
+                if (revision !== current.revision) continue
+                setData(response)
+                setStatusFailure(undefined)
+              } catch (error) {
+                if (signal.aborted) return
+                if (revision !== current.revision) continue
+                setStatusFailure(errorKey(error))
+              }
+              return
+            }
+          } finally {
+            reading = undefined
+          }
+        })()
+        return reading
+      },
+    }
+    scope.current = current
     setData(undefined)
-    setFailure(undefined)
-    setPending(false)
-    active.current = undefined
-    const revision = actionRevision.current
-    void api
-      .status(controller.signal)
-      .then((response) => {
-        if (!controller.signal.aborted && actionRevision.current === revision) setData(response)
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted && actionRevision.current === revision)
-          setFailure({ key: errorKey(error) })
-      })
+    setFailures(new Map())
+    setPending(new Map())
+    setStatusFailure(undefined)
+    setRefreshing(false)
+    void current.refresh()
     return () => {
       controller.abort()
-      if (scope.current === controller) scope.current = undefined
+      if (scope.current === current) scope.current = undefined
     }
   }, [api])
 
-  async function run(action: Action, target?: string): Promise<WorkbenchStatus | undefined> {
-    const controller = scope.current
-    if (!controller || controller.signal.aborted || active.current) return
-    active.current = controller
-    const signal = controller.signal
-    const revision = ++actionRevision.current
-    const selection = selectionRevision.current
-    setPending(true)
-    setFailure(undefined)
-    const current = () =>
-      !signal.aborted && scope.current === controller && revision === actionRevision.current
-    try {
-      const response = await action(signal)
-      if (!current()) return
-      setData(response)
-      return response
-    } catch (error) {
-      if (current()) {
-        if (selectionRevision.current === selection || target === undefined)
-          setFailure({ key: errorKey(error), target })
-        // A mutation may complete before a later step fails.
-        await api
-          .status(signal)
-          .then((response) => {
-            if (current()) setData(response)
-          })
-          .catch(() => undefined)
-      }
-    } finally {
-      if (active.current === controller) active.current = undefined
-      if (current()) setPending(false)
-    }
+  async function refresh() {
+    const current = scope.current
+    if (!current) return
+    setRefreshing(true)
+    await current.refresh()
+    if (scope.current === current) setRefreshing(false)
   }
 
-  useEffect(() => {
-    if (!needsPolling) return
-    const controller = new AbortController()
-    let polling = false
-    const timer = setInterval(() => {
-      if (active.current || polling) return
-      polling = true
-      const revision = actionRevision.current
-      void api
-        .status(controller.signal)
-        .then((response) => {
-          if (!controller.signal.aborted && actionRevision.current === revision) setData(response)
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          polling = false
-        })
-    }, 2_000)
-    return () => {
-      clearInterval(timer)
-      controller.abort()
+  async function run(action: Action, target: ActionTarget): Promise<WorkbenchStatus | undefined> {
+    const current = scope.current
+    if (!current || current.active.has(target)) return
+    const { signal } = current.controller
+    if (signal.aborted) return
+    current.active.add(target)
+    setPending((prior) => changedTarget(prior, target, true))
+    setFailures((prior) => changedTarget(prior, target))
+    let response: WorkbenchStatus | undefined
+    try {
+      response = await action(signal)
+    } catch (error) {
+      if (!signal.aborted) setFailures((prior) => changedTarget(prior, target, errorKey(error)))
+    } finally {
+      if (!signal.aborted) {
+        // A failed action may also have changed the Host before returning its error.
+        current.revision++
+        await current.refresh()
+        current.active.delete(target)
+        if (!signal.aborted) setPending((prior) => changedTarget(prior, target))
+      }
     }
-  }, [api, needsPolling])
+    return signal.aborted ? undefined : response
+  }
+
+  const shouldPoll = needsPolling || pending.size > 0 || statusFailure !== undefined
+  useEffect(() => {
+    if (!shouldPoll) return
+    const timer = setInterval(() => void scope.current?.refresh(), 2_000)
+    return () => clearInterval(timer)
+  }, [shouldPoll])
+
+  useEffect(() => {
+    if (adding) addName.current?.focus()
+  }, [adding])
+
+  const [focusPickerRequested, setFocusPickerRequested] = useState(false)
+  function focusPicker() {
+    setFocusPickerRequested(true)
+  }
+  useEffect(() => {
+    if (!focusPickerRequested) return
+    setFocusPickerRequested(false)
+    if (instanceSelect.current?.disabled) addButton.current?.focus()
+    else instanceSelect.current?.focus()
+  }, [focusPickerRequested])
+
+  const addPending = pending.has(addTarget)
+  const selectedPending = selected ? pending.has(selected.id) : false
+  const selectedFailure = selected ? failures.get(selected.id) : undefined
+  const addFailure = failures.get(addTarget)
 
   return (
     <section className="cwwb" aria-labelledby={title}>
@@ -199,24 +252,25 @@ export function WorkbenchPanel({
               {t('workbench.commands.jumpToReviews')} ({reviewCount})
             </button>
           )}
-          <button type="button" onClick={() => void run(api.status)} disabled={pending}>
+          <button type="button" onClick={() => void refresh()} disabled={refreshing}>
             {t('workbench.refresh')}
           </button>
         </div>
       </header>
-      {pending && <p role="status">{t('workbench.working')}</p>}
-      {failure && (!failure.target || failure.target === selected?.id) && (
+      {refreshing && <p role="status">{t('workbench.working')}</p>}
+      {statusFailure && (
         <p role="alert" className="cwwb-error">
-          {t(failure.key)}
+          {t(statusFailure)}
         </p>
       )}
-      {!data && !failure && <p role="status">{t('workbench.loading')}</p>}
+      {!data && !statusFailure && <p role="status">{t('workbench.loading')}</p>}
       {data && (
         <div className="cwwb-card cwwb-picker">
           <div className="cwwb-row">
             <label className="cwwb-picker-label">
               {t('workbench.instances')}
               <select
+                ref={instanceSelect}
                 value={selected?.id ?? ''}
                 aria-label={t('workbench.chooseInstance')}
                 onChange={(event) => select(event.target.value)}
@@ -239,6 +293,11 @@ export function WorkbenchPanel({
                     <option key={instance.id} value={instance.id}>
                       {instanceName(instance, t)} · {t(`workbench.kind.${instance.kind}`)} · {state}
                       {count > 0 ? ` · ${t('workbench.instanceReviewCount', { count })}` : ''}
+                      {pending.has(instance.id)
+                        ? ` · ${t('workbench.working')}`
+                        : failures.has(instance.id)
+                          ? ` · ${t('workbench.instanceActionFailed')}`
+                          : ''}
                     </option>
                   )
                 })}
@@ -246,45 +305,66 @@ export function WorkbenchPanel({
             </label>
             {data.instances !== undefined && (
               <button
+                ref={addButton}
                 type="button"
                 aria-expanded={adding}
                 onClick={() => {
                   setAdding(!adding)
                   setNewName('')
-                  setFailure(undefined)
+                  setFailures((prior) => changedTarget(prior, addTarget))
                 }}
-                disabled={pending}
+                disabled={addPending}
               >
                 {t(adding ? 'workbench.cancel' : 'workbench.addInstance')}
               </button>
             )}
           </div>
           {instances.length === 0 && <p className="cwwb-muted">{t('workbench.noInstances')}</p>}
+          {addPending && <p role="status">{t('workbench.working')}</p>}
+          {addFailure && (
+            <p role="alert" className="cwwb-error">
+              {t(addFailure)}
+            </p>
+          )}
           {adding && data.instances !== undefined && (
             <form
               className="cwwb-fields"
               onSubmit={async (event) => {
                 event.preventDefault()
+                const form = event.currentTarget
                 const before = new Set(instances.map((instance) => instance.id))
                 const revision = selectionRevision.current
-                const response = await run((signal) =>
-                  api.addInstance({ kind: newKind, name: newName.trim() }, signal),
+                const response = await run(
+                  (signal) => api.addInstance({ kind: newKind, name: newName.trim() }, signal),
+                  addTarget,
                 )
-                if (response && revision === selectionRevision.current) {
-                  const created = response.instances?.find((instance) => !before.has(instance.id))
-                  if (created) select(created.id)
-                  else {
-                    setAdding(false)
-                    setNewName('')
-                  }
+                if (!response || revision !== selectionRevision.current) return
+                const matches = response.instances?.filter(
+                  (instance) =>
+                    !before.has(instance.id) &&
+                    instance.kind === newKind &&
+                    instance.name === newName.trim(),
+                )
+                const id =
+                  response.createdInstanceId ?? (matches?.length === 1 ? matches[0]?.id : undefined)
+                if (id) select(id)
+                else {
+                  setAdding(false)
+                  setNewName('')
                 }
+                const document = form.ownerDocument
+                if (
+                  form.contains(document.activeElement) ||
+                  document.activeElement === document.body
+                )
+                  focusPicker()
               }}
             >
               <label>
                 {t('workbench.instanceKind')}
                 <select
                   value={newKind}
-                  disabled={pending}
+                  disabled={addPending}
                   onChange={(event) =>
                     setNewKind(event.target.value === 'remote' ? 'remote' : 'local')
                   }
@@ -296,14 +376,15 @@ export function WorkbenchPanel({
               <label>
                 {t('workbench.instanceName')}
                 <input
+                  ref={addName}
                   required
                   maxLength={80}
                   value={newName}
-                  disabled={pending}
+                  disabled={addPending}
                   onChange={(event) => setNewName(event.target.value)}
                 />
               </label>
-              <button type="submit" disabled={pending || !newName.trim()}>
+              <button type="submit" disabled={addPending || !newName.trim()}>
                 {t('workbench.addInstance')}
               </button>
             </form>
@@ -319,8 +400,18 @@ export function WorkbenchPanel({
           locale={locale}
           llmAvailable={data.llmAvailable}
           multi={data.instances !== undefined}
-          pending={pending}
+          pending={selectedPending}
+          failure={selectedFailure}
           run={(action) => run(action, selected.id)}
+          onRemove={async (control) => {
+            const revision = selectionRevision.current
+            const response = await run(
+              (signal) => api.removeInstance(selected.id, signal),
+              selected.id,
+            )
+            if (response && revision === selectionRevision.current && canRestoreFocus(control))
+              focusPicker()
+          }}
           focusReviews={reviewTarget === selected.id}
           onReviewFocus={() => setReviewTarget(undefined)}
         />
@@ -337,7 +428,9 @@ function WorkbenchInstancePanel({
   llmAvailable,
   multi,
   pending,
+  failure,
   run,
+  onRemove,
   focusReviews,
   onReviewFocus,
 }: {
@@ -348,7 +441,9 @@ function WorkbenchInstancePanel({
   llmAvailable: boolean
   multi: boolean
   pending: boolean
+  failure?: string
   run: (action: Action) => Promise<WorkbenchStatus | undefined>
+  onRemove: (control: HTMLButtonElement) => Promise<void>
   focusReviews: boolean
   onReviewFocus: () => void
 }) {
@@ -371,13 +466,59 @@ function WorkbenchInstancePanel({
   const [selectedModel, setModel] = useState('')
   const [catalog, setCatalog] = useState<WorkbenchModelOptions>({ providers: [], models: [] })
   const [remoteUrl, setRemoteUrl] = useState('')
-  const [remoteToken, setRemoteToken] = useState('')
+  const [remoteCredential, setRemoteCredential] = useState<{
+    origin: string | undefined
+    nodeId: string | undefined
+    token: string
+  }>()
   const [settings, setSettings] = useState(false)
   const [name, setName] = useState(() => instanceName(instance, t))
   const [entryPoint, setEntryPoint] = useState(() =>
     instance.kind === 'local' ? (instance.entryPoint ?? '') : '',
   )
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [disconnectBinding, setDisconnectBinding] = useState<{
+    origin: string
+    nodeId: string | null
+  }>()
+  const local: LocalStatus | undefined = instance.kind === 'local' ? instance.local : undefined
+  const remote = instance.kind === 'remote' ? instance.remote : undefined
+  const connectedOrigin = remote ? new URL(remote.adminUrl).origin : undefined
+  const nodeId = remote?.nodeId ?? null
+  const confirmDisconnect =
+    disconnectBinding !== undefined &&
+    disconnectBinding.origin === connectedOrigin &&
+    disconnectBinding.nodeId === nodeId
+  const [focusAfterAction, setFocusAfterAction] = useState<
+    'settings' | 'remove' | 'disconnect' | 'remoteUrl'
+  >()
+  const settingsButton = useRef<HTMLButtonElement>(null)
+  const removeButton = useRef<HTMLButtonElement>(null)
+  const cancelRemoveButton = useRef<HTMLButtonElement>(null)
+  const disconnectButton = useRef<HTMLButtonElement>(null)
+  const cancelDisconnectButton = useRef<HTMLButtonElement>(null)
+  const remoteUrlField = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (confirmRemove) cancelRemoveButton.current?.focus()
+  }, [confirmRemove])
+
+  useEffect(() => {
+    if (!confirmDisconnect) setDisconnectBinding(undefined)
+    else cancelDisconnectButton.current?.focus()
+  }, [confirmDisconnect])
+
+  useEffect(() => {
+    if (pending || !focusAfterAction) return
+    const target = {
+      settings: settingsButton,
+      remove: removeButton,
+      disconnect: disconnectButton,
+      remoteUrl: remoteUrlField,
+    }[focusAfterAction]
+    setFocusAfterAction(undefined)
+    target.current?.focus()
+  }, [pending, focusAfterAction])
 
   useEffect(() => {
     if (!focusReviews || !reviewHeading.current) return
@@ -400,8 +541,15 @@ function WorkbenchInstancePanel({
     return () => controller.abort()
   }, [api, provider, useModel])
 
-  const local: LocalStatus | undefined = instance.kind === 'local' ? instance.local : undefined
-  const remote = instance.kind === 'remote' ? instance.remote : undefined
+  const remoteToken =
+    remoteCredential?.origin === connectedOrigin && remoteCredential?.nodeId === remote?.nodeId
+      ? (remoteCredential?.token ?? '')
+      : ''
+  useEffect(() => {
+    setRemoteCredential((draft) =>
+      draft?.origin === connectedOrigin && draft?.nodeId === remote?.nodeId ? draft : undefined,
+    )
+  }, [connectedOrigin, remote?.nodeId])
   const commandActive = local?.commandBridge?.active === true
   const localReady = local?.state === 'running'
   const localCanStart = local?.state === 'stopped' || local?.state === 'failed'
@@ -417,6 +565,12 @@ function WorkbenchInstancePanel({
   }
   return (
     <section className="cwwb-card" aria-labelledby={local ? localTitle : remoteTitle}>
+      {pending && <p role="status">{t('workbench.working')}</p>}
+      {failure && (
+        <p role="alert" className="cwwb-error">
+          {t(failure)}
+        </p>
+      )}
       {local && (
         <>
           <div className="cwwb-row">
@@ -662,7 +816,12 @@ function WorkbenchInstancePanel({
           <p className="cwwb-muted">{t('workbench.remoteHelp')}</p>
           {remote && (
             <>
-              <p className="cwwb-muted">{new URL(remote.adminUrl).origin}</p>
+              {remote.nodeId && (
+                <details className="cwwb-entry-info">
+                  <summary>{t('workbench.remoteNodeId')}</summary>
+                  <code>{remote.nodeId}</code>
+                </details>
+              )}
               {remote.pairing === 'idle' ? (
                 <p className="cwwb-muted" role="status">
                   {t('workbench.pairingUnverified')}
@@ -677,40 +836,96 @@ function WorkbenchInstancePanel({
                 {remote.canPair && (
                   <button
                     type="button"
-                    disabled={pending}
+                    disabled={pending || confirmDisconnect}
                     onClick={() => void run((signal) => api.pair('remote', signal, instanceId))}
                   >
                     {t('workbench.pair')}
                   </button>
                 )}
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => void run((signal) => api.removeRemote(signal, instanceId))}
-                >
-                  {t('workbench.removeRemote')}
-                </button>
+                {!confirmDisconnect && (
+                  <button
+                    ref={disconnectButton}
+                    type="button"
+                    disabled={pending}
+                    onClick={() => {
+                      if (connectedOrigin) setDisconnectBinding({ origin: connectedOrigin, nodeId })
+                    }}
+                  >
+                    {t('workbench.removeRemote')}
+                  </button>
+                )}
               </div>
+              {confirmDisconnect && (
+                <div className="cwwb-confirm">
+                  <p role="status">
+                    {t('workbench.confirmDisconnect', { name: instanceName(instance, t) })}
+                  </p>
+                  <div className="cwwb-actions">
+                    <button
+                      ref={cancelDisconnectButton}
+                      type="button"
+                      disabled={pending}
+                      onClick={() => {
+                        setFocusAfterAction('disconnect')
+                        setDisconnectBinding(undefined)
+                      }}
+                    >
+                      {t('workbench.cancel')}
+                    </button>
+                    <button
+                      className="cwwb-error"
+                      type="button"
+                      disabled={pending}
+                      onClick={async (event) => {
+                        if (!confirmDisconnect || !disconnectBinding) return
+                        const control = event.currentTarget
+                        const response = await run((signal) =>
+                          api.removeRemote(
+                            signal,
+                            instanceId,
+                            multi ? disconnectBinding : undefined,
+                          ),
+                        )
+                        if (response) {
+                          if (canRestoreFocus(control)) setFocusAfterAction('remoteUrl')
+                          setDisconnectBinding(undefined)
+                          setRemoteUrl('')
+                          setRemoteCredential(undefined)
+                        }
+                      }}
+                    >
+                      {t('workbench.confirmDisconnectAction')}
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
           <form
             className="cwwb-fields"
             onSubmit={(event) => {
               event.preventDefault()
-              const payload = { url: remoteUrl, adminToken: remoteToken }
-              setRemoteToken('')
+              if (pending || confirmDisconnect) return
+              const payload = { url: connectedOrigin ?? remoteUrl, adminToken: remoteToken }
+              setRemoteCredential(undefined)
               void run((signal) => api.saveRemote(payload, signal, instanceId))
             }}
           >
             <label>
               {t('workbench.remoteUrl')}
               <input
+                ref={remoteUrlField}
                 type="url"
                 required
-                value={remoteUrl}
+                value={connectedOrigin ?? remoteUrl}
+                readOnly={connectedOrigin !== undefined}
+                disabled={pending || confirmDisconnect}
                 maxLength={1024}
                 placeholder="https://"
-                onChange={(event) => setRemoteUrl(event.target.value)}
+                onChange={(event) => {
+                  setRemoteUrl(event.target.value)
+                  setRemoteCredential(undefined)
+                }}
               />
             </label>
             <label>
@@ -720,12 +935,19 @@ function WorkbenchInstancePanel({
                 autoComplete="new-password"
                 required
                 value={remoteToken}
+                disabled={pending || confirmDisconnect}
                 maxLength={4096}
-                onChange={(event) => setRemoteToken(event.target.value)}
+                onChange={(event) =>
+                  setRemoteCredential({
+                    origin: connectedOrigin,
+                    nodeId: remote?.nodeId,
+                    token: event.target.value,
+                  })
+                }
               />
             </label>
-            <button type="submit" disabled={pending}>
-              {t('workbench.saveRemote')}
+            <button type="submit" disabled={pending || confirmDisconnect}>
+              {t(remote ? 'workbench.updateRemoteToken' : 'workbench.saveRemote')}
             </button>
           </form>
         </>
@@ -733,6 +955,7 @@ function WorkbenchInstancePanel({
       {multi && (
         <div className="cwwb-command">
           <button
+            ref={settingsButton}
             type="button"
             aria-expanded={settings}
             onClick={() => {
@@ -761,6 +984,7 @@ function WorkbenchInstancePanel({
                 onSubmit={async (event) => {
                   event.preventDefault()
                   if (!canEdit || pending) return
+                  const form = event.currentTarget
                   const response = await run((signal) =>
                     api.updateInstance(
                       instance.id,
@@ -773,7 +997,15 @@ function WorkbenchInstancePanel({
                       signal,
                     ),
                   )
-                  if (response) setSettings(false)
+                  if (response) {
+                    const document = form.ownerDocument
+                    if (
+                      form.contains(document.activeElement) ||
+                      document.activeElement === document.body
+                    )
+                      setFocusAfterAction('settings')
+                    setSettings(false)
+                  }
                 }}
               >
                 <label>
@@ -823,8 +1055,12 @@ function WorkbenchInstancePanel({
                   </p>
                   <div className="cwwb-actions">
                     <button
+                      ref={cancelRemoveButton}
                       type="button"
-                      onClick={() => setConfirmRemove(false)}
+                      onClick={() => {
+                        setFocusAfterAction('remove')
+                        setConfirmRemove(false)
+                      }}
                       disabled={pending}
                     >
                       {t('workbench.cancel')}
@@ -833,7 +1069,7 @@ function WorkbenchInstancePanel({
                       className="cwwb-error"
                       type="button"
                       disabled={pending || !canEdit}
-                      onClick={() => void run((signal) => api.removeInstance(instance.id, signal))}
+                      onClick={(event) => void onRemove(event.currentTarget)}
                     >
                       {t('workbench.confirmRemove')}
                     </button>
@@ -841,6 +1077,7 @@ function WorkbenchInstancePanel({
                 </div>
               ) : (
                 <button
+                  ref={removeButton}
                   type="button"
                   disabled={pending || !canEdit}
                   onClick={() => setConfirmRemove(true)}

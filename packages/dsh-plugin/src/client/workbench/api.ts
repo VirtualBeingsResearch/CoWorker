@@ -102,6 +102,8 @@ function remoteStatus(value: unknown): value is NonNullable<WorkbenchStatus['rem
     record(value) &&
     adminLink(value.adminUrl, false) &&
     typeof value.canPair === 'boolean' &&
+    (value.nodeId === undefined ||
+      (typeof value.nodeId === 'string' && /^im_[A-Za-z0-9_-]{12}$/.test(value.nodeId))) &&
     pairing(value.pairing)
   )
 }
@@ -146,14 +148,17 @@ function status(value: unknown): value is WorkbenchStatus {
     (value.remote !== undefined && !remoteStatus(value.remote))
   )
     return false
-  if (value.instances === undefined) return true
+  if (value.instances === undefined) return value.createdInstanceId === undefined
   if (!Array.isArray(value.instances)) return false
   const ids = new Set<string>()
   for (const instance of value.instances as unknown[]) {
     if (!instanceStatus(instance) || ids.has(instance.id)) return false
     ids.add(instance.id)
   }
-  return true
+  return (
+    value.createdInstanceId === undefined ||
+    (typeof value.createdInstanceId === 'string' && ids.has(value.createdInstanceId))
+  )
 }
 
 function options(value: unknown): value is WorkbenchModelOptions {
@@ -217,8 +222,11 @@ export function createWorkbenchApi(call: Call) {
       signal: AbortSignal,
       instanceId?: string,
     ) => action('saveRemote', targeted(payload, instanceId), signal),
-    removeRemote: (signal: AbortSignal, instanceId?: string) =>
-      action('removeRemote', targeted({}, instanceId), signal),
+    removeRemote: (
+      signal: AbortSignal,
+      instanceId?: string,
+      expected?: { origin: string; nodeId: string | null },
+    ) => action('removeRemote', targeted(expected ? { expected } : {}, instanceId), signal),
     pair: (target: 'local' | 'remote', signal: AbortSignal, instanceId?: string) =>
       action('pair', targeted({ target }, instanceId), signal),
     async models(provider: string, signal: AbortSignal): Promise<WorkbenchModelOptions> {

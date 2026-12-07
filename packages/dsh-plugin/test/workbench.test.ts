@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -378,13 +379,31 @@ it('stores an authenticated remote binding without exposing the token or claimin
       ),
     ).rejects.toMatchObject({ code: 'remote_url_invalid' })
     expect(request).not.toHaveBeenCalled()
+    const legacyKey = `coworker-im/remote-${createHash('sha256').update(directory).digest('hex')}`
+    await credentials.modifyRecord(legacyKey, async () => ({
+      kind: 'grant',
+      payload: { origin: endpoint, adminToken: token },
+    }))
+    await expect(workbench.call('workbench.status', {}, signal)).resolves.toMatchObject({
+      remote: { adminUrl: `${endpoint}/admin` },
+    })
+    expect(request).not.toHaveBeenCalled()
+    await workbench.call('workbench.pair', { target: 'remote' }, signal)
+    await expect(credentials.readRecord(legacyKey)).resolves.toMatchObject({
+      payload: { adminToken: token, identity: { nodeId: remote.node_id } },
+    })
+    request.mockClear()
     const status = await workbench.call(
       'workbench.saveRemote',
       { url: endpoint, adminToken: token },
       signal,
     )
     expect(status).toMatchObject({
-      remote: { adminUrl: `${endpoint}/admin`, pairing: 'pairing_unreachable' },
+      remote: {
+        adminUrl: `${endpoint}/admin`,
+        pairing: 'pairing_unreachable',
+        nodeId: remote.node_id,
+      },
     })
     expect(JSON.stringify(status)).not.toContain(token)
     expect(request).toHaveBeenCalledTimes(1)
@@ -399,7 +418,41 @@ it('stores an authenticated remote binding without exposing the token or claimin
     expect(addPairing).not.toHaveBeenCalled()
     await expect(credentials.readRecord()).resolves.toMatchObject({
       kind: 'grant',
-      payload: { origin: endpoint, adminToken: token },
+      payload: {
+        origin: endpoint,
+        adminToken: token,
+        identity: { nodeId: remote.node_id, publicKey: remote.public_key },
+      },
+    })
+    const replacementUrl = 'https://other-coworker.example.test'
+    await expect(
+      workbench.call('workbench.saveRemote', { url: replacementUrl, adminToken: token }, signal),
+    ).rejects.toMatchObject({ code: 'remote_identity_changed' })
+    expect(request).toHaveBeenCalledTimes(1)
+    const updatedToken = `${token}-updated`
+    await workbench.call(
+      'workbench.saveRemote',
+      { url: endpoint, adminToken: updatedToken },
+      signal,
+    )
+    const differentIdentity = await createImNodeIdentity({ actors: ['main'] })
+    const differentCode = await encodePairingBundle(
+      await buildImA2aAgentCard({
+        identity: differentIdentity,
+        name: 'changed identity',
+        url: `${endpoint}/a2a`,
+      }),
+    )
+    request.mockImplementation(async () => Response.json({ pairing_code: differentCode }))
+    await expect(
+      workbench.call('workbench.saveRemote', { url: endpoint, adminToken: token }, signal),
+    ).rejects.toMatchObject({ code: 'remote_identity_changed' })
+    await expect(
+      workbench.call('workbench.pair', { target: 'remote' }, signal),
+    ).rejects.toMatchObject({ code: 'remote_identity_changed' })
+    expect(addPairing).not.toHaveBeenCalled()
+    await expect(credentials.readRecord()).resolves.toMatchObject({
+      payload: { adminToken: updatedToken, identity: { nodeId: remote.node_id } },
     })
     const added = (await workbench.call(
       'workbench.addInstance',
@@ -407,6 +460,7 @@ it('stores an authenticated remote binding without exposing the token or claimin
       signal,
     )) as WorkbenchStatus
     const second = added.instances!.find((row) => row.name === 'Remote second')!.id
+    expect(added.createdInstanceId).toBe(second)
     const secondEndpoint = 'https://second.example.test'
     const secondToken = 'fake-owner-token-second'
     const secondIdentity = await createImNodeIdentity({ actors: ['main'] })
@@ -437,9 +491,23 @@ it('stores an authenticated remote binding without exposing the token or claimin
     expect(JSON.stringify(combined)).not.toContain(secondToken)
     await workbench.call('workbench.removeInstance', { instanceId: second }, signal)
     expect(await credentials.readRecord()).toMatchObject({
-      payload: { origin: endpoint, adminToken: token },
+      payload: { origin: endpoint, adminToken: updatedToken },
     })
-    await workbench.call('workbench.removeRemote', {}, signal)
+    await expect(
+      workbench.call(
+        'workbench.removeRemote',
+        { expected: { origin: replacementUrl, nodeId: remote.node_id } },
+        signal,
+      ),
+    ).rejects.toMatchObject({ code: 'remote_binding_changed' })
+    await expect(credentials.readRecord(legacyKey)).resolves.toMatchObject({
+      payload: { adminToken: updatedToken },
+    })
+    await workbench.call(
+      'workbench.removeRemote',
+      { expected: { origin: endpoint, nodeId: remote.node_id } },
+      signal,
+    )
     await expect(credentials.readRecord()).resolves.toBeUndefined()
     await expect(workbench.call('workbench.status', {}, signal)).resolves.not.toHaveProperty(
       'remote',

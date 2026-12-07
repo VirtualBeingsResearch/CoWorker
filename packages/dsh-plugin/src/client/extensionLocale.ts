@@ -290,6 +290,22 @@ const entries = {
   'workbench.remoteUrl': ['CoWorker HTTPS origin', 'CoWorker HTTPS 源地址'],
   'workbench.remoteAdminToken': ['CoWorker Admin token', 'CoWorker 管理令牌'],
   'workbench.saveRemote': ['Connect', '连接'],
+  'workbench.updateRemoteToken': ['Update Admin token', '更新管理令牌'],
+  'workbench.confirmDisconnect': [
+    'Disconnect {name}? This removes management access and keeps IM pairings.',
+    '断开 {name} 的连接？管理权限将被移除，即时消息配对将保留。',
+  ],
+  'workbench.confirmDisconnectAction': ['Disconnect', '断开连接'],
+  'workbench.remoteNodeId': ['Pinned IM node ID', '已绑定的 IM 节点 ID'],
+  'workbench.instanceActionFailed': ['Action failed', '操作失败'],
+  'workbench.error.remote_binding_changed': [
+    'The binding changed. Review the current connection before disconnecting.',
+    '连接已变更。请核对当前连接后再断开。',
+  ],
+  'workbench.error.remote_identity_changed': [
+    'The remote node differs from the saved binding. To connect a different node, disconnect this binding first.',
+    '远程节点与已有绑定不一致。如需连接其他节点，请先断开此绑定。',
+  ],
   'workbench.removeRemote': ['Remove management access', '移除管理权限'],
   'workbench.remoteHelp': [
     'Connect an instance you administer. Removing management access keeps existing IM peers. To pair, set COWORKER_DSH_IM_ENDPOINT to this node’s reachable HTTPS /a2a endpoint and restart DSH.',
