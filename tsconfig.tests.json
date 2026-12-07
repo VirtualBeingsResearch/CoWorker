@@ -28,6 +28,5 @@
     "packages/conformance/vitest.config.ts",
     "scripts/**/*.ts",
     "vitest.config.ts"
-  ],
-  "exclude": ["packages/dsh-plugin/test/**"]
+  ]
 }

@@ -63,16 +63,12 @@ For an individual, she is a companion who stays present. For a team, she becomes
 
 ## One runtime, multiple ways in
 
-Identity, memory, tasks, and tools all live in the same local-first runtime. Web, the DSH plugin, and communication channels are complementary ways to observe Coworker, care for her, and work with her.
+Identity, memory, tasks, and tools all live in the same local-first runtime. Web and communication channels are complementary ways to observe Coworker, care for her, and work with her.
 
 | Surface | Best for |
 |---|---|
 | **Web identity page and Care Station** | Review identity, current state, memory, Skills, models, and runtime activity, and handle day-to-day configuration. |
-| **DeepSeek Harness (DSH) plugin** | Use Coworker, Sprite Rooms, local agents, and an E2EE Relay inside DSH Desktop/Web while keeping identities and conversations distinct. |
-| **APIs, WeCom, and file channels** | Bring persistent context and execution into existing tools, services, and automation. |
-
-> The DSH plugin supports both remote E2EE Relay connections and an isolated local subprocess. See
-> the [DSH plugin guide](docs/channels/dsh-plugin.en.md) to install and use it.
+| **APIs, WeCom, Telegram, and file channels** | Bring persistent context and execution into existing tools, services, and automation. |
 
 <details>
 <summary><strong>See Web usage and runtime details</strong></summary>
@@ -257,8 +253,7 @@ curl -X POST http://127.0.0.1:8000/messages \
 </details>
 
 From there, use the [Web management console](docs/guides/README.en.md) to refine
-the setup, install the [DeepSeek Harness (DSH) plugin](docs/channels/dsh-plugin.en.md) to
-work with Coworker and local agents, or connect your own tools through
+the setup, or connect your own tools through
 [API and Channels](docs/channels/api-and-channels.en.md).
 
 > [!TIP]
@@ -296,9 +291,8 @@ data, cleanup scope, and deployment boundaries.
 | [Configuration and models](docs/operations/configuration.en.md) | Environment variables, providers, models, and multi-instance configuration |
 | [Data and trust boundaries](docs/architecture/data-boundaries.en.md) | Local storage, external services, permissions, and cleanup |
 | [API and communication channels](docs/channels/api-and-channels.en.md) | REST, SSE, WebSocket, and file messages |
-| [DeepSeek Harness (DSH) plugin](docs/channels/dsh-plugin.en.md) | Coworker, Rooms, local agents, and E2EE Relay inside DSH Desktop/Web |
-| [Troubleshooting](docs/operations/troubleshooting.en.md) | Diagnostic order for the service, models, memory, DSH plugin, Relay, and containers |
-| [Self-hosted Relay](docs/operations/relay.en.md) | End-to-end encrypted DSH plugin access from a private network; deployment, pairing, backup, and operations |
+| [Troubleshooting](docs/operations/troubleshooting.en.md) | Diagnostic order for the service, models, memory, Relay, and containers |
+| [Self-hosted Relay](docs/operations/relay.en.md) | End-to-end encrypted remote access from a private network; deployment, pairing, backup, and operations |
 | [Core concepts and capabilities](docs/architecture/concepts.en.md) | Tools, directories, memory tree, restart recovery, and memory palaces |
 | [Development guide](docs/development/development.en.md) | Local development and checks |
 

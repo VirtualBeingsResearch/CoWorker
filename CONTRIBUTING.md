@@ -54,12 +54,10 @@ npm ci --prefix web
 # TypeScript 运行时与维护脚本
 pnpm run version:check
 pnpm run build
-pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist
 pnpm run typecheck
 pnpm run lint
 pnpm run format:check
 pnpm test
-pnpm test packages/dsh-plugin/test/
 pnpm run conformance
 
 # 容器 Python 锁文件（修改 pyproject.toml 时）

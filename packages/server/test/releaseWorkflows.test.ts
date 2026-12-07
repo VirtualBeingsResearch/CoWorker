@@ -14,7 +14,6 @@ const WORKFLOWS = [
   'ci.yml',
   'container-release.yml',
   'draft-release.yml',
-  'dsh-plugin-release.yml',
   'prepare-release.yml',
   'relay-release.yml',
   'release.yml',
@@ -53,7 +52,7 @@ describe('CI and Release GitHub Workflows', () => {
     expect(ci).toContain('packages/server/public')
     expect(ci).toContain('pnpm run version:check')
     expect(ci).toContain('pnpm run build')
-    expect(ci).toContain('pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist')
+    expect(ci).not.toContain('dsh-plugin-coworker')
     expect(ci).toContain('pnpm run typecheck')
     expect(ci).toContain('pnpm test')
     expect(ci).toContain('pnpm run conformance')
@@ -75,7 +74,8 @@ describe('CI and Release GitHub Workflows', () => {
     expect(workflow).toContain('gh workflow run ci.yml --repo "$GITHUB_REPOSITORY"')
     expect(workflow).toContain('Refusing generated change outside the version file allowlist')
     expect(workflow).toContain('packages/server/package.json')
-    expect(workflow).toContain('packages/dsh-plugin/package.json')
+    expect(workflow).toContain('packages/im-proto/package.json')
+    expect(workflow).not.toContain('packages/dsh-plugin/package.json')
     expect(workflow).not.toContain('Cargo.toml')
     expect(workflow).not.toContain('apps/coworker-desktop')
     expect(workflow).toContain('Build CoWorker Release Draft')
@@ -96,7 +96,7 @@ describe('CI and Release GitHub Workflows', () => {
     expect(workflow).not.toContain('notarize_macos')
   })
 
-  it('release.yml publishes the reviewed draft and triggers container, Relay, and DSH plugin releases', () => {
+  it('release.yml publishes the reviewed draft and triggers container and Relay releases', () => {
     const workflow = workflowText('release.yml')
     expect(workflow).toContain('description: "Release tag to publish')
     expect(workflow).toContain('Expected a release draft for')
@@ -113,7 +113,7 @@ describe('CI and Release GitHub Workflows', () => {
     expect(workflow).toContain('pnpm exec tsx scripts/finalize_changelog.ts')
     expect(workflow).toContain('gh workflow run container-release.yml')
     expect(workflow).toContain('gh workflow run relay-release.yml')
-    expect(workflow).toContain('dsh-plugin-release.yml')
+    expect(workflow).not.toContain('dsh-plugin-release.yml')
     expect(workflow).toContain('--ref "$RELEASE_TAG"')
     expect(workflow.indexOf('-F draft=false')).toBeLessThan(
       workflow.indexOf('gh workflow run container-release.yml'),

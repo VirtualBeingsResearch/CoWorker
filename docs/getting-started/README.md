@@ -185,8 +185,6 @@ curl -X POST http://127.0.0.1:8000/messages \
 ## 7. 选择进入方式
 
 - 日常照看和配置：继续使用 Web 身份主页与管理后台。
-- 在 DSH Desktop/Web 中使用搭档、群聊与本地智能体：安装
-  [DSH 插件](../channels/dsh-plugin.md)。
 - 程序或自动化接入：使用 [API 与通信入口](../channels/api-and-channels.md)。
 - 个人微信接入：使用[微信 Claw](../channels/weixin-claw.md)。
 - 公网远程接入：先部署[自托管 Relay](../operations/relay.md)。

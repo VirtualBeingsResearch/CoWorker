@@ -1,14 +1,12 @@
-# Desktop/Workbench Protocol and the DSH Plugin
+# Desktop/Workbench Protocol
 
 [中文](desktop.md) · English
 
 [← Back to Development and Collaboration](README.en.md)
 
 > The legacy Coworker Desktop (the Tauri/Rust installer, automatic updates, and
-> `apps/coworker-desktop`) was removed in Phase 4.2. The official client is now
-> [`@virtualbeings/dsh-plugin-coworker`](../../packages/dsh-plugin/README.md); see the
-> [DSH Plugin guide](../channels/dsh-plugin.en.md). This page documents the workbench protocol,
-> local hosting, and release workflow that the DSH plugin reuses.
+> `apps/coworker-desktop`) and the legacy `packages/dsh-plugin` package have been removed. This
+> page documents the server-side workbench protocol, local hosting, and release workflow.
 
 ## Protocol overview
 
@@ -118,9 +116,7 @@ network.
 ```bash
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist
 pnpm test packages/channels/test/desktopBridge.test.ts packages/server/test/streamInbound.test.ts
-pnpm test packages/dsh-plugin/test/
 ```
 
 Related implementation and guides:
@@ -128,15 +124,14 @@ Related implementation and guides:
 - [`packages/channels/src/workbenchProtocol.ts`](../../packages/channels/src/workbenchProtocol.ts)
 - [`packages/channels/src/desktopDispatcher.ts`](../../packages/channels/src/desktopDispatcher.ts)
 - [`packages/server/src/streamHub.ts`](../../packages/server/src/streamHub.ts)
-- [DSH Plugin guide](../channels/dsh-plugin.en.md)
 - [Relay protocol](../operations/relay-protocol.en.md)
 
 ## Versioning and releases
 
 The root `VERSION` file is the single product version source. The root `package.json`, every
-`packages/*/package.json` (including `packages/dsh-plugin/package.json`), `pyproject.toml`,
-`uv.lock`, `web/package.json`, and `web/package-lock.json` must match it. The repository no longer
-contains a Rust workspace, Tauri configuration, or desktop installers.
+`packages/*/package.json`, `pyproject.toml`, `uv.lock`, `web/package.json`, and
+`web/package-lock.json` must match it. The repository no longer contains a Rust workspace, Tauri
+configuration, or desktop installers.
 
 ```bash
 pnpm run version:bump -- 0.2.0
@@ -149,9 +144,7 @@ Release flow:
 2. Run `Build CoWorker Release Draft` and review the notes under the `release-candidate-vX.Y.Z`
    draft.
 3. Run `Publish CoWorker Release` to create the immutable tag and publish the draft.
-4. The final tag triggers
-   [`dsh-plugin-release.yml`](../../.github/workflows/dsh-plugin-release.yml) for npm and the
-   prebuilt branch; the publish workflow also starts
+4. The publish workflow starts
    [`container-release.yml`](../../.github/workflows/container-release.yml) and
    [`relay-release.yml`](../../.github/workflows/relay-release.yml).
 

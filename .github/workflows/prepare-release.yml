@@ -116,8 +116,8 @@ jobs:
             packages/conformance/package.json \
             packages/contracts/package.json \
             packages/core/package.json \
-            packages/dsh-plugin/package.json \
             packages/i18n/package.json \
+            packages/im-proto/package.json \
             packages/memory/package.json \
             packages/migrate/package.json \
             packages/server/package.json \

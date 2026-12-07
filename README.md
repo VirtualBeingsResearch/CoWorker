@@ -62,16 +62,12 @@
 
 ## 一个运行时，多种进入方式
 
-身份、记忆、任务和工具都运行在同一个本地优先运行时中；Web、DSH 插件与通信入口只是观察她、照看她或与她协作的不同方式。
+身份、记忆、任务和工具都运行在同一个本地优先运行时中；Web 与各通信入口只是观察她、照看她或与她协作的不同方式。
 
 | 入口 | 适合做什么 |
 |---|---|
 | **Web 身份主页与照看室** | 查看身份、当前状态、记忆、Skill、模型和运行动态，并完成日常配置。 |
-| **DeepSeek Harness (DSH) 插件** | 在 DSH Desktop/Web 中使用搭档、精灵群聊、本地智能体与 E2EE Relay，并保持身份和对话边界。 |
-| **API、企业微信与文件通道** | 把持续上下文和执行能力接入已有工具、服务与自动化流程。 |
-
-> DSH 插件支持远程 E2EE Relay 与本机子进程两种连接方式；安装与使用见
-> [DSH 插件指南](docs/channels/dsh-plugin.md)。
+| **API、企业微信、Telegram 与文件通道** | 把持续上下文和执行能力接入已有工具、服务与自动化流程。 |
 
 <details>
 <summary><strong>查看 Web 用量与运行明细</strong></summary>
@@ -243,8 +239,7 @@ curl -X POST http://127.0.0.1:8000/messages \
 
 </details>
 
-接下来可以进入 [Web 管理后台](docs/guides/README.md)完善配置，安装
-[DeepSeek Harness (DSH) 插件](docs/channels/dsh-plugin.md) 使用搭档与本地智能体，或通过
+接下来可以进入 [Web 管理后台](docs/guides/README.md)完善配置，或通过
 [API 与通信入口](docs/channels/api-and-channels.md) 接入自己的工具。
 
 > [!TIP]
@@ -279,9 +274,8 @@ curl -X POST http://127.0.0.1:8000/messages \
 | [配置与模型](docs/operations/configuration.md) | 环境变量、Provider、模型与多实例配置 |
 | [数据与信任边界](docs/architecture/data-boundaries.md) | 本地存储、外部服务、权限与数据清理 |
 | [API 与通信入口](docs/channels/api-and-channels.md) | REST、SSE、WebSocket 与文件消息 |
-| [DeepSeek Harness (DSH) 插件](docs/channels/dsh-plugin.md) | 在 DSH Desktop/Web 中连接搭档、群聊、本地智能体与 E2EE Relay |
-| [故障排查](docs/operations/troubleshooting.md) | 服务、模型、记忆、DSH 插件、Relay 与容器的检查顺序 |
-| [自托管中继（Relay）](docs/operations/relay.md) | 通过端到端加密从内网提供 DSH 插件通信、部署、配对、备份与运维 |
+| [故障排查](docs/operations/troubleshooting.md) | 服务、模型、记忆、Relay 与容器的检查顺序 |
+| [自托管中继（Relay）](docs/operations/relay.md) | 通过端到端加密从内网提供远程访问、部署、配对、备份与运维 |
 | [核心概念与能力](docs/architecture/concepts.md) | 工具、目录、记忆树、重启恢复与记忆宫殿 |
 | [开发指南](docs/development/development.md) | 本地开发与检查 |
 

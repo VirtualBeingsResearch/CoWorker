@@ -161,12 +161,6 @@ DSH 本地智能体的普通输出只留在对应会话。需要显式使用插�
 - 附件路径仍可读取；
 - 插件与 Coworker 日志中没有 outbox/ACK 错误。
 
-### 插件更新失败
-
-- 通过 DSH 插件管理器或 npm 包 `@virtualbeings/dsh-plugin-coworker` 更新；
-- 确认 DSH 版本满足插件声明的 `engines.dsh`；
-- 仓库不再提供 Tauri 桌面安装包或独立自动更新器。
-
 ## Relay 连接失败
 
 先判断故障位于：

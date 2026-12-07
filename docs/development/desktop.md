@@ -1,13 +1,11 @@
-# Desktop/Workbench 协议与 DSH 插件
+# Desktop/Workbench 协议
 
 中文 · [English](desktop.en.md)
 
 [← 返回开发与协作](README.md)
 
-> 旧的 Coworker Desktop（Tauri/Rust 桌面安装包、自动更新与 `apps/coworker-desktop`）已在
-> Phase 4.2 移除。当前官方入口是
-> [`@virtualbeings/dsh-plugin-coworker`](../../packages/dsh-plugin/README.md)，使用说明见
-> [DSH 插件](../channels/dsh-plugin.md)。本页保留 DSH 插件复用的工作台协议、本地托管和发布说明。
+> 旧的 Coworker Desktop（Tauri/Rust 桌面安装包、自动更新与 `apps/coworker-desktop`）以及旧版
+> `packages/dsh-plugin` 均已移除。本页记录服务端保留的工作台协议、本地托管和发布说明。
 
 ## 协议概览
 
@@ -104,9 +102,7 @@ Node.js 宿主可以调用 `@coworker/server` 导出的 `launchLocalCoworker()` 
 ```bash
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist
 pnpm test packages/channels/test/desktopBridge.test.ts packages/server/test/streamInbound.test.ts
-pnpm test packages/dsh-plugin/test/
 ```
 
 相关实现与说明：
@@ -114,15 +110,13 @@ pnpm test packages/dsh-plugin/test/
 - [`packages/channels/src/workbenchProtocol.ts`](../../packages/channels/src/workbenchProtocol.ts)
 - [`packages/channels/src/desktopDispatcher.ts`](../../packages/channels/src/desktopDispatcher.ts)
 - [`packages/server/src/streamHub.ts`](../../packages/server/src/streamHub.ts)
-- [DSH 插件使用说明](../channels/dsh-plugin.md)
 - [Relay 协议](../operations/relay-protocol.md)
 
 ## 版本与发布
 
-根目录 `VERSION` 是唯一产品版本源。根 `package.json`、`packages/*/package.json`
-（包括 `packages/dsh-plugin/package.json`）、`pyproject.toml`、`uv.lock`、`web/package.json`
-与 `web/package-lock.json` 必须与它一致。仓库不再包含 Rust workspace、Tauri 配置或桌面
-安装包。
+根目录 `VERSION` 是唯一产品版本源。根 `package.json`、`packages/*/package.json`、
+`pyproject.toml`、`uv.lock`、`web/package.json` 与 `web/package-lock.json` 必须与它一致。
+仓库不再包含 Rust workspace、Tauri 配置或桌面安装包。
 
 ```bash
 pnpm run version:bump -- 0.2.0
@@ -134,8 +128,7 @@ pnpm run version:check
 1. 从默认分支运行 `Prepare CoWorker Release`，合入版本准备 PR；
 2. 运行 `Build CoWorker Release Draft`，用 `release-candidate-vX.Y.Z` 草稿审核发布说明；
 3. 运行 `Publish CoWorker Release`，创建正式 tag 并公开草稿；
-4. 正式 tag 触发 [`dsh-plugin-release.yml`](../../.github/workflows/dsh-plugin-release.yml)
-   发布 npm 包与预构建分支；发布流程同时启动
+4. 发布流程同时启动
    [`container-release.yml`](../../.github/workflows/container-release.yml) 与
    [`relay-release.yml`](../../.github/workflows/relay-release.yml)。
 

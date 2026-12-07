@@ -288,6 +288,5 @@ jobs:
             echo "### Release hand-off"
             echo
             echo "- Published GitHub release \`$RELEASE_TAG\`."
-            echo "- The tag push starts \`dsh-plugin-release.yml\` for npm and the prebuilt \`dsh-plugin\` branch."
             echo "- Container images and Relay binaries are started explicitly by this workflow."
           } >> "$GITHUB_STEP_SUMMARY"

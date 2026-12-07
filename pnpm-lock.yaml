@@ -119,74 +119,6 @@ importers:
         specifier: ^0.35.5
         version: 0.35.5(@types/node@24.19.4)
 
-  packages/dsh-plugin:
-    dependencies:
-      '@coworker/core':
-        specifier: workspace:*
-        version: link:../core
-      '@coworker/server':
-        specifier: workspace:*
-        version: link:../server
-      '@earendil-works/pi-ai':
-        specifier: ^1.6.1
-        version: 1.6.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.7)
-      '@hono/node-server':
-        specifier: ^2.1.11
-        version: 2.1.11(hono@4.13.22)
-      '@mozilla/readability':
-        specifier: ^0.6.0
-        version: 0.6.0
-      '@virtualbeings/im-proto':
-        specifier: workspace:*
-        version: link:../im-proto
-      croner:
-        specifier: ^11.0.1
-        version: 11.0.1
-      grammy:
-        specifier: ^1.35.0
-        version: 1.48.0
-      hono:
-        specifier: ^4.7.10
-        version: 4.13.22
-      linkedom:
-        specifier: ^0.18.9
-        version: 0.18.15
-      qrcode:
-        specifier: ^1.5.4
-        version: 1.5.4
-      smol-toml:
-        specifier: ^1.3.3
-        version: 1.9.1
-      turndown:
-        specifier: ^7.2.0
-        version: 7.2.5
-      ws:
-        specifier: ^8.18.0
-        version: 8.23.0
-      yaml:
-        specifier: ^2.7.1
-        version: 2.9.1
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@types/react':
-        specifier: ^18.3.12
-        version: 18.3.32
-      '@types/ws':
-        specifier: ^8.18.1
-        version: 8.18.2
-      esbuild:
-        specifier: ^0.28.2
-        version: 0.28.2
-    optionalDependencies:
-      playwright:
-        specifier: ^1.52.0
-        version: 1.65.1
-      sharp:
-        specifier: ^0.35.5
-        version: 0.35.5(@types/node@24.19.4)
-
   packages/i18n:
     dependencies:
       '@coworker/contracts':
@@ -1015,14 +947,8 @@ packages:
   '@types/node@24.19.4':
     resolution: {integrity: sha512-s04odlR3ksJrLu7QLi+pddkWLD0RmSbcP9KuWn2/ozQKAp/YgwBC/6x9kJj8yAzZnGPfxePm7zm7nysVPCRagw==}
 
-  '@types/prop-types@15.7.14':
-    resolution: {integrity: sha512-gNMvNH49DJ7OJYv+KAKn0Xp45p8PLl6zo2YnvDIbTd4J6MER2BmWN49TG7n9LvkyihINxeKW8+3bfS2yDC9dzQ==}
-
   '@types/qrcode@1.5.6':
     resolution: {integrity: sha512-te7NQcV2BOvdj2b1hCAHzAoMNuj65kNBMz0KBaxM6c3VGBOhU0dURQKOtH8CFNI/dsKkwlv32p26qYQTWoB5bw==}
-
-  '@types/react@18.3.32':
-    resolution: {integrity: sha512-hKTeN+STHjfr2eS1uLImPsGpmIQD5SD8DUTQ+14zSne5CTwRpYh25ggOKG/pFIs2r0JmNYrSv4ZqIL07ipSvOA==}
 
   '@types/retry@0.12.0':
     resolution: {integrity: sha512-wWKOClTTiizcZhXnPY4wikVAwmdYHp8q6DmC+EJUzAMsycb7HB32Kh9RN4+0gExjmPmZSAQjgURXIGATPegAvA==}
@@ -1234,9 +1160,6 @@ packages:
   cssomnom@0.1.12:
     resolution: {integrity: sha512-nlsLjRxRN2RPomw3r+e+oD3KQBbEbKK0+oBUATbodf5N38FlOMg/5nqV0CdClNvpVsjFLikD63H6dgKTgeuuUg==}
     engines: {node: '>=20.0.0'}
-
-  csstype@3.2.4:
-    resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
 
   data-uri-to-buffer@4.0.1:
     resolution: {integrity: sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A==}
@@ -2713,16 +2636,9 @@ snapshots:
     dependencies:
       undici-types: 7.24.6
 
-  '@types/prop-types@15.7.14': {}
-
   '@types/qrcode@1.5.6':
     dependencies:
       '@types/node': 22.20.7
-
-  '@types/react@18.3.32':
-    dependencies:
-      '@types/prop-types': 15.7.14
-      csstype: 3.2.4
 
   '@types/retry@0.12.0': {}
 
@@ -2967,8 +2883,6 @@ snapshots:
   css-what@8.0.0: {}
 
   cssomnom@0.1.12: {}
-
-  csstype@3.2.4: {}
 
   data-uri-to-buffer@4.0.1: {}
 

@@ -89,6 +89,7 @@ describe('remote room.create (Owner ≠ Host)', () => {
       room_id: view!.room_id,
       host_node_id: identities.coworker.node_id,
       speaker_actor: 'default',
+      speaker_name: 'Owner',
       content: 'hello from the owner',
       client_msg_id: 'client-1',
     })

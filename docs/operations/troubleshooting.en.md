@@ -194,13 +194,6 @@ Ordinary local-agent output stays in the DSH conversation. Use the plugin's
 - attachment paths remain readable;
 - plugin and Coworker logs contain no outbox or ACK failure.
 
-### The plugin update fails
-
-- Update through the DSH plugin manager or the
-  `@virtualbeings/dsh-plugin-coworker` npm package.
-- Confirm the DSH version satisfies the plugin's declared `engines.dsh`.
-- The repository no longer ships a Tauri desktop installer or a separate automatic updater.
-
 ## Relay connection fails
 
 First locate the failing side:

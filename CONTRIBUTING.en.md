@@ -57,12 +57,10 @@ Run the checks relevant to the files you changed. Pull requests run all of these
 # TypeScript runtime & scripts
 pnpm run version:check
 pnpm run build
-pnpm --filter @virtualbeings/dsh-plugin-coworker run build:dist
 pnpm run typecheck
 pnpm run lint
 pnpm run format:check
 pnpm test
-pnpm test packages/dsh-plugin/test/
 pnpm run conformance
 
 # Container Python dependency lockfile (when pyproject.toml changes)

@@ -211,8 +211,6 @@ restart-required settings.
 
 - Daily care and configuration: continue with the Web identity page and
   management console.
-- Coworker, Rooms, and local agents in DSH Desktop/Web: install the
-  [DSH plugin](../channels/dsh-plugin.en.md).
 - Programs and automation: use [API and Channels](../channels/api-and-channels.en.md).
 - Personal WeChat: use [Weixin Claw](../channels/weixin-claw.en.md).
 - Remote access over the public internet: deploy a
