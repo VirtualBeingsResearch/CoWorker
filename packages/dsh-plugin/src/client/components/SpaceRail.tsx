@@ -9,15 +9,14 @@ import type { CoworkerStore } from '../store.js'
 import type { CoworkerUiState } from '../types.js'
 import { roomAddress } from '../imViews.js'
 import { roomLabel } from '../navigation.js'
-import { BellIcon, Button, GuideIcon, IconButton, SpaceIcon } from './ui.js'
+import { BellIcon, Button, IconButton, SpaceIcon } from './ui.js'
 import type { Translate } from './chat/shared.js'
 
 /**
  * The former standalone rail, merged into the single sidebar column per the
- * room design's adaptive merge (§6.1): a compact toolbar (home, inbox,
- * global settings, guide, new) followed by the joined-spaces section. Every
- * control is a DSH primitive — tooltip'd ghost icon buttons for the toolbar
- * and ghost buttons for the space rows.
+ * room design's adaptive merge (§6.1): a compact toolbar (home, inbox, node
+ * settings, teammate settings, new room) followed by the joined-spaces
+ * section. The guide lives in the dismissible slot at the sidebar bottom.
  */
 export function SpaceRail({
   t,
@@ -74,12 +73,6 @@ export function SpaceRail({
           state.view === 'settings',
           () => actions.setView('settings'),
           <IconSlidersTwoOutlineRegular size={16} />,
-        )}
-        {tool(
-          t('guide.title'),
-          state.view === 'guide',
-          () => actions.setView('guide'),
-          <GuideIcon size={16} />,
         )}
         <span className="cw-rail-spacer" />
         {tool(t('nav.newRoom'), false, onCreate, <IconPlusOutlineRegular size={16} />)}
