@@ -8,7 +8,6 @@ const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf
 const dist = path.join(root, 'dist')
 const bundle = path.join(dist, 'bundle')
 const icon = await readFile(path.join(root, '../../web/public/favicon.png'))
-const coworkerIconUrl = `data:image/png;base64,${icon.toString('base64')}`
 const common = { absWorkingDir: root, bundle: true, legalComments: 'linked', write: false }
 
 const [host, client] = await Promise.all([
@@ -32,7 +31,6 @@ const [host, client] = await Promise.all([
     format: 'cjs',
     jsx: 'automatic',
     external: ['react', 'react/jsx-runtime'],
-    define: { __COWORKER_ICON_URL__: JSON.stringify(coworkerIconUrl) },
     outfile: 'dist/client.js',
   }),
 ])
