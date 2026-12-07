@@ -17,6 +17,14 @@ export function SpaceOverview(props: {
   const [kind, setKind] = React.useState<'group' | 'channel'>('group')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [previewTag, setPreviewTag] = React.useState('')
+  /** Which rooms a member holding only the previewed tag would see. */
+  const tagVisible = (child: { access_tags: string[]; tag_match_mode: 'any' | 'all' }): boolean => {
+    if (!previewTag || child.access_tags.length === 0) return true
+    return child.tag_match_mode === 'all'
+      ? child.access_tags.every((id) => id === previewTag)
+      : child.access_tags.includes(previewTag)
+  }
   const manage = async (endpoint: string, payload: Record<string, unknown>): Promise<void> => {
     if (busy) return
     setBusy(true)
@@ -43,7 +51,21 @@ export function SpaceOverview(props: {
         ) : null}
       </div>
       <section style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div className="cw-sidebar-heading">{t('room.spaceRooms')}</div>
+        <div className="cw-guide-section-head">
+          <div className="cw-sidebar-heading">{t('room.spaceRooms')}</div>
+          {room.role !== 'member' && room.visible_rooms.length > 0 ? (
+            <Select
+              size="sm"
+              value={previewTag}
+              ariaLabel={t('room.tagPreview')}
+              options={[
+                { value: '', label: t('room.tagPreviewAll') },
+                ...room.tags.map((tag) => ({ value: tag.tag_id, label: tag.name })),
+              ]}
+              onChange={setPreviewTag}
+            />
+          ) : null}
+        </div>
         {room.visible_rooms.length === 0 ? (
           <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>
             {t('chat.empty')}
@@ -52,7 +74,12 @@ export function SpaceOverview(props: {
           room.visible_rooms.map((child) => (
             <div
               key={`${child.host_node_id}:${child.room_id}`}
-              style={{ display: 'flex', gap: 6, alignItems: 'center' }}
+              style={{
+                display: 'flex',
+                gap: 6,
+                alignItems: 'center',
+                opacity: tagVisible(child) ? undefined : 0.4,
+              }}
             >
               <Button small variant="ghost" onClick={() => onOpenRoom?.(child.room_id)}>
                 {child.name}

@@ -186,5 +186,7 @@ export interface CoworkerUiState {
   activeSpace: string | null
   shellRail: 'home' | 'dm' | 'rooms' | 'inbox' | 'settings'
   activePeer: string | null
+  /** Room scope of the current member DM; empty for direct peer DMs. */
+  activePeerRoomId: string | null
   dms: Record<string, DmMessage[]>
 }

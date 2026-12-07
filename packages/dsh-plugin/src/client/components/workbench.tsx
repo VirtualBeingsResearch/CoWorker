@@ -1,8 +1,19 @@
 import * as React from 'react'
+import { IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { roomAddress, type HumanRoomView, type HumanRoomKind } from '../imViews.js'
 import type { CoworkerStore } from '../store.js'
 import type { CoworkerUiState } from '../types.js'
-import { Button, EmptyState, ErrorBanner, Field, Modal, Select, TextInput } from './ui.js'
+import {
+  Button,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  Modal,
+  Select,
+  ShieldCheckIcon,
+  Spinner,
+  TextInput,
+} from './ui.js'
 import { CoworkerSettings } from './settings.js'
 import { PeerNetworkSettings } from './peerSettings.js'
 import { GuideView, GettingStartedChecklist } from './chat/GuideView.js'
@@ -109,6 +120,9 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
       <div className="cw-dm-pane">
         <header className="cw-dm-header">
           <strong className="cw-dm-header-title">{peerName}</strong>
+          <span className="cw-dm-e2ee" title={t('room.dmE2ee')}>
+            <ShieldCheckIcon size={13} />
+          </span>
         </header>
         <div className="cw-dm-messages cw-scroll">
           {(state.dms[state.activePeer] ?? []).map((msg) => (
@@ -153,23 +167,35 @@ export function CoworkerWorkbench({ t, useCoworker, actions }: WorkbenchProps): 
         refresh={refresh}
         onOpenRoom={open}
         initialMode={manage ? 'settings' : undefined}
+        onOpenMemberDm={(nodeId) => actions.selectPeer(nodeId, room.room_id)}
       />
     )
   } else if (!state.ready)
     body = (
-      <EmptyState>
-        <Button onClick={() => void actions.loadBaseline()}>
-          {state.loading ? t('common.loading') : t('common.retry')}
-        </Button>
-      </EmptyState>
+      <div className="cw-boot">
+        {state.loading ? <Spinner /> : null}
+        {!state.loading ? (
+          <Button onClick={() => void actions.loadBaseline()}>{t('common.retry')}</Button>
+        ) : (
+          <span>{t('common.loading')}</span>
+        )}
+      </div>
     )
   else if (!state.userProfile.prompted) body = <OnboardingCard {...common} />
   else
     body = (
-      <>
+      <div className="cw-empty-home">
         <EmptyState>{t('nav.empty')}</EmptyState>
+        <div className="cw-empty-quick-actions" style={{ justifyContent: 'center' }}>
+          <Button primary small icon={<IconPlusOutlineRegular size={14} />} onClick={create}>
+            {t('nav.newRoom')}
+          </Button>
+          <Button small onClick={admin}>
+            {t('settings.title')}
+          </Button>
+        </div>
         {!state.userProfile.checklistDismissed && <GettingStartedChecklist {...common} />}
-      </>
+      </div>
     )
   return (
     <div className="cw-workbench" style={{ display: 'flex', height: '100%', minHeight: 0 }}>

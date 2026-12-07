@@ -26,10 +26,13 @@ export function Composer({
     [files, setFiles] = React.useState<File[]>([]),
     [busy, setBusy] = React.useState(false),
     [error, setError] = React.useState(''),
-    [status, setStatus] = React.useState('')
+    [status, setStatus] = React.useState(''),
+    [typists, setTypists] = React.useState<Array<{ key: string; name: string }>>([])
   const pending = React.useRef(false),
     retryId = React.useRef(''),
-    picker = React.useRef<HTMLInputElement>(null)
+    picker = React.useRef<HTMLInputElement>(null),
+    lastTyping = React.useRef(0),
+    typingAt = React.useRef(new Map<string, number>())
   const reset = () => {
     retryId.current = ''
     setStatus('')
@@ -38,7 +41,53 @@ export function Composer({
   const input = (value: string) => {
     reset()
     setDraft(value)
+    const now = Date.now()
+    if (value.trim() && now - lastTyping.current > 3_000) {
+      lastTyping.current = now
+      void call('im.sendTyping', scope(room)).catch(() => undefined)
+    }
   }
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return
+    const memberName = (from: string, actorId: string): string => {
+      const member = room.members.find(
+        (m) => m.node_id === from && (!actorId || m.actor === actorId),
+      )
+      return member?.actor || from
+    }
+    const onEvent = (event: Event) => {
+      const detail = (event as CustomEvent).detail as
+        { type?: string; from_node_id?: string; payload?: Record<string, unknown> } | undefined
+      if (detail?.type !== 'peer.room.typing' || !detail.from_node_id) return
+      const payload = detail.payload ?? {}
+      if (payload['room_id'] !== room.room_id || payload['host_node_id'] !== room.host_node_id)
+        return
+      if (detail.from_node_id === room.self_node_id) return
+      const actorId = String(payload['actor_id'] ?? '')
+      const key = `${detail.from_node_id}:${actorId}`
+      typingAt.current.set(key, Date.now())
+      const name = memberName(detail.from_node_id, actorId)
+      setTypists((current) =>
+        current.some((entry) => entry.key === key) ? current : [...current, { key, name }],
+      )
+    }
+    window.addEventListener('coworker:im-event', onEvent)
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      let expired = false
+      for (const [key, at] of typingAt.current)
+        if (now - at > 6_000) {
+          typingAt.current.delete(key)
+          expired = true
+        }
+      if (expired)
+        setTypists((current) => current.filter((entry) => typingAt.current.has(entry.key)))
+    }, 3_000)
+    return () => {
+      window.removeEventListener('coworker:im-event', onEvent)
+      window.clearInterval(timer)
+    }
+  }, [room.members, room.room_id, room.host_node_id, room.self_node_id])
   const allowed = canPost(room, !!root) && !root?.recalled_at
   const mention = /@([^\s@]*)$/u.exec(draft)
   const send = async () => {
@@ -84,9 +133,24 @@ export function Composer({
       setError(failureText(e))
     }
   }
-  if (!allowed) return <p role="note">{t('chat.readOnly')}</p>
+  if (!allowed) {
+    return (
+      <p role="note" className={room.kind === 'channel' ? 'cw-channel-note' : undefined}>
+        {t(
+          room.kind === 'channel' && room.post_policy === 'admins_only'
+            ? 'chat.channelReadOnly'
+            : 'chat.readOnly',
+        )}
+      </p>
+    )
+  }
   return (
     <section className="cw-composer" style={{ padding: 8 }}>
+      {typists.length > 0 ? (
+        <div className="cw-composer-typing" role="status">
+          {t('chat.typingMembers', { names: typists.map((entry) => entry.name).join(', ') })}
+        </div>
+      ) : null}
       {quote && (
         <div className="cw-composer-quote">
           <span className="cw-composer-quote-label">{t('chat.quoteReply')}</span>

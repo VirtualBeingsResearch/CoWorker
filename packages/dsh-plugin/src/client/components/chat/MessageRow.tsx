@@ -13,6 +13,7 @@ import {
   colors,
 } from '../ui.js'
 import { Markdown, markdownLabels } from '../markdown.js'
+import { MemberProfileCard } from './MemberProfileCard.js'
 import { quotePreview, type RoomPanelProps } from './roomPanels.js'
 
 export function MessageRow(
@@ -24,12 +25,14 @@ export function MessageRow(
     onScrollTo?: (messageId: string) => void
     onPreview?: (attachment: unknown) => void
     onDownload?: (attachment: unknown) => void
+    onOpenMemberDm?: (nodeId: string) => void
   },
 ): React.ReactElement {
   const { room, call, t, refresh, message } = props
   const [error, setError] = React.useState<string | null>(null)
   const [edit, setEdit] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
+  const [profileOpen, setProfileOpen] = React.useState(false)
   const labels = React.useMemo(() => markdownLabels(t), [t])
   const recalled = Boolean(message.recalled_at)
   const reply = (props.messages ?? room.messages).find(
@@ -71,7 +74,9 @@ export function MessageRow(
       data-seq={message.seq || undefined}
     >
       <header style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <strong>{speaker}</strong>
+        <button type="button" className="cw-message-speaker" onClick={() => setProfileOpen(true)}>
+          {speaker}
+        </button>
         <time dateTime={message.created_at} style={{ color: colors.labelTertiary, fontSize: 11 }}>
           {new Date(message.created_at).toLocaleTimeString([], {
             hour: '2-digit',
@@ -224,6 +229,15 @@ export function MessageRow(
           {error}
         </div>
       ) : null}
+      <MemberProfileCard
+        room={room}
+        speaker={
+          profileOpen ? { actor: message.speaker_actor, node_id: message.speaker_node_id } : null
+        }
+        t={t}
+        onClose={() => setProfileOpen(false)}
+        {...(props.onOpenMemberDm ? { onDm: props.onOpenMemberDm } : {})}
+      />
     </article>
   )
 }

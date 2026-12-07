@@ -135,6 +135,7 @@ export class CoworkerStore {
     activeSpace: null,
     shellRail: 'home',
     activePeer: null,
+    activePeerRoomId: null,
     dms: {},
   }
   private readonly listeners = new Set<() => void>()
@@ -599,9 +600,14 @@ export class CoworkerStore {
     if (!view || !Array.isArray(view.messages)) return
     this.set({ imRooms: [...this.state.imRooms.filter((r) => roomAddress(r) !== addr), view] })
   }
-  selectPeer(node_id: string): void {
+  /**
+   * Open the DM pane for a paired peer, or for a room member when `roomId` is
+   * given (the room scope authorizes the E2EE member DM on the host).
+   */
+  selectPeer(node_id: string, room_id?: string): void {
     this.set({
       activePeer: node_id,
+      activePeerRoomId: room_id ?? null,
       shellRail: 'dm',
       activeImRoom: null,
       activeSpace: null,
@@ -610,7 +616,8 @@ export class CoworkerStore {
     void this.refreshDm(node_id).catch((e) => this.failure(e))
   }
   async refreshDm(node_id: string): Promise<void> {
-    const rows = array(await this.imCall('im.listDm', { node_id }))
+    const room = this.state.activePeerRoomId
+    const rows = array(await this.imCall('im.listDm', { node_id, ...(room ? { room } : {}) }))
       .map(record)
       .map((r) => ({
         id: text(r['message_id'] ?? r['id'] ?? r['event_id']),
@@ -621,7 +628,13 @@ export class CoworkerStore {
     this.set({ dms: { ...this.state.dms, [node_id]: rows } })
   }
   async sendDm(node_id: string, content: string): Promise<void> {
-    await this.imCall('im.sendDm', { node_id, content, client_msg_id: crypto.randomUUID() })
+    const room = this.state.activePeerRoomId
+    await this.imCall('im.sendDm', {
+      node_id,
+      content,
+      client_msg_id: crypto.randomUUID(),
+      ...(room ? { room_id: room } : {}),
+    })
     await this.refreshDm(node_id)
   }
   applyEvent(type: string, raw: unknown): void {

@@ -1922,6 +1922,105 @@ export const sharedCss = `
   flex-wrap: wrap;
 }
 
+.cw-composer-typing {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.cw-channel-card {
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l4, rgba(128, 128, 128, 0.22)));
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.cw-channel-card .cw-message-actions { top: -6px; }
+.cw-channel-comments { margin-top: 2px; }
+.cw-channel-note {
+  margin: 0;
+  padding: 7px 12px;
+  border: 0.5px dashed var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.24));
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-1, #f7f8fa);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  text-align: center;
+}
+.cw-message-speaker {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.cw-message-speaker:hover { text-decoration: underline; }
+.cw-profile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cw-profile-name { font-size: 14px; line-height: 20px; }
+.cw-profile-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cw-profile-e2ee {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-state-success-primary, #2da44e);
+}
+.cw-receipt-columns {
+  display: flex;
+  gap: 14px;
+}
+.cw-receipt-column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cw-receipt-name {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-boot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+}
+.cw-empty-home {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 auto;
+  max-width: 560px;
+  width: 100%;
+}
+.cw-dm-e2ee {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dsw-alias-state-success-primary, #2da44e);
+}
+
 /* --- Modal dialogs ------------------------------------------------------- */
 
 .cw-modal-overlay {

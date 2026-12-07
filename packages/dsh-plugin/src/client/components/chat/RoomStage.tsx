@@ -18,6 +18,8 @@ import { VoiceStage } from './VoiceStage.js'
 export type RoomStageProps = RoomPanelProps & {
   onOpenRoom?: (roomId: string, hostNodeId: string) => void
   initialMode?: DrawerMode
+  /** Open the DM pane scoped to a room member (allow_member_dm). */
+  onOpenMemberDm?: (nodeId: string) => void
 }
 export function RoomStage(props: RoomStageProps): React.ReactElement {
   return (

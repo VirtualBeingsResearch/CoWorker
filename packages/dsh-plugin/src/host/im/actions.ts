@@ -615,6 +615,21 @@ export function HumanImActions(runtime: HumanImRuntime) {
           data: object(payload.data, 'data'),
         })
       }
+      case 'im.sendTyping':
+      case 'im.room.typing': {
+        const { room, view } = requireRoom(runtime, payload)
+        if (view.kind === 'space') throw new Error('wrong_room_kind')
+        const targets = uniqueTargets(
+          payload.target_node_ids ??
+            view.members.filter((m) => m.node_id !== nodeId(runtime)).map((m) => m.node_id),
+        )
+        if (!targets.length) return { sent: 0 }
+        return runtime.sendTransient(targets, 'peer.room.typing', {
+          room_id: room.room_id,
+          host_node_id: room.host_node_id,
+          actor_id: ACTOR,
+        })
+      }
       case 'im.attachment.prepare':
       case 'im.attachments.prepare': {
         const { room, view } = requireRoom(runtime, payload)
