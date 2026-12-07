@@ -42,7 +42,10 @@ pnpm run build
 In DSH `0.2.2-rc.5`, open **Plugins → Add plugin** and select the built `packages/dsh-plugin/dist/bundle`
 directory. Open **Coworker IM → Pairing** and exchange pairing bundles with **IM Network & Peers** in
 CoWorker Admin. Obtain bundles through a trusted channel. Pairing steps are visible on first use.
-Existing peers can exchange new bundles to update endpoints and advertised hosting support.
+After importing, use the result card to open a chat and confirm the other node has imported this
+node’s bundle. Existing peers can exchange new bundles to update endpoints and advertised hosting
+support. Relay, peer routes, hosted rooms, and identity backup are in the disclosure below the
+pairing form.
 
 ### Host retirement
 

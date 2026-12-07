@@ -60,9 +60,16 @@ export const styles = `
 .cwim-card > h2 { border-radius: inherit; }
 .cwim-disclosure:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .cwim-disclosure[aria-expanded='true'] svg { transform: rotate(180deg); }
-.cwim-pairing { padding: 0 16px 16px; }
-.cwim-pairing:not([hidden]), .cwim-chat { display: grid; gap: 12px; }
-.cwim-chat { padding: 14px 16px 16px; }
+.cwim-pairing-heading { display: grid; gap: 4px; padding: 16px; }
+.cwim-pairing { display: grid; gap: 16px; padding: 0 16px 16px; }
+.cwim-pairing-node > summary, .cwim-pairing-advanced > summary { cursor: pointer; }
+.cwim-pairing-node > summary { width: fit-content; color: var(--dsw-alias-label-secondary); }
+.cwim-pairing-node .cwim-identity { margin-block-start: 8px; }
+.cwim-pairing-advanced > summary { padding: 12px 16px; border-radius: inherit; }
+.cwim-pairing-advanced-body { display: grid; gap: 12px; padding: 0 16px 16px; }
+.cwim-pairing-status { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+.cwim-pairing-result { display: grid; justify-items: start; gap: 6px; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--cwi-radius); overflow-wrap: anywhere; }
+.cwim-chat { display: grid; gap: 12px; padding: 14px 16px 16px; }
 .cwim-muted { color: var(--dsw-alias-label-secondary); }
 .cwim-error { color: var(--dsw-alias-state-error-primary); }
 .cwim-identity {

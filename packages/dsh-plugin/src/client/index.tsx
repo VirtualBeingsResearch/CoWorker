@@ -913,9 +913,8 @@ function ImWorkspace({
                   api={api}
                   t={t}
                   onOpenChat={(peer) => {
-                    if (peer.actors[0]) openConversation(dmKey(peer.nodeId, peer.actors[0]))
+                    if (peer.actors[0]) openConversation(dmKey(peer.nodeId, peer.actors[0]), true)
                   }}
-                  initiallyOpen
                   onPaired={(peer) => {
                     snapshot.setData(
                       (current) =>
@@ -933,15 +932,18 @@ function ImWorkspace({
                     reloadPeers()
                   }}
                 />
-                <RelayPanel api={api} peers={peers} t={t} />
-                <PeerRoutes api={api} local={identity} peers={peers} t={t} />
-                <div className="cwr">
-                  <details className="cwr-card">
-                    <summary>{t('hostedRooms.title')}</summary>
-                    <HostedRoomsPanel call={api.invoke} {...{ t, format }} />
-                  </details>
-                </div>
-                <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
+                <details className="cwim-card cwim-pairing-advanced">
+                  <summary>{t('pairing.advanced')}</summary>
+                  <div className="cwim-pairing-advanced-body">
+                    <RelayPanel api={api} peers={peers} t={t} />
+                    <PeerRoutes api={api} local={identity} peers={peers} t={t} />
+                    <details className="cwr-card">
+                      <summary>{t('hostedRooms.title')}</summary>
+                      <HostedRoomsPanel call={api.invoke} {...{ t, format }} />
+                    </details>
+                    <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
+                  </div>
+                </details>
               </div>
             ) : pane === 'workbench' ? (
               <div className="cwim-page">
@@ -984,21 +986,19 @@ function Pairing({
   local,
   api,
   t,
-  initiallyOpen,
   onPaired,
   onOpenChat,
 }: {
   local: HumanImIdentity
   api: ImApi
   t: Translate
-  initiallyOpen: boolean
   onPaired: (peer: HumanImPeer) => void
   onOpenChat: (peer: HumanImPeer) => void
 }) {
-  const bodyId = useId()
   const title = useId()
   const inputHint = useId()
-  const [open, setOpen] = useState(initiallyOpen)
+  const importForm = useRef<HTMLFormElement>(null)
+  const resultHeading = useRef<HTMLHeadingElement>(null)
   const [showCode, setShowCode] = useState(false)
   const [code, setCode] = useState('')
   const [copyStatus, setCopyStatus] = useState<'copied' | 'copyFailed'>()
@@ -1009,6 +1009,11 @@ function Pairing({
   const copying = useRef(false)
   const pending = useRef(false)
   const tooLong = encoder.encode(code).length > MAX_PAIRING_BYTES
+  useEffect(() => {
+    if (imported && importForm.current?.contains(document.activeElement)) {
+      resultHeading.current?.focus()
+    }
+  }, [imported])
 
   async function copy() {
     const signal = scope.current?.signal
@@ -1052,49 +1057,18 @@ function Pairing({
 
   return (
     <section className="cwim-card" aria-labelledby={title}>
-      <h2 id={title}>
-        {initiallyOpen ? (
-          <span className="cwim-onboarding-title">{t('pairing.title')}</span>
-        ) : (
-          <button
-            type="button"
-            className="cwim-disclosure"
-            aria-expanded={open}
-            aria-controls={bodyId}
-            onClick={() => setOpen((value) => !value)}
-          >
-            {t('pairing.title')}
-            <Chevron />
-          </button>
-        )}
-      </h2>
-      <div id={bodyId} hidden={!initiallyOpen && !open} className="cwim-pairing">
+      <header className="cwim-pairing-heading">
+        <h1 id={title}>{t('pairing.title')}</h1>
         <p className="cwim-muted">{t('pairing.description')}</p>
-        <h3>{t('pairing.thisNode')}</h3>
-        <dl className="cwim-identity">
-          <div>
-            <dt>{t('pairing.nodeId')}</dt>
-            <dd>
-              <bdi>{local.nodeId}</bdi>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('pairing.actorId')}</dt>
-            <dd>
-              <bdi>{local.actorId}</bdi>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('pairing.endpoint')}</dt>
-            <dd>
-              <bdi>{local.endpoint}</bdi>
-            </dd>
-          </div>
-        </dl>
+      </header>
+      <div className="cwim-pairing">
         <ol className="cwim-steps">
           <li>
             <h3>{t('pairing.exportTitle')}</h3>
             <p className="cwim-muted">{t('pairing.exportHelp')}</p>
+            {local.endpoint.startsWith('http:') && (
+              <p className="cwim-muted">{t('pairing.localOnly')}</p>
+            )}
             <button type="button" className="cwim-button" onClick={() => void copy()}>
               {t('pairing.copy')}
             </button>
@@ -1117,7 +1091,7 @@ function Pairing({
           </li>
           <li>
             <h3>{t('pairing.importTitle')}</h3>
-            <form onSubmit={(event) => void pair(event)}>
+            <form ref={importForm} onSubmit={(event) => void pair(event)}>
               <p id={inputHint} className="cwim-muted">
                 {t('pairing.importHelp')}
               </p>
@@ -1144,7 +1118,7 @@ function Pairing({
               <button
                 type="submit"
                 className="cwim-button cwim-primary"
-                disabled={busy || !code.trim() || tooLong}
+                aria-disabled={busy || !code.trim() || tooLong}
               >
                 {t(busy ? 'pairing.importing' : 'pairing.import')}
               </button>
@@ -1158,34 +1132,54 @@ function Pairing({
                   {t(`error.${pairError}`)}
                 </p>
               )}
-              <p className="cwim-muted" role="status">
-                {imported && t('pairing.imported')}
-              </p>
-              {imported && imported.actors.length > 0 && (
-                <button className="cwim-button" type="button" onClick={() => onOpenChat(imported)}>
-                  {t('conversations.openChat')}
-                </button>
-              )}
             </form>
           </li>
         </ol>
+        <p className="cwim-pairing-status" role="status">
+          {imported && t('pairing.imported')}
+        </p>
+        {imported && (
+          <section className="cwim-pairing-result" aria-labelledby={`${title}-result`}>
+            <h2 id={`${title}-result`} ref={resultHeading} tabIndex={-1}>
+              {t('pairing.importedPeer', { name: imported.name })}
+            </h2>
+            <p className="cwim-muted">{t('pairing.imported')}</p>
+            {imported.actors.length > 0 && (
+              <button
+                className="cwim-button cwim-primary"
+                type="button"
+                onClick={() => onOpenChat(imported)}
+              >
+                {t('conversations.openChat')}
+              </button>
+            )}
+          </section>
+        )}
+        <details className="cwim-pairing-node">
+          <summary>{t('pairing.thisNode')}</summary>
+          <dl className="cwim-identity">
+            <div>
+              <dt>{t('pairing.nodeId')}</dt>
+              <dd>
+                <bdi>{local.nodeId}</bdi>
+              </dd>
+            </div>
+            <div>
+              <dt>{t('pairing.actorId')}</dt>
+              <dd>
+                <bdi>{local.actorId}</bdi>
+              </dd>
+            </div>
+            <div>
+              <dt>{t('pairing.endpoint')}</dt>
+              <dd>
+                <bdi>{local.endpoint}</bdi>
+              </dd>
+            </div>
+          </dl>
+        </details>
       </div>
     </section>
-  )
-}
-
-function Chevron() {
-  return (
-    <svg
-      height="16"
-      width="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      aria-hidden="true"
-    >
-      <path d="m4 6 4 4 4-4" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
   )
 }
 
