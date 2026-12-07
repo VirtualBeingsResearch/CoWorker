@@ -35,7 +35,7 @@ export const styles = `
 .cwr time { font-size: .84em; }
 .cwr-log { max-height: min(46vh, 38rem); min-height: 4rem; overflow: auto; overscroll-behavior: contain; }
 .cwr-room-identity { overflow-wrap: anywhere; }
-.cwr-eviction { border-inline-start: 3px solid var(--dsw-alias-label-secondary); }
+.cwr-eviction { border-inline-start: 3px solid var(--dsw-alias-state-warn-primary); }
 .cwr-channel-feed { max-height: min(56vh, 44rem); }
 .cwr-channel-feed > .cwr-list { gap: 14px; }
 .cwr-channel-feed .cwr-message { padding: 16px; gap: 12px; }

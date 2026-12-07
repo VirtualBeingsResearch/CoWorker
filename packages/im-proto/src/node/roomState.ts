@@ -103,6 +103,8 @@ export interface RoomInfo extends RoomPolicies {
 export interface RoomView extends RoomInfo {
   /** Host retirement deadline disclosed only to the room owner. */
   eviction_at?: number
+  /** The Host has stopped accepting room writes. */
+  archived?: true
   /** Expiry of the child host's delegated access grant for this recipient. */
   space_access_expires_at?: number
   actor: string
@@ -320,11 +322,14 @@ export function addEvent(
   room.events.push(value)
   return value
 }
+export function roomArchived(room: RoomRecord, now: number): boolean {
+  return !room.migration && room.eviction_at !== undefined && now >= room.eviction_at
+}
 export function requireWritable(room: RoomRecord, now: number): void {
   requireRoom(!room.deleted, 'room_deleted')
   requireRoom(!room.migration, 'room_migrated')
   requireRoom(!room.migration_pending, 'migration_pending')
-  requireRoom(!room.eviction_at || now < room.eviction_at, 'room_archived')
+  requireRoom(!roomArchived(room, now), 'room_archived')
 }
 export function appendMessage(
   room: RoomRecord,

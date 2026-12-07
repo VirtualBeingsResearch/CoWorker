@@ -283,7 +283,8 @@ export function RoomDetail(props: DetailProps) {
     if (profileSource && !profile) setProfileSource(undefined)
   }, [profileSource, profile])
   const target = targetOf(room)
-  const showInvite = room.role !== 'member' || room.invite_policy !== 'admins_only'
+  const showInvite =
+    !room.archived && (room.role !== 'member' || room.invite_policy !== 'admins_only')
   const showPrivate = allowsRoomDm(room)
   const activePane =
     (pane === 'invite' && !showInvite) || (pane === 'private' && !showPrivate) ? 'main' : pane
@@ -433,6 +434,11 @@ export function RoomDetail(props: DetailProps) {
               {...{ peers, action, t }}
             />
           )}
+        {room.archived && (
+          <p className="cwim-muted" role="status">
+            {t('rooms.eviction.archived')}
+          </p>
+        )}
         {!room.reachable && (
           <p className="cwim-muted" role="status">
             {t('rooms.unreachable')}
@@ -472,13 +478,15 @@ export function RoomDetail(props: DetailProps) {
           ))}
         </div>
       </header>
-      <Feedback text={sync.feedback ?? op.feedback} />
+      <Feedback text={op.feedback} />
+      <Feedback text={sync.feedback} />
       {privateRevoked && pane === 'private' && (
         <p className="cwim-error" role="status">
           {t('rooms.dm.notAllowed')}
         </p>
       )}
       {room.kind === 'voice' &&
+        !room.archived &&
         renderVoice?.({
           ...target,
           memberId: ownId,

@@ -371,6 +371,14 @@ export class HumanImRuntime {
       })),
     }))
   }
+  listHostedRooms(): ReturnType<HumanRooms['listHosted']> {
+    this.assertActive()
+    return this.track(this.rooms.listHosted())
+  }
+  retireHostedRoom(roomId: string) {
+    this.assertActive()
+    return this.track(this.rooms.retireHosted(roomId))
+  }
   listRoomInvites() {
     this.assertActive()
     return this.rooms.invites()

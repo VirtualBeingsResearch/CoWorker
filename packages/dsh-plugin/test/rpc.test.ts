@@ -48,6 +48,8 @@ describe('Coworker IM RPC', () => {
       'identity.restore',
       'voice.iceServers',
       'relayRoutes.set',
+      'listHostedRooms',
+      'retireHostedRoom',
     ]) {
       await expect(
         rpc(`coworkerIm.${method}`, {}, signal, {

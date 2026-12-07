@@ -14,7 +14,8 @@ export function useReadCursor(
   const sent = useRef(0)
   const enqueue = useRef<(seq: number) => void>(() => {})
   const lastRead = room.members.find((member) => member.member_id === ownId)?.last_read_seq ?? 0
-  const { room_id: roomId, host_node_id: hostNodeId, read_receipts_enabled: enabled } = room
+  const { room_id: roomId, host_node_id: hostNodeId } = room
+  const enabled = room.read_receipts_enabled && !room.archived
 
   useEffect(() => {
     if (!enabled || !visible) return

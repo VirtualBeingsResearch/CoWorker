@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import {
   eventTicket,
+  retirementDeadline,
   type ActiveInvite,
   type InboxEntry as InboxEntryModel,
 } from '../inboxProjection.js'
 import type { AcknowledgeInbox } from '../useRoomNoticeExposure.js'
+import { useRetirementCountdown } from './eviction.js'
 import { Feedback, Label, RoomSection, useOperation } from './ui.js'
 import {
   keyOf,
@@ -189,6 +191,11 @@ export function Inbox({
         <p className="cwim-muted">{t('rooms.inbox.empty')}</p>
       )}
       <ul className="cwr-list">
+        {entries
+          .filter((entry) => entry.activeRetirement)
+          .map((entry) => (
+            <InboxEntry key={entry.event.id} {...{ entry, acknowledge, t, format, open }} />
+          ))}
         {activeInvites.map(({ invite, room, unreadIds }) => (
           <InviteCard
             key={JSON.stringify([
@@ -200,9 +207,11 @@ export function Inbox({
             open={room ? () => open(keyOf(room)) : undefined}
           />
         ))}
-        {entries.map((entry) => (
-          <InboxEntry key={entry.event.id} {...{ entry, acknowledge, t, format, open }} />
-        ))}
+        {entries
+          .filter((entry) => !entry.activeRetirement)
+          .map((entry) => (
+            <InboxEntry key={entry.event.id} {...{ entry, acknowledge, t, format, open }} />
+          ))}
       </ul>
     </RoomSection>
   )
@@ -321,7 +330,7 @@ function InviteCard({
 }
 
 function InboxEntry({
-  entry: { event, room, inviteStatus, unreadIds },
+  entry: { event, room, inviteStatus, unreadIds, activeRetirement },
   acknowledge,
   t,
   format,
@@ -336,8 +345,10 @@ function InboxEntry({
   const op = useOperation(t)
   const details = event.details ?? {}
   const ticket = eventTicket(event)
+  const deadline = retirementDeadline(event)
+  const countdown = useRetirementCountdown(activeRetirement ? deadline : undefined)
   return (
-    <li className="cwr-card cwr-stack">
+    <li className={activeRetirement ? 'cwr-card cwr-stack cwr-eviction' : 'cwr-card cwr-stack'}>
       <div className="cwr-row">
         <strong>
           <bdi>
@@ -349,7 +360,13 @@ function InboxEntry({
         </strong>
         <time>{format(event.timestamp)}</time>
       </div>
-      {inviteStatus ? (
+      {deadline ? (
+        <p>
+          {t(activeRetirement ? 'rooms.eviction.ends' : 'rooms.eviction.record', {
+            date: format(deadline),
+          })}
+        </p>
+      ) : inviteStatus ? (
         <p>{t(`rooms.invite.${inviteStatus}`)}</p>
       ) : event.type === 'room.migrated' ? (
         <p>{t('rooms.inbox.migrated')}</p>
@@ -360,6 +377,7 @@ function InboxEntry({
       ) : details.error_code || details.status === 'rejected' || details.status === 'failed' ? (
         <p>{t('rooms.err.failed')}</p>
       ) : null}
+      {countdown && <p className="cwim-muted">{t('rooms.eviction.remaining', countdown)}</p>}
       {typeof details.inviter_note === 'string' && details.inviter_note && (
         <p className="cwr-text" dir="auto">
           {details.inviter_note}
@@ -373,7 +391,7 @@ function InboxEntry({
             disabled={op.pending}
             onClick={() => open(keyOf(room))}
           >
-            {t('rooms.inbox.open')}
+            {t(activeRetirement ? 'rooms.eviction.open' : 'rooms.inbox.open')}
           </button>
         )}
         {unreadIds.length > 0 ? (

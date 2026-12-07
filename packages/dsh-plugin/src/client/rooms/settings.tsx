@@ -75,12 +75,14 @@ export function RoomSettings({
             {t('rooms.save')}
           </button>
         </form>
-        <Confirm
-          label={t('rooms.settings.leave')}
-          question={t('rooms.settings.leaveConfirm')}
-          t={t}
-          action={() => void action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
-        />
+        {!room.archived && (
+          <Confirm
+            label={t('rooms.settings.leave')}
+            question={t('rooms.settings.leaveConfirm')}
+            t={t}
+            action={() => void action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
+          />
+        )}
       </RoomSection>
       {room.host_node_id !== localActor.nodeId && (
         <MigrationRecovery
@@ -88,7 +90,7 @@ export function RoomSettings({
           {...{ action, t }}
         />
       )}
-      {room.role !== 'member' && (
+      {!room.archived && room.role !== 'member' && (
         <RoomSection title={t('rooms.settings.global')}>
           <Metadata
             key={JSON.stringify([room.name, room.description, room.avatar])}
@@ -436,9 +438,10 @@ export function Extensions({ room, t, action }: SettingsProps) {
       {!Object.keys(room.extensions).length && <p className="cwim-muted">{t('rooms.ext.empty')}</p>}
       {Object.values(room.extensions).map((slot) => {
         const write =
-          room.role === 'owner' ||
-          slot.write_policy === 'members' ||
-          (room.role === 'admin' && slot.write_policy === 'admins_only')
+          !room.archived &&
+          (room.role === 'owner' ||
+            slot.write_policy === 'members' ||
+            (room.role === 'admin' && slot.write_policy === 'admins_only'))
         if (slot.slot_key === 'im.board.v1' && slot.schema_version === 1) {
           return (
             <RoomSection key={slot.slot_key} title={t('rooms.board.heading')}>

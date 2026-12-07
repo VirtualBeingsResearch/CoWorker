@@ -80,6 +80,7 @@ export function SpaceOverview({
   format: FormatDate
 }) {
   const [preview, setPreview] = useState<string[] | null>(null)
+  const canManage = !room.archived && room.role !== 'member'
   const children = room.visible_rooms.filter(
     (child) => preview === null || matchesTags(child, preview),
   )
@@ -138,7 +139,7 @@ export function SpaceOverview({
                     )}
                   </p>
                 )}
-                {room.role !== 'member' && (
+                {canManage && (
                   <ChildAccess
                     key={JSON.stringify([child.access_tags, child.tag_match_mode])}
                     child={child}
@@ -147,7 +148,7 @@ export function SpaceOverview({
                     action={action}
                   />
                 )}
-                {room.role !== 'member' && child.host_node_id !== room.host_node_id && (
+                {canManage && child.host_node_id !== room.host_node_id && (
                   <CrossHostManagement {...{ child, action, t, format }} />
                 )}
               </li>
@@ -155,7 +156,7 @@ export function SpaceOverview({
           })}
         </ul>
         <p className="cwim-muted">{t('rooms.space.tagVisibility')}</p>
-        {room.role !== 'member' && (
+        {canManage && (
           <>
             <ChildForm
               room={room}
@@ -168,7 +169,7 @@ export function SpaceOverview({
           </>
         )}
       </RoomSection>
-      {room.role !== 'member' && (
+      {canManage && (
         <RoomSection title={t('rooms.space.manageTags')}>
           {room.tags.map((tag) => (
             <TagForm key={JSON.stringify(tag)} tag={tag} room={room} t={t} action={action} />
@@ -582,63 +583,76 @@ export function MemberList({
               {!!room.tags.length && (!hidden || member.member_id === ownId) && (
                 <Tags tags={room.tags} ids={member.tag_ids} t={t} />
               )}
-              {room.kind === 'space' && room.role !== 'member' && !!room.tags.length && (
-                <AssignTags
-                  key={JSON.stringify(member.tag_ids)}
-                  member={member}
-                  tags={room.tags}
-                  action={action}
-                  t={t}
-                />
-              )}
-              {room.role !== 'member' && member.role !== 'owner' && member.member_id !== ownId && (
-                <div className="cwr-row">
-                  {(room.role === 'owner' || member.role === 'member') && (
-                    <Confirm
-                      label={t('rooms.member.remove')}
-                      question={t('rooms.member.removeConfirm', { member: member.member_id })}
-                      action={() =>
-                        void action(room.kind === 'space' ? 'space.members.kick' : 'members.kick', {
-                          member_id: member.member_id,
-                        })
-                      }
-                      t={t}
-                    />
-                  )}
-                  {room.role === 'owner' && (
-                    <>
-                      <button
-                        className="cwim-button"
-                        type="button"
-                        onClick={() =>
-                          void action(
-                            room.kind === 'space' ? 'space.members.set_role' : 'members.set_role',
-                            {
-                              member_id: member.member_id,
-                              role: member.role === 'admin' ? 'member' : 'admin',
-                            },
-                          )
-                        }
-                      >
-                        {t(
-                          member.role === 'admin' ? 'rooms.member.demote' : 'rooms.member.promote',
-                        )}
-                      </button>
+              {!room.archived &&
+                room.kind === 'space' &&
+                room.role !== 'member' &&
+                !!room.tags.length && (
+                  <AssignTags
+                    key={JSON.stringify(member.tag_ids)}
+                    member={member}
+                    tags={room.tags}
+                    action={action}
+                    t={t}
+                  />
+                )}
+              {!room.archived &&
+                room.role !== 'member' &&
+                member.role !== 'owner' &&
+                member.member_id !== ownId && (
+                  <div className="cwr-row">
+                    {(room.role === 'owner' || member.role === 'member') && (
                       <Confirm
-                        label={t('rooms.member.transfer')}
-                        question={t('rooms.member.transferConfirm', { member: member.member_id })}
+                        label={t('rooms.member.remove')}
+                        question={t('rooms.member.removeConfirm', { member: member.member_id })}
                         action={() =>
                           void action(
-                            room.kind === 'space' ? 'space.transfer_owner' : 'room.transfer_owner',
-                            { member_id: member.member_id },
+                            room.kind === 'space' ? 'space.members.kick' : 'members.kick',
+                            {
+                              member_id: member.member_id,
+                            },
                           )
                         }
                         t={t}
                       />
-                    </>
-                  )}
-                </div>
-              )}
+                    )}
+                    {room.role === 'owner' && (
+                      <>
+                        <button
+                          className="cwim-button"
+                          type="button"
+                          onClick={() =>
+                            void action(
+                              room.kind === 'space' ? 'space.members.set_role' : 'members.set_role',
+                              {
+                                member_id: member.member_id,
+                                role: member.role === 'admin' ? 'member' : 'admin',
+                              },
+                            )
+                          }
+                        >
+                          {t(
+                            member.role === 'admin'
+                              ? 'rooms.member.demote'
+                              : 'rooms.member.promote',
+                          )}
+                        </button>
+                        <Confirm
+                          label={t('rooms.member.transfer')}
+                          question={t('rooms.member.transferConfirm', { member: member.member_id })}
+                          action={() =>
+                            void action(
+                              room.kind === 'space'
+                                ? 'space.transfer_owner'
+                                : 'room.transfer_owner',
+                              { member_id: member.member_id },
+                            )
+                          }
+                          t={t}
+                        />
+                      </>
+                    )}
+                  </div>
+                )}
             </li>
           ))}
       </ul>

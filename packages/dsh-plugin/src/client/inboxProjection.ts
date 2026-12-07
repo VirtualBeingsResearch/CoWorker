@@ -92,9 +92,21 @@ function ticketKey(room: string | undefined, ticketId: unknown): string | undefi
   return room && identifier(ticketId) ? JSON.stringify([room, ticketId]) : undefined
 }
 
+export function retirementDeadline(event: InboxRow): number | undefined {
+  const value = event.details?.eviction_at
+  return event.type === 'room.eviction' &&
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    value <= 8.64e15
+    ? value
+    : undefined
+}
+
 export interface InboxEntry {
   event: InboxRow
   room?: RoomView
+  activeRetirement?: boolean
   inviteStatus?: RoomInvite['status']
   unreadIds: string[]
 }
@@ -166,13 +178,23 @@ export function projectInbox({
       event.type === 'room.migrated'
         ? followRoom(roomByKey, routes, migration(event)?.target)
         : roomByKey.get(directRoom(event) ?? '')
+    const deadline = retirementDeadline(event)
+    if (event.type === 'room.eviction' && (!deadline || (room && room.role !== 'owner'))) continue
+    const activeRetirement = Boolean(deadline && room?.eviction_at === deadline && !room?.archived)
     const unreadIds = group.filter(unread).map((row) => row.id)
-    entries.push({ event, room, inviteStatus, unreadIds })
+    entries.push({
+      event,
+      room,
+      inviteStatus,
+      unreadIds,
+      ...(activeRetirement ? { activeRetirement } : {}),
+    })
     if (!unreadIds.length || inviteStatus === 'pending_join') continue
     const status = event.details?.status
     const informational = invite
       ? inviteStatus === 'joined' || inviteStatus === 'declined'
-      : event.type === 'room.migrated' ||
+      : activeRetirement ||
+        event.type === 'room.migrated' ||
         (event.type === 'room.result' &&
           !event.details?.error_code &&
           ['accepted', 'joined'].includes(String(status)))
@@ -183,5 +205,6 @@ export function projectInbox({
       else roomNoticeIds.set(key, [...unreadIds])
     } else inboxCount++
   }
+  entries.sort((a, b) => Number(Boolean(b.activeRetirement)) - Number(Boolean(a.activeRetirement)))
   return { activeInvites, entries, roomNoticeIds, inboxCount }
 }

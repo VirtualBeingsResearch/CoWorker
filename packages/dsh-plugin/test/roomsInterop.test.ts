@@ -623,6 +623,44 @@ it('reconnects directly to a migrated room when its previous Host is offline', a
   ])
 }, 15000)
 
+it('syncs an Owner retirement notice after being offline and preserves its read state', async () => {
+  const day = 24 * 60 * 60 * 1000
+  let clock = Date.now()
+  const now = () => clock
+  const host = (await localHuman(now)).runtime
+  const { runtime: owner, start } = await localHuman(now)
+  const roomId = 'host-retirement'
+  const hostId = host.identity().nodeId
+  await host.addPairing(owner.identity().pairingCode)
+  await owner.addPairing(host.identity().pairingCode)
+  expect(
+    await owner.createRoom({ kind: 'group', name: 'Remote owner', room_id: roomId }, hostId),
+  ).toMatchObject({ status: 'accepted', room_id: roomId })
+  expect(owner.listRooms()).toMatchObject([
+    { room_id: roomId, host_node_id: hostId, role: 'owner' },
+  ])
+  await owner.close()
+  const { eviction_at } = await host.retireHostedRoom(roomId)
+  expect((await host.listRoomInbox()).filter((item) => item.type === 'room.eviction')).toEqual([])
+  // The queued push expires after 23 hours, so only a sync can recover the notice.
+  clock += 2 * day
+  const restored = await start()
+  await host.addPairing(restored.identity().pairingCode)
+  await restored.syncRoom(roomId, hostId)
+  const notices = async (runtime: HumanImRuntime) =>
+    (await runtime.listRoomInbox()).filter((item) => item.type === 'room.eviction')
+  const [notice] = await notices(restored)
+  expect(notice).toMatchObject({ room_id: roomId, host_node_id: hostId })
+  expect(notice?.details).toEqual({ eviction_at })
+  await restored.readRoomInbox(notice!.id)
+  await restored.close()
+  const reopened = await start()
+  await host.addPairing(reopened.identity().pairingCode)
+  await host.retireHostedRoom(roomId)
+  await reopened.syncRoom(roomId, hostId)
+  expect(await notices(reopened)).toEqual([{ ...notice, read: true }])
+}, 15000)
+
 it('automatically syncs a room moved while this DSH node was offline', async () => {
   let clock = Date.now()
   const now = () => clock

@@ -47,6 +47,26 @@ function migrate(from: string, to: string, id = `${from}-${to}`): InboxRow {
 }
 
 describe('unified inbox notification projection', () => {
+  it('prioritizes an active Owner retirement without a second alert in the inbox', () => {
+    const deadline = 100_000
+    const owner = { ...room('owner-host'), role: 'owner' as const, eviction_at: deadline }
+    const member = { ...room('member-host'), role: 'member' as const }
+    const retire = (id: string, host: string): InboxRow => ({
+      ...notice(id, host),
+      type: 'room.eviction',
+      details: { eviction_at: deadline },
+    })
+    const events = [
+      { ...notice('later', 'owner-host'), timestamp: 20, read: true },
+      retire('owner-notice', 'owner-host'),
+      retire('hidden', 'member-host'),
+    ]
+    const view = projectInbox({ invites: [], events, rooms: [owner, member] })
+    expect(view.entries.map((entry) => entry.event.id)).toEqual(['owner-notice', 'later'])
+    expect(view.entries[0]?.activeRetirement).toBe(true)
+    expect([...view.roomNoticeIds]).toEqual([['owner-host/shared', ['owner-notice']]])
+    expect(view.inboxCount).toBe(0)
+  })
   it('places multiple informational notices on one exact room row and keeps actions in the inbox', () => {
     const only = room('first')
     const events = [

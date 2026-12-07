@@ -36,6 +36,14 @@ directory. Open **Coworker IM → Pairing** and exchange pairing bundles with **
 CoWorker Admin. Obtain bundles through a trusted channel. Pairing steps are visible on first use.
 Existing peers can exchange new bundles to update endpoints and advertised hosting support.
 
+### Host retirement
+
+Under **Coworker IM → Pairing → Hosted rooms**, you can manage rooms hosted by this node even when
+it has not joined them. Confirm retirement to start a seven-day grace period. The room Owner sees
+the deadline in the conversation and system inbox. If the Owner is on the hosting node, the notice
+opens the migration form. Owners of remotely hosted rooms currently need to coordinate migration
+with the Host. After the deadline, the room becomes read-only and retains its history.
+
 ### Connectivity and attachments
 
 - Same-host messaging uses `127.0.0.1` by default. For separate machines, set `COWORKER_DSH_IM_PORT`

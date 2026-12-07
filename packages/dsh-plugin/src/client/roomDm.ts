@@ -24,6 +24,7 @@ export function sameRoomDmScope(left: RoomDmScope, right: RoomDmScope) {
 export const ROOM_DM_MAX_BYTES = 8_000
 
 export const allowsRoomDm = (room: RoomDmRoom) =>
+  !room.archived &&
   (room.kind === 'group' || room.kind === 'channel' || room.kind === 'voice') &&
   room.allow_member_dm &&
   room.member_dm_via_host === true

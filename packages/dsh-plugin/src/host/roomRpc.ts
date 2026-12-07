@@ -40,6 +40,8 @@ function strings(value: unknown, count: number) {
 
 export const roomMethods = new Set([
   'listRooms',
+  'listHostedRooms',
+  'retireHostedRoom',
   'listRoomInvites',
   'listRoomInbox',
   'listRoomDmMessages',
@@ -61,6 +63,10 @@ export function roomRpc(runtime: HumanImRuntime, method: string, fields: Record<
   switch (method) {
     case 'listRooms':
       return runtime.listRooms()
+    case 'listHostedRooms':
+      return runtime.listHostedRooms()
+    case 'retireHostedRoom':
+      return runtime.retireHostedRoom(string(fields.roomId))
     case 'listRoomInvites':
       return runtime.listRoomInvites()
     case 'listRoomInbox':

@@ -65,6 +65,7 @@ export class RoomVoice {
 
   async setPresence(roomId: string, host: string, presence: HumanVoicePresenceInput) {
     const view = this.view(roomId, host)
+    if (view.archived && presence.joined) throw new RoomError('room_archived')
     if (!SESSION.test(presence.sessionId)) throw new RoomError('invalid_voice_session')
     const state = this.getState(roomId, host)
     const id = memberKey(this.nodeId, HUMAN_ACTOR)
@@ -95,6 +96,7 @@ export class RoomVoice {
 
   async sendSignal(roomId: string, host: string, signal: HumanVoiceSignalInput) {
     const view = this.view(roomId, host)
+    if (view.archived) throw new RoomError('room_archived')
     const state = this.getState(roomId, host)
     if (
       !this.hasSession(state, this.nodeId, HUMAN_ACTOR, signal.sessionId) ||
@@ -152,6 +154,8 @@ export class RoomVoice {
         ? String(payload.actor_id)
         : String(payload.from_actor)
     const view = this.view(payload.room_id, payload.host_node_id)
+    if (view.archived && (envelope.type !== 'peer.voice.presence' || (payload as Presence).joined))
+      return
     const member = view.members.find(
       (entry) => entry.node_id === envelope.from_node_id && entry.actor === actor,
     )

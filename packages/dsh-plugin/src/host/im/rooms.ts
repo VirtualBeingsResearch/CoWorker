@@ -256,7 +256,13 @@ const INBOX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const UPLOAD_PREFIX = 'dsh:room:upload:'
 const EXPECTED_PREFIX = 'dsh:room:ack:'
 const RELAY_SCOPE_PREFIX = 'dsh:room:relay-scope:'
-const INBOX_EVENTS = new Set(['room.result', 'room.invite.result', 'room.removed', 'room.migrated'])
+const INBOX_EVENTS = new Set([
+  'room.result',
+  'room.invite.result',
+  'room.removed',
+  'room.migrated',
+  'room.eviction',
+])
 const ROOM_KINDS = new Set(['group', 'channel', 'space', 'voice'])
 const WAIT_MS = 2000
 
@@ -662,10 +668,23 @@ export class HumanRooms {
       event.details.actor !== HUMAN_ACTOR
     )
       return
-    const details = project(event.details) as Record<string, unknown>
+    const incoming = event.details
+    const eviction = event.type === 'room.eviction'
+    const deadline = incoming.eviction_at
+    if (
+      eviction &&
+      (typeof incoming.host_node_id !== 'string' ||
+        typeof deadline !== 'number' ||
+        !Number.isSafeInteger(deadline) ||
+        deadline <= 0)
+    )
+      return
+    const details: Record<string, unknown> = eviction
+      ? { eviction_at: deadline }
+      : project(incoming)
     const ticket = details.ticket as SignedInviteTicket | undefined
     const notice = details.notice as PeerMigrationNotice | undefined
-    const host = details.host_node_id ?? ticket?.host.node_id ?? notice?.old_host_node_id
+    const host = incoming.host_node_id ?? ticket?.host.node_id ?? notice?.old_host_node_id
     const status = details.status
     const successful = status === 'accepted' || status === 'joined' || status === 'declined'
     // Completed operations already report their result in the active panel.
@@ -674,8 +693,9 @@ export class HumanRooms {
       (details.action === 'read_cursor' || (successful && !details.async))
     )
       return
-    const identity =
-      event.type === 'room.invite.result' && ticket
+    const identity = eviction
+      ? [deadline]
+      : event.type === 'room.invite.result' && ticket
         ? [ticket.invite_id, status]
         : event.type === 'room.migrated' && notice
           ? [notice.old_host_signature]
@@ -733,6 +753,14 @@ export class HumanRooms {
 
   list() {
     return project(this.rooms.list(HUMAN_ACTOR))
+  }
+
+  listHosted() {
+    return this.rooms.listHosted()
+  }
+
+  async retireHosted(roomId: string) {
+    return { eviction_at: await this.rooms.retire(roomId) }
   }
 
   invites() {

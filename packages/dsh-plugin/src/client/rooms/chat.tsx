@@ -45,7 +45,7 @@ type ComposerProps = ChatProps & {
   clearQuote: () => void
 }
 const writablePost = (room: RoomView) =>
-  room.kind !== 'space' && (room.post_policy === 'all' || room.role !== 'member')
+  !room.archived && room.kind !== 'space' && (room.post_policy === 'all' || room.role !== 'member')
 const author = messageAuthor
 const authorId = (message: RoomMessage) => `${message.speaker_actor}@${message.speaker_node_id}`
 
@@ -169,11 +169,11 @@ export function Chat(props: ChatProps) {
               quote={thread ? undefined : quote}
               clearQuote={() => setQuote(undefined)}
             />
-          ) : (
+          ) : !room.archived ? (
             <p className="cwim-muted">
               {t(room.allow_comments ? 'rooms.chat.adminOnly' : 'rooms.chat.commentsOff')}
             </p>
-          )}
+          ) : null}
         </div>
         {thread && (
           <RoomSection
@@ -196,11 +196,13 @@ export function Chat(props: ChatProps) {
                   {...props}
                   message={message}
                   reply={message.reply_to_id ? byId.get(message.reply_to_id) : undefined}
-                  quote={room.allow_comments ? () => setQuote(message) : undefined}
+                  quote={
+                    room.allow_comments && !room.archived ? () => setQuote(message) : undefined
+                  }
                 />
               ))}
             </ol>
-            {room.allow_comments && !thread.recalled_at ? (
+            {room.allow_comments && !room.archived && !thread.recalled_at ? (
               <Composer
                 key={thread.message_id}
                 {...props}
@@ -208,9 +210,9 @@ export function Chat(props: ChatProps) {
                 quote={quote}
                 clearQuote={() => setQuote(undefined)}
               />
-            ) : (
+            ) : !room.archived ? (
               <p className="cwim-muted">{t('rooms.chat.commentsOff')}</p>
-            )}
+            ) : null}
           </RoomSection>
         )}
       </div>
@@ -478,7 +480,7 @@ function Message({
               )}
             </blockquote>
           )}
-          {editing ? (
+          {editing && !room.archived ? (
             <form
               className="cwr-stack"
               onSubmit={(event) => {
@@ -537,6 +539,7 @@ function Message({
                   type="button"
                   aria-label={t('rooms.chat.reaction', { emoji })}
                   aria-pressed={selected}
+                  disabled={room.archived}
                   onClick={() =>
                     void action('react', {
                       message_id: message.message_id,
@@ -562,7 +565,7 @@ function Message({
                 {t('rooms.chat.quote')}
               </button>
             )}
-            {own && !editing && (
+            {own && !room.archived && !editing && (
               <button
                 type="button"
                 className="cwim-button"
@@ -574,7 +577,7 @@ function Message({
                 {t('rooms.chat.edit')}
               </button>
             )}
-            {(own || room.role !== 'member') && (
+            {!room.archived && (own || room.role !== 'member') && (
               <Confirm
                 label={t('rooms.chat.recall')}
                 question={t('rooms.chat.recallConfirm')}

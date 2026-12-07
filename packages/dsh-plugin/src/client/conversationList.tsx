@@ -200,7 +200,12 @@ export function ConversationList({
                           title={t('conversations.unread')}
                         />
                       )}
-                      {row.roomNotice && (
+                      {row.kind !== 'direct' &&
+                      row.room.role === 'owner' &&
+                      row.room.eviction_at !== undefined &&
+                      !row.room.archived ? (
+                        <span className="cwi-notice-mark">{t('rooms.eviction.title')}</span>
+                      ) : row.roomNotice ? (
                         <span
                           className="cwi-notice-mark"
                           role="img"
@@ -209,7 +214,7 @@ export function ConversationList({
                         >
                           !
                         </span>
-                      )}
+                      ) : null}
                     </span>
                     <span className="cwi-preview cwi-ellipsize" dir="auto" title={row.preview}>
                       {row.state && <span className="cwi-row-state">{row.state} · </span>}

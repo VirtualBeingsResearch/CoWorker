@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import type { NodeEvent } from '../src/node/types.js'
 import { RoomService } from '../src/node/rooms.js'
 import { MemoryStorage } from '../src/storage/memory.js'
 import {
@@ -22,6 +23,7 @@ async function fixture() {
   const nodes = new Map<string, { identity: ImNodeIdentity; rooms: RoomService }>()
   const outbound: Array<{ to: string; envelope: PeerEnvelope }> = []
   const storage = new Map<string, MemoryStorage>()
+  const notices: NodeEvent[] = []
   let now = Date.now()
   let partition: ((from: string, to: string, type: PeerEventType) => boolean) | undefined
   function connect(identity: ImNodeIdentity, rehomeMigrationAttachments?: boolean) {
@@ -53,6 +55,11 @@ async function fixture() {
       rehomeMigrationAttachments,
       now: () => now,
       storage: state,
+      events: {
+        publish: (event) => {
+          if (event.type === 'room.eviction') notices.push(event)
+        },
+      },
       sendEvent: send,
       sendTransient: send,
       resolvePeer: async (nodeId) => {
@@ -126,6 +133,7 @@ async function fixture() {
     invite,
     accept,
     outbound,
+    notices,
     connect,
     partition: (rule?: typeof partition) => {
       partition = rule
@@ -404,8 +412,32 @@ describe('same-host Space grants', () => {
     })
     await setTags(['reviewer'])
     expect(childView()).toMatchObject({ history_visible_from_seq: 4, messages: [] })
-    expect(await childAction('room.space.unbind', {})).toMatchObject({ status: 'accepted' })
-    expect(childView()).toBeUndefined()
+    expect(await childPost('Visible after archive')).toMatchObject({ seq: 4 })
+    // Schedule the deadline inside the current grant lease to test archival without a grant lapse.
+    const week = 7 * 24 * 60 * 60 * 1000
+    f.advance(1 - week)
+    await f.host.rooms.retire(SPACE)
+    await child.rooms.retire(CHILD)
+    f.advance(week + 25_000)
+    await f.host.rooms.retryPendingJoins()
+    await child.rooms.retryPendingJoins()
+    expect(await f.alice.rooms.sync(SPACE, f.hostId, ACTOR, 750)).toMatchObject({
+      status: 'accepted',
+    })
+    expect(f.peek(f.alice, SPACE)).toMatchObject({
+      archived: true,
+      visible_rooms: [{ room_id: CHILD }],
+    })
+    expect(await f.alice.rooms.sync(CHILD, childHost, ACTOR, 750)).toMatchObject({
+      status: 'accepted',
+      messages: [{ content: 'Visible after archive' }],
+    })
+    expect(childView()).toMatchObject({ archived: true })
+    expect(childView()?.eviction_at).toBeUndefined()
+    expect(await childAction('room.space.unbind', {})).toMatchObject({
+      status: 'rejected',
+      error_code: 'room_archived',
+    })
   })
 
   it.each([undefined, true])(
@@ -449,7 +481,18 @@ describe('same-host Space grants', () => {
         ),
       ).toMatchObject({ status: 'accepted', seq: 1 })
       const newId = 'moved'
+      await f.host.rooms.retire(CHILD)
       await f.host.rooms.migrate(CHILD, ACTOR, newId, publicImIdentity(target.identity), [], false)
+      await expect(f.host.rooms.retire(CHILD)).rejects.toThrow('room_migrated')
+      f.advance(7 * 24 * 60 * 60 * 1000)
+      await f.host.rooms.retryPendingJoins()
+      await target.rooms.retryPendingJoins()
+      expect((await f.host.rooms.listHosted())[0]).toMatchObject({
+        archived: false,
+        migration: { new_room_id: newId },
+      })
+      expect(target.rooms.peek(newId, f.id(target), ACTOR)?.eviction_at).toBeUndefined()
+      expect(target.rooms.peek(newId, f.id(target), ACTOR)?.archived).toBeUndefined()
       expect(target.rooms.migrationSource(newId)).toMatchObject({
         old_room_id: CHILD,
         new_room_id: newId,
@@ -507,13 +550,69 @@ describe('same-host Space grants', () => {
       ),
     ).toMatchObject({ status: 'accepted' })
     await f.accept(f.bob, CHILD)
+    expect(
+      await f.action('room.settings', { read_receipts_enabled: true }, CHILD, f.alice),
+    ).toMatchObject({ status: 'accepted' })
+    // Alice receives neither pushes while offline, so the accepted sync must recover both.
+    f.partition(
+      (from, to, type) =>
+        from === f.hostId &&
+        to === f.id(f.alice) &&
+        (type === 'peer.room.event' || type === 'peer.room.message'),
+    )
+    expect(await f.post('preserve this history', f.bob)).toMatchObject({ status: 'accepted' })
     const deadline = await f.host.rooms.retire(CHILD)
-    expect(f.peek(f.alice)?.eviction_at).toBe(deadline)
+    expect(f.peek(f.alice)?.eviction_at).toBeUndefined()
     expect(f.peek(f.bob)?.eviction_at).toBeUndefined()
+    expect(f.notices).toEqual([])
     f.advance(7 * 24 * 60 * 60 * 1000)
-    expect(await f.post('past deadline', f.alice)).toMatchObject({
+    await f.host.rooms.retryPendingJoins()
+    f.partition()
+    const owner = f.connect(f.alice.identity)
+    await owner.rooms.hydrate()
+    expect(await owner.rooms.sync(CHILD, f.hostId, ACTOR, 750)).toMatchObject({
+      status: 'accepted',
+      messages: [{ content: 'preserve this history' }],
+    })
+    expect(f.peek(owner)).toMatchObject({ archived: true, eviction_at: deadline })
+    expect(f.notices).toMatchObject([
+      {
+        type: 'room.eviction',
+        room_id: CHILD,
+        node_id: f.id(owner),
+        details: { actor: ACTOR, host_node_id: f.hostId, eviction_at: deadline },
+      },
+    ])
+    const restoredOwner = f.connect(owner.identity)
+    await restoredOwner.rooms.hydrate()
+    await restoredOwner.rooms.sync(CHILD, f.hostId, ACTOR, 750)
+    await f.bob.rooms.sync(CHILD, f.hostId, ACTOR, 750)
+    expect(f.peek(f.bob)).toMatchObject({ archived: true })
+    expect(f.peek(f.bob)?.eviction_at).toBeUndefined()
+    expect(f.notices).toHaveLength(1)
+    expect(await f.host.rooms.listHosted()).toMatchObject([
+      { room_id: CHILD, archived: true, latest_seq: 1 },
+    ])
+    expect(await f.post('past deadline', restoredOwner)).toMatchObject({
       status: 'rejected',
       error_code: 'room_archived',
+    })
+    for (const [action, params] of [
+      ['room.update_meta', { name: 'Could not edit' }],
+      ['react', { seq: 1, emoji: '👍' }],
+      ['read_cursor', { seq: 1 }],
+      ['room.delete', {}],
+    ] as const) {
+      expect(await f.action(action, params, CHILD, restoredOwner)).toMatchObject({
+        status: 'rejected',
+        error_code: 'room_archived',
+      })
+    }
+    const restoredHost = f.connect(f.host.identity)
+    await restoredHost.rooms.hydrate()
+    expect(await restoredOwner.rooms.sync(CHILD, f.hostId, ACTOR, 750)).toMatchObject({
+      status: 'accepted',
+      messages: [{ content: 'preserve this history' }],
     })
   })
 })

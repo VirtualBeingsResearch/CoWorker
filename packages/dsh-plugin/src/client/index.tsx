@@ -57,6 +57,8 @@ import { RelayPanel } from './relay.js'
 import { PeerRoutes } from './peerRoutes.js'
 import { IdentityBackupPanel } from './identityBackup.js'
 import { extensionLocale } from './extensionLocale.js'
+import { HostedRoomsPanel } from './hostedRooms.js'
+import { hostedRoomsLocale } from './hostedRoomsLocale.js'
 import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
 
 const NS = 'coworker.im'
@@ -112,8 +114,20 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(
     () =>
       ctx.locale.register(NS, {
-        en: { ...en.ui, ...extensionLocale(0), ...roomEn, ...conversationLocale(0) },
-        zh: { ...zh.ui, ...extensionLocale(1), ...roomZh, ...conversationLocale(1) },
+        en: {
+          ...en.ui,
+          ...extensionLocale(0),
+          ...roomEn,
+          ...conversationLocale(0),
+          ...hostedRoomsLocale(0),
+        },
+        zh: {
+          ...zh.ui,
+          ...extensionLocale(1),
+          ...roomZh,
+          ...conversationLocale(1),
+          ...hostedRoomsLocale(1),
+        },
       }),
     'coworker-im: locale',
   )
@@ -872,6 +886,12 @@ function ImWorkspace({
                 />
                 <RelayPanel api={api} peers={peers} t={t} />
                 <PeerRoutes api={api} local={identity} peers={peers} t={t} />
+                <div className="cwr">
+                  <details className="cwr-card">
+                    <summary>{t('hostedRooms.title')}</summary>
+                    <HostedRoomsPanel call={api.invoke} {...{ t, format }} />
+                  </details>
+                </div>
                 <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
               </div>
             ) : pane === 'workbench' ? (

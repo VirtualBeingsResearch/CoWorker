@@ -232,18 +232,19 @@ export function ConversationRowControls({
               )}
               {row.kind !== 'direct' && (
                 <>
-                  {(row.room.role !== 'member' || row.room.invite_policy !== 'admins_only') && (
-                    <button
-                      type="button"
-                      className="cwi-action"
-                      onClick={() => {
-                        close()
-                        actions.room(row, 'invite')
-                      }}
-                    >
-                      {t('rooms.invite')}
-                    </button>
-                  )}
+                  {!row.room.archived &&
+                    (row.room.role !== 'member' || row.room.invite_policy !== 'admins_only') && (
+                      <button
+                        type="button"
+                        className="cwi-action"
+                        onClick={() => {
+                          close()
+                          actions.room(row, 'invite')
+                        }}
+                      >
+                        {t('rooms.invite')}
+                      </button>
+                    )}
                   <button
                     type="button"
                     className="cwi-action"
