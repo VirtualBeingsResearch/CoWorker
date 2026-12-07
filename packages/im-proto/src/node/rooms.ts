@@ -98,12 +98,14 @@ function tagPolicyRemovals(previous: RoomRecord, next: RoomRecord): Record<strin
   return removals
 }
 
-function requireMigratableTopology(room: RoomRecord) {
-  // A single snapshot cannot relocate the related rooms or transfer lease authority.
+function requireMigratableTopology(room: RoomRecord, destination: string) {
+  // A single snapshot cannot relocate local children or turn external links into local attachments.
+  const localAtEitherHost = (node: string | undefined) =>
+    node === room.host_node_id || node === destination
   requireRoom(
     !room.space_access &&
-      room.parent_space?.host_node_id !== room.host_node_id &&
-      !room.children.some((child) => child.host_node_id === room.host_node_id) &&
+      !localAtEitherHost(room.parent_space?.host_node_id) &&
+      !room.children.some((child) => localAtEitherHost(child.host_node_id)) &&
       !Object.keys(room.managed_links ?? {}).length,
     'migration_requires_space_topology',
   )
@@ -2134,7 +2136,7 @@ export class RoomService {
       ),
       'invalid_migration_snapshot',
     )
-    requireMigratableTopology(snapshot)
+    requireMigratableTopology(snapshot, this.node)
     const refusalKey = `${MIGRATION_NO_IMPORT}${from}/${req.room_id}/${notice.old_host_signature}`
     const imported = await this.locked(req.room_id, async () => {
       const existing = this.hosted.get(req.room_id)
@@ -3495,7 +3497,7 @@ export class RoomService {
         if (room.migration) return { room, notice: existing, migrated: true }
       } else {
         this.requireFreshMigrationTarget(room, node, newRoomId)
-        requireMigratableTopology(room)
+        requireMigratableTopology(room, node)
         requireWritable(room, this.now())
       }
       const destination = await this.trustedMigrationDestination(node, existing?.new_host)
@@ -3631,7 +3633,7 @@ export class RoomService {
       const room = this.host(id)
       this.requireMigrationOwner(room, this.node, actor)
       this.requireFreshMigrationTarget(room, newHost.node_id, newRoomId)
-      requireMigratableTopology(room)
+      requireMigratableTopology(room, newHost.node_id)
       requireWritable(room, this.now())
       const notice = await this.stageMigration(room, newRoomId, newHost, endpoints, relayAvailable)
       return { room, notice }

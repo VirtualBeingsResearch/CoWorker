@@ -282,8 +282,8 @@ See the [Relay operations guide](../operations/relay.en.md) for the local Go Rel
 
 #### Managed Space migration criteria
 
-An attempt to move a managed Space or its child as a single room returns `migration_requires_space_topology`.
-The operation stops before sending an import request. Host relationships and existing member leases stay in effect until normal revocation or expiry.
+An attempt to move a managed Space or its child as a single room returns `migration_requires_space_topology`. The same rule applies if the destination already hosts one of the Space’s external child rooms, because the move would turn that link into a same-host relationship.
+The operation stops before sending an import request. Host relationships and existing member leases stay in effect until normal revocation or expiry. Links to a third Host that manages its own membership can move with the Space.
 
 An entire Space move must coordinate the Space Host, its same-host children, and the cross-host children that accept Tag grants. Test with one local child, one remote child, and tagged, untagged, and offline members.
 

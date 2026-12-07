@@ -430,6 +430,63 @@ it('serializes pending migrations against same-Host Space attachment', async () 
   expect(f.imports()).toHaveLength(1)
 })
 
+it.each([true, false])(
+  'preserves external Space links during a single-room migration (child at destination: %s)',
+  async (childAtDestination) => {
+    const f = await fixture()
+    const space = 'linked-space'
+    const child = 'external-child'
+    const childHost = childAtDestination ? f.ids.destination : f.ids.member
+    await f.create(space, 'space')
+    await f.create(child, 'group', childHost)
+    const link = { room_id: child, host_node_id: childHost, kind: 'group', name: child }
+    expect(
+      await f.ownerRooms.action(
+        {
+          room_id: space,
+          host_node_id: f.ids.source,
+          actor: 'default',
+          action: 'space.room.attach',
+          params: link,
+        },
+        500,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    const childRooms = childAtDestination ? f.destinationRooms : f.memberRooms
+    const hostedChild = await childRooms.listHosted()
+    expect(f.ownerRooms.peek(space, f.ids.source, 'default')?.visible_rooms).toMatchObject([link])
+
+    const result = await f.request({ room: space })
+    if (childAtDestination) {
+      expect(result).toMatchObject({
+        status: 'rejected',
+        error_code: 'migration_requires_space_topology',
+      })
+      expect(f.imports()).toHaveLength(0)
+      expect(
+        await f.ownerRooms.action(
+          {
+            room_id: space,
+            host_node_id: f.ids.source,
+            actor: 'default',
+            action: 'space.tag.create',
+            params: { tag_id: 'after-migration-refusal', name: 'Still writable' },
+          },
+          500,
+        ),
+      ).toMatchObject({ status: 'accepted' })
+      expect(f.ownerRooms.peek(space, f.ids.source, 'default')?.visible_rooms).toMatchObject([link])
+    } else {
+      expect(result).toMatchObject({ status: 'accepted', result: { migration_status: 'migrated' } })
+      expect(f.imports()).toHaveLength(1)
+      await expect
+        .poll(() => f.ownerRooms.peek(newRoomId, f.ids.destination, 'default'))
+        .toMatchObject({ visible_rooms: [link] })
+    }
+    expect(await childRooms.listHosted()).toEqual(hostedChild)
+  },
+)
+
 it('reports a definitive collision and permits a fresh, authenticated migration', async () => {
   const f = await fixture()
   await f.create(oldRoomId)
