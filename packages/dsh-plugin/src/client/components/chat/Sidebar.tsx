@@ -165,7 +165,9 @@ export function Sidebar({
       }}
     >
       <SpaceRail {...{ t, state, actions }} onCreate={onCreate} />
-      {(state.shellRail === 'dm' || state.shellRail === 'home') && (
+      {/* Sections stay visible on every rail: the toolbar switches the main
+          pane, it never hides the persistent navigation. */}
+      {state.imPeers.some((p) => p.enabled !== false) && (
         <>
           <div className="cw-sidebar-heading">{t('nav.direct')}</div>
           {state.imPeers
@@ -211,12 +213,12 @@ export function Sidebar({
             )
           })}
         </>
-      ) : (
+      ) : standalone.length > 0 ? (
         <>
           <div className="cw-sidebar-heading">{t('nav.rooms')}</div>
           {standalone.map(row)}
         </>
-      )}
+      ) : null}
       {error && (
         <div role="alert" className="cw-message-error">
           {error}
