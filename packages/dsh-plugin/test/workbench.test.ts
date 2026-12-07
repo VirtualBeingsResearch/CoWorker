@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -65,6 +65,17 @@ it.skipIf(!testBundle && !existsSync(cli))(
         code: 'setup_required',
       })
       await workbench.call('workbench.stop', {}, signal)
+      const overridesPath = path.join(
+        profileDirectory,
+        'coworker-workbench',
+        'local',
+        'admin_config.json',
+      )
+      const savedOverrides = {
+        admin: { token: 'fixture-saved-admin-token' },
+        api: { communication_token: 'fixture-saved-communication-token' },
+      }
+      await writeFile(overridesPath, JSON.stringify(savedOverrides), 'utf8')
       const status = await workbench.call(
         'workbench.start',
         { adminToken: token, model: { provider: 'test', model: 'model' } },
@@ -100,6 +111,7 @@ it.skipIf(!testBundle && !existsSync(cli))(
       expect(await response.json()).toMatchObject({
         peers: [expect.objectContaining({ node_id: runtime.identity().nodeId })],
       })
+      expect(JSON.parse(await readFile(overridesPath, 'utf8'))).toMatchObject(savedOverrides)
       const second = (await workbench.call(
         'workbench.addInstance',
         { kind: 'local', name: 'Second local' },

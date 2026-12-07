@@ -1616,8 +1616,12 @@ export async function createRuntimeFromConfig(
     runtime.tools.register(tool)
   }
 
+  // Workbench owns the credentials for its local process and uses them to call
+  // Admin and register the collaboration channel. Keep saved overrides on disk.
+  const managedByDsh =
+    config.profile === 'local-dsh' && process.env['COWORKER_INTERNAL_DSH_WORKBENCH'] === '1'
   let adminToken = effectiveAdminToken(
-    String(effAdmin['token'] ?? ''),
+    (managedByDsh && config.admin.token) || String(effAdmin['token'] ?? ''),
     String(effDesktopUpdates['admin_token'] ?? ''),
   )
   const isMockRun = process.env['COWORKER_ENABLE_MOCK_PROVIDER'] === '1'
@@ -1638,7 +1642,9 @@ export async function createRuntimeFromConfig(
     )
   }
 
-  const rawApiCommToken = String(effApi['communication_token'] ?? '').trim()
+  const rawApiCommToken =
+    (managedByDsh && config.api.communicationToken) ||
+    String(effApi['communication_token'] ?? '').trim()
   const primaryToken = effectiveCommunicationToken(
     rawApiCommToken,
     adminToken,

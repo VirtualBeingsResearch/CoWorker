@@ -37,6 +37,7 @@ function childEnvironment(
   if (process.versions.electron) env['ELECTRON_RUN_AS_NODE'] = '1'
   Object.assign(env, {
     COWORKER_INTERNAL_WORKER: '1',
+    COWORKER_INTERNAL_DSH_WORKBENCH: '1',
     COWORKER_IGNORE_DOTENV: '1',
     COWORKER_PROFILE: PROFILE,
     COWORKER_DATA_DIR: options.dataDirectory,
