@@ -24,6 +24,8 @@ async function fixture() {
   const outbound: Array<{ to: string; envelope: PeerEnvelope }> = []
   const storage = new Map<string, MemoryStorage>()
   const notices: NodeEvent[] = []
+  const accessNotices: NodeEvent[] = []
+  let publishAccess: ((event: NodeEvent) => void) | undefined
   let now = Date.now()
   let partition: ((from: string, to: string, type: PeerEventType) => boolean) | undefined
   function connect(identity: ImNodeIdentity, rehomeMigrationAttachments?: boolean) {
@@ -58,6 +60,10 @@ async function fixture() {
       events: {
         publish: (event) => {
           if (event.type === 'room.eviction') notices.push(event)
+          if (event.type === 'space.access_changed') {
+            accessNotices.push(event)
+            publishAccess?.(event)
+          }
         },
       },
       sendEvent: send,
@@ -134,6 +140,10 @@ async function fixture() {
     accept,
     outbound,
     notices,
+    accessNotices,
+    publishAccess: (handler?: typeof publishAccess) => {
+      publishAccess = handler
+    },
     connect,
     partition: (rule?: typeof partition) => {
       partition = rule
@@ -143,6 +153,161 @@ async function fixture() {
     },
   }
 }
+
+describe('Space access notices', () => {
+  it('reports only the affected Actor’s authorized Tag and child room changes', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    await f.action('space.tag.create', { tag_id: 'reviewer', name: 'Reviewer' })
+    await f.action('space.tag.create', { tag_id: 'secret', name: 'Secret' })
+    await f.action('space.room.create', {
+      room_id: CHILD,
+      kind: 'group',
+      name: 'Planning',
+      access_tags: ['reviewer'],
+    })
+    await f.host.rooms.create({
+      kind: 'group',
+      room_id: CHILD,
+      name: 'Planning',
+      actor: ACTOR,
+      parent_space: { room_id: SPACE, host_node_id: f.hostId },
+    })
+    await f.action('space.room.create', {
+      room_id: 'hidden',
+      kind: 'group',
+      name: 'Hidden',
+      access_tags: ['secret'],
+    })
+    for (const peer of [f.alice, f.bob]) {
+      await f.invite(peer)
+      await f.accept(peer)
+    }
+    expect(f.accessNotices).toHaveLength(2)
+    expect(f.accessNotices.every((event) => event.node_id === f.hostId)).toBe(true)
+    f.accessNotices.length = 0
+    const access = (operation: 'add' | 'remove', peer = f.alice) =>
+      f.action('space.member.patch_tags', {
+        member_ids: [f.memberId(peer)],
+        tag_id: 'reviewer',
+        operation,
+      })
+    const change = await access('add')
+    const aliceId = f.id(f.alice)
+    const planning = { room_id: CHILD, host_node_id: f.hostId, name: 'Planning' }
+    const reviewer = { tag_id: 'reviewer', name: 'Reviewer' }
+    const details = {
+      host_node_id: f.hostId,
+      room_name: 'Team',
+      actor: ACTOR,
+      room_state_version: (change.result as Record<string, unknown>).room_state_version,
+      added_tags: [reviewer],
+      removed_tags: [],
+      added_rooms: [planning],
+      removed_rooms: [],
+    }
+    expect(f.accessNotices).toEqual([
+      {
+        node_id: aliceId,
+        room_id: SPACE,
+        at: expect.any(Number),
+        event_id: expect.any(String),
+        type: 'space.access_changed',
+        details,
+      },
+    ])
+    const grantSnapshot = f.outbound.findLast(
+      ({ to, envelope }) =>
+        to === aliceId && envelope.type === 'peer.room.event' && envelope.payload.room_id === SPACE,
+    )!.envelope
+    await f.alice.rooms.receive(structuredClone(grantSnapshot))
+    await access('add')
+    expect(f.accessNotices).toHaveLength(1)
+    const revoked = await access('remove')
+    const removed = f.outbound.findLast(
+      ({ envelope, to }) =>
+        to === aliceId &&
+        envelope.type === 'peer.room.event' &&
+        envelope.payload.room_id === CHILD &&
+        envelope.payload.removed === true,
+    )!.envelope
+    expect(validatePeerEnvelope(removed).payload).toMatchObject({
+      space_policy_removal: {
+        host_node_id: f.hostId,
+        room_id: SPACE,
+        room_state_version: (revoked.result as Record<string, unknown>).room_state_version,
+      },
+    })
+    await f.alice.rooms.receive(structuredClone(grantSnapshot))
+    expect(f.accessNotices).toHaveLength(2)
+    expect(f.accessNotices[1]).toMatchObject({
+      node_id: aliceId,
+      details: {
+        added_tags: [],
+        removed_tags: [reviewer],
+        added_rooms: [],
+        removed_rooms: [planning],
+      },
+    })
+    expect(f.accessNotices[1]!.event_id).not.toBe(f.accessNotices[0]!.event_id)
+    await access('add', f.host)
+    expect(f.accessNotices).toHaveLength(3)
+    expect(f.accessNotices[2]).toMatchObject({
+      node_id: f.hostId,
+      details: { added_tags: [reviewer], added_rooms: [] },
+    })
+    await access('add')
+    const beforeKick = f.outbound.length
+    expect(await f.action('space.members.kick', { member_id: f.memberId(f.alice) })).toMatchObject({
+      status: 'accepted',
+    })
+    const kick = f.outbound
+      .slice(beforeKick)
+      .find(
+        ({ envelope, to }) =>
+          to === aliceId &&
+          envelope.type === 'peer.room.event' &&
+          envelope.payload.room_id === CHILD &&
+          envelope.payload.removed === true,
+      )!.envelope
+    expect(validatePeerEnvelope(kick).payload).not.toHaveProperty('space_policy_removal')
+  })
+
+  it('detects access changes on authenticated sync and replays an interrupted publication after restart', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    await f.action('space.tag.create', { tag_id: 'reviewer', name: 'Reviewer' })
+    await f.invite(f.alice)
+    await f.accept(f.alice)
+    const aliceId = f.id(f.alice)
+    f.partition(
+      (from, to, type) => from === f.hostId && to === aliceId && type === 'peer.room.event',
+    )
+    await f.action('space.member.patch_tags', {
+      member_ids: [f.memberId(f.alice)],
+      tag_id: 'reviewer',
+      operation: 'add',
+    })
+    expect(f.accessNotices).toEqual([])
+    f.publishAccess(() => {
+      throw new Error('notification sink interrupted')
+    })
+    expect(await f.alice.rooms.sync(SPACE, f.hostId, ACTOR, 750)).toMatchObject({
+      status: 'accepted',
+    })
+    expect(f.accessNotices).toHaveLength(1)
+    expect(f.accessNotices[0]).toMatchObject({
+      node_id: aliceId,
+      details: { added_tags: [{ tag_id: 'reviewer', name: 'Reviewer' }] },
+    })
+    f.publishAccess()
+    const restored = f.connect(f.alice.identity)
+    await restored.rooms.hydrate()
+    expect(f.accessNotices).toEqual([f.accessNotices[0], f.accessNotices[0]])
+    await f.connect(f.alice.identity).rooms.hydrate()
+    expect(f.accessNotices).toHaveLength(2)
+  })
+})
 
 describe('Space member Tag patches', () => {
   it('authorizes local Owners and signed remote Admins and validates the full batch before writing', async () => {
@@ -529,7 +694,24 @@ describe('same-host Space grants', () => {
       ok: false,
       error_code: 'invalid_space_binding',
     })
+    const versionBeforeRevocation = f.peek(f.alice, SPACE)!.room_state_version
     await patchTags('remove')
+    for (const peer of [f.alice, f.bob]) {
+      const removal = f.outbound.findLast(
+        ({ envelope, to }) =>
+          to === f.id(peer) &&
+          envelope.from_node_id === childHost &&
+          envelope.type === 'peer.room.event' &&
+          envelope.payload.removed === true,
+      )!.envelope
+      expect(validatePeerEnvelope(removal).payload).toMatchObject({
+        space_policy_removal: {
+          host_node_id: f.hostId,
+          room_id: SPACE,
+          room_state_version: versionBeforeRevocation + 1,
+        },
+      })
+    }
     expect(childView()).toBeUndefined()
     expect(childView(f.bob)).toBeUndefined()
     await child.rooms.receive(old)

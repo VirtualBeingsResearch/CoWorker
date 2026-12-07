@@ -727,6 +727,57 @@ it('applies Space tags from a remote DSH admin and updates access for both selec
   await expect.poll(() => member.listRooms().some((room) => room.room_id === childId)).toBe(false)
   expect(tagsOf(host)).not.toContain('staff')
   expect(tagsOf(member)).toEqual(['other'])
+  const changes = async () =>
+    (await member.listRoomInbox()).filter((item) => item.type === 'space.access_changed')
+  await expect.poll(async () => (await changes()).length).toBe(3)
+  expect(await changes()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        host_node_id: hostId,
+        room_id: roomId,
+        details: expect.objectContaining({
+          room_name: 'Team',
+          added_tags: ['staff'],
+          removed_tags: [],
+          added_rooms: 1,
+          removed_rooms: 0,
+        }),
+      }),
+      expect.objectContaining({
+        host_node_id: hostId,
+        room_id: roomId,
+        details: expect.objectContaining({
+          room_name: 'Team',
+          added_tags: [],
+          removed_tags: ['staff'],
+          added_rooms: 0,
+          removed_rooms: 1,
+        }),
+      }),
+    ]),
+  )
+  const latest = (await changes()).find((item) => item.details.removed_rooms === 1)!
+  await expect
+    .poll(
+      async () =>
+        (await member.listRoomInbox()).find(
+          (item) => item.type === 'room.removed' && item.room_id === childId,
+        )?.details.space_policy_removal,
+    )
+    .toMatchObject({
+      host_node_id: hostId,
+      room_id: roomId,
+      room_state_version: latest.details.room_state_version,
+    })
+  await member.readRoomInbox(latest.id)
+  expect(
+    (await member.listRoomInbox()).find(
+      (item) => item.type === 'room.removed' && item.room_id === childId,
+    )?.read,
+  ).toBe(true)
+  await member.syncRoom(roomId, hostId)
+  expect(await changes()).toHaveLength(3)
+  expect((await changes()).find((item) => item.id === latest.id)?.read).toBe(true)
 }, 15000)
 
 it('lets the remote Owner move a retiring DSH room to their own node', async () => {

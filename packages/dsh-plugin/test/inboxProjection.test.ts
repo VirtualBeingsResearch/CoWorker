@@ -47,6 +47,58 @@ function migrate(from: string, to: string, id = `${from}-${to}`): InboxRow {
 }
 
 describe('unified inbox notification projection', () => {
+  it('marks Space access changes in one conversation or the inbox and keeps acknowledged history', () => {
+    const space = { ...room('space-host'), kind: 'space' as const }
+    const event: InboxRow = {
+      ...notice('access', 'space-host'),
+      type: 'space.access_changed',
+      details: { added_tags: ['staff'], removed_tags: [], added_rooms: 1, removed_rooms: 0 },
+    }
+    const project = (events: InboxRow[], rooms: RoomView[]) =>
+      projectInbox({ events, rooms, invites: [] })
+    const present = project([event], [space])
+    expect(present.roomNoticeIds.get('space-host/shared')).toEqual(['access'])
+    expect(present.exposureNoticeIds.has('space-host/shared')).toBe(false)
+    expect(present.spaceNotices.get('space-host/shared')?.event).toEqual(event)
+    expect(present.inboxCount).toBe(0)
+    expect(project([event], [room('other')]).inboxCount).toBe(1)
+    const read = project([{ ...event, read: true }], [space])
+    expect(read.entries).toHaveLength(1)
+    expect(read.roomNoticeIds.size).toBe(0)
+    expect(read.spaceNotices.size).toBe(0)
+  })
+  it('groups a correlated child removal with the exact Space revision and keeps unmatched removals', () => {
+    const space = { ...room('space-host'), kind: 'space' as const }
+    const parent = { host_node_id: 'space-host', room_id: 'shared', room_state_version: 12 }
+    const access: InboxRow = {
+      ...notice('access', 'space-host'),
+      type: 'space.access_changed',
+      details: { removed_rooms: 1, room_state_version: 12 },
+    }
+    const removed: InboxRow = {
+      ...notice('child', 'child-host'),
+      type: 'room.removed',
+      details: { space_policy_removal: parent },
+    }
+    const unmatched = {
+      ...removed,
+      id: 'other-child',
+      details: { space_policy_removal: { ...parent, room_state_version: 11 } },
+    }
+    const view = projectInbox({ events: [access, removed, unmatched], rooms: [space], invites: [] })
+    expect(view.roomNoticeIds.get('space-host/shared')).toEqual(['access', 'child'])
+    expect(view.spaceNotices.get('space-host/shared')?.unreadIds).toEqual(['access', 'child'])
+    expect(view.entries.map((entry) => entry.event.id)).toEqual(['access', 'other-child'])
+    expect(view.inboxCount).toBe(1)
+    expect(projectInbox({ events: [removed], rooms: [space], invites: [] }).inboxCount).toBe(1)
+    const acknowledged = projectInbox({
+      events: [{ ...access, read: true }, removed],
+      rooms: [space],
+      invites: [],
+    })
+    expect(acknowledged.roomNoticeIds.size).toBe(0)
+    expect(acknowledged.inboxCount).toBe(0)
+  })
   it('matches a migration conflict only to the exact source room, destination and Owner', () => {
     const source = { ...room('source'), role: 'owner' as const }
     const event: InboxRow = {

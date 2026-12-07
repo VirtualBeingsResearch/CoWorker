@@ -320,6 +320,11 @@ export interface PeerRelayRouteStatusPayload {
   affected_node_ids?: string[]
   reason?: string
 }
+export interface SpacePolicyRemoval {
+  host_node_id: string
+  room_id: string
+  room_state_version: number
+}
 export interface PeerRoomEventPayload extends Record<string, unknown> {
   room_id: string
   event_seq: number
@@ -332,6 +337,7 @@ export interface PeerRoomEventPayload extends Record<string, unknown> {
   reaction?: 'add' | 'remove'
   emoji?: string
   member_id?: string
+  space_policy_removal?: SpacePolicyRemoval
 }
 /** Underspecified event extensions intentionally remain open records. */
 export type PeerRoomReadCursorPayload = Record<string, unknown>
@@ -1261,6 +1267,22 @@ function validatePeerRoomEvent(value: Record<string, unknown>): boolean {
     !['edit', 'recall', 'reaction', 'member_changed'].includes(String(value['event_type']))
   )
     return false
+  if (value['space_policy_removal'] !== undefined) {
+    const parent = record(value['space_policy_removal'])
+    if (
+      value['event_type'] !== 'member_changed' ||
+      value['removed'] !== true ||
+      value['view'] !== undefined ||
+      !nonEmpty(value['actor']) ||
+      !validInteger(value['room_state_version'], 1) ||
+      !parent ||
+      Object.keys(parent).length !== 3 ||
+      !validNodeId(parent['host_node_id']) ||
+      !validRoomId(parent['room_id']) ||
+      !validInteger(parent['room_state_version'], 1)
+    )
+      return false
+  }
   if (value['event_type'] === 'member_changed') return true
   if (!nonEmpty(value['message_id']) || !validInteger(value['seq'], 1)) return false
   if (value['event_type'] === 'edit') {

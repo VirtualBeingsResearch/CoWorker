@@ -139,6 +139,8 @@ export interface SpaceAccessBinding {
 export interface RoomRecord extends RoomInfo {
   space_access?: SpaceAccessBinding
   managed_links?: Record<string, string>
+  /** Latest Tag-policy revocations by managed child. Never projected to a member view. */
+  managed_policy_revocations?: { version: number; children: Record<string, string[]> }
   messages: RoomMessage[]
   events: PeerRoomEventPayload[]
   children: SpaceChild[]
@@ -278,6 +280,7 @@ export function viewOf(room: RoomRecord, member: ActorMember, withMessages = tru
     eviction_at,
     space_access,
     managed_links: _managed_links,
+    managed_policy_revocations: _managed_policy_revocations,
     quota_bytes: _quota,
     deleted: _deleted,
     messages: allMessages,

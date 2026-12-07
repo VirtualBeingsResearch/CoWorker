@@ -30,7 +30,9 @@ member list is hidden, ordinary members can view their own profile, room adminis
 who have posted in the group or channel. Their read receipts show aggregate counts only.
 In a Space, owners and admins can open **Members → Edit tags in bulk** to add or remove one tag
 for up to 64 selected members. Other tags are preserved. Child room access follows the updated
-membership tags.
+membership tags. When your own tags or visible child rooms change, the Space conversation shows a
+notice with the tags added or removed and the number of rooms gained or lost. Mark the notice read
+in the Space or in the System inbox to clear the conversation indicator.
 
 ```bash
 pnpm install --frozen-lockfile

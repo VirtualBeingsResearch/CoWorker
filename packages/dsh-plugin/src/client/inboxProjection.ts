@@ -133,6 +133,39 @@ export function rejectedMigration(
   )
 }
 
+export function spaceAccessChange(event: InboxRow) {
+  if (event.type !== 'space.access_changed' || !directRoom(event)) return
+  const details = event.details
+  const tagNames = (list: unknown): string[] =>
+    Array.isArray(list)
+      ? list.filter((name): name is string => typeof name === 'string' && name.length > 0)
+      : []
+  const count = (value: unknown) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0
+  const addedTags = tagNames(details?.added_tags)
+  const removedTags = tagNames(details?.removed_tags)
+  const addedRooms = count(details?.added_rooms)
+  const removedRooms = count(details?.removed_rooms)
+  const addedTagsMore = Math.max(0, count(details?.added_tags_total) - addedTags.length)
+  const removedTagsMore = Math.max(0, count(details?.removed_tags_total) - removedTags.length)
+  if (
+    !addedTags.length &&
+    !removedTags.length &&
+    !addedTagsMore &&
+    !removedTagsMore &&
+    !addedRooms &&
+    !removedRooms
+  )
+    return
+  return { addedTags, removedTags, addedTagsMore, removedTagsMore, addedRooms, removedRooms }
+}
+
+function spaceRevision(key: string | undefined, version: unknown) {
+  return key && typeof version === 'number' && Number.isSafeInteger(version) && version > 0
+    ? JSON.stringify([key, version])
+    : undefined
+}
+
 export interface InboxEntry {
   event: InboxRow
   room?: RoomView
@@ -163,7 +196,32 @@ export function projectInbox({
   const routes = migrationRoutes(events)
   const unread = (event: InboxRow) => !event.read && !acknowledged.has(event.id)
   const groups = new Map<string, InboxRow[]>()
-  for (const event of newestFirst(events)) {
+  const spaceRemovalGroups = new Map<string, InboxRow[]>()
+  const sortedEvents = newestFirst(events)
+  const spaceRemovals = new Map<string, InboxRow>()
+  for (const event of sortedEvents) {
+    if (!spaceAccessChange(event)?.removedRooms) continue
+    const key = directRoom(event)
+    const room = key ? roomByKey.get(key) : undefined
+    if (room && room.kind !== 'space') continue
+    const revision = spaceRevision(key, event.details?.room_state_version)
+    if (revision && !spaceRemovals.has(revision)) spaceRemovals.set(revision, event)
+  }
+  for (const event of sortedEvents) {
+    if (event.type === 'room.removed') {
+      const source = record(event.details?.space_policy_removal)
+      const revision = spaceRevision(
+        roomIdentity(source?.host_node_id, source?.room_id),
+        source?.room_state_version,
+      )
+      const spaceNotice = revision && spaceRemovals.get(revision)
+      if (spaceNotice) {
+        const related = spaceRemovalGroups.get(spaceNotice.id) ?? []
+        related.push(event)
+        spaceRemovalGroups.set(spaceNotice.id, related)
+        continue
+      }
+    }
     const ticket = eventTicket(event)
     const key = ticketKey(directRoom(event), ticket?.invite_id ?? event.details?.invite_id)
     const groupKey = key ? `ticket:${key}` : `event:${event.id}`
@@ -193,6 +251,8 @@ export function projectInbox({
 
   const entries: InboxEntry[] = []
   const roomNoticeIds = new Map<string, string[]>()
+  const exposureNoticeIds = new Map<string, string[]>()
+  const spaceNotices = new Map<string, InboxEntry>()
   for (const [key, group] of groups) {
     const invite = key.startsWith('ticket:') || group[0]!.type === 'room.invite.result'
     const latest = invite
@@ -215,20 +275,27 @@ export function projectInbox({
       (!isMigrationConflict(event) || (room && room.role !== 'owner'))
     )
       continue
+    const isSpaceChange = event.type === 'space.access_changed'
+    if (isSpaceChange && (!spaceAccessChange(event) || (room && room.kind !== 'space'))) continue
     const activeRetirement = Boolean(deadline && room?.eviction_at === deadline && !room?.archived)
-    const unreadIds = group.filter(unread).map((row) => row.id)
-    entries.push({
+    const related = isSpaceChange && !unread(event) ? [] : (spaceRemovalGroups.get(event.id) ?? [])
+    const unreadIds = [...group, ...related].filter(unread).map((row) => row.id)
+    const entry: InboxEntry = {
       event,
       room,
       inviteStatus,
       unreadIds,
       ...(activeRetirement ? { activeRetirement } : {}),
-    })
+    }
+    entries.push(entry)
     if (!unreadIds.length || inviteStatus === 'pending_join') continue
+    if (room && isSpaceChange && !spaceNotices.has(keyOf(room)))
+      spaceNotices.set(keyOf(room), entry)
     const status = event.details?.status
     const informational = invite
       ? inviteStatus === 'joined' || inviteStatus === 'declined'
       : activeRetirement ||
+        isSpaceChange ||
         event.type === 'room.migrated' ||
         (event.type === 'room.result' &&
           !event.details?.error_code &&
@@ -238,8 +305,10 @@ export function projectInbox({
       const ids = roomNoticeIds.get(key)
       if (ids) ids.push(...unreadIds)
       else roomNoticeIds.set(key, [...unreadIds])
+      if (!isSpaceChange)
+        exposureNoticeIds.set(key, [...(exposureNoticeIds.get(key) ?? []), ...unreadIds])
     } else inboxCount++
   }
   entries.sort((a, b) => Number(Boolean(b.activeRetirement)) - Number(Boolean(a.activeRetirement)))
-  return { activeInvites, entries, roomNoticeIds, inboxCount }
+  return { activeInvites, entries, roomNoticeIds, exposureNoticeIds, spaceNotices, inboxCount }
 }

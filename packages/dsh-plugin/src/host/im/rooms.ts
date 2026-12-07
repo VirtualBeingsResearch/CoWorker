@@ -263,7 +263,21 @@ const INBOX_EVENTS = new Set([
   'room.migrated',
   'room.migration_rejected',
   'room.eviction',
+  'space.access_changed',
 ])
+function sameSpaceRemoval(child: HumanRoomInboxItem, space: HumanRoomInboxItem) {
+  if (child.type !== 'room.removed' || space.type !== 'space.access_changed') return false
+  const origin = child.details.space_policy_removal as
+    { host_node_id: string; room_id: string; room_state_version: number } | undefined
+  return Boolean(
+    origin &&
+    origin.host_node_id === space.host_node_id &&
+    origin.room_id === space.room_id &&
+    origin.room_state_version === space.details.room_state_version &&
+    Number(space.details.removed_rooms) > 0,
+  )
+}
+
 const ROOM_KINDS = new Set(['group', 'channel', 'space', 'voice'])
 const WAIT_MS = 2000
 
@@ -623,6 +637,7 @@ export class HumanRooms {
       actor?: string
       speaker_actor?: string
       removed?: boolean
+      space_policy_removal?: { host_node_id: string; room_id: string; room_state_version: number }
     }
     if (
       ['peer.room.post', 'peer.room.action', 'peer.room.invite_response'].includes(envelope.type)
@@ -639,13 +654,34 @@ export class HumanRooms {
       this.rooms.peek(payload.room_id, envelope.from_node_id, HUMAN_ACTOR)
     const handled = await this.rooms.receive(envelope)
     if (!handled) throw new RoomError('room_event_rejected')
-    if (removal)
+    const policy = payload.space_policy_removal
+    const parent = removal && removal.parent_space
+    const policyVersion = policy?.room_state_version
+    const origin =
+      parent &&
+      policy?.host_node_id === parent.host_node_id &&
+      policy.room_id === parent.room_id &&
+      typeof policyVersion === 'number' &&
+      Number.isSafeInteger(policyVersion) &&
+      policyVersion > 0
+        ? {
+            host_node_id: parent.host_node_id,
+            room_id: parent.room_id,
+            room_state_version: policyVersion,
+          }
+        : undefined
+    if (removal && !this.rooms.peek(removal.room_id, envelope.from_node_id, HUMAN_ACTOR))
       await this.record({
         type: 'room.removed',
         room_id: removal.room_id,
         at: this.now(),
         node_id: this.identity.node_id,
-        details: { actor: HUMAN_ACTOR, host_node_id: envelope.from_node_id, room: removal.name },
+        details: {
+          actor: HUMAN_ACTOR,
+          host_node_id: envelope.from_node_id,
+          room: removal.name,
+          ...(origin ? { space_policy_removal: origin } : {}),
+        },
       })
     // Register manifests from admitted room views before accepting unsolicited chunks.
     if (
@@ -681,6 +717,16 @@ export class HumanRooms {
     const incoming = event.details
     const eviction = event.type === 'room.eviction'
     const migrationRejected = event.type === 'room.migration_rejected'
+    const spaceChanged = event.type === 'space.access_changed'
+    if (spaceChanged && (typeof incoming.host_node_id !== 'string' || !event.event_id)) return
+    const tagNames = (entries: unknown): string[] =>
+      Array.isArray(entries)
+        ? entries
+            .slice(0, 32)
+            .flatMap((entry) =>
+              entry && typeof entry.name === 'string' ? [entry.name.slice(0, 160)] : [],
+            )
+        : []
     if (
       migrationRejected &&
       (typeof incoming.host_node_id !== 'string' ||
@@ -707,7 +753,25 @@ export class HumanRooms {
             new_host_node_id: incoming.new_host_node_id,
             error_code: incoming.error_code,
           }
-        : project(incoming)
+        : spaceChanged
+          ? {
+              room_name:
+                typeof incoming.room_name === 'string'
+                  ? incoming.room_name.slice(0, 160)
+                  : undefined,
+              room_state_version: incoming.room_state_version,
+              added_tags: tagNames(incoming.added_tags),
+              removed_tags: tagNames(incoming.removed_tags),
+              added_tags_total: Array.isArray(incoming.added_tags) ? incoming.added_tags.length : 0,
+              removed_tags_total: Array.isArray(incoming.removed_tags)
+                ? incoming.removed_tags.length
+                : 0,
+              added_rooms: Array.isArray(incoming.added_rooms) ? incoming.added_rooms.length : 0,
+              removed_rooms: Array.isArray(incoming.removed_rooms)
+                ? incoming.removed_rooms.length
+                : 0,
+            }
+          : project(incoming)
     const ticket = details.ticket as SignedInviteTicket | undefined
     const notice = details.notice as PeerMigrationNotice | undefined
     const host = incoming.host_node_id ?? ticket?.host.node_id ?? notice?.old_host_node_id
@@ -726,11 +790,13 @@ export class HumanRooms {
       ? [deadline]
       : migrationRejected
         ? [incoming.migration_signature]
-        : event.type === 'room.invite.result' && ticket
-          ? [ticket.invite_id, status]
-          : event.type === 'room.migrated' && notice
-            ? [notice.old_host_signature]
-            : undefined
+        : spaceChanged
+          ? [event.event_id]
+          : event.type === 'room.invite.result' && ticket
+            ? [ticket.invite_id, status]
+            : event.type === 'room.migrated' && notice
+              ? [notice.old_host_signature]
+              : undefined
     const id = identity
       ? createHash('sha256')
           .update(JSON.stringify([event.type, host, event.room_id, ...identity]))
@@ -748,6 +814,10 @@ export class HumanRooms {
     await this.writeInbox(async () => {
       const key = INBOX_PREFIX + id
       if (identity && (await this.storage.get(key))) return
+      if (item.type === 'room.removed' && item.details.space_policy_removal) {
+        const entries = await this.listInbox()
+        if (entries.some((space) => space.read && sameSpaceRemoval(item, space))) item.read = true
+      }
       await this.storage.set(key, item, event.at + INBOX_RETENTION_MS)
       const entries = await this.listInbox()
       for (const old of entries.slice(200)) await this.storage.delete(INBOX_PREFIX + old.id)
@@ -773,12 +843,21 @@ export class HumanRooms {
     return this.writeInbox(async () => {
       const key = INBOX_PREFIX + id
       const item = await this.storage.get<HumanRoomInboxItem>(key)
-      if (item && !item.read)
+      if (!item) return
+      const mark = async (entry: HumanRoomInboxItem) => {
+        if (entry.read) return
         await this.storage.set(
-          key,
-          { ...item, read: true },
-          Date.parse(item.timestamp) + INBOX_RETENTION_MS,
+          INBOX_PREFIX + entry.id,
+          { ...entry, read: true },
+          Date.parse(entry.timestamp) + INBOX_RETENTION_MS,
         )
+      }
+      if (item.type === 'space.access_changed') {
+        for (const child of await this.listInbox()) {
+          if (sameSpaceRemoval(child, item)) await mark(child)
+        }
+      }
+      await mark(item)
     })
   }
 

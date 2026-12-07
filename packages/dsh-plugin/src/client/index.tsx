@@ -26,6 +26,7 @@ import {
 } from './rooms/index.js'
 import { keyOf, type MigrationAttempt } from './rooms/types.js'
 import { projectInbox } from './inboxProjection.js'
+import { SpaceAccessBanner } from './rooms/inbox.js'
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
 import { conversationLocale } from './conversationLocale.js'
 import { conversationStyles } from './conversationLayout.js'
@@ -520,7 +521,7 @@ function ImWorkspace({
   const pane =
     secondary === 'chat' ? undefined : (secondary ?? (onboarding ? 'pairing' : undefined))
   const exposedRoom = !pane && selected && selected.kind !== 'direct' ? keyOf(selected.room) : ''
-  const roomNoticeIds = inboxProjection.roomNoticeIds.get(exposedRoom)
+  const roomNoticeIds = inboxProjection.exposureNoticeIds.get(exposedRoom)
   useRoomNoticeExposure(roomNoticeSurface, exposedRoom, roomNoticeIds, acknowledgeInbox)
   const { inboxCount } = inboxProjection
 
@@ -811,8 +812,24 @@ function ImWorkspace({
                   className={row.kind === 'group' ? 'cwr cwr-group-frame' : 'cwr'}
                   key={row.key}
                   ref={keyOf(row.room) === exposedRoom ? roomNoticeSurface : undefined}
+                  data-cwim-room-focus={row.kind === 'space' ? '' : undefined}
+                  tabIndex={row.kind === 'space' ? -1 : undefined}
+                  aria-label={row.kind === 'space' ? row.title : undefined}
                   hidden={row.key !== selectedKey}
                 >
+                  {(() => {
+                    const entry = inboxProjection.spaceNotices.get(keyOf(row.room))
+                    return (
+                      entry && (
+                        <SpaceAccessBanner
+                          key={entry.event.id}
+                          entry={entry}
+                          acknowledge={acknowledgeInbox}
+                          t={roomProps.t}
+                        />
+                      )
+                    )
+                  })()}
                   <RoomDetail
                     {...roomProps}
                     room={row.room}

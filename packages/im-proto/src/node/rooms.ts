@@ -22,9 +22,11 @@ import {
   type PeerRoomSyncResponsePayload,
   type PeerMigrationNotice,
   type SignedInviteTicket,
+  type SpacePolicyRemoval,
   type RelayPriority,
 } from '../wire/index.js'
-import type { NodeEventBus } from './types.js'
+import { spaceAccessChange } from './spaceAccessNotice.js'
+import type { NodeEvent, NodeEventBus } from './types.js'
 import { isImAttachmentManifest, type ImAttachmentManifest } from './attachments.js'
 import { applyGovernance, readActions, readRoom } from './roomGovernance.js'
 import {
@@ -66,6 +68,35 @@ const SPACE_CLOCK_SKEW_MS = 5_000
 const MAX_SPACE_GRANTS = 256
 const SPACE_BINDING_ID = /^[a-f0-9-]{36}$/
 const managedLinkKey = (host: string, id: string) => `${host}/${id}`
+const SPACE_TAG_POLICY_ACTIONS = new Set([
+  'space.tag.delete',
+  'space.member.set_tags',
+  'space.member.patch_tags',
+  'space.room.set_tags',
+])
+
+type PolicyRemovals = { parent: SpacePolicyRemoval; memberIds: Set<string> }
+
+function tagPolicyRemovals(previous: RoomRecord, next: RoomRecord): Record<string, string[]> {
+  const previousMembers = new Map(previous.members.map((member) => [member.member_id, member]))
+  const previousChildren = new Map(
+    previous.children.map((child) => [managedLinkKey(child.host_node_id, child.room_id), child]),
+  )
+  const removals: Record<string, string[]> = {}
+  for (const child of next.children) {
+    const key = managedLinkKey(child.host_node_id, child.room_id)
+    const priorChild = previousChildren.get(key)
+    if (!priorChild) continue
+    const affected = next.members.flatMap((member) => {
+      const priorMember = previousMembers.get(member.member_id)
+      return priorMember && canSeeChild(priorMember, priorChild) && !canSeeChild(member, child)
+        ? [member.member_id]
+        : []
+    })
+    if (affected.length) removals[key] = affected
+  }
+  return removals
+}
 
 function requireMigratableTopology(room: RoomRecord) {
   // A single snapshot cannot relocate the related rooms or transfer lease authority.
@@ -94,7 +125,10 @@ const HOST = 'rooms:v1:host:',
   MOVED = 'rooms:v1:moved:',
   EVICTION_NOTICE = 'rooms:v1:eviction-notice:',
   MIGRATION_NO_IMPORT = 'rooms:v1:migration-no-import:',
-  MIGRATION_REJECTION_NOTICE = 'rooms:v1:migration-rejection-notice:'
+  MIGRATION_REJECTION_NOTICE = 'rooms:v1:migration-rejection-notice:',
+  SPACE_ACCESS_NOTICE = 'rooms:v1:space-access-notice:'
+type StoredSpaceState<T> = T & { pending_space_access_notices?: NodeEvent[] }
+
 export interface RoomServiceOptions {
   identity: ImNodeIdentity
   storage: JsonKeyValueStore
@@ -239,6 +273,11 @@ export class RoomService {
   private readonly busy = new Set<string>()
   private readonly managedPolicyAcks = new Map<string, ManagedPolicyAck>()
   private readonly managedPolicyActions = new Map<string, ManagedPolicyAck>()
+  private readonly spaceAccessJournal = new Map<string, NodeEvent>()
+  private readonly unstagedSpaceAccess = new Map<
+    string,
+    { state: RoomRecord | RoomView; events: NodeEvent[] }
+  >()
   private policyRefresh?: Promise<void>
   constructor(private readonly options: RoomServiceOptions) {}
   private get node() {
@@ -255,15 +294,23 @@ export class RoomService {
   }
   async hydrate(): Promise<void> {
     const s = this.options.storage
-    for (const e of await s.entries<RoomRecord>(HOST)) this.hosted.set(e.value.room_id, e.value)
+    for (const notice of await s.entries<NodeEvent>(SPACE_ACCESS_NOTICE))
+      this.spaceAccessJournal.set(notice.key, notice.value)
+    for (const e of await s.entries<StoredSpaceState<RoomRecord>>(HOST)) {
+      const { pending_space_access_notices, ...room } = e.value
+      this.hosted.set(room.room_id, room)
+      await this.stageSpaceAccessNotices(e.key, room, pending_space_access_notices)
+    }
     for (const e of await s.entries<number>(REMOVED))
       this.removed.set(e.key.slice(REMOVED.length), e.value)
     for (const e of await s.entries<true | { notice: PeerMigrationNotice; actor: string }>(MOVED))
       this.moved.set(e.key.slice(MOVED.length), e.value)
-    for (const e of await s.entries<RoomView>(VIEW)) {
+    for (const e of await s.entries<StoredSpaceState<RoomView>>(VIEW)) {
       const key = e.key.slice(VIEW.length)
-      if (!this.moved.has(key) && e.value.room_state_version > (this.removed.get(key) ?? 0))
-        this.views.set(key, e.value)
+      const { pending_space_access_notices, ...view } = e.value
+      if (!this.moved.has(key) && view.room_state_version > (this.removed.get(key) ?? 0))
+        this.views.set(key, view)
+      await this.stageSpaceAccessNotices(e.key, view, pending_space_access_notices)
     }
     for (const e of await s.entries<RoomInvite>(INVITE))
       this.invites.set(e.value.ticket.invite_id, e.value)
@@ -271,6 +318,7 @@ export class RoomService {
       e.value.async = true
       this.pending.set(e.value.id, e.value)
     }
+    await this.publishSpaceAccessNotices()
     for (const view of this.views.values()) {
       await this.publishEviction(view)
       await this.publishMigrationRejection(view)
@@ -304,8 +352,88 @@ export class RoomService {
         Buffer.byteLength(JSON.stringify(room.messages)) <= room.quota_bytes,
         'room_quota_exceeded',
       )
-    await this.options.storage.set(HOST + room.room_id, room)
+    const previous = this.hosted.get(room.room_id)
+    if (room.managed_policy_revocations?.version !== room.room_state_version)
+      delete room.managed_policy_revocations
+    const events: NodeEvent[] = []
+    if (
+      this.options.events &&
+      previous?.kind === 'space' &&
+      room.kind === 'space' &&
+      !room.deleted &&
+      !room.migration &&
+      !previous.deleted &&
+      !previous.migration &&
+      previous.room_state_version < room.room_state_version
+    ) {
+      for (const current of room.members) {
+        if (current.node_id !== this.node || !this.actors.includes(current.actor)) continue
+        const prior = previous.members.find((member) => member.member_id === current.member_id)
+        if (!prior) continue
+        const event = spaceAccessChange(
+          this.hostedView(previous, prior, false),
+          this.hostedView(room, current, false),
+          this.node,
+          this.now(),
+        )
+        if (event) events.push(event)
+      }
+    }
+    const key = HOST + room.room_id
+    await this.persistSpaceState(key, room, events)
     this.hosted.set(room.room_id, room)
+    await this.stageSpaceAccessNotices(key, room, events)
+  }
+
+  private async persistSpaceState(key: string, state: RoomRecord | RoomView, events: NodeEvent[]) {
+    await this.finishSpaceAccessStaging(key)
+    const { pending_space_access_notices: _staged, ...clean } = state as StoredSpaceState<
+      typeof state
+    >
+    await this.options.storage.set(
+      key,
+      events.length ? { ...clean, pending_space_access_notices: events } : clean,
+    )
+  }
+
+  private async stageSpaceAccessNotices(
+    key: string,
+    state: RoomRecord | RoomView,
+    events?: NodeEvent[],
+  ) {
+    if (!events?.length) return
+    // Stage with the state in a single write, then move to the journal before allowing publication.
+    this.unstagedSpaceAccess.set(key, { state, events })
+    await this.finishSpaceAccessStaging(key)
+  }
+
+  private async finishSpaceAccessStaging(key: string) {
+    const pending = this.unstagedSpaceAccess.get(key)
+    if (!pending) return
+    for (const event of pending.events)
+      await this.options.storage.set(SPACE_ACCESS_NOTICE + event.event_id!, event)
+    await this.options.storage.set(key, pending.state)
+    for (const event of pending.events)
+      this.spaceAccessJournal.set(SPACE_ACCESS_NOTICE + event.event_id!, event)
+    this.unstagedSpaceAccess.delete(key)
+  }
+
+  private async publishSpaceAccessNotices() {
+    const bus = this.options.events
+    if (!bus || !this.spaceAccessJournal.size) return
+    await this.locked(SPACE_ACCESS_NOTICE, async () => {
+      for (const [key, event] of this.spaceAccessJournal) {
+        if (!this.actors.includes(String(event.details?.actor))) continue
+        try {
+          await bus.publish(event)
+          await this.options.storage.delete(key)
+          this.spaceAccessJournal.delete(key)
+        } catch {
+          // The consumer may have committed before it failed. Replay the same event ID.
+          break
+        }
+      }
+    })
   }
   private host(id: string): RoomRecord {
     const room = this.hosted.get(id)
@@ -404,14 +532,30 @@ export class RoomService {
     })
   }
 
-  private async reconcileChildren(space: RoomRecord, skip?: string) {
-    const changes: Array<{ room: RoomRecord; previous: ActorMember[] }> = []
+  private async reconcileChildren(
+    space: RoomRecord,
+    skip?: string,
+    revocations?: Record<string, string[]>,
+  ) {
+    const changes: Array<{ room: RoomRecord; previous: ActorMember[]; removals?: PolicyRemovals }> =
+      []
     for (const child of space.children) {
       if (child.host_node_id !== this.node || child.room_id === skip) continue
       const room = this.hosted.get(child.room_id)
       if (room?.parent_space?.room_id !== space.room_id) continue
       const change = await this.reconcileChild(child.room_id)
-      if (change) changes.push(change)
+      if (change) {
+        const memberIds = revocations?.[managedLinkKey(child.host_node_id, child.room_id)]
+        const removals = memberIds && {
+          parent: {
+            host_node_id: this.node,
+            room_id: space.room_id,
+            room_state_version: space.room_state_version,
+          },
+          memberIds: new Set(memberIds),
+        }
+        changes.push({ ...change, removals })
+      }
     }
     return changes
   }
@@ -451,7 +595,15 @@ export class RoomService {
   }
 
   private async applyRemoteSpacePolicy(from: string, req: PeerRoomActionPayload) {
-    const { binding_id, space_room_id, version, issued_at, expires_at, grants } = req.params
+    const {
+      binding_id,
+      space_room_id,
+      version,
+      issued_at,
+      expires_at,
+      grants,
+      policy_revoked_member_ids,
+    } = req.params
     const now = this.now()
     requireRoom(
       typeof version === 'number' &&
@@ -464,7 +616,11 @@ export class RoomService {
         expires_at === issued_at + SPACE_LEASE_MS &&
         expires_at > now &&
         Array.isArray(grants) &&
-        grants.length <= MAX_SPACE_GRANTS,
+        grants.length <= MAX_SPACE_GRANTS &&
+        (policy_revoked_member_ids === undefined ||
+          (Array.isArray(policy_revoked_member_ids) &&
+            policy_revoked_member_ids.length <= MAX_SPACE_GRANTS &&
+            policy_revoked_member_ids.every((id) => typeof id === 'string' && id.length <= 192))),
       'invalid_space_policy',
     )
     const change = await this.locked(req.room_id, async () => {
@@ -519,6 +675,17 @@ export class RoomService {
       }
       requireRoom(expires_at > this.now(), 'stale_space_policy')
       const previous = [...room.members]
+      const removals =
+        version > binding.version && Array.isArray(policy_revoked_member_ids)
+          ? {
+              parent: {
+                host_node_id: from,
+                room_id: binding.space_room_id,
+                room_state_version: version,
+              },
+              memberIds: new Set<string>(policy_revoked_member_ids),
+            }
+          : undefined
       room.members = this.activeMembers(room).filter(
         (entry) => entry.member_id === room.owner_member_id || enrolled.has(entry.member_id),
       )
@@ -536,7 +703,7 @@ export class RoomService {
       room.room_state_version++
       addEvent(room, { event_type: 'member_changed' }, this.now())
       await this.save(room)
-      return { room, previous }
+      return { room, previous, removals }
     })
     return { change, receipt: { binding_id, version, expires_at } }
   }
@@ -563,6 +730,10 @@ export class RoomService {
         // An unrepresentable policy cannot safely renew an older grant set.
         if (eligible.length > MAX_SPACE_GRANTS) continue
         const grants = eligible.map(({ node_id, actor, tag_ids }) => ({ node_id, actor, tag_ids }))
+        const revoked =
+          space.managed_policy_revocations?.version === space.room_state_version
+            ? space.managed_policy_revocations.children[key]?.slice(0, MAX_SPACE_GRANTS)
+            : undefined
         const expires = now + SPACE_LEASE_MS
         const actionId = randomUUID()
         const record = {
@@ -594,6 +765,7 @@ export class RoomService {
                 issued_at: now,
                 expires_at: expires,
                 grants,
+                ...(revoked?.length ? { policy_revoked_member_ids: revoked } : {}),
               },
             } satisfies PeerRoomActionPayload,
             Boolean(this.options.sendTransient),
@@ -612,7 +784,7 @@ export class RoomService {
     return this.policyRefresh
   }
 
-  private async saveView(view: RoomView, authoritative = false) {
+  private async saveView(view: RoomView, authoritative = false, notifyAccess = false) {
     const key = viewKey(view.host_node_id, view.room_id, view.actor)
     const accepted = await this.locked(VIEW + key, async () => {
       const previous = this.views.get(key)
@@ -631,11 +803,28 @@ export class RoomService {
         view.role === 'owner'
       )
         view.eviction_at = previous.eviction_at
-      await this.options.storage.set(VIEW + key, view)
+      // Keep the access projection immutable at this version while accepting clock-based updates.
+      if (
+        notifyAccess &&
+        previous?.kind === 'space' &&
+        previous.room_state_version === view.room_state_version
+      ) {
+        view.self_tag_ids = previous.self_tag_ids
+        view.visible_rooms = previous.visible_rooms
+        view.tags = previous.tags
+      }
+      const event =
+        notifyAccess && this.options.events
+          ? spaceAccessChange(previous, view, this.node, this.now())
+          : undefined
+      const events = event ? [event] : []
+      await this.persistSpaceState(VIEW + key, view, events)
       this.views.set(key, view)
+      await this.stageSpaceAccessNotices(VIEW + key, view, events)
       return true
     })
     if (authoritative && accepted) {
+      if (notifyAccess && view.kind === 'space') await this.publishSpaceAccessNotices()
       await this.publishEviction(view)
       await this.publishMigrationRejection(view)
     }
@@ -652,6 +841,7 @@ export class RoomService {
         await this.options.storage.set(REMOVED + key, version)
         this.removed.set(key, version)
       }
+      await this.finishSpaceAccessStaging(VIEW + key)
       this.views.delete(key)
       await this.options.storage.delete(VIEW + key)
     })
@@ -844,7 +1034,7 @@ export class RoomService {
     await this.locked(id, async () => {
       const r = this.host(id)
       r.quota_bytes = bytes
-      await this.options.storage.set(HOST + id, r)
+      await this.persistSpaceState(HOST + id, r, [])
       this.hosted.set(id, r)
     })
   }
@@ -1621,13 +1811,15 @@ export class RoomService {
       const transition = { notice, actor }
       await this.options.storage.set(MOVED + key, transition)
       this.moved.set(key, transition)
+      await this.finishSpaceAccessStaging(VIEW + key)
       this.views.delete(key)
       await this.options.storage.delete(VIEW + key)
     })
     await this.emit('room.migrated', oldRoom, { notice, actor })
     return { status: 'accepted', room_id: newRoom, host_node_id: to }
   }
-  private async snapshots(r: RoomRecord, previous: ActorMember[]) {
+  private async snapshots(r: RoomRecord, previous: ActorMember[], removals?: PolicyRemovals) {
+    if (r.kind === 'space') await this.publishSpaceAccessNotices()
     await this.publishHostedEviction(r)
     const members = this.activeMembers(r)
     for (const m of previous.filter((old) => !members.some((m) => m.member_id === old.member_id))) {
@@ -1644,6 +1836,9 @@ export class RoomService {
           actor: m.actor,
           removed: true,
           room_state_version: r.room_state_version,
+          ...(removals?.memberIds.has(m.member_id)
+            ? { space_policy_removal: removals.parent }
+            : {}),
         })
     }
     for (const m of members) {
@@ -1688,7 +1883,8 @@ export class RoomService {
     mode: 'joined' | 'update' | 'migration',
     staged?: RoomView,
   ) {
-    const v = data as unknown as RoomView
+    const v = data as unknown as StoredSpaceState<RoomView>
+    delete v.pending_space_access_notices
     requireRoom(
       this.actors.includes(actor) &&
         v.host_node_id === from &&
@@ -1783,7 +1979,7 @@ export class RoomService {
       if (m.identity && m.node_id !== this.node && m.identity.node_id === m.node_id)
         await this.options.rememberPeer?.(await validateImNodeIdentityPublic(m.identity), from)
     }
-    await this.saveView(v, true)
+    await this.saveView(v, true, mode === 'update')
   }
   private async broadcastMessage(room: RoomRecord, message: RoomMessage) {
     for (const recipient of this.activeMembers(room)) {
@@ -2238,7 +2434,7 @@ export class RoomService {
               ok: true,
               result: receipt,
             })
-            if (change) await this.snapshots(change.room, change.previous)
+            if (change) await this.snapshots(change.room, change.previous, change.removals)
             return true
           }
           const outcome = await this.locked(req.room_id, async () => {
@@ -2341,7 +2537,20 @@ export class RoomService {
             const now = this.now()
             requireWritable(r, now)
             const previous = [...r.members]
+            const beforePolicy =
+              r.kind === 'space' && SPACE_TAG_POLICY_ACTIONS.has(req.action)
+                ? this.hosted.get(r.room_id)
+                : undefined
             const result = applyGovernance(r, m, req.action, params, now)
+            const revocations = beforePolicy && tagPolicyRemovals(beforePolicy, r)
+            if (revocations) {
+              const children = Object.fromEntries(
+                Object.entries(revocations).filter(([key]) => r.managed_links?.[key]),
+              )
+              if (Object.keys(children).length)
+                r.managed_policy_revocations = { version: r.room_state_version, children }
+              else delete r.managed_policy_revocations
+            }
             const child = result.child as
               { room_id: string; host_node_id: string; kind: string } | undefined
             if (this.managedChild(r))
@@ -2361,14 +2570,15 @@ export class RoomService {
                 ownerId: m.member_id,
               })
             } else await this.save(r)
-            const children = r.kind === 'space' ? await this.reconcileChildren(r, attachedId) : []
+            const children =
+              r.kind === 'space' ? await this.reconcileChildren(r, attachedId, revocations) : []
             if (attached) children.push(attached)
             return { ok: true, result, room: r, previous, children }
           })
           if (outcome?.room?.kind === 'space') await this.refreshSpacePolicies()
           if (outcome?.room) await this.snapshots(outcome.room, outcome.previous!)
-          for (const { room, previous } of outcome.children ?? [])
-            await this.snapshots(room, previous)
+          for (const { room, previous, removals } of outcome.children ?? [])
+            await this.snapshots(room, previous, removals)
           if (outcome?.inviteDelivery) {
             await this.deliver(
               [outcome.inviteDelivery.target_node_id],
@@ -3066,6 +3276,7 @@ export class RoomService {
     }
   }
   async retryPendingJoins() {
+    await this.publishSpaceAccessNotices()
     for (const op of [...this.pending.values()]) {
       if (op.expires <= this.now()) {
         await this.finish(op, { status: 'rejected', error_code: 'operation_expired' })

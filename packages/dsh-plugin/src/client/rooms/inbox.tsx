@@ -3,6 +3,7 @@ import {
   eventTicket,
   isMigrationConflict,
   retirementDeadline,
+  spaceAccessChange,
   type ActiveInvite,
   type InboxEntry as InboxEntryModel,
 } from '../inboxProjection.js'
@@ -20,6 +21,82 @@ import {
   type RoomTranslate,
   type RoomView,
 } from './types.js'
+
+function SpaceAccessSummary({
+  change,
+  t,
+}: {
+  change: NonNullable<ReturnType<typeof spaceAccessChange>>
+  t: RoomTranslate
+}) {
+  const { addedTags, removedTags, addedTagsMore, removedTagsMore, addedRooms, removedRooms } =
+    change
+  return (
+    <div className="cwr-stack">
+      <p>{t('rooms.inbox.spaceAccess')}</p>
+      {(addedTags.length > 0 || addedTagsMore > 0) && (
+        <p>
+          {t('rooms.inbox.spaceTagsAdded')} <bdi>{addedTags.join(' · ')}</bdi>
+          {addedTagsMore > 0 && <> {t('rooms.inbox.spaceTagsMore', { count: addedTagsMore })}</>}
+        </p>
+      )}
+      {(removedTags.length > 0 || removedTagsMore > 0) && (
+        <p>
+          {t('rooms.inbox.spaceTagsRemoved')} <bdi>{removedTags.join(' · ')}</bdi>
+          {removedTagsMore > 0 && (
+            <> {t('rooms.inbox.spaceTagsMore', { count: removedTagsMore })}</>
+          )}
+        </p>
+      )}
+      {!!addedRooms && <p>{t('rooms.inbox.spaceRoomsAdded', { count: addedRooms })}</p>}
+      {!!removedRooms && <p>{t('rooms.inbox.spaceRoomsRemoved', { count: removedRooms })}</p>}
+    </div>
+  )
+}
+
+export function SpaceAccessBanner({
+  entry,
+  acknowledge,
+  t,
+}: {
+  entry: InboxEntryModel
+  acknowledge: AcknowledgeInbox
+  t: RoomTranslate
+}) {
+  const op = useOperation(t)
+  const change = spaceAccessChange(entry.event)
+  if (!change) return null
+  return (
+    <aside className="cwr-card cwr-stack" aria-label={t('rooms.inbox.spaceAccess')}>
+      <SpaceAccessSummary change={change} t={t} />
+      <div className="cwr-row">
+        <button
+          type="button"
+          className="cwim-button"
+          aria-disabled={op.pending}
+          onClick={(event) => {
+            if (op.pending) return
+            const button = event.currentTarget
+            const frame = button.closest<HTMLElement>('[data-cwim-room-focus]')
+            void op.run(async (signal) => {
+              const outcome = await acknowledge(entry.unreadIds, signal)
+              if (
+                succeeded(outcome) &&
+                (document.activeElement === button || document.activeElement === document.body)
+              ) {
+                frame?.focus({ preventScroll: true })
+              }
+              return outcome
+            })
+          }}
+        >
+          {t('rooms.inbox.read')}
+        </button>
+      </div>
+      <Feedback text={op.feedback} />
+    </aside>
+  )
+}
 
 export type { InboxRow } from './types.js'
 
@@ -359,6 +436,7 @@ function InboxEntry({
   const deadline = retirementDeadline(event)
   const countdown = useRetirementCountdown(activeRetirement ? deadline : undefined)
   const conflict = isMigrationConflict(event)
+  const accessChange = spaceAccessChange(event)
   const canOpenMigration =
     room?.role === 'owner' &&
     !room.archived &&
@@ -391,6 +469,8 @@ function InboxEntry({
         </p>
       ) : inviteStatus ? (
         <p>{t(`rooms.invite.${inviteStatus}`)}</p>
+      ) : accessChange ? (
+        <SpaceAccessSummary change={accessChange} t={t} />
       ) : event.type === 'room.migrated' ? (
         <p>{t('rooms.inbox.migrated')}</p>
       ) : event.type === 'room.removed' ? (
@@ -429,7 +509,19 @@ function InboxEntry({
             )}
           </button>
         )}
-        {unreadIds.length > 0 ? (
+        {accessChange ? (
+          <button
+            type="button"
+            className="cwim-button"
+            aria-disabled={op.pending || !unreadIds.length}
+            onClick={() => {
+              if (!op.pending && unreadIds.length)
+                void op.run((signal) => acknowledge(unreadIds, signal))
+            }}
+          >
+            {t(unreadIds.length ? 'rooms.inbox.read' : 'rooms.inbox.wasRead')}
+          </button>
+        ) : unreadIds.length > 0 ? (
           <button
             type="button"
             className="cwim-button"
