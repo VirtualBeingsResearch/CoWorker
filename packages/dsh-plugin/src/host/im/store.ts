@@ -7,6 +7,7 @@ export interface StoredPeer {
   endpoint: string
   name: string
   actors: string[]
+  migrationRelay?: true
 }
 
 export interface PendingMessage {

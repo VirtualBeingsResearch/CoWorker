@@ -7,6 +7,18 @@ export const LOOPBACK = '127.0.0.1'
 export const MAX_FRAME_BYTES = 20 * 1024 * 1024
 export const REQUEST_TIMEOUT_MS = 5000
 const MAX_ACK_BYTES = 2048
+const UNAVAILABLE_STATUS = new Set([408, 502, 503, 504])
+const UNAVAILABLE_ERROR = new Set([
+  'ABORT_ERR',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EPIPE',
+])
 
 /** Direct pairing endpoints may be bare origins or include a reverse-proxy path prefix. */
 export function directEndpoint(input: string): string {
@@ -67,6 +79,7 @@ export function postFrame(
   body: Buffer,
   headers: Record<string, string>,
   signal: AbortSignal,
+  onUnavailable?: () => void,
 ): Promise<SendOutcome> {
   const url = new URL(endpoint)
   const request = url.protocol === 'https:' ? httpsRequest : httpRequest
@@ -93,6 +106,7 @@ export function postFrame(
           try {
             const status = response.statusCode ?? 500
             if (status < 200 || status >= 300) {
+              if (UNAVAILABLE_STATUS.has(status)) onUnavailable?.()
               response.destroy()
               resolve(frameOutcome(status))
               return
@@ -106,7 +120,10 @@ export function postFrame(
         })()
       },
     )
-    req.once('error', () => resolve('retry'))
+    req.once('error', (error: NodeJS.ErrnoException) => {
+      if (!signal.aborted && error.code && UNAVAILABLE_ERROR.has(error.code)) onUnavailable?.()
+      resolve('retry')
+    })
     req.end(body)
   })
 }

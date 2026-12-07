@@ -278,7 +278,43 @@ function project<T>(value: T): T {
 }
 
 type AckExpectation = { target: string; room: string }
-type Send = (frame: PeerRelayFrame, multiHop: boolean) => Promise<boolean>
+type MigrationScope = { roomId: string; hostNodeId: string; recipientKey?: string }
+type StoredRelayScope = RoomRelayScope & { migration?: MigrationScope }
+type Send = (
+  frame: PeerRelayFrame,
+  multiHop: boolean,
+  migration?: MigrationScope,
+) => Promise<boolean>
+
+function migrationScope(envelope: PeerEnvelope, target: string): MigrationScope | undefined {
+  const payload = envelope.payload as { room_id?: string; host_node_id?: string }
+  if (!payload.room_id) return
+  const origin = envelope.from_node_id
+  switch (envelope.type) {
+    case 'peer.room.post':
+    case 'peer.room.action':
+    case 'peer.room.sync_request':
+      if (payload.host_node_id !== target) return
+      return { roomId: payload.room_id, hostNodeId: target }
+    case 'peer.room.event': {
+      const view = (envelope.payload as { view?: { room_id?: string; host_node_id?: string } }).view
+      if (
+        (payload.host_node_id !== undefined && payload.host_node_id !== origin) ||
+        (view && (view.host_node_id !== origin || view.room_id !== payload.room_id))
+      )
+        return
+      return { roomId: payload.room_id, hostNodeId: origin }
+    }
+    case 'peer.room.post_ack':
+    case 'peer.room.message':
+    case 'peer.room.sync_response':
+      if (payload.host_node_id !== origin) return
+      return { roomId: payload.room_id, hostNodeId: origin }
+    case 'peer.room.action_ack':
+      // This reply has a signed room ID. The authenticated signer is its host.
+      return { roomId: payload.room_id, hostNodeId: origin }
+  }
+}
 
 export class HumanRooms {
   readonly node: ImNode
@@ -287,6 +323,8 @@ export class HumanRooms {
   private readonly storage: SqliteStorage
   private readonly attachments?: ImAttachmentService
   private maintenance?: Promise<void>
+  private syncCursor?: string
+  private nextRoomSync = 0
   private readonly attachmentJobs = new Set<Promise<unknown>>()
   private readonly activeDownloads = new Map<
     string,
@@ -308,14 +346,15 @@ export class HumanRooms {
     try {
       const transport = async (frame: PeerRelayFrame) => {
         const target = frame.target_node_ids[0]
-        const peer = target ? peers.peer(target) : undefined
-        const scope =
-          (await this.storage.get<RoomRelayScope>(RELAY_SCOPE_PREFIX + frame.event_id)) ??
-          roomRelayScopeFromFrame(frame)
+        const storedScope = await this.storage.get<StoredRelayScope>(
+          RELAY_SCOPE_PREFIX + frame.event_id,
+        )
+        const scope = storedScope ?? roomRelayScopeFromFrame(frame)
         const multiHop = roomAllowsMultiHop(scope, (room, host) =>
           this.rooms.roomMultiHop(room, host),
         )
-        if (!peer || !(await send(frame, multiHop))) throw new RoomError('upstream_unreachable')
+        if (!target || !(await send(frame, multiHop, storedScope?.migration)))
+          throw new RoomError('upstream_unreachable')
         // A successful transport can acknowledge either direct delivery or relay custody.
         await this.node.acknowledge(frame.event_id, target!)
       }
@@ -333,6 +372,7 @@ export class HumanRooms {
         identity,
         storage: this.storage,
         rehomeMigrationAttachments: true,
+        enableMigrationRelayIdentity: true,
         sendEvent: (targets, type, payload, priority) =>
           this.sendEvent(targets, type, payload, priority),
         sendTransient: (targets, type, payload) =>
@@ -379,12 +419,20 @@ export class HumanRooms {
     this.maintenance ??= Promise.allSettled([
       this.rooms.retryPendingJoins(),
       this.node.flushOutbox(),
+      this.syncRemoteRoom(),
     ])
       .then(() => undefined)
       .finally(() => {
         this.maintenance = undefined
       })
     return this.maintenance
+  }
+
+  private async syncRemoteRoom() {
+    const now = this.now()
+    if (this.nextRoomSync > now) return
+    this.nextRoomSync = now + 10_000
+    this.syncCursor = await this.rooms.syncNextRemote(HUMAN_ACTOR, this.syncCursor)
   }
 
   stopTransfers() {
@@ -410,7 +458,6 @@ export class HumanRooms {
     const results = await Promise.all(
       targets.map(async (target) => {
         const peer = this.peers.peer(target)
-        if (!peer) throw new RoomError('unknown_peer')
         if (
           type === 'peer.room.action' &&
           payload &&
@@ -439,7 +486,11 @@ export class HumanRooms {
           },
           this.identity,
         )
-        const frame = await createPeerRelayFrame(envelope, [peer.identity], {
+        const migration = migrationScope(envelope, target)
+        const recipient =
+          peer?.identity ?? (migration && this.migrationRecipient(migration, target))
+        if (!recipient) throw new RoomError('unknown_peer')
+        const frame = await createPeerRelayFrame(envelope, [recipient], {
           target_node_ids: [target],
           priority,
           hop_limit: HUMAN_MAX_HOPS,
@@ -447,8 +498,18 @@ export class HumanRooms {
           expires_at: now + (transient ? 30000 : TTL),
         })
         const scope = this.relayScope(type, envelope.payload, this.identity.node_id, target)
-        if (scope)
-          await this.storage.set(RELAY_SCOPE_PREFIX + frame.event_id, scope, frame.expires_at)
+        if (scope) {
+          await this.storage.set<StoredRelayScope>(
+            RELAY_SCOPE_PREFIX + frame.event_id,
+            {
+              ...scope,
+              ...(migration
+                ? { migration: { ...migration, recipientKey: recipient.enc_public_key } }
+                : {}),
+            },
+            frame.expires_at,
+          )
+        }
         const result = transient
           ? await this.node.sendTransient(frame)
           : await this.node.send(frame)
@@ -459,6 +520,30 @@ export class HumanRooms {
       event_id: results[0]?.event_id ?? '',
       status: results.some((result) => result.status === 'queued') ? 'queued' : 'sent',
     }
+  }
+
+  migrationRelayRoute(roomId: string, origin: string, target: string) {
+    return this.rooms.migrationRelayRoute(roomId, origin, target)
+  }
+
+  migrationRelayIdentity(roomId: string, origin: string, target: string) {
+    const local = this.identity.node_id
+    const remote = local === origin ? target : local === target ? origin : undefined
+    if (!remote) return undefined
+    const identity = this.rooms.migrationRelayIdentity(roomId, origin, target)
+    return identity?.node_id === remote ? identity : undefined
+  }
+
+  private migrationRecipient(scope: MigrationScope, target: string) {
+    const local = this.identity.node_id
+    const route = this.migrationRelayRoute(scope.roomId, local, target)
+    if (route?.newHostNodeId !== scope.hostNodeId) return undefined
+    return this.migrationRelayIdentity(scope.roomId, local, target)
+  }
+
+  migrationRelayMatches(frame: PeerRelayFrame, envelope: PeerEnvelope, newHost: string): boolean {
+    const scope = migrationScope(envelope, this.identity.node_id)
+    return Boolean(scope && scope.roomId === frame.room_id && scope.hostNodeId === newHost)
   }
 
   acceptsRelay(envelope: PeerEnvelope): boolean {
@@ -479,7 +564,7 @@ export class HumanRooms {
     return roomRelayScope(type, attachment, origin, [target])
   }
 
-  async receive(envelope: PeerEnvelope): Promise<void> {
+  async receive(envelope: PeerEnvelope, migrationActors?: readonly string[]): Promise<void> {
     if (envelope.type === 'peer.room.action_ack') {
       const p = envelope.payload as { action_id: string; room_id: string }
       const expected = await this.storage.get<AckExpectation>(EXPECTED_PREFIX + p.action_id)
@@ -516,8 +601,8 @@ export class HumanRooms {
       ['peer.room.post', 'peer.room.action', 'peer.room.invite_response'].includes(envelope.type)
     ) {
       const actor = envelope.type === 'peer.room.post' ? payload.speaker_actor : payload.actor
-      if (!actor || !this.peers.peer(envelope.from_node_id)?.actors.includes(actor))
-        throw new RoomError('unknown_actor')
+      const actors = this.peers.peer(envelope.from_node_id)?.actors ?? migrationActors
+      if (!actor || !actors?.includes(actor)) throw new RoomError('unknown_actor')
     }
     const removal =
       envelope.type === 'peer.room.event' &&
@@ -650,7 +735,7 @@ export class HumanRooms {
         params.new_room_id,
         peer.identity,
         [peer.endpoint],
-        false,
+        view.allow_multi_hop && peer.migrationRelay === true,
       )
       return project({ status: 'pending', notice })
     }
@@ -880,20 +965,22 @@ export class HumanRooms {
   private async readManifest(
     manifest: ImAttachmentManifest,
     signal?: AbortSignal,
+    migrationRecipient?: string,
   ): Promise<Uint8Array> {
     const key = JSON.stringify([manifest.attachment_id, manifest.sha256, manifest.blob_token])
     signal?.throwIfAborted()
     let active = this.activeDownloads.get(key)
     if (active?.controller.signal.aborted) {
       await active.transfer.catch(() => undefined)
-      return this.readManifest(manifest, signal)
+      return this.readManifest(manifest, signal, migrationRecipient)
     }
     if (!active) {
       if (!this.attachments || this.closed) throw new RoomError('attachment_unavailable')
       const controller = new AbortController()
       const predecessor =
         manifest.target_node_id === this.identity.node_id && manifest.room_id
-          ? this.rooms.migrationSource(manifest.room_id, manifest.attachment_id)?.old_host_node_id
+          ? this.rooms.migrationSource(manifest.room_id, manifest.attachment_id, migrationRecipient)
+              ?.old_host_node_id
           : undefined
       const transfer = this.attachments
         .read(manifest, controller.signal, predecessor)
@@ -938,10 +1025,10 @@ export class HumanRooms {
     if (isImAttachmentManifest(migrated, MAX_ATTACHMENT) && migrated.blob_token === token) {
       this.attachments?.registerManifest(migrated)
       if (
-        migrated.source_node_id !== this.identity.node_id &&
-        this.attachments?.cachedBytes(migrated) !== migrated.size
+        migrated.source_node_id !== this.identity.node_id ||
+        (migrated.room_id && this.rooms.migrationSource(migrated.room_id, attachmentId, requester))
       ) {
-        await this.readManifest(migrated)
+        await this.readManifest(migrated, undefined, requester)
       }
       const current = this.rooms.migrationAttachment(attachmentId, requester)
       if (current?.blob_token !== token || current.sha256 !== migrated.sha256)

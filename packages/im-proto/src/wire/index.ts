@@ -108,6 +108,7 @@ export interface PeerRoomPostPayload {
   reply_to_id?: string | null
   thread_root_id?: string | null
   extra?: Record<string, unknown>
+  migration_signature?: string
 }
 export interface PeerRoomPostAckPayload {
   client_msg_id: string
@@ -194,6 +195,7 @@ export interface PeerRoomSyncRequestPayload {
   host_node_id: string
   cursor: PeerRoomSyncCursor
   limit?: number
+  migration_signature?: string
 }
 export interface PeerRoomSyncResponsePayload {
   sync_id: string
@@ -221,6 +223,10 @@ export interface PeerMigrationNotice {
 }
 export interface PeerRoomMigratedPayload {
   notice: PeerMigrationNotice
+  room_id?: string
+  actor?: string
+  sync_id?: string
+  client_msg_id?: string
 }
 export interface PeerRoomMigrationAckPayload {
   old_room_id: string
@@ -1173,7 +1179,8 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
         (item['attachments'] === undefined || Array.isArray(item['attachments'])) &&
         optionalStringOrNull(item, 'reply_to_id') &&
         optionalStringOrNull(item, 'thread_root_id') &&
-        (item['extra'] === undefined || record(item['extra']) !== null)
+        (item['extra'] === undefined || record(item['extra']) !== null) &&
+        (item['migration_signature'] === undefined || signatureIsValid(item['migration_signature']))
       )
     case 'peer.room.post_ack':
       return (
@@ -1256,7 +1263,8 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
           validInteger(record(item['cursor'])!['after_event_seq']),
         ) &&
         (item['limit'] === undefined ||
-          (validInteger(item['limit'], 1) && Number(item['limit']) <= 500))
+          (validInteger(item['limit'], 1) && Number(item['limit']) <= 500)) &&
+        (item['migration_signature'] === undefined || signatureIsValid(item['migration_signature']))
       )
     case 'peer.room.sync_response':
       return (
@@ -1272,7 +1280,14 @@ function validatePeerEventPayload(type: PeerEventType, value: unknown): boolean 
         typeof item['has_more'] === 'boolean'
       )
     case 'peer.room.migrated':
-      return validateMigrationNotice(item['notice'])
+      return (
+        validateMigrationNotice(item['notice']) &&
+        (item['room_id'] === undefined || validRoomId(item['room_id'])) &&
+        optionalString(item, 'actor') &&
+        optionalString(item, 'sync_id') &&
+        optionalString(item, 'client_msg_id') &&
+        (item['sync_id'] === undefined || item['client_msg_id'] === undefined)
+      )
     case 'peer.room.migration_ack':
       return (
         validRoomId(item['old_room_id']) &&

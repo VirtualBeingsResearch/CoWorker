@@ -37,7 +37,11 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
   origin and destination. Recipients verify the original sender signature. Relays handle ciphertext
   and routing metadata. For a relayed direct message, **Sent** means the next hop accepted the frame.
   Room owners can disable peer multi-hop forwarding in Settings. Known room traffic then uses a
-  direct connection or Infra Relay.
+  direct connection or Infra Relay. After migration, paired DSH members try the new host directly.
+  If it is unreachable or the member has not paired with it, the previous host can forward
+  encrypted traffic for that room while it is online and multi-hop is enabled. Exchange fresh
+  pairing bundles with the previous host before migrating to advertise support. When a DSH node
+  restarts, it syncs its joined rooms one at a time.
 - For Space children on the same host, the host grants membership using Space tags. Rejoining
   grants access to new messages from that point. Cross-host links use the child room’s membership
   by default. The child owner can generate a binding code and give it to a Space admin to enable
@@ -45,7 +49,9 @@ Existing peers can exchange new bundles to update endpoints and advertised hosti
   acknowledgement. Unbinding at the child revokes access immediately. Stopping renewal at the
   Space lets the 60-second grant lease expire.
 - Rooms support encrypted attachments of up to 20 MiB. Downloads show cached chunks and reuse those
-  chunks on resume. Voice rooms use direct WebRTC for up to six
+  chunks on resume. After a DSH room migrates, the new host can retrieve uncached attachments from
+  its predecessor. After consecutive migrations, recovery requires the former hosts in the chain
+  to be online and paired. Voice rooms use direct WebRTC for up to six
   participants. Participants need pairwise IM pairing and a reachable media path. Joining starts
   in listen-only mode. Microphone, camera, and screen sharing each need a separate action. Set
   `COWORKER_DSH_ICE_SERVERS` to a JSON WebRTC `RTCIceServer[]` configuration to use your own STUN or TURN service.

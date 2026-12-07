@@ -21,6 +21,7 @@ import {
   verifyHopRequestSignature,
   type PeerEnvelope,
   type ImNodeIdentity,
+  type ImNodeIdentityPublic,
   type PeerDmPayload,
   type PeerRelayFrame,
 } from '@virtualbeings/im-proto/wire'
@@ -134,6 +135,53 @@ const MAX_SENDS = 4
 const OUTBOX_TTL = 23 * 60 * 60 * 1000
 const MAX_RELAY_SENDS = 2
 const DECODER = new TextDecoder('utf-8', { fatal: true })
+const MIGRATION_CARRIER = 'peer.relay.migration'
+const MIGRATION_EXTENSION = 'urn:virtualbeings:im:dsh:migration-relay:1'
+
+function parseCarrier(raw: Buffer): { frame: PeerRelayFrame; migration: boolean } {
+  const value: unknown = JSON.parse(DECODER.decode(raw))
+  if (value && typeof value === 'object' && 'type' in value && value.type === MIGRATION_CARRIER) {
+    return {
+      frame: validatePeerRelayFrame('frame' in value ? value.frame : undefined),
+      migration: true,
+    }
+  }
+  return { frame: validatePeerRelayFrame(value), migration: false }
+}
+
+function migrationBody(frame: PeerRelayFrame): Buffer {
+  const { cipher, ephemeral_pub, nonce, ciphertext, recipients } = frame.encrypted
+  const encrypted = {
+    cipher,
+    ephemeral_pub,
+    nonce,
+    ciphertext,
+    recipients: recipients.map(({ node_id, enc_key_epoch, wrap_nonce, wrapped_dek }) => ({
+      node_id,
+      enc_key_epoch,
+      wrap_nonce,
+      wrapped_dek,
+    })),
+  }
+  return Buffer.from(
+    JSON.stringify({
+      type: MIGRATION_CARRIER,
+      frame: {
+        type: frame.type,
+        event_id: frame.event_id,
+        origin_node_id: frame.origin_node_id,
+        room_id: frame.room_id,
+        target_node_ids: frame.target_node_ids,
+        priority: frame.priority,
+        hop_limit: frame.hop_limit,
+        route_trace: frame.route_trace,
+        encrypted,
+        created_at: frame.created_at,
+        expires_at: frame.expires_at,
+      },
+    }),
+  )
+}
 
 function publicPeer(peer: StoredPeer): HumanImPeer {
   return {
@@ -177,7 +225,7 @@ export class HumanImRuntime {
   private readonly rooms: HumanRooms
   private readonly authenticated = new WeakMap<
     PeerRelayFrame['encrypted']['recipients'][number],
-    PeerEnvelope
+    { envelope: PeerEnvelope; migrationActors?: readonly string[] }
   >()
   private readonly abort = new AbortController()
   private readonly operations = new Set<Promise<unknown>>()
@@ -203,12 +251,8 @@ export class HumanImRuntime {
       databasePath,
       store,
       now,
-      (frame, multiHop) =>
-        this.transmitOrigin(
-          frame.target_node_ids[0]!,
-          Buffer.from(JSON.stringify(multiHop ? frame : { ...frame, hop_limit: 0 })),
-          multiHop,
-        ).then((outcome) => outcome === 'sent'),
+      (frame, multiHop, migration) =>
+        this.transmitRoom(frame, multiHop, migration).then((outcome) => outcome === 'sent'),
       async (frame) => this.receiveRoomFrame(frame),
     )
     this.server = createServer(
@@ -363,9 +407,9 @@ export class HumanImRuntime {
     identity.capabilities.relay = this.relay
       .routes()
       .some((route) => route.originNodeId !== identity.node_id)
-    const pairingCode = await encodePairingBundle(
-      await buildImA2aAgentCard({ identity, name: this.name, url: endpoint }),
-    )
+    const card = await buildImA2aAgentCard({ identity, name: this.name, url: endpoint })
+    card.capabilities?.extensions?.push({ uri: MIGRATION_EXTENSION, required: false })
+    const pairingCode = await encodePairingBundle(card)
     this.view = { nodeId: identity.node_id, actorId: HUMAN_ACTOR, endpoint, pairingCode }
   }
 
@@ -451,6 +495,11 @@ export class HumanImRuntime {
         endpoint,
         actors,
         name: card.name.trim().slice(0, 160),
+        ...(card.capabilities?.extensions?.some(
+          (extension) => extension?.uri === MIGRATION_EXTENSION,
+        )
+          ? { migrationRelay: true }
+          : {}),
       }
     } catch {
       throw new HumanImError('invalid_pairing')
@@ -572,7 +621,7 @@ export class HumanImRuntime {
     let message: HumanImMessage
     let eventId: string
     try {
-      const frame = validatePeerRelayFrame(JSON.parse(DECODER.decode(raw)))
+      const { frame, migration } = parseCarrier(raw)
       if (frame.route_trace[0] !== frame.origin_node_id || frame.route_trace.at(-1) !== nodeId)
         return fail(401, res)
       const local = this.#identity.node_id
@@ -584,8 +633,36 @@ export class HumanImRuntime {
       )
         return fail(422, res)
       const origin = frame.origin_node_id === nodeId ? peer : this.store.peer(frame.origin_node_id)
-      if (!origin) return fail(401, res)
-      if (!frame.target_node_ids.includes(local)) return this.forward(frame, nodeId, res, now)
+      const target = frame.target_node_ids[0]
+      const isEndpoint = frame.target_node_ids.includes(local)
+      const route = migration ? this.migrationRoute(frame) : undefined
+      if (migration) {
+        if (!route || !target || !peer.migrationRelay) return fail(403, res)
+        if (isEndpoint) {
+          if (
+            frame.route_trace.length !== 2 ||
+            frame.hop_limit !== 0 ||
+            nodeId !== route.oldHostNodeId
+          )
+            return fail(422, res)
+        } else if (
+          local !== route.oldHostNodeId ||
+          frame.route_trace.length !== 1 ||
+          frame.hop_limit !== 1 ||
+          !this.store.peer(target)?.migrationRelay
+        ) {
+          return fail(403, res)
+        }
+      } else if (!origin) {
+        return fail(401, res)
+      }
+      if (!isEndpoint) return this.forward(frame, nodeId, res, now, migration)
+      const scopedOrigin =
+        route && !origin
+          ? this.rooms.migrationRelayIdentity(frame.room_id!, frame.origin_node_id, local)
+          : undefined
+      const originIdentity = origin?.identity ?? scopedOrigin
+      if (!originIdentity) return fail(401, res)
       eventId = frame.event_id
       const envelope = await decryptEnvelopeForRecipient(frame.encrypted, this.#identity, {
         event_id: eventId,
@@ -594,16 +671,29 @@ export class HumanImRuntime {
       })
       if (
         envelope.from_node_id !== frame.origin_node_id ||
-        !(await verifyEnvelope(envelope, origin.identity, { nowMs: now }))
+        !(await verifyEnvelope(envelope, originIdentity, { nowMs: now }))
       )
         return fail(401, res)
+      if (route) {
+        const current = this.migrationRoute(frame)
+        if (
+          current?.oldHostNodeId !== route.oldHostNodeId ||
+          current.newHostNodeId !== route.newHostNodeId
+        )
+          return fail(403, res)
+        if (!this.rooms.migrationRelayMatches(frame, envelope, route.newHostNodeId))
+          return fail(422, res)
+      }
       if (frame.route_trace.length > 1 && !this.rooms.acceptsRelay(envelope)) return fail(422, res)
       if (envelope.type !== 'peer.dm') {
         const recipient = frame.encrypted.recipients.find(
           (entry) => entry.node_id === this.#identity.node_id,
         )
         if (!recipient) return fail(422, res)
-        this.authenticated.set(recipient, envelope)
+        this.authenticated.set(recipient, {
+          envelope,
+          ...(scopedOrigin ? { migrationActors: scopedOrigin.actors } : {}),
+        })
         const result = await this.rooms.node.receiveFrame(frame)
         if (result.status !== 'delivered' && result.status !== 'duplicate') return fail(422, res)
         this.accept(res, result.status)
@@ -616,7 +706,7 @@ export class HumanImRuntime {
         payload.room_id ||
         payload.dm_id.length > 128 ||
         payload.to_actor !== HUMAN_ACTOR ||
-        !origin.actors.includes(payload.from_actor) ||
+        !origin?.actors.includes(payload.from_actor) ||
         !validText(payload.content)
       )
         return fail(422, res)
@@ -637,11 +727,33 @@ export class HumanImRuntime {
     this.accept(res, inserted ? 'delivered' : 'duplicate')
   }
 
+  private migrationRoute(frame: PeerRelayFrame) {
+    const target = frame.target_node_ids[0]
+    if (
+      !frame.room_id ||
+      frame.target_node_ids.length !== 1 ||
+      frame.encrypted.recipients.length !== 1 ||
+      !target ||
+      target === frame.origin_node_id
+    )
+      return undefined
+    const route = this.rooms.migrationRelayRoute(frame.room_id, frame.origin_node_id, target)
+    if (
+      !route ||
+      route.oldHostNodeId === frame.origin_node_id ||
+      route.oldHostNodeId === target ||
+      (route.newHostNodeId !== frame.origin_node_id && route.newHostNodeId !== target)
+    )
+      return undefined
+    return route
+  }
+
   private forward(
     frame: PeerRelayFrame,
     previousHop: string,
     res: ServerResponse,
     now: number,
+    migration: boolean,
   ): void {
     const target = frame.target_node_ids[0]
     if (
@@ -651,7 +763,7 @@ export class HumanImRuntime {
       target === frame.origin_node_id
     )
       return fail(422, res)
-    const nextHop = this.relay.nextHop(frame.origin_node_id, target)
+    const nextHop = migration ? target : this.relay.nextHop(frame.origin_node_id, target)
     if (!nextHop || !this.store.peer(target) || !this.store.peer(nextHop)) return fail(403, res)
     if (frame.route_trace.includes(nextHop) || frame.route_trace.includes(target))
       return fail(422, res)
@@ -661,11 +773,17 @@ export class HumanImRuntime {
       route_trace: [...frame.route_trace, this.#identity.node_id],
       expires_at: Math.min(frame.expires_at ?? now + OUTBOX_TTL, now + OUTBOX_TTL),
     }
-    const body = Buffer.from(JSON.stringify(forwarded))
+    const body = migration ? migrationBody(forwarded) : Buffer.from(JSON.stringify(forwarded))
     if (body.length > MAX_FRAME_BYTES) return fail(413, res)
-    // Bind the receipt to sealed content so duplicate submissions cannot switch its payload.
+    // The immutable sealed payload and carrier type share a custody receipt.
     const digest = createHash('sha256')
-      .update(canonicalJson([frame.room_id ?? null, frame.encrypted]))
+      .update(
+        canonicalJson(
+          migration
+            ? [MIGRATION_CARRIER, frame.room_id, frame.encrypted]
+            : [frame.room_id ?? null, frame.encrypted],
+        ),
+      )
       .digest('hex')
     const outcome = this.relay.enqueue(forwarded, previousHop, body, digest, now)
     if (outcome === 'full') return fail(429, res)
@@ -683,12 +801,76 @@ export class HumanImRuntime {
   private async receiveRoomFrame(frame: PeerRelayFrame) {
     // ImNode projects the authenticated frame to this recipient before dispatch.
     const recipient = frame.encrypted.recipients[0]
-    const envelope = recipient && this.authenticated.get(recipient)
-    if (!envelope || this.abort.signal.aborted) throw new RoomError('unauthenticated_event')
-    await this.rooms.receive(envelope)
+    const authenticated = recipient && this.authenticated.get(recipient)
+    if (!authenticated || this.abort.signal.aborted) throw new RoomError('unauthenticated_event')
+    await this.rooms.receive(authenticated.envelope, authenticated.migrationActors)
   }
 
-  private async transmit(endpoint: string, nodeId: string, body: Buffer) {
+  private async transmitRoom(
+    frame: PeerRelayFrame,
+    multiHop: boolean,
+    scope?: { roomId: string; hostNodeId: string; recipientKey?: string },
+  ): Promise<SendOutcome> {
+    const target = frame.target_node_ids[0]!
+    const route =
+      multiHop && scope?.roomId === frame.room_id ? this.migrationRoute(frame) : undefined
+    const directBody = Buffer.from(JSON.stringify(multiHop ? frame : { ...frame, hop_limit: 0 }))
+    if (directBody.length > MAX_FRAME_BYTES) return 'failed'
+    const peer = this.store.peer(target)
+    if (peer && scope?.recipientKey && !this.roomRecipientMatches(frame, scope, peer.identity))
+      return 'failed'
+    if (!route || route.newHostNodeId !== scope?.hostNodeId)
+      return peer ? this.transmitOrigin(target, directBody, multiHop) : 'failed'
+
+    let result: SendOutcome = 'retry'
+    if (peer) {
+      let unavailable = false
+      result = await this.transmit(peer.endpoint, target, directBody, () => {
+        unavailable = true
+      })
+      if (result !== 'retry' || !unavailable) return result
+    }
+    if (this.abort.signal.aborted) return result
+    const current = this.migrationRoute(frame)
+    if (
+      current?.oldHostNodeId !== route.oldHostNodeId ||
+      current.newHostNodeId !== route.newHostNodeId
+    )
+      return result
+    const currentPeer = this.store.peer(target)
+    // A pairing installed during dispatch is handled as direct on the next retry.
+    if (!peer && currentPeer) return result
+    const recipient =
+      currentPeer?.identity ??
+      this.rooms.migrationRelayIdentity(frame.room_id!, frame.origin_node_id, target)
+    if (!recipient || !this.roomRecipientMatches(frame, scope, recipient)) return result
+    const old = this.store.peer(route.oldHostNodeId)
+    if (!old?.migrationRelay) return result
+    if (frame.expires_at !== undefined && frame.expires_at <= this.now()) return result
+    const body = migrationBody({ ...frame, hop_limit: 1 })
+    if (body.length > MAX_FRAME_BYTES) return 'failed'
+    return this.transmit(old.endpoint, route.oldHostNodeId, body)
+  }
+
+  private roomRecipientMatches(
+    frame: PeerRelayFrame,
+    scope: { recipientKey?: string } | undefined,
+    recipient: ImNodeIdentityPublic,
+  ): boolean {
+    const wrapped = frame.encrypted.recipients[0]
+    return (
+      wrapped?.node_id === recipient.node_id &&
+      wrapped.enc_key_epoch === recipient.enc_key_epoch &&
+      (scope?.recipientKey === undefined || scope.recipientKey === recipient.enc_public_key)
+    )
+  }
+
+  private async transmit(
+    endpoint: string,
+    nodeId: string,
+    body: Buffer,
+    onUnavailable?: () => void,
+  ) {
     const timestamp = new Date(this.now()).toISOString()
     const headers = {
       'x-im-node-id': this.#identity.node_id,
@@ -696,7 +878,7 @@ export class HumanImRuntime {
       'x-im-signature': await signHopRequest(body, this.#identity, timestamp),
     }
     const signal = this.abort.signal
-    const fallback = () => postFrame(endpoint, body, headers, signal)
+    const fallback = () => postFrame(endpoint, body, headers, signal, onUnavailable)
     return this.relayPost ? this.relayPost(nodeId, body, headers, signal, fallback) : fallback()
   }
 
@@ -725,7 +907,28 @@ export class HumanImRuntime {
   private async flushRelay(): Promise<void> {
     await Promise.allSettled(
       this.relay.due(this.now(), MAX_RELAY_SENDS).map(async (entry) => {
-        const nextHop = this.relay.nextHop(entry.originNodeId, entry.targetNodeId)
+        const body = Buffer.from(entry.body)
+        const { frame, migration } = parseCarrier(body)
+        const local = this.#identity.node_id
+        const route = migration ? this.migrationRoute(frame) : undefined
+        if (
+          migration &&
+          (route?.oldHostNodeId !== local ||
+            frame.origin_node_id !== entry.originNodeId ||
+            frame.target_node_ids[0] !== entry.targetNodeId ||
+            frame.route_trace.length !== 2 ||
+            frame.route_trace[0] !== entry.previousHop ||
+            frame.route_trace[1] !== local ||
+            frame.hop_limit !== 0 ||
+            !this.store.peer(entry.originNodeId)?.migrationRelay ||
+            !this.store.peer(entry.targetNodeId)?.migrationRelay)
+        ) {
+          this.relay.finish(entry, false)
+          return
+        }
+        const nextHop = migration
+          ? entry.targetNodeId
+          : this.relay.nextHop(entry.originNodeId, entry.targetNodeId)
         const peer = nextHop ? this.store.peer(nextHop) : undefined
         if (
           !nextHop ||
@@ -736,8 +939,6 @@ export class HumanImRuntime {
           this.relay.finish(entry, false)
           return
         }
-        const body = Buffer.from(entry.body)
-        const frame = validatePeerRelayFrame(JSON.parse(DECODER.decode(body)))
         if (frame.route_trace.includes(nextHop)) {
           this.relay.finish(entry, false)
           return

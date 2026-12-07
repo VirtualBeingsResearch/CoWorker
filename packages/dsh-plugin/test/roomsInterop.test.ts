@@ -12,7 +12,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-async function localHuman() {
+async function localHuman(now?: () => number) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-rooms-'))
   cleanups.push(() => rm(dir, { recursive: true, force: true }))
   let record: Awaited<ReturnType<HumanCredentials['modifyRecord']>>
@@ -28,6 +28,7 @@ async function localHuman() {
       credentialKey: 'human',
       credentials,
       retryIntervalMs: 100,
+      now,
     })
     cleanups.push(() => runtime.close())
     return runtime
@@ -236,6 +237,96 @@ it('uses protocol-backed membership, directed voice and private attachment refer
   ).rejects.toThrow('not_room_member')
 }, 15000)
 
+it('automatically syncs a room moved while this DSH node was offline', async () => {
+  let clock = Date.now()
+  const now = () => clock
+  const old = (await localHuman(now)).runtime
+  const next = (await localHuman(now)).runtime
+  const member = await localHuman(now)
+  await old.addPairing(next.identity().pairingCode)
+  await next.addPairing(old.identity().pairingCode)
+  await old.addPairing(member.runtime.identity().pairingCode)
+  await member.runtime.addPairing(old.identity().pairingCode)
+  await next.addPairing(member.runtime.identity().pairingCode)
+  await member.runtime.addPairing(next.identity().pairingCode)
+  const oldId = old.identity().nodeId
+  const nextId = next.identity().nodeId
+  await old.createRoom({ kind: 'group', name: 'Before move', room_id: 'offline-room' })
+  await old.issueRoomInvite({
+    room_id: 'offline-room',
+    host_node_id: oldId,
+    target_node_id: member.runtime.identity().nodeId,
+    target_actor: 'default',
+  })
+  const ticket = member.runtime.listRoomInvites()[0]!.ticket
+  expect(await member.runtime.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
+    status: 'joined',
+  })
+  await member.runtime.close()
+  await old.roomAction('offline-room', oldId, 'room.migrate', {
+    new_room_id: 'online-room',
+    new_host_node_id: nextId,
+  })
+  await expect.poll(() => old.listRooms()).toEqual([])
+  clock += 3 * 24 * 60 * 60 * 1000
+  await next.postRoom('online-room', nextId, 'Posted while offline')
+  const restored = await member.start()
+  await expect
+    .poll(() => restored.listRooms())
+    .toMatchObject([
+      {
+        room_id: 'online-room',
+        host_node_id: nextId,
+        messages: [{ content: 'Posted while offline' }],
+      },
+    ])
+}, 15000)
+
+it('retrieves uncached attachments after two consecutive Host migrations', async () => {
+  const original = (await localHuman()).runtime
+  const intermediate = (await localHuman()).runtime
+  const destination = (await localHuman()).runtime
+  await original.addPairing(intermediate.identity().pairingCode)
+  await intermediate.addPairing(original.identity().pairingCode)
+  await intermediate.addPairing(destination.identity().pairingCode)
+  await destination.addPairing(intermediate.identity().pairingCode)
+  const originalId = original.identity().nodeId
+  const intermediateId = intermediate.identity().nodeId
+  const destinationId = destination.identity().nodeId
+  const content = Buffer.from('cached only by the first Host')
+  await original.createRoom({ kind: 'group', name: 'Migration chain', room_id: 'initial-room' })
+  const ref = await original.prepareRoomAttachment(
+    'initial-room',
+    originalId,
+    'file.txt',
+    'text/plain',
+    content,
+  )
+  await original.postRoom('initial-room', originalId, 'First upload', {
+    attachmentIds: [ref.attachment_id],
+  })
+  await original.roomAction('initial-room', originalId, 'room.migrate', {
+    new_room_id: 'intermediate-room',
+    new_host_node_id: intermediateId,
+  })
+  await expect.poll(() => original.listRooms()).toEqual([])
+  expect(
+    intermediate.roomAttachmentProgress('intermediate-room', intermediateId, 1, ref.attachment_id),
+  ).toEqual({ cachedBytes: 0, size: content.length })
+  await intermediate.roomAction('intermediate-room', intermediateId, 'room.migrate', {
+    new_room_id: 'final-room',
+    new_host_node_id: destinationId,
+  })
+  await expect.poll(() => intermediate.listRooms()).toEqual([])
+  const opened = await destination.openRoomAttachment(
+    'final-room',
+    destinationId,
+    1,
+    ref.attachment_id,
+  )
+  expect(Buffer.from(opened.bytes)).toEqual(content)
+}, 15000)
+
 it('retrieves migrated attachments through the signed predecessor and keeps new uploads local', async () => {
   const old = (await localHuman()).runtime
   const destination = (await localHuman()).runtime
@@ -245,6 +336,21 @@ it('retrieves migrated attachments through the signed predecessor and keeps new 
   const destinationId = destination.identity().nodeId
   const original = Buffer.from('historical payload')
   await old.createRoom({ kind: 'group', name: 'Migration', room_id: 'migrate-files' })
+  await old.postRoom('migrate-files', oldId, 'Before the destination became a member')
+  await old.issueRoomInvite({
+    room_id: 'migrate-files',
+    host_node_id: oldId,
+    target_node_id: destinationId,
+    target_actor: 'default',
+    history_mode: 'since_joined',
+  })
+  await expect.poll(() => destination.listRoomInvites().length).toBe(1)
+  expect(
+    await destination.respondRoomInvite(
+      destination.listRoomInvites()[0]!.ticket.invite_id,
+      'accept',
+    ),
+  ).toMatchObject({ status: 'joined' })
   const ref = await old.prepareRoomAttachment(
     'migrate-files',
     oldId,
@@ -256,19 +362,24 @@ it('retrieves migrated attachments through the signed predecessor and keeps new 
     await old.postRoom('migrate-files', oldId, 'Before migration', {
       attachmentIds: [ref.attachment_id],
     }),
-  ).toMatchObject({ status: 'accepted', seq: 1 })
+  ).toMatchObject({ status: 'accepted', seq: 2 })
   await old.roomAction('migrate-files', oldId, 'room.migrate', {
     new_room_id: 'migrate-destination',
     new_host_node_id: destinationId,
   })
   await expect
-    .poll(() => destination.listRooms().some((room) => room.room_id === 'migrate-destination'))
-    .toBe(true)
+    .poll(
+      () => destination.listRooms().find((room) => room.room_id === 'migrate-destination')?.members,
+    )
+    .toMatchObject([{ node_id: destinationId, actor: 'default', role: 'owner' }])
+  expect(destination.listRooms()).toMatchObject([
+    { room_id: 'migrate-destination', messages: [{ content: 'Before migration', seq: 2 }] },
+  ])
   await expect
     .poll(() => old.listRooms().some((room) => room.room_id === 'migrate-files'))
     .toBe(false)
   expect(
-    destination.roomAttachmentProgress('migrate-destination', destinationId, 1, ref.attachment_id),
+    destination.roomAttachmentProgress('migrate-destination', destinationId, 2, ref.attachment_id),
   ).toEqual({ cachedBytes: 0, size: original.length })
   expect(
     Buffer.from(
@@ -276,7 +387,7 @@ it('retrieves migrated attachments through the signed predecessor and keeps new 
         await destination.openRoomAttachment(
           'migrate-destination',
           destinationId,
-          1,
+          2,
           ref.attachment_id,
         )
       ).bytes,
@@ -295,14 +406,14 @@ it('retrieves migrated attachments through the signed predecessor and keeps new 
     await destination.postRoom('migrate-destination', destinationId, 'After migration', {
       attachmentIds: [fresh.attachment_id],
     }),
-  ).toMatchObject({ status: 'accepted', seq: 2 })
+  ).toMatchObject({ status: 'accepted', seq: 3 })
   expect(
     Buffer.from(
       (
         await destination.openRoomAttachment(
           'migrate-destination',
           destinationId,
-          2,
+          3,
           fresh.attachment_id,
         )
       ).bytes,

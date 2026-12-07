@@ -20,6 +20,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest'
 import { createImRuntime } from '../../core/src/im/runtime.js'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
+import { readBody, MAX_FRAME_BYTES } from '../src/host/im/transport.js'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -51,7 +52,11 @@ async function host() {
     cleanup.push(() => runtime.close())
     return runtime
   }
-  return { start, runtime: await start() }
+  const privateIdentity = (): ImNodeIdentity => {
+    if (record?.kind !== 'grant') throw new Error('missing fixture identity')
+    return record.payload as ImNodeIdentity
+  }
+  return { start, runtime: await start(), privateIdentity }
 }
 
 async function pair(...nodes: HumanImRuntime[]) {
@@ -106,7 +111,7 @@ async function wireFrame(origin: ImNodeIdentity, target: HumanImRuntime, hopLimi
   })
 }
 
-async function sendFrame(frame: PeerRelayFrame, hop: ImNodeIdentity, recipient: HumanImRuntime) {
+async function sendFrame(frame: unknown, hop: ImNodeIdentity, recipient: HumanImRuntime) {
   const body = Buffer.from(JSON.stringify(frame))
   const timestamp = new Date().toISOString()
   return fetch(recipient.identity().endpoint, {
@@ -358,3 +363,303 @@ it('delivers through a DSH relay to the real CoWorker runtime over HTTP', async 
   )
   expect(envelopes).toEqual([id(origin)])
 })
+
+const migrationCarrierType = 'peer.relay.migration'
+
+it('relays migrated room traffic without granting a direct peer pairing', async () => {
+  const { runtime: old } = await host()
+  const { runtime: next } = await host()
+  const { runtime: member, privateIdentity: memberKeys } = await host()
+  const oldId = id(old)
+  const nextId = id(next)
+  const memberId = id(member)
+  const seen: CarrierObservation[] = []
+  const [oldCode, nextCode, memberCode] = await Promise.all([
+    advertiseThroughProxy(old, () => undefined, seen),
+    advertiseThroughProxy(next, () => undefined, seen),
+    advertiseThroughProxy(member, () => undefined, seen),
+  ])
+  await old.addPairing(nextCode)
+  await old.addPairing(memberCode)
+  await next.addPairing(oldCode)
+  await member.addPairing(oldCode)
+
+  await old.createRoom({ room_id: 'old-unpaired', kind: 'group', name: 'Unpaired migration' })
+  await old.issueRoomInvite({
+    room_id: 'old-unpaired',
+    host_node_id: oldId,
+    target_node_id: memberId,
+    target_actor: 'default',
+  })
+  await expect.poll(() => member.listRoomInvites().length).toBe(1)
+  expect(
+    await member.respondRoomInvite(member.listRoomInvites()[0]!.ticket.invite_id, 'accept'),
+  ).toMatchObject({ status: 'joined' })
+  expect(
+    await old.roomAction('old-unpaired', oldId, 'room.migrate', {
+      new_room_id: 'new-unpaired',
+      new_host_node_id: nextId,
+    }),
+  ).toMatchObject({ notice: { relay_available_via_old_host: true } })
+  await expect
+    .poll(() => member.listRooms().some((room) => room.room_id === 'new-unpaired'))
+    .toBe(true)
+
+  seen.length = 0
+  expect(
+    await member.postRoom('new-unpaired', nextId, 'member uses scoped host key'),
+  ).toMatchObject({ status: 'accepted' })
+  expect(await next.postRoom('new-unpaired', nextId, 'host uses scoped member key')).toMatchObject({
+    status: 'accepted',
+  })
+  await expect
+    .poll(() =>
+      member
+        .listRooms()
+        .find((room) => room.room_id === 'new-unpaired')
+        ?.messages.map((msg) => msg.content),
+    )
+    .toEqual(['member uses scoped host key', 'host uses scoped member key'])
+  expect(
+    await member.roomAction('new-unpaired', nextId, 'messages.search', { query: 'member uses' }),
+  ).toMatchObject({ status: 'accepted', messages: [{ content: 'member uses scoped host key' }] })
+  for (const [from, to] of [
+    [memberId, oldId],
+    [nextId, oldId],
+    [oldId, memberId],
+    [oldId, nextId],
+  ]) {
+    expect(seen.some((entry) => entry.from === from && entry.to === to && entry.migration)).toBe(
+      true,
+    )
+  }
+  expect(
+    seen.some(
+      ({ from, to }) =>
+        (from === memberId && to === nextId) || (from === nextId && to === memberId),
+    ),
+  ).toBe(false)
+  expect(member.listPeers().map(({ nodeId }) => nodeId)).toEqual([oldId])
+  expect(next.listPeers().map(({ nodeId }) => nodeId)).toEqual([oldId])
+  expect(() => member.sendDm(nextId, 'default', 'cannot use room identity for a DM')).toThrow(
+    'unknown_peer',
+  )
+  expect(() => next.sendDm(memberId, 'default', 'cannot use room identity for a DM')).toThrow(
+    'unknown_peer',
+  )
+  expect((await sendFrame(await wireFrame(memberKeys(), next), memberKeys(), next)).status).toBe(
+    401,
+  )
+
+  await next.addPairing(memberCode)
+  await member.addPairing(nextCode)
+  seen.length = 0
+  expect(await member.postRoom('new-unpaired', nextId, 'direct after pairing')).toMatchObject({
+    status: 'accepted',
+  })
+  expect(
+    seen.some(({ from, to, migration }) => from === memberId && to === nextId && !migration),
+  ).toBe(true)
+  expect(
+    seen.some(({ from, to, migration }) => from === memberId && to === oldId && migration),
+  ).toBe(false)
+}, 15000)
+type CarrierObservation = { from: string; to: string; body: string; migration: boolean }
+
+async function advertiseThroughProxy(
+  runtime: HumanImRuntime,
+  policy: (from: string, to: string) => number | undefined,
+  observed: CarrierObservation[],
+) {
+  const address = await listen(
+    createServer((req, res) => {
+      void (async () => {
+        const from = String(req.headers['x-im-node-id'])
+        const to = id(runtime)
+        const raw = await readBody(req, MAX_FRAME_BYTES)
+        if (!raw) return void res.writeHead(413).end()
+        const body = raw.toString('utf8')
+        const migration = JSON.parse(body).type === migrationCarrierType
+        observed.push({ from, to, body, migration })
+        const denied = policy(from, to)
+        if (denied) return void res.writeHead(denied).end()
+        const upstream = await fetch(runtime.identity().endpoint, {
+          method: 'POST',
+          body: raw,
+          headers: {
+            'x-im-node-id': from,
+            'x-im-timestamp': String(req.headers['x-im-timestamp']),
+            'x-im-signature': String(req.headers['x-im-signature']),
+          },
+        })
+        res.writeHead(upstream.status, { 'content-type': 'application/json' })
+        res.end(Buffer.from(await upstream.arrayBuffer()))
+      })().catch(() => res.writeHead(502).end())
+    }),
+  )
+  const { card } = await decodePairingBundle(runtime.identity().pairingCode)
+  return encodePairingBundle({ ...card, url: address })
+}
+
+it('attempts the migrated room direct first, uses only the old host, and recovers direct delivery', async () => {
+  const { runtime: old, privateIdentity: oldKeys } = await host()
+  const { runtime: next } = await host()
+  const { runtime: member, privateIdentity: memberKeys } = await host()
+  const oldId = id(old)
+  const nextId = id(next)
+  const memberId = id(member)
+  const seen: CarrierObservation[] = []
+  let directStatus: number | undefined
+  const policy = (from: string, to: string) =>
+    (from === nextId && to === memberId) || (from === memberId && to === nextId)
+      ? directStatus
+      : undefined
+  const runtimes = [old, next, member]
+  const proxies = await Promise.all(
+    runtimes.map((runtime) => advertiseThroughProxy(runtime, policy, seen)),
+  )
+  for (const [i, runtime] of runtimes.entries()) {
+    for (const [j, code] of proxies.entries()) if (i !== j) await runtime.addPairing(code)
+  }
+  await old.createRoom({ room_id: 'old-fallback', kind: 'group', name: 'Migration' })
+  await old.issueRoomInvite({
+    room_id: 'old-fallback',
+    host_node_id: oldId,
+    target_node_id: memberId,
+    target_actor: 'default',
+  })
+  await expect.poll(() => member.listRoomInvites().length).toBe(1)
+  expect(
+    await member.respondRoomInvite(member.listRoomInvites()[0]!.ticket.invite_id, 'accept'),
+  ).toMatchObject({ status: 'joined' })
+  directStatus = 503
+  expect(
+    await old.roomAction('old-fallback', oldId, 'room.migrate', {
+      new_room_id: 'new-fallback',
+      new_host_node_id: nextId,
+    }),
+  ).toMatchObject({ notice: { relay_available_via_old_host: true } })
+  await expect
+    .poll(() => member.listRooms().some((room) => room.room_id === 'new-fallback'))
+    .toBe(true)
+  expect(
+    seen.some(({ from, to, migration }) => from === memberId && to === nextId && !migration),
+  ).toBe(true)
+  expect(
+    seen.some(({ from, to, migration }) => from === memberId && to === oldId && migration),
+  ).toBe(true)
+  expect(seen.some(({ from, to, migration }) => from === oldId && to === nextId && migration)).toBe(
+    true,
+  )
+  expect(await old.listRelayRoutes()).toEqual([])
+
+  seen.length = 0
+  expect(await member.postRoom('new-fallback', nextId, 'through old host')).toMatchObject({
+    status: 'accepted',
+  })
+  await expect
+    .poll(
+      () => next.listRooms().find((room) => room.room_id === 'new-fallback')?.messages[0]?.content,
+    )
+    .toBe('through old host')
+  const relayed = seen.filter(({ migration }) => migration)
+  expect(relayed.length).toBeGreaterThan(0)
+  for (const { body, to } of relayed) {
+    expect(body).not.toContain('through old host')
+    const { frame } = JSON.parse(body) as { frame: PeerRelayFrame }
+    expect(frame.encrypted.recipients.map(({ node_id }) => node_id)).toEqual(frame.target_node_ids)
+    expect(frame.target_node_ids).not.toContain(oldId)
+    expect(frame.route_trace).toEqual(
+      to === oldId ? [frame.origin_node_id] : [frame.origin_node_id, oldId],
+    )
+  }
+
+  const { peerExtension } = await decodePairingBundle(next.identity().pairingCode)
+  const migration = async (type: 'peer.room.post' | 'peer.dm', payload: unknown) => {
+    const signed = await signEnvelope(
+      {
+        protocol_version: 1,
+        event_id: createPeerEventId(),
+        from_node_id: memberId,
+        timestamp: new Date().toISOString(),
+        type,
+        payload,
+      },
+      memberKeys(),
+    )
+    const frame = await createPeerRelayFrame(signed, [peerExtension!], {
+      target_node_ids: [nextId],
+      priority: 'chat',
+      hop_limit: 1,
+    })
+    return { type: migrationCarrierType, frame }
+  }
+  const post = {
+    client_msg_id: randomUUID(),
+    room_id: 'new-fallback',
+    host_node_id: nextId,
+    speaker_actor: 'default',
+    speaker_name: 'Member',
+    content: 'rejected',
+  }
+  const outsider = await migration('peer.room.post', { ...post, room_id: 'other-room' })
+  expect((await sendFrame(outsider, memberKeys(), old)).status).toBe(403)
+  const mismatchedHost = await migration('peer.room.post', { ...post, host_node_id: oldId })
+  const endpoint = (frame: PeerRelayFrame) => ({
+    ...frame,
+    route_trace: [memberId, oldId],
+    hop_limit: 0,
+  })
+  expect(
+    (await sendFrame({ ...mismatchedHost, frame: endpoint(mismatchedHost.frame) }, oldKeys(), next))
+      .status,
+  ).toBe(422)
+  const dm = await migration('peer.dm', {
+    dm_id: randomUUID(),
+    room_id: 'new-fallback',
+    from_actor: 'default',
+    from_name: 'Member',
+    to_actor: 'default',
+    content: 'rejected',
+  })
+  expect((await sendFrame({ ...dm, frame: endpoint(dm.frame) }, oldKeys(), next)).status).toBe(422)
+  const matching = await migration('peer.room.post', post)
+  expect(
+    (
+      await sendFrame(
+        { ...matching, frame: { ...matching.frame, hop_limit: 2 } },
+        memberKeys(),
+        old,
+      )
+    ).status,
+  ).toBe(403)
+
+  seen.length = 0
+  directStatus = 403
+  expect(await member.sendDm(nextId, 'default', 'unrelated DM')).toMatchObject({ status: 'queued' })
+  await member.postRoom('new-fallback', nextId, 'blocked direct refused')
+  expect(
+    seen.some(({ from, to, migration }) => from === memberId && to === oldId && migration),
+  ).toBe(false)
+  directStatus = undefined
+  seen.length = 0
+  expect(await member.postRoom('new-fallback', nextId, 'direct again')).toMatchObject({
+    status: 'accepted',
+  })
+  expect(
+    seen.some(({ from, to, migration }) => from === memberId && to === nextId && !migration),
+  ).toBe(true)
+  expect(
+    seen.some(({ from, to, migration }) => from === memberId && to === oldId && migration),
+  ).toBe(false)
+
+  expect(
+    await next.roomAction('new-fallback', nextId, 'room.settings', { allow_multi_hop: false }),
+  ).toMatchObject({ status: 'accepted' })
+  await expect
+    .poll(() => member.listRooms().find((room) => room.room_id === 'new-fallback')?.allow_multi_hop)
+    .toBe(false)
+  expect(
+    (await sendFrame({ ...matching, frame: endpoint(matching.frame) }, oldKeys(), next)).status,
+  ).toBe(403)
+}, 15000)
