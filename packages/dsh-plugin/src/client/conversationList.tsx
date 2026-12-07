@@ -116,7 +116,7 @@ export function ConversationList({
     <aside className="cwi-list-pane" aria-label={t('conversations.title')}>
       <header className="cwi-list-head">
         <div className="cwi-list-title">
-          <h1>{t('conversations.title')}</h1>
+          <h1 tabIndex={-1}>{t('conversations.title')}</h1>
           <button type="button" className="cwi-action" onClick={onRefresh} disabled={refreshing}>
             {t(refreshing ? 'refreshing' : 'refresh')}
           </button>

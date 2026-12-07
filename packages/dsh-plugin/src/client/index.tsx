@@ -382,6 +382,7 @@ function ImWorkspace({
   const sendingConversations = useRef(new Set<string>())
   const searchRef = useRef<HTMLInputElement>(null)
   const backRef = useRef<HTMLButtonElement>(null)
+  const returningToList = useRef(false)
   const scope = useOwnedSignal()
   const format = useRoomDateFormat(locale)
   const directory = useRoomDirectory(api.invoke)
@@ -549,9 +550,18 @@ function ImWorkspace({
   const { inboxCount } = inboxProjection
 
   useEffect(() => {
-    if (mobileView === 'detail' && backRef.current?.getClientRects().length) backRef.current.focus()
-    if (mobileView === 'list' && backRef.current && document.activeElement === backRef.current)
-      searchRef.current?.focus()
+    if (mobileView === 'detail') {
+      if (backRef.current?.getClientRects().length) backRef.current.focus()
+      return
+    }
+    if (!returningToList.current) return
+    returningToList.current = false
+    const list = searchRef.current?.closest('.cwi-list-pane')
+    const target =
+      list?.querySelector<HTMLButtonElement>('.cwi-actions button[aria-current="page"]') ??
+      list?.querySelector<HTMLButtonElement>('.cwi-row-button[aria-current="page"]') ??
+      list?.querySelector<HTMLHeadingElement>('.cwi-list-title h1')
+    target?.focus()
   }, [mobileView])
 
   const unavailablePrivateRef = useRef<HTMLDivElement>(null)
@@ -802,14 +812,8 @@ function ImWorkspace({
             className="cwi-back"
             type="button"
             onClick={() => {
+              returningToList.current = true
               setMobileView('list')
-              requestAnimationFrame(() => {
-                const search = searchRef.current
-                const selectedRow = search
-                  ?.closest('.cwi-list-pane')
-                  ?.querySelector<HTMLButtonElement>('.cwi-row-button[aria-current="page"]')
-                ;(selectedRow ?? search)?.focus()
-              })
             }}
           >
             <span aria-hidden="true">← </span>
