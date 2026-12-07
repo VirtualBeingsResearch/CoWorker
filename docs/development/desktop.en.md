@@ -285,7 +285,7 @@ See the [Relay operations guide](../operations/relay.en.md) for the local Go Rel
 #### Managed Space migration criteria
 
 An attempt to move a managed Space or its child as a single room returns `migration_requires_space_topology`. The same rule applies if the destination already hosts one of the Space’s external child rooms, because the move would turn that link into a same-host relationship.
-The operation stops before sending an import request. Host relationships and existing member leases stay in effect until normal revocation or expiry. Links to a third Host that manages its own membership can move with the Space.
+The operation stops before sending an import request. Host relationships and existing member leases stay in effect until normal revocation or expiry. Links to a third Host that manages its own membership can move with the Space. The regression covers a lost acknowledgement after the destination imports the Space, followed by a restart of both source and destination Hosts. A retry uses the same migration proof. After cutover, the external child remains visible and its room record is preserved on the third Host.
 
 The single-room regression also exercises two source Host write failures. The source room stays writable if saving the migration intent fails. If saving the cutover after the destination acknowledges it fails, the migration stays pending and the Owner can retry with the same destination Host and room ID.
 

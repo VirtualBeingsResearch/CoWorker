@@ -588,6 +588,7 @@ it.each([true, false])(
     const hostedChild = await childRooms.listHosted()
     expect(f.ownerRooms.peek(space, f.ids.source, 'default')?.visible_rooms).toMatchObject([link])
 
+    f.route.holdAck = !childAtDestination
     const result = await f.request({ room: space })
     if (childAtDestination) {
       expect(result).toMatchObject({
@@ -609,8 +610,30 @@ it.each([true, false])(
       ).toMatchObject({ status: 'accepted' })
       expect(f.ownerRooms.peek(space, f.ids.source, 'default')?.visible_rooms).toMatchObject([link])
     } else {
-      expect(result).toMatchObject({ status: 'accepted', result: { migration_status: 'migrated' } })
+      expect(result).toMatchObject({ status: 'accepted', result: { migration_status: 'pending' } })
       expect(f.imports()).toHaveLength(1)
+      expect(f.heldAcks).toHaveLength(1)
+      const [source, destination] = await Promise.all([f.reopenSource(), f.reopenDestination()])
+      expect(
+        await f.post(f.ownerRooms, f.ids.source, space, 'While awaiting confirmation'),
+      ).toMatchObject({ status: 'rejected', error_code: 'migration_pending' })
+      expect(await destination.listHosted()).toMatchObject([{ room_id: newRoomId }])
+      f.route.holdAck = false
+      expect(await f.request({ room: space })).toMatchObject({
+        status: 'accepted',
+        result: { migration_status: 'migrated' },
+      })
+      expect(f.imports()).toHaveLength(2)
+      expect(f.imports()[1]?.envelope.payload).toMatchObject({
+        params: (f.imports()[0]?.envelope.payload as { params: unknown }).params,
+      })
+      expect(await source.listHosted()).toMatchObject([
+        {
+          room_id: space,
+          migration: { new_room_id: newRoomId, new_host_node_id: f.ids.destination },
+        },
+      ])
+      expect(await destination.listHosted()).toMatchObject([{ room_id: newRoomId }])
       await expect
         .poll(() => f.ownerRooms.peek(newRoomId, f.ids.destination, 'default'))
         .toMatchObject({ visible_rooms: [link] })
