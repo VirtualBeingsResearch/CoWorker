@@ -1013,9 +1013,7 @@ function ImWorkspace({
                 </details>
               </div>
             ) : pane === 'workbench' ? (
-              <div className="cwim-page">
-                <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
-              </div>
+              <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
             ) : (
               <div className="cwr cwr-stack">
                 {pane === 'inbox' ? (

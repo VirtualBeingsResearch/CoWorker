@@ -230,7 +230,7 @@ export function WorkbenchPanel({
   const addFailure = failures.get(addTarget)
 
   return (
-    <section className="cwwb" aria-labelledby={title}>
+    <section className="cwim-page cwwb" aria-labelledby={title}>
       <style>{styles}</style>
       <header className="cwwb-row cwwb-head">
         <h1 id={title}>{t('workbench.title')}</h1>
@@ -1204,20 +1204,25 @@ function WorkbenchInstancePanel({
 }
 
 const styles = `
-.cwwb { display: grid; gap: 16px; max-inline-size: 960px; margin-inline: auto; padding: 20px clamp(12px, 4%, 32px); overflow-wrap: anywhere; }
-.cwwb-card { min-width: 0; display: grid; gap: 12px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: var(--cwi-radius); padding: 16px; }
-.cwwb-picker-label { flex: 1 1 220px; min-width: 0; display: grid; gap: 6px; }
-.cwwb-picker-label select { width: 100%; min-width: 0; }
-.cwwb-entry-info { width: 100%; min-width: 0; }
+.cwwb, .cwwb-card, .cwwb-picker-label, .cwwb-fields, .cwwb-fields label, .cwwb-confirm, .cwwb-command, .cwwb-review {
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+}
+.cwwb { overflow-wrap: anywhere; }
+.cwim-page > .cwwb { margin: 0; padding: 0; }
+.cwwb-card { display: grid; gap: 12px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: var(--cwi-radius); padding: 16px; }
+.cwwb-picker-label { flex: 1 1 220px; display: grid; gap: 6px; }
+.cwwb-entry-info { inline-size: 100%; min-inline-size: 0; }
 .cwwb-entry-info summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }
-.cwwb-entry-info code { display: block; padding-top: 6px; overflow-wrap: anywhere; }
+.cwwb-entry-info code { display: block; padding-block-start: 6px; }
 .cwwb-confirm { display: grid; gap: 8px; }
 .cwwb-confirm p { margin: 0; }
 .cwwb-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
 .cwwb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cwwb-row > *, .cwwb-actions > * { min-inline-size: 0; max-inline-size: 100%; }
 .cwwb-fields { display: grid; justify-items: start; gap: 10px; }
-.cwwb-fields label { width: min(100%, 460px); display: grid; gap: 6px; }
-.cwwb-fields .cwwb-checkbox { display: flex; align-items: center; width: auto; }
+.cwwb-fields label, label.cwwb-fields { inline-size: min(100%, 460px); display: grid; gap: 6px; }
+.cwwb-fields .cwwb-checkbox { display: flex; align-items: center; inline-size: auto; }
 .cwwb .cwwb-muted { color: var(--dsw-alias-label-secondary); }
 .cwwb a { color: var(--dsw-alias-state-business-primary); text-decoration: underline; }
 .cwwb-command, .cwwb-review { display: grid; gap: 8px; justify-items: start; border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 12px; }
