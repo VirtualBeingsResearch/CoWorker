@@ -97,6 +97,34 @@ it.skipIf(!testBundle && !existsSync(cli))(
       expect(await response.json()).toMatchObject({
         peers: [expect.objectContaining({ node_id: runtime.identity().nodeId })],
       })
+      const second = (await workbench.call(
+        'workbench.addInstance',
+        { kind: 'local', name: 'Second local' },
+        signal,
+      )) as WorkbenchStatus
+      const secondId = second.createdInstanceId!
+      const secondToken = 'second-fake-local-admin-token'
+      const otherStatus = (await workbench.call(
+        'workbench.start',
+        {
+          instanceId: secondId,
+          adminToken: secondToken,
+          model: { provider: 'test', model: 'model' },
+        },
+        signal,
+      )) as WorkbenchStatus
+      const other = otherStatus.instances?.find((entry) => entry.id === secondId)
+      expect(other).toMatchObject({ local: { state: 'running', pairing: 'paired' } })
+      if (other?.kind !== 'local' || !other.local.adminUrl)
+        throw new Error('Missing second local instance')
+      expect(other.local.adminUrl).not.toBe((status as WorkbenchStatus).local.adminUrl)
+      expect(runtime.listPeers().map((entry) => entry.nodeId)).toEqual(
+        expect.arrayContaining([peers[0]?.nodeId]),
+      )
+      expect(new Set(runtime.listPeers().map((entry) => entry.nodeId)).size).toBe(2)
+      await workbench.call('workbench.stop', { instanceId: secondId }, signal)
+      await expect(fetch(other.local.adminUrl)).rejects.toThrow()
+      expect((await fetch((status as WorkbenchStatus).local.adminUrl!)).status).toBe(200)
       await expect(workbench.call('workbench.stop', {}, signal)).resolves.toMatchObject({
         local: { state: 'stopped', pairing: 'idle' },
       })
