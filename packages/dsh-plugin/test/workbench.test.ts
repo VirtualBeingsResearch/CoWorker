@@ -787,7 +787,7 @@ it.skipIf(!existsSync(cli))(
 )
 
 it.skipIf(!testBundle && !existsSync(cli))(
-  'releases owned children and reopens the same IM identity on Host plugin disposal',
+  'restores two local IM pairings and generated Admin tokens after Host plugin disposal',
   async () => {
     const profileDirectory = await mkdtemp(path.join(tmpdir(), 'coworker-workbench-dispose-'))
     const credentials = memoryCredentials()
@@ -801,7 +801,15 @@ it.skipIf(!testBundle && !existsSync(cli))(
       apply({
         profileContext: { dir: profileDirectory },
         credentials,
-        get: () => undefined,
+        get: () => ({
+          listProviders: () => [{ id: 'test', name: 'Test' }],
+          listModels: async () => [{ id: 'model', name: 'Model' }],
+          async *stream(): AsyncGenerator<WorkbenchLlmChunk> {
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          },
+          create: vi.fn(),
+          get: () => undefined,
+        }),
         connection: {
           browserPeer: browser,
           admit: () => ({ peer: browser }),
@@ -849,31 +857,50 @@ it.skipIf(!testBundle && !existsSync(cli))(
       expect([...routes.keys()].sort()).toEqual(
         [IM_ROUTE, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH].sort(),
       )
-      const identity = await call('identity')
+      const identity = await call<{ nodeId: string }>('identity')
       const added: WorkbenchStatus = await call('workbench.addInstance', {
         kind: 'local',
         name: 'Second',
       })
       const secondId = added.createdInstanceId
       expect(secondId).toBeTruthy()
-      const instanceIds = ['local-default', secondId]
-      for (const instanceId of instanceIds) {
-        await call('workbench.start', {
-          instanceId,
-          adminToken: 'fixture-local-admin-token',
-          background: true,
-        })
+      const instanceIds = ['local-default', secondId!]
+      const startBoth = async () => {
+        for (const instanceId of instanceIds) {
+          await call('workbench.start', {
+            instanceId,
+            model: { provider: 'test', model: 'model' },
+            background: true,
+          })
+        }
+        return vi.waitFor(
+          async () => {
+            const status: WorkbenchStatus = await call('workbench.status')
+            const locals = status.instances?.filter((row) => row.kind === 'local') ?? []
+            expect(locals.map(({ id, local }) => [id, local.state, local.pairing])).toEqual(
+              instanceIds.map((id) => [id, 'running', 'paired']),
+            )
+            const urls = locals.map(({ local }) => local.adminUrl!)
+            expect(new Set(urls).size).toBe(2)
+            return urls
+          },
+          { timeout: 120_000, interval: 100 },
+        )
       }
-      const childUrls = await vi.waitFor(
-        async () => {
-          const status: WorkbenchStatus = await call('workbench.status')
-          const locals = status.instances?.filter((row) => row.kind === 'local') ?? []
-          expect(locals.map(({ local }) => local.state)).toEqual(['running', 'running'])
-          const urls = locals.map(({ local }) => local.adminUrl!)
-          expect(new Set(urls).size).toBe(2)
-          return urls
-        },
-        { timeout: 120_000, interval: 100 },
+      const tokensFor = (urls: string[]) =>
+        Promise.all(
+          urls.map((adminUrl, index) =>
+            call<string>('workbench.localAdminToken', { instanceId: instanceIds[index], adminUrl }),
+          ),
+        )
+      const pairedPeers = () => call<{ nodeId: string; endpoint: string }[]>('listPeers')
+      const childUrls = await startBoth()
+      const tokens = await tokensFor(childUrls)
+      expect(new Set(tokens).size).toBe(2)
+      expect(tokens).toEqual(instanceIds.map(() => expect.stringMatching(/^[A-Za-z0-9_-]{43}$/)))
+      const before = await pairedPeers()
+      expect(before.map(({ endpoint }) => new URL(endpoint).origin).sort()).toEqual(
+        childUrls.map((url) => new URL(url).origin).sort(),
       )
       const root = path.join(profileDirectory, 'coworker-workbench')
       if (testBundle)
@@ -892,6 +919,31 @@ it.skipIf(!testBundle && !existsSync(cli))(
           ?.filter((row) => row.kind === 'local')
           .map(({ id, local }) => ({ id, state: local.state })),
       ).toEqual(instanceIds.map((id) => ({ id, state: 'stopped' })))
+      expect(await pairedPeers()).toEqual(before)
+      const restartedUrls = await startBoth()
+      expect(await tokensFor(restartedUrls)).toEqual(tokens)
+      const after = await pairedPeers()
+      expect(after.map(({ nodeId }) => nodeId).sort()).toEqual(
+        before.map(({ nodeId }) => nodeId).sort(),
+      )
+      for (const [index, url] of restartedUrls.entries()) {
+        const peer = before.find(
+          ({ endpoint }) => new URL(endpoint).origin === new URL(childUrls[index]!).origin,
+        )
+        expect(after).toContainEqual(
+          expect.objectContaining({
+            nodeId: peer?.nodeId,
+            endpoint: `${new URL(url).origin}/a2a`,
+          }),
+        )
+        const response = await fetch(new URL('/api/admin/im/peers', url), {
+          headers: { authorization: `Bearer ${tokens[index]}` },
+        })
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({
+          peers: [expect.objectContaining({ node_id: identity.nodeId })],
+        })
+      }
     } finally {
       try {
         await dispose?.()
