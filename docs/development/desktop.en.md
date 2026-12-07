@@ -40,10 +40,12 @@ in the Space or in the System inbox to clear the conversation indicator.
 ```bash
 pnpm install --frozen-lockfile
 pnpm run build
+pnpm --dir packages/dsh-plugin run build:standalone
 ```
 
-In DSH `0.2.2-rc.5`, open **Plugins → Add plugin** and select the built `packages/dsh-plugin/dist/bundle`
-directory. Open **Coworker IM → Pairing** and exchange pairing bundles with **IM Network & Peers** in
+In DSH `0.2.2-rc.5`, open **Plugins → Add plugin** and select the `.tgz` printed by the last command. It includes the local CoWorker runtime. Build on the same operating system and CPU architecture as the target DSH Host.
+To link the same checkout for development, select the `packages/dsh-plugin/dist/bundle` directory.
+Open **Coworker IM → Pairing** and exchange pairing bundles with **IM Network & Peers** in
 CoWorker Admin. Obtain bundles through a trusted channel. Pairing steps are visible on first use.
 After importing, use the result card to open a chat and confirm the other node has imported this
 node’s bundle. Existing peers can exchange new bundles to update endpoints and advertised hosting
@@ -118,16 +120,10 @@ omit the Host are accepted only when both identities match exactly one room and 
 ### Workbench
 
 - Select a local or remote CoWorker in the Workbench **Instances** list. Use **Add instance** to create more instances, and **Instance settings** to rename one, specify a local CLI path, or remove it. Stop a running local process before editing its configuration. Leave the CLI path blank for automatic discovery. The Workbench shows the discovered source and path.
-- To include CoWorker in the plugin directory, run `pnpm --dir packages/dsh-plugin run build:standalone`
-  after the build above. Install the `standalone-*` directory printed by the command, or run `npm pack --ignore-scripts`
-  there and install the resulting `.tgz`. On the first start, the Workbench copies the runtime into the current
-  DSH profile and rebuilds its dependency links. Subsequent starts reuse the copy until the plugin is disabled.
-  Build on the target Host’s operating system and CPU architecture to include matching native dependencies.
-  The regular development build also detects CoWorker built in the same checkout. The Workbench starts CoWorker
-  as a child process with a separate data directory and Admin token. If discovery cannot find an existing CLI,
-  set `COWORKER_DSH_LOCAL_ENTRY` to the absolute path of the built
-  `packages/server/dist/cli.js`, then restart DSH. Choose a DSH model or configure a model in
-  CoWorker Admin. Once a model is available, the Workbench can pair both IM nodes.
+- On the first start, the Workbench copies the bundled runtime into the current DSH profile and rebuilds its dependency links. Subsequent starts reuse the copy until the plugin is disabled.
+  A linked development bundle also detects CoWorker in the same checkout. Workbench starts each CoWorker as a child process with its own data directory and Admin token.
+  To use another CoWorker version, specify the absolute path of its built `cli.js` in the instance settings. `COWORKER_DSH_LOCAL_ENTRY` remains available as a Host-wide path setting.
+  Choose a DSH model or configure a model in CoWorker Admin. Once a model is available, Workbench can pair both IM nodes.
 - To connect a remote CoWorker you administer, enter its HTTPS origin and Admin token. Cross-machine
   mutual pairing requires that the remote CoWorker can reach the DSH inbound endpoint described
   above. Removing management access keeps existing IM pairs.

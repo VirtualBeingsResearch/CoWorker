@@ -50,21 +50,29 @@ ${clientJs.text}
   },
 });\n`
 
-async function deployRuntime(directory) {
+async function runPnpm(args, cwd, label, stdout = 'inherit') {
   const pnpm = process.env.npm_execpath
   if (!pnpm || !path.isAbsolute(pnpm)) throw new Error('Run this build with pnpm')
   await new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [pnpm, '--filter', '@coworker/server', 'deploy', '--legacy', '--prod', directory],
-      { cwd: workspace, stdio: 'inherit', shell: false },
-    )
+    const child = spawn(process.execPath, [pnpm, ...args], {
+      cwd,
+      stdio: ['inherit', stdout, 'inherit'],
+      shell: false,
+    })
     child.once('error', reject)
     child.once('exit', (code, signal) => {
       if (code === 0) resolve()
-      else reject(new Error(`CoWorker runtime deployment failed (${signal ?? code})`))
+      else reject(new Error(`${label} failed (${signal ?? code})`))
     })
   })
+}
+
+async function deployRuntime(directory) {
+  await runPnpm(
+    ['--filter', '@coworker/server', 'deploy', '--legacy', '--prod', directory],
+    workspace,
+    'CoWorker runtime deployment',
+  )
   await Promise.all([
     readFile(path.join(directory, 'dist', 'cli.js')),
     readFile(path.join(directory, 'public', 'index.html')),
@@ -75,6 +83,7 @@ await mkdir(dist, { recursive: true })
 const bundle = standalone
   ? await mkdtemp(path.join(dist, 'standalone-'))
   : path.join(dist, 'bundle')
+const archive = standalone ? `${bundle}-${process.platform}-${process.arch}.tgz` : undefined
 try {
   if (standalone) {
     const staging = await mkdtemp(path.join(dist, 'runtime-stage-'))
@@ -110,13 +119,18 @@ try {
       copyFile(path.join(root, file), path.join(bundle, file)),
     ),
   ])
+  if (archive) {
+    await runPnpm(['pack', '--out', archive], bundle, 'CoWorker bundle packing', 'ignore')
+  }
 } catch (error) {
   if (
-    standalone &&
+    archive &&
     path.dirname(bundle) === dist &&
     /^standalone-[A-Za-z0-9]+$/.test(path.basename(bundle))
-  )
+  ) {
+    await rm(archive, { force: true })
     await rm(bundle, { recursive: true, force: true })
+  }
   throw error
 }
-process.stdout.write(`Built ${manifest.name}; install from ${bundle}\n`)
+process.stdout.write(`Built ${manifest.name}. Install from ${archive ?? bundle}\n`)

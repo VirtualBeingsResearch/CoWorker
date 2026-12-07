@@ -23,9 +23,11 @@ Space 的房主和管理员可以在 **成员 → 批量编辑标签** 中选中
 ```bash
 pnpm install --frozen-lockfile
 pnpm run build
+pnpm --dir packages/dsh-plugin run build:standalone
 ```
 
-在 DSH `0.2.2-rc.5` 打开 **插件 → 添加插件**，选择构建生成的 `packages/dsh-plugin/dist/bundle` 目录。
+在 DSH `0.2.2-rc.5` 打开 **插件 → 添加插件**，选择最后一条命令输出的 `.tgz`。安装包包含本地 CoWorker 运行时。构建机器与目标 DSH Host 的操作系统和 CPU 架构须一致。
+若要链接同一工作区进行开发，可以选择 `packages/dsh-plugin/dist/bundle` 目录。
 安装后，在配对页与 CoWorker 管理台的 **IM 网络与好友** 交换并导入双方的配对包。配对包应来自可信渠道。
 首次打开插件会直接显示配对步骤。导入后可从结果卡打开聊天，并确认对端已导入本机配对包。已有配对的节点可以重新交换配对包，以更新端点和托管能力。
 中继、节点路由、托管房间和身份备份都在配对页下方的折叠区。
@@ -69,13 +71,9 @@ CoWorker 信箱中的 `room_dm:` 回复地址包含房间 ID、Host 及双方的
 ### 工作台
 
 - 在工作台的 **实例** 列表选择本地或远程 CoWorker。使用 **添加实例** 创建更多实例，在 **实例设置** 中修改名称、指定本地 CLI 路径或移除实例。已有运行进程应先停止再修改本地配置。CLI 路径留空时自动发现，界面显示发现来源和实际路径。
-- 如需在插件目录中包含本地 CoWorker，完成上面的构建后运行 `pnpm --dir packages/dsh-plugin run build:standalone`，
-  在 DSH 安装命令输出的 `standalone-*` 目录。也可以在该目录运行 `npm pack --ignore-scripts`，再安装生成的 `.tgz`。
-  首次启动时，工作台在当前 DSH profile 中准备运行时副本并重建依赖链接。随后启动会复用这份副本，停用插件时会清理它。
-  打包时使用与目标 Host 相同的操作系统和 CPU 架构，以包含匹配的原生依赖。
-  普通开发构建也能自动发现同一工作区的 CoWorker。工作台以独立子进程启动 CoWorker，使用独立的数据目录和管理令牌。
-  若插件与已有的 CLI 分开部署，且自动发现未找到它，可将 `COWORKER_DSH_LOCAL_ENTRY` 设为已构建的
-  `packages/server/dist/cli.js` 的绝对路径，再重启 DSH。
+- 首次启动时，工作台在当前 DSH profile 中准备随包提供的运行时副本并重建依赖链接。随后启动会复用这份副本，停用插件时会清理它。
+  开发目录安装也能自动发现同一工作区的 CoWorker。工作台以独立子进程启动 CoWorker，每个实例使用独立的数据目录和管理令牌。
+  如需使用其他 CoWorker 版本，可以在实例设置中指定已构建的 `cli.js` 绝对路径。`COWORKER_DSH_LOCAL_ENTRY` 仍可作为整个 DSH Host 的路径配置。
   可选用 DSH 模型，或在 CoWorker 管理页面完成模型配置。模型可用后，工作台可完成双向配对。
 - 若要绑定自己管理的远程 CoWorker，在工作台输入它的 HTTPS 源地址和管理令牌。跨机器的双向配对要求远程 CoWorker
   能访问上述 DSH 入站端点。移除管理授权后，保留已有的 IM 配对。
