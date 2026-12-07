@@ -295,6 +295,16 @@ $env:COWORKER_DSH_LOCAL_ENTRY = $null
 
 The test uses a temporary profile and checks that both instances use the bundled runtime and retain their separate node identities, IM pairings, and Admin tokens after reload. The first instance's Admin endpoint still responds after the second instance stops.
 
+#### Workbench UI acceptance
+
+In DSH with the plugin installed, open **Coworker IM → Workbench** and use test instances for these checks.
+
+1. Add two local instances. Check the CLI path under **Instance settings** for each one. Clear a path and confirm automatic discovery resumes. Start or stop one instance and check the other instance's status and controls.
+2. Connect to two test CoWorker HTTPS origins. Switch instances and check the address and node ID. After reloading, look for **IM peer saved in DSH** for saved peers. Remove management access for one instance and confirm its peer is still listed under **Pairing**.
+3. Check long instance names, CLI paths, and node IDs in a narrow window and in both light and dark themes. Use the keyboard to start and stop a local instance and cancel a disconnect, then check where focus lands. Use a screen reader to check announcements for startup results and binding errors.
+
+Record the DSH and plugin versions, window width, theme, and results. Cordis can verify sidebar registration. Verify layout, keyboard focus, and screen reader announcements on the running page.
+
 #### Two-device voice room acceptance
 
 1. Start DSH with Coworker IM on two physical devices using separate profiles and networks, such as broadband and a mobile hotspot. Pair the devices using mutually reachable IM endpoints. Send a test DM each way to verify the bidirectional signaling path. Create a voice room, invite the other device, and give both test members permission to speak.
