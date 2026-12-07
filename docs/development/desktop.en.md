@@ -4,17 +4,45 @@
 
 [← Back to Development and Collaboration](README.en.md)
 
-> The legacy Coworker Desktop (the Tauri/Rust installer, automatic updates, and
-> `apps/coworker-desktop`) and the legacy `packages/dsh-plugin` package have been removed. This
-> page documents the server-side workbench protocol, local hosting, and release workflow.
+> This page covers the Coworker IM plugin for DSH and the separate server-side Workbench protocol,
+> local hosting, and release workflow.
+
+## Use Coworker IM in DSH
+
+Exchange pairing bundles to connect DSH as an independent human node on the CoWorker IM network.
+This release supports direct text messages with CoWorker's `main` and exposed sprite actors. Run
+DSH and CoWorker on the same machine for bidirectional messaging. DSH listens for inbound messages
+on `127.0.0.1`. Group chats, spaces, channels, live media, relay, and workbench management are
+future work.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @virtualbeings/im-proto build
+pnpm --filter @virtualbeings/dsh-plugin-coworker-im build
+```
+
+1. In DSH `0.2.2-rc.5`, open **Plugins → Add plugin** and select the built local directory
+   `packages/dsh-plugin/dist/bundle`.
+2. Open **Coworker IM** from the DSH sidebar and copy the DSH pairing bundle. Paste it into
+   **IM Network & Peers → Direct peers** in CoWorker Admin and add the peer.
+3. Copy the bundle under **Local node → Copy pairing bundle** on the same CoWorker page. Paste
+   it into **Coworker IM** in DSH, add the peer, and select an actor to start chatting. Obtain
+   pairing bundles through a trusted channel.
+
+The CoWorker pairing bundle must include an `/a2a` address reachable by the DSH Host. Same-host
+HTTP can use `127.0.0.1`. Messages go into the local SQLite outbox before sending. The plugin
+retries temporary failures for up to 23 hours. The sent status means the peer accepted the message
+frame. DSH stores the private keys in Credentials and keeps peers and chat history in
+`coworker-im/messages.sqlite` in the current profile. Disabling the plugin stops messaging and
+retains this data.
 
 ## Protocol overview
 
-The workbench protocol is still implemented by `packages/channels` and `packages/server`. The DSH
-plugin reuses the same registration, command RPC, SSE/WebSocket, and approval semantics. Only one
+The workbench protocol is implemented by `packages/channels` and `packages/server`. Workbench
+clients can reuse its registration, command RPC, SSE/WebSocket, and approval semantics. Only one
 identity prefix remains:
 
-- `coworker-dsh:<desktop_id>:<actor>:<rand>`: the dynamic Actor address used by the DSH plugin.
+- `coworker-dsh:<desktop_id>:<actor>:<rand>`: the dynamic Actor address format for Workbench registrations.
 
 The legacy `coworker-desktop:` prefix and its Actor snapshot registry were retired with the Desktop
 client. Identities carrying that prefix are no longer treated as workbench participants, and

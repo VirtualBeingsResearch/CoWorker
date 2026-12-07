@@ -4,15 +4,38 @@
 
 [← 返回开发与协作](README.md)
 
-> 旧的 Coworker Desktop（Tauri/Rust 桌面安装包、自动更新与 `apps/coworker-desktop`）以及旧版
-> `packages/dsh-plugin` 均已移除。本页记录服务端保留的工作台协议、本地托管和发布说明。
+> 本页记录 Coworker IM 的 DSH 插件，以及独立的服务端工作台协议、本地托管和发布说明。
+
+## 在 DSH 中使用 Coworker IM
+
+首版通过双方交换节点配对包，把 DSH 作为独立的人类节点接入 CoWorker IM。它支持与 CoWorker
+的 `main` 和已公开的精灵 Actor 收发纯文字私聊。两端需要运行在同一台机器上。DSH 的入站端口
+只监听 `127.0.0.1`。群聊、Space、频道、实时媒体、中继和工作台管理留给后续版本。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @virtualbeings/im-proto build
+pnpm --filter @virtualbeings/dsh-plugin-coworker-im build
+```
+
+1. 在 DSH `0.2.2-rc.5` 打开 **插件 → 添加插件**，选择构建生成的本地目录
+   `packages/dsh-plugin/dist/bundle`。
+2. 打开 DSH 侧栏的 **Coworker IM**，复制 DSH 的配对包。在 CoWorker 管理台的
+   **IM 网络与好友 → 直接好友** 粘贴并添加。
+3. 在 CoWorker 同一页面点 **本机节点 → 复制配对包**，粘贴到 DSH 的 **Coworker IM** 并添加。
+   选择对应的 Actor 即可发消息。配对包应从可信渠道获得。
+
+CoWorker 的配对包需要包含从 DSH Host 可访问的 `/a2a` 地址。同机 HTTP 地址可以使用
+`127.0.0.1`。发送前消息会进入本地 SQLite 队列。连接暂时不可用时，插件会自动重试，最长 23 小时。
+界面显示的发送成功表示对端接收了消息帧。DSH 将节点私钥保存在 Credentials 中，并将配对关系和
+聊天记录保存在当前 profile 的 `coworker-im/messages.sqlite`。停用插件会停止收发，保留这些数据。
 
 ## 协议概览
 
-工作台协议仍由 `packages/channels` 与 `packages/server` 提供，DSH 插件复用同一套注册、命令
+工作台协议仍由 `packages/channels` 与 `packages/server` 提供，可供工作台客户端复用注册、命令
 RPC、SSE/WebSocket 与审批语义。唯一保留的身份前缀是：
 
-- `coworker-dsh:<desktop_id>:<actor>:<rand>`：DSH 插件使用的动态 Actor 地址格式。
+- `coworker-dsh:<desktop_id>:<actor>:<rand>`：工作台注册使用的动态 Actor 地址格式。
 
 旧版 `coworker-desktop:` 前缀及其 Actor 快照注册表已随 Desktop 客户端一并停用；带此前缀的
 身份不再被当作工作台 participant，`desktop.actor.snapshot` 也不再是协议的一部分（未知或已废弃的

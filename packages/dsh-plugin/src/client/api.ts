@@ -1,0 +1,145 @@
+import type { HumanImIdentity, HumanImMessage, HumanImPeer } from '../host/im/runtime.js'
+import { IM_CHANNEL, IM_ENDPOINT } from '../wire.js'
+
+export type { HumanImIdentity, HumanImMessage, HumanImPeer }
+
+type WireResult =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly error: { readonly code: string } }
+
+export interface ConnectionRpc {
+  call(
+    channel: string,
+    endpoint: string,
+    payload: unknown,
+    signal?: AbortSignal,
+  ): Promise<WireResult>
+}
+
+const errorCodes = [
+  'invalid_pairing',
+  'invalid_message',
+  'unknown_peer',
+  'unknown_actor',
+  'outbox_full',
+  'forbidden',
+  'unavailable',
+] as const
+
+export type ErrorCode = (typeof errorCodes)[number]
+
+class ImRpcError extends Error {
+  constructor(readonly code: string) {
+    super(code)
+  }
+}
+
+export function errorCode(error: unknown): ErrorCode {
+  const code = error instanceof ImRpcError ? error.code : ''
+  return errorCodes.find((known) => known === code) ?? 'unavailable'
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function identity(value: unknown): value is HumanImIdentity {
+  return (
+    record(value) &&
+    typeof value.nodeId === 'string' &&
+    typeof value.actorId === 'string' &&
+    typeof value.endpoint === 'string' &&
+    typeof value.pairingCode === 'string'
+  )
+}
+
+function peer(value: unknown): value is HumanImPeer {
+  return (
+    record(value) &&
+    typeof value.nodeId === 'string' &&
+    typeof value.name === 'string' &&
+    typeof value.endpoint === 'string' &&
+    Array.isArray(value.actors) &&
+    value.actors.every((actor) => typeof actor === 'string')
+  )
+}
+
+function message(value: unknown): value is HumanImMessage {
+  return (
+    record(value) &&
+    typeof value.id === 'string' &&
+    typeof value.peerNodeId === 'string' &&
+    typeof value.actorId === 'string' &&
+    (value.direction === 'inbound' || value.direction === 'outbound') &&
+    typeof value.text === 'string' &&
+    typeof value.timestamp === 'string' &&
+    Number.isFinite(Date.parse(value.timestamp)) &&
+    (value.status === 'received' ||
+      value.status === 'queued' ||
+      value.status === 'sent' ||
+      value.status === 'failed')
+  )
+}
+
+export function createImApi(rpc: ConnectionRpc) {
+  async function call<T>(
+    method: string,
+    payload: unknown,
+    validate: (value: unknown) => value is T,
+    signal: AbortSignal,
+  ): Promise<T> {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+    const result = await rpc.call(IM_CHANNEL, IM_ENDPOINT, { method, payload }, deadline)
+    if (!result.ok) throw new ImRpcError(result.error.code)
+    if (!validate(result.value)) throw new ImRpcError('unavailable')
+    return result.value
+  }
+
+  type Recipient = { peerNodeId: string; actorId: string }
+  return {
+    async snapshot(signal: AbortSignal) {
+      const [local, peers] = await Promise.all([
+        call('identity', {}, identity, signal),
+        call(
+          'listPeers',
+          {},
+          (value): value is HumanImPeer[] => Array.isArray(value) && value.every(peer),
+          signal,
+        ),
+      ])
+      return { local, peers }
+    },
+    pair: (code: string, signal: AbortSignal) => call('addPairing', { code }, peer, signal),
+    messages: (recipient: Recipient, signal: AbortSignal) =>
+      call(
+        'listMessages',
+        recipient,
+        (value): value is HumanImMessage[] => {
+          return (
+            Array.isArray(value) &&
+            value.every(
+              (row) =>
+                message(row) &&
+                row.peerNodeId === recipient.peerNodeId &&
+                row.actorId === recipient.actorId,
+            )
+          )
+        },
+        signal,
+      ),
+    send: (recipient: Recipient, text: string, signal: AbortSignal) =>
+      call(
+        'sendDm',
+        { ...recipient, text },
+        (value): value is HumanImMessage =>
+          message(value) &&
+          value.direction === 'outbound' &&
+          value.peerNodeId === recipient.peerNodeId &&
+          value.actorId === recipient.actorId,
+        signal,
+      ),
+  }
+}
+
+export type ImApi = ReturnType<typeof createImApi>
+export type PeerSnapshot = Awaited<ReturnType<ImApi['snapshot']>>

@@ -1,0 +1,4 @@
+- insert:
+    - id: coworker-im
+      name: '@virtualbeings/dsh-plugin-coworker-im'
+      config: {}

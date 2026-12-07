@@ -1,0 +1,63 @@
+import { HumanImError, type HumanImRuntime } from './im/runtime.js'
+
+const prefix = 'coworkerIm.'
+export const matchesImRpc = (endpoint: string) => endpoint.startsWith(prefix)
+
+type ImOperations = Pick<
+  HumanImRuntime,
+  'identity' | 'listPeers' | 'addPairing' | 'listMessages' | 'sendDm'
+>
+
+export interface RpcPeer {
+  readonly id: string
+  readonly principal: { readonly kind: string }
+}
+
+function failure(code: string) {
+  return { ok: false as const, error: { code, message: code, details: {} } }
+}
+
+function success(value: unknown) {
+  return { ok: true as const, value }
+}
+
+function record(payload: unknown): Record<string, unknown> | undefined {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return undefined
+  return payload as Record<string, unknown>
+}
+
+export function createImRpc(browserPeerId: string, getRuntime: () => Promise<ImOperations>) {
+  return async (endpoint: string, payload: unknown, signal: AbortSignal, peer: RpcPeer) => {
+    if (peer.principal.kind !== 'owner' || peer.id !== browserPeerId) return failure('forbidden')
+    if (signal.aborted) return failure('unavailable')
+    const fields = record(payload)
+    if (!fields) return failure('invalid_request')
+    const { peerNodeId, actorId, code, text } = fields
+    const action = endpoint.slice(prefix.length)
+    try {
+      switch (action) {
+        case 'identity':
+          return success((await getRuntime()).identity())
+        case 'listPeers':
+          return success((await getRuntime()).listPeers())
+        case 'addPairing':
+          if (typeof code !== 'string' || code.length > 32_768) return failure('invalid_pairing')
+          return success(await (await getRuntime()).addPairing(code))
+        case 'listMessages':
+        case 'sendDm': {
+          if (typeof peerNodeId !== 'string' || peerNodeId.length > 64)
+            return failure('unknown_peer')
+          if (typeof actorId !== 'string' || actorId.length > 64) return failure('unknown_actor')
+          if (action === 'listMessages')
+            return success((await getRuntime()).listMessages(peerNodeId, actorId))
+          if (typeof text !== 'string' || text.length > 8_000) return failure('invalid_message')
+          return success(await (await getRuntime()).sendDm(peerNodeId, actorId, text))
+        }
+        default:
+          return failure('invalid_request')
+      }
+    } catch (error) {
+      return failure(error instanceof HumanImError ? error.code : 'unavailable')
+    }
+  }
+}
