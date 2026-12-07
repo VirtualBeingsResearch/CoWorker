@@ -133,6 +133,23 @@ export class HumanImStore {
     return (rows as unknown as HumanImMessage[]).reverse()
   }
 
+  dmPreviews(): HumanImMessage[] {
+    const latest = this.db.prepare(`
+      SELECT id, peer_node_id AS peerNodeId, actor_id AS actorId, direction, substr(text, 1, 240) AS text,
+        timestamp, status FROM human_dm
+      WHERE peer_node_id = ? AND actor_id = ?
+      ORDER BY timestamp DESC, sequence DESC LIMIT 1
+    `)
+    const rows: HumanImMessage[] = []
+    for (const peer of this.peers()) {
+      for (const actor of peer.actors) {
+        const row = latest.get(peer.identity.node_id, actor)
+        if (row) rows.push(row as unknown as HumanImMessage)
+      }
+    }
+    return rows.sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+  }
+
   receive(message: HumanImMessage, eventId: string): boolean {
     const inserted = this.db
       .prepare(

@@ -169,8 +169,12 @@ it('redirects a stale text post once and keeps its client ID through retries and
       envelope.type === 'peer.room.post' &&
       envelope.payload.client_msg_id === redirected.client_msg_id,
   )
+  await expect.poll(() => destination.peek(room, targetId, actor)?.messages.length).toBe(2)
   const resent = sent.find(
-    ({ to, envelope }) => to === targetId && envelope.type === 'peer.room.post',
+    ({ to, envelope }) =>
+      to === targetId &&
+      envelope.type === 'peer.room.post' &&
+      envelope.payload.client_msg_id === redirected.client_msg_id,
   )
   expect(stale?.envelope.event_id).toBeDefined()
   expect(resent?.envelope.event_id).toBeDefined()

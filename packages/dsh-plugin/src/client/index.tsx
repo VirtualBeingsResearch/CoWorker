@@ -12,7 +12,24 @@ import {
   type ImApi,
 } from './api.js'
 import { styles } from './styles.js'
-import { RoomsPanel, roomEn, roomZh } from './rooms/index.js'
+import {
+  CreateRoom,
+  groupInbox,
+  Inbox,
+  RoomDetail,
+  roomEn,
+  roomStyles,
+  roomZh,
+  useRoomAliases,
+  useRoomDateFormat,
+  useRoomDirectory,
+  type RoomsPanelProps,
+} from './rooms/index.js'
+import { keyOf } from './rooms/types.js'
+import { conversationLocale } from './conversationLocale.js'
+import { conversationStyles } from './conversationLayout.js'
+import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
+import { conversationRows, dmKey, resolveConversation, roomKey } from './conversations.js'
 import type { VoiceApi } from './voice/index.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
 import { WorkbenchPanel, createWorkbenchApi } from './workbench/index.js'
@@ -25,7 +42,7 @@ import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
 const NS = 'coworker.im'
 const PANEL = 'coworker-im'
 const POLL_MS = 5_000
-const IM_TABS = ['direct', 'rooms', 'pairing'] as const
+const emptyDrafts = new Map<string, string>()
 const voiceApiFor = (api: ImApi): VoiceApi => ({
   setVoicePresence: (roomId, hostNodeId, input, signal) =>
     api.invoke('setVoicePresence', { roomId, hostNodeId, input }, signal),
@@ -75,55 +92,29 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(
     () =>
       ctx.locale.register(NS, {
-        en: { ...en.ui, ...extensionLocale(0), ...roomEn },
-        zh: { ...zh.ui, ...extensionLocale(1), ...roomZh },
+        en: { ...en.ui, ...extensionLocale(0), ...roomEn, ...conversationLocale(0) },
+        zh: { ...zh.ui, ...extensionLocale(1), ...roomZh, ...conversationLocale(1) },
       }),
     'coworker-im: locale',
   )
   const t = ctx.locale.bind(NS)
   function Main({ t: translate }: PageProps) {
-    return <ImPage api={api} t={translate} locale={ctx.locale.getLocale().active} />
-  }
-  function WorkbenchPage({ t: translate }: PageProps) {
     return (
-      <main className="cwim">
-        <style>{styles}</style>
-        <div className="cwim-page">
-          <WorkbenchPanel api={workbenchApi} t={translate} />
-        </div>
-      </main>
+      <ImPage
+        api={api}
+        workbenchApi={workbenchApi}
+        t={translate}
+        locale={ctx.locale.getLocale().active}
+      />
     )
   }
-  ctx.slots.inject('main', () => {
-    const main = ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, Main)
-    const workbench = ctx.slots.register(
-      { name: 'main', key: `${PANEL}-workbench`, locale: NS },
-      WorkbenchPage,
-    )
-    return () => {
-      workbench()
-      main()
-    }
-  })
-  ctx.slots.inject('sidebar.panellist', () => {
-    const main = ctx.slots.register(
+  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, Main))
+  ctx.slots.inject('sidebar.panellist', () =>
+    ctx.slots.register(
       { name: 'sidebar.panellist', id: PANEL, order: 40, label: () => t('title') },
       PanelIcon,
-    )
-    const workbench = ctx.slots.register(
-      {
-        name: 'sidebar.panellist',
-        id: `${PANEL}-workbench`,
-        order: 41,
-        label: () => t('nav.workbench'),
-      },
-      WorkbenchIcon,
-    )
-    return () => {
-      workbench()
-      main()
-    }
-  })
+    ),
+  )
 }
 
 function PanelIcon({ size, active }: IconProps) {
@@ -145,33 +136,6 @@ function PanelIcon({ size, active }: IconProps) {
         d="M15 14H9l-4 3v-3a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3Z"
       />
       <path d="M13 18h4l4 3v-4a3 3 0 0 0 1-2v-4a3 3 0 0 0-1-2M7 8.5h7" />
-    </svg>
-  )
-}
-
-function WorkbenchIcon({ size, active }: IconProps) {
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect
-        x="3"
-        y="7"
-        width="18"
-        height="13"
-        rx="2"
-        fill={active ? 'currentColor' : 'none'}
-        fillOpacity=".15"
-      />
-      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18m-9 0v3" />
     </svg>
   )
 }
@@ -209,7 +173,7 @@ function useRead<T>(
         timer = setTimeout(() => void read(false), POLL_MS)
     }
     async function read(showBusy: boolean) {
-      if (signal.aborted || running) return
+      if (signal.aborted || running || (poll && document.visibilityState === 'hidden')) return
       running = true
       if (showBusy) setBusy(true)
       try {
@@ -242,125 +206,434 @@ function useRead<T>(
   return { data, setData, error, busy }
 }
 
-function ImPage({ api, t, locale }: { api: ImApi; t: Translate; locale: string }) {
-  const title = useId()
-  const chatTitle = useId()
+function ImPage({
+  api,
+  workbenchApi,
+  t,
+  locale,
+}: {
+  api: ImApi
+  workbenchApi: ReturnType<typeof createWorkbenchApi>
+  t: Translate
+  locale: string
+}) {
   const [refresh, setRefresh] = useState(0)
-  const [selection, setSelection] = useState({ nodeId: '', actor: '' })
-  const [drafts, setDrafts] = useState(() => new Map<string, string>())
+  const [secondary, setSecondary] = useState<SecondaryPane | 'chat'>()
+  const snapshot = useRead(api.snapshot, refresh, { poll: true })
+  const reloadPeers = () => setRefresh((version) => version + 1)
+  return (
+    <>
+      <style>{styles}</style>
+      <style>{roomStyles}</style>
+      <style>{conversationStyles}</style>
+      {snapshot.data ? (
+        <ImWorkspace
+          key={snapshot.data.local.nodeId}
+          {...{
+            api,
+            workbenchApi,
+            t,
+            locale,
+            refresh,
+            snapshot,
+            reloadPeers,
+            secondary,
+            setSecondary,
+          }}
+          identity={snapshot.data.local}
+          peers={snapshot.data.peers}
+        />
+      ) : (
+        <section className="cwim" aria-label={t('title')}>
+          <div className="cwim-page">
+            <header className="cwim-topbar">
+              <h1>{t('conversations.title')}</h1>
+              <div className="cwi-actions" aria-label={t('conversations.tools')}>
+                {snapshot.error && (
+                  <button
+                    className="cwim-button"
+                    type="button"
+                    onClick={() => setSecondary('chat')}
+                    aria-pressed={secondary !== 'workbench'}
+                  >
+                    {t('conversations.title')}
+                  </button>
+                )}
+                <button
+                  className="cwim-button"
+                  type="button"
+                  onClick={() => setSecondary('workbench')}
+                  aria-pressed={secondary === 'workbench'}
+                >
+                  {t('nav.workbench')}
+                </button>
+                <button
+                  className="cwim-button"
+                  type="button"
+                  disabled={snapshot.busy}
+                  onClick={reloadPeers}
+                >
+                  {t('refresh')}
+                </button>
+              </div>
+            </header>
+            {secondary === 'workbench' ? (
+              <WorkbenchPanel api={workbenchApi} t={t} />
+            ) : snapshot.error ? (
+              <>
+                <p className="cwim-error" role="alert">
+                  {t('refreshFailed', { reason: t(`error.${snapshot.error}`) })}
+                </p>
+                <IdentityBackupPanel api={api} t={t} restore onRestored={reloadPeers} />
+              </>
+            ) : (
+              <p className="cwim-muted" role="status">
+                {t('loading')}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+    </>
+  )
+}
+
+function ImWorkspace({
+  api,
+  workbenchApi,
+  t,
+  locale,
+  identity,
+  peers,
+  refresh,
+  snapshot,
+  reloadPeers,
+  secondary,
+  setSecondary,
+}: {
+  api: ImApi
+  workbenchApi: ReturnType<typeof createWorkbenchApi>
+  t: Translate
+  locale: string
+  identity: HumanImIdentity
+  peers: HumanImPeer[]
+  refresh: number
+  snapshot: ReturnType<typeof useRead<Awaited<ReturnType<ImApi['snapshot']>>>>
+  reloadPeers: () => void
+  secondary: SecondaryPane | 'chat' | undefined
+  setSecondary: (pane: SecondaryPane | 'chat') => void
+}) {
+  const [query, setQuery] = useState('')
+  const [selection, setSelection] = useState('')
+  const [mobileView, setMobileView] = useState<'list' | 'detail'>('list')
+  const [drafts, setDrafts] = useState(emptyDrafts)
   const [sendStates, setSendStates] = useState(
     () => new Map<string, { sending: boolean; error?: ErrorCode }>(),
   )
   const sendingConversations = useRef(new Set<string>())
+  const searchRef = useRef<HTMLInputElement>(null)
+  const backRef = useRef<HTMLButtonElement>(null)
   const scope = useOwnedSignal()
-  const { data, setData, error, busy } = useRead(api.snapshot, refresh)
-  const [tab, setTab] = useState<(typeof IM_TABS)[number]>()
-  const activeTab = tab ?? (data?.peers.length ? 'direct' : 'pairing')
+  const format = useRoomDateFormat(locale)
+  const directory = useRoomDirectory(api.invoke)
+  const { rooms, invites, inbox } = directory.data
+  const { aliases, setAlias } = useRoomAliases(identity.nodeId)
+  const preview = useRead(api.dmPreviews, refresh, { poll: true, paused: peers.length === 0 })
+  const [activeVoice, setActiveVoice] = useState<{ key: string; leave: () => void }>()
+  const [sendingRooms, setSendingRooms] = useState<ReadonlyMap<string, number>>(() => new Map())
   const voiceApi = useMemo(() => voiceApiFor(api), [api])
-  const selectedPeer =
-    data?.peers.find((peer) => peer.nodeId === selection.nodeId) ?? data?.peers[0]
-  const selectedActor =
-    selectedPeer?.actors.find((actor) => actor === selection.actor) ?? selectedPeer?.actors[0]
-  const conversationKey = JSON.stringify([selectedPeer?.nodeId, selectedActor])
-  const onRefresh = () => setRefresh((version) => version + 1)
-  function updateDraft(value: string) {
+  const voiceKey = rooms.some((room) => roomKey(keyOf(room)) === activeVoice?.key)
+    ? activeVoice?.key
+    : undefined
+  const roomProps: RoomsPanelProps = {
+    call: api.invoke,
+    localActor: identity,
+    peers,
+    t,
+    locale,
+    renderVoice: (props) => {
+      const key = roomKey(`${props.hostNodeId}/${props.roomId}`)
+      return (
+        <ConnectedVoiceRoom
+          {...props}
+          api={voiceApi}
+          connection={api}
+          t={t}
+          joinDisabled={Boolean(voiceKey && voiceKey !== key)}
+          onCallChange={(leave) =>
+            setActiveVoice((current) =>
+              leave ? { key, leave } : current?.key === key ? undefined : current,
+            )
+          }
+        />
+      )
+    },
+    renderAttachments: (props) => <RoomAttachments {...props} t={t} />,
+    uploadAttachment: uploadRoomAttachment,
+  }
+  const rows = useMemo(
+    () =>
+      conversationRows({
+        peers,
+        rooms,
+        previews: preview.data ?? [],
+        aliases,
+        drafts,
+        nodeId: identity.nodeId,
+        t,
+        locale,
+      }),
+    [peers, rooms, preview.data, aliases, drafts, identity.nodeId, t, locale],
+  )
+  const selected = useMemo(
+    () => resolveConversation(rows, selection, inbox),
+    [rows, selection, inbox],
+  )
+  const selectedKey = selected?.key ?? selection
+  const onboarding = !directory.loading && !directory.failed && !rows.length && !peers.length
+  const pane =
+    secondary === 'chat' ? undefined : (secondary ?? (onboarding ? 'pairing' : undefined))
+  const inboxCount =
+    invites.filter((invite) => invite.status === 'pending').length +
+    groupInbox(invites, inbox).length
+
+  useEffect(() => {
+    if (mobileView === 'detail' && backRef.current?.getClientRects().length) backRef.current.focus()
+    if (mobileView === 'list' && backRef.current && document.activeElement === backRef.current)
+      searchRef.current?.focus()
+  }, [mobileView])
+
+  useEffect(() => {
+    if (selected && selected.key !== selection) setSelection(selected.key)
+  }, [selected, selection])
+
+  function openConversation(key: string) {
+    setSelection(key)
+    setSecondary('chat')
+    setMobileView('detail')
+  }
+  const openRoom = (key: string) => openConversation(roomKey(key))
+  function openSecondary(next: SecondaryPane) {
+    setSecondary(pane === next && secondary === next && mobileView === 'detail' ? 'chat' : next)
+    setMobileView('detail')
+  }
+  function refreshAll() {
+    reloadPeers()
+    directory.refresh()
+  }
+  const updateDraft = useCallback((key: string, value: string) => {
     setDrafts((previous) => {
+      if ((previous.get(key) ?? '') === value) return previous
       const next = new Map(previous)
-      if (value) next.set(conversationKey, value)
-      else next.delete(conversationKey)
+      if (value) next.set(key, value)
+      else next.delete(key)
       return next
     })
+  }, [])
+  const updateDirectDraft = (value: string) => {
+    updateDraft(selectedKey, value)
     setSendStates((previous) => {
-      const state = previous.get(conversationKey)
+      const state = previous.get(selectedKey)
       if (!state?.error || state.error === 'unavailable') return previous
       const next = new Map(previous)
-      next.delete(conversationKey)
+      next.delete(selectedKey)
       return next
     })
   }
-
   async function send(text: string): Promise<HumanImMessage | undefined> {
     const signal = scope.current?.signal
-    if (
-      !signal ||
-      !selectedPeer ||
-      !selectedActor ||
-      sendingConversations.current.has(conversationKey)
-    )
+    if (!signal || selected?.kind !== 'direct' || sendingConversations.current.has(selectedKey))
       return
-
-    const recipient = { peerNodeId: selectedPeer.nodeId, actorId: selectedActor }
-    sendingConversations.current.add(conversationKey)
-    setSendStates((previous) => new Map(previous).set(conversationKey, { sending: true }))
+    sendingConversations.current.add(selectedKey)
+    setSendStates((previous) => new Map(previous).set(selectedKey, { sending: true }))
     try {
-      const sent = await api.send(recipient, text, signal)
+      const sent = await api.send(
+        { peerNodeId: selected.peer.nodeId, actorId: selected.actor },
+        text,
+        signal,
+      )
       if (signal.aborted) return
-      updateDraft('')
+      updateDraft(selectedKey, '')
+      preview.setData((previous) => [
+        sent,
+        ...(previous ?? []).filter(
+          (entry) => dmKey(entry.peerNodeId, entry.actorId) !== selectedKey,
+        ),
+      ])
       setSendStates((previous) => {
         const next = new Map(previous)
-        next.delete(conversationKey)
+        next.delete(selectedKey)
         return next
       })
       return sent
     } catch (failure) {
       if (!signal.aborted) {
         setSendStates((previous) =>
-          new Map(previous).set(conversationKey, { sending: false, error: errorCode(failure) }),
+          new Map(previous).set(selectedKey, { sending: false, error: errorCode(failure) }),
         )
       }
     } finally {
-      sendingConversations.current.delete(conversationKey)
+      sendingConversations.current.delete(selectedKey)
     }
   }
-  const sendState = sendStates.get(conversationKey)
+  const sendState = sendStates.get(selectedKey)
+  const activeVoiceRow = rows.find((row) => row.key === voiceKey)
+  const renderedRooms = rows.filter(
+    (row) =>
+      row.kind !== 'direct' &&
+      (row.key === selectedKey || row.key === voiceKey || sendingRooms.has(row.key)),
+  )
+  function trackRoomSend(key: string, sending: boolean) {
+    setSendingRooms((current) => {
+      const next = new Map(current)
+      const count = (current.get(key) ?? 0) + (sending ? 1 : -1)
+      if (count > 0) next.set(key, count)
+      else next.delete(key)
+      return next
+    })
+  }
 
   return (
-    <section className="cwim" aria-labelledby={title}>
-      <style>{styles}</style>
-      <div className="cwim-page">
-        <header className="cwim-topbar">
-          <h1 id={title}>{t('title')}</h1>
-          <button type="button" className="cwim-button" disabled={busy} onClick={onRefresh}>
-            {t(busy && data ? 'refreshing' : 'refresh')}
-          </button>
-        </header>
-        <nav aria-label={t('title')} className="cwim-nav">
-          {IM_TABS.map((item) => (
-            <button
-              key={item}
-              className="cwim-button"
-              type="button"
-              aria-pressed={activeTab === item}
-              onClick={() => setTab(item)}
-            >
-              {t(`nav.${item}`)}
-            </button>
-          ))}
-        </nav>
-        {error && (
-          <p className="cwim-error" role="alert">
-            {t('refreshFailed', { reason: t(`error.${error}`) })}
-          </p>
-        )}
-        {!data && !error && (
-          <p className="cwim-muted" role="status">
-            {t('loading')}
-          </p>
-        )}
-        {error && !data && activeTab === 'pairing' && (
-          <IdentityBackupPanel api={api} t={t} restore onRestored={onRefresh} />
-        )}
-        {data && (
+    <section className="cwim cwi-shell" data-mobile-view={mobileView} aria-label={t('title')}>
+      <ConversationList
+        {...{ rows, pane, query, setQuery, inboxCount, onboarding, locale, t, searchRef }}
+        selected={selectedKey}
+        select={openConversation}
+        setPane={openSecondary}
+        refreshing={snapshot.busy}
+        loading={directory.loading && !rows.length}
+        notices={
           <>
-            {activeTab === 'pairing' && (
-              <>
+            {snapshot.error && (
+              <p className="cwim-error" role="status">
+                {t('refreshFailed', { reason: t(`error.${snapshot.error}`) })}
+              </p>
+            )}
+            {directory.failed && (
+              <p className="cwim-error" role="status">
+                {t('rooms.err.unreachable')}
+              </p>
+            )}
+            {preview.error && (
+              <p className="cwim-muted" role="status">
+                {t('conversations.previewFailed')}
+              </p>
+            )}
+          </>
+        }
+        onRefresh={refreshAll}
+      />
+      <div className="cwi-main">
+        <div className="cwi-mobile-bar">
+          <button
+            ref={backRef}
+            className="cwi-back"
+            type="button"
+            onClick={() => {
+              setMobileView('list')
+              requestAnimationFrame(() => searchRef.current?.focus())
+            }}
+          >
+            <span aria-hidden="true">← </span>
+            {t('conversations.back')}
+          </button>
+        </div>
+        {activeVoiceRow && activeVoice && (
+          <div className="cwi-call-bar">
+            <button
+              type="button"
+              className="cwi-action"
+              onClick={() => openConversation(activeVoiceRow.key)}
+            >
+              {t('conversations.activeCall')}
+              {' · '}
+              <bdi>{activeVoiceRow.title}</bdi>
+            </button>
+            <button type="button" className="cwi-action" onClick={activeVoice.leave}>
+              {t('voice.leave')}
+            </button>
+          </div>
+        )}
+        <div className="cwi-main-scroll" hidden={Boolean(pane)}>
+          {selected?.kind === 'direct' ? (
+            <section className="cwi-direct" aria-label={selected.title}>
+              <header className="cwi-direct-header">
+                <ConversationAvatar {...selected} />
+                <div>
+                  <h2>
+                    <bdi>{selected.title}</bdi>
+                  </h2>
+                  <p className="cwim-muted">
+                    {t('conversations.direct')}
+                    {selected.subtitle !== selected.title && (
+                      <>
+                        {' '}
+                        · <bdi>{selected.subtitle}</bdi>
+                      </>
+                    )}
+                  </p>
+                </div>
+              </header>
+              <Conversation
+                key={selected.key}
+                nodeId={selected.peer.nodeId}
+                actor={selected.actor}
+                draft={drafts.get(selected.key) ?? ''}
+                setDraft={updateDirectDraft}
+                sending={sendState?.sending ?? false}
+                sendError={sendState?.error}
+                {...{ api, send, refresh, t, locale }}
+              />
+            </section>
+          ) : (
+            !selected && (
+              <div className="cwi-placeholder cwim-muted" role="status">
+                {t(
+                  directory.loading
+                    ? 'loading'
+                    : selection
+                      ? 'conversations.emptySelection'
+                      : 'conversations.select',
+                )}
+              </div>
+            )
+          )}
+          {renderedRooms.map(
+            (row) =>
+              row.kind !== 'direct' && (
+                <div className="cwr" key={row.key} hidden={row.key !== selectedKey}>
+                  <RoomDetail
+                    {...roomProps}
+                    room={row.room}
+                    rooms={rooms}
+                    open={openRoom}
+                    alias={aliases[keyOf(row.room)] ?? ''}
+                    setAlias={(value) => setAlias(keyOf(row.room), value)}
+                    reload={directory.refresh}
+                    format={format}
+                    inboxOpen={pane === 'inbox' || row.key !== selectedKey}
+                    drafts={drafts}
+                    setDraft={updateDraft}
+                    trackSend={(sending) => trackRoomSend(row.key, sending)}
+                  />
+                </div>
+              ),
+          )}
+        </div>
+        {pane && (
+          <div className="cwi-main-scroll" key={pane}>
+            {pane === 'pairing' ? (
+              <div className="cwim-page">
                 <Pairing
-                  local={data.local}
+                  local={identity}
                   api={api}
                   t={t}
-                  initiallyOpen={!data.peers.length}
+                  onOpenChat={(peer) => {
+                    if (peer.actors[0]) openConversation(dmKey(peer.nodeId, peer.actors[0]))
+                  }}
+                  initiallyOpen
                   onPaired={(peer) => {
-                    setData(
+                    snapshot.setData(
                       (current) =>
                         current && {
                           ...current,
@@ -370,91 +643,43 @@ function ImPage({ api, t, locale }: { api: ImApi; t: Translate; locale: string }
                           ],
                         },
                     )
-                    setSelection({ nodeId: peer.nodeId, actor: '' })
-                    onRefresh()
+                    if (peer.actors[0]) setSelection(dmKey(peer.nodeId, peer.actors[0]))
+                    // Keep the pairing instructions visible for the reciprocal exchange.
+                    setSecondary('pairing')
+                    reloadPeers()
                   }}
                 />
-                <RelayPanel api={api} peers={data.peers} t={t} />
-                <PeerRoutes api={api} local={data.local} peers={data.peers} t={t} />
-                <IdentityBackupPanel api={api} t={t} restore={false} onRestored={onRefresh} />
-              </>
-            )}
-            {activeTab === 'rooms' && (
-              <RoomsPanel
-                call={api.invoke}
-                t={t}
-                peers={data.peers}
-                localActor={data.local}
-                locale={locale}
-                renderVoice={(props) => (
-                  <ConnectedVoiceRoom {...props} api={voiceApi} connection={api} t={t} />
-                )}
-                renderAttachments={(props) => <RoomAttachments {...props} t={t} />}
-                uploadAttachment={uploadRoomAttachment}
-              />
-            )}
-            {activeTab === 'direct' && (
-              <section className="cwim-card cwim-chat" aria-labelledby={chatTitle}>
-                <h2 id={chatTitle}>{t('chat.title')}</h2>
-                {!selectedPeer ? (
-                  <p className="cwim-muted">{t('chat.noPeers')}</p>
+                <RelayPanel api={api} peers={peers} t={t} />
+                <PeerRoutes api={api} local={identity} peers={peers} t={t} />
+                <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
+              </div>
+            ) : pane === 'workbench' ? (
+              <div className="cwim-page">
+                <WorkbenchPanel api={workbenchApi} t={t} />
+              </div>
+            ) : (
+              <div className="cwr cwr-stack">
+                {pane === 'inbox' ? (
+                  <Inbox
+                    events={inbox}
+                    invites={invites}
+                    rooms={rooms}
+                    {...{ t, format, setAlias }}
+                    call={api.invoke}
+                    reload={directory.refresh}
+                    open={openRoom}
+                  />
                 ) : (
-                  <>
-                    <div className="cwim-grid">
-                      <label className="cwim-field">
-                        {t('chat.peer')}
-                        <select
-                          value={selectedPeer.nodeId}
-                          onChange={(event) =>
-                            setSelection({ nodeId: event.target.value, actor: '' })
-                          }
-                        >
-                          {data.peers.map((peer) => (
-                            <option key={peer.nodeId} value={peer.nodeId}>
-                              {peer.name ? `${peer.name} (${peer.nodeId})` : peer.nodeId}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="cwim-field">
-                        {t('chat.actor')}
-                        <select
-                          value={selectedActor ?? ''}
-                          disabled={!selectedActor}
-                          onChange={(event) =>
-                            setSelection({ nodeId: selectedPeer.nodeId, actor: event.target.value })
-                          }
-                        >
-                          {!selectedActor && <option value="">{t('chat.noActors')}</option>}
-                          {selectedPeer.actors.map((actor) => (
-                            <option key={actor} value={actor}>
-                              {actor}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                    {selectedActor && (
-                      <Conversation
-                        key={conversationKey}
-                        api={api}
-                        nodeId={selectedPeer.nodeId}
-                        actor={selectedActor}
-                        draft={drafts.get(conversationKey) ?? ''}
-                        setDraft={updateDraft}
-                        sending={sendState?.sending ?? false}
-                        sendError={sendState?.error}
-                        send={send}
-                        refresh={refresh}
-                        t={t}
-                        locale={locale}
-                      />
-                    )}
-                  </>
+                  <CreateRoom
+                    {...roomProps}
+                    open={openRoom}
+                    reload={directory.refresh}
+                    done={() => setSecondary('chat')}
+                  />
                 )}
-              </section>
+              </div>
             )}
-          </>
+          </div>
         )}
       </div>
     </section>
@@ -467,12 +692,14 @@ function Pairing({
   t,
   initiallyOpen,
   onPaired,
+  onOpenChat,
 }: {
   local: HumanImIdentity
   api: ImApi
   t: Translate
   initiallyOpen: boolean
   onPaired: (peer: HumanImPeer) => void
+  onOpenChat: (peer: HumanImPeer) => void
 }) {
   const bodyId = useId()
   const title = useId()
@@ -482,7 +709,7 @@ function Pairing({
   const [code, setCode] = useState('')
   const [copyStatus, setCopyStatus] = useState<'copied' | 'copyFailed'>()
   const [pairError, setPairError] = useState<ErrorCode>()
-  const [imported, setImported] = useState(false)
+  const [imported, setImported] = useState<HumanImPeer>()
   const [busy, setBusy] = useState(false)
   const scope = useOwnedSignal()
   const copying = useRef(false)
@@ -513,12 +740,12 @@ function Pairing({
     pending.current = true
     setBusy(true)
     setPairError(undefined)
-    setImported(false)
+    setImported(undefined)
     try {
       const paired = await api.pair(code.trim(), signal)
       if (!signal.aborted) {
         setCode('')
-        setImported(true)
+        setImported(paired)
         onPaired(paired)
       }
     } catch (failure) {
@@ -616,7 +843,7 @@ function Pairing({
                   onChange={(event) => {
                     setCode(event.target.value)
                     setPairError(undefined)
-                    setImported(false)
+                    setImported(undefined)
                   }}
                 />
               </label>
@@ -640,6 +867,11 @@ function Pairing({
               <p className="cwim-muted" role="status">
                 {imported && t('pairing.imported')}
               </p>
+              {imported && imported.actors.length > 0 && (
+                <button className="cwim-button" type="button" onClick={() => onOpenChat(imported)}>
+                  {t('conversations.openChat')}
+                </button>
+              )}
             </form>
           </li>
         </ol>

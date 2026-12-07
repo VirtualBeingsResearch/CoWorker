@@ -8,9 +8,8 @@
 
 ## 在 DSH 中使用 Coworker IM
 
-**Coworker 即时消息**在 DSH 侧栏提供「私信」「房间与空间」「节点配对」。DSH 作为独立人类节点，可与 CoWorker
-的 `main` 和已公开的精灵 Actor 私聊，也可托管或加入群聊、频道、Space 和语音房。独立的 **CoWorker 工作台**
-负责本地和远程 CoWorker 实例。
+**Coworker 即时消息**在 DSH 侧栏提供一个入口。会话列表汇集私信、群聊、频道、Space 和语音房，选中后即可打开对应会话。
+DSH 作为独立人类节点，可与 CoWorker 的 `main` 和已公开的精灵 Actor 私聊。节点配对和 **CoWorker 工作台**也从这个入口打开。
 
 ```bash
 pnpm install --frozen-lockfile

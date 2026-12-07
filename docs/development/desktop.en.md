@@ -9,9 +9,9 @@
 
 ## Use Coworker IM in DSH
 
-**Coworker IM** in the DSH sidebar provides Direct messages, Rooms & Spaces, and Pairing. As an independent
-human IM node, DSH can message CoWorker's `main` and exposed sprite actors, and host or join groups,
-channels, Spaces, and voice rooms. A separate **CoWorker Workbench** manages local and remote instances.
+Open **Coworker IM** in the DSH sidebar. The conversation list brings together direct messages, groups,
+channels, Spaces, and voice rooms. As an independent human IM node, DSH can message CoWorker's `main`
+and exposed sprite actors. Open Pairing and **CoWorker Workbench** from the same panel.
 
 ```bash
 pnpm install --frozen-lockfile

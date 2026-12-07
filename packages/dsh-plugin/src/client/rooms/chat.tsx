@@ -1,8 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
 import { ReadReceipts } from './receipts.js'
 import { useReadCursor } from './readCursor.js'
 import { Check, Confirm, Feedback, Label, RoomSection, useOperation } from './ui.js'
 import {
+  keyOf,
   projectAttachments,
   succeeded,
   targetOf,
@@ -19,16 +21,18 @@ import {
 const WINDOW_SIZE = 50
 const REACTIONS = ['👍', '❤️', '🎉']
 
-type ChatProps = Pick<RoomsPanelProps, 'renderAttachments' | 'uploadAttachment'> & {
-  room: RoomView
-  rooms: RoomView[]
-  ownId: string
-  t: RoomTranslate
-  call: RoomCall
-  action: RoomAction
-  format: FormatDate
-  reload: () => void
-}
+type ChatProps = Pick<RoomsPanelProps, 'renderAttachments' | 'uploadAttachment'> &
+  RoomDrafts & {
+    room: RoomView
+    rooms: RoomView[]
+    ownId: string
+    t: RoomTranslate
+    call: RoomCall
+    action: RoomAction
+    format: FormatDate
+    reload: () => void
+    trackSend: (sending: boolean) => void
+  }
 
 type ComposerProps = ChatProps & {
   thread?: RoomMessage
@@ -216,8 +220,12 @@ function Composer({
   clearQuote,
   uploadAttachment,
   reload,
+  drafts,
+  setDraft,
+  trackSend,
 }: ComposerProps) {
-  const [content, setContent] = useState('')
+  const draftKey = thread ? threadKey(keyOf(room), thread.message_id) : roomKey(keyOf(room))
+  const content = drafts.get(draftKey) ?? ''
   const [files, setFiles] = useState<File[]>([])
   const [mentions, setMentions] = useState<string[]>([])
   const [everyone, setEveryone] = useState(false)
@@ -232,46 +240,51 @@ function Composer({
         event.preventDefault()
         if ((!content.trim() && !files.length) || oversize) return
         void op.run(async (signal) => {
-          setAttachmentError(false)
-          const attachmentIds: string[] = []
-          for (const file of files) {
-            let id = prepared.current.get(file)
-            if (!id && uploadAttachment) {
-              try {
-                id = (await uploadAttachment({ ...targetOf(room), file, signal })).attachmentId
-                prepared.current.set(file, id)
-              } catch {
-                if (!signal.aborted) setAttachmentError(true)
-                return { status: 'rejected' }
+          trackSend(true)
+          try {
+            setAttachmentError(false)
+            const attachmentIds: string[] = []
+            for (const file of files) {
+              let id = prepared.current.get(file)
+              if (!id && uploadAttachment) {
+                try {
+                  id = (await uploadAttachment({ ...targetOf(room), file, signal })).attachmentId
+                  prepared.current.set(file, id)
+                } catch {
+                  if (!signal.aborted) setAttachmentError(true)
+                  return { status: 'rejected' }
+                }
               }
+              if (id) attachmentIds.push(id)
             }
-            if (id) attachmentIds.push(id)
-          }
-          const result = await call<RoomOutcome>(
-            'postRoom',
-            {
-              ...targetOf(room),
-              content,
-              options: {
-                thread_root_id: thread?.message_id,
-                reply_to_id: quote?.message_id,
-                mentions,
-                mention_all: everyone,
-                attachmentIds,
+            const result = await call<RoomOutcome>(
+              'postRoom',
+              {
+                ...targetOf(room),
+                content,
+                options: {
+                  thread_root_id: thread?.message_id,
+                  reply_to_id: quote?.message_id,
+                  mentions,
+                  mention_all: everyone,
+                  attachmentIds,
+                },
               },
-            },
-            signal,
-          )
-          if (!signal.aborted && succeeded(result)) {
-            setContent('')
-            setFiles([])
-            prepared.current.clear()
-            setMentions([])
-            setEveryone(false)
-            clearQuote()
-            reload()
+              signal,
+            )
+            if (!signal.aborted && succeeded(result)) {
+              setDraft(draftKey, '')
+              setFiles([])
+              prepared.current.clear()
+              setMentions([])
+              setEveryone(false)
+              clearQuote()
+              reload()
+            }
+            return result
+          } finally {
+            trackSend(false)
           }
-          return result
         })
       }}
     >
@@ -290,7 +303,7 @@ function Composer({
           maxLength={8000}
           value={content}
           readOnly={op.pending}
-          onChange={(event) => setContent(event.currentTarget.value)}
+          onChange={(event) => setDraft(draftKey, event.currentTarget.value)}
         />
       </Label>
       {room.members.length > 0 && (

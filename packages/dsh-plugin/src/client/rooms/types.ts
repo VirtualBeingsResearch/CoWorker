@@ -12,6 +12,14 @@ export type { ActorMember, RoomInvite, RoomMessage, RoomView, SpaceChild }
 export type RoomKey = keyof typeof roomEn
 export type RoomTranslate = (key: RoomKey, args?: Record<string, string | number>) => string
 export type RoomCall = <T>(method: string, payload: unknown, signal: AbortSignal) => Promise<T>
+export type InboxRow = {
+  id: string
+  type: string
+  room_id?: string
+  host_node_id?: string
+  timestamp: number | string
+  details?: Record<string, unknown>
+}
 export type RoomTarget = { roomId: string; hostNodeId: string }
 export type RoomPeer = {
   nodeId: string

@@ -119,6 +119,13 @@ export function createImApi(rpc: ConnectionRpc) {
       return { local, peers }
     },
     pair: (code: string, signal: AbortSignal) => call('addPairing', { code }, peer, signal),
+    dmPreviews: (signal: AbortSignal) =>
+      call(
+        'listDmPreviews',
+        {},
+        (value): value is HumanImMessage[] => Array.isArray(value) && value.every(message),
+        signal,
+      ),
     messages: (recipient: Recipient, signal: AbortSignal) =>
       call(
         'listMessages',

@@ -54,6 +54,8 @@ export interface VoiceRoomProps {
   api: VoiceApi
   t: Translate
   iceServers?: readonly RTCIceServer[]
+  joinDisabled?: boolean
+  onCallChange?: (leave: (() => void) | undefined) => void
 }
 
 export function VoiceRoom(props: VoiceRoomProps) {
@@ -75,6 +77,8 @@ function VoiceRoomPanel({
   api,
   t,
   iceServers = [],
+  joinDisabled,
+  onCallChange,
 }: VoiceRoomProps) {
   const title = useId()
   const active = useRef<VoiceCall | undefined>(undefined)
@@ -88,17 +92,22 @@ function VoiceRoomPanel({
 
   useEffect(() => {
     const leaveOnPageHide = () => {
-      active.current?.close()
+      if (!active.current) return
+      active.current.close()
       active.current = undefined
       setCall(undefined)
+      onCallChange?.(undefined)
     }
     window.addEventListener('pagehide', leaveOnPageHide)
-    return () => {
-      window.removeEventListener('pagehide', leaveOnPageHide)
+    return () => window.removeEventListener('pagehide', leaveOnPageHide)
+  }, [onCallChange])
+  useEffect(
+    () => () => {
       active.current?.close()
       active.current = undefined
-    }
-  }, [])
+    },
+    [],
+  )
   useEffect(() => {
     active.current?.setSpeakPermission(canSpeak)
   }, [canSpeak])
@@ -107,10 +116,11 @@ function VoiceRoomPanel({
     active.current?.close()
     active.current = undefined
     setCall(undefined)
+    onCallChange?.(undefined)
   }
 
   function join() {
-    if (active.current || !identity) return
+    if (active.current || !identity || joinDisabled) return
     setError(undefined)
     if (!supported) {
       setError('errorUnsupported')
@@ -128,10 +138,12 @@ function VoiceRoomPanel({
         if (active.current !== next) return
         active.current = undefined
         setCall(undefined)
+        onCallChange?.(undefined)
         setError(failure)
       },
     )
     active.current = next
+    onCallChange?.(leave)
     next.start()
   }
 
@@ -153,7 +165,7 @@ function VoiceRoomPanel({
           <button
             type="button"
             className="cwim-voice-button cwim-voice-join"
-            disabled={!identity || !supported}
+            disabled={!identity || !supported || joinDisabled}
             onClick={join}
           >
             {t('voice.join')}

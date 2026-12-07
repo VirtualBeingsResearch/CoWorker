@@ -509,6 +509,11 @@ export class HumanImRuntime {
     return publicPeer(peer)
   }
 
+  listDmPreviews(): HumanImMessage[] {
+    this.assertActive()
+    return this.store.dmPreviews()
+  }
+
   listMessages(peerNodeId: string, actorId: string, limit = 100): HumanImMessage[] {
     this.peerActor(peerNodeId, actorId)
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)

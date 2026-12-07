@@ -230,6 +230,23 @@ it('exchanges real CoWorker DMs by actor and persists conversation history', asy
   expect(dsh.listMessages(coPeer.nodeId, 'main', 1)).toMatchObject([
     { text: 'Hello from CoWorker' },
   ])
+  expect(dsh.listDmPreviews()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        peerNodeId: coPeer.nodeId,
+        actorId: 'main',
+        status: 'received',
+        text: 'Hello from CoWorker',
+      }),
+      expect.objectContaining({
+        peerNodeId: coPeer.nodeId,
+        actorId: 'sprite:researcher',
+        status: 'received',
+        text: 'Hello from a sprite',
+      }),
+    ]),
+  )
+  expect(dsh.listDmPreviews()).toHaveLength(2)
   await dsh.close()
   await expect(fetch(local.endpoint, { method: 'POST' })).rejects.toThrow()
   const reopened = await human(directory, credentials)

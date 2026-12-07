@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import type { RoomDrafts } from '../conversations.js'
 import { Chat } from './chat.js'
 import { EvictionNotice } from './eviction.js'
 import { groupInbox, Inbox, Invitation, type InboxRow } from './inbox.js'
@@ -26,7 +27,7 @@ export { roomEn, roomZh } from './locales.js'
 const pollMs = 6_000
 const initial = { rooms: [] as RoomView[], invites: [] as RoomInvite[], inbox: [] as InboxRow[] }
 
-function useDirectory(call: RoomCall) {
+export function useRoomDirectory(call: RoomCall) {
   const [data, setData] = useState(initial)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
@@ -37,8 +38,9 @@ function useDirectory(call: RoomCall) {
     const { signal } = controller
     let timer: ReturnType<typeof setTimeout> | undefined
     let loading = false
+    const isVisible = () => document.visibilityState !== 'hidden'
     async function read() {
-      if (loading || signal.aborted) return
+      if (loading || signal.aborted || !isVisible()) return
       loading = true
       try {
         const workflows = await Promise.allSettled([
@@ -104,17 +106,26 @@ function aliasStore(nodeId: string) {
   }
 }
 
-export function RoomsPanel(props: RoomsPanelProps) {
-  const { t, call, localActor, locale } = props
-  const title = useId()
-  const [active, setActive] = useState('')
-  const [inboxOpen, setInbox] = useState(false)
-  const [creating, setCreating] = useState(false)
-  const catalog = useMemo(() => aliasStore(localActor.nodeId), [localActor.nodeId])
+export function useRoomAliases(nodeId: string) {
+  const catalog = useMemo(() => aliasStore(nodeId), [nodeId])
   const [aliases, setAliases] = useState(() => catalog.read())
-  const { data, loading, failed, refresh } = useDirectory(call)
-  const selected = data.rooms.find((room) => keyOf(room) === active)
-  const format = useMemo<FormatDate>(() => {
+  const setAlias = useCallback(
+    (key: string, value: string) => {
+      setAliases((current) => {
+        const next = { ...current }
+        if (value) next[key] = value
+        else delete next[key]
+        catalog.write(next)
+        return next
+      })
+    },
+    [catalog],
+  )
+  return { aliases, setAlias }
+}
+
+export function useRoomDateFormat(locale: string) {
+  return useMemo<FormatDate>(() => {
     let formatter: Intl.DateTimeFormat
     const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
     try {
@@ -127,141 +138,11 @@ export function RoomsPanel(props: RoomsPanelProps) {
       return Number.isFinite(date.getTime()) ? formatter.format(date) : ''
     }
   }, [locale])
-  const unread =
-    data.invites.filter((invite) => invite.status === 'pending').length +
-    groupInbox(data.invites, data.inbox).length
-  const open = (key: string) => {
-    setActive(key)
-    setInbox(false)
-  }
-  const setAlias = (key: string, value: string) =>
-    setAliases((current) => {
-      const next = { ...current }
-      if (value) next[key] = value
-      else delete next[key]
-      catalog.write(next)
-      return next
-    })
-  const joinedRooms = data.rooms
-  const joinedKeys = new Set(joinedRooms.map(keyOf))
-  const visibleChildKeys = new Set(
-    joinedRooms.flatMap((room) => (room.kind === 'space' ? room.visible_rooms.map(keyOf) : [])),
-  )
-  const directory = joinedRooms.filter((room) => !visibleChildKeys.has(keyOf(room)))
-  return (
-    <section className="cwr cwim-card cwr-stack" aria-labelledby={title}>
-      <style>{styles}</style>
-      <div className="cwr-row cwr-header">
-        <h2 id={title}>{t('rooms.title')}</h2>
-        <div className="cwr-row">
-          <button
-            className="cwim-button"
-            type="button"
-            aria-expanded={creating}
-            onClick={() => setCreating((open) => !open)}
-          >
-            {t('rooms.create')}
-          </button>
-          <button
-            className="cwim-button"
-            type="button"
-            aria-pressed={inboxOpen}
-            onClick={() => setInbox((open) => !open)}
-          >
-            {unread ? t('rooms.inboxCount', { count: unread }) : t('rooms.inbox')}
-          </button>
-          <button className="cwim-button" type="button" onClick={refresh}>
-            {t('rooms.refresh')}
-          </button>
-        </div>
-      </div>
-      {failed && (
-        <p className="cwim-error" role="alert">
-          {t('rooms.err.unreachable')}
-        </p>
-      )}
-      {creating && (
-        <CreateRoom {...props} open={open} reload={refresh} done={() => setCreating(false)} />
-      )}
-      <div className="cwr-layout">
-        <nav className="cwr-nav" aria-label={t('rooms.list')}>
-          {loading ? (
-            <p className="cwim-muted" role="status">
-              {t('rooms.loading')}
-            </p>
-          ) : (
-            directory.length === 0 && <p className="cwim-muted">{t('rooms.none')}</p>
-          )}
-          <ul className="cwr-list">
-            {directory.map((room) => (
-              <li key={keyOf(room)}>
-                <button
-                  type="button"
-                  className="cwr-nav-button"
-                  aria-current={!inboxOpen && active === keyOf(room) ? 'page' : undefined}
-                  onClick={() => open(keyOf(room))}
-                >
-                  <bdi>{aliases[keyOf(room)] || room.name}</bdi>
-                  <small>{t(`rooms.kind.${room.kind}`)}</small>
-                </button>
-                {room.kind === 'space' && (
-                  <ul className="cwr-list cwr-children">
-                    {room.visible_rooms
-                      .filter((child) => joinedKeys.has(keyOf(child)))
-                      .map((child) => (
-                        <li key={keyOf(child)}>
-                          <button
-                            type="button"
-                            className="cwr-nav-button"
-                            aria-current={
-                              !inboxOpen && active === keyOf(child) ? 'page' : undefined
-                            }
-                            onClick={() => open(keyOf(child))}
-                          >
-                            <bdi>{aliases[keyOf(child)] || child.name}</bdi>
-                            <small>{t(`rooms.kind.${child.kind}`)}</small>
-                          </button>
-                        </li>
-                      ))}
-                  </ul>
-                )}
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <div className="cwr-content">
-          {inboxOpen && (
-            <Inbox
-              events={data.inbox}
-              invites={data.invites}
-              rooms={joinedRooms}
-              {...{ t, call, format, reload: refresh, open, setAlias }}
-            />
-          )}
-          {selected && (
-            <div hidden={inboxOpen}>
-              <RoomDetail
-                key={keyOf(selected)}
-                room={selected}
-                rooms={joinedRooms}
-                {...props}
-                open={open}
-                alias={aliases[keyOf(selected)] ?? ''}
-                setAlias={(alias) => setAlias(keyOf(selected), alias)}
-                reload={refresh}
-                format={format}
-                inboxOpen={inboxOpen}
-              />
-            </div>
-          )}
-          {!inboxOpen && !selected && !loading && <p className="cwim-muted">{t('rooms.empty')}</p>}
-        </div>
-      </div>
-    </section>
-  )
 }
 
-function CreateRoom({
+export { groupInbox, Inbox, styles as roomStyles }
+
+export function CreateRoom({
   localActor,
   peers,
   t,
@@ -350,18 +231,20 @@ function CreateRoom({
   )
 }
 
-type DetailProps = RoomsPanelProps & {
-  room: RoomView
-  rooms: RoomView[]
-  open: (key: string) => void
-  alias: string
-  setAlias: (alias: string) => void
-  reload: () => void
-  format: FormatDate
-  inboxOpen: boolean
-}
+type DetailProps = RoomsPanelProps &
+  RoomDrafts & {
+    room: RoomView
+    rooms: RoomView[]
+    open: (key: string) => void
+    alias: string
+    setAlias: (alias: string) => void
+    reload: () => void
+    format: FormatDate
+    inboxOpen: boolean
+    trackSend: (sending: boolean) => void
+  }
 type Pane = 'main' | 'members' | 'manage' | 'invite' | 'extensions'
-function RoomDetail(props: DetailProps) {
+export function RoomDetail(props: DetailProps) {
   const { room, rooms, open, t, alias, call, localActor, reload, renderVoice, peers, inboxOpen } =
     props
   const heading = useId()

@@ -4,6 +4,7 @@ import {
   keyOf,
   succeeded,
   type FormatDate,
+  type InboxRow,
   type RoomCall,
   type RoomInvite,
   type RoomOutcome,
@@ -12,14 +13,7 @@ import {
   type RoomView,
 } from './types.js'
 
-export interface InboxRow {
-  id: string
-  type: string
-  room_id?: string
-  host_node_id?: string
-  timestamp: number | string
-  details?: Record<string, unknown>
-}
+export type { InboxRow } from './types.js'
 
 export function Invitation({
   room,

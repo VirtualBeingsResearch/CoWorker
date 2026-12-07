@@ -14,6 +14,7 @@ function setup() {
     identity: vi.fn(() => me),
     listPeers: vi.fn(() => []),
     addPairing: vi.fn(),
+    listDmPreviews: vi.fn(() => []),
     listMessages: vi.fn(() => []),
     sendDm: vi.fn(),
   }
@@ -24,14 +25,16 @@ function setup() {
 describe('Coworker IM RPC', () => {
   it('admits only the authenticated DSH browser peer', async () => {
     const { rpc, open } = setup()
-    for (const peer of [
-      { id: 'api', principal: { kind: 'owner' } },
-      { id: 'browser', principal: { kind: 'guest' } },
-    ]) {
-      await expect(rpc('coworkerIm.identity', {}, signal, peer)).resolves.toMatchObject({
-        ok: false,
-        error: { code: 'forbidden' },
-      })
+    for (const method of ['identity', 'listDmPreviews']) {
+      for (const peer of [
+        { id: 'api', principal: { kind: 'owner' } },
+        { id: 'browser', principal: { kind: 'guest' } },
+      ]) {
+        await expect(rpc(`coworkerIm.${method}`, {}, signal, peer)).resolves.toMatchObject({
+          ok: false,
+          error: { code: 'forbidden' },
+        })
+      }
     }
     expect(open).not.toHaveBeenCalled()
   })
