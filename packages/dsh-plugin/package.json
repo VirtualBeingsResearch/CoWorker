@@ -14,13 +14,13 @@
     "./client": "./dist/client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./dist/icon.png"
   },
   "files": [
     "dist/index.js",
     "dist/client.js",
     "cordis.patch.yml",
-    "icon.svg",
+    "dist/icon.png",
     "locale/*.json"
   ],
   "scripts": {

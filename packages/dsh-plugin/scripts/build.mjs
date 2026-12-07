@@ -7,6 +7,8 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
 const dist = path.join(root, 'dist')
 const bundle = path.join(dist, 'bundle')
+const icon = await readFile(path.join(root, '../../web/public/favicon.png'))
+const coworkerIconUrl = `data:image/png;base64,${icon.toString('base64')}`
 const common = { absWorkingDir: root, bundle: true, legalComments: 'linked', write: false }
 
 const [host, client] = await Promise.all([
@@ -30,6 +32,7 @@ const [host, client] = await Promise.all([
     format: 'cjs',
     jsx: 'automatic',
     external: ['react', 'react/jsx-runtime'],
+    define: { __COWORKER_ICON_URL__: JSON.stringify(coworkerIconUrl) },
     outfile: 'dist/client.js',
   }),
 ])
@@ -54,10 +57,12 @@ const { scripts: _scripts, devDependencies: _devDependencies, ...standalone } = 
 await Promise.all([
   writeFile(path.join(dist, 'index.js'), hostJs.contents),
   writeFile(path.join(dist, 'client.js'), clientCode),
+  writeFile(path.join(dist, 'icon.png'), icon),
   writeFile(path.join(bundle, 'dist', 'index.js'), hostJs.contents),
   writeFile(path.join(bundle, 'dist', 'client.js'), clientCode),
+  writeFile(path.join(bundle, 'dist', 'icon.png'), icon),
   writeFile(path.join(bundle, 'package.json'), `${JSON.stringify(standalone, null, 2)}\n`),
-  ...['cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'README.md'].map((file) =>
+  ...['cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'README.md'].map((file) =>
     copyFile(path.join(root, file), path.join(bundle, file)),
   ),
 ])

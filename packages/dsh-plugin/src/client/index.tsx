@@ -152,27 +152,10 @@ export function apply(ctx: ClientContext): void {
   )
 }
 
-function PanelIcon({ size, active }: IconProps) {
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path
-        fill={active ? 'currentColor' : 'none'}
-        fillOpacity=".15"
-        d="M15 14H9l-4 3v-3a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3Z"
-      />
-      <path d="M13 18h4l4 3v-4a3 3 0 0 0 1-2v-4a3 3 0 0 0-1-2M7 8.5h7" />
-    </svg>
-  )
+declare const __COWORKER_ICON_URL__: string
+
+function PanelIcon({ size }: IconProps) {
+  return <img alt="" aria-hidden="true" width={size} height={size} src={__COWORKER_ICON_URL__} />
 }
 
 function useOwnedSignal() {

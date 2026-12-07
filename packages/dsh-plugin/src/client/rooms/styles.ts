@@ -11,11 +11,13 @@ export const styles = `
 .cwr-list li { min-width: 0; }
 .cwr-children { margin-inline-start: 10px; }
 .cwr-nav-button { display: grid; width: 100%; gap: 2px; padding: 7px 8px; border: 1px solid transparent; border-radius: 7px; text-align: start; cursor: pointer; background: transparent; color: inherit; font: inherit; overflow-wrap: anywhere; }
-.cwr-nav-button:hover, .cwr .cwim-button[aria-pressed='true'] { background: var(--dsw-alias-interactive-bg-hover); }
+@media (hover: hover) {
+  .cwr-nav-button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+}
 .cwr-nav-button[aria-current] { background: var(--dsw-alias-interactive-bg-active); border-color: var(--dsw-alias-border-l2); }
 .cwr-nav-button small { color: var(--dsw-alias-label-secondary); }
 .cwr-section { display: grid; gap: 8px; min-width: 0; }
-.cwr-card, .cwr-confirm { padding: 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; min-width: 0; overflow-wrap: anywhere; }
+.cwr-card, .cwr-confirm { padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--cwi-radius); min-width: 0; overflow-wrap: anywhere; }
 .cwr-card > form, .cwr-section details > form { margin-block-start: 8px; }
 .cwr-confirm { display: flex; flex-wrap: wrap; gap: 6px; background: var(--dsw-alias-bg-module-platform); }
 .cwr-confirm p { flex-basis: 100%; }
@@ -24,7 +26,6 @@ export const styles = `
 .cwr-text, .cwr-quote { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cwr-quote { margin: 0; padding-inline-start: 8px; border-inline-start: 3px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-secondary); }
 .cwr-check { display: flex; gap: 6px; align-items: baseline; }
-.cwr .cwr-field input:not([type='checkbox']) { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; font: inherit; background: var(--dsw-alias-bg-layer-1); color: inherit; }
 .cwr details summary { cursor: pointer; width: fit-content; }
 .cwr fieldset { min-width: 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; margin: 0; }
 .cwr-tag-select, .cwr-tags { display: flex; flex-wrap: wrap; gap: 6px 10px; }
@@ -95,5 +96,6 @@ export const styles = `
 }
 @media (pointer: coarse) {
   .cwr-message .cwim-button, .cwr-nav-button { min-height: 44px; }
+  .cwr-group-message-tools .cwr-group-message-menu summary { min-inline-size: 44px; }
 }
 `

@@ -9,10 +9,10 @@ export const conversationStyles = `
 .cwi-list-pane {
   display: flex;
   flex-direction: column;
-  border-inline-end: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
+  border-inline-end: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2);
+  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
 }
-.cwi-list-head { display: grid; gap: 8px; padding: 14px 12px 8px; }
+.cwi-list-head { display: grid; gap: 8px; padding: 12px 12px 8px; }
 .cwi-list-title {
   display: flex;
   align-items: center;
@@ -20,57 +20,24 @@ export const conversationStyles = `
   gap: 8px;
   padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
 }
-.cwi-list-title h1 { font-size: 1.1rem; }
-.cwi-search {
-  inline-size: 100%;
-  min-inline-size: 0;
-  min-block-size: 34px;
-  padding: 6px 10px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 7px;
-  color: inherit;
-  font: inherit;
-  background: var(--dsw-alias-bg-module-platform);
-}
+.cwi-list-title h1 { font-size: 16px; line-height: 24px; }
+.cwi-search { display: block; }
 .cwi-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 3px 4px;
 }
-.cwi-action, .cwi-back {
-  min-block-size: 32px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  padding: 4px 7px;
-  color: var(--dsw-alias-label-secondary);
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  font-size: .82em;
-}
-.cwi-action:hover, .cwi-back:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .cwi-action[aria-current] {
   background: var(--dsw-alias-interactive-bg-active);
   color: var(--dsw-alias-label-primary);
 }
-.cwi-action:disabled { cursor: default; opacity: .65; }
 .cwi-list-scroll { min-block-size: 0; flex: 1; overflow: auto; overscroll-behavior: contain; }
 .cwi-list { padding: 3px 6px 9px; list-style: none; margin: 0; }
 .cwi-list > li { min-inline-size: 0; }
 .cwi-row-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.cwi-row-more {
-  min-inline-size: 32px;
-  min-block-size: 36px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  font: inherit;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-}
-.cwi-row-more:hover, .cwi-row-more[aria-expanded='true'] { background: var(--dsw-alias-interactive-bg-hover); }
+.cwi-row-more { min-inline-size: 32px; }
+.cwim .cwi-row-more[aria-expanded='true'] { background: var(--dsw-alias-interactive-bg-active); }
 .cwi-row-actions {
   display: grid;
   gap: 2px;
@@ -83,16 +50,7 @@ export const conversationStyles = `
 .cwi-row-actions > button { text-align: start; overflow-wrap: anywhere; }
 .cwi-row-actions form, .cwi-row-actions label { display: grid; gap: 6px; min-inline-size: 0; }
 .cwi-row-actions form { padding: 4px; }
-.cwi-row-actions input {
-  inline-size: 100%;
-  min-inline-size: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 6px;
-  background: var(--dsw-alias-bg-layer-1);
-  color: inherit;
-  font: inherit;
-}
+.cwi-row-actions input { min-inline-size: 0; }
 .cwi-row-actions-footer { display: flex; gap: 5px; flex-wrap: wrap; }
 .cwi-row-kind { flex-wrap: wrap; row-gap: 1px; }
 .cwi-row-kind > bdi { flex: 1 1 30px; }
@@ -108,20 +66,19 @@ export const conversationStyles = `
   align-items: center;
   gap: 9px;
   min-block-size: 58px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  padding: 6px 7px;
+  border: 0;
+  border-radius: var(--cwi-radius);
+  padding: 6px 8px;
   color: inherit;
   background: transparent;
   cursor: pointer;
   font: inherit;
   text-align: start;
 }
-.cwi-row-button:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.cwi-row-button[aria-current] {
-  border-color: var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-interactive-bg-active);
+@media (hover: hover) {
+  .cwi-row-button:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
+.cwi-row-button[aria-current] { background: var(--dsw-alias-interactive-bg-active); }
 .cwi-avatar {
   display: grid;
   place-items: center;

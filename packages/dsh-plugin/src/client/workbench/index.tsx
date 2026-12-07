@@ -579,21 +579,13 @@ export function WorkbenchPanel({
 }
 
 const styles = `
-.cwwb { color: var(--dsw-alias-label-primary); display: grid; gap: 14px; max-width: 920px; margin-inline: auto; box-sizing: border-box; padding: 18px; overflow-wrap: anywhere; }
-.cwwb h1, .cwwb h2, .cwwb p { margin: 0; }
-.cwwb h1 { font-size: 1.25rem; }
-.cwwb h2 { font-size: 1.05rem; }
-.cwwb-card { display: grid; gap: 12px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); border-radius: 12px; padding: 16px; }
+.cwwb { display: grid; gap: 16px; max-inline-size: 960px; margin-inline: auto; padding: 20px clamp(12px, 4%, 32px); overflow-wrap: anywhere; }
+.cwwb-card { display: grid; gap: 12px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: var(--cwi-radius); padding: 16px; }
 .cwwb-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
 .cwwb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .cwwb-fields { display: grid; justify-items: start; gap: 10px; }
 .cwwb-fields label { width: min(100%, 460px); display: grid; gap: 6px; }
 .cwwb-fields .cwwb-checkbox { display: flex; align-items: center; width: auto; }
-.cwwb button, .cwwb input:not([type=checkbox]), .cwwb select { font: inherit; color: inherit; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; padding: 7px 10px; min-width: 0; }
-.cwwb button { cursor: pointer; }
-.cwwb button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
-.cwwb button:disabled { opacity: .55; cursor: default; }
-.cwwb :focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 .cwwb .cwwb-muted { color: var(--dsw-alias-label-secondary); }
 .cwwb a { color: var(--dsw-alias-state-business-primary); text-decoration: underline; }
 .cwwb-command, .cwwb-review { display: grid; gap: 8px; justify-items: start; border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 12px; }
