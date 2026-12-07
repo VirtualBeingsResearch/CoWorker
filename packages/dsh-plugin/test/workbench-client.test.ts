@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { extensionLocale } from '../src/client/extensionLocale.js'
 import { createWorkbenchApi, instanceSettingsPatch } from '../src/client/workbench/api.js'
+import { createStatusReader } from '../src/client/workbench/statusReader.js'
 import type { WorkbenchStatus } from '../src/host/workbench/contracts.js'
 
 const signal = new AbortController().signal
@@ -23,6 +24,48 @@ const status: WorkbenchStatus = {
     },
   ],
 }
+
+it.each(['success', 'error'] as const)(
+  'ignores a stale poll %s after a manual refresh',
+  async (outcome) => {
+    const poll = Promise.withResolvers<WorkbenchStatus>()
+    const refreshed = Promise.withResolvers<WorkbenchStatus>()
+    const read = vi.fn().mockReturnValueOnce(poll.promise).mockReturnValueOnce(refreshed.promise)
+    const publish = vi.fn()
+    const reportError = vi.fn()
+    const refresh = createStatusReader(signal, read, publish, reportError)
+    const pendingPoll = refresh()
+    await Promise.resolve()
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(refresh()).toBe(pendingPoll)
+    const finished = vi.fn()
+    const request = refresh(true).then(finished)
+    if (outcome === 'success') poll.resolve(status)
+    else poll.reject(new Error('Superseded read'))
+    await Promise.resolve()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(publish).not.toHaveBeenCalled()
+    expect(reportError).not.toHaveBeenCalled()
+    expect(finished).not.toHaveBeenCalled()
+    const updated = { ...status, llmAvailable: true }
+    refreshed.resolve(updated)
+    await request
+    expect(publish.mock.calls).toEqual([[updated]])
+  },
+)
+
+it('reports an error from the fresh read and can recover on the next refresh', async () => {
+  const error = new Error('Unavailable')
+  const read = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(status)
+  const publish = vi.fn()
+  const reportError = vi.fn()
+  const refresh = createStatusReader(signal, read, publish, reportError)
+  await refresh(true)
+  expect(reportError.mock.calls).toEqual([[error]])
+  expect(publish).not.toHaveBeenCalled()
+  await refresh()
+  expect(publish.mock.calls).toEqual([[status]])
+})
 
 it('targets each instance operation explicitly', async () => {
   const call = vi.fn(async () => status)

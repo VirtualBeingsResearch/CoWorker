@@ -9,6 +9,7 @@ import {
 } from '../../host/workbench/contracts.js'
 
 import { createWorkbenchApi, instanceSettingsPatch, type LocalStatus } from './api.js'
+import { createStatusReader } from './statusReader.js'
 export { createWorkbenchApi } from './api.js'
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
@@ -26,8 +27,7 @@ type ActionTarget = string | typeof addTarget
 type PanelScope = {
   controller: AbortController
   active: Set<ActionTarget>
-  revision: number
-  refresh(): Promise<void>
+  refresh(fresh?: boolean): Promise<void>
 }
 
 function changedTarget<T>(
@@ -128,38 +128,18 @@ export function WorkbenchPanel({
 
   useEffect(() => {
     const controller = new AbortController()
-    const { signal } = controller
-    let reading: Promise<void> | undefined
     const current: PanelScope = {
       controller,
       active: new Set(),
-      revision: 0,
-      refresh() {
-        reading ??= (async () => {
-          try {
-            // Mutation replies include aggregate snapshots taken at different times. Use
-            // one status reader and discard any read overlapped by a completed mutation.
-            while (!signal.aborted) {
-              const revision = current.revision
-              try {
-                const response = await api.status(signal)
-                if (signal.aborted) return
-                if (revision !== current.revision) continue
-                setData(response)
-                setStatusFailure(undefined)
-              } catch (error) {
-                if (signal.aborted) return
-                if (revision !== current.revision) continue
-                setStatusFailure(errorKey(error))
-              }
-              return
-            }
-          } finally {
-            reading = undefined
-          }
-        })()
-        return reading
-      },
+      refresh: createStatusReader(
+        controller.signal,
+        api.status,
+        (response) => {
+          setData(response)
+          setStatusFailure(undefined)
+        },
+        (error) => setStatusFailure(errorKey(error)),
+      ),
     }
     scope.current = current
     setData(undefined)
@@ -178,7 +158,7 @@ export function WorkbenchPanel({
     const current = scope.current
     if (!current) return
     setRefreshing(true)
-    await current.refresh()
+    await current.refresh(true)
     if (scope.current === current) setRefreshing(false)
   }
 
@@ -198,8 +178,7 @@ export function WorkbenchPanel({
     } finally {
       if (!signal.aborted) {
         // A failed action may also have changed the Host before returning its error.
-        current.revision++
-        await current.refresh()
+        await current.refresh(true)
         current.active.delete(target)
         if (!signal.aborted) setPending((prior) => changedTarget(prior, target))
       }
