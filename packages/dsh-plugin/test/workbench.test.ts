@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { Workbench, type WorkbenchAgents } from '../src/host/workbench/index.js'
-import type { WorkbenchStatus } from '../src/host/workbench/contracts.js'
+import { WorkbenchError, type WorkbenchStatus } from '../src/host/workbench/contracts.js'
 import { discoverLocalCoworkerEntry } from '../src/host/workbench/discovery.js'
 import {
   startModelBridge,
@@ -21,6 +21,7 @@ import { HumanImRuntime } from '../src/host/im/runtime.js'
 import { existsSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { apply as applySource } from '../src/index.js'
+import { InstanceRegistry } from '../src/host/workbench/registry.js'
 import { IM_ENDPOINT, IM_ROUTE, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH } from '../src/wire.js'
 
 const signal = new AbortController().signal
@@ -569,7 +570,42 @@ it('stores an authenticated remote binding without exposing the token or claimin
       ]),
     })
     expect(JSON.stringify(combined)).not.toContain(secondToken)
-    await workbench.call('workbench.removeInstance', { instanceId: second }, signal)
+    const secondKey = `${legacyKey}/${second}`
+    const savedSecond = await credentials.readRecord(secondKey)
+    expect(savedSecond).toMatchObject({ payload: { adminToken: secondToken } })
+    const removeSecond = () =>
+      workbench.call('workbench.removeInstance', { instanceId: second }, signal)
+    const erase = vi.spyOn(credentials, 'deleteRecord')
+    try {
+      const persist = vi
+        .spyOn(InstanceRegistry.prototype, 'remove')
+        .mockRejectedValueOnce(new WorkbenchError('unavailable'))
+      try {
+        await expect(removeSecond()).rejects.toMatchObject({ code: 'unavailable' })
+        expect(erase).not.toHaveBeenCalled()
+        await expect(credentials.readRecord(secondKey)).resolves.toEqual(savedSecond)
+      } finally {
+        persist.mockRestore()
+      }
+      erase.mockRejectedValueOnce(new Error('Credentials temporarily unavailable'))
+      await expect(removeSecond()).rejects.toMatchObject({ code: 'unavailable' })
+      expect(erase).toHaveBeenCalledWith(secondKey)
+      await expect(credentials.readRecord(secondKey)).resolves.toEqual(savedSecond)
+      await expect(workbench.call('workbench.status', {}, signal)).resolves.toMatchObject({
+        instances: expect.arrayContaining([
+          expect.objectContaining({
+            id: second,
+            remote: expect.objectContaining({ adminUrl: `${secondEndpoint}/admin` }),
+          }),
+        ]),
+      })
+    } finally {
+      erase.mockRestore()
+    }
+    await expect(removeSecond()).resolves.toMatchObject({
+      instances: expect.not.arrayContaining([expect.objectContaining({ id: second })]),
+    })
+    await expect(credentials.readRecord(secondKey)).resolves.toBeUndefined()
     expect(await credentials.readRecord()).toMatchObject({
       payload: { origin: endpoint, adminToken: updatedToken },
     })

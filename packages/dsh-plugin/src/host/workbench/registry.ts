@@ -155,12 +155,22 @@ export class InstanceRegistry {
     })
   }
 
-  remove(id: string): Promise<void> {
+  remove(id: string, cleanup?: () => Promise<void>): Promise<void> {
     return this.run(async () => {
       const data = await this.load()
       this.find(data, id)
-      data.instances = data.instances.filter((instance) => instance.id !== id)
-      await this.save(data)
+      await this.save({
+        ...data,
+        instances: data.instances.filter((instance) => instance.id !== id),
+      })
+      if (!cleanup) return
+      try {
+        await cleanup()
+      } catch (error) {
+        // Restore the entry before other registry operations can observe the failed removal.
+        await this.save(data)
+        throw error
+      }
     })
   }
 

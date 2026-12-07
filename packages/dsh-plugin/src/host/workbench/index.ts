@@ -688,9 +688,12 @@ export class Workbench {
           })
           instance.updateConfig(updated)
         } else {
-          if (config.kind === 'remote')
-            await this.options.credentials.deleteRecord(this.credentialKey(id))
-          await this.registry.remove(id)
+          await this.registry.remove(
+            id,
+            config.kind === 'remote'
+              ? () => this.options.credentials.deleteRecord(this.credentialKey(id))
+              : undefined,
+          )
           await instance.close()
           this.instances.delete(id)
         }
