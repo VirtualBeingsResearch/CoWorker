@@ -32,6 +32,7 @@ async function fixture() {
   const route = {
     destinationPaired: true,
     holdAck: false,
+    failDestinationSnapshot: false,
     holdImport: false,
     failImport: false,
     holdRejection: false,
@@ -93,6 +94,13 @@ async function fixture() {
     expect(await verifyEnvelope(envelope, publicImIdentity(identity), { nowMs: now })).toBe(true)
     sent.push({ target, envelope })
     if (route.ownerOffline && target === owner!.node_id) return
+    if (
+      route.failDestinationSnapshot &&
+      identity === destination &&
+      type === 'peer.room.event' &&
+      (payload as { view?: unknown }).view
+    )
+      throw new Error('member snapshot delivery unavailable')
     if (
       route.holdRejection &&
       type === 'peer.room.action_ack' &&
@@ -343,6 +351,41 @@ it('keeps a pending cutover retryable when saving a destination ACK fails', asyn
     new_host_node_id: f.ids.destination,
     new_room_id: newRoomId,
   })
+})
+
+it('acknowledges an import retry after restart even when member snapshots cannot be sent', async () => {
+  const f = await fixture()
+  await f.create(oldRoomId)
+  await f.join(f.destinationRooms, f.ids.destination)
+  expect(await f.post(f.ownerRooms, f.ids.source, oldRoomId, 'Before cutover')).toMatchObject({
+    status: 'accepted',
+    seq: 1,
+  })
+  f.route.holdAck = true
+  expect(await f.request()).toMatchObject({ result: { migration_status: 'pending' } })
+  expect(f.heldAcks).toHaveLength(1)
+  expect(
+    await f.post(f.destinationRooms, f.ids.destination, newRoomId, 'After import'),
+  ).toMatchObject({ status: 'accepted', seq: 2 })
+
+  const destination = await f.reopenDestination()
+  f.route.holdAck = false
+  f.route.failDestinationSnapshot = true
+  expect(await f.request()).toMatchObject({
+    status: 'accepted',
+    result: { migration_status: 'migrated' },
+  })
+  expect(f.imports()).toHaveLength(2)
+  const history = {
+    messages: [
+      { seq: 1, content: 'Before cutover' },
+      { seq: 2, content: 'After import' },
+    ],
+  }
+  expect(destination.peek(newRoomId, f.ids.destination, 'default')).toMatchObject(history)
+  await expect
+    .poll(() => f.ownerRooms.peek(newRoomId, f.ids.destination, 'default'))
+    .toMatchObject(history)
 })
 
 it('resends the same signed intent after transport failure and Host restart', async () => {

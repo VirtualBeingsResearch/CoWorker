@@ -2264,7 +2264,8 @@ export class RoomService {
       if (imported.members.some((m) => m.node_id === this.node && m.actor === actor))
         await this.dropView(from, notice.old_room_id, actor)
     }
-    await this.snapshots(imported, [])
+    // An imported snapshot is already durable. Member updates must not delay the
+    // acknowledgement that lets the source Host finish the cutover.
     await this.deliver([from], 'peer.room.migration_ack', {
       old_room_id: notice.old_room_id,
       new_room_id: notice.new_room_id,
@@ -2272,6 +2273,7 @@ export class RoomService {
       migration_signature: notice.old_host_signature,
       connected_mode: 'direct',
     })
+    await this.snapshots(imported, []).catch(() => undefined)
     return imported
   }
   private async issueHostedInvite(
