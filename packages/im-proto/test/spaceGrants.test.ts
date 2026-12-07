@@ -631,9 +631,9 @@ describe('same-host Space grants', () => {
     expect(await destination.rooms.listHosted()).toEqual([])
   })
 
-  it('requires a child owner binding and expires delegated membership across a partition', async () => {
+  it('requires a child owner binding and expires delegated membership during a failed renewal and partition', async () => {
     const f = await fixture()
-    const child = f.connect(
+    let child = f.connect(
       await createImNodeIdentity({
         actors: [ACTOR],
         capabilities: { host: true, relay: false, participant: true },
@@ -804,16 +804,35 @@ describe('same-host Space grants', () => {
     expect(await childPost('While revoked')).toMatchObject({ seq: 2 })
     await patchTags('add')
     expect(childView()).toMatchObject({ history_visible_from_seq: 3 })
+    f.advance(30_000)
+    const childStorage = f.storage.get(childHost)!
+    const persist = childStorage.set.bind(childStorage)
+    const leaseWrite = vi
+      .spyOn(childStorage, 'set')
+      .mockImplementation(async (key, value, options) => {
+        if (key === `rooms:v1:host:${CHILD}`) throw new Error('lease write unavailable')
+        return persist(key, value, options)
+      })
+    try {
+      await f.host.rooms.retryPendingJoins()
+      expect(leaseWrite).toHaveBeenCalledWith(`rooms:v1:host:${CHILD}`, expect.any(Object))
+      expect(await child.rooms.authorizeActor(CHILD, f.id(f.alice), ACTOR)).toBe(true)
+    } finally {
+      leaseWrite.mockRestore()
+    }
     f.partition((from, to) => from === f.hostId && to === childHost)
     await patchTags('remove')
     expect(await f.action('space.room.management', link)).toMatchObject({
       result: { applied: false },
     })
-    f.advance(60_001)
+    f.advance(30_001)
     for (const peer of [f.alice, f.bob]) {
       expect(childView(peer)).toBeUndefined()
       expect(await child.rooms.authorizeActor(CHILD, f.id(peer), ACTOR)).toBe(false)
     }
+    child = f.connect(child.identity)
+    await child.rooms.hydrate()
+    expect(await child.rooms.authorizeActor(CHILD, f.id(f.alice), ACTOR)).toBe(false)
     await expect(childAction('room.migrate', migration)).resolves.toMatchObject({
       status: 'rejected',
       error_code: 'migration_requires_space_topology',

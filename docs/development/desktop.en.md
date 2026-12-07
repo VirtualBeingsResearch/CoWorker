@@ -299,9 +299,9 @@ The single-room regression also exercises two source Host write failures. The so
 
 An entire Space move must coordinate the Space Host, its same-host children, and the cross-host children that accept Tag grants. Test with one local child, one remote child, and tagged, untagged, and offline members.
 
-- The destination prepares the full topology and history before committing the move. Only the old Host accepts writes before commit. After commit, the new Host continues the message sequence, and the old Host serves migration proofs and history recovery.
-- Preserve tags, ownership, each member's history visibility floor, and attachment access boundaries. Cross-host children accept leases only from the current authority. When offline members reconnect, they can verify the migration proof and recover the history they are authorized to read.
-- Exercise a partial import, a lost commit acknowledgement, process restarts, and network partitions. Before commit, the prepared state can be discarded. After commit, resume or complete the same transaction so only one side can write or renew grants. When the authority cannot be confirmed, access expires with the original lease.
+- The destination persists the complete topology and history and rejects writes while prepared. The source persists its write freeze before signing the cutover proof. The destination verifies the proof and persists activation before continuing the message sequence and serving as Host. If an acknowledgement is lost, the source stays frozen and resumes the same transaction.
+- Each remote child verifies the cutover proof and persists the change of lease issuer. It then rejects renewals and delayed policy updates from the previous Host. When the authority cannot be confirmed, access expires at the original lease deadline. The failed renewal write regression exercises that expiry boundary.
+- Preserve tags, ownership, history visibility floors, and attachment permissions. Offline members verify the cutover proof when they reconnect and recover only the history they can read. Exercise partial import, lost acknowledgements, restarts, and network partitions. Before signing the cutover proof, preparation can be cancelled. After signing, resume the same transaction.
 
 ## Versioning and releases
 
