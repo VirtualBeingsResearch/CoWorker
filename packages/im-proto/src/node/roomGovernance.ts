@@ -5,6 +5,7 @@ import {
   requireRoom,
   roomId,
   text,
+  validActor,
   type ActorMember,
   type RoomData,
   type RoomMessage,
@@ -12,6 +13,21 @@ import {
   type RoomView,
   type SpaceChild,
 } from './roomState.js'
+
+const MAX_SPACE_TAG_PATCH_MEMBERS = 64
+
+function isMemberId(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const separator = value.lastIndexOf('@')
+  if (separator < 1 || separator > 128 || !IM_NODE_ID_PATTERN.test(value.slice(separator + 1)))
+    return false
+  try {
+    validActor(value.slice(0, separator))
+    return true
+  } catch {
+    return false
+  }
+}
 
 export function roomActions(v: RoomView): string[] {
   const space = v.kind === 'space',
@@ -50,6 +66,7 @@ export function roomActions(v: RoomView): string[] {
             'space.tag.update',
             'space.tag.delete',
             'space.member.set_tags',
+            'space.member.patch_tags',
             'space.room.create',
             'space.room.attach',
             'space.room.set_tags',
@@ -470,6 +487,40 @@ export function applyGovernance(
       requireRoom(admin, 'forbidden')
       target().tag_ids = tags(p.tag_ids)
       break
+    case 'space.member.patch_tags': {
+      requireRoom(admin, 'forbidden')
+      const { member_ids: memberIds, tag_id: tagId, operation } = p
+      requireRoom(
+        Object.keys(p).length === 3 &&
+          Object.hasOwn(p, 'member_ids') &&
+          Object.hasOwn(p, 'tag_id') &&
+          Object.hasOwn(p, 'operation') &&
+          (operation === 'add' || operation === 'remove') &&
+          Array.isArray(memberIds) &&
+          memberIds.length > 0 &&
+          memberIds.length <= MAX_SPACE_TAG_PATCH_MEMBERS,
+        'invalid_params',
+      )
+      const ids = new Set<unknown>(memberIds)
+      requireRoom(ids.size === memberIds.length && [...ids].every(isMemberId), 'invalid_params')
+      requireRoom(
+        typeof tagId === 'string' && room.tags.some((tag) => tag.tag_id === tagId),
+        'invalid_tag',
+      )
+      const targets = room.members.filter((member) => ids.has(member.member_id))
+      requireRoom(targets.length === ids.size, 'not_room_member')
+      const add = operation === 'add'
+      let changedCount = 0
+      for (const target of targets) {
+        if (target.tag_ids.includes(tagId) === add) continue
+        target.tag_ids = add
+          ? [...target.tag_ids, tagId]
+          : target.tag_ids.filter((id) => id !== tagId)
+        changedCount++
+      }
+      result = { changed_count: changedCount }
+      break
+    }
     case 'space.room.create':
     case 'space.room.attach':
     case 'space.room.set_tags': {

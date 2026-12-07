@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { rosterHidden, rosterMembers, rosterNames, type ProfileSource } from './memberProfile.js'
 import { MemberProfileButton } from './memberProfileCard.js'
 import { CrossHostManagement } from './spaceManagement.js'
@@ -6,6 +6,7 @@ import { Check, Confirm, Label, RoomSection } from './ui.js'
 import {
   KINDS,
   keyOf,
+  localizedOutcome,
   matchesTags,
   succeeded,
   type ActorMember,
@@ -535,6 +536,8 @@ function TagForm({
   )
 }
 
+const SPACE_TAG_BATCH_LIMIT = 64
+
 export function MemberList({
   room,
   ownId,
@@ -549,112 +552,263 @@ export function MemberList({
   onProfile: (source: ProfileSource) => void
 }) {
   const [filter, setFilter] = useState('')
+  const [batchMode, setBatchMode] = useState(false)
+  const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
+  const [batchTag, setBatchTag] = useState('')
+  const [operation, setOperation] = useState<'add' | 'remove'>('add')
+  const [saving, setSaving] = useState(false)
+  const [batchFeedback, setBatchFeedback] = useState<string>()
+  const batchStatus = useRef<HTMLParagraphElement>(null)
+  const submitting = useRef(false)
+  const batchFields = useRef<HTMLSelectElement>(null)
   const hidden = rosterHidden(room)
-  const filterTag = hidden ? '' : filter
+  const filterTag = !hidden && room.tags.some((tag) => tag.tag_id === filter) ? filter : ''
+  const members = rosterMembers(room, ownId).filter(
+    (member) => !filterTag || member.tag_ids.includes(filterTag),
+  )
+  const canBatch =
+    !room.archived && room.kind === 'space' && room.role !== 'member' && room.tags.length > 0
+  const batch = canBatch && batchMode
+  const visibleMemberIds = new Set(members.map((member) => member.member_id))
+  const selectedIds = [...selection].filter((id) => visibleMemberIds.has(id))
+  const tag = room.tags.find((item) => item.tag_id === batchTag)
   const names = rosterNames(room)
+  useEffect(() => {
+    if (selectedIds.length === selection.size) return
+    setSelection(new Set(selectedIds))
+  }, [selectedIds, selection])
+
+  async function submitBatch() {
+    if (!batch || !tag || !selectedIds.length || submitting.current) return
+    submitting.current = true
+    setSaving(true)
+    setBatchFeedback(t('rooms.working'))
+    requestAnimationFrame(() => batchStatus.current?.focus({ preventScroll: true }))
+    try {
+      const outcome = await action('space.member.patch_tags', {
+        member_ids: selectedIds,
+        tag_id: tag.tag_id,
+        operation,
+      })
+      const count = outcome?.result?.changed_count ?? outcome?.changed_count
+      if (outcome?.status === 'accepted' && !outcome.error_code) {
+        setSelection(new Set())
+        setBatchFeedback(
+          typeof count === 'number' ? t('rooms.space.batchChanged', { count }) : t('rooms.saved'),
+        )
+      } else {
+        setBatchFeedback(localizedOutcome(t, outcome) ?? t('rooms.err.failed'))
+      }
+    } finally {
+      submitting.current = false
+      setSaving(false)
+    }
+  }
+
   return (
     <div className="cwr-stack">
       {hidden && <p className="cwim-muted">{t('rooms.member.hidden')}</p>}
-      {!hidden && !!room.tags.length && (
-        <Label title={t('rooms.space.filter')}>
-          <select value={filter} onChange={(event) => setFilter(event.currentTarget.value)}>
-            <option value="">{t('rooms.search.all')}</option>
-            {room.tags.map((tag) => (
-              <option key={tag.tag_id} value={tag.tag_id}>
-                {tag.name}
-              </option>
-            ))}
-          </select>
-        </Label>
+      <div className="cwr-row">
+        {!hidden && !!room.tags.length && (
+          <Label title={t('rooms.space.filter')}>
+            <select
+              value={filterTag}
+              disabled={saving}
+              onChange={(event) => {
+                setFilter(event.currentTarget.value)
+                setSelection(new Set())
+              }}
+            >
+              <option value="">{t('rooms.search.all')}</option>
+              {room.tags.map((item) => (
+                <option key={item.tag_id} value={item.tag_id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </Label>
+        )}
+        {canBatch && (
+          <button
+            type="button"
+            className="cwim-button"
+            aria-expanded={batch}
+            disabled={saving}
+            onClick={() => {
+              setBatchMode(!batch)
+              setSelection(new Set())
+              if (!batch) requestAnimationFrame(() => batchFields.current?.focus())
+            }}
+          >
+            {t(batch ? 'rooms.space.batchClose' : 'rooms.space.batchOpen')}
+          </button>
+        )}
+      </div>
+      {batch && (
+        <div className="cwr-card cwr-stack">
+          <p role="status">
+            {t('rooms.space.batchCount', { count: selectedIds.length, max: SPACE_TAG_BATCH_LIMIT })}
+          </p>
+          <div className="cwr-grid">
+            <Label title={t('rooms.space.batchTag')}>
+              <select
+                ref={batchFields}
+                value={tag?.tag_id ?? ''}
+                disabled={saving}
+                onChange={(event) => setBatchTag(event.currentTarget.value)}
+              >
+                <option value="">{t('rooms.space.batchChoose')}</option>
+                {room.tags.map((item) => (
+                  <option key={item.tag_id} value={item.tag_id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </Label>
+            <Label title={t('rooms.space.batchOperation')}>
+              <select
+                value={operation}
+                disabled={saving}
+                onChange={(event) =>
+                  setOperation(event.currentTarget.value === 'remove' ? 'remove' : 'add')
+                }
+              >
+                <option value="add">{t('rooms.space.batchAdd')}</option>
+                <option value="remove">{t('rooms.space.batchRemove')}</option>
+              </select>
+            </Label>
+          </div>
+          <div className="cwr-row">
+            <Confirm
+              key={JSON.stringify([operation, tag?.tag_id, selectedIds])}
+              label={t(saving ? 'rooms.working' : 'rooms.space.batchApply')}
+              question={t(
+                operation === 'add'
+                  ? 'rooms.space.batchConfirmAdd'
+                  : 'rooms.space.batchConfirmRemove',
+                { tag: tag?.name ?? '', count: selectedIds.length },
+              )}
+              disabled={saving || !tag || !selectedIds.length}
+              action={() => void submitBatch()}
+              t={t}
+            />
+            <button
+              type="button"
+              className="cwim-button"
+              disabled={saving || !selectedIds.length}
+              onClick={() => setSelection(new Set())}
+            >
+              {t('rooms.space.batchClear')}
+            </button>
+          </div>
+          <p ref={batchStatus} tabIndex={-1} className="cwr-feedback" role="status">
+            {batchFeedback}
+          </p>
+        </div>
       )}
+      {!members.length && <p className="cwim-muted">{t('rooms.space.noMembersMatch')}</p>}
       <ul className="cwr-list">
-        {rosterMembers(room, ownId)
-          .filter((member) => !filterTag || member.tag_ids.includes(filterTag))
-          .map((member) => (
-            <li className="cwr-card" key={member.member_id}>
-              <div className="cwr-row">
-                <MemberProfileButton
-                  name={names.get(`${member.actor}@${member.node_id}`) ?? member.member_id}
-                  onOpen={() => onProfile({ memberId: member.member_id })}
+        {members.map((member) => (
+          <li className="cwr-card" key={member.member_id}>
+            <div className="cwr-row">
+              {batch && (
+                <input
+                  type="checkbox"
+                  aria-label={t('rooms.space.batchSelectMember', {
+                    member: names.get(member.member_id) ?? member.member_id,
+                  })}
+                  checked={selection.has(member.member_id)}
+                  disabled={
+                    saving ||
+                    (!selection.has(member.member_id) &&
+                      selectedIds.length >= SPACE_TAG_BATCH_LIMIT)
+                  }
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked
+                    setSelection((current) => {
+                      const next = new Set([...current].filter((id) => visibleMemberIds.has(id)))
+                      if (checked && next.size < SPACE_TAG_BATCH_LIMIT) next.add(member.member_id)
+                      if (!checked) next.delete(member.member_id)
+                      return next
+                    })
+                  }}
+                />
+              )}
+              <MemberProfileButton
+                name={names.get(`${member.actor}@${member.node_id}`) ?? member.member_id}
+                onOpen={() => onProfile({ memberId: member.member_id })}
+                t={t}
+              />
+              <span>{t(`rooms.role.${member.role}`)}</span>
+            </div>
+            {!!room.tags.length && (!hidden || member.member_id === ownId) && (
+              <Tags tags={room.tags} ids={member.tag_ids} t={t} />
+            )}
+            {!room.archived &&
+              room.kind === 'space' &&
+              room.role !== 'member' &&
+              !!room.tags.length && (
+                <AssignTags
+                  key={JSON.stringify(member.tag_ids)}
+                  member={member}
+                  tags={room.tags}
+                  action={action}
                   t={t}
                 />
-                <span>{t(`rooms.role.${member.role}`)}</span>
-              </div>
-              {!!room.tags.length && (!hidden || member.member_id === ownId) && (
-                <Tags tags={room.tags} ids={member.tag_ids} t={t} />
               )}
-              {!room.archived &&
-                room.kind === 'space' &&
-                room.role !== 'member' &&
-                !!room.tags.length && (
-                  <AssignTags
-                    key={JSON.stringify(member.tag_ids)}
-                    member={member}
-                    tags={room.tags}
-                    action={action}
-                    t={t}
-                  />
-                )}
-              {!room.archived &&
-                room.role !== 'member' &&
-                member.role !== 'owner' &&
-                member.member_id !== ownId && (
-                  <div className="cwr-row">
-                    {(room.role === 'owner' || member.role === 'member') && (
-                      <Confirm
-                        label={t('rooms.member.remove')}
-                        question={t('rooms.member.removeConfirm', { member: member.member_id })}
-                        action={() =>
+            {!room.archived &&
+              room.role !== 'member' &&
+              member.role !== 'owner' &&
+              member.member_id !== ownId && (
+                <div className="cwr-row">
+                  {(room.role === 'owner' || member.role === 'member') && (
+                    <Confirm
+                      label={t('rooms.member.remove')}
+                      question={t('rooms.member.removeConfirm', { member: member.member_id })}
+                      action={() =>
+                        void action(room.kind === 'space' ? 'space.members.kick' : 'members.kick', {
+                          member_id: member.member_id,
+                        })
+                      }
+                      t={t}
+                    />
+                  )}
+                  {room.role === 'owner' && (
+                    <>
+                      <button
+                        className="cwim-button"
+                        type="button"
+                        onClick={() =>
                           void action(
-                            room.kind === 'space' ? 'space.members.kick' : 'members.kick',
+                            room.kind === 'space' ? 'space.members.set_role' : 'members.set_role',
                             {
                               member_id: member.member_id,
+                              role: member.role === 'admin' ? 'member' : 'admin',
                             },
+                          )
+                        }
+                      >
+                        {t(
+                          member.role === 'admin' ? 'rooms.member.demote' : 'rooms.member.promote',
+                        )}
+                      </button>
+                      <Confirm
+                        label={t('rooms.member.transfer')}
+                        question={t('rooms.member.transferConfirm', { member: member.member_id })}
+                        action={() =>
+                          void action(
+                            room.kind === 'space' ? 'space.transfer_owner' : 'room.transfer_owner',
+                            { member_id: member.member_id },
                           )
                         }
                         t={t}
                       />
-                    )}
-                    {room.role === 'owner' && (
-                      <>
-                        <button
-                          className="cwim-button"
-                          type="button"
-                          onClick={() =>
-                            void action(
-                              room.kind === 'space' ? 'space.members.set_role' : 'members.set_role',
-                              {
-                                member_id: member.member_id,
-                                role: member.role === 'admin' ? 'member' : 'admin',
-                              },
-                            )
-                          }
-                        >
-                          {t(
-                            member.role === 'admin'
-                              ? 'rooms.member.demote'
-                              : 'rooms.member.promote',
-                          )}
-                        </button>
-                        <Confirm
-                          label={t('rooms.member.transfer')}
-                          question={t('rooms.member.transferConfirm', { member: member.member_id })}
-                          action={() =>
-                            void action(
-                              room.kind === 'space'
-                                ? 'space.transfer_owner'
-                                : 'room.transfer_owner',
-                              { member_id: member.member_id },
-                            )
-                          }
-                          t={t}
-                        />
-                      </>
-                    )}
-                  </div>
-                )}
-            </li>
-          ))}
+                    </>
+                  )}
+                </div>
+              )}
+          </li>
+        ))}
       </ul>
     </div>
   )

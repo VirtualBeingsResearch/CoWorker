@@ -144,6 +144,147 @@ async function fixture() {
   }
 }
 
+describe('Space member Tag patches', () => {
+  it('authorizes local Owners and signed remote Admins and validates the full batch before writing', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    await f.host.rooms.create({ kind: 'group', room_id: CHILD, name: 'Planning', actor: ACTOR })
+    for (const peer of [f.alice, f.bob]) {
+      await f.invite(peer)
+      await f.accept(peer)
+    }
+    await f.action('space.tag.create', { tag_id: 'reviewer', name: 'Reviewer' })
+    const alice = f.memberId(f.alice)
+    const bob = f.memberId(f.bob)
+    const patch = { member_ids: [alice, bob], tag_id: 'reviewer', operation: 'add' }
+    const apply = (params: Record<string, unknown>, peer = f.host, room = SPACE) =>
+      f.action('space.member.patch_tags', params, room, peer)
+    const state = () => {
+      const view = f.peek(f.host, SPACE)!
+      return {
+        version: view.room_state_version,
+        eventSeq: view.latest_event_seq,
+        tags: view.members.map((member) => [...member.tag_ids]),
+      }
+    }
+    const before = state()
+    expect(await apply(patch, f.alice)).toMatchObject({
+      status: 'rejected',
+      error_code: 'forbidden',
+    })
+    expect(await apply(patch, f.host, CHILD)).toMatchObject({
+      status: 'rejected',
+      error_code: 'wrong_room_kind',
+    })
+    expect(state()).toEqual(before)
+    expect(
+      await f.action('space.members.set_role', { member_id: alice, role: 'admin' }),
+    ).toMatchObject({ status: 'accepted' })
+    const asAdmin = state()
+    const outsiders = Array.from({ length: 64 }, (_, index) => `outsider-${index}@${f.hostId}`)
+    const invalid = [
+      { ...patch, operation: 'replace' },
+      { ...patch, member_ids: [] },
+      { ...patch, member_ids: alice },
+      { ...patch, member_ids: [alice, alice] },
+      { ...patch, member_ids: [alice, 'missing-node'] },
+      { ...patch, member_ids: [alice, 2] },
+      { ...patch, member_ids: [alice, ...outsiders] },
+      { member_ids: patch.member_ids, operation: 'add' },
+      { ...patch, tag_ids: ['reviewer'] },
+    ]
+    for (const params of invalid) {
+      expect(await apply(params, f.alice)).toMatchObject({
+        status: 'rejected',
+        error_code: 'invalid_params',
+      })
+    }
+    expect(await apply({ ...patch, tag_id: 'unknown' }, f.alice)).toMatchObject({
+      status: 'rejected',
+      error_code: 'invalid_tag',
+    })
+    expect(await apply({ ...patch, member_ids: [bob, outsiders[0]] }, f.alice)).toMatchObject({
+      status: 'rejected',
+      error_code: 'not_room_member',
+    })
+    expect(await apply({ ...patch, member_ids: outsiders }, f.alice)).toMatchObject({
+      status: 'rejected',
+      error_code: 'not_room_member',
+    })
+    expect(state()).toEqual(asAdmin)
+
+    expect(await apply(patch, f.alice)).toMatchObject({
+      status: 'accepted',
+      result: { changed_count: 2, room_state_version: asAdmin.version + 1 },
+    })
+    expect(state().eventSeq).toBe(asAdmin.eventSeq + 1)
+    for (const peer of [f.alice, f.bob]) {
+      expect(f.peek(peer, SPACE)?.self_tag_ids).toEqual(['reviewer'])
+    }
+    expect(await apply({ ...patch, operation: 'remove' })).toMatchObject({ status: 'accepted' })
+    for (const peer of [f.alice, f.bob]) {
+      expect(f.peek(peer, SPACE)?.self_tag_ids).toEqual([])
+    }
+  })
+
+  it('preserves unrelated Tags and reconciles same-host grants for every selected member', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    for (const peer of [f.alice, f.bob]) {
+      await f.invite(peer)
+      await f.accept(peer)
+    }
+    for (const tag of ['engineer', 'reviewer']) {
+      await f.action('space.tag.create', { tag_id: tag, name: tag })
+    }
+    const member_ids = [f.memberId(f.alice), f.memberId(f.bob)]
+    const patch = (tag_id: string, operation: 'add' | 'remove') =>
+      f.action('space.member.patch_tags', { member_ids, tag_id, operation })
+    await f.action('space.member.set_tags', { member_id: member_ids[0], tag_ids: ['engineer'] })
+    await f.action('space.room.create', {
+      room_id: CHILD,
+      kind: 'group',
+      name: 'Planning',
+      access_tags: ['reviewer'],
+    })
+    await f.host.rooms.create({
+      kind: 'group',
+      room_id: CHILD,
+      name: 'Planning',
+      actor: ACTOR,
+      parent_space: { room_id: SPACE, host_node_id: f.hostId },
+    })
+    expect(await f.post('Before grant')).toMatchObject({ seq: 1 })
+    expect(await patch('reviewer', 'add')).toMatchObject({ status: 'accepted' })
+    for (const peer of [f.alice, f.bob]) {
+      expect(f.peek(peer)?.history_visible_from_seq).toBe(2)
+      expect(f.peek(peer)?.messages).toEqual([])
+      expect(f.peek(peer, SPACE)?.visible_rooms).toMatchObject([{ room_id: CHILD }])
+    }
+    expect(await patch('reviewer', 'add')).toMatchObject({
+      status: 'accepted',
+      result: { changed_count: 0 },
+    })
+    expect(f.peek(f.alice)?.self_tag_ids).toEqual(['engineer', 'reviewer'])
+    expect(f.peek(f.bob)?.self_tag_ids).toEqual(['reviewer'])
+
+    expect(await patch('reviewer', 'remove')).toMatchObject({ status: 'accepted' })
+    expect(await patch('reviewer', 'remove')).toMatchObject({ status: 'accepted' })
+    for (const peer of [f.alice, f.bob]) {
+      expect(f.peek(peer)).toBeUndefined()
+      expect(f.peek(peer, SPACE)?.visible_rooms).toEqual([])
+    }
+    expect(f.peek(f.alice, SPACE)?.self_tag_ids).toEqual(['engineer'])
+    expect(f.peek(f.bob, SPACE)?.self_tag_ids).toEqual([])
+    expect(await f.post('While revoked')).toMatchObject({ seq: 2 })
+    expect(await patch('reviewer', 'add')).toMatchObject({ status: 'accepted' })
+    for (const peer of [f.alice, f.bob]) {
+      expect(f.peek(peer)?.history_visible_from_seq).toBe(3)
+      expect(f.peek(peer)?.messages).toEqual([])
+    }
+  })
+})
+
 describe('same-host Space grants', () => {
   it('derives roster and wrapped-key recipient selection from tags and skips history between grants', async () => {
     const f = await fixture()
@@ -301,20 +442,26 @@ describe('same-host Space grants', () => {
         },
         750,
       )
-    const childView = () => f.alice.rooms.peek(CHILD, childHost, ACTOR)
+    const childView = (peer = f.alice) => peer.rooms.peek(CHILD, childHost, ACTOR)
     const link = { room_id: CHILD, host_node_id: childHost, name: 'Planning', kind: 'group' }
     const binding = { space_room_id: SPACE, space_host_node_id: f.hostId }
-    const setTags = (tag_ids: string[]) =>
-      f.action('space.member.set_tags', { member_id: f.memberId(f.alice), tag_ids })
+    const patchTags = (operation: 'add' | 'remove') =>
+      f.action('space.member.patch_tags', {
+        member_ids: [f.memberId(f.alice), f.memberId(f.bob)],
+        tag_id: 'reviewer',
+        operation,
+      })
     await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
     await child.rooms.create({ kind: 'group', room_id: CHILD, name: 'Planning', actor: ACTOR })
-    await f.invite(f.alice)
-    await f.accept(f.alice)
+    for (const peer of [f.alice, f.bob]) {
+      await f.invite(peer)
+      await f.accept(peer)
+    }
     await f.action('space.tag.create', { tag_id: 'reviewer', name: 'Reviewer' })
     expect(
       await f.action('space.room.attach', { ...link, access_tags: ['reviewer'] }),
     ).toMatchObject({ status: 'accepted' })
-    await setTags(['reviewer'])
+    await patchTags('add')
     expect(f.peek(f.alice, SPACE)?.visible_rooms).toMatchObject([{ room_id: CHILD }])
     expect(childView()).toBeUndefined()
     const invite = await child.rooms.issueInvite(
@@ -354,11 +501,13 @@ describe('same-host Space grants', () => {
     expect(await f.action('space.room.management', link)).toMatchObject({
       result: { managed: true, applied: true },
     })
-    expect(childView()).toMatchObject({
-      history_visible_from_seq: 2,
-      messages: [],
-      space_access_expires_at: expect.any(Number),
-    })
+    for (const peer of [f.alice, f.bob]) {
+      expect(childView(peer)).toMatchObject({
+        history_visible_from_seq: 2,
+        messages: [],
+        space_access_expires_at: expect.any(Number),
+      })
+    }
     const old = f.outbound.findLast(
       ({ envelope }) =>
         envelope.type === 'peer.room.action' &&
@@ -380,24 +529,27 @@ describe('same-host Space grants', () => {
       ok: false,
       error_code: 'invalid_space_binding',
     })
-    await setTags([])
+    await patchTags('remove')
     expect(childView()).toBeUndefined()
+    expect(childView(f.bob)).toBeUndefined()
     await child.rooms.receive(old)
     expect(f.outbound.at(-1)?.envelope.payload).toMatchObject({
       ok: false,
       error_code: 'stale_space_policy',
     })
     expect(await childPost('While revoked')).toMatchObject({ seq: 2 })
-    await setTags(['reviewer'])
+    await patchTags('add')
     expect(childView()).toMatchObject({ history_visible_from_seq: 3 })
     f.partition((from, to) => from === f.hostId && to === childHost)
-    await setTags([])
+    await patchTags('remove')
     expect(await f.action('space.room.management', link)).toMatchObject({
       result: { applied: false },
     })
     f.advance(60_001)
-    expect(childView()).toBeUndefined()
-    expect(await child.rooms.authorizeActor(CHILD, f.id(f.alice), ACTOR)).toBe(false)
+    for (const peer of [f.alice, f.bob]) {
+      expect(childView(peer)).toBeUndefined()
+      expect(await child.rooms.authorizeActor(CHILD, f.id(peer), ACTOR)).toBe(false)
+    }
     const before = f.outbound.length
     expect(await childPost('After lease expiry')).toMatchObject({ seq: 3 })
     expect(
@@ -410,7 +562,7 @@ describe('same-host Space grants', () => {
     expect(await f.action('space.room.management', link)).toMatchObject({
       result: { applied: true },
     })
-    await setTags(['reviewer'])
+    await patchTags('add')
     expect(childView()).toMatchObject({ history_visible_from_seq: 4, messages: [] })
     expect(await childPost('Visible after archive')).toMatchObject({ seq: 4 })
     // Schedule the deadline inside the current grant lease to test archival without a grant lapse.

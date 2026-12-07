@@ -28,6 +28,9 @@ Select a message author or a name in the member list to open a profile. Profiles
 according to the room’s permissions and can open existing direct chats with paired members. When the
 member list is hidden, ordinary members can view their own profile, room administrators, and members
 who have posted in the group or channel. Their read receipts show aggregate counts only.
+In a Space, owners and admins can open **Members → Edit tags in bulk** to add or remove one tag
+for up to 64 selected members. Other tags are preserved. Child room access follows the updated
+membership tags.
 
 ```bash
 pnpm install --frozen-lockfile

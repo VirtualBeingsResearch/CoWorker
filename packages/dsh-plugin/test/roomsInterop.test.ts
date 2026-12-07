@@ -661,6 +661,74 @@ it('syncs an Owner retirement notice after being offline and preserves its read 
   expect(await notices(reopened)).toEqual([{ ...notice, read: true }])
 }, 15000)
 
+it('applies Space tags from a remote DSH admin and updates access for both selected members', async () => {
+  const host = (await localHuman()).runtime
+  const admin = (await localHuman()).runtime
+  const member = (await localHuman()).runtime
+  const hostId = host.identity().nodeId
+  for (const peer of [admin, member]) {
+    await host.addPairing(peer.identity().pairingCode)
+    await peer.addPairing(host.identity().pairingCode)
+  }
+  const roomId = 'team-space'
+  const childId = 'staff-room'
+  await host.createRoom({ kind: 'space', name: 'Team', room_id: roomId })
+  for (const peer of [admin, member]) {
+    await host.issueRoomInvite({
+      room_id: roomId,
+      host_node_id: hostId,
+      target_node_id: peer.identity().nodeId,
+      target_actor: 'default',
+    })
+    const invite = peer.listRoomInvites().find((item) => item.ticket.room_id === roomId)
+    expect(invite).toBeDefined()
+    expect(await peer.respondRoomInvite(invite!.ticket.invite_id, 'accept')).toMatchObject({
+      status: 'joined',
+    })
+  }
+  const adminId = `default@${admin.identity().nodeId}`
+  const memberId = `default@${member.identity().nodeId}`
+  const ownerId = `default@${hostId}`
+  const local = (name: string, params: Record<string, unknown>) =>
+    host.roomAction(roomId, hostId, name, params)
+  expect(
+    await local('space.members.set_role', { member_id: adminId, role: 'admin' }),
+  ).toMatchObject({ status: 'accepted' })
+  for (const name of ['staff', 'other']) {
+    expect(await local('space.tag.create', { tag_id: name, name })).toMatchObject({
+      status: 'accepted',
+    })
+  }
+  expect(
+    await local('space.room.create', {
+      room_id: childId,
+      kind: 'group',
+      name: 'Staff',
+      access_tags: ['staff'],
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  expect(
+    await local('space.member.set_tags', { member_id: memberId, tag_ids: ['other'] }),
+  ).toMatchObject({ status: 'accepted' })
+  expect(member.listRooms().some((room) => room.room_id === childId)).toBe(false)
+  const patch = (operation: 'add' | 'remove') =>
+    admin.roomAction(roomId, hostId, 'space.member.patch_tags', {
+      member_ids: [ownerId, memberId],
+      tag_id: 'staff',
+      operation,
+    })
+  expect(await patch('add')).toMatchObject({ status: 'accepted' })
+  await expect.poll(() => member.listRooms().some((room) => room.room_id === childId)).toBe(true)
+  const tagsOf = (peer: HumanImRuntime) =>
+    peer.listRooms().find((room) => room.room_id === roomId)?.self_tag_ids
+  expect(tagsOf(host)).toContain('staff')
+  expect(tagsOf(member)).toEqual(expect.arrayContaining(['staff', 'other']))
+  expect(await patch('remove')).toMatchObject({ status: 'accepted' })
+  await expect.poll(() => member.listRooms().some((room) => room.room_id === childId)).toBe(false)
+  expect(tagsOf(host)).not.toContain('staff')
+  expect(tagsOf(member)).toEqual(['other'])
+}, 15000)
+
 it('lets the remote Owner move a retiring DSH room to their own node', async () => {
   const host = (await localHuman()).runtime
   const owner = (await localHuman()).runtime
