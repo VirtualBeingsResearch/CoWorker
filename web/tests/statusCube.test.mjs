@@ -71,16 +71,15 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
     const model = stage.locator('.status-cube-model');
     const ascii = stage.locator('.status-cube-ascii');
     await ascii.waitFor();
-    const art = await ascii.textContent();
-    assert.match(art, /^[ .#%=*+@\n]+$/);
-    assert.equal(art.split('\n').length, 30);
-    assert.equal(await ascii.locator('[data-sticker]').evaluateAll(
-      elements => new Set(elements.map(element => getComputedStyle(element).color)).size,
-    ), 6);
-    await page.clock.fastForward(3000);
+    const frame = () => ascii.evaluate(canvas => canvas.toDataURL());
+    const initialFrame = await frame();
+    await page.clock.runFor(500);
+    const spinningFrame = await frame();
+    assert.notEqual(spinningFrame, initialFrame);
+    await page.clock.runFor(1500);
+    assert.notEqual(await frame(), spinningFrame);
     assert.equal(await model.count(), 0);
-    assert.equal(await ascii.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
-    assert.equal(await ascii.textContent(), art);
+    assert.equal(await ascii.evaluate(canvas => canvas.getAnimations().length), 0);
 
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await model.waitFor();
@@ -142,10 +141,15 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
 
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
     await ascii.waitFor();
-    await page.clock.fastForward(3000);
     assert.equal(await model.count(), 0);
-    assert.equal(await ascii.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
-    assert.equal(await ascii.textContent(), art);
+    await page.getByRole('button', { name: '切换到运行日志' }).click();
+    const backingCanvas = page.locator('.status-cube-ascii');
+    const pausedFrame = await backingCanvas.evaluate(canvas => canvas.toDataURL());
+    await page.clock.runFor(1000);
+    assert.equal(await backingCanvas.evaluate(canvas => canvas.toDataURL()), pausedFrame);
+    await page.getByRole('button', { name: '返回身份档案' }).click();
+    await page.clock.runFor(1000);
+    assert.notEqual(await frame(), pausedFrame);
 
     await page.getByRole('button', { name: /切换界面语言为 English/ }).click();
     await page.setViewportSize({ width: 375, height: 812 });

@@ -27,20 +27,20 @@ function isTabVisible() {
 
 export function StatusCube({ label, visible }: { label: string; visible: boolean }) {
   const reducedMotion = useSyncExternalStore(subscribeToMotion, prefersReducedMotion);
+  const tabVisible = useSyncExternalStore(subscribeToVisibility, isTabVisible);
+  const paused = !visible || !tabVisible;
   return (
     <div className="avatar-wrap status-cube-stage" role="img" aria-label={label}>
-      {reducedMotion ? <AsciiCube /> : <AnimatedCube visible={visible} />}
+      {reducedMotion ? <AsciiCube paused={paused} /> : <AnimatedCube paused={paused} />}
     </div>
   );
 }
 
-function AnimatedCube({ visible }: { visible: boolean }) {
+function AnimatedCube({ paused }: { paused: boolean }) {
   const [cube, setCube] = useState(INITIAL_CUBE);
   const [turn, setTurn] = useState<CubeTurn | null>(null);
   const [direction] = useState(() => Math.random() < 0.5 ? 'normal' : 'reverse');
   const previousTurn = useRef<CubeTurn>(undefined);
-  const tabVisible = useSyncExternalStore(subscribeToVisibility, isTabVisible);
-  const paused = !visible || !tabVisible;
 
   useEffect(() => {
     if (paused || turn) return;

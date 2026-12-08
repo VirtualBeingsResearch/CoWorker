@@ -99,17 +99,12 @@
 
 .status-cube-ascii {
   position: relative;
-  margin: 0;
-  padding: .9em 1.1em;
+  width: min(90cqw, 83cqh, 400px);
+  height: auto;
   border-radius: var(--cw-radius-md);
   background: var(--web-cube-shell);
   color: color-mix(in oklch, var(--web-cube-cream) 34%, var(--web-cube-shell));
-  font: 500 min(3cqw, 2.7cqh, 16px) / .9 var(--font-mono);
-  font-variant-ligatures: none;
-  white-space: pre;
 }
-
-.status-cube-ascii-ink { color: var(--cube-sticker); }
 
 .status-cube-stage [data-sticker='cream'] { --cube-sticker: var(--web-cube-cream); }
 .status-cube-stage [data-sticker='yellow'] { --cube-sticker: var(--web-cube-yellow); }

@@ -1,7 +1,7 @@
 export type Axis = 0 | 1 | 2;
 type Layer = -1 | 0 | 1;
 type Direction = -1 | 1;
-type Vector = readonly [number, number, number];
+export type Vector = readonly [number, number, number];
 
 export type CubeTurn = { axis: Axis; layer: Layer; direction: Direction };
 
@@ -15,7 +15,7 @@ export const FACES = [
 ] as const;
 
 type Sticker = { normal: Vector; color: (typeof FACES)[number]['color'] };
-type Cubelet = { id: string; position: Vector; stickers: readonly Sticker[] };
+export type Cubelet = { id: string; position: Vector; stickers: readonly Sticker[] };
 
 const AXES = [0, 1, 2] as const;
 const LAYERS = [-1, 0, 1] as const;
