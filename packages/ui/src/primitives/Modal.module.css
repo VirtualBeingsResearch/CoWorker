@@ -1,0 +1,16 @@
+.modal[data-cw-modal] {
+  box-sizing: border-box;
+  inline-size: min(32rem, calc(100% - 2rem));
+  max-block-size: calc(100% - 2rem);
+  padding: 16px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: var(--cw-radius-xl);
+  corner-shape: var(--cw-corner-shape);
+  box-shadow: var(--cw-elevation-overlay);
+  background: var(--cw-alias-overlay);
+  color: var(--cw-alias-text);
+}
+.modal::backdrop { background: color-mix(in srgb, var(--cw-alias-shadow) 80%, transparent); }

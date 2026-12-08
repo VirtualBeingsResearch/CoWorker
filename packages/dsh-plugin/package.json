@@ -21,6 +21,7 @@
     "dist/client.js",
     "cordis.patch.yml",
     "dist/icon.png",
+    "THIRD_PARTY_NOTICES.md",
     "locale/*.json"
   ],
   "scripts": {
@@ -46,7 +47,9 @@
   },
   "devDependencies": {
     "@coworker/core": "workspace:*",
+    "@coworker/ui": "workspace:*",
     "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.7",
     "@types/ws": "^8.18.2",
     "@virtualbeings/im-proto": "workspace:*",
     "esbuild": "^0.28.2",

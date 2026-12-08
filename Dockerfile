@@ -119,6 +119,7 @@ COPY packages/i18n/package.json packages/i18n/
 COPY packages/memory/package.json packages/memory/
 COPY packages/migrate/package.json packages/migrate/
 COPY packages/server/package.json packages/server/
+COPY packages/ui/package.json packages/ui/
 RUN pnpm install --frozen-lockfile \
     && pnpm run browser:install --with-deps chromium
 

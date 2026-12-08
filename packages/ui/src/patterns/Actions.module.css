@@ -1,0 +1,62 @@
+.copyable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.copyable label {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.title {
+  margin: 0 0 8px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.danger {
+  border-inline-start-color: var(--cw-alias-danger);
+}
+
+.actions, .footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.footer {
+  justify-content: flex-end;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-inline-size: 0;
+  padding-block-start: 8px;
+}
+
+.bar[data-sticky] {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  background: var(--cw-alias-panel);
+  padding-block-end: 8px;
+}
+
+.bar > span {
+  flex: 1 1 auto;
+  color: var(--cw-alias-muted);
+}
+
+@media (max-width: 420px) {
+  .copyable { grid-template-columns: minmax(0, 1fr); }
+  .copyable > button { justify-self: end; }
+}

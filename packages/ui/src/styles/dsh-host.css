@@ -1,0 +1,42 @@
+@import './base.css';
+
+/* The slot's subtree inherits the active DSH scheme. Use semantic fallbacks
+   for host versions or themes that do not declare a specialized alias. */
+[data-cw-theme='dsh'] {
+  --cw-radius-xs: var(--dsw-radius-xs, 4px);
+  --cw-radius-sm: var(--dsw-radius-sm, 8px);
+  --cw-radius-md: var(--dsw-radius-md, 12px);
+  --cw-radius-lg: var(--dsw-radius-lg, 16px);
+  --cw-radius-xl: var(--dsw-radius-xl, 20px);
+  --cw-radius-panel: var(--dsw-radius-panel, 28px);
+  --cw-hairline-width: var(--dsh-hairline-width, 0.5px);
+  --cw-focus-width: var(--dsw-focus-ring-width, 2px);
+  --cw-text-sm: 0.9286em;
+  --cw-text-md: 1em;
+  --cw-alias-bg: var(--dsw-alias-bg-base, Canvas);
+  --cw-alias-panel: var(--dsw-alias-bg-layer-1, Canvas);
+  --cw-alias-overlay: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1, Canvas));
+  --cw-alias-field: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, Field));
+  --cw-alias-text: var(--dsw-alias-label-primary, CanvasText);
+  --cw-alias-muted: var(--dsw-alias-label-secondary, GrayText);
+  --cw-alias-border: var(--dsw-alias-border-l2, GrayText);
+  --cw-alias-hover: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2, Field));
+  --cw-alias-selected: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-bg-layer-3, Field));
+  --cw-alias-accent: var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary, LinkText));
+  --cw-alias-on-accent: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-label-on-color, HighlightText));
+  --cw-alias-danger: var(--dsw-alias-state-error-primary, CanvasText);
+  --cw-alias-shadow: color-mix(in srgb, CanvasText 10%, transparent);
+  --cw-alias-card-border: var(--dsw-alias-settings-card-stroke, var(--cw-alias-border));
+  --cw-alias-card-fill: var(--dsw-alias-settings-card-fill, var(--cw-alias-panel));
+  --cw-alias-action-fill: var(--dsw-alias-button-primary-fill, Highlight);
+  --cw-alias-action-hover: var(--dsw-alias-button-primary-hover, var(--cw-alias-action-fill));
+  box-sizing: border-box;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+[data-cw-theme='dsh'] > .cw-portal-root {
+  position: relative;
+  z-index: 1;
+}
