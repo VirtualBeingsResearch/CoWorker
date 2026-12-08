@@ -112,6 +112,23 @@ export function ConversationList({
     }
   }, [locale])
   const today = new Date().toDateString()
+  function renderPaneButton(entry: SecondaryPane) {
+    return (
+      <button
+        key={entry}
+        className="cwi-action"
+        type="button"
+        aria-current={pane === entry ? 'page' : undefined}
+        onClick={() => setPane(entry)}
+      >
+        {entry === 'inbox' && inboxCount
+          ? t('rooms.inboxCount', { count: inboxCount })
+          : entry === 'workbench' && pendingReviews
+            ? t('workbench.commands.reviewCount', { count: pendingReviews })
+            : t(paneLabels[entry])}
+      </button>
+    )
+  }
   return (
     <aside className="cwi-list-pane" aria-label={t('conversations.title')}>
       <header className="cwi-list-head">
@@ -131,23 +148,14 @@ export function ConversationList({
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
         />
-        <nav className="cwi-actions" aria-label={t('conversations.tools')}>
-          {panes.map((entry) => (
-            <button
-              key={entry}
-              className="cwi-action"
-              type="button"
-              aria-current={pane === entry ? 'page' : undefined}
-              onClick={() => setPane(entry)}
-            >
-              {entry === 'inbox' && inboxCount
-                ? t('rooms.inboxCount', { count: inboxCount })
-                : entry === 'workbench' && pendingReviews
-                  ? t('workbench.commands.reviewCount', { count: pendingReviews })
-                  : t(paneLabels[entry])}
-            </button>
-          ))}
-        </nav>
+        <div className="cwi-tool-groups">
+          <nav className="cwi-actions" aria-label={t('conversations.tools')}>
+            {panes.slice(0, 2).map(renderPaneButton)}
+          </nav>
+          <nav className="cwi-actions" aria-label={t('settings.tools')}>
+            {panes.slice(2).map(renderPaneButton)}
+          </nav>
+        </div>
         {notices}
         <p className="cwi-feedback cwim-muted" role="status">
           {feedback}

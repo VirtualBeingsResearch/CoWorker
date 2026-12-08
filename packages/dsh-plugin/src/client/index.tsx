@@ -12,6 +12,7 @@ import {
   type ImApi,
 } from './api.js'
 import { styles } from './styles.js'
+import { pairingInput } from './pairingInput.js'
 import {
   CreateRoom,
   Inbox,
@@ -67,6 +68,8 @@ import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
 
 const NS = 'coworker.im'
 const PANEL = 'coworker-im'
+const BUNDLE = '@virtualbeings/dsh-plugin-coworker-im'
+type SettingsDestination = 'pairing' | 'workbench'
 const POLL_MS = 5_000
 const emptyDrafts = new Map<string, string>()
 const voiceApiFor = (api: ImApi): VoiceApi => ({
@@ -77,7 +80,6 @@ const voiceApiFor = (api: ImApi): VoiceApi => ({
   pollRoomVoice: (roomId, hostNodeId, cursor, signal) =>
     api.invoke('pollRoomVoice', { roomId, hostNodeId, cursor }, signal),
 })
-const MAX_PAIRING_BYTES = 16 * 1024
 const MAX_MESSAGE_BYTES = 8 * 1024
 const MAX_MESSAGE_LENGTH = 8_000
 const encoder = new TextEncoder()
@@ -88,6 +90,7 @@ type IconProps = { size: number; active: boolean }
 
 interface ClientContext {
   connection: { rpc: ConnectionRpc }
+  layout: { selectPanel(id: string): void }
   locale: {
     register(
       namespace: string,
@@ -106,11 +109,15 @@ interface ClientContext {
       options: { name: 'sidebar.panellist'; id: string; order: number; label: () => string },
       component: (props: IconProps) => React.JSX.Element,
     ): () => void
+    register(
+      options: { name: 'plugins.bundle.config'; key: string; locale: string },
+      component: (props: PageProps & { view: 'page' | 'summary' }) => React.JSX.Element | null,
+    ): () => void
   }
   effect(register: () => () => void, label: string): void
 }
 
-export const inject = ['slots', 'connection', 'locale']
+export const inject = ['slots', 'connection', 'locale', 'layout']
 
 export function apply(ctx: ClientContext): void {
   const api = createImApi(ctx.connection.rpc)
@@ -136,17 +143,59 @@ export function apply(ctx: ClientContext): void {
     'coworker-im: locale',
   )
   const t = ctx.locale.bind(NS)
+  // The bundle detail and Coworker are separate main panels. Carry only the next destination.
+  let nextSettings: SettingsDestination | undefined
   function Main({ t: translate }: PageProps) {
+    const [initialPane] = useState(() => nextSettings)
+    useEffect(() => {
+      nextSettings = undefined
+    }, [])
     return (
       <ImPage
         api={api}
         workbenchApi={workbenchApi}
         t={translate}
         locale={ctx.locale.getLocale().active}
+        initialPane={initialPane}
       />
     )
   }
+  function BundleSettings({ t: translate, view }: PageProps & { view: 'page' | 'summary' }) {
+    const [navigationFailed, setNavigationFailed] = useState(false)
+    if (view !== 'page') return null
+    function open(destination: SettingsDestination) {
+      nextSettings = destination
+      try {
+        ctx.layout.selectPanel(PANEL)
+      } catch {
+        nextSettings = undefined
+        setNavigationFailed(true)
+      }
+    }
+    return (
+      <div className="cwim cwim-bundle-settings">
+        <style>{styles}</style>
+        <p className="cwim-muted">{translate('settings.description')}</p>
+        <div className="cwim-button-group">
+          <button className="cwim-button" type="button" onClick={() => open('pairing')}>
+            {translate('nav.pairing')}
+          </button>
+          <button className="cwim-button" type="button" onClick={() => open('workbench')}>
+            {translate('nav.workbench')}
+          </button>
+        </div>
+        {navigationFailed && (
+          <p className="cwim-error" role="alert">
+            {translate('settings.navigationFailed')}
+          </p>
+        )}
+      </div>
+    )
+  }
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, Main))
+  ctx.slots.inject('plugins.bundle.config', () =>
+    ctx.slots.register({ name: 'plugins.bundle.config', key: BUNDLE, locale: NS }, BundleSettings),
+  )
   ctx.slots.inject('sidebar.panellist', () =>
     ctx.slots.register(
       { name: 'sidebar.panellist', id: PANEL, order: 40, label: () => t('title') },
@@ -249,14 +298,16 @@ function ImPage({
   workbenchApi,
   t,
   locale,
+  initialPane,
 }: {
   api: ImApi
   workbenchApi: ReturnType<typeof createWorkbenchApi>
   t: Translate
   locale: string
+  initialPane?: SettingsDestination | undefined
 }) {
   const [refresh, setRefresh] = useState(0)
-  const [secondary, setSecondary] = useState<SecondaryPane | 'chat'>()
+  const [secondary, setSecondary] = useState<SecondaryPane | 'chat' | undefined>(initialPane)
   const snapshot = useRead(api.snapshot, refresh, { poll: true })
   const reviewCount = useRead(workbenchApi.reviewCount, refresh, { poll: true })
   const pendingReviews = reviewCount.error ? 0 : (reviewCount.data ?? 0)
@@ -371,7 +422,9 @@ function ImWorkspace({
 }) {
   const [query, setQuery] = useState('')
   const [selection, setSelection] = useState('')
-  const [mobileView, setMobileView] = useState<'list' | 'detail'>('list')
+  const [mobileView, setMobileView] = useState<'list' | 'detail'>(() =>
+    secondary && secondary !== 'chat' ? 'detail' : 'list',
+  )
   const [drafts, setDrafts] = useState(emptyDrafts)
   const [migrationAttempts, setMigrationAttempts] = useState(
     () => new Map<string, MigrationAttempt>(),
@@ -653,7 +706,8 @@ function ImWorkspace({
     },
   }
   function openSecondary(next: SecondaryPane) {
-    setSecondary(pane === next && secondary === next && mobileView === 'detail' ? 'chat' : next)
+    if (next === pane && mobileView === 'detail') return
+    setSecondary(next)
     setMobileView('detail')
   }
   function refreshAll() {
@@ -999,18 +1053,16 @@ function ImWorkspace({
                     reloadPeers()
                   }}
                 />
-                <details className="cwim-card cwim-pairing-advanced">
-                  <summary>{t('pairing.advanced')}</summary>
-                  <div className="cwim-pairing-advanced-body">
-                    <RelayPanel api={api} peers={peers} t={t} />
-                    <PeerRoutes api={api} local={identity} peers={peers} t={t} />
-                    <details className="cwr-card">
-                      <summary>{t('hostedRooms.title')}</summary>
-                      <HostedRoomsPanel call={api.invoke} {...{ t, format }} />
-                    </details>
-                    <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
-                  </div>
-                </details>
+                <section className="cwim-pairing-settings" aria-label={t('pairing.advanced')}>
+                  <h2>{t('pairing.advanced')}</h2>
+                  <RelayPanel api={api} peers={peers} t={t} />
+                  <PeerRoutes api={api} local={identity} peers={peers} t={t} />
+                  <details className="cwr-card">
+                    <summary>{t('hostedRooms.title')}</summary>
+                    <HostedRoomsPanel call={api.invoke} {...{ t, format }} />
+                  </details>
+                  <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
+                </section>
               </div>
             ) : pane === 'workbench' ? (
               <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
@@ -1062,6 +1114,7 @@ function Pairing({
 }) {
   const title = useId()
   const inputHint = useId()
+  const inputError = useId()
   const importForm = useRef<HTMLFormElement>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
   const [showCode, setShowCode] = useState(false)
@@ -1073,7 +1126,8 @@ function Pairing({
   const scope = useOwnedSignal()
   const copying = useRef(false)
   const pending = useRef(false)
-  const tooLong = encoder.encode(code).length > MAX_PAIRING_BYTES
+  const pairing = useMemo(() => pairingInput(code), [code])
+  const { tooLong } = pairing
   useEffect(() => {
     if (imported && importForm.current?.contains(document.activeElement)) {
       resultHeading.current?.focus()
@@ -1100,13 +1154,13 @@ function Pairing({
   async function pair(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const signal = scope.current?.signal
-    if (!signal || pending.current || tooLong || !code.trim()) return
+    if (!signal || pending.current || tooLong || !pairing.code) return
     pending.current = true
     setBusy(true)
     setPairError(undefined)
     setImported(undefined)
     try {
-      const paired = await api.pair(code.trim(), signal)
+      const paired = await api.pair(pairing.code, signal)
       if (!signal.aborted) {
         setCode('')
         setImported(paired)
@@ -1121,7 +1175,7 @@ function Pairing({
   }
 
   return (
-    <section className="cwim-card" aria-labelledby={title}>
+    <section className="cwim-pairing-page" aria-labelledby={title}>
       <header className="cwim-pairing-heading">
         <h1 id={title}>{t('pairing.title')}</h1>
         <p className="cwim-muted">{t('pairing.description')}</p>
@@ -1129,7 +1183,7 @@ function Pairing({
       <div className="cwim-pairing">
         <ol className="cwim-steps">
           <li>
-            <h3>{t('pairing.exportTitle')}</h3>
+            <h2>{t('pairing.exportTitle')}</h2>
             <p className="cwim-muted">{t('pairing.exportHelp')}</p>
             {local.endpoint.startsWith('http:') && (
               <p className="cwim-muted">{t('pairing.localOnly')}</p>
@@ -1155,7 +1209,7 @@ function Pairing({
             </details>
           </li>
           <li>
-            <h3>{t('pairing.importTitle')}</h3>
+            <h2>{t('pairing.importTitle')}</h2>
             <form ref={importForm} onSubmit={(event) => void pair(event)}>
               <p id={inputHint} className="cwim-muted">
                 {t('pairing.importHelp')}
@@ -1166,13 +1220,12 @@ function Pairing({
                   value={code}
                   rows={3}
                   dir="ltr"
-                  maxLength={MAX_PAIRING_BYTES + 1}
                   spellCheck={false}
                   autoCapitalize="off"
                   autoComplete="off"
                   readOnly={busy}
                   aria-invalid={tooLong || pairError === 'invalid_pairing'}
-                  aria-describedby={inputHint}
+                  aria-describedby={tooLong || pairError ? `${inputHint} ${inputError}` : inputHint}
                   onChange={(event) => {
                     setCode(event.target.value)
                     setPairError(undefined)
@@ -1183,18 +1236,13 @@ function Pairing({
               <button
                 type="submit"
                 className="cwim-button cwim-primary"
-                aria-disabled={busy || !code.trim() || tooLong}
+                aria-disabled={busy || !pairing.code || tooLong}
               >
                 {t(busy ? 'pairing.importing' : 'pairing.import')}
               </button>
-              {tooLong && (
-                <p className="cwim-error" role="alert">
-                  {t('pairing.tooLong')}
-                </p>
-              )}
-              {pairError && (
-                <p className="cwim-error" role="alert">
-                  {t(`error.${pairError}`)}
+              {(tooLong || pairError) && (
+                <p id={inputError} className="cwim-error" role="alert">
+                  {t(tooLong ? 'pairing.tooLong' : `error.${pairError}`)}
                 </p>
               )}
             </form>

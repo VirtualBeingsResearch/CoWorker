@@ -223,7 +223,10 @@ export function WorkbenchPanel({
     <section className="cwim-page cwwb" aria-labelledby={title}>
       <style>{styles}</style>
       <header className="cwwb-row cwwb-head">
-        <h1 id={title}>{t('workbench.title')}</h1>
+        <div className="cwwb-title">
+          <h1 id={title}>{t('workbench.title')}</h1>
+          <p className="cwwb-muted">{t('workbench.description')}</p>
+        </div>
         <div className="cwwb-actions">
           {reviewCount > 0 && (
             <button
@@ -728,7 +731,7 @@ function WorkbenchInstancePanel({
           {local.configured && localCanStart && (
             <form
               className="cwwb-fields"
-              onSubmit={(event) => {
+              onSubmit={async (event) => {
                 event.preventDefault()
                 if (pending) return
                 const payload = {
@@ -736,9 +739,10 @@ function WorkbenchInstancePanel({
                   background: multi,
                   ...(useModel ? { model: { provider, model: selectedModel } } : {}),
                 }
-                setLocalToken('')
                 if (canRestoreFocus(event.currentTarget)) localHeading.current?.focus()
-                void run((signal) => api.start(payload, signal, instanceId))
+                const response = await run((signal) => api.start(payload, signal, instanceId))
+                if (response)
+                  setLocalToken((current) => (current === payload.adminToken ? '' : current))
               }}
             >
               {!multi && localTokenFields}
@@ -1058,12 +1062,14 @@ function WorkbenchInstancePanel({
               )}
               <form
                 className="cwwb-fields"
-                onSubmit={(event) => {
+                onSubmit={async (event) => {
                   event.preventDefault()
                   if (bindingUnavailable || pending || confirmDisconnect) return
                   const payload = { url: connectedOrigin ?? remoteUrl, adminToken: remoteToken }
-                  setRemoteCredential(undefined)
-                  void run((signal) => api.saveRemote(payload, signal, instanceId))
+                  const response = await run((signal) =>
+                    api.saveRemote(payload, signal, instanceId),
+                  )
+                  if (response) setRemoteCredential(undefined)
                 }}
               >
                 <label>
@@ -1240,7 +1246,11 @@ const styles = `
 }
 .cwwb { overflow-wrap: anywhere; }
 .cwim-page > .cwwb { margin: 0; padding: 0; }
-.cwwb-card { display: grid; gap: 12px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: var(--cwi-radius); padding: 16px; }
+.cwwb-card { display: grid; gap: 12px; border: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2)); background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1)); border-radius: var(--cwi-card-radius); padding: 16px; }
+.cwwb-head { column-gap: 16px; }
+.cwwb-title { display: grid; gap: 4px; }
+.cwwb-picker > .cwwb-row { align-items: end; }
+.cwwb-picker > form { border-block-start: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2); padding-block-start: 12px; }
 .cwwb-picker-label { flex: 1 1 220px; display: grid; gap: 6px; }
 .cwwb-entry-info { inline-size: 100%; min-inline-size: 0; }
 .cwwb-entry-info summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }

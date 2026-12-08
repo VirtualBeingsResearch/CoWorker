@@ -24,7 +24,6 @@ export const conversationListStyles = `
 .cwi-list .cwi-row-body { position: relative; gap: 0; }
 .cwi-list .cwi-row-title { line-height: 20px; }
 .cwi-list .cwi-row-title bdi { font-weight: 500; }
-.cwi-list .cwi-row-button:has(.cwi-dot) .cwi-row-title bdi { font-weight: 600; }
 .cwi-list .cwi-row-title time {
   flex: 0 1 auto;
   max-inline-size: 40%;

@@ -11,7 +11,8 @@
 
 Open **Coworker IM** in the DSH sidebar. The conversation list brings together direct messages, groups,
 channels, Spaces, and voice rooms. As an independent human IM node, DSH can message CoWorker's `main`
-and exposed sprite actors. Open Pairing and **CoWorker Workbench** from the same panel.
+and exposed sprite actors. Open **Pairing** and **CoWorker Workbench** from the settings group in the
+chat sidebar or directly from **Plugins → Coworker IM** in DSH.
 A group opens to its message history, with text and attachments available in the composer at the
 bottom. Search messages from the header or open **Group details** to see announcements, members,
 and the management options available to your role.
@@ -49,8 +50,8 @@ Open **Coworker IM → Pairing** and exchange pairing bundles with **IM Network 
 CoWorker Admin. Obtain bundles through a trusted channel. Pairing steps are visible on first use.
 After importing, use the result card to open a chat and confirm the other node has imported this
 node’s bundle. Existing peers can exchange new bundles to update endpoints and advertised hosting
-support. Relay, peer routes, hosted rooms, and identity backup are in the disclosure below the
-pairing form.
+support. The **Node settings** section below the pairing form has separate controls for relay, peer routes,
+hosted rooms, and identity backup.
 
 ### Host retirement
 

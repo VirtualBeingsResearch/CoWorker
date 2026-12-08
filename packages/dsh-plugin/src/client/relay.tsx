@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import type { HumanImPeer, ImApi } from './api.js'
 import type { Translate } from './index.js'
 
@@ -6,26 +6,27 @@ type Props = { api: ImApi; peers: readonly HumanImPeer[]; t: Translate }
 type Status = { url: string | null }
 
 export function RelayPanel({ api, peers, t }: Props) {
-  const title = useId()
   const [selection, setSelection] = useState('')
   const nodeId = peers.some((entry) => entry.nodeId === selection) ? selection : peers[0]?.nodeId
   if (!nodeId) return null
   return (
-    <section aria-labelledby={title} className="cwim-card cwim-chat">
-      <h2 id={title}>{t('relay.title')}</h2>
-      <p className="cwim-muted">{t('relay.help')}</p>
-      <label className="cwim-field">
-        {t('chat.peer')}
-        <select value={nodeId} onChange={(event) => setSelection(event.currentTarget.value)}>
-          {peers.map((peer) => (
-            <option value={peer.nodeId} key={peer.nodeId}>
-              {peer.name || peer.nodeId}
-            </option>
-          ))}
-        </select>
-      </label>
-      <RelayForm key={nodeId} api={api} nodeId={nodeId} t={t} />
-    </section>
+    <details className="cwim-card cwim-backup">
+      <summary>{t('relay.title')}</summary>
+      <div className="cwim-compose">
+        <p className="cwim-muted">{t('relay.help')}</p>
+        <label className="cwim-field">
+          {t('chat.peer')}
+          <select value={nodeId} onChange={(event) => setSelection(event.currentTarget.value)}>
+            {peers.map((peer) => (
+              <option value={peer.nodeId} key={peer.nodeId}>
+                {peer.name || peer.nodeId}
+              </option>
+            ))}
+          </select>
+        </label>
+        <RelayForm key={nodeId} api={api} nodeId={nodeId} t={t} />
+      </div>
+    </details>
   )
 }
 

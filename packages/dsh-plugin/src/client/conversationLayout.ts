@@ -22,6 +22,11 @@ export const conversationStyles = `
 }
 .cwi-list-title h1 { font-size: 16px; line-height: 24px; }
 .cwi-search { display: block; }
+.cwi-tool-groups { display: grid; gap: 6px; }
+.cwi-tool-groups > nav + nav {
+  padding-block-start: 6px;
+  border-block-start: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2);
+}
 .cwi-actions {
   display: flex;
   flex-wrap: wrap;

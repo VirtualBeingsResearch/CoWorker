@@ -30,6 +30,7 @@ export function RoomSettings({
   localActor: { nodeId: string }
 }) {
   const [nickname, setNickname] = useState(alias)
+  const [aliasSaved, setAliasSaved] = useState(false)
   useEffect(() => setNickname(alias), [alias])
   return (
     <div className="cwr-stack">
@@ -62,19 +63,26 @@ export function RoomSettings({
           onSubmit={(event) => {
             event.preventDefault()
             setAlias(nickname.trim())
+            setAliasSaved(true)
           }}
         >
           <Label title={t('rooms.alias')}>
             <input
               value={nickname}
               maxLength={160}
-              onChange={(event) => setNickname(event.currentTarget.value)}
+              onChange={(event) => {
+                setNickname(event.currentTarget.value)
+                setAliasSaved(false)
+              }}
             />
           </Label>
           <p className="cwim-muted">{t('rooms.aliasHelp')}</p>
           <button className="cwim-button" type="submit">
             {t('rooms.save')}
           </button>
+          <p className="cwr-feedback" role="status">
+            {aliasSaved ? t('rooms.aliasSaved') : undefined}
+          </p>
         </form>
         {!room.archived && (
           <Confirm

@@ -112,6 +112,7 @@ export const roomEn = {
   'rooms.description': 'Description',
   'rooms.alias': 'Local room nickname',
   'rooms.aliasHelp': 'Visible only in this browser.',
+  'rooms.aliasSaved': 'Local room nickname saved.',
   'rooms.unreachable':
     'The host is temporarily unreachable. You can read synced messages and keep drafting.',
   'rooms.saved': 'Completed.',
@@ -435,6 +436,7 @@ export const roomZh: Record<keyof typeof roomEn, string> = {
   'rooms.description': '简介',
   'rooms.alias': '本地房间备注',
   'rooms.aliasHelp': '仅在当前浏览器中可见。',
+  'rooms.aliasSaved': '已保存本地房间备注。',
   'rooms.unreachable': '暂时无法连接托管节点。你仍可以阅读已同步的消息和编辑草稿。',
   'rooms.saved': '操作已完成。',
   'rooms.pending': '操作已排队，可在系统消息中查看结果。',
