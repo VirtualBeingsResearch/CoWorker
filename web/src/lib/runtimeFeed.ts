@@ -25,11 +25,10 @@ const EXPLORE_TOOLS = new Set([
   'visual_analyze',
 ])
 
-/**
- * 从日志流事件推断 agent 当前活动状态。
- * state: 'thinking' | 'sleeping' | 'communicating' | 'exploring' | 'idle'
- */
-export function activityStateFromEvents(events: RuntimeLogEvent[]): { state: string } {
+export type ActivityState = 'thinking' | 'sleeping' | 'communicating' | 'exploring' | 'idle'
+
+/** 从日志流事件推断 agent 当前活动状态。 */
+export function activityStateFromEvents(events: RuntimeLogEvent[]): { state: ActivityState } {
   if (events.length === 0) return { state: 'idle' }
 
   const resolved = new Set<string>()

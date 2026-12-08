@@ -111,6 +111,11 @@ group. It continues from the summary and provides:
 
 <p align="center"><sub>Runtime Analytics · Review resource usage, data confidence, and technical outcomes by a single day or date range.</sub></p>
 
+The public status avatar changes expression for standby, thinking, resting,
+communicating, and exploring. On desktop, its eyes follow the mouse within the
+portrait while it is awake. With reduced motion enabled, the avatar shows a still expression
+for the current state.
+
 The public status page continues to use a compact snapshot without daily
 details; its average-thinking card shows both the average duration and the
 average thinking tokens per call, with their share of output in the caption.

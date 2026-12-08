@@ -2505,7 +2505,6 @@ export const STATUS_ENGLISH_PHRASES: Record<string, string> = {
   '通信令牌': 'Communication token',
   '清除': 'Clear',
   '管理员已设置通信令牌。输入令牌后即可查看完整状态与用量。': 'An administrator has configured a communication token. Enter it to view full status and usage.',
-  '虚拟生命颜文字头像': 'Virtual-lifeform kaomoji avatar',
   '当前状态': 'Current state',
   '状态接口异常：{{error}}': 'Status endpoint error: {{error}}',
   '出生': 'Birth',

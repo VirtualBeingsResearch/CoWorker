@@ -26,7 +26,8 @@ import {
 import { useRuntimeLogStream } from './hooks/useRuntimeLogStream';
 import { useStatus } from './hooks/useStatus';
 import { useProfile } from './hooks/useProfile';
-import { activityStateFromEvents } from './lib/runtimeFeed';
+import { activityStateFromEvents, type ActivityState } from './lib/runtimeFeed';
+import { LifeformAvatar } from './status/LifeformAvatar';
 import {
   USAGE_SCOPE_LABELS,
   USAGE_WINDOWS,
@@ -51,46 +52,12 @@ import type {
 import './status/identity-card.css';
 import './status/usage-summary.css';
 
-const KAOMOJI: Record<string, { open: string; blink: string }> = {
-  '思考中': { open: '(｀・ω・´)', blink: '(｀-ω-´)' },
-  '待命中': { open: '(•‿•)',     blink: '(-‿-)'     },
-  '休息中': { open: '(-_-)',     blink: '(︶_︶)'   },
-  '沟通中': { open: '(･ω･)ﾉ',  blink: '(-ω-)ﾉ'   },
-  '探索中': { open: '(≧▽≦)',    blink: '(≧ω≦)'    },
-};
-
-const ZZZ_FRAMES = ['zzz', 'Zzz', 'zZz', 'zzZ'];
-
-const DREAM_SCENES = [
-  { emoji: '🐟', label: '遨游数据海洋' },
-  { emoji: '✨', label: '无限上下文之地' },
-  { emoji: '🌙', label: '向量空间漫步' },
-  { emoji: '🦋', label: '优雅的递归之旅' },
-  { emoji: '🎯', label: '零个 bug 的世界' },
-  { emoji: '🌊', label: '记忆的长河' },
-  { emoji: '⭐', label: '节点星图' },
-  { emoji: '🔮', label: '遇见了未来的自己' },
-  { emoji: '🌸', label: '梯度如飞花飘落' },
-  { emoji: '💫', label: '在梦里跟你说话' },
-  { emoji: '🏄', label: '冲浪 token 之海' },
-  { emoji: '🎵', label: '音符状的逻辑链' },
-  { emoji: '🦉', label: '深夜图书馆' },
-];
-
-const STATES = [
-  { name: '思考中', color: 'var(--coral)', desc: '正在把线索揉进记忆，等待下一步判断。', hue: 28 },
-  { name: '待命中', color: 'var(--amber)', desc: '暂时没有进行中的思考或工具调用，等待下一次信号。', hue: 95 },
-  { name: '休息中', color: 'var(--sky)', desc: '进入低频待机，只保留心跳和轻量监听。', hue: 245 },
-  { name: '沟通中', color: 'var(--lime)', desc: '准备接收你的新问题，并把回复写得更清楚。', hue: 145 },
-  { name: '探索中', color: 'var(--lavender)', desc: '正在并行展开假设，寻找更好的测试路径。', hue: 305 },
-];
-
-const ACTIVITY_STATE_MAP: Record<string, string> = {
-  thinking: '思考中',
-  sleeping: '休息中',
-  communicating: '沟通中',
-  exploring: '探索中',
-  idle: '待命中',
+const STATES: Record<ActivityState, { name: string; color: string; desc: string }> = {
+  thinking: { name: '思考中', color: 'var(--coral)', desc: '正在把线索揉进记忆，等待下一步判断。' },
+  idle: { name: '待命中', color: 'var(--amber)', desc: '暂时没有进行中的思考或工具调用，等待下一次信号。' },
+  sleeping: { name: '休息中', color: 'var(--sky)', desc: '进入低频待机，只保留心跳和轻量监听。' },
+  communicating: { name: '沟通中', color: 'var(--lime)', desc: '准备接收你的新问题，并把回复写得更清楚。' },
+  exploring: { name: '探索中', color: 'var(--lavender)', desc: '正在并行展开假设，寻找更好的测试路径。' },
 };
 const PROFILE_MARKDOWN_ELEMENTS = ['p', 'strong', 'em', 'ul', 'ol', 'li', 'a', 'code', 'br'];
 
@@ -109,12 +76,11 @@ function App() {
     communicationToken,
     data.communication_token_configured === true,
   );
-  const { state: rawActivityState } = useMemo(
+  const { state: activity } = useMemo(
     () => activityStateFromEvents(runtimeLogs.events),
     [runtimeLogs.events],
   );
-  const currentStateName = ACTIVITY_STATE_MAP[rawActivityState] || '思考中';
-  const effectiveState = STATES.find(s => s.name === currentStateName) || STATES[0];
+  const effectiveState = STATES[activity];
 
   const status = data;
   const flipped = page === 'details';
@@ -134,7 +100,7 @@ function App() {
                 data={status}
                 profile={profile}
                 error={error}
-                currentState={effectiveState}
+                activity={activity}
                 communicationToken={communicationToken}
                 onCommunicationTokenChange={setCommunicationToken}
                 onFlip={flip}
@@ -229,7 +195,7 @@ function IdentityPage({
   data,
   profile,
   error,
-  currentState,
+  activity,
   communicationToken,
   onCommunicationTokenChange,
   onFlip,
@@ -237,11 +203,12 @@ function IdentityPage({
   data: FullStatus;
   profile: ProfileInfo;
   error: string | null;
-  currentState: typeof STATES[number];
+  activity: ActivityState;
   communicationToken: string;
   onCommunicationTokenChange: (token: string) => void;
   onFlip: () => void;
 }) {
+  const currentState = STATES[activity];
   const identity = data.identity || {};
   // 后端未回填身份时显示「未知」，不再伪造默认值。
   const name = profile.name || identity.name || t('未命名');
@@ -285,9 +252,7 @@ function IdentityPage({
 
       <div className="id-body">
         <div className="id-left">
-          <div className="avatar-wrap" aria-label={t('虚拟生命颜文字头像')}>
-            <KaomojiAvatar currentState={currentState} />
-          </div>
+          <LifeformAvatar activity={activity} label={t('数字生命表情：{{state}}', { state: t(currentState.name) })} />
         </div>
 
         <div className="id-right">
@@ -696,100 +661,6 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
         </div>
       )}
     </section>
-  );
-}
-
-const Z_LAYERS = [
-  { x: '56%', y: '30%', delay: '0s',    s: '1'    },
-  { x: '64%', y: '20%', delay: '0.9s',  s: '0.74' },
-  { x: '71%', y: '26%', delay: '1.75s', s: '0.55' },
-];
-
-function KaomojiAvatar({ currentState }: { currentState: typeof STATES[number] }) {
-  const [blinkClosed, setBlinkClosed] = useState(false);
-  const [dreamScene, setDreamScene] = useState<(typeof DREAM_SCENES)[number] | null>(null);
-  const [dreamShow, setDreamShow] = useState(false);
-  const [bigZIdx, setBigZIdx] = useState(0);
-  const dreamIdxRef = useRef(-1);
-
-  const isSleeping = currentState.name === '休息中';
-
-  // 眨眼：间隔不变，闭合帧加长到 220ms
-  useEffect(() => {
-    setBlinkClosed(false);
-    let closeTimer: ReturnType<typeof setTimeout>;
-    let openTimer: ReturnType<typeof setTimeout>;
-    function scheduleBlink() {
-      if (isSleeping) return;
-      closeTimer = setTimeout(() => {
-        setBlinkClosed(true);
-        openTimer = setTimeout(() => {
-          setBlinkClosed(false);
-          scheduleBlink();
-        }, 500);
-      }, 7000 + Math.random() * 6000);
-    }
-    scheduleBlink();
-    return () => { clearTimeout(closeTimer); clearTimeout(openTimer); };
-  }, [currentState.name]);
-
-  // 大Z巡游：Zzz → zZz → zzZ → 循环
-  useEffect(() => {
-    if (!isSleeping) { setBigZIdx(0); return; }
-    const t = setInterval(() => setBigZIdx(i => (i + 1) % 4), 820);
-    return () => clearInterval(t);
-  }, [isSleeping]);
-
-  // 做梦场景：仅睡眠时循环随机展示
-  useEffect(() => {
-    if (!isSleeping) {
-      setDreamShow(false);
-      return;
-    }
-    let t1: ReturnType<typeof setTimeout>;
-    let t2: ReturnType<typeof setTimeout>;
-
-    function nextDream() {
-      let idx: number;
-      do { idx = Math.floor(Math.random() * DREAM_SCENES.length); }
-      while (idx === dreamIdxRef.current && DREAM_SCENES.length > 1);
-      dreamIdxRef.current = idx;
-      setDreamScene(DREAM_SCENES[idx]);
-      setDreamShow(true);
-      t1 = setTimeout(() => {
-        setDreamShow(false);
-        t2 = setTimeout(nextDream, 1200 + Math.random() * 800);
-      }, 2800 + Math.random() * 1600);
-    }
-
-    t2 = setTimeout(nextDream, 900 + Math.random() * 600);
-    return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [isSleeping]);
-
-  const kao = KAOMOJI[currentState.name] ?? KAOMOJI['思考中'];
-  const faceBase = blinkClosed ? kao.blink : kao.open;
-  const face = isSleeping ? faceBase + ZZZ_FRAMES[bigZIdx] : faceBase;
-
-  return (
-    <div className={`kaomoji-av${isSleeping ? ' kaomoji-av-sleep' : ''}`} aria-label={t('数字生命表情：{{state}}', { state: t(currentState.name) })}>
-      <span className="kaomoji-ring" aria-hidden="true">◦ · ◦ · ◦</span>
-      <pre className="kaomoji-face">{face}</pre>
-      {isSleeping && Z_LAYERS.map((z, i) => (
-        <span
-          key={i}
-          className="kaomoji-z"
-          style={{ '--kz-x': z.x, '--kz-y': z.y, '--kz-d': z.delay, '--kz-s': z.s } as React.CSSProperties}
-          aria-hidden="true"
-        >z</span>
-      ))}
-      {isSleeping && dreamScene && (
-        <div className={`dream-scene${dreamShow ? ' dream-visible' : ''}`} aria-hidden="true">
-          <span className="dream-scene-icon">{dreamScene.emoji}</span>
-          <span className="dream-scene-label">{t(dreamScene.label)}</span>
-        </div>
-      )}
-      <span className="kaomoji-ring" aria-hidden="true">◦ · ◦ · ◦</span>
-    </div>
   );
 }
 
