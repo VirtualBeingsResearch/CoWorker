@@ -1,3 +1,5 @@
+import { SettingsRow } from '@coworker/ui/patterns'
+import { Button, Input, Select } from '@coworker/ui/primitives'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { HumanImPeer, ImApi } from './api.js'
 import type { Translate } from './index.js'
@@ -14,16 +16,15 @@ export function RelayPanel({ api, peers, t }: Props) {
       <summary>{t('relay.title')}</summary>
       <div className="cwim-compose">
         <p className="cwim-muted">{t('relay.help')}</p>
-        <label className="cwim-field">
-          {t('chat.peer')}
-          <select value={nodeId} onChange={(event) => setSelection(event.currentTarget.value)}>
-            {peers.map((peer) => (
-              <option value={peer.nodeId} key={peer.nodeId}>
-                {peer.name || peer.nodeId}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SettingsRow className="cwim-field" label={t('chat.peer')}>
+          <Select
+            value={nodeId}
+            onChange={(nextValue) => setSelection(nextValue)}
+            options={[
+              ...peers.map((peer) => ({ value: peer.nodeId, label: peer.name || peer.nodeId })),
+            ]}
+          />
+        </SettingsRow>
         <RelayForm key={nodeId} api={api} nodeId={nodeId} t={t} />
       </div>
     </details>
@@ -89,19 +90,17 @@ function RelayForm({ api, nodeId, t }: Omit<Props, 'peers'> & { nodeId: string }
         </p>
       )}
       <div className="cwim-grid">
-        <label className="cwim-field">
-          {t('relay.url')}
-          <input
+        <SettingsRow className="cwim-field" label={t('relay.url')}>
+          <Input
             type="url"
             value={url}
             onChange={(event) => setUrl(event.currentTarget.value)}
             maxLength={1024}
             required
           />
-        </label>
-        <label className="cwim-field">
-          {t('relay.token')}
-          <input
+        </SettingsRow>
+        <SettingsRow className="cwim-field" label={t('relay.token')}>
+          <Input
             type="password"
             autoComplete="new-password"
             value={token}
@@ -109,25 +108,16 @@ function RelayForm({ api, nodeId, t }: Omit<Props, 'peers'> & { nodeId: string }
             maxLength={80}
             required
           />
-        </label>
+        </SettingsRow>
       </div>
       <div className="cwim-compose-footer">
-        <button
-          className="cwim-button cwim-primary"
-          type="submit"
-          disabled={busy || !url.trim() || !token.trim()}
-        >
+        <Button variant="primary" type="submit" disabled={busy || !url.trim() || !token.trim()}>
           {t('relay.save')}
-        </button>
+        </Button>
         {status?.url && (
-          <button
-            className="cwim-button"
-            type="button"
-            disabled={busy}
-            onClick={() => void update()}
-          >
+          <Button disabled={busy} onClick={() => void update()}>
             {t('relay.remove')}
-          </button>
+          </Button>
         )}
         {error && (
           <p role="alert" className="cwim-error">

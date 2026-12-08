@@ -265,6 +265,7 @@ const entries = {
   'workbench.entrySource.bundled': ['Bundled runtime', '随插件安装'],
   'workbench.entrySource.workspace': ['Workspace build', '工作区构建'],
   'workbench.entrySource.installed': ['Installed CLI', '已安装 CLI'],
+  'workbench.dangerZone': ['Danger zone', '危险操作'],
   'workbench.removeInstance': ['Remove instance', '移除实例'],
   'workbench.confirmRemoveLocal': [
     'Remove {name} from Workbench? Local data and IM pairings will be retained.',

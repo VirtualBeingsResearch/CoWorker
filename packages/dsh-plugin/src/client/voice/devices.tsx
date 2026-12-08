@@ -1,3 +1,4 @@
+import { Select } from '@coworker/ui/primitives'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 export type VoiceDeviceLabel =
@@ -43,7 +44,8 @@ export function VoiceDevices({
   const [open, setOpen] = useState(false)
   const [devices, setDevices] = useState<MediaDeviceInfo[]>()
   const [failed, setFailed] = useState(false)
-  const restoreFocus = useRef<HTMLSelectElement | null>(null)
+  const restoreFocus = useRef<HTMLInputElement | null>(null)
+  const controls = useRef(new Map<MediaDeviceKind, HTMLInputElement>())
   const outputSupported = typeof HTMLMediaElement.prototype.setSinkId === 'function'
   const media = navigator.mediaDevices
   useEffect(() => {
@@ -101,29 +103,32 @@ export function VoiceDevices({
             return (
               <label key={kind}>
                 <span>{t(deviceLabels[kind])}</span>
-                <select
+                <Select
                   value={value}
                   disabled={loading || disabled}
-                  onChange={(event) => {
-                    if (loading || disabled) return
-                    const control = event.currentTarget
-                    restoreFocus.current =
-                      control.ownerDocument.activeElement === control ? control : null
-                    choose(kind, control.value)
+                  triggerRef={(control) => {
+                    if (control) controls.current.set(kind, control)
+                    else controls.current.delete(kind)
                   }}
-                >
-                  <option value="">{t('voice.deviceDefault')}</option>
-                  {value && !options.some((device) => device.deviceId === value) && (
-                    <option value={value} disabled>
-                      {t('voice.deviceUnavailable')}
-                    </option>
-                  )}
-                  {options.map((device, index) => (
-                    <option key={device.deviceId} value={device.deviceId}>
-                      {device.label || t('voice.deviceUnnamed', { number: String(index + 1) })}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(id) => {
+                    if (loading || disabled) return
+                    const control = controls.current.get(kind)
+                    restoreFocus.current =
+                      control && control.ownerDocument.activeElement === control ? control : null
+                    choose(kind, id)
+                  }}
+                  options={[
+                    { value: '', label: t('voice.deviceDefault') },
+                    ...(value && !options.some((device) => device.deviceId === value)
+                      ? [{ value, label: t('voice.deviceUnavailable'), disabled: true }]
+                      : []),
+                    ...options.map((device, index) => ({
+                      value: device.deviceId,
+                      label:
+                        device.label || t('voice.deviceUnnamed', { number: String(index + 1) }),
+                    })),
+                  ]}
+                />
               </label>
             )
           })}

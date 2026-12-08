@@ -1,3 +1,4 @@
+import { Button, Input, Select } from '@coworker/ui/primitives'
 import { useState } from 'react'
 import { Confirm, Feedback, Label } from './ui.js'
 import {
@@ -77,32 +78,29 @@ export function ChildSpaceBinding({
         <p className="cwim-muted">{t('rooms.management.pairing')}</p>
         {!parent && spaces.length > 0 && (
           <Label title={t('rooms.management.knownSpace')}>
-            <select
+            <Select
               value={selectedSpace ? keyOf(selectedSpace) : ''}
               disabled={pending}
-              onChange={(event) => {
-                const space = spaces.find(
-                  (candidate) => keyOf(candidate) === event.currentTarget.value,
-                )
+              onChange={(nextValue) => {
+                const space = spaces.find((candidate) => keyOf(candidate) === nextValue)
                 setSpaceId(space?.room_id ?? '')
                 setSpaceHost(space?.host_node_id ?? '')
                 setBindingId('')
                 setClipboardStatus(undefined)
               }}
-            >
-              <option value="">{t('rooms.management.manualSpace')}</option>
-              {spaces.map((space) => (
-                <option
-                  key={keyOf(space)}
-                  value={keyOf(space)}
-                >{`${space.name} · ${space.host_node_id}`}</option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: t('rooms.management.manualSpace') },
+                ...spaces.map((space) => ({
+                  value: keyOf(space),
+                  label: `${space.name} · ${space.host_node_id}`,
+                })),
+              ]}
+            />
           </Label>
         )}
         <div className="cwr-grid">
           <Label title={t('rooms.management.spaceId')}>
-            <input
+            <Input
               value={parent?.room_id ?? spaceId}
               readOnly={Boolean(parent) || pending}
               maxLength={160}
@@ -115,7 +113,7 @@ export function ChildSpaceBinding({
             />
           </Label>
           <Label title={t('rooms.management.spaceHost')}>
-            <input
+            <Input
               value={parent?.host_node_id ?? spaceHost}
               readOnly={Boolean(parent) || pending}
               maxLength={160}
@@ -130,14 +128,9 @@ export function ChildSpaceBinding({
         </div>
         <div className="cwr-row">
           {parent ? (
-            <button
-              type="button"
-              className="cwim-button"
-              disabled={pending}
-              onClick={() => void bind()}
-            >
+            <Button type="button" disabled={pending} onClick={() => void bind()}>
               {t('rooms.management.showToken')}
-            </button>
+            </Button>
           ) : (
             <Confirm
               label={t('rooms.management.bind')}
@@ -160,16 +153,15 @@ export function ChildSpaceBinding({
         {bindingId && (
           <>
             <Label title={t('rooms.management.bindingId')}>
-              <input
+              <Input
                 value={bindingId}
                 readOnly
                 spellCheck={false}
                 onFocus={(event) => event.currentTarget.select()}
               />
             </Label>
-            <button
+            <Button
               type="button"
-              className="cwim-button"
               onClick={() => {
                 void (async () => {
                   try {
@@ -182,7 +174,7 @@ export function ChildSpaceBinding({
               }}
             >
               {t('rooms.management.copy')}
-            </button>
+            </Button>
             {clipboardStatus && (
               <Feedback
                 text={t(
@@ -282,14 +274,9 @@ export function CrossHostManagement({
                     : 'rooms.management.unknown',
             )}
           />
-          <button
-            type="button"
-            className="cwim-button"
-            disabled={pending}
-            onClick={() => void refresh()}
-          >
+          <Button type="button" disabled={pending} onClick={() => void refresh()}>
             {t(pending ? 'rooms.working' : 'rooms.management.refresh')}
-          </button>
+          </Button>
         </div>
         {status?.applied && (
           <div className="cwr-row">
@@ -310,7 +297,7 @@ export function CrossHostManagement({
           }}
         >
           <Label title={t('rooms.management.bindingId')}>
-            <input
+            <Input
               type="password"
               autoComplete="off"
               value={bindingId}
@@ -320,13 +307,9 @@ export function CrossHostManagement({
               onChange={(event) => setBindingId(event.currentTarget.value)}
             />
           </Label>
-          <button
-            type="submit"
-            className="cwim-button"
-            disabled={pending || !bindingPattern.test(bindingId.trim())}
-          >
+          <Button type="submit" disabled={pending || !bindingPattern.test(bindingId.trim())}>
             {t('rooms.management.enable')}
-          </button>
+          </Button>
         </form>
         {(status?.managed || !status) && (
           <Confirm

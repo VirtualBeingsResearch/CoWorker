@@ -33,18 +33,20 @@ const [host, client] = await Promise.all([
     target: 'chrome120',
     format: 'cjs',
     jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime'],
+    external: ['react', 'react/jsx-runtime', 'react-dom'],
     outfile: 'dist/client.js',
   }),
 ])
 const hostJs = host.outputFiles.find((file) => path.basename(file.path) === 'index.js')
 const clientJs = client.outputFiles.find((file) => path.basename(file.path) === 'client.js')
-if (!hostJs || !clientJs) throw new Error('Missing DSH Host or Client build output')
+const clientCss = client.outputFiles.find((file) => path.basename(file.path) === 'client.css')
+if (!hostJs || !clientJs || !clientCss) throw new Error('Missing DSH Host or Client build output')
 const clientCode = `window.__ModuleLoader__.load({
   id: ${JSON.stringify(manifest.name)},
   factory(require) {
     const module = { exports: {} };
     const exports = module.exports;
+    const __COWORKER_UI_CSS__ = ${JSON.stringify(clientCss.text)};
 ${clientJs.text}
     return module.exports;
   },
@@ -115,6 +117,10 @@ try {
     writeFile(path.join(bundle, 'dist', 'client.js'), clientCode),
     writeFile(path.join(bundle, 'dist', 'icon.png'), icon),
     writeFile(path.join(bundle, 'package.json'), `${JSON.stringify(bundleManifest, null, 2)}\n`),
+    copyFile(
+      path.join(workspace, 'packages/ui/THIRD_PARTY_NOTICES.md'),
+      path.join(bundle, 'THIRD_PARTY_NOTICES.md'),
+    ),
     ...['cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'README.md'].map((file) =>
       copyFile(path.join(root, file), path.join(bundle, file)),
     ),

@@ -9,6 +9,11 @@ function read(path: string) {
 
 const files = readdirSync(src, { recursive: true, encoding: 'utf8' })
 const componentCss = files.filter((file) => file.endsWith('.module.css'))
+const pluginCss = new URL('../../dsh-plugin/src/client/', src)
+const pluginModules = readdirSync(pluginCss, { recursive: true, encoding: 'utf8' })
+  .filter((file) => file.endsWith('.module.css'))
+  .map((file) => `../../dsh-plugin/src/client/${file.replaceAll('\\', '/')}`)
+const guardedCss = [...componentCss, ...pluginModules]
 
 function rules(source: string) {
   const stack: string[] = []
@@ -38,48 +43,75 @@ it('defines the same semantic aliases for standalone Web and the DSH slot', () =
 
 it('keeps component colors and theme selectors in the token layer', () => {
   expect(componentCss.length).toBeGreaterThan(0)
-  for (const file of componentCss) {
+  for (const file of guardedCss) {
     expect(read(file), file).not.toMatch(
       /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(|\[data-cw-(?:theme|color)[=\]]|prefers-color-scheme/i,
     )
   }
 })
 
-it('uses the radius scale and keeps circles round', () => {
-  for (const file of componentCss) {
-    for (const { body } of rules(read(file))) {
-      const radius = body.match(/border-radius\s*:\s*([^;]+)/)?.[1]?.trim()
-      if (!radius) continue
-      expect(radius, file).toMatch(
-        /^(?:0|(?:50|100)%|999px|calc\(.+\)|var\(--cw-radius-(?:xs|sm|md|lg|xl|panel)\))$/,
-      )
-      if (/^(?:50|100)%$|^999px$/.test(radius))
-        expect(body, file).toMatch(/corner-shape\s*:\s*round/)
+it('uses the shared radius scale', () => {
+  for (const file of guardedCss) {
+    for (const { body, selector } of rules(read(file))) {
+      for (const [, radius] of body.matchAll(
+        /border(?:-(?:start|end)-(?:start|end))?-radius\s*:\s*([^;]+)/g,
+      )) {
+        expect(radius.trim(), `${file}: ${selector}`).toMatch(
+          /^(?:0|inherit|(?:50|100)%|999px|calc\(.+\)|var\(--cw-radius-(?:xs|sm|md|lg|xl|panel)\))$/,
+        )
+      }
     }
   }
 })
 
-it('uses a single hairline or elevation for neutral outlines', () => {
-  for (const file of componentCss) {
-    for (const { body } of rules(read(file))) {
+it('keeps circles and pills round', () => {
+  for (const file of guardedCss) {
+    for (const { body, selector } of rules(read(file))) {
+      if (/border-radius\s*:\s*(?:(?:50|100)%|999px)\s*;/.test(body)) {
+        expect(body, `${file}: ${selector}`).toMatch(/corner-shape\s*:\s*round/)
+      }
+    }
+  }
+})
+
+it('uses hairlines for neutral outlines', () => {
+  for (const file of guardedCss) {
+    for (const { body, selector } of rules(read(file))) {
       for (const [, declaration = ''] of body.matchAll(/\bborder(?:-[\w-]+)?\s*:\s*([^;]+)/g)) {
-        if (declaration.includes('solid') && declaration.includes('--cw-alias-border')) {
-          expect(declaration, file).toContain('var(--cw-hairline-width)')
+        if (declaration.includes('solid') && /--cw-alias-(?:card-)?border/.test(declaration)) {
+          expect(declaration, `${file}: ${selector}`).toContain('var(--cw-hairline-width)')
         }
       }
-      if (/box-shadow\s*:\s*var\(--cw-elevation-/.test(body))
-        expect(body, file).toMatch(/\bborder\s*:\s*0\s*;/)
     }
   }
 })
 
-it('limits weight and scopes hover to devices with a hover pointer', () => {
-  for (const file of componentCss) {
-    for (const { selector, body, media } of rules(read(file))) {
-      if (selector.includes(':hover'))
-        expect(media.join(' '), file).toMatch(/@media\s*\(hover:\s*hover\)/)
-      for (const [, weight] of body.matchAll(/font-weight\s*:\s*(\d+)/g))
-        expect(Number(weight), file).toBeLessThanOrEqual(500)
+it('uses elevation without adding a redundant neutral border', () => {
+  for (const file of guardedCss) {
+    for (const { body, selector } of rules(read(file))) {
+      if (/box-shadow\s*:\s*var\(--cw-elevation-/.test(body)) {
+        expect(body, `${file}: ${selector}`).toMatch(/\bborder\s*:\s*0\s*;/)
+      }
+    }
+  }
+})
+
+it('gates hover styles on hover-capable devices', () => {
+  for (const file of guardedCss) {
+    for (const { selector, media } of rules(read(file))) {
+      if (selector.includes(':hover')) {
+        expect(media.join(' '), `${file}: ${selector}`).toMatch(/@media\s*\(hover:\s*hover\)/)
+      }
+    }
+  }
+})
+
+it('limits component font weights to 500', () => {
+  for (const file of guardedCss) {
+    for (const { body, selector } of rules(read(file))) {
+      for (const [, weight] of body.matchAll(/font-weight\s*:\s*(\d+|bold(?:er)?)\b/g)) {
+        expect(Number(weight), `${file}: ${selector}`).toBeLessThanOrEqual(500)
+      }
     }
   }
 })

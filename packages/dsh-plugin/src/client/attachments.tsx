@@ -1,3 +1,4 @@
+import { Button } from '@coworker/ui/primitives'
 import { useEffect, useRef, useState } from 'react'
 import { MAX_ROOM_FILE_BYTES, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH } from '../wire.js'
 import type { AttachmentRef, RoomsPanelProps } from './rooms/types.js'
@@ -141,21 +142,15 @@ function AttachmentDownload({
           </a>
         )}
         {state !== 'ready' && state !== 'active' && (
-          <button className="cwim-button" type="button" onClick={() => void start()}>
+          <Button onClick={() => void start()}>
             {t(
               state === 'paused' || state === 'error' ? 'attachment.resume' : 'attachment.download',
             )}
-          </button>
+          </Button>
         )}
-        {state === 'active' && (
-          <button className="cwim-button" type="button" onClick={() => stop(true)}>
-            {t('attachment.pause')}
-          </button>
-        )}
+        {state === 'active' && <Button onClick={() => stop(true)}>{t('attachment.pause')}</Button>}
         {(state === 'active' || state === 'paused') && (
-          <button className="cwim-button" type="button" onClick={() => stop(false)}>
-            {t('attachment.cancel')}
-          </button>
+          <Button onClick={() => stop(false)}>{t('attachment.cancel')}</Button>
         )}
       </div>
       {state === 'error' && (

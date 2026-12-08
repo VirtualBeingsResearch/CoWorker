@@ -1,3 +1,5 @@
+import { SettingsRow } from '@coworker/ui/patterns'
+import { Button, Select } from '@coworker/ui/primitives'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { HumanImIdentity, HumanImPeer, ImApi } from './api.js'
 import type { Translate } from './index.js'
@@ -85,79 +87,58 @@ export function PeerRoutes({
                 </>
               )}
             </span>
-            <button
-              type="button"
-              className="cwim-button"
-              disabled={busy}
-              onClick={() => void save({ ...route, nextHopNodeId: null })}
-            >
+            <Button disabled={busy} onClick={() => void save({ ...route, nextHopNodeId: null })}>
               {t('route.remove')}
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
       <form className="cwim-compose" onSubmit={submit}>
         <div className="cwim-grid">
-          <label className="cwim-field">
-            {t('route.origin')}
-            <select
+          <SettingsRow className="cwim-field" label={t('route.origin')}>
+            <Select
               value={origin}
-              onChange={(event) => {
-                setOrigin(event.currentTarget.value)
+              onChange={(nextValue) => {
+                setOrigin(nextValue)
                 setTarget('')
                 setNextHop('')
               }}
-            >
-              <option value={local.nodeId}>{t('route.local')}</option>
-              {peers.map(({ nodeId }) => (
-                <option key={nodeId} value={nodeId}>
-                  {label(nodeId)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="cwim-field">
-            {t('route.target')}
-            <select
+              options={[
+                { value: local.nodeId, label: t('route.local') },
+                ...peers.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
+              ]}
+            />
+          </SettingsRow>
+          <SettingsRow className="cwim-field" label={t('route.target')}>
+            <Select
               value={target}
               required
-              onChange={(event) => {
-                setTarget(event.currentTarget.value)
+              onChange={(nextValue) => {
+                setTarget(nextValue)
                 setNextHop('')
               }}
-            >
-              <option value="">{t('route.select')}</option>
-              {destinations.map(({ nodeId }) => (
-                <option key={nodeId} value={nodeId}>
-                  {label(nodeId)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="cwim-field">
-            {t('route.next')}
-            <select
+              options={[
+                { value: '', label: t('route.select') },
+                ...destinations.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
+              ]}
+            />
+          </SettingsRow>
+          <SettingsRow className="cwim-field" label={t('route.next')}>
+            <Select
               value={nextHop}
               required
-              onChange={(event) => setNextHop(event.currentTarget.value)}
-            >
-              <option value="">{t('route.select')}</option>
-              {hops.map(({ nodeId }) => (
-                <option key={nodeId} value={nodeId}>
-                  {label(nodeId)}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={(nextValue) => setNextHop(nextValue)}
+              options={[
+                { value: '', label: t('route.select') },
+                ...hops.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
+              ]}
+            />
+          </SettingsRow>
         </div>
         <div className="cwim-compose-footer">
-          <button
-            type="submit"
-            className="cwim-button cwim-primary"
-            disabled={busy || !target || !nextHop}
-          >
+          <Button type="submit" variant="primary" disabled={busy || !target || !nextHop}>
             {t('route.save')}
-          </button>
+          </Button>
           {error && (
             <p role="alert" className="cwim-error">
               {t(`route.${error}`)}

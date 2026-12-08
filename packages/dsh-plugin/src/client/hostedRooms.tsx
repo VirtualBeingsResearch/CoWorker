@@ -1,3 +1,4 @@
+import { Button } from '@coworker/ui/primitives'
 import { useEffect, useRef, useState } from 'react'
 import type { Translate } from './index.js'
 import { hostedRoomState, type HostedRoom } from './hostedRoomsState.js'
@@ -124,9 +125,7 @@ export function HostedRoomsPanel({
   return (
     <section className="cwr-section" aria-label={t('hostedRooms.title')}>
       <div className="cwr-row">
-        <button
-          type="button"
-          className="cwim-button"
+        <Button
           disabled={list.loading || busy}
           onClick={() => {
             setRetirement(undefined)
@@ -134,7 +133,7 @@ export function HostedRoomsPanel({
           }}
         >
           {t(list.loading ? 'refreshing' : 'rooms.refresh')}
-        </button>
+        </Button>
       </div>
       {list.loading && !list.rooms && <Feedback text={t('refreshing')} />}
       {(list.failed || (!list.loading && list.rooms?.length === 0)) && (

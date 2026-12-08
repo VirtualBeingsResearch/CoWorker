@@ -1,0 +1,146 @@
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { expect, it } from 'vitest'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const repo = path.resolve(here, '../../..')
+const web = path.join(repo, 'web')
+const requireCore = createRequire(path.join(repo, 'packages/core/package.json'))
+const { chromium } = requireCore('playwright')
+const ready =
+  existsSync(chromium.executablePath()) &&
+  existsSync(path.join(web, 'node_modules/react-dom/client.js'))
+
+// A minimal DSH client context mounts each registered slot into its own React root.
+const mountSlots = `
+import * as React from 'react'
+import * as Jsx from 'react/jsx-runtime'
+import * as ReactDOM from 'react-dom'
+import { createRoot } from 'react-dom/client'
+const runtime = { react: React, 'react/jsx-runtime': Jsx, 'react-dom': ReactDOM }
+window.__ModuleLoader__ = {
+  load({ factory }) {
+    const { apply } = factory((name) => runtime[name])
+    const entries = new Map()
+    apply({
+      connection: { rpc: () => new Promise(() => {}) },
+      layout: {},
+      locale: { register: () => () => {}, bind: () => (key) => key, getLocale: () => ({ active: 'en' }) },
+      effect: (setup) => setup(),
+      slots: {
+        inject: (_, setup) => setup(),
+        register({ name }, component) {
+          entries.set(name, component)
+          return () => entries.delete(name)
+        },
+      },
+    })
+    for (const [slot, name] of [['main', 'main'], ['settings', 'plugins.bundle.config']]) {
+      const root = createRoot(document.getElementById(slot))
+      root.render(React.createElement(entries.get(name), { view: 'page', t: (key) => key }))
+      document.addEventListener('unmount-' + slot, () => root.unmount())
+    }
+  },
+}
+`
+
+it.skipIf(!ready)(
+  'scopes the compiled layout CSS to its mounted slots and preserves the responsive cascade',
+  async () => {
+    const [host, client] = await Promise.all([
+      build({ stdin: { contents: mountSlots, resolveDir: web }, bundle: true, write: false }),
+      build({
+        entryPoints: [path.join(here, '../src/client/index.tsx')],
+        bundle: true,
+        jsx: 'automatic',
+        target: 'chrome120',
+        format: 'cjs',
+        external: ['react', 'react/jsx-runtime', 'react-dom'],
+        outfile: path.join(here, 'slot-layout.js'),
+        write: false,
+      }),
+    ])
+    const css = client.outputFiles.find((file) => file.path.endsWith('.css'))!.text
+    const js = client.outputFiles.find((file) => file.path.endsWith('.js'))!.text
+    const artifact = `window.__ModuleLoader__.load({ factory(require) {
+      const module = { exports: {} }
+      const exports = module.exports
+      const __COWORKER_UI_CSS__ = ${JSON.stringify(css)}
+      ${js}
+      return module.exports
+    } })`
+    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    try {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
+      await page.setContent(
+        '<div class="cwi-list" id="outside"></div><div id="main"></div><div id="settings"></div>',
+      )
+      await page.addScriptTag({ content: host.outputFiles[0]!.text })
+      await page.addScriptTag({ content: artifact })
+      const main = page.locator('[data-cw-slot="main"]')
+      const settings = page.locator('[data-cw-slot="settings"]')
+      await main.waitFor()
+      await settings.waitFor()
+      const layout = await page.evaluate(() => {
+        const fixture = `<div class="cwim cwi-shell" data-mobile-view="list">
+          <div class="cwi-list-pane"><ul class="cwi-list"><li><div class="cwi-row-controls">
+            <button class="cwi-row-button" aria-current="page">row</button>
+          </div></li></ul></div>
+          <div class="cwi-main"><div class="cwim-voice">call</div><div class="cwwb-command">Workbench</div></div>
+        </div>`
+        const collect = (slot: string) => {
+          const root = document.querySelector<HTMLElement>(`[data-cw-slot="${slot}"]`)!
+          root.insertAdjacentHTML('beforeend', fixture)
+          root.style.setProperty('--dsw-alias-interactive-bg-active', 'rgb(30, 45, 60)')
+          const computed = (selector: string) => getComputedStyle(root.querySelector(selector)!)
+          return {
+            styles: root.querySelectorAll('style').length,
+            list: computed('.cwi-list').display,
+            row: computed('.cwi-row-button').minBlockSize,
+            selected: computed('.cwi-row-controls').backgroundColor,
+            voice: computed('.cwim-voice').display,
+            workbench: computed('.cwwb-command').display,
+          }
+        }
+        return {
+          outside: getComputedStyle(document.querySelector('#outside')!).display,
+          main: collect('main'),
+          settings: collect('settings'),
+        }
+      })
+      expect(layout.outside).toBe('block')
+      expect(layout.main).toEqual({
+        styles: 1,
+        list: 'grid',
+        row: '52px',
+        selected: 'rgb(30, 45, 60)',
+        voice: 'grid',
+        workbench: 'grid',
+      })
+      expect(layout.settings).toMatchObject({
+        styles: 1,
+        list: 'block',
+        voice: 'block',
+        workbench: 'block',
+      })
+
+      await page.setViewportSize({ width: 390, height: 800 })
+      const detail = main.locator('.cwi-main')
+      await detail.waitFor({ state: 'hidden' })
+      await main.locator('.cwi-shell').evaluate((element: HTMLElement) => {
+        element.dataset.mobileView = 'detail'
+      })
+      await detail.waitFor({ state: 'visible' })
+      await page.evaluate(() => document.dispatchEvent(new Event('unmount-main')))
+      await main.waitFor({ state: 'detached' })
+      expect(await settings.locator('style').count()).toBe(1)
+      expect(await page.locator('head style').count()).toBe(0)
+    } finally {
+      await browser.close()
+    }
+  },
+  15_000,
+)

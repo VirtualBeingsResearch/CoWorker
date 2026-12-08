@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { Button, Input, Select, Textarea } from '@coworker/ui/primitives'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import { Board } from './board.js'
 import { ChildSpaceBinding } from './spaceManagement.js'
 import { Check, Confirm, Label, RoomSection } from './ui.js'
@@ -34,7 +35,7 @@ export function RoomSettings({
   useEffect(() => setNickname(alias), [alias])
   return (
     <div className="cwr-stack">
-      <RoomSection title={t('rooms.settings.info')}>
+      <RoomSection card title={t('rooms.settings.info')}>
         <dl className="cwr-details">
           <dt>
             {t(room.kind === 'space' ? 'rooms.management.spaceId' : 'rooms.management.childId')}
@@ -57,7 +58,7 @@ export function RoomSettings({
           </p>
         )}
       </RoomSection>
-      <RoomSection title={t('rooms.settings.local')}>
+      <RoomSection card title={t('rooms.settings.local')}>
         <form
           className="cwr-stack"
           onSubmit={(event) => {
@@ -67,7 +68,7 @@ export function RoomSettings({
           }}
         >
           <Label title={t('rooms.alias')}>
-            <input
+            <Input
               value={nickname}
               maxLength={160}
               onChange={(event) => {
@@ -77,9 +78,9 @@ export function RoomSettings({
             />
           </Label>
           <p className="cwim-muted">{t('rooms.aliasHelp')}</p>
-          <button className="cwim-button" type="submit">
+          <Button variant="primary" type="submit">
             {t('rooms.save')}
-          </button>
+          </Button>
           <p className="cwr-feedback" role="status">
             {aliasSaved ? t('rooms.aliasSaved') : undefined}
           </p>
@@ -101,7 +102,7 @@ export function RoomSettings({
         />
       )}
       {!room.archived && room.role !== 'member' && (
-        <RoomSection title={t('rooms.settings.global')}>
+        <RoomSection card title={t('rooms.settings.global')}>
           <Metadata
             key={JSON.stringify([room.name, room.description, room.avatar])}
             room={room}
@@ -166,32 +167,34 @@ function MigrationRecovery({
       >
         <p className="cwim-muted">{t('rooms.settings.recoverHelp')}</p>
         <Label title={t('rooms.host')}>
-          <select required value={host} onChange={(event) => setHost(event.currentTarget.value)}>
-            <option value="" />
-            {peers.map((peer) => (
-              <option key={peer.nodeId} value={peer.nodeId}>
-                {peer.name || peer.nodeId}
-              </option>
-            ))}
-          </select>
+          <Select
+            required
+            value={host}
+            onChange={(nextValue) => setHost(nextValue)}
+            options={[
+              { value: '', label: '' },
+              ...peers.map((peer) => ({ value: peer.nodeId, label: peer.name || peer.nodeId })),
+            ]}
+          />
         </Label>
         <Label title={t('rooms.settings.recoverRoomId')}>
-          <input
+          <Input
             required
             maxLength={48}
             value={roomId}
             onChange={(event) => setRoomId(event.currentTarget.value)}
           />
         </Label>
-        <button className="cwim-button" type="submit" disabled={pending || !host || !roomId.trim()}>
+        <Button variant="primary" type="submit" disabled={pending || !host || !roomId.trim()}>
           {t(pending ? 'rooms.working' : 'rooms.settings.recover')}
-        </button>
+        </Button>
       </form>
     </details>
   )
 }
 
 export function Migration({
+  hostRef,
   peers,
   remote = false,
   feedback,
@@ -202,6 +205,7 @@ export function Migration({
   t,
   action,
 }: {
+  hostRef: Ref<HTMLInputElement>
   peers: readonly RoomPeer[]
   remote?: boolean
   feedback?: string
@@ -268,18 +272,19 @@ export function Migration({
         <p className="cwim-muted">{t('rooms.settings.migrateHelp')}</p>
         {remote && <p className="cwim-muted">{t('rooms.settings.migrateRemote')}</p>}
         <Label title={t('rooms.settings.newHost')}>
-          <select
+          <Select
             value={target?.nodeId ?? ''}
             disabled={pending || activeState !== undefined}
-            onChange={(event) => setTarget(event.currentTarget.value)}
-          >
-            <option value="" />
-            {peers.map((peer) => (
-              <option key={peer.nodeId} value={peer.nodeId}>
-                {peer.name ? `${peer.name} · ${peer.nodeId}` : peer.nodeId}
-              </option>
-            ))}
-          </select>
+            onChange={(nextValue) => setTarget(nextValue)}
+            triggerRef={hostRef}
+            options={[
+              { value: '', label: '' },
+              ...peers.map((peer) => ({
+                value: peer.nodeId,
+                label: peer.name ? `${peer.name} · ${peer.nodeId}` : peer.nodeId,
+              })),
+            ]}
+          />
         </Label>
         <p tabIndex={-1} ref={statusRef} className="cwr-feedback" role="status">
           {pending
@@ -295,9 +300,9 @@ export function Migration({
                     : feedback}
         </p>
         {remote && activeState && activeState !== 'migrated' && target && !pending && (
-          <button type="button" className="cwim-button" onClick={() => void submit(target.nodeId)}>
+          <Button type="button" onClick={() => void submit(target.nodeId)}>
             {t('rooms.settings.migrateRetry')}
-          </button>
+          </Button>
         )}
         {target && !pending && !activeState && (
           <Confirm
@@ -331,7 +336,7 @@ function Metadata({ room, t, action }: SettingsProps) {
       }}
     >
       <Label title={t('rooms.name')}>
-        <input
+        <Input
           required
           value={name}
           maxLength={160}
@@ -339,7 +344,7 @@ function Metadata({ room, t, action }: SettingsProps) {
         />
       </Label>
       <Label title={t('rooms.description')}>
-        <textarea
+        <Textarea
           value={description}
           rows={3}
           maxLength={2048}
@@ -347,16 +352,16 @@ function Metadata({ room, t, action }: SettingsProps) {
         />
       </Label>
       <Label title={t('rooms.settings.avatar')}>
-        <input
+        <Input
           type="url"
           value={avatar}
           maxLength={2048}
           onChange={(event) => setAvatar(event.currentTarget.value)}
         />
       </Label>
-      <button type="submit" className="cwim-button">
+      <Button type="submit" variant="primary">
         {t('rooms.save')}
-      </button>
+      </Button>
     </form>
   )
 }
@@ -372,7 +377,7 @@ function Announcement({ room, t, action }: SettingsProps) {
       }}
     >
       <Label title={t('rooms.settings.announcement')}>
-        <textarea
+        <Textarea
           value={text}
           rows={3}
           maxLength={4096}
@@ -380,17 +385,13 @@ function Announcement({ room, t, action }: SettingsProps) {
         />
       </Label>
       <div className="cwr-row">
-        <button type="submit" className="cwim-button" disabled={!text.trim()}>
+        <Button type="submit" variant="primary" disabled={!text.trim()}>
           {t('rooms.settings.publishAnnouncement')}
-        </button>
+        </Button>
         {room.announcement && (
-          <button
-            type="button"
-            className="cwim-button"
-            onClick={() => void action('announcement.clear')}
-          >
+          <Button type="button" onClick={() => void action('announcement.clear')}>
             {t('rooms.settings.clearAnnouncement')}
-          </button>
+          </Button>
         )}
       </div>
     </form>
@@ -432,33 +433,31 @@ function Policies({ room, t, action }: SettingsProps) {
           />
         ))}
       <Label title={t('rooms.settings.invitePolicy')}>
-        <select
+        <Select
           value={form.invite_policy ?? room.invite_policy}
-          onChange={(event) =>
-            change('invite_policy', event.currentTarget.value as RoomView['invite_policy'])
-          }
-        >
-          <option value="all_members">{t('rooms.settings.all')}</option>
-          <option value="admins_only">{t('rooms.settings.admins')}</option>
-          <option value="opt_in">{t('rooms.settings.optIn')}</option>
-        </select>
+          onChange={(nextValue) => change('invite_policy', nextValue as RoomView['invite_policy'])}
+          options={[
+            { value: 'all_members', label: t('rooms.settings.all') },
+            { value: 'admins_only', label: t('rooms.settings.admins') },
+            { value: 'opt_in', label: t('rooms.settings.optIn') },
+          ]}
+        />
       </Label>
       {!space && (
         <>
           <Label title={t('rooms.settings.postPolicy')}>
-            <select
+            <Select
               value={form.post_policy ?? room.post_policy}
-              onChange={(event) =>
-                change('post_policy', event.currentTarget.value as RoomView['post_policy'])
-              }
-            >
-              <option value="all">{t('rooms.settings.all')}</option>
-              <option value="admins_only">{t('rooms.settings.admins')}</option>
-            </select>
+              onChange={(nextValue) => change('post_policy', nextValue as RoomView['post_policy'])}
+              options={[
+                { value: 'all', label: t('rooms.settings.all') },
+                { value: 'admins_only', label: t('rooms.settings.admins') },
+              ]}
+            />
           </Label>
           <div className="cwr-grid">
             <Label title={t('rooms.settings.slow')}>
-              <input
+              <Input
                 type="number"
                 min={0}
                 step={1}
@@ -467,7 +466,7 @@ function Policies({ room, t, action }: SettingsProps) {
               />
             </Label>
             <Label title={t('rooms.settings.attachmentLimit')}>
-              <input
+              <Input
                 type="number"
                 min={0}
                 step={1}
@@ -482,26 +481,31 @@ function Policies({ room, t, action }: SettingsProps) {
       )}
       {room.kind === 'voice' && (
         <Label title={t('rooms.settings.voicePolicy')}>
-          <select
+          <Select
             value={form.voice_speak_policy ?? room.voice_speak_policy}
-            onChange={(event) => {
-              const value = event.currentTarget.value
+            onChange={(nextValue) => {
+              const value = nextValue
               if (value === 'all' || value === 'admins_only') change('voice_speak_policy', value)
             }}
-          >
-            <option value="all">{t('rooms.settings.all')}</option>
-            <option value="admins_only">{t('rooms.settings.admins')}</option>
-            {room.voice_speak_policy === 'request_to_speak' && (
-              <option value="request_to_speak" disabled>
-                {t('rooms.settings.legacyVoicePolicy')}
-              </option>
-            )}
-          </select>
+            options={[
+              { value: 'all', label: t('rooms.settings.all') },
+              { value: 'admins_only', label: t('rooms.settings.admins') },
+              ...(room.voice_speak_policy === 'request_to_speak'
+                ? [
+                    {
+                      value: 'request_to_speak',
+                      label: t('rooms.settings.legacyVoicePolicy'),
+                      disabled: true,
+                    },
+                  ]
+                : []),
+            ]}
+          />
         </Label>
       )}
-      <button type="submit" className="cwim-button" disabled={!Object.keys(form).length}>
+      <Button type="submit" variant="primary" disabled={!Object.keys(form).length}>
         {t('rooms.save')}
-      </button>
+      </Button>
     </form>
   )
 }
@@ -564,14 +568,14 @@ export function Extensions({ room, t, action }: SettingsProps) {
                 }}
               >
                 <Label title={t('rooms.ext.key')}>
-                  <input name="key" maxLength={160} required />
+                  <Input name="key" maxLength={160} required />
                 </Label>
                 <Label title={t('rooms.ext.data')}>
-                  <textarea name="data" required maxLength={65536} />
+                  <Textarea name="data" required maxLength={65536} />
                 </Label>
-                <button type="submit" className="cwim-button">
+                <Button type="submit" variant="primary">
                   {t('rooms.ext.write')}
-                </button>
+                </Button>
               </form>
             )}
           </RoomSection>
@@ -599,26 +603,30 @@ export function Extensions({ room, t, action }: SettingsProps) {
             }}
           >
             <Label title={t('rooms.ext.slot')}>
-              <input name="slot" required maxLength={160} />
+              <Input name="slot" required maxLength={160} />
             </Label>
             <Label title={t('rooms.ext.policy')}>
-              <select name="policy">
-                <option value="members">{t('rooms.settings.all')}</option>
-                <option value="admins_only">{t('rooms.settings.admins')}</option>
-                <option value="owner_only">{t('rooms.role.owner')}</option>
-              </select>
+              <Select
+                name="policy"
+                defaultValue="members"
+                options={[
+                  { value: 'members', label: t('rooms.settings.all') },
+                  { value: 'admins_only', label: t('rooms.settings.admins') },
+                  { value: 'owner_only', label: t('rooms.role.owner') },
+                ]}
+              />
             </Label>
             <div className="cwr-grid">
               <Label title={t('rooms.ext.version')}>
-                <input name="version" type="number" defaultValue={1} min={1} step={1} required />
+                <Input name="version" type="number" defaultValue={1} min={1} step={1} required />
               </Label>
               <Label title={t('rooms.ext.max')}>
-                <input name="bytes" type="number" defaultValue={65536} min={1} step={1} required />
+                <Input name="bytes" type="number" defaultValue={65536} min={1} step={1} required />
               </Label>
             </div>
-            <button type="submit" className="cwim-button">
+            <Button type="submit" variant="primary">
               {t('rooms.save')}
-            </button>
+            </Button>
           </form>
         </details>
       )}

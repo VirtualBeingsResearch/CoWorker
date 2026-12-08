@@ -1,3 +1,4 @@
+import { Button } from '@coworker/ui/primitives'
 import { useId, useState } from 'react'
 import { Tags } from './space.js'
 import {
@@ -76,9 +77,9 @@ export function ReadReceipts({
   }
   return (
     <div className="cwr-receipts">
-      <button
+      <Button
         type="button"
-        className="cwim-button"
+        size="sm"
         aria-expanded={open}
         aria-controls={open ? details : undefined}
         aria-label={t('rooms.chat.receipts')}
@@ -86,7 +87,7 @@ export function ReadReceipts({
         disabled={op.pending}
       >
         {summary ? t('rooms.chat.readSummary', summary) : t('rooms.chat.receipts')}
-      </button>
+      </Button>
       {open && (
         <div id={details} className="cwr-card cwr-grid">
           {op.pending && <span role="status">{t('rooms.working')}</span>}

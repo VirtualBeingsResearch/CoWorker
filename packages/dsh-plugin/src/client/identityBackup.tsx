@@ -1,3 +1,5 @@
+import { SettingsRow } from '@coworker/ui/patterns'
+import { Button, Input } from '@coworker/ui/primitives'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ImApi } from './api.js'
 import type { Translate } from './index.js'
@@ -88,14 +90,12 @@ export function IdentityBackupPanel({
       <form className="cwim-compose" onSubmit={(event) => void submit(event)}>
         <p className="cwim-muted">{t(restore ? 'backup.restoreHelp' : 'backup.exportHelp')}</p>
         {restore && (
-          <label className="cwim-field">
-            {t('backup.file')}
+          <SettingsRow className="cwim-field" label={t('backup.file')}>
             <input name="backup" type="file" accept=".cwim" required />
-          </label>
+          </SettingsRow>
         )}
-        <label className="cwim-field">
-          {t('backup.passphrase')}
-          <input
+        <SettingsRow className="cwim-field" label={t('backup.passphrase')}>
+          <Input
             type="password"
             name="passphrase"
             minLength={restore ? undefined : 12}
@@ -103,11 +103,11 @@ export function IdentityBackupPanel({
             required
             autoComplete={restore ? 'current-password' : 'new-password'}
           />
-        </label>
+        </SettingsRow>
         <div className="cwim-compose-footer">
-          <button type="submit" className="cwim-button" disabled={busy}>
+          <Button type="submit" disabled={busy}>
             {t(restore ? 'backup.restore' : 'backup.export')}
-          </button>
+          </Button>
           {error && (
             <p role="alert" className="cwim-error">
               {t(`backup.error.${error}`)}

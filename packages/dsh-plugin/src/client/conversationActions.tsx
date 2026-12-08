@@ -1,3 +1,4 @@
+import { Button, Input } from '@coworker/ui/primitives'
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { isRoomConversation, type ConversationRow } from './conversations.js'
 import type { Translate } from './index.js'
@@ -173,10 +174,12 @@ export function ConversationRowControls({
         }}
       >
         {children}
-        <button
+        <Button
           ref={trigger}
+          variant="ghost"
+          size="sm"
           className="cwi-row-more"
-          type="button"
+
           aria-expanded={open}
           aria-controls={open ? id : undefined}
           aria-label={t('conversations.moreFor', { name: row.title })}
@@ -184,7 +187,7 @@ export function ConversationRowControls({
           onClick={() => (open ? close() : show())}
         >
           <span aria-hidden="true">⋯</span>
-        </button>
+        </Button>
       </div>
       {open && (
         <div id={id} className="cwi-row-actions" role="group" aria-label={t('conversations.more')}>
@@ -193,8 +196,9 @@ export function ConversationRowControls({
           </p>
           {alias === undefined ? (
             <>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 className="cwi-action"
                 ref={firstAction}
                 onClick={() => {
@@ -203,44 +207,49 @@ export function ConversationRowControls({
                 }}
               >
                 {t('conversations.open')}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
                 className="cwi-action"
                 ref={aliasAction}
                 onClick={() => setAlias(actions.alias(row))}
               >
                 {t('conversations.editAlias')}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
                 className="cwi-action"
                 onClick={() => apply(() => actions.pin(row, !row.pinned))}
               >
                 {t(row.pinned ? 'conversations.unpin' : 'conversations.pin')}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
                 className="cwi-action"
                 onClick={() => apply(() => actions.mute(row, !row.muted))}
               >
                 {t(row.muted ? 'conversations.unmute' : 'conversations.mute')}
-              </button>
+              </Button>
               {row.unread && (
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="cwi-action"
                   onClick={() => apply(() => actions.read(row))}
                 >
                   {t('conversations.markRead')}
-                </button>
+                </Button>
               )}
               {isRoomConversation(row) && (
                 <>
                   {!row.room.archived &&
                     (row.room.role !== 'member' || row.room.invite_policy !== 'admins_only') && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         className="cwi-action"
                         onClick={() => {
                           close()
@@ -248,10 +257,11 @@ export function ConversationRowControls({
                         }}
                       >
                         {t('rooms.invite')}
-                      </button>
+                      </Button>
                     )}
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     className="cwi-action"
                     onClick={() => {
                       close()
@@ -259,7 +269,7 @@ export function ConversationRowControls({
                     }}
                   >
                     {t('rooms.manage')}
-                  </button>
+                  </Button>
                 </>
               )}
             </>
@@ -272,7 +282,7 @@ export function ConversationRowControls({
             >
               <label>
                 {t('rooms.alias')}
-                <input
+                <Input
                   ref={aliasInput}
                   maxLength={160}
                   value={alias}
@@ -282,12 +292,10 @@ export function ConversationRowControls({
               </label>
               <p className="cwim-muted">{t('rooms.aliasHelp')}</p>
               <div className="cwi-row-actions-footer">
-                <button type="submit" className="cwim-button">
-                  {t('rooms.save')}
-                </button>
-                <button type="button" className="cwi-action" onClick={cancelAlias}>
+                <Button type="submit">{t('rooms.save')}</Button>
+                <Button variant="ghost" size="sm" className="cwi-action" onClick={cancelAlias}>
                   {t('rooms.cancel')}
-                </button>
+                </Button>
               </div>
             </form>
           )}

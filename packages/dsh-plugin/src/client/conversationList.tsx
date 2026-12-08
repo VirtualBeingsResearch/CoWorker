@@ -1,3 +1,4 @@
+import { Button, Input } from '@coworker/ui/primitives'
 import { useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { ConversationRowControls, type ConversationActions } from './conversationActions.js'
 import {
@@ -114,10 +115,12 @@ export function ConversationList({
   const today = new Date().toDateString()
   function renderPaneButton(entry: SecondaryPane) {
     return (
-      <button
+      <Button
         key={entry}
+        variant="ghost"
+        size="sm"
         className="cwi-action"
-        type="button"
+
         aria-current={pane === entry ? 'page' : undefined}
         onClick={() => setPane(entry)}
       >
@@ -126,7 +129,7 @@ export function ConversationList({
           : entry === 'workbench' && pendingReviews
             ? t('workbench.commands.reviewCount', { count: pendingReviews })
             : t(paneLabels[entry])}
-      </button>
+      </Button>
     )
   }
   return (
@@ -134,11 +137,17 @@ export function ConversationList({
       <header className="cwi-list-head">
         <div className="cwi-list-title">
           <h1 tabIndex={-1}>{t('conversations.title')}</h1>
-          <button type="button" className="cwi-action" onClick={onRefresh} disabled={refreshing}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="cwi-action"
+            onClick={onRefresh}
+            disabled={refreshing}
+          >
             {t(refreshing ? 'refreshing' : 'refresh')}
-          </button>
+          </Button>
         </div>
-        <input
+        <Input
           ref={searchRef}
           className="cwi-search"
           type="search"
@@ -269,13 +278,13 @@ export function ConversationList({
               )}
             </p>
             {onboarding && !query.trim() && (
-              <button
-                className="cwim-button cwim-primary"
-                type="button"
+              <Button
+                variant="primary"
+
                 onClick={() => setPane('pairing')}
               >
                 {t('conversations.onboard')}
-              </button>
+              </Button>
             )}
           </div>
         )}

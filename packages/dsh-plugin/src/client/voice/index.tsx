@@ -1,3 +1,4 @@
+import { Button } from '@coworker/ui/primitives'
 import { useEffect, useId, useRef, useState } from 'react'
 import { VoiceAudioOutput } from './audioOutput.js'
 import { VoiceCall, type CallError, type CallSnapshot } from './call.js'
@@ -5,7 +6,6 @@ import { VoiceDevices, type VoiceDeviceLabel } from './devices.js'
 import { mediaKinds, type MediaKind, type MediaPeer } from './mesh.js'
 import { VoiceTextOverlay } from './overlay.js'
 import { MAX_PARTICIPANTS, memberKey, splitMemberId, voiceKey, type VoiceApi } from './protocol.js'
-import { voiceStyles } from './styles.js'
 import type { VoiceTextOverlayInput } from './textPreview.js'
 import { VideoTrack } from './video.js'
 
@@ -207,7 +207,6 @@ function VoiceRoomPanel({
 
   return (
     <section className="cwim-voice" aria-labelledby={title}>
-      <style>{voiceStyles}</style>
       <header className="cwim-voice-header">
         <div className="cwim-voice-heading">
           <div className="cwim-voice-title">
@@ -230,19 +229,16 @@ function VoiceRoomPanel({
           )}
         </div>
         <div className="cwim-voice-actions">
-          <button
-            type="button"
-            className={`cwim-voice-button ${call ? 'cwim-voice-leave' : 'cwim-voice-join'}`}
+          <Button
+            variant={call ? 'danger' : 'primary'}
             disabled={!call && (!identity || !supported || joinDisabled)}
             aria-describedby={call ? undefined : joinHint}
             onClick={call ? leave : join}
           >
             {t(call ? 'voice.leave' : 'voice.join')}
-          </button>
+          </Button>
           {textOverlay?.hidden && (
-            <button type="button" className="cwim-voice-button" onClick={textOverlay.openText}>
-              {t('voice.openText')}
-            </button>
+            <Button onClick={textOverlay.openText}>{t('voice.openText')}</Button>
           )}
         </div>
       </header>
@@ -295,14 +291,9 @@ function VoiceRoomPanel({
               <p className="cwim-voice-error" role="status">
                 {t('voice.deviceOutputFailed')}
               </p>
-              <button
-                type="button"
-                className="cwim-voice-button"
-                aria-disabled={choosing}
-                onClick={() => void chooseDevice('audiooutput', '')}
-              >
+              <Button aria-disabled={choosing} onClick={() => void chooseDevice('audiooutput', '')}>
                 {t('voice.deviceResetSpeaker')}
-              </button>
+              </Button>
             </div>
           )}
           {!call.peers.length && <p className="cwim-voice-muted">{t('voice.empty')}</p>}
@@ -359,9 +350,8 @@ function CaptureButton({
   t: Translate
 }) {
   return (
-    <button
-      type="button"
-      className="cwim-voice-button cwim-voice-toggle"
+    <Button
+      className="cwim-voice-toggle"
       onClick={() => {
         if (!disabled) toggle()
       }}
@@ -379,7 +369,7 @@ function CaptureButton({
               : 'voice.mediaOff',
         )}
       </span>
-    </button>
+    </Button>
   )
 }
 
@@ -458,9 +448,7 @@ function RemoteAudio({
     <>
       <audio ref={audio} />
       {blocked && (
-        <button
-          type="button"
-          className="cwim-voice-button"
+        <Button
           onClick={() => {
             const element = audio.current
             if (!element || element.muted) return
@@ -471,7 +459,7 @@ function RemoteAudio({
           }}
         >
           {t('voice.enableAudio')}
-        </button>
+        </Button>
       )}
     </>
   )

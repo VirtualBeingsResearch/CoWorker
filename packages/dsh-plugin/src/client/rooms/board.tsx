@@ -1,3 +1,4 @@
+import { Button, Input, Select } from '@coworker/ui/primitives'
 import { useState } from 'react'
 import { succeeded, type RoomAction, type RoomTranslate, type RoomView } from './types.js'
 import { Confirm, Label } from './ui.js'
@@ -95,14 +96,13 @@ export function Board({
                   >
                     <bdi>{card.title}</bdi>
                     {message && (
-                      <button
+                      <Button
                         type="button"
-                        className="cwim-button"
                         aria-expanded={expanded === key}
                         onClick={() => setExpanded(expanded === key ? undefined : key)}
                       >
                         {t('rooms.board.source')}
-                      </button>
+                      </Button>
                     )}
                     {message && expanded === key && (
                       <blockquote>
@@ -112,21 +112,19 @@ export function Board({
                     {write && (
                       <>
                         <Label title={t('rooms.board.move')}>
-                          <select
+                          <Select
                             value={status}
-                            onChange={(event) => {
-                              const next = statuses.find(
-                                (entry) => entry === event.currentTarget.value,
-                              )
+                            onChange={(nextValue) => {
+                              const next = statuses.find((entry) => entry === nextValue)
                               if (next) void update(key, { ...card, status: next })
                             }}
-                          >
-                            {statuses.map((entry) => (
-                              <option key={entry} value={entry}>
-                                {t(`rooms.board.${entry}`)}
-                              </option>
-                            ))}
-                          </select>
+                            options={[
+                              ...statuses.map((entry) => ({
+                                value: entry,
+                                label: t(`rooms.board.${entry}`),
+                              })),
+                            ]}
+                          />
                         </Label>
                         <Confirm
                           label={t('rooms.delete')}
@@ -166,7 +164,7 @@ export function Board({
         >
           <div className="cwr-grid">
             <Label title={t('rooms.board.title')}>
-              <input
+              <Input
                 value={title}
                 required
                 maxLength={160}
@@ -174,23 +172,24 @@ export function Board({
               />
             </Label>
             <Label title={t('rooms.board.link')}>
-              <select value={link} onChange={(event) => setLink(event.currentTarget.value)}>
-                <option value="">{t('rooms.board.noLink')}</option>
-                {room.messages
-                  .filter((message) => !message.recalled_at && message.content.trim())
-                  .slice(-20)
-                  .reverse()
-                  .map((message) => (
-                    <option key={message.message_id} value={message.message_id}>
-                      {message.content.slice(0, 80)}
-                    </option>
-                  ))}
-              </select>
+              <Select
+                value={link}
+                onChange={(nextValue) => setLink(nextValue)}
+                options={[
+                  { value: '', label: t('rooms.board.noLink') },
+                  ...room.messages
+                    .filter((message) => !message.recalled_at && message.content.trim())
+                    .slice(-20)
+                    .reverse()
+                    .map((message) => ({
+                      value: message.message_id,
+                      label: message.content.slice(0, 80),
+                    })),
+                ]}
+              />
             </Label>
           </div>
-          <button type="submit" className="cwim-button">
-            {t('rooms.board.add')}
-          </button>
+          <Button type="submit">{t('rooms.board.add')}</Button>
         </form>
       )}
     </div>

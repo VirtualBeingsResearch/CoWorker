@@ -1,3 +1,12 @@
+import {
+  ConfirmDialog,
+  DangerZone,
+  PageHeader,
+  SettingsRow,
+  SettingsSection,
+  StickyActionBar,
+} from '@coworker/ui/patterns'
+import { Button, Checkbox, Input, Select } from '@coworker/ui/primitives'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   record,
@@ -49,7 +58,11 @@ function changedTarget<T>(
 
 function canRestoreFocus(control: HTMLElement): boolean {
   const document = control.ownerDocument
-  return control.contains(document.activeElement) || document.activeElement === document.body
+  const active = document.activeElement
+  return Boolean(
+    active &&
+    (control.contains(active) || active === document.body || active === control.closest('dialog')),
+  )
 }
 
 function instancesFor(data: WorkbenchStatus, t: Translate): WorkbenchInstanceStatus[] {
@@ -103,7 +116,7 @@ export function WorkbenchPanel({
   const [statusFailure, setStatusFailure] = useState<string>()
   const [refreshing, setRefreshing] = useState(false)
   const scope = useRef<PanelScope>()
-  const instanceSelect = useRef<HTMLSelectElement>(null)
+  const instanceSelect = useRef<HTMLInputElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const addName = useRef<HTMLInputElement>(null)
   const [adding, setAdding] = useState(false)
@@ -221,35 +234,35 @@ export function WorkbenchPanel({
 
   return (
     <section className="cwim-page cwwb" aria-labelledby={title}>
-      <style>{styles}</style>
-      <header className="cwwb-row cwwb-head">
-        <div className="cwwb-title">
-          <h1 id={title}>{t('workbench.title')}</h1>
-          <p className="cwwb-muted">{t('workbench.description')}</p>
-        </div>
-        <div className="cwwb-actions">
-          {reviewCount > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                const target =
-                  selected && pendingReviews(selected)
-                    ? selected
-                    : instances.find((instance) => pendingReviews(instance) > 0)
-                if (target) {
-                  select(target.id)
-                  setReviewTarget(target.id)
-                }
-              }}
-            >
-              {t('workbench.commands.jumpToReviews')} ({reviewCount})
-            </button>
-          )}
-          <button type="button" onClick={() => void refresh()} disabled={refreshing}>
-            {t('workbench.refresh')}
-          </button>
-        </div>
-      </header>
+      <PageHeader
+        titleId={title}
+        title={t('workbench.title')}
+        description={t('workbench.description')}
+        actions={
+          <div className="cwwb-actions">
+            {reviewCount > 0 && (
+              <Button
+                type="button"
+                onClick={() => {
+                  const target =
+                    selected && pendingReviews(selected)
+                      ? selected
+                      : instances.find((instance) => pendingReviews(instance) > 0)
+                  if (target) {
+                    select(target.id)
+                    setReviewTarget(target.id)
+                  }
+                }}
+              >
+                {t('workbench.commands.jumpToReviews')} ({reviewCount})
+              </Button>
+            )}
+            <Button onClick={() => void refresh()} disabled={refreshing}>
+              {t('workbench.refresh')}
+            </Button>
+          </div>
+        }
+      />
       {refreshing && <p role="status">{t('workbench.working')}</p>}
       {statusFailure && (
         <p role="alert" className="cwwb-error">
@@ -258,42 +271,47 @@ export function WorkbenchPanel({
       )}
       {!data && !statusFailure && <p role="status">{t('workbench.loading')}</p>}
       {data && (
-        <div className="cwwb-card cwwb-picker">
+        <SettingsSection as="div" className="cwwb-card cwwb-picker">
           <div className="cwwb-row">
-            <label className="cwwb-picker-label">
-              {t('workbench.instances')}
-              <select
-                ref={instanceSelect}
+            <SettingsRow className="cwwb-picker-label" label={t('workbench.instances')}>
+              <Select
+                triggerRef={instanceSelect}
                 value={selected?.id ?? ''}
                 aria-label={t('workbench.chooseInstance')}
-                onChange={(event) => select(event.target.value)}
+                onChange={(nextValue) => select(nextValue)}
                 disabled={instances.length === 0}
-              >
-                {instances.length === 0 && (
-                  <option value="">{t('workbench.chooseInstance')}</option>
-                )}
-                {instances.map((instance) => {
-                  const count = pendingReviews(instance)
-                  const state =
-                    instance.kind === 'local'
-                      ? t(`workbench.state.${instance.local.state}`)
-                      : t(remoteStatusKey(instance))
-                  return (
-                    <option key={instance.id} value={instance.id}>
-                      {instanceName(instance, t)} · {t(`workbench.kind.${instance.kind}`)} · {state}
-                      {count > 0 ? ` · ${t('workbench.instanceReviewCount', { count })}` : ''}
-                      {pending.has(instance.id)
-                        ? ` · ${t('workbench.working')}`
-                        : failures.has(instance.id)
-                          ? ` · ${t('workbench.instanceActionFailed')}`
-                          : ''}
-                    </option>
-                  )
-                })}
-              </select>
-            </label>
+                options={[
+                  ...(instances.length === 0
+                    ? [{ value: '', label: t('workbench.chooseInstance') }]
+                    : []),
+                  ...instances.map((instance) => {
+                    const count = pendingReviews(instance)
+                    const state =
+                      instance.kind === 'local'
+                        ? t(`workbench.state.${instance.local.state}`)
+                        : t(remoteStatusKey(instance))
+                    return {
+                      value: instance.id,
+                      label: [
+                        instanceName(instance, t),
+                        t(`workbench.kind.${instance.kind}`),
+                        state,
+                        count > 0 ? t('workbench.instanceReviewCount', { count }) : undefined,
+                        pending.has(instance.id)
+                          ? t('workbench.working')
+                          : failures.has(instance.id)
+                            ? t('workbench.instanceActionFailed')
+                            : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(' · '),
+                    }
+                  }),
+                ]}
+              />
+            </SettingsRow>
             {data.instances !== undefined && (
-              <button
+              <Button
                 ref={addButton}
                 type="button"
                 aria-expanded={adding}
@@ -305,7 +323,7 @@ export function WorkbenchPanel({
                 disabled={addPending}
               >
                 {t(adding ? 'workbench.cancel' : 'workbench.addInstance')}
-              </button>
+              </Button>
             )}
           </div>
           {instances.length === 0 && <p className="cwwb-muted">{t('workbench.noInstances')}</p>}
@@ -351,20 +369,19 @@ export function WorkbenchPanel({
             >
               <label>
                 {t('workbench.instanceKind')}
-                <select
+                <Select
                   value={newKind}
                   disabled={addPending}
-                  onChange={(event) =>
-                    setNewKind(event.target.value === 'remote' ? 'remote' : 'local')
-                  }
-                >
-                  <option value="local">{t('workbench.kind.local')}</option>
-                  <option value="remote">{t('workbench.kind.remote')}</option>
-                </select>
+                  onChange={(nextValue) => setNewKind(nextValue === 'remote' ? 'remote' : 'local')}
+                  options={[
+                    { value: 'local', label: t('workbench.kind.local') },
+                    { value: 'remote', label: t('workbench.kind.remote') },
+                  ]}
+                />
               </label>
               <label>
                 {t('workbench.instanceName')}
-                <input
+                <Input
                   ref={addName}
                   required
                   maxLength={80}
@@ -373,12 +390,12 @@ export function WorkbenchPanel({
                   onChange={(event) => setNewName(event.target.value)}
                 />
               </label>
-              <button type="submit" disabled={addPending || !newName.trim()}>
+              <Button type="submit" variant="primary" disabled={addPending || !newName.trim()}>
                 {t('workbench.addInstance')}
-              </button>
+              </Button>
             </form>
           )}
-        </div>
+        </SettingsSection>
       )}
       {selected && data && (
         <WorkbenchInstancePanel
@@ -455,7 +472,7 @@ function LocalAdminTokenButton({
 
   return (
     <>
-      <button
+      <Button
         type="button"
         disabled={disabled || pending}
         onClick={() => (manualToken ? setManualToken(undefined) : void copy())}
@@ -467,18 +484,17 @@ function LocalAdminTokenButton({
               ? 'workbench.showAdminToken'
               : 'workbench.copyAdminToken',
         )}
-      </button>
+      </Button>
       {feedback && <span role="status">{t(`workbench.adminToken.${feedback}`)}</span>}
       {manualToken && (
-        <label className="cwwb-fields">
-          {t('workbench.adminToken.copyManually')}
-          <input
+        <SettingsRow className="cwwb-fields" label={t('workbench.adminToken.copyManually')}>
+          <Input
             readOnly
             autoComplete="off"
             value={manualToken}
             onFocus={(event) => event.currentTarget.select()}
           />
-        </label>
+        </SettingsRow>
       )}
     </>
   )
@@ -550,13 +566,11 @@ function WorkbenchInstancePanel({
     disconnectBinding.origin === connectedOrigin &&
     disconnectBinding.nodeId === nodeId
   const [focusAfterAction, setFocusAfterAction] = useState<
-    'settings' | 'remove' | 'disconnect' | 'remoteUrl'
+    'settings' | 'remove' | 'disconnect' | 'remoteUrl' | 'remoteHeading'
   >()
   const settingsButton = useRef<HTMLButtonElement>(null)
   const removeButton = useRef<HTMLButtonElement>(null)
-  const cancelRemoveButton = useRef<HTMLButtonElement>(null)
   const disconnectButton = useRef<HTMLButtonElement>(null)
-  const cancelDisconnectButton = useRef<HTMLButtonElement>(null)
   const remoteUrlField = useRef<HTMLInputElement>(null)
   const remoteHeading = useRef<HTMLHeadingElement>(null)
   const remoteControlsHadFocus = useRef(false)
@@ -566,12 +580,11 @@ function WorkbenchInstancePanel({
     const heading = remoteHeading.current
     const document = heading?.ownerDocument
     const active = document?.activeElement
-    const removeActions = cancelRemoveButton.current?.parentElement
     if (
       (remoteControlsHadFocus.current && active === document?.body) ||
-      removeActions?.contains(active ?? null)
+      active?.closest('.cwwb-remove-dialog')
     ) {
-      heading?.focus()
+      setFocusAfterAction('remoteHeading')
     }
     remoteControlsHadFocus.current = false
     setConfirmRemove(false)
@@ -579,12 +592,7 @@ function WorkbenchInstancePanel({
   }, [bindingUnavailable])
 
   useEffect(() => {
-    if (confirmRemove) cancelRemoveButton.current?.focus()
-  }, [confirmRemove])
-
-  useEffect(() => {
     if (!confirmDisconnect) setDisconnectBinding(undefined)
-    else cancelDisconnectButton.current?.focus()
   }, [confirmDisconnect])
 
   useEffect(() => {
@@ -594,6 +602,7 @@ function WorkbenchInstancePanel({
       remove: removeButton,
       disconnect: disconnectButton,
       remoteUrl: remoteUrlField,
+      remoteHeading,
     }[focusAfterAction]
     setFocusAfterAction(undefined)
     target.current?.focus()
@@ -666,9 +675,8 @@ function WorkbenchInstancePanel({
   }
   const localTokenFields = (
     <>
-      <label>
-        {t('workbench.localAdminToken')}
-        <input
+      <SettingsRow label={t('workbench.localAdminToken')}>
+        <Input
           type="password"
           autoComplete="new-password"
           required={!multi}
@@ -681,20 +689,25 @@ function WorkbenchInstancePanel({
             if (disclosure) disclosure.open = true
           }}
         />
-      </label>
+      </SettingsRow>
       <p className="cwwb-muted">
         {t(multi ? 'workbench.localAdminHelp' : 'workbench.localAdminLegacyHelp')}
       </p>
     </>
   )
-  return (
-    <section className="cwwb-card" aria-labelledby={local ? localTitle : remoteTitle}>
+  const feedback = (
+    <>
       {pending && <p role="status">{t('workbench.working')}</p>}
       {failure && (
         <p role="alert" className="cwwb-error">
           {t(failure)}
         </p>
       )}
+    </>
+  )
+  return (
+    <SettingsSection aria-labelledby={local ? localTitle : remoteTitle}>
+      {!confirmDisconnect && !confirmRemove && feedback}
       {local && (
         <>
           <div className="cwwb-row">
@@ -709,13 +722,13 @@ function WorkbenchInstancePanel({
             </p>
           )}
           {local.state === 'starting' && (
-            <button
+            <Button
               type="button"
               disabled={pending}
               onClick={(event) => stopLocal(event.currentTarget)}
             >
               {t('workbench.stop')}
-            </button>
+            </Button>
           )}
           {!local.configured && (
             <p className="cwwb-muted" role="status">
@@ -748,8 +761,7 @@ function WorkbenchInstancePanel({
               {!multi && localTokenFields}
               {llmAvailable && (
                 <label className="cwwb-checkbox">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={useModel}
                     onChange={(event) => setUseModel(event.target.checked)}
                   />
@@ -758,40 +770,32 @@ function WorkbenchInstancePanel({
               )}
               {useModel && (
                 <>
-                  <label>
-                    {t('workbench.provider')}
-                    <select
+                  <SettingsRow label={t('workbench.provider')}>
+                    <Select
                       required
                       value={provider}
-                      onChange={(event) => {
-                        setProvider(event.target.value)
+                      onChange={(nextValue) => {
+                        setProvider(nextValue)
                         setModel('')
                         setCatalog((prior) => ({ ...prior, models: [] }))
                       }}
-                    >
-                      <option value="">{t('workbench.chooseProvider')}</option>
-                      {catalog.providers.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    {t('workbench.model')}
-                    <select
+                      options={[
+                        { value: '', label: t('workbench.chooseProvider') },
+                        ...catalog.providers.map((item) => ({ value: item.id, label: item.name })),
+                      ]}
+                    />
+                  </SettingsRow>
+                  <SettingsRow label={t('workbench.model')}>
+                    <Select
                       required
                       value={selectedModel}
-                      onChange={(event) => setModel(event.target.value)}
-                    >
-                      <option value="">{t('workbench.chooseModel')}</option>
-                      {catalog.models.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      onChange={(nextValue) => setModel(nextValue)}
+                      options={[
+                        { value: '', label: t('workbench.chooseModel') },
+                        ...catalog.models.map((item) => ({ value: item.id, label: item.name })),
+                      ]}
+                    />
+                  </SettingsRow>
                   {modelError && (
                     <p role="alert" className="cwwb-error">
                       {t(modelError)}
@@ -799,12 +803,13 @@ function WorkbenchInstancePanel({
                   )}
                 </>
               )}
-              <button
+              <Button
+                variant="primary"
                 type="submit"
                 disabled={pending || (useModel && (!provider || !selectedModel))}
               >
                 {t('workbench.start')}
-              </button>
+              </Button>
               {multi && (
                 <details className="cwwb-entry-info">
                   <summary>{t('workbench.localAdminOptions')}</summary>
@@ -835,20 +840,20 @@ function WorkbenchInstancePanel({
                     t={t}
                   />
                 )}
-                <button
+                <Button
                   type="button"
                   disabled={pending}
                   onClick={() => void run((signal) => api.pair('local', signal, instanceId))}
                 >
                   {t('workbench.pair')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   disabled={pending}
                   onClick={(event) => stopLocal(event.currentTarget)}
                 >
                   {t('workbench.stop')}
-                </button>
+                </Button>
               </div>
               {local.commandBridge && (
                 <div className="cwwb-command">
@@ -856,7 +861,7 @@ function WorkbenchInstancePanel({
                     {t('workbench.commands.title')}
                   </h3>
                   <p className="cwwb-muted">{t('workbench.commands.help')}</p>
-                  <button
+                  <Button
                     type="button"
                     disabled={pending}
                     onClick={() =>
@@ -868,7 +873,7 @@ function WorkbenchInstancePanel({
                     }
                   >
                     {t(commandActive ? 'workbench.commands.disable' : 'workbench.commands.enable')}
-                  </button>
+                  </Button>
                   {commandActive && local.commandBridge.reviews.length === 0 && (
                     <p className="cwwb-muted" role="status">
                       {t('workbench.commands.empty')}
@@ -911,7 +916,7 @@ function WorkbenchInstancePanel({
                         )}
                       </p>
                       <div className="cwwb-actions">
-                        <button
+                        <Button
                           type="button"
                           disabled={pending || review.ownerAccepted}
                           onClick={() =>
@@ -925,8 +930,8 @@ function WorkbenchInstancePanel({
                               ? 'workbench.commands.accepted'
                               : 'workbench.commands.accept',
                           )}
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
                           disabled={pending}
                           onClick={() =>
@@ -936,7 +941,7 @@ function WorkbenchInstancePanel({
                           }
                         >
                           {t('workbench.commands.decline')}
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   ))}
@@ -992,16 +997,16 @@ function WorkbenchInstancePanel({
                       {t('workbench.openAdmin')}
                     </a>
                     {remote.canPair && (
-                      <button
+                      <Button
                         type="button"
                         disabled={pending || confirmDisconnect}
                         onClick={() => void run((signal) => api.pair('remote', signal, instanceId))}
                       >
                         {t(remote.savedPeer ? 'workbench.pairAgain' : 'workbench.pair')}
-                      </button>
+                      </Button>
                     )}
                     {!confirmDisconnect && (
-                      <button
+                      <Button
                         ref={disconnectButton}
                         type="button"
                         disabled={pending}
@@ -1011,52 +1016,39 @@ function WorkbenchInstancePanel({
                         }}
                       >
                         {t('workbench.removeRemote')}
-                      </button>
+                      </Button>
                     )}
                   </div>
                   {confirmDisconnect && (
-                    <div className="cwwb-confirm">
-                      <p role="status">
-                        {t('workbench.confirmDisconnect', { name: instanceName(instance, t) })}
-                      </p>
-                      <div className="cwwb-actions">
-                        <button
-                          ref={cancelDisconnectButton}
-                          type="button"
-                          disabled={pending}
-                          onClick={() => {
-                            setFocusAfterAction('disconnect')
-                            setDisconnectBinding(undefined)
-                          }}
-                        >
-                          {t('workbench.cancel')}
-                        </button>
-                        <button
-                          className="cwwb-error"
-                          type="button"
-                          disabled={pending}
-                          onClick={async (event) => {
-                            if (!confirmDisconnect || !disconnectBinding) return
-                            const control = event.currentTarget
-                            const response = await run((signal) =>
-                              api.removeRemote(
-                                signal,
-                                instanceId,
-                                multi ? disconnectBinding : undefined,
-                              ),
-                            )
-                            if (response) {
-                              if (canRestoreFocus(control)) setFocusAfterAction('remoteUrl')
-                              setDisconnectBinding(undefined)
-                              setRemoteUrl('')
-                              setRemoteCredential(undefined)
-                            }
-                          }}
-                        >
-                          {t('workbench.confirmDisconnectAction')}
-                        </button>
-                      </div>
-                    </div>
+                    <ConfirmDialog
+                      title={t('workbench.confirmDisconnect', { name: instanceName(instance, t) })}
+                      confirmLabel={t('workbench.confirmDisconnectAction')}
+                      cancelLabel={t('workbench.cancel')}
+                      busy={pending}
+                      onDismiss={() => {
+                        setFocusAfterAction('disconnect')
+                        setDisconnectBinding(undefined)
+                      }}
+                      onConfirm={async (event) => {
+                        if (!confirmDisconnect || !disconnectBinding) return
+                        const control = event.currentTarget
+                        const response = await run((signal) =>
+                          api.removeRemote(
+                            signal,
+                            instanceId,
+                            multi ? disconnectBinding : undefined,
+                          ),
+                        )
+                        if (response) {
+                          if (canRestoreFocus(control)) setFocusAfterAction('remoteUrl')
+                          setDisconnectBinding(undefined)
+                          setRemoteUrl('')
+                          setRemoteCredential(undefined)
+                        }
+                      }}
+                    >
+                      {feedback}
+                    </ConfirmDialog>
                   )}
                 </>
               )}
@@ -1072,9 +1064,8 @@ function WorkbenchInstancePanel({
                   if (response) setRemoteCredential(undefined)
                 }}
               >
-                <label>
-                  {t('workbench.remoteUrl')}
-                  <input
+                <SettingsRow label={t('workbench.remoteUrl')}>
+                  <Input
                     ref={remoteUrlField}
                     type="url"
                     required
@@ -1088,10 +1079,9 @@ function WorkbenchInstancePanel({
                       setRemoteCredential(undefined)
                     }}
                   />
-                </label>
-                <label>
-                  {t('workbench.remoteAdminToken')}
-                  <input
+                </SettingsRow>
+                <SettingsRow label={t('workbench.remoteAdminToken')}>
+                  <Input
                     type="password"
                     autoComplete="new-password"
                     required
@@ -1106,10 +1096,15 @@ function WorkbenchInstancePanel({
                       })
                     }
                   />
-                </label>
-                <button type="submit" disabled={pending || confirmDisconnect}>
-                  {t(remote ? 'workbench.updateRemoteToken' : 'workbench.saveRemote')}
-                </button>
+                </SettingsRow>
+                <StickyActionBar
+                  sticky={false}
+                  save={{
+                    type: 'submit',
+                    disabled: pending || confirmDisconnect,
+                    children: t(remote ? 'workbench.updateRemoteToken' : 'workbench.saveRemote'),
+                  }}
+                />
               </form>
             </div>
           )}
@@ -1117,7 +1112,7 @@ function WorkbenchInstancePanel({
       )}
       {multi && (
         <div className="cwwb-command">
-          <button
+          <Button
             ref={settingsButton}
             type="button"
             aria-expanded={settings}
@@ -1130,7 +1125,7 @@ function WorkbenchInstancePanel({
             disabled={pending}
           >
             {t('workbench.instanceSettings')}
-          </button>
+          </Button>
           {local?.resolvedEntryPoint && (
             <details className="cwwb-entry-info">
               <summary>
@@ -1162,113 +1157,72 @@ function WorkbenchInstancePanel({
                   }
                 }}
               >
-                <label>
-                  {t('workbench.instanceName')}
-                  <input
+                <SettingsRow label={t('workbench.instanceName')}>
+                  <Input
                     required
                     maxLength={80}
                     value={name}
                     disabled={pending || !canEdit}
                     onChange={(event) => setNameDraft(event.target.value)}
                   />
-                </label>
+                </SettingsRow>
                 {instance.kind === 'local' && (
                   <>
-                    <label>
-                      {t('workbench.entryPoint')}
-                      <input
+                    <SettingsRow label={t('workbench.entryPoint')}>
+                      <Input
                         value={entryPoint}
                         disabled={pending || !canEdit}
                         onChange={(event) => setEntryDraft(event.target.value)}
                       />
-                    </label>
+                    </SettingsRow>
                     <p className="cwwb-muted">{t('workbench.entryHelp')}</p>
                   </>
                 )}
-                <button type="submit" disabled={!canSaveSettings}>
-                  {t('workbench.saveSettings')}
-                </button>
+                <StickyActionBar
+                  sticky={false}
+                  save={{
+                    type: 'submit',
+                    disabled: !canSaveSettings,
+                    children: t('workbench.saveSettings'),
+                  }}
+                />
               </form>
-              {confirmRemove ? (
-                <div className="cwwb-confirm">
-                  <p role="status">
-                    {t(
+              <DangerZone title={t('workbench.dangerZone')}>
+                <Button
+                  ref={removeButton}
+                  variant="danger"
+                  disabled={!canRemove}
+                  onClick={() => setConfirmRemove(true)}
+                >
+                  {t('workbench.removeInstance')}
+                </Button>
+                {confirmRemove && (
+                  <ConfirmDialog
+                    className="cwwb-remove-dialog"
+                    title={t(
                       instance.kind === 'local'
                         ? 'workbench.confirmRemoveLocal'
                         : 'workbench.confirmRemoveRemote',
                       { name: instanceName(instance, t) },
                     )}
-                  </p>
-                  <div className="cwwb-actions">
-                    <button
-                      ref={cancelRemoveButton}
-                      type="button"
-                      onClick={() => {
-                        setFocusAfterAction('remove')
-                        setConfirmRemove(false)
-                      }}
-                      disabled={pending}
-                    >
-                      {t('workbench.cancel')}
-                    </button>
-                    <button
-                      className="cwwb-error"
-                      type="button"
-                      disabled={!canRemove}
-                      onClick={(event) => void onRemove(event.currentTarget)}
-                    >
-                      {t('workbench.confirmRemove')}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  ref={removeButton}
-                  type="button"
-                  disabled={!canRemove}
-                  onClick={() => setConfirmRemove(true)}
-                >
-                  {t('workbench.removeInstance')}
-                </button>
-              )}
+                    busy={pending}
+                    confirmDisabled={!canRemove}
+                    confirmLabel={t('workbench.confirmRemove')}
+                    cancelLabel={t('workbench.cancel')}
+                    onDismiss={() => {
+                      setFocusAfterAction('remove')
+                      setConfirmRemove(false)
+                    }}
+                    onConfirm={(event) => void onRemove(event.currentTarget)}
+                  >
+                    {feedback}
+                  </ConfirmDialog>
+                )}
+              </DangerZone>
             </>
           )}
         </div>
       )}
-    </section>
+    </SettingsSection>
   )
 }
-
-const styles = `
-.cwwb, .cwwb-card, .cwwb-picker-label, .cwwb-fields, .cwwb-fields label, .cwwb-confirm, .cwwb-command, .cwwb-review {
-  grid-template-columns: minmax(0, 1fr);
-  min-inline-size: 0;
-}
-.cwwb { overflow-wrap: anywhere; }
-.cwim-page > .cwwb { margin: 0; padding: 0; }
-.cwwb-card { display: grid; gap: 12px; border: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2)); background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1)); border-radius: var(--cwi-card-radius); padding: 16px; }
-.cwwb-head { column-gap: 16px; }
-.cwwb-title { display: grid; gap: 4px; }
-.cwwb-picker > .cwwb-row { align-items: end; }
-.cwwb-picker > form { border-block-start: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2); padding-block-start: 12px; }
-.cwwb-picker-label { flex: 1 1 220px; display: grid; gap: 6px; }
-.cwwb-entry-info { inline-size: 100%; min-inline-size: 0; }
-.cwwb-entry-info summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }
-.cwwb-entry-info code { display: block; padding-block-start: 6px; }
-  .cwwb-remote-controls { display: contents; }
-.cwwb-confirm { display: grid; gap: 8px; }
-.cwwb-confirm p { margin: 0; }
-.cwwb-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
-.cwwb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.cwwb-row > *, .cwwb-actions > * { min-inline-size: 0; max-inline-size: 100%; }
-.cwwb-fields { display: grid; justify-items: start; gap: 10px; }
-.cwwb-fields label, label.cwwb-fields { inline-size: min(100%, 460px); display: grid; gap: 6px; }
-.cwwb-fields .cwwb-checkbox { display: flex; align-items: center; inline-size: auto; }
-.cwwb .cwwb-muted { color: var(--dsw-alias-label-secondary); }
-.cwwb a { color: var(--dsw-alias-state-business-primary); text-decoration: underline; }
-.cwwb-command, .cwwb-review { display: grid; gap: 8px; justify-items: start; border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 12px; }
-.cwwb-command h3 { margin: 0; font-size: 1rem; }
-.cwwb-review { width: 100%; min-width: 0; }
-.cwwb-review-text { box-sizing: border-box; width: 100%; max-height: 12em; overflow: auto; margin: 0; padding: 10px; white-space: pre-wrap; background: var(--dsw-alias-bg-module-platform); }
-.cwwb .cwwb-error { color: var(--dsw-alias-state-error-primary); }
-`

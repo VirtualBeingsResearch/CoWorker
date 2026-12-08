@@ -1,3 +1,4 @@
+import { Button } from '@coworker/ui/primitives'
 import { useEffect, useRef, useState } from 'react'
 
 export function VideoTrack({
@@ -71,14 +72,9 @@ export function VideoTrack({
       <figcaption>
         <span>{label}</span>
         {canUsePip && (
-          <button
-            type="button"
-            className="cwim-voice-button"
-            disabled={busy || (!inPip && !ready)}
-            onClick={() => void togglePip()}
-          >
+          <Button disabled={busy || (!inPip && !ready)} onClick={() => void togglePip()}>
             {t(inPip ? 'voice.pipExit' : 'voice.pipEnter')}
-          </button>
+          </Button>
         )}
       </figcaption>
       {failed && (

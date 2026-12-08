@@ -1,3 +1,4 @@
+import { Button, Input, Select, Textarea } from '@coworker/ui/primitives'
 import { useState } from 'react'
 import {
   eventTicket,
@@ -9,7 +10,7 @@ import {
 } from '../inboxProjection.js'
 import type { AcknowledgeInbox } from '../useRoomNoticeExposure.js'
 import { useRetirementCountdown } from './eviction.js'
-import { Feedback, Label, RoomSection, useOperation } from './ui.js'
+import { ChoiceChecklist, Feedback, Label, RoomSection, useOperation } from './ui.js'
 import {
   keyOf,
   succeeded,
@@ -70,9 +71,8 @@ export function SpaceAccessBanner({
     <aside className="cwr-card cwr-stack" aria-label={t('rooms.inbox.spaceAccess')}>
       <SpaceAccessSummary change={change} t={t} />
       <div className="cwr-row">
-        <button
+        <Button
           type="button"
-          className="cwim-button"
           aria-disabled={op.pending}
           onClick={(event) => {
             if (op.pending) return
@@ -91,7 +91,7 @@ export function SpaceAccessBanner({
           }}
         >
           {t('rooms.inbox.read')}
-        </button>
+        </Button>
       </div>
       <Feedback text={op.feedback} />
     </aside>
@@ -176,53 +176,44 @@ export function Invitation({
       }}
     >
       {candidates.length ? (
-        <Label title={t('rooms.invite.recipients')}>
-          <select
-            multiple
-            size={Math.min(6, candidates.length)}
-            value={recipients}
-            disabled={op.pending}
-            onChange={(event) =>
-              setRecipients(
-                Array.from(event.currentTarget.selectedOptions, (option) => option.value),
-              )
-            }
-          >
-            {candidates.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label ? `${item.label} · ${item.id}` : item.id}
-              </option>
-            ))}
-          </select>
-        </Label>
+        <ChoiceChecklist
+          label={t('rooms.invite.recipients')}
+          selected={recipients}
+          onChange={setRecipients}
+          disabled={op.pending}
+          options={candidates.map((item) => ({
+            value: item.id,
+            label: item.label ? [item.label, item.id].join(' · ') : item.id,
+          }))}
+        />
       ) : (
         <p className="cwim-muted">{t('rooms.invite.noPeers')}</p>
       )}
       <Label title={t('rooms.invite.mode')}>
-        <select
+        <Select
           value={room.invite_policy === 'opt_in' ? 'opt_in' : mode}
-          onChange={(event) =>
-            setMode(event.currentTarget.value === 'direct' ? 'direct' : 'opt_in')
-          }
+          onChange={(nextValue) => setMode(nextValue === 'direct' ? 'direct' : 'opt_in')}
           disabled={op.pending || room.invite_policy === 'opt_in'}
-        >
-          <option value="opt_in">{t('rooms.invite.optIn')}</option>
-          <option value="direct">{t('rooms.invite.direct')}</option>
-        </select>
+          options={[
+            { value: 'opt_in', label: t('rooms.invite.optIn') },
+            { value: 'direct', label: t('rooms.invite.direct') },
+          ]}
+        />
       </Label>
       <Label title={t('rooms.invite.history')}>
-        <select
+        <Select
           value={history}
-          onChange={(event) => setHistory(event.currentTarget.value as typeof history)}
+          onChange={(nextValue) => setHistory(nextValue as typeof history)}
           disabled={op.pending}
-        >
-          <option value="all">{t('rooms.invite.historyAll')}</option>
-          <option value="recent_20">{t('rooms.invite.history20')}</option>
-          <option value="since_joined">{t('rooms.invite.historyNew')}</option>
-        </select>
+          options={[
+            { value: 'all', label: t('rooms.invite.historyAll') },
+            { value: 'recent_20', label: t('rooms.invite.history20') },
+            { value: 'since_joined', label: t('rooms.invite.historyNew') },
+          ]}
+        />
       </Label>
       <Label title={t('rooms.invite.note')}>
-        <textarea
+        <Textarea
           rows={3}
           maxLength={1000}
           value={note}
@@ -230,13 +221,9 @@ export function Invitation({
           onChange={(event) => setNote(event.currentTarget.value)}
         />
       </Label>
-      <button
-        type="submit"
-        className="cwim-button cwim-primary"
-        disabled={op.pending || !recipients.length}
-      >
+      <Button type="submit" variant="primary" disabled={op.pending || !recipients.length}>
         {t(op.pending ? 'rooms.working' : 'rooms.invite.send')}
-      </button>
+      </Button>
       <Feedback text={op.feedback} />
     </form>
   )
@@ -375,14 +362,14 @@ function InviteCard({
       </dl>
       <p className="cwim-muted">{t('rooms.invite.expires', { date: format(ticket.expires_at) })}</p>
       {open ? (
-        <button type="button" className="cwim-button cwim-primary" onClick={open}>
+        <Button type="button" variant="primary" onClick={open}>
           {t('rooms.inbox.open')}
-        </button>
+        </Button>
       ) : (
         invite.status === 'pending' && (
           <>
             <Label title={t('rooms.alias')}>
-              <input
+              <Input
                 value={alias}
                 maxLength={160}
                 readOnly={op.pending}
@@ -390,22 +377,17 @@ function InviteCard({
               />
             </Label>
             <div className="cwr-row">
-              <button
+              <Button
                 type="button"
-                className="cwim-button cwim-primary"
+                variant="primary"
                 disabled={op.pending}
                 onClick={() => respond('accept')}
               >
                 {t('rooms.invite.accept')}
-              </button>
-              <button
-                type="button"
-                className="cwim-button"
-                disabled={op.pending}
-                onClick={() => respond('decline')}
-              >
+              </Button>
+              <Button type="button" disabled={op.pending} onClick={() => respond('decline')}>
                 {t('rooms.invite.decline')}
-              </button>
+              </Button>
             </div>
           </>
         )
@@ -492,9 +474,8 @@ function InboxEntry({
       )}
       <div className="cwr-row">
         {room && (
-          <button
+          <Button
             type="button"
-            className="cwim-button"
             disabled={op.pending}
             onClick={() => open(keyOf(room), startMigration)}
           >
@@ -507,12 +488,11 @@ function InboxEntry({
                   ? 'rooms.eviction.open'
                   : 'rooms.inbox.open',
             )}
-          </button>
+          </Button>
         )}
         {accessChange ? (
-          <button
+          <Button
             type="button"
-            className="cwim-button"
             aria-disabled={op.pending || !unreadIds.length}
             onClick={() => {
               if (!op.pending && unreadIds.length)
@@ -520,16 +500,15 @@ function InboxEntry({
             }}
           >
             {t(unreadIds.length ? 'rooms.inbox.read' : 'rooms.inbox.wasRead')}
-          </button>
+          </Button>
         ) : unreadIds.length > 0 ? (
-          <button
+          <Button
             type="button"
-            className="cwim-button"
             disabled={op.pending}
             onClick={() => void op.run((signal) => acknowledge(unreadIds, signal))}
           >
             {t('rooms.inbox.read')}
-          </button>
+          </Button>
         ) : (
           <span className="cwim-muted">{t('rooms.inbox.wasRead')}</span>
         )}

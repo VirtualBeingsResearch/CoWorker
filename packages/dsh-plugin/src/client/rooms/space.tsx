@@ -1,3 +1,4 @@
+import { Button, Checkbox, Input, Select } from '@coworker/ui/primitives'
 import { useEffect, useRef, useState } from 'react'
 import { rosterHidden, rosterMembers, rosterNames, type ProfileSource } from './memberProfile.js'
 import { MemberProfileButton } from './memberProfileCard.js'
@@ -106,14 +107,14 @@ export function SpaceOverview({
                 onChange={setPreview}
               />
             )}
-            <button
+            <Button
               type="button"
-              className="cwim-button cwr-start"
+              className="cwr-start"
               aria-expanded={previewing}
               onClick={() => setPreview(previewing ? null : [])}
             >
               {t(previewing ? 'rooms.space.previewOff' : 'rooms.space.preview')}
-            </button>
+            </Button>
             {previewing && (
               <p className="cwim-muted" role="status">
                 {t('rooms.space.previewCount', { count: children.length })}
@@ -135,14 +136,13 @@ export function SpaceOverview({
                   </strong>
                   <span className="cwim-muted">{t(`rooms.kind.${child.kind}`)}</span>
                   {joined && !previewing && (
-                    <button
+                    <Button
                       type="button"
-                      className="cwim-button"
                       aria-label={t('rooms.space.openNamed', { name: child.name })}
                       onClick={() => select(keyOf(child))}
                     >
                       {t('rooms.space.openChild')}
-                    </button>
+                    </Button>
                   )}
                 </div>
                 {!joined && !previewing && (
@@ -249,9 +249,9 @@ function ChildAccess({
             }}
           />
           {!ids.length && <p className="cwim-muted">{t('rooms.space.everyone')}</p>}
-          <button className="cwim-button cwr-start" type="submit" disabled={!draft}>
+          <Button className="cwr-start" type="submit" disabled={!draft}>
             {t(pending ? 'rooms.working' : 'rooms.save')}
-          </button>
+          </Button>
         </fieldset>
         <Feedback text={feedback} />
       </form>
@@ -270,13 +270,14 @@ function TagMatch({
 }) {
   return (
     <Label title={t('rooms.space.match')}>
-      <select
+      <Select
         value={match}
-        onChange={(event) => setMatch(event.currentTarget.value === 'all' ? 'all' : 'any')}
-      >
-        <option value="any">{t('rooms.space.any')}</option>
-        <option value="all">{t('rooms.space.all')}</option>
-      </select>
+        onChange={(nextValue) => setMatch(nextValue === 'all' ? 'all' : 'any')}
+        options={[
+          { value: 'any', label: t('rooms.space.any') },
+          { value: 'all', label: t('rooms.space.all') },
+        ]}
+      />
     </Label>
   )
 }
@@ -339,22 +340,20 @@ function ChildForm({
       >
         {!!attachable.length && (
           <Label title={t('rooms.space.attachChild')}>
-            <select value={existing} onChange={(event) => setExisting(event.currentTarget.value)}>
-              <option value="">
-                {t(canCreate ? 'rooms.space.createChild' : 'rooms.search.all')}
-              </option>
-              {attachable.map((entry) => (
-                <option value={keyOf(entry)} key={keyOf(entry)}>
-                  {entry.name}
-                </option>
-              ))}
-            </select>
+            <Select
+              value={existing}
+              onChange={(nextValue) => setExisting(nextValue)}
+              options={[
+                { value: '', label: t(canCreate ? 'rooms.space.createChild' : 'rooms.search.all') },
+                ...attachable.map((entry) => ({ value: keyOf(entry), label: entry.name })),
+              ]}
+            />
           </Label>
         )}
         {canCreate && !existing && (
           <div className="cwr-grid">
             <Label title={t('rooms.name')}>
-              <input
+              <Input
                 value={name}
                 onChange={(event) => setName(event.currentTarget.value)}
                 maxLength={160}
@@ -362,28 +361,28 @@ function ChildForm({
               />
             </Label>
             <Label title={t('rooms.kind')}>
-              <select
+              <Select
                 value={kind}
-                onChange={(event) => setKind(event.currentTarget.value as typeof kind)}
-              >
-                {KINDS.filter((value) => value !== 'space').map((value) => (
-                  <option key={value} value={value}>
-                    {t(`rooms.kind.${value}`)}
-                  </option>
-                ))}
-              </select>
+                onChange={(nextValue) => setKind(nextValue as typeof kind)}
+                options={[
+                  ...KINDS.filter((value) => value !== 'space').map((value) => ({
+                    value: value,
+                    label: t(`rooms.kind.${value}`),
+                  })),
+                ]}
+              />
             </Label>
           </div>
         )}
         <TagSelect title={t('rooms.space.access')} tags={room.tags} ids={ids} onChange={setIds} />
         <TagMatch t={t} match={match} setMatch={setMatch} />
-        <button
-          className="cwim-button cwim-primary"
+        <Button
+          variant="primary"
           type="submit"
           disabled={!selected && (!canCreate || !name.trim() || Boolean(existing))}
         >
           {t(existing || !canCreate ? 'rooms.space.attachChild' : 'rooms.space.createChild')}
-        </button>
+        </Button>
       </form>
     </details>
   )
@@ -439,10 +438,10 @@ function ExternalChildForm({
       >
         <div className="cwr-grid">
           <Label title={t('rooms.management.childId')}>
-            <input name="room" required maxLength={160} spellCheck={false} readOnly={pending} />
+            <Input name="room" required maxLength={160} spellCheck={false} readOnly={pending} />
           </Label>
           <Label title={t('rooms.host')}>
-            <input
+            <Input
               name="host"
               required
               maxLength={160}
@@ -460,27 +459,27 @@ function ExternalChildForm({
         </div>
         <div className="cwr-grid">
           <Label title={t('rooms.name')}>
-            <input name="name" required maxLength={120} readOnly={pending} />
+            <Input name="name" required maxLength={120} readOnly={pending} />
           </Label>
           <Label title={t('rooms.kind')}>
-            <select
+            <Select
               value={kind}
               disabled={pending}
-              onChange={(event) => setKind(event.currentTarget.value as typeof kind)}
-            >
-              {KINDS.filter((option) => option !== 'space').map((option) => (
-                <option key={option} value={option}>
-                  {t(`rooms.kind.${option}`)}
-                </option>
-              ))}
-            </select>
+              onChange={(nextValue) => setKind(nextValue as typeof kind)}
+              options={[
+                ...KINDS.filter((option) => option !== 'space').map((option) => ({
+                  value: option,
+                  label: t(`rooms.kind.${option}`),
+                })),
+              ]}
+            />
           </Label>
         </div>
         <TagSelect title={t('rooms.space.access')} tags={room.tags} ids={ids} onChange={setIds} />
         <TagMatch t={t} match={match} setMatch={setMatch} />
-        <button type="submit" className="cwim-button" disabled={pending}>
+        <Button type="submit" disabled={pending}>
           {t(pending ? 'rooms.working' : 'rooms.space.attachChild')}
-        </button>
+        </Button>
       </form>
     </details>
   )
@@ -533,7 +532,7 @@ function TagForm({
         )}
         <div className="cwr-grid">
           <Label title={t('rooms.space.tagName')}>
-            <input
+            <Input
               value={name}
               onChange={(event) => setName(event.currentTarget.value)}
               maxLength={80}
@@ -541,7 +540,7 @@ function TagForm({
             />
           </Label>
           <Label title={t('rooms.space.tagColor')}>
-            <input
+            <Input
               value={color}
               onChange={(event) => setColor(event.currentTarget.value)}
               pattern="#[0-9A-Fa-f]{6}"
@@ -550,16 +549,14 @@ function TagForm({
           </Label>
         </div>
         <Label title={t('rooms.description')}>
-          <input
+          <Input
             value={description}
             onChange={(event) => setDescription(event.currentTarget.value)}
             maxLength={256}
           />
         </Label>
         <div className="cwr-row">
-          <button type="submit" className="cwim-button">
-            {t('rooms.save')}
-          </button>
+          <Button type="submit">{t('rooms.save')}</Button>
           {tag && (
             <Confirm
               label={t('rooms.delete')}
@@ -598,7 +595,7 @@ export function MemberList({
   const [batchFeedback, setBatchFeedback] = useState<string>()
   const batchStatus = useRef<HTMLParagraphElement>(null)
   const submitting = useRef(false)
-  const batchFields = useRef<HTMLSelectElement>(null)
+  const batchFields = useRef<HTMLInputElement>(null)
   const hidden = rosterHidden(room)
   const filterTag = !hidden && room.tags.some((tag) => tag.tag_id === filter) ? filter : ''
   const members = rosterMembers(room, ownId).filter(
@@ -649,27 +646,23 @@ export function MemberList({
       <div className="cwr-row">
         {!hidden && !!room.tags.length && (
           <Label title={t('rooms.space.filter')}>
-            <select
+            <Select
               value={filterTag}
               disabled={saving}
-              onChange={(event) => {
-                setFilter(event.currentTarget.value)
+              onChange={(nextValue) => {
+                setFilter(nextValue)
                 setSelection(new Set())
               }}
-            >
-              <option value="">{t('rooms.search.all')}</option>
-              {room.tags.map((item) => (
-                <option key={item.tag_id} value={item.tag_id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: t('rooms.search.all') },
+                ...room.tags.map((item) => ({ value: item.tag_id, label: item.name })),
+              ]}
+            />
           </Label>
         )}
         {canBatch && (
-          <button
+          <Button
             type="button"
-            className="cwim-button"
             aria-expanded={batch}
             disabled={saving}
             onClick={() => {
@@ -679,7 +672,7 @@ export function MemberList({
             }}
           >
             {t(batch ? 'rooms.space.batchClose' : 'rooms.space.batchOpen')}
-          </button>
+          </Button>
         )}
       </div>
       {batch && (
@@ -689,31 +682,27 @@ export function MemberList({
           </p>
           <div className="cwr-grid">
             <Label title={t('rooms.space.batchTag')}>
-              <select
-                ref={batchFields}
+              <Select
+                triggerRef={batchFields}
                 value={tag?.tag_id ?? ''}
                 disabled={saving}
-                onChange={(event) => setBatchTag(event.currentTarget.value)}
-              >
-                <option value="">{t('rooms.space.batchChoose')}</option>
-                {room.tags.map((item) => (
-                  <option key={item.tag_id} value={item.tag_id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(nextValue) => setBatchTag(nextValue)}
+                options={[
+                  { value: '', label: t('rooms.space.batchChoose') },
+                  ...room.tags.map((item) => ({ value: item.tag_id, label: item.name })),
+                ]}
+              />
             </Label>
             <Label title={t('rooms.space.batchOperation')}>
-              <select
+              <Select
                 value={operation}
                 disabled={saving}
-                onChange={(event) =>
-                  setOperation(event.currentTarget.value === 'remove' ? 'remove' : 'add')
-                }
-              >
-                <option value="add">{t('rooms.space.batchAdd')}</option>
-                <option value="remove">{t('rooms.space.batchRemove')}</option>
-              </select>
+                onChange={(nextValue) => setOperation(nextValue === 'remove' ? 'remove' : 'add')}
+                options={[
+                  { value: 'add', label: t('rooms.space.batchAdd') },
+                  { value: 'remove', label: t('rooms.space.batchRemove') },
+                ]}
+              />
             </Label>
           </div>
           <div className="cwr-row">
@@ -730,14 +719,13 @@ export function MemberList({
               action={() => void submitBatch()}
               t={t}
             />
-            <button
+            <Button
               type="button"
-              className="cwim-button"
               disabled={saving || !selectedIds.length}
               onClick={() => setSelection(new Set())}
             >
               {t('rooms.space.batchClear')}
-            </button>
+            </Button>
           </div>
           <p ref={batchStatus} tabIndex={-1} className="cwr-feedback" role="status">
             {batchFeedback}
@@ -750,8 +738,7 @@ export function MemberList({
           <li className="cwr-card" key={member.member_id}>
             <div className="cwr-row">
               {batch && (
-                <input
-                  type="checkbox"
+                <Checkbox
                   aria-label={t('rooms.space.batchSelectMember', {
                     member: names.get(member.member_id) ?? member.member_id,
                   })}
@@ -813,8 +800,7 @@ export function MemberList({
                   )}
                   {room.role === 'owner' && (
                     <>
-                      <button
-                        className="cwim-button"
+                      <Button
                         type="button"
                         onClick={() =>
                           void action(
@@ -829,7 +815,7 @@ export function MemberList({
                         {t(
                           member.role === 'admin' ? 'rooms.member.demote' : 'rooms.member.promote',
                         )}
-                      </button>
+                      </Button>
                       <Confirm
                         label={t('rooms.member.transfer')}
                         question={t('rooms.member.transferConfirm', { member: member.member_id })}
@@ -875,9 +861,7 @@ function AssignTags({
         }}
       >
         <TagSelect title={t('rooms.space.assign')} tags={tags} ids={ids} onChange={setIds} />
-        <button type="submit" className="cwim-button">
-          {t('rooms.save')}
-        </button>
+        <Button type="submit">{t('rooms.save')}</Button>
       </form>
     </details>
   )

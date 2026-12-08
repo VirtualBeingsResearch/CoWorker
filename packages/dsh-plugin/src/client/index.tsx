@@ -1,4 +1,23 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { ChatComposer, ChatMessageText } from '@coworker/ui/patterns'
+import { Button, Textarea } from '@coworker/ui/primitives'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
+import { PortalProvider } from '@coworker/ui/portal'
+import '@coworker/ui/theme/dsh-host.css'
+import layout from './styles.module.css'
+import roomsLayout from './rooms/styles.module.css'
+import conversationLayout from './conversationLayout.module.css'
+import conversationListLayout from './conversationListStyles.module.css'
+import voiceLayout from './voice/styles.module.css'
+import workbenchLayout from './workbench/styles.module.css'
 import en from '../../locale/en.json' with { type: 'json' }
 import zh from '../../locale/zh.json' with { type: 'json' }
 import {
@@ -11,14 +30,12 @@ import {
   type HumanImPeer,
   type ImApi,
 } from './api.js'
-import { styles } from './styles.js'
 import { pairingInput } from './pairingInput.js'
 import {
   CreateRoom,
   Inbox,
   RoomDetail,
   roomEn,
-  roomStyles,
   roomZh,
   useRoomAliases,
   useRoomDateFormat,
@@ -30,8 +47,6 @@ import { projectInbox } from './inboxProjection.js'
 import { SpaceAccessBanner } from './rooms/inbox.js'
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
 import { conversationLocale } from './conversationLocale.js'
-import { conversationStyles } from './conversationLayout.js'
-import { conversationListStyles } from './conversationListStyles.js'
 import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
 import {
   conversationRows,
@@ -117,6 +132,23 @@ interface ClientContext {
   effect(register: () => () => void, label: string): void
 }
 
+declare const __COWORKER_UI_CSS__: string
+
+function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 'settings' }) {
+  const [portal, setPortal] = useState<HTMLDivElement | null>(null)
+  const scopes =
+    slot === 'main'
+      ? `${layout.scope} ${roomsLayout.scope} ${conversationLayout.scope} ${conversationListLayout.scope} ${voiceLayout.scope} ${workbenchLayout.scope}`
+      : layout.scope
+  return (
+    <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>
+      <style>{__COWORKER_UI_CSS__}</style>
+      <PortalProvider container={portal}>{children}</PortalProvider>
+      <div ref={setPortal} className="cw-portal-root" />
+    </div>
+  )
+}
+
 export const inject = ['slots', 'connection', 'locale', 'layout']
 
 export function apply(ctx: ClientContext): void {
@@ -174,15 +206,10 @@ export function apply(ctx: ClientContext): void {
     }
     return (
       <div className="cwim cwim-bundle-settings">
-        <style>{styles}</style>
         <p className="cwim-muted">{translate('settings.description')}</p>
         <div className="cwim-button-group">
-          <button className="cwim-button" type="button" onClick={() => open('pairing')}>
-            {translate('nav.pairing')}
-          </button>
-          <button className="cwim-button" type="button" onClick={() => open('workbench')}>
-            {translate('nav.workbench')}
-          </button>
+          <Button onClick={() => open('pairing')}>{translate('nav.pairing')}</Button>
+          <Button onClick={() => open('workbench')}>{translate('nav.workbench')}</Button>
         </div>
         {navigationFailed && (
           <p className="cwim-error" role="alert">
@@ -192,9 +219,21 @@ export function apply(ctx: ClientContext): void {
       </div>
     )
   }
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, Main))
+  ctx.slots.inject('main', () =>
+    ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, (props) => (
+      <CoworkerUi slot="main">
+        <Main {...props} />
+      </CoworkerUi>
+    )),
+  )
   ctx.slots.inject('plugins.bundle.config', () =>
-    ctx.slots.register({ name: 'plugins.bundle.config', key: BUNDLE, locale: NS }, BundleSettings),
+    ctx.slots.register({ name: 'plugins.bundle.config', key: BUNDLE, locale: NS }, (props) =>
+      props.view === 'page' ? (
+        <CoworkerUi slot="settings">
+          <BundleSettings {...props} />
+        </CoworkerUi>
+      ) : null,
+    ),
   )
   ctx.slots.inject('sidebar.panellist', () =>
     ctx.slots.register(
@@ -314,10 +353,6 @@ function ImPage({
   const reloadPeers = () => setRefresh((version) => version + 1)
   return (
     <>
-      <style>{styles}</style>
-      <style>{roomStyles}</style>
-      <style>{conversationStyles}</style>
-      <style>{conversationListStyles}</style>
       {snapshot.data ? (
         <ImWorkspace
           key={snapshot.data.local.nodeId}
@@ -343,33 +378,24 @@ function ImPage({
               <h1>{t('conversations.title')}</h1>
               <div className="cwi-actions" aria-label={t('conversations.tools')}>
                 {snapshot.error && (
-                  <button
-                    className="cwim-button"
-                    type="button"
+                  <Button
                     onClick={() => setSecondary('chat')}
                     aria-pressed={secondary !== 'workbench'}
                   >
                     {t('conversations.title')}
-                  </button>
+                  </Button>
                 )}
-                <button
-                  className="cwim-button"
-                  type="button"
+                <Button
                   onClick={() => setSecondary('workbench')}
                   aria-pressed={secondary === 'workbench'}
                 >
                   {pendingReviews
                     ? t('workbench.commands.reviewCount', { count: pendingReviews })
                     : t('nav.workbench')}
-                </button>
-                <button
-                  className="cwim-button"
-                  type="button"
-                  disabled={snapshot.busy}
-                  onClick={reloadPeers}
-                >
+                </Button>
+                <Button disabled={snapshot.busy} onClick={reloadPeers}>
                   {t('refresh')}
-                </button>
+                </Button>
               </div>
             </header>
             {secondary === 'workbench' ? (
@@ -811,18 +837,24 @@ function ImWorkspace({
     <section className="cwim cwi-shell" data-mobile-view={mobileView} aria-label={t('title')}>
       {activeVoiceRow && activeVoice && (
         <div className="cwi-call-bar" role="group" aria-label={t('conversations.activeCall')}>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             className="cwi-action"
             onClick={() => openConversation(activeVoiceRow.key)}
           >
             {t('conversations.activeCall')}
             {' · '}
             <bdi>{activeVoiceRow.title}</bdi>
-          </button>
-          <button type="button" className="cwi-action cwim-voice-leave" onClick={activeVoice.leave}>
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            className="cwim-voice-leave"
+            onClick={activeVoice.leave}
+          >
             {t('voice.leave')}
-          </button>
+          </Button>
         </div>
       )}
       <ConversationList
@@ -877,10 +909,12 @@ function ImWorkspace({
       />
       <div className="cwi-main">
         <div className="cwi-mobile-bar">
-          <button
+          <Button
             ref={backRef}
+            variant="ghost"
+            size="sm"
             className="cwi-back"
-            type="button"
+
             onClick={() => {
               returningToList.current = true
               setMobileView('list')
@@ -888,7 +922,7 @@ function ImWorkspace({
           >
             <span aria-hidden="true">← </span>
             {t('conversations.back')}
-          </button>
+          </Button>
         </div>
         <div className="cwi-main-scroll" hidden={Boolean(pane)}>
           {selected && !isRoomConversation(selected) ? (
@@ -1188,9 +1222,7 @@ function Pairing({
             {local.endpoint.startsWith('http:') && (
               <p className="cwim-muted">{t('pairing.localOnly')}</p>
             )}
-            <button type="button" className="cwim-button" onClick={() => void copy()}>
-              {t('pairing.copy')}
-            </button>
+            <Button onClick={() => void copy()}>{t('pairing.copy')}</Button>
             <p className={copyStatus === 'copyFailed' ? 'cwim-error' : 'cwim-muted'} role="status">
               {copyStatus && t(`pairing.${copyStatus}`)}
             </p>
@@ -1198,7 +1230,7 @@ function Pairing({
               <summary>{t('pairing.showCode')}</summary>
               <label className="cwim-field">
                 {t('pairing.localCode')}
-                <textarea
+                <Textarea
                   readOnly
                   dir="ltr"
                   value={local.pairingCode}
@@ -1216,7 +1248,7 @@ function Pairing({
               </p>
               <label className="cwim-field">
                 {t('pairing.remoteCode')}
-                <textarea
+                <Textarea
                   value={code}
                   rows={3}
                   dir="ltr"
@@ -1233,13 +1265,13 @@ function Pairing({
                   }}
                 />
               </label>
-              <button
+              <Button
                 type="submit"
-                className="cwim-button cwim-primary"
+                variant="primary"
                 aria-disabled={busy || !pairing.code || tooLong}
               >
                 {t(busy ? 'pairing.importing' : 'pairing.import')}
-              </button>
+              </Button>
               {(tooLong || pairError) && (
                 <p id={inputError} className="cwim-error" role="alert">
                   {t(tooLong ? 'pairing.tooLong' : `error.${pairError}`)}
@@ -1258,13 +1290,13 @@ function Pairing({
             </h2>
             <p className="cwim-muted">{t('pairing.imported')}</p>
             {imported.actors.length > 0 && (
-              <button
-                className="cwim-button cwim-primary"
-                type="button"
+              <Button
+                variant="primary"
+
                 onClick={() => onOpenChat(imported)}
               >
                 {t('conversations.openChat')}
-              </button>
+              </Button>
             )}
           </section>
         )}
@@ -1395,30 +1427,28 @@ function Conversation({
         failed={Boolean(error)}
         {...{ actor: authorName, t, locale, readVisible, onRead }}
       />
-      <form className="cwim-compose cwim-dm-compose" onSubmit={(event) => void submit(event)}>
-        <div className="cwim-composer-surface">
-          <textarea
-            dir="auto"
-            value={draft}
-            rows={2}
-            maxLength={MAX_MESSAGE_LENGTH + 1}
-            readOnly={sending}
-            aria-label={t('chat.message')}
-            placeholder={t('chat.message')}
-            aria-invalid={tooLong || sendError === 'invalid_message'}
-            aria-describedby={inputHint}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <div className="cwim-composer-actions">
-            <button
-              type="submit"
-              className="cwim-button cwim-primary"
-              disabled={sending || !draft.trim() || tooLong}
-            >
-              {t(sending ? 'chat.sending' : 'chat.send')}
-            </button>
-          </div>
-        </div>
+      <ChatComposer
+        className="cwim-compose cwim-dm-compose"
+        surfaceClassName="cwim-composer-surface"
+        actionsClassName="cwim-composer-actions"
+        onSubmit={(event) => void submit(event)}
+        input={{
+          dir: 'auto',
+          value: draft,
+          rows: 2,
+          maxLength: MAX_MESSAGE_LENGTH + 1,
+          readOnly: sending,
+          'aria-label': t('chat.message'),
+          placeholder: t('chat.message'),
+          'aria-invalid': tooLong || sendError === 'invalid_message',
+          'aria-describedby': inputHint,
+          onChange: (event) => setDraft(event.target.value),
+        }}
+        send={{
+          disabled: sending || !draft.trim() || tooLong,
+          children: t(sending ? 'chat.sending' : 'chat.send'),
+        }}
+      >
         {tooLong && (
           <p className="cwim-error" role="alert">
             {t(privateScope ? 'rooms.dm.tooLong' : 'chat.tooLong')}
@@ -1436,7 +1466,7 @@ function Conversation({
         <p id={inputHint} className="cwim-muted cwim-composer-hint">
           {t(privateScope ? 'rooms.dm.help' : 'chat.deliveryHelp')}
         </p>
-      </form>
+      </ChatComposer>
     </>
   )
 }
@@ -1519,9 +1549,7 @@ function Timeline({
                     {timestamp.format(Date.parse(row.timestamp))}
                   </time>
                 </div>
-                <p dir="auto" className="cwim-bubble">
-                  {row.text}
-                </p>
+                <ChatMessageText className="cwim-bubble">{row.text}</ChatMessageText>
                 <span className={`cwim-message-status cwim-status-${row.status}`}>
                   {t(`status.${row.status}`)}
                 </span>

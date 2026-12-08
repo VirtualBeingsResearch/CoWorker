@@ -1,3 +1,4 @@
+import { Button, Input, Select } from '@coworker/ui/primitives'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ConversationAvatar } from '../conversationList.js'
 import type { RoomDrafts } from '../conversations.js'
@@ -22,7 +23,6 @@ import {
 import { MemberProfileCard } from './memberProfileCard.js'
 import { Extensions, Migration, RoomSettings } from './settings.js'
 import { MemberList, SpaceOverview } from './space.js'
-import { styles } from './styles.js'
 import {
   KINDS,
   keyOf,
@@ -159,7 +159,7 @@ export function useRoomDateFormat(locale: string) {
   }, [locale])
 }
 
-export { Inbox, styles as roomStyles }
+export { Inbox }
 
 export function CreateRoom({
   localActor,
@@ -201,7 +201,7 @@ export function CreateRoom({
         }}
       >
         <Label title={t('rooms.name')}>
-          <input
+          <Input
             required
             value={name}
             maxLength={160}
@@ -210,39 +210,35 @@ export function CreateRoom({
         </Label>
         <div className="cwr-grid">
           <Label title={t('rooms.kind')}>
-            <select
+            <Select
               value={kind}
-              onChange={(event) => setKind(event.currentTarget.value as RoomKind)}
-            >
-              {KINDS.map((value) => (
-                <option key={value} value={value}>
-                  {t(`rooms.kind.${value}`)}
-                </option>
-              ))}
-            </select>
+              onChange={(nextValue) => setKind(nextValue as RoomKind)}
+              options={[
+                ...KINDS.map((value) => ({ value: value, label: t(`rooms.kind.${value}`) })),
+              ]}
+            />
           </Label>
           <Label title={t('rooms.host')}>
-            <select value={hostNodeId} onChange={(event) => setHost(event.currentTarget.value)}>
-              <option value={localActor.nodeId}>{t('rooms.local')}</option>
-              {hosts.map((peer) => (
-                <option key={peer.nodeId} value={peer.nodeId}>
-                  {peer.name ? `${peer.name} · ${peer.nodeId}` : peer.nodeId}
-                </option>
-              ))}
-            </select>
+            <Select
+              value={hostNodeId}
+              onChange={(nextValue) => setHost(nextValue)}
+              options={[
+                { value: localActor.nodeId, label: t('rooms.local') },
+                ...hosts.map((peer) => ({
+                  value: peer.nodeId,
+                  label: peer.name ? `${peer.name} · ${peer.nodeId}` : peer.nodeId,
+                })),
+              ]}
+            />
           </Label>
         </div>
         <div className="cwr-row">
-          <button
-            type="submit"
-            className="cwim-button cwim-primary"
-            disabled={op.pending || !name.trim()}
-          >
+          <Button type="submit" variant="primary" disabled={op.pending || !name.trim()}>
             {t(op.pending ? 'rooms.working' : 'rooms.create')}
-          </button>
-          <button type="button" className="cwim-button" disabled={op.pending} onClick={done}>
+          </Button>
+          <Button type="button" disabled={op.pending} onClick={done}>
             {t('rooms.cancel')}
-          </button>
+          </Button>
         </div>
         <Feedback text={op.feedback} />
       </form>
@@ -306,6 +302,7 @@ export function RoomDetail(props: DetailProps) {
   const roomHeading = useRef<HTMLHeadingElement>(null)
   const roomTabs = useRef<HTMLElement>(null)
   const roomHeader = useRef<HTMLElement>(null)
+  const migrationHost = useRef<HTMLInputElement>(null)
   const deadline =
     room.role === 'owner' && Number.isFinite(room.eviction_at) ? room.eviction_at : undefined
   const countdown = useRetirementCountdown(deadline)
@@ -336,7 +333,7 @@ export function RoomDetail(props: DetailProps) {
       if (shortcut.pane === 'migration') {
         const form = roomHeader.current?.querySelector<HTMLDetailsElement>('[data-room-migration]')
         if (form) form.open = true
-        const field = form?.querySelector<HTMLSelectElement>('select')
+        const field = migrationHost.current
         ;(field && !field.disabled
           ? field
           : (form?.querySelector('summary') ?? roomHeading.current)
@@ -420,9 +417,8 @@ export function RoomDetail(props: DetailProps) {
   const title = alias || room.name
   const groupChat = group && activePane === 'main'
   const syncButton = (
-    <button
+    <Button
       type="button"
-      className="cwim-button"
       disabled={sync.pending}
       onClick={() =>
         void sync.run(async (signal) => {
@@ -433,7 +429,7 @@ export function RoomDetail(props: DetailProps) {
       }
     >
       {t(sync.pending ? 'rooms.working' : 'rooms.sync')}
-    </button>
+    </Button>
   )
   return (
     <section className={group ? 'cwr-stack cwr-group-room' : 'cwr-stack'} aria-labelledby={heading}>
@@ -443,10 +439,11 @@ export function RoomDetail(props: DetailProps) {
       >
         <div className="cwr-row cwr-header">
           {group && !groupChat && (
-            <button
+            <Button
               ref={groupBackButton}
               type="button"
-              className="cwi-action"
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setPane('main')
                 requestAnimationFrame(() => groupDetailsButton.current?.focus())
@@ -454,7 +451,7 @@ export function RoomDetail(props: DetailProps) {
             >
               <span aria-hidden="true">‹ </span>
               {t('rooms.chat.backToChat')}
-            </button>
+            </Button>
           )}
           <div className="cwr-row cwr-room-title">
             <ConversationAvatar kind={room.kind} title={title} />
@@ -478,9 +475,10 @@ export function RoomDetail(props: DetailProps) {
           {groupChat ? (
             <div className="cwr-row cwr-group-actions cwr-group-inline-actions">
               {unreadPrivate && showPrivate && (
-                <button
+                <Button
                   type="button"
-                  className="cwi-action"
+                  variant="ghost"
+                  size="sm"
                   onClick={() => {
                     setPane('private')
                     requestAnimationFrame(() => privateHeading.current?.focus())
@@ -488,21 +486,23 @@ export function RoomDetail(props: DetailProps) {
                 >
                   {t('rooms.dm.tab')}
                   <span className="cwr-dm-unread" role="img" aria-label={t('rooms.dm.unread')} />
-                </button>
+                </Button>
               )}
-              <button
+              <Button
                 ref={groupSearchButton}
                 type="button"
-                className="cwi-action"
+                variant="ghost"
+                size="sm"
                 aria-expanded={groupSearchOpen}
                 onClick={() => setGroupSearchOpen((open) => !open)}
               >
                 {t('rooms.search.title')}
-              </button>
-              <button
+              </Button>
+              <Button
                 ref={groupDetailsButton}
                 type="button"
-                className="cwi-action"
+                variant="ghost"
+                size="sm"
                 onClick={() => {
                   setGroupSearchOpen(false)
                   setPane('members')
@@ -510,7 +510,7 @@ export function RoomDetail(props: DetailProps) {
                 }}
               >
                 {t('rooms.chat.details')}
-              </button>
+              </Button>
             </div>
           ) : (
             syncButton
@@ -527,9 +527,11 @@ export function RoomDetail(props: DetailProps) {
           <EvictionNotice {...{ deadline, countdown, t }} format={props.format} />
         )}
         {groupChat && countdown && canMigrate && destinations.length > 0 && (
-          <button
+          <Button
             type="button"
-            className="cwi-action cwr-group-migrate"
+            variant="ghost"
+            size="sm"
+            className="cwr-group-migrate"
             onClick={() => {
               setPane('manage')
               requestAnimationFrame(() => {
@@ -542,12 +544,13 @@ export function RoomDetail(props: DetailProps) {
             }}
           >
             {t('rooms.settings.migrate')}
-          </button>
+          </Button>
         )}
         {canMigrate && (
           <div hidden={group ? activePane !== 'manage' : !countdown && activePane !== 'manage'}>
             {destinations.length > 0 ? (
               <Migration
+                hostRef={migrationHost}
                 peers={destinations}
                 remote={room.host_node_id !== localActor.nodeId}
                 feedback={migration.feedback}
@@ -586,9 +589,11 @@ export function RoomDetail(props: DetailProps) {
           </p>
         )}
         {groupChat && room.announcement?.content && (
-          <button
+          <Button
             type="button"
-            className="cwi-action cwr-group-announcement"
+            variant="ghost"
+            size="sm"
+            className="cwr-group-announcement"
             onClick={() => {
               setGroupSearchOpen(false)
               setPane('members')
@@ -597,7 +602,7 @@ export function RoomDetail(props: DetailProps) {
           >
             <strong>{t('rooms.settings.announcement')}</strong>
             <bdi>{room.announcement.content}</bdi>
-          </button>
+          </Button>
         )}
         {!groupChat && room.announcement?.content && (
           <aside
@@ -618,8 +623,9 @@ export function RoomDetail(props: DetailProps) {
         )}
         <nav className="cwr-room-tabs" ref={roomTabs} hidden={groupChat} aria-labelledby={heading}>
           {(group ? menu.filter((item) => item.pane !== 'main') : menu).map((item) => (
-            <button
-              className="cwi-action"
+            <Button
+              variant="ghost"
+              size="sm"
               type="button"
               key={item.pane}
               data-room-pane={item.pane}
@@ -633,7 +639,7 @@ export function RoomDetail(props: DetailProps) {
               {item.pane === 'private' && unreadPrivate && (
                 <span className="cwr-dm-unread" role="img" aria-label={t('rooms.dm.unread')} />
               )}
-            </button>
+            </Button>
           ))}
         </nav>
       </header>
@@ -710,8 +716,9 @@ export function RoomDetail(props: DetailProps) {
             <ul className="cwr-list">
               {props.privateChats.map((preview) => (
                 <li key={roomDmKey(preview)}>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
                     className="cwr-nav-button"
                     onClick={() =>
                       openPrivate({
@@ -741,7 +748,7 @@ export function RoomDetail(props: DetailProps) {
                     <small className="cwr-dm-preview" dir="auto">
                       {preview.text}
                     </small>
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -752,9 +759,9 @@ export function RoomDetail(props: DetailProps) {
                   {t(props.privateChatsBusy ? 'rooms.dm.loading' : 'rooms.dm.empty')}
                 </p>
                 {!props.privateChatsBusy && (
-                  <button
+                  <Button
                     type="button"
-                    className="cwim-button cwr-dm-back"
+                    className="cwr-dm-back"
                     onClick={() => {
                       setPane('members')
                       requestAnimationFrame(() =>
@@ -765,7 +772,7 @@ export function RoomDetail(props: DetailProps) {
                     }}
                   >
                     {t('rooms.dm.browseMembers')}
-                  </button>
+                  </Button>
                 )}
               </div>
             )

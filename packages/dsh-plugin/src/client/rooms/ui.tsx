@@ -1,3 +1,5 @@
+import { SettingsRow, SettingsSection } from '@coworker/ui/patterns'
+import { Button, Checkbox } from '@coworker/ui/primitives'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { localizedOutcome, type RoomOutcome, type RoomTranslate } from './types.js'
 
@@ -79,15 +81,15 @@ export function Confirm({
   }, [open])
   if (!open)
     return (
-      <button
+      <Button
         type="button"
         ref={trigger}
-        className={destructive ? 'cwim-button cwr-danger' : 'cwim-button'}
+        className={destructive ? 'cwr-danger' : undefined}
         onClick={() => setOpen(true)}
         disabled={disabled}
       >
         {label}
-      </button>
+      </Button>
     )
   const dismiss = () => {
     setOpen(false)
@@ -105,12 +107,12 @@ export function Confirm({
       }}
     >
       <p id={id}>{question}</p>
-      <button type="button" ref={cancel} className="cwim-button" onClick={dismiss}>
+      <Button type="button" ref={cancel} onClick={dismiss}>
         {t('rooms.cancel')}
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className={destructive ? 'cwim-button cwr-danger' : 'cwim-button'}
+        className={destructive ? 'cwr-danger' : undefined}
         onClick={() => {
           dismiss()
           action()
@@ -118,27 +120,75 @@ export function Confirm({
         disabled={disabled}
       >
         {t('rooms.confirm')}
-      </button>
+      </Button>
     </div>
   )
 }
 
-export function RoomSection({ title, children }: { title: string; children: ReactNode }) {
+export function RoomSection({
+  title,
+  children,
+  card = false,
+}: {
+  title: string
+  children: ReactNode
+  card?: boolean
+}) {
   const id = useId()
-  return (
-    <section className="cwr-section" aria-labelledby={id}>
+  const content = (
+    <>
       <h3 id={id}>{title}</h3>
       {children}
+    </>
+  )
+  return card ? (
+    <SettingsSection aria-labelledby={id}>{content}</SettingsSection>
+  ) : (
+    <section className="cwr-section" aria-labelledby={id}>
+      {content}
     </section>
   )
 }
 
 export function Label({ title, children }: { title: string; children: ReactNode }) {
+  return <SettingsRow label={title}>{children}</SettingsRow>
+}
+
+export function ChoiceChecklist({
+  label,
+  options,
+  selected,
+  onChange,
+  disabled,
+}: {
+  label: string
+  options: readonly { value: string; label: string }[]
+  selected: readonly string[]
+  onChange: (next: string[]) => void
+  disabled?: boolean
+}) {
   return (
-    <label className="cwim-field cwr-field">
-      {title}
-      {children}
-    </label>
+    <fieldset disabled={disabled}>
+      <legend>{label}</legend>
+      <div className="cwr-stack" style={{ maxBlockSize: '12rem', overflowY: 'auto' }}>
+        {options.map((option) => (
+          <Check
+            key={option.value}
+            label={option.label}
+            checked={selected.includes(option.value)}
+            change={(checked) =>
+              onChange(
+                options
+                  .filter(({ value }) =>
+                    value === option.value ? checked : selected.includes(value),
+                  )
+                  .map(({ value }) => value),
+              )
+            }
+          />
+        ))}
+      </div>
+    </fieldset>
   )
 }
 
@@ -155,8 +205,7 @@ export function Check({
 }) {
   return (
     <label className="cwr-check">
-      <input
-        type="checkbox"
+      <Checkbox
         checked={checked}
         onChange={(event) => change(event.currentTarget.checked)}
         disabled={disabled}

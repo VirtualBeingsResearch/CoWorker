@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useRef } from 'react'
+import { Button, Modal } from '@coworker/ui/primitives'
+import { useId, useRef } from 'react'
 import type { RoomDmScope } from '../roomDm.js'
 import type { DirectRecipient, MemberProfile } from './memberProfile.js'
 import type { RoomTranslate } from './types.js'
@@ -21,16 +22,15 @@ export function MemberProfileButton({
   t: RoomTranslate
 }) {
   return (
-    <button
-      type="button"
-      className="cwim-button cwr-profile-button"
+    <Button
+      className="cwr-profile-button"
       aria-label={t('rooms.profile.open', { name })}
       aria-haspopup="dialog"
       onClick={onOpen}
     >
       <Initial name={name} />
       <bdi>{name}</bdi>
-    </button>
+    </Button>
   )
 }
 
@@ -48,26 +48,15 @@ export function MemberProfileCard({
   t: RoomTranslate
 }) {
   const title = useId()
-  const dialog = useRef<HTMLDialogElement>(null)
   const close = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => {
-    const element = dialog.current
-    if (!element) return
-    element.showModal()
-    close.current?.focus()
-    return () => element.close()
-  }, [])
   const { name, address, role, tags, directRecipient, roomRecipient } = profile
   return (
-    <dialog
-      ref={dialog}
+    <Modal
+      initialFocus={close}
       className="cwr-profile-dialog"
       aria-label={t('rooms.profile.title', { name })}
       aria-describedby={title}
-      onCancel={(event) => {
-        event.preventDefault()
-        onClose()
-      }}
+      onDismiss={onClose}
     >
       <div className="cwr-stack">
         <header className="cwr-row">
@@ -91,34 +80,32 @@ export function MemberProfileCard({
         )}
         <div className="cwr-row">
           {directRecipient && (
-            <button
-              type="button"
-              className="cwim-button cwim-primary"
+            <Button
+              variant="primary"
               onClick={() => {
                 onClose()
                 openDirect(directRecipient)
               }}
             >
               {t('rooms.profile.direct')}
-            </button>
+            </Button>
           )}
           {roomRecipient && (
-            <button
-              type="button"
-              className="cwim-button cwim-primary"
+            <Button
+              variant="primary"
               onClick={() => {
                 onClose()
                 openRoomDm(roomRecipient)
               }}
             >
               {t('rooms.dm.open')}
-            </button>
+            </Button>
           )}
-          <button type="button" className="cwim-button" ref={close} onClick={onClose}>
+          <Button ref={close} onClick={onClose}>
             {t('rooms.profile.close')}
-          </button>
+          </Button>
         </div>
       </div>
-    </dialog>
+    </Modal>
   )
 }
