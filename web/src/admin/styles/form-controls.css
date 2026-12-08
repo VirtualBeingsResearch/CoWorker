@@ -1,0 +1,35 @@
+/* Native fields that have not moved to the shared Input or Textarea. */
+:is(.inline-form, .field, .inline-add, .search-box, .log-filters, .editor-meta,
+    .weixin-verify, .weixin-account-copy, .provider-model-id, .relay-enroll, .person-create-row)
+  input:not(:where([data-cw-field], [data-cw-select] *, [type='checkbox'], [type='radio'], [type='file'])),
+.field textarea:not(:where([data-cw-field], .source-editor, .code-area)),
+:is(.admin-input, .tiny-input):not(:where([data-cw-field])) {
+  min-width: 0;
+  min-height: var(--admin-control-height);
+  padding: 9px 12px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  color: var(--cw-alias-text);
+  background: var(--cw-alias-field);
+  font-size: var(--cw-text-sm);
+  transition: border-color .16s ease, background .16s ease;
+}
+
+:is(.inline-form, .field, .inline-add, .search-box, .log-filters, .editor-meta,
+    .weixin-verify, .weixin-account-copy, .provider-model-id, .relay-enroll, .person-create-row)
+  input:not(:where([data-cw-field], [data-cw-select] *, [type='checkbox'], [type='radio'], [type='file'])):focus,
+.field textarea:not(:where([data-cw-field], .source-editor, .code-area)):focus,
+:is(.admin-input, .tiny-input):not(:where([data-cw-field])):focus {
+  border-color: var(--cw-alias-accent);
+}
+
+/* Keep desktop field rows aligned while the shared field owns touch sizing. */
+@media (pointer: fine) {
+  :is(.inline-form, .field, .inline-add, .search-box, .log-filters, .editor-meta,
+      .weixin-verify, .weixin-account-copy, .provider-model-id, .relay-enroll, .person-create-row)
+    input[data-cw-field],
+  :is(.admin-input, .tiny-input)[data-cw-field] {
+    min-block-size: var(--admin-control-height);
+  }
+}

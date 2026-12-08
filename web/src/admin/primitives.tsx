@@ -4,6 +4,7 @@
  * A page file then stays about its own content.
  */
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { PageHeader, SettingsRow, SettingsSection } from '@coworker/ui/patterns';
 import { Wrench } from 'lucide-react';
 import { adminApi, AdminApiError } from '../api/client';
 import type { Json } from './settings/types';
@@ -43,10 +44,10 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[] = []) {
 }
 
 export function Panel({ title, note, action, children, className = '' }: { title: string; note?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
-  return <section className={`admin-panel ${className}`}>
-    <header><div><h2>{t(title)}</h2>{typeof note === 'string' ? <p>{t(note)}</p> : note}</div>{action}</header>
+  return <SettingsSection className={`admin-panel ${className}`}>
+    <PageHeader level="h2" title={t(title)} description={typeof note === 'string' ? t(note) : note} actions={action} />
     {children}
-  </section>;
+  </SettingsSection>;
 }
 
 export function Loading({ error }: { error?: string }) {
@@ -55,7 +56,7 @@ export function Loading({ error }: { error?: string }) {
 
 export function Empty({ text }: { text: string }) { return <div className="empty"><Wrench size={23} /><p>{t(text)}</p></div>; }
 
-export function Field({ label, children, hint, hot = false }: { label: string; children: ReactNode; hint?: string; hot?: boolean }) { return <label className="field"><span>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</span>{children}{hint && <small>{t(hint)}</small>}</label>; }
+export function Field({ label, children, hint, hot = false }: { label: string; children: ReactNode; hint?: string; hot?: boolean }) { return <SettingsRow className="field" label={<>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</>} hint={hint ? t(hint) : undefined}>{children}</SettingsRow>; }
 
 export type TabItem<T extends string> = { id: T; label: string; icon?: typeof Wrench };
 

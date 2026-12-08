@@ -1,0 +1,476 @@
+/* Login — a compact local care station, not a generic auth card. */
+.admin-login {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 32px;
+  background:
+    linear-gradient(90deg, color-mix(in oklch, var(--admin-ink) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(color-mix(in oklch, var(--admin-ink) 5%, transparent) 1px, transparent 1px),
+    radial-gradient(circle at 20% 15%, color-mix(in oklch, var(--admin-vital) 14%, transparent), transparent 34%),
+    var(--admin-paper);
+  background-size: 42px 42px, 42px 42px, auto, auto;
+}
+
+.admin-login::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: linear-gradient(transparent, color-mix(in oklch, var(--admin-vital) 24%, transparent), transparent);
+  pointer-events: none;
+}
+
+.login-card {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1.08fr .92fr;
+  width: min(880px, 100%);
+  min-height: 540px;
+  overflow: hidden;
+  border: 1px solid var(--admin-line);
+  border-radius: 24px;
+  background: var(--admin-surface);
+  box-shadow: 0 28px 90px color-mix(in oklch, var(--admin-ink) 14%, transparent);
+}
+
+.login-presence {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  padding: 48px;
+  color: var(--admin-paper);
+  background:
+    radial-gradient(circle at 15% 15%, color-mix(in oklch, var(--admin-vital) 40%, transparent), transparent 34%),
+    var(--admin-ink);
+}
+
+.login-presence::before,
+.login-presence::after {
+  content: '';
+  position: absolute;
+  border: 1px solid color-mix(in oklch, var(--admin-vital) 36%, transparent);
+  border-radius: 50%;
+}
+
+.login-presence::before {
+  width: 380px;
+  height: 380px;
+  right: -230px;
+  top: -120px;
+}
+
+.login-presence::after {
+  width: 250px;
+  height: 250px;
+  right: -150px;
+  top: -55px;
+}
+
+.login-sigil {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  margin-bottom: 46px;
+  border: 1px solid color-mix(in oklch, var(--admin-vital) 58%, transparent);
+  border-radius: 21px;
+  color: color-mix(in oklch, var(--admin-vital) 72%, var(--admin-paper));
+  background: color-mix(in oklch, var(--admin-vital) 12%, transparent);
+}
+
+.login-sigil i {
+  position: absolute;
+  inset: 9px;
+  border: 1px solid currentColor;
+  border-radius: 44% 56% 58% 42%;
+  opacity: .28;
+  animation: admin-orbit 7s linear infinite;
+}
+
+.login-sigil i:nth-child(2) { inset: 17px; animation-direction: reverse; animation-duration: 5s; }
+.login-sigil i:nth-child(3) { inset: 26px; animation-duration: 3.5s; }
+
+@keyframes admin-orbit {
+  to { transform: rotate(1turn); border-radius: 56% 44% 39% 61%; }
+}
+
+.eyebrow {
+  margin: 0 0 8px;
+  color: var(--admin-muted);
+  font: 650 11px/1.2 var(--admin-data);
+  letter-spacing: .15em;
+  text-transform: uppercase;
+}
+
+.login-presence .eyebrow { color: color-mix(in oklch, var(--admin-vital) 44%, var(--admin-paper)); }
+
+.login-presence h1 {
+  margin: 0;
+  font: 660 clamp(34px, 4vw, 48px)/1.08 var(--admin-display);
+  letter-spacing: -.045em;
+}
+
+.login-copy {
+  max-width: 330px;
+  margin: 16px 0 0;
+  color: color-mix(in oklch, var(--admin-paper) 74%, var(--admin-ink));
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.login-life-trace {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 72px;
+  margin: auto 0 24px;
+}
+
+.login-life-trace::before {
+  content: '';
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: color-mix(in oklch, var(--admin-vital) 38%, transparent);
+}
+
+.login-life-trace i {
+  z-index: 1;
+  width: 3px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--admin-vital);
+  animation: login-beat 2.4s ease-in-out infinite;
+}
+
+.login-life-trace i:nth-child(2),
+.login-life-trace i:nth-child(8) { height: 24px; animation-delay: .12s; }
+.login-life-trace i:nth-child(3),
+.login-life-trace i:nth-child(7) { height: 42px; animation-delay: .24s; }
+.login-life-trace i:nth-child(4),
+.login-life-trace i:nth-child(6) { height: 62px; animation-delay: .36s; }
+.login-life-trace i:nth-child(5) { height: 34px; animation-delay: .48s; }
+
+@keyframes login-beat {
+  0%, 72%, 100% { transform: scaleY(.72); opacity: .48; }
+  18% { transform: scaleY(1); opacity: 1; }
+}
+
+.login-assurance {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 18px;
+  border-top: 1px solid color-mix(in srgb, var(--admin-paper) 12%, transparent);
+  color: color-mix(in oklch, var(--admin-paper) 66%, var(--admin-ink));
+  font-size: var(--admin-type-caption);
+}
+
+.login-assurance span:first-child { display: inline-flex; align-items: center; gap: 8px; color: color-mix(in oklch, var(--admin-paper) 72%, var(--admin-ink)); }
+.login-assurance i { width: 7px; height: 7px; border-radius: 50%; background: var(--admin-vital); box-shadow: 0 0 0 5px color-mix(in oklch, var(--admin-vital) 16%, transparent); }
+
+.login-access {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 48px;
+  background: var(--admin-surface);
+}
+
+.access-step {
+  margin: 0 0 52px;
+  color: var(--admin-vital);
+  font: 650 var(--admin-type-micro) var(--admin-data);
+  letter-spacing: .14em;
+}
+
+.login-access h2 {
+  margin: 0;
+  font: 660 24px/1.2 var(--admin-display);
+  letter-spacing: -.03em;
+}
+
+.login-access > div > p {
+  margin: 9px 0 0;
+  color: var(--admin-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.login-access form {
+  display: grid;
+  gap: 15px;
+  margin: 30px 0 26px;
+}
+
+.login-access form label > span {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.token-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--admin-line);
+  border-radius: 11px;
+  color: var(--admin-muted);
+  background: var(--admin-surface);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+
+.token-input:focus-within {
+  border-color: color-mix(in oklch, var(--admin-vital) 58%, var(--admin-line));
+  box-shadow: none;
+}
+
+.token-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  color: var(--admin-ink);
+  background: transparent;
+}
+
+.token-input input:focus-visible { outline: 0; }
+
+.login-access .primary { width: 100%; min-height: 48px; }
+.login-access > a { display: inline-flex; align-items: center; gap: 5px; width: max-content; color: var(--admin-muted); font-size: 12px; text-decoration: none; }
+.login-access > a:hover { color: var(--admin-vital); }
+.form-error { margin: 0; color: var(--admin-red); font-size: 12px; line-height: 1.5; }
+
+/* First run — a three-node awakening circuit, visually continuous with login. */
+.admin-bootstrap { align-items: start; overflow: auto; padding-block: 12px; }
+.bootstrap-card {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(300px, .78fr) minmax(520px, 1.22fr);
+  width: min(1040px, 100%);
+  min-height: 680px;
+  overflow: hidden;
+  border: 1px solid var(--admin-line);
+  border-radius: 24px;
+  background: var(--admin-surface);
+  box-shadow: 0 28px 90px color-mix(in oklch, var(--admin-ink) 14%, transparent);
+  margin: auto 0;
+}
+
+.bootstrap-rail {
+  position: relative;
+  overflow: hidden;
+  padding: 46px;
+  color: var(--admin-paper);
+  background:
+    radial-gradient(circle at 12% 10%, color-mix(in oklch, var(--admin-vital) 38%, transparent), transparent 30%),
+    var(--admin-ink);
+}
+
+.bootstrap-rail::after {
+  content: '';
+  position: absolute;
+  width: 330px;
+  height: 330px;
+  right: -240px;
+  bottom: -90px;
+  border: 1px solid color-mix(in oklch, var(--admin-vital) 34%, transparent);
+  border-radius: 45% 55% 52% 48%;
+  transform: rotate(24deg);
+}
+
+.bootstrap-rail .login-sigil { margin-bottom: 40px; }
+.bootstrap-rail .eyebrow { color: color-mix(in oklch, var(--admin-vital) 48%, var(--admin-paper)); }
+.bootstrap-rail h1 { margin: 10px 0 18px; font: 660 clamp(34px, 4vw, 48px)/1.12 var(--admin-display); letter-spacing: -.045em; }
+.bootstrap-rail > p:not(.eyebrow) { max-width: 300px; margin: 0; color: color-mix(in oklch, var(--admin-paper) 66%, var(--admin-ink)); font-size: 13px; line-height: 1.8; }
+
+.awakening-circuit { position: relative; display: grid; gap: 0; margin: 58px 0 0; padding: 0; list-style: none; }
+.awakening-circuit::before { content: ''; position: absolute; top: 22px; bottom: 22px; left: 20px; width: 1px; background: color-mix(in srgb, var(--admin-paper) 12%, transparent); }
+.awakening-circuit li { position: relative; display: grid; grid-template-columns: 42px 1fr; align-items: center; gap: 14px; min-height: 76px; color: color-mix(in oklch, var(--admin-paper) 64%, var(--admin-ink)); }
+.awakening-circuit li > span { z-index: 1; display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid color-mix(in srgb, var(--admin-paper) 12%, transparent); border-radius: 50%; background: var(--admin-ink); }
+.awakening-circuit li b { display: block; color: inherit; font-size: 13px; }
+.awakening-circuit li small { display: block; margin-top: 4px; color: inherit; font-size: 11px; }
+.awakening-circuit li.done { color: color-mix(in oklch, var(--admin-vital) 62%, var(--admin-paper)); }
+.awakening-circuit li.active { color: var(--admin-paper); }
+.awakening-circuit li.active > span { border-color: var(--admin-vital); color: var(--admin-vital); box-shadow: 0 0 0 7px color-mix(in oklch, var(--admin-vital) 12%, transparent); }
+
+.bootstrap-form-stage { display: flex; flex-direction: column; justify-content: center; padding: 34px 48px; }
+.bootstrap-heading .access-step { margin-bottom: 22px; }
+.bootstrap-heading h2,
+.bootstrap-restarting h2 { margin: 0; font: 660 26px/1.2 var(--admin-display); letter-spacing: -.03em; }
+.bootstrap-heading > p:last-child,
+.bootstrap-restarting > p { margin: 9px 0 0; color: var(--admin-muted); font-size: 13px; line-height: 1.65; }
+.bootstrap-heading code,
+.bootstrap-footnote code { font-family: var(--admin-data); font-size: .92em; }
+
+.bootstrap-form { display: grid; gap: 16px; margin-top: 22px; }
+.bootstrap-sections { display: grid; gap: 14px; min-width: 0; }
+.bootstrap-section { min-width: 0; padding: 16px; border: 1px solid var(--admin-line); border-radius: 14px; background: color-mix(in oklch, var(--admin-paper) 42%, var(--admin-surface)); }
+.bootstrap-section-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+.bootstrap-section-index { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 24px; border-radius: 99px; color: var(--admin-vital); background: var(--admin-soft); font: 700 10px var(--admin-data); }
+.bootstrap-section-head h3 { margin: 1px 0 0; font-size: 14px; font-weight: 680; }
+.bootstrap-section-head p { margin: 3px 0 0; color: var(--admin-muted); font-size: 11px; line-height: 1.5; }
+.bootstrap-section .bootstrap-grid { gap: 14px; }
+.bootstrap-section .bootstrap-model-warning { margin-top: 14px; }
+.bootstrap-section .bootstrap-runtime-defaults { margin-top: 14px; }
+.bootstrap-section .bootstrap-name-field { padding: 0; }
+.bootstrap-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.bootstrap-grid label { min-width: 0; }
+.bootstrap-grid > .wide { grid-column: 1 / -1; }
+.bootstrap-grid label > span:not(:where([data-cw-select])) { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 650; }
+.bootstrap-grid label > span:not(:where([data-cw-select])) em { margin-left: 5px; color: var(--admin-muted); font-size: 10px; font-style: normal; font-weight: 500; }
+.bootstrap-grid input:not(:where([data-cw-select] *)) { width: 100%; height: 46px; padding: 0 13px; border: 1px solid var(--admin-line); border-radius: 10px; outline: 0; color: var(--admin-ink); background: var(--admin-field); }
+.bootstrap-runtime-defaults { display: grid; grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); overflow: hidden; border: 1px solid var(--admin-line); border-radius: 11px; background: color-mix(in oklch, var(--admin-paper) 50%, var(--admin-surface)); }
+.bootstrap-runtime-default,
+.bootstrap-mode-inline { display: flex; align-items: center; min-width: 0; min-height: 68px; padding: 10px 12px; }
+.bootstrap-runtime-default { gap: 9px; border-right: 1px solid var(--admin-line); }
+.bootstrap-runtime-default > svg { flex: 0 0 auto; color: var(--admin-vital); }
+.bootstrap-runtime-default > span,
+.bootstrap-mode-inline > span { flex: 1; min-width: 0; }
+.bootstrap-runtime-default small,
+.bootstrap-mode-inline small { display: block; color: var(--admin-muted); font-size: 9px; font-weight: 600; }
+.bootstrap-runtime-default .bootstrap-runtime-label { white-space: nowrap; }
+.bootstrap-runtime-default b { display: block; min-width: 0; margin-top: 4px; }
+.bootstrap-runtime-default code { overflow: hidden; color: var(--admin-ink); font: 650 10px var(--admin-data); text-overflow: ellipsis; white-space: nowrap; }
+.bootstrap-runtime-default small em { color: var(--admin-vital); font-size: 8px; font-style: normal; font-weight: 680; }
+.bootstrap-runtime-default > button { flex: 0 0 auto; }
+.bootstrap-mode-inline { gap: 10px; }
+.bootstrap-mode-inline > span b { display: block; margin-top: 4px; color: var(--admin-ink); font-size: 9px; line-height: 1.4; text-wrap: balance; white-space: normal; }
+.bootstrap-mode-inline > div { display: flex; flex: 0 0 auto; gap: 3px; padding: 3px; border-radius: 8px; background: color-mix(in oklch, var(--admin-line) 52%, transparent); }
+.bootstrap-mode-inline > div button { min-height: 32px; padding: 0 9px; border: 0; border-radius: 6px; color: var(--admin-muted); background: transparent; font-size: 9px; font-weight: 650; cursor: pointer; }
+.bootstrap-mode-inline > div button.active { color: var(--admin-vital); background: var(--admin-surface); box-shadow: 0 1px 4px color-mix(in oklch, var(--admin-ink) 9%, transparent); }
+.bootstrap-runtime-default .bootstrap-timezone-guidance { display: flex; align-items: flex-start; gap: 4px; margin-top: 4px; color: color-mix(in oklch, var(--admin-amber) 78%, var(--admin-ink)); font-size: 8px; line-height: 1.35; }
+.bootstrap-timezone-guidance > svg { flex: 0 0 auto; margin-top: 1px; }
+.bootstrap-timezone-guidance > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 4px; min-width: 0; white-space: normal; }
+.bootstrap-timezone-guidance > span > span { white-space: nowrap; }
+.bootstrap-timezone-guidance code { flex: 0 0 auto; color: inherit; font: 700 8px var(--admin-data); white-space: nowrap; }
+.bootstrap-passive-guidance { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 9px; padding: 12px 13px; border: 1px solid color-mix(in oklch, var(--admin-amber) 32%, var(--admin-line)); border-radius: 10px; color: color-mix(in oklch, var(--admin-amber) 72%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-amber) 8%, var(--admin-surface)); }
+.bootstrap-passive-guidance > svg { flex: 0 0 auto; margin-top: 1px; }
+.bootstrap-passive-guidance p { margin: 0; }
+.bootstrap-passive-guidance b,
+.bootstrap-passive-guidance span { display: block; }
+.bootstrap-passive-guidance b { color: var(--admin-ink); font-size: 11px; }
+.bootstrap-passive-guidance span { margin-top: 4px; color: var(--admin-muted); font-size: 10px; line-height: 1.55; }
+.bootstrap-name-field label { display: block; }
+.bootstrap-name-field > p { margin: 7px 0 0; color: var(--admin-muted); font-size: 10px; line-height: 1.55; }
+.bootstrap-section .bootstrap-name-field label > span { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 650; }
+.bootstrap-section .bootstrap-name-field label > span em { margin-left: 5px; color: var(--admin-muted); font-size: 10px; font-style: normal; font-weight: 500; }
+.bootstrap-section .bootstrap-name-field input { width: 100%; height: 46px; padding: 0 13px; border: 1px solid var(--admin-line); border-radius: 10px; outline: 0; color: var(--admin-ink); background: var(--admin-surface); }
+.bootstrap-section .bootstrap-grid label > small { display: block; margin-top: 6px; color: var(--admin-muted); font-size: 10px; line-height: 1.45; }
+.bootstrap-name-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; }
+.bootstrap-name-examples small { color: var(--admin-muted); font-size: 9px; }
+.bootstrap-name-examples > span { padding: 5px 9px; border: 1px solid var(--admin-line); border-radius: 99px; color: var(--admin-muted); background: color-mix(in oklch, var(--admin-paper) 55%, var(--admin-surface)); font-size: 10px; }
+.bootstrap-name-warning { display: flex; align-items: center; gap: 6px; margin-top: 9px; color: color-mix(in oklch, var(--admin-amber) 72%, var(--admin-ink)); font-size: 10px; line-height: 1.45; }
+.bootstrap-grid input:not(:where([data-cw-select] *)):focus { border-color: color-mix(in oklch, var(--admin-vital) 58%, var(--admin-line)); }
+.bootstrap-model-field { position: relative; min-width: 0; }
+.bootstrap-model-field > label { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 650; }
+.bootstrap-model-refresh { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bootstrap-model-refresh .field-error { flex: 1; min-width: 0; font-size: 11px; line-height: 1.45; color: var(--admin-red); overflow-wrap: anywhere; }
+.bootstrap-base-url-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bootstrap-base-url-row input { flex: 1; min-width: 0; }
+.bootstrap-base-url-row .ghost.mini { flex: 0 0 auto; height: 46px; padding: 0 12px; border-radius: 10px; }
+.bootstrap-grid label > .field-error { display: block; margin-top: 6px; font-size: 11px; line-height: 1.45; color: var(--admin-red); }
+.bootstrap-submit-row { display: grid; grid-template-columns: minmax(150px, .42fr) minmax(0, 1fr); gap: 10px; }
+.bootstrap-submit-row > .primary { min-height: 48px; }
+.bootstrap-advanced-trigger { display: flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 12px; border: 1px solid var(--admin-line); border-radius: 10px; color: var(--admin-muted); background: var(--admin-surface); text-align: left; cursor: pointer; }
+.bootstrap-advanced-trigger:hover { color: var(--admin-vital); border-color: color-mix(in oklch, var(--admin-vital) 38%, var(--admin-line)); background: var(--admin-soft); }
+.bootstrap-advanced-trigger > svg { flex: 0 0 auto; }
+.bootstrap-advanced-trigger span,
+.bootstrap-advanced-trigger b,
+.bootstrap-advanced-trigger small { display: block; }
+.bootstrap-advanced-trigger span { min-width: 0; }
+.bootstrap-advanced-trigger b { color: var(--admin-ink); font-size: 10px; }
+.bootstrap-advanced-trigger small { margin-top: 2px; font-size: 8px; }
+.bootstrap-advanced-layer { z-index: 130; padding: 24px; }
+.bootstrap-advanced-dialog { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(960px, 100%); max-height: min(820px, calc(100dvh - 48px)); overflow: hidden; border: 1px solid color-mix(in oklch, var(--admin-vital) 22%, var(--admin-line)); border-radius: 18px; color: var(--admin-ink); background: var(--admin-surface); box-shadow: 0 32px 100px #0005; }
+.bootstrap-advanced-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 20px 22px 17px; border-bottom: 1px solid var(--admin-line); }
+.bootstrap-advanced-dialog > header span { color: var(--admin-vital); font: 680 9px var(--admin-data); letter-spacing: .12em; text-transform: uppercase; }
+.bootstrap-advanced-dialog > header h3 { margin: 5px 0 0; font: 660 21px/1.2 var(--admin-display); letter-spacing: -.025em; }
+.bootstrap-advanced-dialog > header p { margin: 6px 0 0; color: var(--admin-muted); font-size: 10px; line-height: 1.5; }
+.bootstrap-advanced-dialog > header .icon-btn { flex: 0 0 auto; }
+.bootstrap-advanced-scroll { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 14px; min-height: 0; padding: 16px 18px 20px; overflow: hidden; }
+.bootstrap-advanced-dialog .bootstrap-config-workbench { min-height: 0; }
+.bootstrap-advanced-dialog .bootstrap-config-panel { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; -webkit-overflow-scrolling: touch; }
+.bootstrap-advanced-dialog > footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 66px; padding: 10px 18px; border-top: 1px solid var(--admin-line); background: color-mix(in oklch, var(--admin-paper) 58%, var(--admin-surface)); }
+.bootstrap-advanced-dialog > footer span { color: var(--admin-muted); font-size: 10px; }
+.bootstrap-advanced-dialog > footer .primary { min-width: 112px; min-height: 40px; }
+.bootstrap-config-intro { display: flex; align-items: flex-start; gap: 9px; padding: 12px 13px; border: 1px solid color-mix(in oklch, var(--admin-vital) 20%, var(--admin-line)); border-radius: 10px; background: color-mix(in oklch, var(--admin-vital) 6%, var(--admin-surface)); }
+.bootstrap-config-intro > svg { flex: 0 0 auto; margin-top: 1px; color: var(--admin-vital); }
+.bootstrap-config-intro p { margin: 0; }
+.bootstrap-config-intro b,
+.bootstrap-config-intro span { display: block; }
+.bootstrap-config-intro b { font-size: 11px; }
+.bootstrap-config-intro span { margin-top: 4px; color: var(--admin-muted); font-size: 10px; line-height: 1.55; }
+.bootstrap-config-workbench { display: grid; grid-template-columns: 142px minmax(0, 1fr); min-height: 410px; overflow: hidden; border: 1px solid var(--admin-line); border-radius: 12px; background: var(--admin-surface); }
+.bootstrap-config-workbench > nav { display: flex; flex-direction: column; padding: 7px; border-right: 1px solid var(--admin-line); background: color-mix(in oklch, var(--admin-paper) 72%, var(--admin-surface)); }
+.bootstrap-config-workbench > nav button { display: flex; align-items: center; justify-content: space-between; gap: 5px; min-height: 37px; padding: 0 8px 0 10px; border: 0; border-radius: 8px; color: var(--admin-muted); background: transparent; font-size: 10px; text-align: left; cursor: pointer; }
+.bootstrap-config-workbench > nav button span { display: flex; align-items: center; min-width: 0; }
+.bootstrap-config-workbench > nav button span i { flex: 0 0 auto; width: 5px; height: 5px; margin-left: 6px; border-radius: 50%; background: var(--admin-vital); }
+.bootstrap-config-workbench > nav button svg { flex: 0 0 auto; opacity: .45; }
+.bootstrap-config-workbench > nav button:hover { color: var(--admin-ink); background: var(--admin-surface); }
+.bootstrap-config-workbench > nav button.active { color: var(--admin-vital); background: var(--admin-surface); box-shadow: 0 1px 4px color-mix(in oklch, var(--admin-ink) 8%, transparent); font-weight: 720; }
+.bootstrap-config-workbench > nav button.active svg { opacity: 1; }
+.bootstrap-config-panel { min-width: 0; padding: 15px; }
+.bootstrap-config-panel > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 13px; border-bottom: 1px solid var(--admin-line); }
+.bootstrap-config-panel > header b,
+.bootstrap-config-panel > header small { display: block; }
+.bootstrap-config-panel > header b { font-size: 12px; }
+.bootstrap-config-panel > header small { max-width: 430px; margin-top: 4px; color: var(--admin-muted); font-size: 9px; line-height: 1.5; }
+.bootstrap-config-panel > header button { flex: 0 0 auto; }
+.bootstrap-config-managed { display: flex; align-items: flex-start; gap: 8px; margin-top: 13px; padding: 10px 11px; border-radius: 9px; color: var(--admin-vital); background: var(--admin-soft); }
+.bootstrap-config-managed > svg { flex: 0 0 auto; margin-top: 1px; }
+.bootstrap-config-managed b,
+.bootstrap-config-managed small { display: block; }
+.bootstrap-config-managed b { color: var(--admin-ink); font-size: 10px; }
+.bootstrap-config-managed small { margin-top: 3px; color: var(--admin-muted); font-size: 9px; line-height: 1.45; }
+.bootstrap-config-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 13px; margin-top: 14px; }
+.bootstrap-config-grid .field { gap: 5px; }
+.bootstrap-config-grid .field > span:not(:where([data-cw-select])) { min-height: 17px; font-size: 10px; }
+.bootstrap-config-grid .field small { font-size: 9px; }
+.bootstrap-config-grid .field input:not(:where([data-cw-select] *)) { height: 40px; padding: 0 10px; font-size: 10px; }
+.bootstrap-config-grid > :has(.code-area) { grid-column: 1 / -1; }
+.bootstrap-config-panel > .field-error { margin: 12px 0 0; color: var(--admin-red); font-size: 10px; }
+.bootstrap-model-warning { display: flex; align-items: flex-start; gap: 10px; padding: 13px 14px; border: 1px solid color-mix(in oklch, var(--admin-amber) 32%, var(--admin-line)); border-radius: 10px; color: color-mix(in oklch, var(--admin-amber) 68%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-amber) 8%, var(--admin-surface)); }
+.bootstrap-model-warning > svg { flex: 0 0 auto; margin-top: 1px; }
+.bootstrap-model-warning b { display: block; color: var(--admin-ink); font-size: 12px; }
+.bootstrap-model-warning p { margin: 4px 0 10px; color: var(--admin-muted); font-size: 11px; line-height: 1.55; }
+.bootstrap-model-warning label { display: flex; align-items: flex-start; gap: 8px; color: var(--admin-ink); font-size: 11px; line-height: 1.45; cursor: pointer; }
+.bootstrap-model-warning input { width: 15px; height: 15px; margin: 1px 0 0; accent-color: var(--admin-vital); }
+.bootstrap-model-capabilities > div { flex: 1; min-width: 0; }
+.bootstrap-model-capabilities .field-error { margin: 9px 0 0; color: var(--admin-red); }
+.model-capability-toggles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.model-capability-toggles label { align-items: center; min-width: 0; padding: 9px 10px; border: 1px solid var(--admin-line); border-radius: 8px; background: var(--admin-paper); }
+.model-capability-toggles label:has(input:checked) { border-color: color-mix(in oklch, var(--admin-vital) 42%, var(--admin-line)); background: var(--admin-soft); }
+.model-capability-toggles span,
+.model-capability-toggles small { display: block; }
+.model-capability-toggles span { min-width: 0; font-size: 11px; font-weight: 650; }
+.model-capability-toggles small { margin-top: 2px; color: var(--admin-muted); font-size: 9px; font-weight: 450; }
+.bootstrap-footnote { display: flex; align-items: center; gap: 7px; margin: 22px 0 0; color: var(--admin-muted); font-size: 10px; }
+
+.bootstrap-restarting { max-width: 430px; text-align: center; align-self: center; }
+.bootstrap-restarting .access-step { margin: 32px 0 18px; }
+.bootstrap-reconnect-target { display: grid; gap: 8px; margin-top: 22px; padding: 14px; border: 1px solid var(--admin-line); border-radius: 12px; text-align: left; background: color-mix(in oklch, var(--admin-paper) 62%, var(--admin-surface)); }
+.bootstrap-reconnect-target > span { color: var(--admin-muted); font-size: 10px; font-weight: 650; }
+.bootstrap-reconnect-target > code { overflow-wrap: anywhere; color: var(--admin-ink); font: 11px/1.55 var(--admin-data); }
+.bootstrap-reconnect-target > .primary { margin-top: 3px; text-decoration: none; }
+.restart-orbit { position: relative; display: grid; place-items: center; width: 96px; height: 96px; margin: 0 auto; color: var(--admin-vital); }
+.restart-orbit i { position: absolute; inset: 5px; border: 1px solid currentColor; border-radius: 45% 55%; opacity: .35; animation: admin-orbit 3s linear infinite; }
+.restart-orbit i:last-child { inset: 18px; animation-direction: reverse; animation-duration: 2s; }

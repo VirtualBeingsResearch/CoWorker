@@ -2,7 +2,14 @@ import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { AdminLanguageProvider, StatusLanguageProvider, t } from './i18n/admin';
+import { PortalProvider } from '@coworker/ui/portal';
+import { installWebTheme } from '@coworker/ui/theme';
+import { ThemeProvider } from './theme/ThemeSwitch';
+import '@coworker/ui/theme/web.css';
 import './styles.css';
+
+const webTheme = installWebTheme(window);
+import.meta.hot?.dispose(() => webTheme.dispose());
 
 const isAdmin = window.location.pathname.startsWith('/admin');
 const AdminApp = lazy(() => import('./admin/AdminApp'));
@@ -26,6 +33,10 @@ document.title = isAdmin ? '照看室' : '搭档状态';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <Root />
+    <PortalProvider container={document.body}>
+      <ThemeProvider runtime={webTheme}>
+        <Root />
+      </ThemeProvider>
+    </PortalProvider>
   </React.StrictMode>,
 );

@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 
-const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8')
+const styles = await readAdminStyles()
 const attentionStyles = await readFile(
   new URL('../src/admin/attention/attention.css', import.meta.url),
   'utf8',
 )
 const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
+const overview = await readFile(new URL('../src/admin/AdminOverviewPages.tsx', import.meta.url), 'utf8')
+const identity = await readFile(new URL('../src/admin/AdminIdentityPage.tsx', import.meta.url), 'utf8')
 const i18n = await readFile(new URL('../src/i18n/catalog.ts', import.meta.url), 'utf8')
 const configPresentation = await readFile(
   new URL('../src/admin/settings/configFieldPresentation.ts', import.meta.url),
@@ -19,8 +22,8 @@ const configLabels = await readFile(
 )
 
 test('keeps live status actions and long model names readable', () => {
-  assert.match(adminApp, /<span className="overview-name"/)
-  assert.match(adminApp, /className="overview-model-value"/)
+  assert.match(overview, /<span className="overview-name"/)
+  assert.match(overview, /className="overview-model-value"/)
   assert.match(styles, /\.overview-status-actions button \{[^}]*white-space:\s*nowrap;/)
   assert.match(
     styles,
@@ -68,9 +71,9 @@ test('removes the retired desktop release page and keeps the attention surface r
 })
 
 test('identity saving is guarded by dirty state and reports failures', () => {
-  assert.match(adminApp, /disabled=\{saving \|\| !identityDirty\}/)
+  assert.match(identity, /disabled=\{saving \|\| !identityDirty\}/)
   assert.ok(
-    adminApp.includes("setSaveError(error instanceof Error ? error.message : t('保存失败'))"),
+    identity.includes("setSaveError(error instanceof Error ? error.message : t('保存失败'))"),
   )
 })
 

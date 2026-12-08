@@ -8,6 +8,10 @@
  */
 
 export const ENGLISH_PHRASES: Record<string, string> = {
+  '界面外观': 'Appearance',
+  '跟随系统': 'System',
+  '浅色': 'Light',
+  '深色': 'Dark',
   '生命总览': 'Overview',
   '状态、模型用量和关键运行指标': 'Status, model usage, and key runtime metrics',
   '总览': 'Overview',

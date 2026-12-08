@@ -1,4 +1,4 @@
-import { Button, Input } from '@coworker/ui/primitives'
+import { Button, EmptyState, Input, LoadingState } from '@coworker/ui/primitives'
 import { useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { ConversationRowControls, type ConversationActions } from './conversationActions.js'
 import {
@@ -268,21 +268,16 @@ export function ConversationList({
           </ul>
         ) : (
           <div className="cwi-list-empty">
-            <p className="cwim-muted" role="status">
-              {t(
-                loading
-                  ? 'loading'
-                  : query.trim()
-                    ? 'conversations.noMatches'
-                    : 'conversations.none',
-              )}
-            </p>
+            {loading ? (
+              <LoadingState message={t('loading')} />
+            ) : (
+              <EmptyState
+                announce
+                message={t(query.trim() ? 'conversations.noMatches' : 'conversations.none')}
+              />
+            )}
             {onboarding && !query.trim() && (
-              <Button
-                variant="primary"
-
-                onClick={() => setPane('pairing')}
-              >
+              <Button variant="primary" onClick={() => setPane('pairing')}>
                 {t('conversations.onboard')}
               </Button>
             )}

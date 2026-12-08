@@ -1,0 +1,260 @@
+/* Typography system — readable Chinese first, dense operational data second. */
+.admin-shell small {
+  font-size: var(--admin-type-caption);
+  line-height: 1.55;
+}
+
+.admin-shell button { font-size: var(--admin-type-small); line-height: 1.35; }
+.admin-shell :where(input, textarea) { font-size: var(--admin-type-body); line-height: 1.55; }
+.admin-shell :where(code, pre, kbd, time) { font-variant-numeric: tabular-nums; }
+.admin-shell :where(p, small) { text-wrap: pretty; }
+
+.admin-brand span,
+.sidebar-foot > span,
+.sidebar-foot button,
+.topbar-title .eyebrow,
+.shell-life > span,
+.live-badge,
+.presence-readout span,
+.pulse-organ small,
+.config-section-heading small,
+.provider-source-note span,
+.provider-source-note code,
+.provider-row .field small,
+.admin-security-hero p,
+.admin-setting-cards span,
+.admin-setting-cards small,
+.admin-security-note b,
+.admin-security-note span,
+.admin-security-note code,
+.record small,
+.task-filters button,
+.memory-results article header,
+.memory-results article footer > i,
+.danger-card small,
+.content-index-head span,
+.file-tree small,
+.content-files > footer,
+.source-create-card p,
+.source-create-card label > span,
+.source-schema p,
+.audit-vitals span,
+.audit-vitals small,
+.audit-switcher > div button,
+.audit-filters > span:not(:where([data-cw-select])),
+.audit-event > code,
+.audit-event p,
+.runtime-callout span,
+.runtime-task-grid summary b,
+.runtime-task-grid summary code,
+.task-waiting > code,
+.task-waiting pre {
+  font-size: var(--admin-type-caption);
+}
+
+.effect-badge,
+.llm-config-copy span,
+.admin-security-hero > div:nth-child(2) > span,
+.admin-security-hero > b,
+.status-pill,
+.alarm-time strong,
+.alarm-due,
+.file-tree i,
+.source-create-card > div:nth-child(2) > span,
+.source-create-card small,
+.source-readout span,
+.source-readout b,
+.source-schema span,
+.source-schema code,
+.source-schema kbd,
+.audit-timeline time span,
+.audit-event header span,
+.audit-event header i,
+.audit-event footer,
+.task-state,
+.task-waiting > span {
+  font-size: var(--admin-type-micro);
+  line-height: 1.45;
+}
+
+.admin-panel > header p,
+.field small,
+.topbar-actions > a,
+.vital > span,
+.memory-meter span,
+.runtime-clock span,
+.active-model span,
+.llm-config-copy p,
+.provider-source-note b,
+.provider-source-note p,
+.provider-row .field > span:not(:where([data-cw-select])),
+.provider-empty,
+.llm-config-facts span,
+.record-details,
+.alarm-summary,
+.danger-card p,
+.capability-strip small,
+.content-item-copy small,
+.log-table,
+.log-table > .log-head,
+.save-state,
+.content-welcome p,
+.audit-filters input,
+.audit-event header b,
+.audit-event p,
+.runtime-callout span {
+  font-size: var(--admin-type-small);
+  line-height: 1.65;
+}
+
+/* Audit typography has its own hierarchy: signal, event, then technical detail. */
+.audit-vitals article { min-height: 104px; padding: 18px 20px; }
+.audit-vitals span { font-size: var(--admin-type-small); line-height: 1.45; }
+.audit-vitals b { font-size: clamp(24px, calc(22px + .22vw), 30px); line-height: 1; }
+.audit-vitals small { font-size: var(--admin-type-caption); line-height: 1.5; }
+
+.audit-switcher > div button,
+.audit-filters input { font-size: var(--admin-type-small); }
+.audit-filters > span:not(:where([data-cw-select])) { font-size: var(--admin-type-caption); }
+
+.audit-timeline article { min-height: 94px; }
+.audit-timeline time b { font-size: var(--admin-type-body); line-height: 1.25; }
+.audit-timeline time span { font-size: var(--admin-type-caption); line-height: 1.45; }
+.audit-event { padding: 14px 16px; }
+.audit-event header span { font-size: var(--admin-type-micro); }
+.audit-event header b { font-size: var(--admin-type-body); line-height: 1.45; }
+.audit-event header i { font-size: var(--admin-type-caption); }
+.audit-event > code { font-size: var(--admin-type-small); line-height: 1.55; }
+.audit-event p { font-size: var(--admin-type-body); line-height: 1.7; }
+.audit-event footer { font-size: var(--admin-type-caption); line-height: 1.5; }
+
+.runtime-callout b { font-size: var(--admin-type-body); line-height: 1.45; }
+.runtime-callout span { font-size: var(--admin-type-small); line-height: 1.6; }
+.runtime-task-grid summary { padding: 15px; }
+.runtime-task-grid summary b { font-size: var(--admin-type-body); line-height: 1.45; }
+.runtime-task-grid summary code { font-size: var(--admin-type-caption); line-height: 1.5; }
+.task-state { font-size: var(--admin-type-caption); line-height: 1.35; }
+.task-waiting { padding: 15px; }
+.task-waiting > span { font-size: var(--admin-type-caption); }
+.task-waiting > code { font-size: var(--admin-type-small); line-height: 1.65; }
+.task-waiting pre { font-size: var(--admin-type-caption); line-height: 1.65; }
+
+/* Usage analytics follows the shared admin scale; dense charts keep the micro floor. */
+.usage-analytics-actions > button:not(.icon-btn),
+.usage-analytics-windows button,
+.usage-scope-filter button,
+.usage-date-range-mode button,
+.usage-date-range-actions button,
+.usage-list-toggle {
+  font-size: var(--admin-type-small);
+  line-height: 1.35;
+}
+
+.usage-window-context span,
+.usage-window-context b,
+.usage-scope-filter > small,
+.usage-date-range-fields label > span,
+.usage-date-range-error,
+.usage-attention > header b,
+.usage-attention article small,
+.usage-analytics-metric > small,
+.usage-quality-copy span,
+.usage-quality-legend,
+.usage-trend-head-meta,
+.usage-trend-legend,
+.usage-intraday-detail span,
+.usage-intraday-detail small,
+.usage-model-table th,
+.usage-source-cards > button > small,
+.usage-outcome-summary span,
+.usage-execution-list article small,
+.usage-skill-list span,
+.usage-skill-list small,
+.usage-bubble-statuses span,
+.usage-bubble-modes article p,
+.usage-bubble-modes article small,
+.usage-analytics-foot {
+  font-size: var(--admin-type-caption);
+  line-height: 1.5;
+}
+
+.usage-scope-filter > span,
+.usage-date-range-fields input,
+.usage-attention > header span,
+.usage-attention article strong,
+.usage-analytics-metric > span,
+.usage-quality-copy strong,
+.usage-trend-head-meta > span b,
+.usage-intraday-detail strong,
+.usage-source-panel > header > b,
+.usage-panel-actions > b,
+.usage-model-table,
+.usage-model-table td,
+.usage-source-cards > button > span,
+.usage-source-cards > button > strong,
+.usage-source-cards > p,
+.usage-execution-list > p,
+.usage-skill-list > p,
+.usage-panel-total,
+.usage-execution-list article strong,
+.usage-execution-list article b,
+.usage-skill-list strong,
+.usage-skill-list b,
+.usage-bubble-modes article strong,
+.usage-bubble-modes article b,
+.usage-bubble-modes > p {
+  font-size: var(--admin-type-small);
+  line-height: 1.45;
+}
+
+.usage-analytics-metric > strong {
+  font-size: clamp(22px, calc(21px + .18vw), 26px);
+}
+
+.usage-bubble-statuses b {
+  font-size: clamp(15px, calc(14px + .14vw), 18px);
+}
+
+.usage-trend-chart article > b,
+.usage-trend-chart article > span,
+.usage-intraday-bars > button > b,
+.usage-intraday-bars > button > small {
+  font-size: var(--admin-type-micro);
+  line-height: 1.2;
+}
+
+.usage-trend-chart article {
+  grid-template-rows: 18px 100px 20px;
+  height: 138px;
+}
+
+.usage-intraday-stage,
+.usage-intraday-bars {
+  height: 142px;
+}
+
+.usage-intraday-stage { min-width: 520px; }
+.usage-intraday-stage > svg { top: 18px; }
+.usage-intraday-bars > button {
+  grid-template-rows: 18px 100px 20px;
+  height: 140px;
+}
+
+
+.login-presence h1,
+.login-access h2,
+.topbar-title h1,
+.presence-copy h1,
+.admin-panel > header h2 {
+  letter-spacing: -.015em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-sigil i,
+  .login-life-trace i,
+  .life-trace::after,
+  .pulse-organ > i,
+  .state-pulse i,
+  .restart-orbit i,
+  .primary:hover { transform: none; }
+}

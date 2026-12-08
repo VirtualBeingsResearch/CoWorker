@@ -6,6 +6,7 @@
     "declarationMap": false,
     "sourceMap": false,
     "noEmit": true,
+    "jsx": "react-jsx",
     "types": ["node"],
     "paths": {
       "@coworker/channels": ["./packages/channels/src/index.ts"],
@@ -25,6 +26,7 @@
   },
   "include": [
     "packages/*/test/**/*.ts",
+    "packages/ui/src/styles.d.ts",
     "packages/conformance/vitest.config.ts",
     "scripts/**/*.ts",
     "vitest.config.ts"

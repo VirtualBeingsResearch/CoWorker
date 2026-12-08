@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { readAdminStyles } from './helpers/readAdminStyles.mjs';
 
-const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8');
+const styles = await readAdminStyles();
 const spriteAdmin = await readFile(new URL('../src/admin/SpriteAdmin.tsx', import.meta.url), 'utf8');
 
 test('keeps a long participant address inside its token', () => {
@@ -102,7 +103,7 @@ test('lets the caretaker continue a passively sleeping sprite from its strip', (
 test('keeps every sprite header action on the same compact scale', () => {
   assert.match(
     styles,
-    /\.primary\.mini,\s*\.ghost\.mini,\s*\.danger-outline\.mini \{[^}]*min-height:\s*30px;/,
+    /:is\(\.primary, \.ghost, \.danger-outline\)\.mini:not\(:where\(\[data-cw-button\]\)\) \{[^}]*min-height:\s*30px;/,
   );
   assert.match(spriteAdmin, /className="ghost mini"[^>]*><Settings2 size=\{14\} \/>\{t\('身份与提示词'\)\}<\/a>/);
   assert.match(spriteAdmin, /className=\{archived \? 'primary mini' : 'danger-outline mini'\}/);

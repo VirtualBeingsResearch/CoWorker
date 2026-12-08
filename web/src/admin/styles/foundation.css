@@ -1,0 +1,71 @@
+:root {
+  /* Legacy admin selectors consume the same palette as the shared controls. */
+  --admin-ink: var(--cw-alias-text);
+  --admin-paper: var(--cw-alias-bg);
+  --admin-surface: var(--cw-alias-panel);
+  --admin-field: var(--cw-alias-field);
+  --admin-overlay: var(--cw-alias-overlay);
+  --admin-vital: var(--cw-alias-accent);
+  --admin-on-vital: var(--cw-alias-on-accent);
+  --admin-peach: var(--peach);
+  --admin-sky: var(--sky);
+  --admin-amber: var(--amber);
+  --admin-green: var(--lime);
+  --admin-red: var(--cw-alias-danger);
+  --admin-muted: var(--cw-alias-muted);
+  --admin-line: var(--cw-alias-border);
+  --admin-soft: color-mix(in oklch, var(--admin-vital) 7%, var(--admin-surface));
+  --admin-shadow: var(--cw-alias-shadow);
+  --admin-display: var(--font-display);
+  --admin-body: var(--font-body);
+  --admin-data: var(--font-mono);
+  --admin-type-micro: clamp(10px, calc(9.5px + .04vw), 11px);
+  --admin-type-caption: clamp(11px, calc(10.4px + .05vw), 12px);
+  --admin-type-small: clamp(12px, calc(11.4px + .05vw), 13px);
+  --admin-type-body: clamp(13px, calc(12.4px + .05vw), 14px);
+  --admin-type-ui: clamp(14px, calc(13.4px + .04vw), 15px);
+  --admin-field-label-height: 18px;
+  --admin-field-gap: 7px;
+  --admin-control-height: 42px;
+}
+
+html:has(.admin-shell),
+html:has(.admin-login),
+.admin-shell,
+.admin-login {
+  --scrollbar-thumb: color-mix(in oklch, var(--admin-vital) 38%, var(--admin-line));
+  --scrollbar-thumb-hover: color-mix(in oklch, var(--admin-vital) 68%, var(--admin-line));
+  --scrollbar-track: color-mix(in oklch, var(--admin-paper) 58%, transparent);
+}
+
+.admin-shell,
+.admin-login {
+  min-height: 100vh;
+  min-height: 100dvh;
+  color: var(--admin-ink);
+  font-family: var(--admin-body);
+  font-size: var(--admin-type-ui);
+  font-synthesis: none;
+  line-break: strict;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+.admin-shell button,
+.admin-shell input:not(:where([data-cw-select] *)),
+.admin-shell textarea,
+.admin-login button,
+.admin-login input:not(:where([data-cw-select] *)) {
+  font: inherit;
+}
+
+.admin-shell button,
+.admin-login button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.admin-shell :where(button, a, input, textarea):not(:where([data-cw-select-trigger])):focus-visible,
+.admin-login :where(button, a, input):not(:where([data-cw-select-trigger])):focus-visible {
+  outline: 3px solid color-mix(in oklch, var(--admin-vital) 30%, transparent);
+  outline-offset: 2px;
+}

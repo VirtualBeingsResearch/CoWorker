@@ -8,7 +8,7 @@ const credentials = await readFile(
 );
 const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const chatDock = await readFile(new URL('../src/components/ChatDock.tsx', import.meta.url), 'utf8');
-const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8');
+const adminLogin = await readFile(new URL('../src/admin/AdminLogin.tsx', import.meta.url), 'utf8');
 
 test('browser password credentials use stable, distinct account identifiers', () => {
   assert.match(credentials, /ADMIN_CREDENTIAL_USERNAME = 'coworker-admin'/);
@@ -20,8 +20,8 @@ test('browser password credentials use stable, distinct account identifiers', ()
 });
 
 test('admin and communication forms declare their respective browser credentials', () => {
-  assert.match(adminApp, /value=\{ADMIN_CREDENTIAL_USERNAME\}/);
-  assert.match(adminApp, /autoComplete=\{ADMIN_PASSWORD_AUTOCOMPLETE\}/);
+  assert.match(adminLogin, /value=\{ADMIN_CREDENTIAL_USERNAME\}/);
+  assert.match(adminLogin, /autoComplete=\{ADMIN_PASSWORD_AUTOCOMPLETE\}/);
 
   for (const source of [app, chatDock]) {
     assert.match(source, /value=\{COMMUNICATION_CREDENTIAL_USERNAME\}/);

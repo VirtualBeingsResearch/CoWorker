@@ -81,6 +81,7 @@ Runtime configuration, model providers, multi-instance setup, and operational gu
 Local development, validation, contribution, and security workflows.
 
 - [Development guide](development/development.en.md)
+- [Shared UI](development/ui.en.md)
 - [Desktop/Workbench protocol and the DSH plugin](development/desktop.en.md)
 - [Documentation Maintenance](development/documentation.en.md)
 - [Contributing guide](../CONTRIBUTING.en.md)

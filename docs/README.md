@@ -81,6 +81,7 @@ REST、SSE、WebSocket、文件、企业微信、Telegram 等外部入口。
 本地开发、验证、贡献和安全协作流程。
 
 - [开发指南](development/development.md)
+- [共享 UI](development/ui.md)
 - [Desktop/Workbench 协议与 DSH 插件](development/desktop.md)
 - [文档维护规范](development/documentation.md)
 - [贡献指南](../CONTRIBUTING.md)

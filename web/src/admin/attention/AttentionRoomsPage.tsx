@@ -16,7 +16,7 @@ import {
 import { formatDateTime } from '../../lib/dateTime'
 import { t } from '../../i18n/admin'
 import { Empty, Field, Loading, Panel, TabBar, useLoad, useUrlTab } from '../primitives'
-import { Select } from '../Select'
+import { Button, Modal, Select } from '@coworker/ui/primitives'
 import {
   addPeer,
   deletePeer,
@@ -643,69 +643,60 @@ function AuditDrawer({
   const messages = Array.isArray(roomView.messages) ? roomView.messages.map(asRecord) : []
   const actorList = [...new Set([actor, ...actors])]
   return (
-    <div
-      className="im-modal-layer"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
+    <Modal
+      className="im-audit-drawer"
+      dismissOnBackdrop
+      onDismiss={onClose}
+      aria-label={t('只读 Transcript Audit')}
     >
-      <section
-        className="im-audit-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('只读 Transcript Audit')}
-      >
-        <header>
-          <div>
-            <span>{t('只读 Transcript Audit')}</span>
-            <h3>{text(room.name, room.room_id)}</h3>
-            <p>{t('严格只读审计；Admin 不提供发言或消息修改操作。')}</p>
-          </div>
-          <button className="icon-btn" type="button" aria-label={t('关闭')} onClick={onClose}>
-            <X size={16} />
-          </button>
-        </header>
-        <label className="im-actor-select">
-          <span>{t('审计主体')}</span>
-          <Select
-            value={actor}
-            onChange={onActor}
-            options={actorList.map((value) => ({ value, label: value }))}
-          />
-        </label>
-        <div className="im-audit-boundary">
-          <Lock size={14} />
-          {t('本机成员身份通过 actor 参数校验；内容为端到端加密审计副本。')}
+      <header>
+        <div>
+          <span>{t('只读 Transcript Audit')}</span>
+          <h3>{text(room.name, room.room_id)}</h3>
+          <p>{t('严格只读审计；Admin 不提供发言或消息修改操作。')}</p>
         </div>
-        {audit.loading && !audit.data ? (
-          <Loading />
-        ) : audit.error && !audit.data ? (
-          <Loading error={audit.error} />
-        ) : messages.length ? (
-          <div className="im-audit-messages">
-            {messages.map((message, index) => (
-              <article key={text(message.message_id, String(index))}>
-                <header>
-                  <b>
-                    {text(
-                      message.speaker_name,
-                      text(message.speaker_actor, text(message.speaker_node_id)),
-                    )}
-                  </b>
-                  <code>seq {number(message.seq)}</code>
-                  <time>
-                    {message.created_at ? formatDateTime(String(message.created_at)) : '—'}
-                  </time>
-                </header>
-                <p>{text(message.content, '')}</p>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <Empty text={t('没有可审计的消息。')} />
-        )}
-      </section>
-    </div>
+        <Button variant="ghost" size="sm" aria-label={t('关闭')} onClick={onClose}>
+          <X size={16} />
+        </Button>
+      </header>
+      <label className="im-actor-select">
+        <span>{t('审计主体')}</span>
+        <Select
+          value={actor}
+          onChange={onActor}
+          options={actorList.map((value) => ({ value, label: value }))}
+        />
+      </label>
+      <div className="im-audit-boundary">
+        <Lock size={14} />
+        {t('本机成员身份通过 actor 参数校验；内容为端到端加密审计副本。')}
+      </div>
+      {audit.loading && !audit.data ? (
+        <Loading />
+      ) : audit.error && !audit.data ? (
+        <Loading error={audit.error} />
+      ) : messages.length ? (
+        <div className="im-audit-messages">
+          {messages.map((message, index) => (
+            <article key={text(message.message_id, String(index))}>
+              <header>
+                <b>
+                  {text(
+                    message.speaker_name,
+                    text(message.speaker_actor, text(message.speaker_node_id)),
+                  )}
+                </b>
+                <code>seq {number(message.seq)}</code>
+                <time>{message.created_at ? formatDateTime(String(message.created_at)) : '—'}</time>
+              </header>
+              <p>{text(message.content, '')}</p>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <Empty text={t('没有可审计的消息。')} />
+      )}
+    </Modal>
   )
 }
 

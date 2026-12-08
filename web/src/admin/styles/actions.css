@@ -1,0 +1,53 @@
+/* Native actions that have not moved to the shared Button. */
+:is(button, a):is(.primary, .ghost, .danger-outline, .danger-solid):not(:where([data-cw-button])) {
+  min-height: 40px;
+  padding: 0 16px;
+  border: var(--cw-hairline-width) solid transparent;
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: var(--cw-text-sm);
+  font-weight: 500;
+  transition: border-color .16s ease, background .16s ease, color .16s ease;
+}
+
+.primary:not(:where([data-cw-button])) {
+  color: var(--cw-alias-on-accent);
+  background: var(--cw-alias-action-fill);
+}
+.ghost:not(:where([data-cw-button])) {
+  color: var(--cw-alias-text);
+  border-color: var(--cw-alias-border);
+  background: var(--cw-alias-panel);
+}
+.danger-outline:not(:where([data-cw-button])) {
+  color: var(--cw-alias-danger);
+  border-color: color-mix(in srgb, var(--cw-alias-danger) 42%, var(--cw-alias-panel));
+  background: color-mix(in srgb, var(--cw-alias-danger) 5%, var(--cw-alias-panel));
+}
+.danger-solid:not(:where([data-cw-button])) {
+  color: var(--cw-alias-panel);
+  background: var(--cw-alias-danger);
+}
+:is(.primary, .ghost, .danger-outline, .danger-solid):not(:where([data-cw-button])):disabled {
+  cursor: not-allowed;
+  opacity: .45;
+}
+:is(.primary, .ghost, .danger-outline).mini:not(:where([data-cw-button])) {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--cw-radius-sm);
+  font-size: var(--admin-type-caption);
+}
+
+@media (hover: hover) {
+  .primary:not(:where([data-cw-button], :disabled)):hover { background: var(--cw-alias-action-hover); }
+  .ghost:not(:where([data-cw-button], :disabled)):hover { background: var(--cw-alias-hover); }
+  .danger-outline:not(:where([data-cw-button], :disabled)):hover {
+    border-color: var(--cw-alias-danger);
+    background: color-mix(in srgb, var(--cw-alias-danger) 9%, var(--cw-alias-panel));
+  }
+}

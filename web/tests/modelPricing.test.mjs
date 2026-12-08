@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { readAdminStyles } from './helpers/readAdminStyles.mjs';
 
 import {
   costEntries,
@@ -17,10 +18,13 @@ import { filterEditableComboboxOptions } from '../src/admin/comboboxOptions.ts';
 
 const analytics = await readFile(new URL('../src/admin/UsageAnalytics.tsx', import.meta.url), 'utf8');
 const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8');
+const bootstrap = await readFile(new URL('../src/admin/AdminBootstrap.tsx', import.meta.url), 'utf8');
+const forms = await readFile(new URL('../src/admin/ConfigurationFields.tsx', import.meta.url), 'utf8');
+const settings = await readFile(new URL('../src/admin/AdminSettingsPage.tsx', import.meta.url), 'utf8');
 const editableCombobox = await readFile(new URL('../src/admin/EditableCombobox.tsx', import.meta.url), 'utf8');
 const overview = await readFile(new URL('../src/admin/UsageOverview.tsx', import.meta.url), 'utf8');
 const costSummary = await readFile(new URL('../src/admin/CurrencyCostSummary.tsx', import.meta.url), 'utf8');
-const adminCss = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8');
+const adminCss = await readAdminStyles();
 
 test('formats and orders independent currency estimates', () => {
   assert.deepEqual(costEntries({ USD: 1.25, CNY: 8.5, invalid: Number.NaN }), [
@@ -63,8 +67,8 @@ test('validates price identity, currency, rates, and duplicate pairs before savi
   assert.equal(validateModelPrices([{ ...price, output_per_million: Number.POSITIVE_INFINITY }]), 'rates');
   assert.equal(validateModelPrices([{ ...price, cached_input_per_million: -0.1 }]), 'cached_rate');
   assert.equal(validateModelPrices([price, { ...price }]), 'duplicate');
-  assert.match(adminApp, /const validationError = validateModelPrices\(value\)/);
-  assert.match(adminApp, /validationMessage && <p className="field-error" role="alert">/);
+  assert.match(forms, /const validationError = validateModelPrices\(value\)/);
+  assert.match(forms, /validationMessage && <p className="field-error" role="alert">/);
 });
 
 test('suggests common localized currencies while retaining custom codes', () => {
@@ -81,9 +85,9 @@ test('suggests common localized currencies while retaining custom codes', () => 
   const options = COMMON_MODEL_PRICE_CURRENCIES.map(value => ({ value }));
   assert.equal(filterEditableComboboxOptions(options, null).length, COMMON_MODEL_PRICE_CURRENCIES.length);
   assert.deepEqual(filterEditableComboboxOptions(options, 'usd').map(option => option.value), ['USD']);
-  assert.match(adminApp, /<EditableCombobox[\s\S]*model-price-currency-/);
-  assert.match(adminApp, /<EditableCombobox[\s\S]*model-price-provider-/);
-  assert.match(adminApp, /<EditableCombobox id="bootstrap-model-input"/);
+  assert.match(forms, /<EditableCombobox[\s\S]*model-price-currency-/);
+  assert.match(forms, /<EditableCombobox[\s\S]*model-price-provider-/);
+  assert.match(bootstrap, /<EditableCombobox id="bootstrap-model-input"/);
   assert.match(editableCombobox, /const openAll = \(\) =>/);
   assert.match(editableCombobox, /setQuery\(null\)/);
   assert.match(editableCombobox, /setHighlightedIndex\(selectedIndex\)/);
@@ -91,9 +95,9 @@ test('suggests common localized currencies while retaining custom codes', () => 
   assert.match(editableCombobox, /role="combobox"/);
   assert.match(editableCombobox, /role="listbox"/);
   assert.match(adminCss, /\.editable-combobox > input \{[^}]*width: 100%/);
-  assert.doesNotMatch(adminApp, /provider-price-card-heading/);
-  assert.match(adminApp, /provider-price-remove/);
-  assert.match(adminApp, /可选择常用币种，也可输入其他三字母代码/);
+  assert.doesNotMatch(forms, /provider-price-card-heading/);
+  assert.match(forms, /provider-price-remove/);
+  assert.match(forms, /可选择常用币种，也可输入其他三字母代码/);
 });
 
 test('keeps multi-currency spend compact and links summaries to pricing', () => {
@@ -102,9 +106,8 @@ test('keeps multi-currency spend compact and links summaries to pricing', () => 
   assert.match(overview, /CurrencyCostSummary costs=\{windowStats\.estimated_costs\}/);
   assert.match(overview, /className="usage-pricing-shortcut" href=\{pricingHref\}/);
   assert.match(analytics, /featured actionHref=\{pricingHref\}/);
-  assert.match(adminApp, /function sectionHref[\s\S]*url\.hash = '';/);
-  assert.match(adminApp, /url\.hash = 'model-pricing'/);
-  assert.match(adminApp, /scrollIntoView\(\{ behavior: 'smooth', block: 'start' \}\)/);
+  assert.match(adminApp, /pricingHref=\{modelPricingHref\(\)\}/);
+  assert.match(settings, /scrollIntoView\(\{ behavior: 'smooth', block: 'start' \}\)/);
   // Eight analytics cards form two balanced rows; the five-card overview stays
   // on one row at desktop widths.
   assert.match(adminCss, /usage-analytics-metrics \{[^}]*repeat\(4/);

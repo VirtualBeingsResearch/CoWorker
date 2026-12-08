@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { readAdminStyles } from './helpers/readAdminStyles.mjs';
 
 import {
   defaultTelegramDisplayName,
@@ -8,15 +9,15 @@ import {
   TELEGRAM_INSTANCE_ID_PATTERN,
 } from '../src/admin/settings/telegramInstanceId.ts';
 
-const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8');
+const styles = await readAdminStyles();
 const panel = await readFile(
   new URL('../src/admin/settings/panels/TelegramSettingsPanel.tsx', import.meta.url),
   'utf8',
 );
 
 test('uses the shared admin input style for Telegram fields', () => {
-  assert.match(styles, /\.admin-input,\s*\n\.field input,/);
-  assert.match(styles, /\.admin-input:focus,\s*\n\.field/);
+  assert.match(styles, /:is\(\.admin-input, \.tiny-input\):not\(:where\(\[data-cw-field\]\)\) \{[^}]*border:\s*var\(--cw-hairline-width\) solid var\(--cw-alias-border\);/);
+  assert.match(styles, /:is\(\.admin-input, \.tiny-input\):not\(:where\(\[data-cw-field\]\)\):focus \{[^}]*border-color:\s*var\(--cw-alias-accent\);/);
   assert.ok((panel.match(/className="admin-input"/g)?.length ?? 0) >= 5);
   assert.match(styles, /\.telegram-settings\s*\{[^}]*margin-top:\s*14px;/);
 });

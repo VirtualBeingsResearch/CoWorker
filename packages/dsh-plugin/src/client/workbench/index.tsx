@@ -6,7 +6,7 @@ import {
   SettingsSection,
   StickyActionBar,
 } from '@coworker/ui/patterns'
-import { Button, Checkbox, Input, Select } from '@coworker/ui/primitives'
+import { Button, EmptyState, LoadingState, Checkbox, Input, Select } from '@coworker/ui/primitives'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   record,
@@ -269,7 +269,7 @@ export function WorkbenchPanel({
           {t(statusFailure)}
         </p>
       )}
-      {!data && !statusFailure && <p role="status">{t('workbench.loading')}</p>}
+      {!data && !statusFailure && <LoadingState message={t('workbench.loading')} />}
       {data && (
         <SettingsSection as="div" className="cwwb-card cwwb-picker">
           <div className="cwwb-row">
@@ -326,7 +326,7 @@ export function WorkbenchPanel({
               </Button>
             )}
           </div>
-          {instances.length === 0 && <p className="cwwb-muted">{t('workbench.noInstances')}</p>}
+          {instances.length === 0 && <EmptyState message={t('workbench.noInstances')} />}
           {addPending && <p role="status">{t('workbench.working')}</p>}
           {addFailure && (
             <p role="alert" className="cwwb-error">

@@ -1,4 +1,4 @@
-import { Button, Checkbox, Input, Select, Textarea } from '@coworker/ui/primitives'
+import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '@coworker/ui/primitives'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
 import { messageAuthor, rosterHidden, rosterMembers, type ProfileSource } from './memberProfile.js'
@@ -255,9 +255,11 @@ export function Chat(props: ChatProps) {
           >
             {group && older}
             {!roots.length && (
-              <p className={group ? 'cwim-muted cwr-group-empty' : 'cwim-muted'}>
-                {t('rooms.chat.none')}
-              </p>
+              <EmptyState
+                message={t('rooms.chat.none')}
+                align={group ? 'center' : 'start'}
+                className={group ? 'cwr-group-empty' : undefined}
+              />
             )}
             <ol className={group ? 'cwr-list cwr-group-messages' : 'cwr-list'}>
               {shownRoots.map((message) => (

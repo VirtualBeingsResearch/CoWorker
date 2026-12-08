@@ -14,7 +14,9 @@ it('keeps the chat label associated with the input and blocks unavailable sends'
     }),
   )
   expect(html).toMatch(/<label for="message">Message<\/label>/)
-  expect(html).toMatch(/<textarea[^>]*id="message"[^>]*aria-describedby="hint"[^>]*>draft<\/textarea>/)
+  expect(html).toMatch(
+    /<textarea[^>]*id="message"[^>]*aria-describedby="hint"[^>]*>draft<\/textarea>/,
+  )
   expect(html).toMatch(/<button[^>]*disabled=""[^>]*type="submit"[^>]*>Send<\/button>/)
   expect(html).toContain('<p id="hint">Delivery info</p>')
 })

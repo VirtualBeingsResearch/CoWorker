@@ -9,7 +9,7 @@ import {
   resolveSelectMenuLeft,
   resolveSelectMenuPlacement,
   SELECT_MENU_MARGIN,
-} from './selectMenu';
+} from '@coworker/ui/primitives';
 
 type EditableComboboxProps = {
   id: string;
@@ -25,7 +25,7 @@ type EditableComboboxProps = {
 
 type MenuPosition = { left: number; top: number; width: number; maxHeight: number; placed: boolean };
 
-/** The open popup matches Select's viewport cap so long lists scroll inside the viewport. */
+/** Cap the popup height so long lists scroll within the viewport. */
 const MENU_MAX_HEIGHT = 340;
 const MENU_MAX_VIEWPORT_SHARE = 0.4;
 const UNPLACED_MENU: MenuPosition = { left: 0, top: 0, width: 0, maxHeight: 0, placed: false };

@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n/admin';
 import { CONFIG_LABELS } from '../configLabels';
 import { configFieldPresentation } from '../configFieldPresentation';
-import { Select } from '../../Select';
+import { Select } from '@coworker/ui/primitives';
 import { SEARCH_BACKENDS, SearchBackendOrderEditor, searchBackendOrder } from '../searchBackends';
 import type { Json, SettingsPanelProps } from '../types';
 

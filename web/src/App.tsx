@@ -40,7 +40,7 @@ import {
   usageScopeEntries,
   type UsageWindowKey,
 } from './lib/usageStats';
-import { LanguageSwitch, t, useAdminI18n } from './i18n/admin';
+import { AppearanceSwitch, LanguageSwitch, t, useAdminI18n } from './i18n/admin';
 import type {
   FullStatus,
   ProfileInfo,
@@ -265,6 +265,7 @@ function IdentityPage({
         <div className="id-band-tools">
           <p className="kicker">{t('虚拟生命体')}</p>
           <div className="id-band-actions">
+            <AppearanceSwitch />
             <LanguageSwitch className="status-language-toggle" />
             {data.communication_token_configured === true && (
               <StatusTokenControl

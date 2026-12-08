@@ -1,4 +1,4 @@
-import { ChatComposer, ChatMessageText } from '@coworker/ui/patterns'
+import { ChatComposer, ChatMessageText, TimelineFeed } from '@coworker/ui/patterns'
 import { Button, Textarea } from '@coworker/ui/primitives'
 import {
   useCallback,
@@ -1519,9 +1519,8 @@ function Timeline({
   return (
     <div className="cwim-timeline">
       <h3 id={title}>{t('chat.recent')}</h3>
-      <div
+      <TimelineFeed
         ref={viewport}
-        role="log"
         aria-labelledby={title}
         aria-relevant="additions text"
         tabIndex={0}
@@ -1563,7 +1562,7 @@ function Timeline({
             </p>
           )
         )}
-      </div>
+      </TimelineFeed>
     </div>
   )
 }

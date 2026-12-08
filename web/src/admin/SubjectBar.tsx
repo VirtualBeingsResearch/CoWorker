@@ -5,8 +5,7 @@
  */
 import { useMemo } from 'react';
 import { Sparkles } from 'lucide-react';
-import { Select } from './Select';
-import type { SelectEntry } from './selectMenu';
+import { Select, type SelectEntry } from '@coworker/ui/primitives';
 import { api, useLoad, useUrlParam } from './primitives';
 import { SPRITE_ID_PATTERN, sortSprites, type SpriteListItem } from './sprites';
 import { t } from '../i18n/admin';

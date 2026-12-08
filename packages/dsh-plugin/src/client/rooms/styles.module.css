@@ -284,10 +284,7 @@
   }
   :global(.cwr-group-empty) {
     min-block-size: 100%;
-    display: grid;
-    place-items: center;
     padding: 10px;
-    text-align: center;
   }
   :global(.cwr-group-chat) :global(.cwr-load-older) {
     display: block;

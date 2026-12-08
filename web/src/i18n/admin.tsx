@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Languages } from 'lucide-react';
 
+import { ThemeSwitch } from '../theme/ThemeSwitch';
 import { setDateTimeLocale } from '../lib/dateTime';
 import { ENGLISH_PHRASES, STATUS_ENGLISH_PHRASES } from './catalog';
 import { hasOwn, selectEnglishPhrase } from './plural';
@@ -122,6 +123,21 @@ export function LanguageSwitch({ className = '' }: { className?: string }) {
   </button>;
 }
 
+export function AppearanceSwitch() {
+  useAdminI18n();
+  return <ThemeSwitch labels={{
+    appearance: t('界面外观'),
+    system: t('跟随系统'),
+    light: t('浅色'),
+    dark: t('深色'),
+  }} />;
+}
+
 export function AdminLanguageSwitch({ className = '' }: { className?: string }) {
-  return <LanguageSwitch className={('admin-language-toggle ' + className).trim()} />;
+  return (
+    <div className={('admin-local-preferences ' + className).trim()}>
+      <AppearanceSwitch />
+      <LanguageSwitch className="admin-language-toggle" />
+    </div>
+  );
 }

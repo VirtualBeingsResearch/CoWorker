@@ -1,0 +1,67 @@
+/* Attention fields, checkboxes, and status labels. */
+.im-badges span,
+.im-kind,
+.im-status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 7px;
+  border: var(--cw-hairline-width) solid color-mix(in oklch, var(--cw-alias-accent) 25%, var(--cw-alias-border));
+  border-radius: var(--cw-radius-sm);
+  color: color-mix(in oklch, var(--cw-alias-accent) 70%, var(--cw-alias-text));
+  background: var(--admin-soft);
+  font-size: var(--admin-type-micro);
+}
+.im-pairing textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 9px 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  color: var(--cw-alias-text);
+  background: var(--cw-alias-field);
+  font: var(--admin-type-caption) var(--admin-data);
+  overflow-wrap: anywhere;
+}
+.im-switch-card input[type='checkbox'],
+.im-table input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  accent-color: var(--cw-alias-accent);
+}
+.im-peer-add input,
+.im-quota-edit input,
+.im-focus-edit input {
+  min-width: 0;
+  height: 37px;
+  padding: 0 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  color: var(--cw-alias-text);
+  background: var(--cw-alias-field);
+  font-size: var(--admin-type-caption);
+}
+.im-peer-add input:focus-visible,
+.im-quota-edit input:focus-visible,
+.im-focus-edit input:focus-visible,
+.im-pairing textarea:focus-visible {
+  outline: var(--cw-focus-width) solid var(--cw-alias-accent);
+  outline-offset: 2px;
+}
+.im-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 7px;
+  border-radius: 999px;
+  corner-shape: round;
+  font-size: var(--admin-type-micro);
+  white-space: nowrap;
+}
+.im-state.online {
+  color: var(--cw-alias-accent);
+  background: var(--admin-soft);
+}
+.im-state.offline {
+  color: var(--cw-alias-muted);
+  background: var(--cw-alias-bg);
+}

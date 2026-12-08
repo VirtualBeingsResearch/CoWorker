@@ -4,6 +4,7 @@
  * that takes effect after a safe restart; a sprite's template lives in its
  * manifest and applies from its next turn on.
  */
+import { Button } from '@coworker/ui/primitives';
 import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Eye, PencilLine, Plus, RotateCcw, Save, TriangleAlert } from 'lucide-react';
 import { LineNumberTextarea } from './LineNumberTextarea';
@@ -183,7 +184,7 @@ export function PromptTemplateEditor({ data, variant, onSave, onRestoreInherited
     {note && !pendingRestart && <div className="notice"><span>{note}</span></div>}
     {!usesBuiltInSections && draft.trim() && mandatory.length === 0 && <div className="notice amber"><TriangleAlert size={16} /><span>{t('此模板没有引用任何内置分段，将完全替换 Identity、语言策略、Skill、Palace 和 Channel 指引。')}</span></div>}
     {preview.issues.map((issue, idx) => <div className="notice amber" key={`${issue.code}-${idx}`}><TriangleAlert size={16} /><span>{formatIssue(issue)}</span></div>)}
-    <div className="system-prompt-presets"><span>{t('快捷预设')}</span><button type="button" className="ghost mini" onClick={() => { setDraft(String(data.default_template || '')); setMessage(null); }}>{t(isSprite ? '恢复默认模板' : '恢复标准模板')}</button><button type="button" className="ghost mini" onClick={() => { setDraft(`${data.default_template}\n\n[CUSTOM]\n`); setMessage(null); }}>{t(isSprite ? '在默认模板后追加' : '在标准模板后追加')}</button><button type="button" className="ghost mini" onClick={() => { setDraft(replacePreset); setMessage(null); }}>{t('完全替换')}</button></div>
+    <div className="system-prompt-presets"><span>{t('快捷预设')}</span><Button variant="outline" size="sm" type="button" className="ghost mini" onClick={() => { setDraft(String(data.default_template || '')); setMessage(null); }}>{t(isSprite ? '恢复默认模板' : '恢复标准模板')}</Button><Button variant="outline" size="sm" type="button" className="ghost mini" onClick={() => { setDraft(`${data.default_template}\n\n[CUSTOM]\n`); setMessage(null); }}>{t(isSprite ? '在默认模板后追加' : '在标准模板后追加')}</Button><Button variant="outline" size="sm" type="button" className="ghost mini" onClick={() => { setDraft(replacePreset); setMessage(null); }}>{t('完全替换')}</Button></div>
     <div className="system-prompt-template-grid">
       <div className="system-prompt-variable-list">
         <b>{t('可用分段变量')}</b>
@@ -210,7 +211,7 @@ export function PromptTemplateEditor({ data, variant, onSave, onRestoreInherited
           </div>
           {mode === 'edit'
             ? <small>{t('{{lines}} 行 · {{blank}} 个空白行 · {{count}} / 100000 字符', { lines: lines.length, blank: blankLines, count: draft.length })}</small>
-            : <div className="prompt-preview-meta"><small>{t('{{lines}} 行 · {{count}} 字符', { lines: preview.lines, count: preview.characters })}{dirty ? ` · ${t('草稿预览')}` : ''}</small><button type="button" className="ghost mini" disabled={!preview.text} onClick={() => void copyPreview()}>{copied ? <Check size={12} /> : <Copy size={12} />}{t(copied ? '已复制' : '复制预览')}</button></div>}
+            : <div className="prompt-preview-meta"><small>{t('{{lines}} 行 · {{count}} 字符', { lines: preview.lines, count: preview.characters })}{dirty ? ` · ${t('草稿预览')}` : ''}</small><Button variant="outline" size="sm" type="button" className="ghost mini" disabled={!preview.text} onClick={() => void copyPreview()}>{copied ? <Check size={12} /> : <Copy size={12} />}{t(copied ? '已复制' : '复制预览')}</Button></div>}
         </div>
         {mode === 'edit'
           ? <LineNumberTextarea ref={editor} wrapperClassName="system-prompt-line-number-field" showSummary={false} maxLength={MAX_TEMPLATE_CHARS} spellCheck={false} value={draft} aria-label={t('System Prompt 期望模板')} onChange={event => { setDraft(event.target.value); setMessage(null); }} placeholder={t(isSprite ? '留空使用默认布局，或填写完整模板并插入左侧分段变量。' : '填写完整 System Prompt，或插入左侧分段变量。')} />
@@ -223,6 +224,6 @@ export function PromptTemplateEditor({ data, variant, onSave, onRestoreInherited
     </div>
     <div className="system-prompt-template-help"><code>{'\\{{NAME}}'}</code><span>{t('用于输出字面量 {{NAME}}；未知、重复、未独占一行，或同一区段同时使用完整与正文变量都会被拒绝。')}</span></div>
     {message && <div className={`notice ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
-    <div className="panel-actions"><span className={'save-state ' + (dirty ? 'dirty' : '')}>{t(dirty ? '模板有未保存修改' : (isSprite ? '模板已同步' : '期望模板已同步'))}</span>{onRestoreInherited && <button type="button" className="ghost" disabled={saving || !data.overridden} onClick={() => void restoreInherited()}><RotateCcw size={15} />{t('清除覆盖')}</button>}<button type="button" className="primary" disabled={saving || !dirty || (!isSprite && !draft.trim()) || hasBlockingIssues} onClick={() => void save()}><Save size={15} />{t(saving ? '正在保存…' : '保存模板')}</button></div>
+    <div className="panel-actions"><span className={'save-state ' + (dirty ? 'dirty' : '')}>{t(dirty ? '模板有未保存修改' : (isSprite ? '模板已同步' : '期望模板已同步'))}</span>{onRestoreInherited && <Button variant="outline" type="button" className="ghost" disabled={saving || !data.overridden} onClick={() => void restoreInherited()}><RotateCcw size={15} />{t('清除覆盖')}</Button>}<Button variant="primary" type="button" className="primary" disabled={saving || !dirty || (!isSprite && !draft.trim()) || hasBlockingIssues} onClick={() => void save()}><Save size={15} />{t(saving ? '正在保存…' : '保存模板')}</Button></div>
   </div>;
 }

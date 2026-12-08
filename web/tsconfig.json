@@ -11,6 +11,16 @@
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "paths": {
+      "@coworker/ui": ["../packages/ui/src/index.ts"],
+      "@coworker/ui/primitives": ["../packages/ui/src/primitives/index.ts"],
+      "@coworker/ui/patterns": ["../packages/ui/src/patterns/index.ts"],
+      "@coworker/ui/portal": ["../packages/ui/src/hooks/portal.tsx"],
+      "@coworker/ui/theme": ["../packages/ui/src/theme.ts"],
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom": ["./node_modules/@types/react-dom/index.d.ts"]
+    },
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,

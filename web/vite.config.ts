@@ -1,5 +1,21 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+
+function uiNotices(): Plugin {
+  return {
+    name: 'coworker-ui-notices',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'THIRD_PARTY_NOTICES.md',
+        source: readFileSync(new URL('../packages/ui/THIRD_PARTY_NOTICES.md', import.meta.url)),
+      });
+    },
+  };
+}
 
 function coworkerLogPlugin(): Plugin {
   return {
@@ -34,7 +50,21 @@ export default defineConfig(({ mode }) => {
   const wsTarget = (env.VITE_WS_BASE_URL || apiTarget.replace(/^http/, 'ws')).replace(/\/$/, '');
 
   return {
-    plugins: [react(), coworkerLogPlugin()],
+    plugins: [react(), coworkerLogPlugin(), uiNotices()],
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+      alias: Object.entries({
+        '@coworker/ui/primitives': 'primitives/index.ts',
+        '@coworker/ui/patterns': 'patterns/index.ts',
+        '@coworker/ui/portal': 'hooks/portal.tsx',
+        '@coworker/ui/theme/web.css': 'styles/web.css',
+        '@coworker/ui/theme': 'theme.ts',
+        '@coworker/ui': 'index.ts',
+      }).map(([find, file]) => ({
+        find,
+        replacement: fileURLToPath(new URL(`../packages/ui/src/${file}`, import.meta.url)),
+      })),
+    },
     build: {
       // Ship the management UI inside @coworker/server/public so source and
       // Docker builds expose the same built SPA.

@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { EditableCombobox } from './EditableCombobox';
 import type { EditableComboboxOption } from './comboboxOptions';
-import { Select } from './Select';
+import { Button, Input, Textarea, Select } from '@coworker/ui/primitives';
 import { Loading, Panel, api, useLoad, useUrlParam } from './primitives';
 import {
   SPRITE_ID_PATTERN,
@@ -340,7 +340,7 @@ export function SpritesPage() {
               <span className="sprite-onboarding-mark"><Sparkles size={23} /></span>
               <b>{t('还没有精灵')}</b>
               <p>{t('从左侧新建一个持续存在的精灵，或由主线在需要长期分工时创建。')}</p>
-              <button className="primary" onClick={beginCreate}><Plus size={15} />{t('新建精灵')}</button>
+              <Button variant="primary" className="primary" onClick={beginCreate}><Plus size={15} />{t('新建精灵')}</Button>
             </div>
           ) : !currentDetail ? (
             <Loading error={detail.error} />
@@ -478,12 +478,12 @@ function SpriteCreateForm({
     <div className="field-grid">
       <label className="field">
         <span>{t('名字')}</span>
-        <input required maxLength={32} value={draft.name} onChange={event => set({ name: event.target.value })} placeholder={t('例如：Athena')} />
+        <Input required maxLength={32} value={draft.name} onChange={event => set({ name: event.target.value })} placeholder={t('例如：Athena')} />
         <small>{t('唯一、不与主线同名，也不能使用地址或保留字。')}</small>
       </label>
       <label className="field">
         <span>{t('一句话职责')}</span>
-        <input required maxLength={200} value={draft.role} onChange={event => set({ role: event.target.value })} placeholder={t('例如：长期维护代码库健康度')} />
+        <Input required maxLength={200} value={draft.role} onChange={event => set({ role: event.target.value })} placeholder={t('例如：长期维护代码库健康度')} />
         <small>{t('说明它长期负责什么，会写进它的身份提示词。')}</small>
       </label>
     </div>
@@ -497,7 +497,7 @@ function SpriteCreateForm({
       <div className="sprite-create-more-body">
         <label className="field">
           <span>{t('专属定位（Overlay）')}</span>
-          <textarea value={draft.system_prompt_overlay} onChange={event => set({ system_prompt_overlay: event.target.value })} placeholder={t('默认放在提示词最前面：定义它的工作方式、领域口径或边界')} />
+          <Textarea value={draft.system_prompt_overlay} onChange={event => set({ system_prompt_overlay: event.target.value })} placeholder={t('默认放在提示词最前面：定义它的工作方式、领域口径或边界')} />
         </label>
 
         <div className="field-grid">
@@ -526,7 +526,7 @@ function SpriteCreateForm({
 
         <label className="field">
           <span>{t('工作目录')}</span>
-          <input value={draft.workspace_path} onChange={event => set({ workspace_path: event.target.value })} placeholder={t('留空继承主线工作目录')} />
+          <Input value={draft.workspace_path} onChange={event => set({ workspace_path: event.target.value })} placeholder={t('留空继承主线工作目录')} />
         </label>
 
         <div className="field">
@@ -573,9 +573,9 @@ function SpriteCreateForm({
                 emptyMessage={t('没有匹配的通信录或近期通道对象，可直接输入完整地址。')}
                 toggleLabel={t('展开通信对象列表')}
               />
-              <button type="button" className="ghost" disabled={!participantPick.trim()} onClick={() => addParticipant()}>
+              <Button variant="outline" type="button" className="ghost" disabled={!participantPick.trim()} onClick={() => addParticipant()}>
                 <Plus size={14} />{t('添加')}
-              </button>
+              </Button>
             </div>
             {participantWarning && <small className="sprite-field-error">{participantWarning}</small>}
             {draft.authorized_participants.length > 0 && (
@@ -604,10 +604,10 @@ function SpriteCreateForm({
 
     {error && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{error}</span></div>}
     <div className="panel-actions">
-      <button type="button" className="ghost" disabled={busy} onClick={onCancel}>{t('取消')}</button>
-      <button type="submit" className="primary" disabled={busy || !draft.name.trim() || !draft.role.trim()}>
+      <Button variant="outline" type="button" className="ghost" disabled={busy} onClick={onCancel}>{t('取消')}</Button>
+      <Button variant="primary" type="submit" className="primary" disabled={busy || !draft.name.trim() || !draft.role.trim()}>
         <Sparkles size={15} />{t(busy ? '创建中…' : '创建精灵')}
-      </button>
+      </Button>
     </div>
   </form>;
 }
@@ -971,9 +971,9 @@ function SpriteOverview({
             toggleLabel={t('展开外部通信对象')}
           />
         </div>
-        <button type="submit" className="primary" disabled={authorizeBusy || !grantInput.trim()}>
+        <Button variant="primary" type="submit" className="primary" disabled={authorizeBusy || !grantInput.trim()}>
           <Plus size={14} />{t(authorizeBusy ? '处理中…' : '授予')}
-        </button>
+        </Button>
       </form>
       {manifest.authorized_participants.length ? (
         <div className="sprite-token-grid">
@@ -985,8 +985,8 @@ function SpriteOverview({
               pending={confirming}
               meta={confirming ? <small className="sprite-token-warning">{t('撤销后它不再直接回复这个对象。')}</small> : undefined}
               actions={confirming ? <>
-                <button type="button" className="ghost mini" disabled={authorizeBusy} onClick={() => setRevokePending('')}>{t('取消')}</button>
-                <button type="button" className="danger-outline mini" disabled={authorizeBusy} onClick={() => void revoke(participantId)}>{t('确认撤销')}</button>
+                <Button variant="outline" size="sm" type="button" className="ghost mini" disabled={authorizeBusy} onClick={() => setRevokePending('')}>{t('取消')}</Button>
+                <Button variant="danger" size="sm" type="button" className="danger-outline mini" disabled={authorizeBusy} onClick={() => void revoke(participantId)}>{t('确认撤销')}</Button>
               </> : <>
                 <CopyParticipantButton
                   copied={copiedAddress === `auth:${participantId}`}
@@ -1069,16 +1069,16 @@ function SpriteOverview({
           </div>
           <label className="field">
             <span>{t('会话 ID（可选）')}</span>
-            <input value={transferConversation} onChange={event => setTransferConversation(event.target.value)} placeholder={t('留空表示接手全部会话')} />
+            <Input value={transferConversation} onChange={event => setTransferConversation(event.target.value)} placeholder={t('留空表示接手全部会话')} />
           </label>
           <label className="field sprite-transfer-note">
             <span>{t('转交说明（可选）')}</span>
-            <input value={transferNote} onChange={event => setTransferNote(event.target.value)} placeholder={t('告诉精灵对方当前在问什么，提交后立即唤醒它')} />
+            <Input value={transferNote} onChange={event => setTransferNote(event.target.value)} placeholder={t('告诉精灵对方当前在问什么，提交后立即唤醒它')} />
           </label>
           <div className="sprite-transfer-actions">
-            <button type="submit" className="primary" disabled={transferBusy || !transferParticipant.trim()}>
+            <Button variant="primary" type="submit" className="primary" disabled={transferBusy || !transferParticipant.trim()}>
               <Send size={14} />{t(transferBusy ? '转交中…' : '转交给它')}
-            </button>
+            </Button>
           </div>
         </form>
       )}

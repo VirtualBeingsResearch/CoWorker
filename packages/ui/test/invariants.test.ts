@@ -13,7 +13,13 @@ const pluginCss = new URL('../../dsh-plugin/src/client/', src)
 const pluginModules = readdirSync(pluginCss, { recursive: true, encoding: 'utf8' })
   .filter((file) => file.endsWith('.module.css'))
   .map((file) => `../../dsh-plugin/src/client/${file.replaceAll('\\', '/')}`)
-const guardedCss = [...componentCss, ...pluginModules]
+const webControls = [
+  '../../../web/src/status-controls.css',
+  '../../../web/src/admin/attention/attention-controls.css',
+  '../../../web/src/admin/styles/actions.css',
+  '../../../web/src/admin/styles/form-controls.css',
+]
+const guardedCss = [...componentCss, ...pluginModules, ...webControls]
 
 function rules(source: string) {
   const stack: string[] = []
@@ -53,7 +59,7 @@ it('keeps component colors and theme selectors in the token layer', () => {
 it('uses the shared radius scale', () => {
   for (const file of guardedCss) {
     for (const { body, selector } of rules(read(file))) {
-      for (const [, radius] of body.matchAll(
+      for (const [, radius = ''] of body.matchAll(
         /border(?:-(?:start|end)-(?:start|end))?-radius\s*:\s*([^;]+)/g,
       )) {
         expect(radius.trim(), `${file}: ${selector}`).toMatch(

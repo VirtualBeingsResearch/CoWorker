@@ -11,7 +11,9 @@ import {
 const sourceRoot = fileURLToPath(new URL('../src', import.meta.url));
 const i18nSource = await readFile(new URL('../src/i18n/catalog.ts', import.meta.url), 'utf8');
 const i18nEngine = await readFile(new URL('../src/i18n/admin.tsx', import.meta.url), 'utf8');
-const adminAppSource = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8');
+const bootstrapSource = await readFile(new URL('../src/admin/AdminBootstrap.tsx', import.meta.url), 'utf8');
+const settingsSource = await readFile(new URL('../src/admin/AdminSettingsPage.tsx', import.meta.url), 'utf8');
+const navigationSource = await readFile(new URL('../src/admin/adminNavigation.ts', import.meta.url), 'utf8');
 const configLabelsSource = await readFile(
   new URL('../src/admin/settings/configLabels.ts', import.meta.url),
   'utf8',
@@ -112,13 +114,13 @@ test('translates every Chinese string passed to t()', async () => {
 test('translates every label rendered through the admin label maps', () => {
   const blocks = [
     blockValues(configLabelsSource, 'export const CONFIG_LABELS: Record<string, string> = {'),
-    blockValues(adminAppSource, 'const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {'),
-    blockValues(adminAppSource, 'const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {'),
-    blockValues(adminAppSource, 'const GROUP_LABELS: Record<string, string> = {'),
+    blockValues(bootstrapSource, 'const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {'),
+    blockValues(bootstrapSource, 'const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {'),
+    blockValues(settingsSource, 'const GROUP_LABELS: Record<string, string> = {'),
   ];
-  const navBlock = adminAppSource.slice(
-    adminAppSource.indexOf('const NAV: Array'),
-    adminAppSource.indexOf('const DEFAULT_SECTION_BY_WORKSPACE'),
+  const navBlock = navigationSource.slice(
+    navigationSource.indexOf('export const NAV: Array'),
+    navigationSource.indexOf('export const DEFAULT_SECTION_BY_WORKSPACE'),
   );
   blocks.push(navBlock);
 

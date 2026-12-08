@@ -1,0 +1,77 @@
+.group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.option {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  clip-path: inset(50%);
+}
+
+.surface {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: var(--cw-control-md);
+  box-sizing: border-box;
+  padding: 5px 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  color: var(--cw-alias-text);
+  font-size: var(--cw-text-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.surface small {
+  color: var(--cw-alias-muted);
+}
+.input:checked + .surface {
+  background: var(--cw-alias-selected);
+  border-color: var(--cw-alias-accent);
+}
+.input:focus-visible + .surface {
+  outline: var(--cw-focus-width) solid var(--cw-alias-accent);
+  outline-offset: 2px;
+}
+.input:disabled + .surface {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .option:hover > .input:not(:checked, :disabled) + .surface {
+    background: var(--cw-alias-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  .surface {
+    min-block-size: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .input:checked + .surface {
+    border-color: Highlight;
+  }
+  .input:focus-visible + .surface {
+    outline-color: Highlight;
+  }
+}

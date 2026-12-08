@@ -1,3 +1,5 @@
 export { PageHeader, SettingsSection, SettingsRow } from './Settings.js'
 export { CopyableField, ConfirmDialog, DangerZone, StickyActionBar } from './Actions.js'
 export { ChatComposer, ChatMessageText } from './Chat.js'
+export { MetricCard, StatGrid, TimelineFeed } from './Data.js'
+export { CodeEditorField } from './CodeEditorField.js'

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { TimelineFeed } from '@coworker/ui/patterns';
 import type { RuntimeLogEvent } from '../api/types';
 import { deriveFeedRows, type FeedRow } from '../lib/runtimeFeed';
 import { t, useAdminI18n } from '../i18n/admin';
@@ -299,14 +300,14 @@ export function RuntimeLedger({
   }, [rows]);
 
   return (
-    <div className="ledger" aria-label={t('{{name}} 的运行日志（实时事件流）', { name: t('搭档') })}>
+    <div className="ledger">
       <div className="ledger-feed-wrap">
-        <div
+        <TimelineFeed
           className="ledger-feed"
           ref={feedRef}
           onScroll={onScroll}
           onTouchStart={releaseAuto}
-          aria-live="polite"
+          aria-label={t('{{name}} 的运行日志（实时事件流）', { name: t('搭档') })}
         >
           {runtimeLogs.error ? (
             <div className="ledger-empty">{t('日志流：{{error}}', { error: runtimeLogs.error })}</div>
@@ -317,7 +318,7 @@ export function RuntimeLedger({
               <LedgerRow key={row.key} row={row} initial={initialKeysRef.current.has(row.key)} />
             )
           )}
-        </div>
+        </TimelineFeed>
         <button
           className={`jump-btn ${!following && unseen > 0 ? 'show' : ''}`}
           onClick={scrollToLatest}

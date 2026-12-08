@@ -18,6 +18,8 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
+import { Button, Input } from '@coworker/ui/primitives';
+import { ChatComposer, ChatMessageText } from '@coworker/ui/patterns';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
 import { getChatEventStreamUrl, getChatSprites, postMessage } from '../api/client';
 import type { ChatSpriteSummary } from '../api/types';
@@ -1140,7 +1142,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                 </div>
                 <form className="chat-name-form" onSubmit={handleNameSubmit}>
                   <label htmlFor="chat-user-name">{t('你的名字')}</label>
-                  <input
+                  <Input
                     ref={nameInputRef}
                     id="chat-user-name"
                     type="text"
@@ -1155,7 +1157,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                   />
                   {nameError && <p className="chat-name-error" role="alert">{t(nameError)}</p>}
                   <label htmlFor="chat-user-token">{t('通信令牌（可选）')}</label>
-                  <input
+                  <Input
                     className="credential-username"
                     type="text"
                     name="username"
@@ -1165,7 +1167,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     tabIndex={-1}
                     aria-hidden="true"
                   />
-                  <input
+                  <Input
                     id="chat-user-token"
                     type="password"
                     name="password"
@@ -1175,10 +1177,10 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
                     maxLength={4096}
                   />
-                  <button type="submit" className="chat-name-start" disabled={!nameDraft.trim()}>
+                  <Button type="submit" variant="primary" className="chat-name-start" disabled={!nameDraft.trim()}>
                     <span>{t('开始对话')}</span>
                     <Send size={15} aria-hidden="true" />
-                  </button>
+                  </Button>
                 </form>
                 <p className="chat-name-note">{t('名字会用于建立这次连接；资料和界面聊天副本保存在此浏览器。')}</p>
                 <p className="chat-name-note">{t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}</p>
@@ -1191,7 +1193,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                 </div>
                 <form className="chat-profile-form" onSubmit={handleNameSubmit}>
                   <label htmlFor="chat-profile-name">{t('你的名字')}</label>
-                  <input
+                  <Input
                     ref={nameInputRef}
                     id="chat-profile-name"
                     type="text"
@@ -1205,7 +1207,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                   />
                   {nameError && <p className="chat-name-error" role="alert">{t(nameError)}</p>}
                   <label htmlFor="chat-profile-token">{t('通信令牌（可选）')}</label>
-                  <input
+                  <Input
                     className="credential-username"
                     type="text"
                     name="username"
@@ -1215,7 +1217,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     tabIndex={-1}
                     aria-hidden="true"
                   />
-                  <input
+                  <Input
                     id="chat-profile-token"
                     type="password"
                     name="password"
@@ -1226,13 +1228,13 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     maxLength={4096}
                   />
                   <div className="chat-profile-actions">
-                    <button type="submit" className="chat-name-start" disabled={!nameDraft.trim()}>
+                    <Button type="submit" variant="primary" className="chat-name-start" disabled={!nameDraft.trim()}>
                       <span>{t('保存并重新连接')}</span>
                       <Send size={15} aria-hidden="true" />
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="chat-profile-cancel"
+                      className="chat-profile-cancel" variant="ghost"
                       onClick={() => {
                         setNameDraft(userName);
                         setNameError('');
@@ -1241,7 +1243,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                       }}
                     >
                       {t('取消')}
-                    </button>
+                    </Button>
                   </div>
                 </form>
                 <div className="chat-history-control">
@@ -1249,10 +1251,10 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     <strong>{t('本机聊天记录')}</strong>
                     <p>{t('当前对话已保存 {{count}} 条；修改名字后仍会保留在这个浏览器。', { count: messages.length })}</p>
                   </div>
-                  <button type="button" className="chat-history-danger" onClick={clearStoredMessages}>
+                  <Button type="button" className="chat-history-danger" variant="danger" onClick={clearStoredMessages}>
                     <Trash2 size={14} aria-hidden="true" />
                     {t('清除记录')}
-                  </button>
+                  </Button>
                 </div>
                 <p className="chat-profile-note">{t('此界面的聊天副本只保存在当前浏览器，不会同步到其他设备。')}</p>
                 <p className="chat-profile-note">{t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}</p>
@@ -1311,7 +1313,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                           <strong>{t(message.connectionStatus.channel === 'weixin' ? '微信 Claw 连接' : '信道连接')}</strong>
                           <em>{t(message.connectionStatus.status)}</em>
                         </span>}
-                        {content && <span>{content}</span>}
+                        {content && <ChatMessageText as="span">{content}</ChatMessageText>}
                         {!!message.attachments?.length && <div className="chat-message-images">
                           {message.attachments.map((attachment, attachmentIndex) => {
                             const source = `data:${attachment.mediaType};base64,${attachment.data}`;
@@ -1356,27 +1358,30 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                   <span className="chat-session-note">{visibleConnectionDetail || t('回复通过 SSE 实时送达；界面副本保存在此浏览器。')}</span>
                 </div>
 
-                <form className="chat-composer" onSubmit={handleSubmit}>
-                  <label className="sr-only" htmlFor="chat-composer-input">{t('发送给 {{name}} 的消息', { name: targetName })}</label>
-                  <textarea
-                    ref={composerRef}
-                    id="chat-composer-input"
-                    value={draft}
-                    onChange={event => setDraft(event.target.value)}
-                    onKeyDown={handleComposerKeyDown}
-                    placeholder={targetUnavailable
+                <ChatComposer
+                  className="chat-composer"
+                  onSubmit={handleSubmit}
+                  label={<label className="sr-only" htmlFor="chat-composer-input">{t('发送给 {{name}} 的消息', { name: targetName })}</label>}
+                  input={{
+                    ref: composerRef,
+                    id: 'chat-composer-input',
+                    value: draft,
+                    onChange: event => setDraft(event.target.value),
+                    onKeyDown: handleComposerKeyDown,
+                    placeholder: targetUnavailable
                       ? t('这个精灵已不可用，请回到主线')
                       : streamIsReady
                         ? t('想和 {{name}} 说什么？', { name: targetName })
-                        : t('正在接通 SSE…')}
-                    disabled={!streamIsReady || isSending || targetUnavailable}
-                    rows={1}
-                  />
-                  <button type="submit" className="send-btn" disabled={!streamIsReady || isSending || targetUnavailable || !draft.trim()}>
-                    <span>{isSending ? t('发送中') : t('发送')}</span>
-                    <Send size={15} aria-hidden="true" />
-                  </button>
-                </form>
+                        : t('正在接通 SSE…'),
+                    disabled: !streamIsReady || isSending || targetUnavailable,
+                    rows: 1,
+                  }}
+                  send={{
+                    className: 'send-btn',
+                    disabled: !streamIsReady || isSending || targetUnavailable || !draft.trim(),
+                    children: <><span>{isSending ? t('发送中') : t('发送')}</span><Send size={15} aria-hidden="true" /></>,
+                  }}
+                />
               </>
             )}
           </div>
