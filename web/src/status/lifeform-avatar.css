@@ -1,105 +1,101 @@
-/* The portrait uses the same activity accent as the status card. */
+/* Pearl-toned glass picks up a small amount of the current activity color. */
 .lifeform-stage {
-  --lifeform-light: light-dark(var(--surface), var(--fg));
-  --lifeform-ink: light-dark(var(--fg), var(--surface));
-  --lifeform-tint: color-mix(in oklch, var(--active-color) 55%, var(--sky));
-  --lifeform-glow: color-mix(in oklch, var(--lifeform-light) 82%, var(--lifeform-tint));
+  --lifeform-pearl: light-dark(var(--surface), var(--fg));
+  --lifeform-opal: color-mix(in oklch, var(--lifeform-pearl) 73%, var(--lavender));
+  --lifeform-blue: color-mix(in oklch, var(--lifeform-pearl) 57%, var(--sky));
+  --lifeform-rose: color-mix(in oklch, var(--lifeform-pearl) 76%, var(--coral));
+  --lifeform-tint: color-mix(in oklch, var(--lifeform-opal) 74%, var(--active-color));
+  --lifeform-ink: color-mix(in oklch, light-dark(var(--fg), var(--surface)) 78%, var(--lavender));
   --lifeform-breath: 6s;
-  --lifeform-lift: -7px;
-  --lifeform-eye-width: 12%;
-  --lifeform-eye-height: 31%;
+  --lifeform-lift: -8px;
+  --lifeform-eye-width: 11%;
+  --lifeform-eye-height: 25%;
 }
 
 .lifeform-scene {
   position: relative;
-  width: min(70%, 284px);
+  width: min(84%, 344px);
   aspect-ratio: 1;
   display: grid;
   place-items: center;
   isolation: isolate;
 }
 
-.lifeform-orbit,
-.lifeform-shadow {
+.lifeform-scene::before {
+  content: '';
   position: absolute;
-  border-radius: 50%;
-  corner-shape: round;
+  inset: -7% -13%;
+  background:
+    radial-gradient(ellipse 43% 42% at 43% 45%, color-mix(in oklch, var(--lifeform-opal) 70%, transparent), transparent),
+    radial-gradient(ellipse 35% 37% at 62% 58%, color-mix(in oklch, var(--lifeform-blue) 48%, transparent), transparent);
+  opacity: light-dark(.62, .37);
   pointer-events: none;
 }
 
-.lifeform-orbit {
-  inset: 29% -13%;
-  border: var(--cw-hairline-width) solid color-mix(in oklch, var(--lifeform-tint) 26%, transparent);
-  transform: rotate(-22deg);
-}
-
-.lifeform-orbit::after {
-  content: '';
+.lifeform-shadow {
   position: absolute;
-  left: 7%;
-  top: 18%;
-  width: 2.5%;
-  aspect-ratio: 1;
+  inset: 80% 15% 8%;
   border-radius: 50%;
   corner-shape: round;
-  background: var(--lifeform-tint);
-  box-shadow: 0 0 12px var(--lifeform-tint);
-}
-
-.lifeform-shadow {
-  inset: 82% 11% 4%;
-  background: radial-gradient(ellipse, color-mix(in oklch, var(--lifeform-tint) 32%, transparent), transparent 67%);
+  background: radial-gradient(ellipse, color-mix(in oklch, var(--lavender) 24%, transparent), transparent 66%);
+  pointer-events: none;
 }
 
 .lifeform-body {
   position: relative;
-  width: 88%;
-  aspect-ratio: 1.09;
-  transform-origin: 50% 62%;
-  border-radius: 50%;
-  corner-shape: round;
-  background:
-    radial-gradient(ellipse at 32% 14%, var(--lifeform-light), transparent 38%),
-    radial-gradient(ellipse at 82% 67%, color-mix(in oklch, var(--lifeform-glow) 68%, var(--sky)), transparent 47%),
-    linear-gradient(150deg, var(--lifeform-glow) 10%, var(--lifeform-tint) 59%, var(--lavender) 106%);
-  box-shadow:
-    inset 0 0 1px 1px color-mix(in oklch, var(--lifeform-light) 72%, transparent),
-    inset 0 -12px 26px color-mix(in oklch, var(--lifeform-ink) 31%, transparent),
-    0 12px 30px color-mix(in oklch, var(--lifeform-tint) 26%, transparent);
-  animation: lifeform-breathe var(--lifeform-breath) ease-in-out infinite;
-}
-
-@keyframes lifeform-breathe {
-  0%, 100% { transform: rotate(-4deg); }
-  50% { transform: translateY(var(--lifeform-lift)) rotate(2deg) scale(1.025, .985); }
-}
-
-.lifeform-visor {
-  position: absolute;
-  inset: 25% 13% 17%;
-  border-radius: 50%;
+  width: 87%;
+  aspect-ratio: 1.12;
+  transform-origin: 50% 60%;
+  border-radius: 51% 49% 53% 47% / 58% 51% 49% 42%;
   corner-shape: round;
   overflow: hidden;
   background:
-    radial-gradient(ellipse at 48% 110%, color-mix(in oklch, var(--lifeform-tint) 57%, transparent), transparent 62%),
-    linear-gradient(157deg, color-mix(in oklch, var(--lifeform-tint) 37%, var(--lifeform-ink)), var(--lifeform-ink) 56%);
+    radial-gradient(ellipse at 36% 25%, var(--lifeform-pearl) 0 12%, transparent 56%),
+    radial-gradient(ellipse at 89% 72%, var(--lifeform-blue), transparent 55%),
+    radial-gradient(ellipse at 13% 90%, var(--lifeform-rose), transparent 53%),
+    linear-gradient(147deg, var(--lifeform-opal) 15%, var(--lifeform-tint) 65%, var(--lifeform-opal));
   box-shadow:
-    inset 0 2px 5px color-mix(in oklch, var(--web-shadow-ink) 65%, transparent),
-    inset 0 -1px 3px color-mix(in oklch, var(--lifeform-light) 30%, transparent),
-    0 1px 2px color-mix(in oklch, var(--lifeform-light) 66%, transparent);
+    inset 0 1px 2px 1px color-mix(in oklch, var(--lifeform-pearl) 80%, transparent),
+    inset -5px -9px 21px color-mix(in oklch, light-dark(var(--lavender), var(--lifeform-ink)) 23%, transparent),
+    0 14px 44px color-mix(in oklch, var(--lavender) 15%, transparent);
+  animation: lifeform-breathe var(--lifeform-breath) ease-in-out infinite;
+}
+
+/* A soft internal reflection moves independently of the silhouette. */
+.lifeform-body::before {
+  content: '';
+  position: absolute;
+  inset: 1%;
+  border-radius: inherit;
+  corner-shape: round;
+  background:
+    radial-gradient(ellipse at 31% 22%, var(--lifeform-pearl), transparent 29%),
+    radial-gradient(ellipse at 63% 83%, color-mix(in oklch, var(--lifeform-pearl) 73%, transparent), transparent 34%);
+  transform: rotate(-9deg);
+  animation: lifeform-lustre 11s ease-in-out infinite alternate;
+}
+
+@keyframes lifeform-breathe {
+  0%, 100% { transform: rotate(-7deg); }
+  50% { transform: translateY(var(--lifeform-lift)) rotate(-2deg) scale(1.035, .973); }
+}
+
+@keyframes lifeform-lustre {
+  to { transform: translate(4%, -3%) rotate(14deg) scale(1.09); }
 }
 
 .lifeform-gaze {
   position: absolute;
-  inset: 17% 13%;
-  color: var(--lifeform-glow);
+  inset: 35% 30% 29%;
+  color: var(--lifeform-ink);
   transform: translate(var(--lifeform-look-x, 0px), var(--lifeform-look-y, 0px));
   transition: transform 160ms ease-out;
 }
 
 .lifeform-eyes {
   display: flex;
-  justify-content: space-evenly;
+  justify-content: center;
+  gap: 23%;
   align-items: center;
   height: 100%;
   transform-origin: 50% 50%;
@@ -112,7 +108,7 @@
   border-radius: 999px;
   corner-shape: round;
   background: currentColor;
-  box-shadow: 0 0 11px color-mix(in oklch, currentColor 53%, transparent);
+  box-shadow: 0 1px 2px color-mix(in oklch, currentColor 21%, transparent);
   transform: rotate(var(--lifeform-eye-tilt, 0deg));
   transition: width 250ms ease, height 250ms ease, transform 250ms ease;
 }
@@ -212,11 +208,12 @@
 }
 
 @media (max-width: 820px) {
-  .lifeform-scene { width: min(63%, 172px); }
+  .lifeform-scene { width: min(72%, 192px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .lifeform-stage .lifeform-body,
+  .lifeform-stage .lifeform-body::before,
   .lifeform-stage .lifeform-eyes,
   .lifeform-stage .lifeform-mouth,
   .lifeform-stage .lifeform-sleep-mark { animation: none; }

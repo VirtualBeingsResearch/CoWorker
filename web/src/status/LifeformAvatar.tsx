@@ -82,17 +82,14 @@ export function LifeformAvatar({ activity, label }: { activity: ActivityState; l
       onPointerLeave={resetGaze}
     >
       <div className="lifeform-scene" aria-hidden="true">
-        <span className="lifeform-orbit" />
         <span className="lifeform-shadow" />
         <div className="lifeform-body">
-          <div className="lifeform-visor">
-            <div className="lifeform-gaze">
-              <div className="lifeform-eyes">
-                <i />
-                <i />
-              </div>
-              <span className="lifeform-mouth" />
+          <div className="lifeform-gaze">
+            <div className="lifeform-eyes">
+              <i />
+              <i />
             </div>
+            <span className="lifeform-mouth" />
           </div>
         </div>
         {sleeping && <span className="lifeform-sleep-mark">✦</span>}

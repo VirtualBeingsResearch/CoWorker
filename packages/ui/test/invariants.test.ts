@@ -289,7 +289,8 @@ const exceptions = [
   `hairline: ${web}admin/styles/memory-and-logs.css > .tree-node-detail > p > border-left: 2px solid color-mix(in oklch, var(--admin-vital) 42%, var(--admin-line))`,
   `hairline: ${web}admin/styles/runtime.css > .bubble-record.child > border-left: 2px solid color-mix(in oklch, var(--admin-sky) 42%, var(--admin-line))`,
   `hairline: ${web}admin/styles/usage-analytics.css > .usage-attention article > border-left: 3px solid var(--admin-line)`,
-  // Decorative asymmetry in the animated orbit and watermark artwork.
+  // Decorative asymmetry in the lifeform, animated orbit, and watermark artwork.
+  `radius: ${web}status/lifeform-avatar.css > .lifeform-body > border-radius: 51% 49% 53% 47% / 58% 51% 49% 42%`,
   ...[
     ['access.css', '.login-sigil i', '44% 56% 58% 42%'],
     ['access.css', '@keyframes admin-orbit > to', '56% 44% 39% 61%'],

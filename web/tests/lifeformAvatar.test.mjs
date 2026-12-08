@@ -55,7 +55,10 @@ test('status avatar follows live activity, localizes its label and respects redu
     assert.equal(await avatar.getAttribute('data-activity'), 'idle');
     assert.equal(await avatar.getAttribute('aria-label'), '数字生命表情：待命中');
     const eyes = page.locator('.lifeform-eyes');
+    const portraitBody = page.locator('.lifeform-body');
+    const reflectionAnimation = el => getComputedStyle(el, '::before').animationName;
     assert.equal(await eyes.evaluate(el => getComputedStyle(el).animationName), 'lifeform-blink');
+    assert.equal(await portraitBody.evaluate(reflectionAnimation), 'lifeform-lustre');
 
     const box = await avatar.boundingBox();
     await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.5);
@@ -89,7 +92,8 @@ test('status avatar follows live activity, localizes its label and respects redu
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
     await page.setViewportSize({ width: 375, height: 812 });
     await page.locator('.lifeform-dream').waitFor({ state: 'detached' });
-    assert.equal(await page.locator('.lifeform-body').evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.equal(await portraitBody.evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.equal(await portraitBody.evaluate(reflectionAnimation), 'none');
     await emit({ type: 'tool_result', id: 'rest', seq: 8 });
     await expectActivity('idle', 'Digital-life expression: Standing by');
     assert.equal(await eyes.evaluate(el => getComputedStyle(el).animationName), 'none');
