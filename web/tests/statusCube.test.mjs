@@ -68,6 +68,15 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
     await stage.waitFor();
     const pieces = stage.locator('.status-cube-piece');
     const layer = page.locator('.status-cube-turn');
+    const model = stage.locator('.status-cube-model');
+    const reorientation = model.and(page.locator('[data-reorienting]'));
+    const stickerPaint = () => stage.locator('[data-sticker]').evaluateAll(faces => {
+      const paints = {};
+      for (const face of faces) {
+        (paints[face.dataset.sticker] ??= new Set()).add(getComputedStyle(face, '::after').backgroundColor);
+      }
+      return Object.fromEntries(Object.entries(paints).map(([color, values]) => [color, [...values]]));
+    });
     const layout = () => pieces.evaluateAll(elements => elements.map(el => [
       el.style.cssText,
       [...el.querySelectorAll('[data-sticker]')].map(face => [face.className, face.dataset.sticker]),
@@ -75,24 +84,64 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
     assert.equal(await pieces.count(), 27);
     assert.equal(await stage.locator('[data-sticker]').count(), 54);
     const initial = await layout();
+    const paints = await stickerPaint();
+    assert.equal(Object.keys(paints).length, 6);
+    assert.ok(Object.values(paints).every(values => values.length === 1));
+    const initialOrientation = await model.evaluate(el => getComputedStyle(el).transform);
     await page.clock.fastForward(3000);
     assert.equal(await layer.count(), 0);
+    assert.equal(await reorientation.count(), 0);
     assert.deepEqual(await layout(), initial);
 
+    await page.evaluate(() => {
+      const model = document.querySelector('.status-cube-model');
+      const snapshot = () => ({
+        transform: getComputedStyle(model).transform,
+        pieces: [...model.children].map(piece => piece.outerHTML),
+      });
+      const observer = new MutationObserver(() => {
+        if (model.hasAttribute('data-reorienting')) {
+          window.cubeReorientation = {
+            before: snapshot(),
+            animation: getComputedStyle(model).animationName,
+            layerCount: model.querySelectorAll('.status-cube-turn').length,
+          };
+        } else if (window.cubeReorientation) {
+          window.cubeReorientation.after = snapshot();
+          observer.disconnect();
+        }
+      });
+      observer.observe(model, { attributes: true, attributeFilter: ['data-reorienting'] });
+    });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await layer.waitFor();
     assert.equal(await layer.locator('.status-cube-piece').count(), 9);
-    assert.equal(await layer.evaluate(el => getComputedStyle(el).animationName), 'status-cube-quarter-turn');
+    const animation = await layer.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.animationName, style.animationDuration];
+    });
+    assert.deepEqual(animation, ['status-cube-quarter-turn', '0.38s']);
     await layer.waitFor({ state: 'detached' });
-    assert.equal(await pieces.count(), 27);
-    assert.notDeepEqual(await layout(), initial);
+    assert.deepEqual(await stickerPaint(), paints);
 
-    await layer.waitFor();
+    await page.waitForFunction(() => window.cubeReorientation?.after, undefined, { timeout: 10000 });
+    const turn = await page.evaluate(() => window.cubeReorientation);
+    assert.equal(turn.animation, 'status-cube-reorient');
+    assert.equal(turn.layerCount, 0);
+    assert.equal(turn.before.pieces.length, 27);
+    assert.deepEqual(turn.after.pieces, turn.before.pieces);
+    assert.notEqual(turn.after.transform, initialOrientation);
+    assert.deepEqual(await stickerPaint(), paints);
+
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
     await layer.waitFor({ state: 'detached' });
+    await reorientation.waitFor({ state: 'detached' });
     const resting = await layout();
+    assert.notDeepEqual(resting, initial);
     await page.clock.fastForward(3000);
     assert.equal(await layer.count(), 0);
+    assert.equal(await reorientation.count(), 0);
+    assert.equal(await model.evaluate(el => getComputedStyle(el).transform), turn.after.transform);
     assert.deepEqual(await layout(), resting);
 
     await page.getByRole('button', { name: /切换界面语言为 English/ }).click();

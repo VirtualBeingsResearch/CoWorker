@@ -42,7 +42,7 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 
 ## Status page cube
 
-The status page draws the 3×3×3 cube in CSS 3D. Each move turns one randomly selected layer by 90 degrees and keeps the resulting piece and sticker positions. The cube stays still when reduced motion is enabled.
+The status page draws the 3×3×3 cube in CSS 3D. The cube makes random 90-degree layer turns and rotates as a whole in a random direction after every three to five layer turns. Sticker colors stay attached to their pieces. The cube stays still when reduced motion is enabled.
 
 ## Verification
 

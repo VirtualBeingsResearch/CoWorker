@@ -4,10 +4,21 @@ import './status-cube.css';
 
 const ROTATION_AXES = ['1, 0, 0', '0, 1, 0', '0, 0, 1'];
 
+type Orientation = { pitch: number; yaw: number };
+type Move = { kind: 'layer'; turn: CubeTurn } | { kind: 'whole'; target: Orientation };
+
+function nextOrientation({ yaw }: Orientation): Orientation {
+  const direction = Math.random() < 0.5 ? -1 : 1;
+  const tilt = Math.random() < 0.5 ? -1 : 1;
+  return { pitch: tilt * (18 + Math.random() * 19), yaw: yaw + direction * (70 + Math.random() * 70) };
+}
+
 export function StatusCube({ label, visible }: { label: string; visible: boolean }) {
   const [cube, setCube] = useState(INITIAL_CUBE);
-  const [turn, setTurn] = useState<CubeTurn | null>(null);
+  const [orientation, setOrientation] = useState<Orientation>({ pitch: -25, yaw: -34 });
+  const [move, setMove] = useState<Move | null>(null);
   const previousTurn = useRef<CubeTurn>(undefined);
+  const turnsUntilReorientation = useRef(3);
 
   useEffect(() => {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -16,13 +27,15 @@ export function StatusCube({ label, visible }: { label: string; visible: boolean
     function schedule() {
       clearTimeout(timer);
       if (motion.matches || document.hidden) {
-        if (turn) setTurn(null);
-      } else if (visible && !turn) {
+        if (move) setMove(null);
+      } else if (visible && !move) {
         timer = setTimeout(() => {
-          const nextTurn = randomTurn(previousTurn.current);
-          previousTurn.current = nextTurn;
-          setTurn(nextTurn);
-        }, 1400 + Math.random() * 1200);
+          if (turnsUntilReorientation.current === 0) {
+            setMove({ kind: 'whole', target: nextOrientation(orientation) });
+          } else {
+            setMove({ kind: 'layer', turn: randomTurn(previousTurn.current) });
+          }
+        }, 600 + Math.random() * 350);
       }
     }
 
@@ -34,13 +47,25 @@ export function StatusCube({ label, visible }: { label: string; visible: boolean
       motion.removeEventListener('change', schedule);
       document.removeEventListener('visibilitychange', schedule);
     };
-  }, [turn, visible]);
+  }, [move, orientation, visible]);
 
-  function finishTurn() {
-    if (!turn) return;
-    setCube(current => turnCube(current, turn));
-    setTurn(null);
+  function finishMove() {
+    if (!move) return;
+    if (move.kind === 'layer') {
+      const { turn } = move;
+      previousTurn.current = turn;
+      turnsUntilReorientation.current -= 1;
+      setCube(current => turnCube(current, turn));
+    } else {
+      const { pitch, yaw } = move.target;
+      turnsUntilReorientation.current = 3 + Math.floor(Math.random() * 3);
+      setOrientation({ pitch, yaw: yaw % 360 });
+    }
+    setMove(null);
   }
+
+  const turn = move?.kind === 'layer' ? move.turn : null;
+  const target = move?.kind === 'whole' ? move.target : null;
 
   const stillPieces = [];
   const movingPieces = [];
@@ -65,13 +90,25 @@ export function StatusCube({ label, visible }: { label: string; visible: boolean
   return (
     <div className="avatar-wrap status-cube-stage" role="img" aria-label={label}>
       <div className="status-cube-view" aria-hidden="true">
-        <div className="status-cube-model">
+        <div
+          className="status-cube-model"
+          data-reorienting={target ? true : undefined}
+          style={{
+            '--cube-pitch': `${orientation.pitch}deg`,
+            '--cube-yaw': `${orientation.yaw}deg`,
+            '--cube-target-pitch': target && `${target.pitch}deg`,
+            '--cube-target-yaw': target && `${target.yaw}deg`,
+          } as CSSProperties}
+          onAnimationEnd={event => {
+            if (event.target === event.currentTarget) finishMove();
+          }}
+        >
           {stillPieces}
           {turn && (
             <div
               className="status-cube-turn"
               style={{ '--cube-axis': ROTATION_AXES[turn.axis], '--cube-angle': `${turn.direction * 90}deg` } as CSSProperties}
-              onAnimationEnd={finishTurn}
+              onAnimationEnd={finishMove}
             >
               {movingPieces}
             </div>
