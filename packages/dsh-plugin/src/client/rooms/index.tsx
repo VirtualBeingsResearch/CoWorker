@@ -1,4 +1,4 @@
-import { Button, Input, Select } from '@coworker/ui/primitives'
+import { Button, HoverCard, Input, Select } from '@coworker/ui/primitives'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ConversationAvatar } from '../conversationList.js'
 import type { RoomDrafts } from '../conversations.js'
@@ -518,7 +518,14 @@ export function RoomDetail(props: DetailProps) {
         </div>
         {!groupChat && (
           <p className="cwim-muted cwr-room-identity">
-            {t('rooms.host')}: <bdi title={room.host_node_id}>{hostLabel}</bdi>
+            {t('rooms.host')}:{' '}
+            <HoverCard content={<bdi>{room.host_node_id}</bdi>}>
+              {(trigger) => (
+                <Button {...trigger} variant="ghost" size="sm" className="cwr-host-preview">
+                  <bdi>{hostLabel}</bdi>
+                </Button>
+              )}
+            </HoverCard>
             <span aria-hidden="true"> · </span>
             {t('rooms.owner')}: <bdi>{room.owner_member_id}</bdi>
           </p>

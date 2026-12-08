@@ -1,5 +1,5 @@
 import { ChatComposer, ChatMessageText, TimelineFeed } from '@coworker/ui/patterns'
-import { Button, Textarea } from '@coworker/ui/primitives'
+import { Button, Textarea, ToastProvider, useToast } from '@coworker/ui/primitives'
 import {
   useCallback,
   useEffect,
@@ -70,7 +70,7 @@ import {
   type RoomDmScope,
 } from './roomDm.js'
 import { useMessageExposure } from './messageExposure.js'
-import type { VoiceApi } from './voice/index.js'
+import { CaptureButton, type VoiceApi, type VoiceCallControls } from './voice/index.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
 import { WorkbenchPanel, createWorkbenchApi } from './workbench/index.js'
 import { RelayPanel } from './relay.js'
@@ -143,7 +143,9 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
   return (
     <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>
       <style>{__COWORKER_UI_CSS__}</style>
-      <PortalProvider container={portal}>{children}</PortalProvider>
+      <PortalProvider container={portal}>
+        <ToastProvider>{children}</ToastProvider>
+      </PortalProvider>
       <div ref={setPortal} className="cw-portal-root" />
     </div>
   )
@@ -548,7 +550,16 @@ function ImWorkspace({
   useEffect(() => {
     if (inbound) receiveDms(inbound)
   }, [inbound, receiveDms])
-  const [activeVoice, setActiveVoice] = useState<{ key: string; leave: () => void }>()
+  const [activeVoice, setActiveVoice] = useState<VoiceCallControls & { key: string }>()
+  const updateActiveVoice = useCallback(
+    (roomId: string, hostNodeId: string, controls?: VoiceCallControls) => {
+      const key = roomKey(`${hostNodeId}/${roomId}`)
+      setActiveVoice((current) =>
+        controls ? { key, ...controls } : current?.key === key ? undefined : current,
+      )
+    },
+    [],
+  )
   const [sendingRooms, setSendingRooms] = useState<ReadonlyMap<string, number>>(() => new Map())
   const voiceApi = useMemo(() => voiceApiFor(api), [api])
   const voiceKey = rooms.some((room) => roomKey(keyOf(room)) === activeVoice?.key)
@@ -569,11 +580,7 @@ function ImWorkspace({
           connection={api}
           t={t}
           joinDisabled={Boolean(voiceKey && voiceKey !== key)}
-          onCallChange={(leave) =>
-            setActiveVoice((current) =>
-              leave ? { key, leave } : current?.key === key ? undefined : current,
-            )
-          }
+          onCallChange={updateActiveVoice}
         />
       )
     },
@@ -847,6 +854,9 @@ function ImWorkspace({
             {' · '}
             <bdi>{activeVoiceRow.title}</bdi>
           </Button>
+          {activeVoice.microphone && (
+            <CaptureButton kind="microphone" size="sm" t={t} {...activeVoice.microphone} />
+          )}
           <Button
             variant="danger"
             size="sm"
@@ -1153,7 +1163,8 @@ function Pairing({
   const resultHeading = useRef<HTMLHeadingElement>(null)
   const [showCode, setShowCode] = useState(false)
   const [code, setCode] = useState('')
-  const [copyStatus, setCopyStatus] = useState<'copied' | 'copyFailed'>()
+  const notify = useToast()
+  const [copyStatus, setCopyStatus] = useState<'copyFailed'>()
   const [pairError, setPairError] = useState<ErrorCode>()
   const [imported, setImported] = useState<HumanImPeer>()
   const [busy, setBusy] = useState(false)
@@ -1172,9 +1183,10 @@ function Pairing({
     const signal = scope.current?.signal
     if (!signal || copying.current) return
     copying.current = true
+    setCopyStatus(undefined)
     try {
       await navigator.clipboard.writeText(local.pairingCode)
-      if (!signal.aborted) setCopyStatus('copied')
+      if (!signal.aborted) notify({ message: t('pairing.copied') })
     } catch {
       if (!signal.aborted) {
         setShowCode(true)

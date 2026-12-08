@@ -55,6 +55,14 @@
   :global(.cwr-room-identity) {
     font-size: 0.9em;
   }
+  :global(.cwr-host-preview)[data-cw-button] {
+    max-inline-size: 100%;
+    min-block-size: var(--cw-control-sm);
+    vertical-align: baseline;
+  }
+  @media (pointer: coarse) {
+    :global(.cwr-host-preview)[data-cw-button] { min-block-size: 44px; }
+  }
   :global(.cwr-grid) {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));

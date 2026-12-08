@@ -10,6 +10,9 @@ Web has its own color preference and semantic tokens. The plugin inherits the ho
 
 Pages provide an overlay mount point through `PortalProvider`. The plugin mount point unmounts with its slot. Overlays inside a native `dialog` mount inside the dialog to stay in the top layer and remain keyboard-focusable.
 
+- `Tooltip` adds a hint to an icon button that already has an accessible name. Use `HoverCard` for read-only previews. It opens on hover or button activation and closes with Escape.
+- Place `ToastProvider` within the portal provider and call `useToast` for short success messages. Keep errors and messages that require an action next to the relevant control.
+
 ## Selection controls
 
 - Use `Select` for single choices from a fixed set. Pass choices as data. For longer lists, the `search` prop accepts application-localized search copy.
@@ -22,6 +25,7 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 - `CopyableField` renders a selectable read-only value and a copy action. The caller owns clipboard access and feedback. `DangerZone` groups high-impact actions. `ConfirmDialog` focuses Cancel first and can disable actions and Escape while a request is pending.
 - `ChatComposer`, `ChatMessageText`, and `TimelineFeed` share input, text presentation, and a named scrolling log. Each page manages drafts, retries, mentions, and read state.
 - `Switch` preserves native checkbox form behavior. `SegmentedControl` uses native radios for a group of finite choices. `CodeEditorField` accepts controlled text and a line summary provided by the page.
+- `DataTable` renders structured rows with native table semantics, row headers, and sort indicators. The page owns sorting and data fetching. When a table overflows horizontally, keyboard users can focus and scroll its viewport.
 
 ## Verification
 
@@ -32,4 +36,4 @@ npm --prefix web run build
 pnpm --dir packages/dsh-plugin run build
 ```
 
-Browser regressions use an installed Chromium and host-compatible React 18. They cover form filters, retrying part of a multiple selection, voice-device focus, dialog dismissal order, and native radio and switch keyboard behavior. Style guards cover the shared components, DSH client CSS Modules, and migrated Web control styles. Release builds copy the full third-party license from the shared package.
+Browser regressions use an installed Chromium and host-compatible React 18. They cover selection controls, native switches, overlays, narrow tables, and the call bar. Style guards cover shared components, DSH client CSS Modules, and all Web stylesheets. Exceptions for palette definitions, chart marks, and decorative shapes are recorded by declaration. Release builds copy the full third-party license from the shared package.

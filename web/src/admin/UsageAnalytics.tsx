@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { DataTable } from '@coworker/ui/patterns';
 import {
   Activity,
   ArrowUpRight,
@@ -539,6 +540,7 @@ export function AdminUsageAnalytics({
   onSwitchSubject,
 }: AdminUsageAnalyticsProps) {
   const { language } = useAdminI18n();
+  const modelTableTitle = useId();
   const [windowKey, setWindowKey] = useState<AnalyticsWindowKey>('last_7_days');
   const [scopeKey, setScopeKey] = useState<UsageScopeKey>('all');
   const [expandedModels, setExpandedModels] = useState(false);
@@ -1074,33 +1076,59 @@ export function AdminUsageAnalytics({
       </section>}
 
       <section className="admin-panel usage-model-table-panel">
-        <header><div><h2>{t('模型与 Provider')}</h2><p>{t('资源消耗驱动，按当前窗口 Token 排序')}</p></div><div className="usage-panel-actions"><b>{allModelEntries.length}</b><DetailToggle expanded={expandedModels} label={t('模型与 Provider')} total={allModelEntries.length} onToggle={() => setExpandedModels(value => !value)} /></div></header>
-        <div className="usage-model-table-wrap"><table className="usage-model-table">
-          <thead><tr><th>{t('模型')}</th><th>{t('调用')}</th><th>Token</th><th>{t('预估消费')}</th><th>{t('单次平均')}</th><th>{t('思考/次')}</th><th>{t('缓存 Token 占比')}</th><th>{t('精确')}</th></tr></thead>
-          <tbody>{modelEntries.length ? modelEntries.map(([key, item]) => <tr key={key}>
-            <td title={usageModelLabel(key, item)}>{usageModelLabel(key, item)}</td>
-            <td>{formatCount(item.llm_calls)}</td>
-            <td className="usage-model-token"><span>{formatTokenUnits(item.total_tokens)}</span><i aria-hidden="true" style={{ '--w': clampPercent(totalTokens ? totalFromModelStats(item) / totalTokens * 100 : 0) } as CSSProperties} /></td>
-            <td>{(item as UsageProviderModelStats).currency
-              ? formatCurrencyAmount(
-                (item as UsageProviderModelStats).currency || '',
-                (item as UsageProviderModelStats).estimated_cost,
-                language,
-              )
-              : t('未定价')}</td>
-            <td>{formatOptionalTokenUnits(item.avg_tokens_per_call)}</td>
-            <td title={finite(item.reasoning_output_share) > 0
-              ? finite(item.reasoning_tracking_coverage) < 1
-                ? t('占输出 {{share}} · 思考覆盖 {{coverage}}', {
-                  share: formatCacheRate(item.reasoning_output_share),
-                  coverage: formatCacheRate(item.reasoning_tracking_coverage),
-                })
-                : t('占输出 {{share}}', { share: formatCacheRate(item.reasoning_output_share) })
-              : undefined}>{formatOptionalTokenUnits(item.avg_reasoning_tokens_per_call)}</td>
-            <td>{formatCacheRate(item.cache_rate)}</td>
-            <td>{formatCacheRate(item.exact_coverage)}</td>
-          </tr>) : <tr><td colSpan={8}>{t('暂无模型调用')}</td></tr>}</tbody>
-        </table></div>
+        <header><div><h2 id={modelTableTitle}>{t('模型与 Provider')}</h2><p>{t('资源消耗驱动，按当前窗口 Token 排序')}</p></div><div className="usage-panel-actions"><b>{allModelEntries.length}</b><DetailToggle expanded={expandedModels} label={t('模型与 Provider')} total={allModelEntries.length} onToggle={() => setExpandedModels(value => !value)} /></div></header>
+        <DataTable
+          labelledBy={modelTableTitle}
+          className="usage-model-table"
+          scrollClassName="usage-model-table-wrap"
+          rows={modelEntries}
+          rowKey={([key]) => key}
+          empty={t('暂无模型调用')}
+          columns={[
+            {
+              id: 'model',
+              header: t('模型'),
+              cell: ([key, item]) => usageModelLabel(key, item),
+              cellProps: ([key, item]) => ({ title: usageModelLabel(key, item) }),
+            },
+            { id: 'calls', header: t('调用'), cell: ([, item]) => formatCount(item.llm_calls) },
+            {
+              id: 'tokens',
+              header: 'Token',
+              sort: 'descending',
+              cellProps: () => ({ className: 'usage-model-token' }),
+              cell: ([, item]) => <>
+                <span>{formatTokenUnits(item.total_tokens)}</span>
+                <i aria-hidden="true" style={{ '--w': clampPercent(totalTokens ? totalFromModelStats(item) / totalTokens * 100 : 0) } as CSSProperties} />
+              </>,
+            },
+            {
+              id: 'cost',
+              header: t('预估消费'),
+              cell: ([, item]) => (item as UsageProviderModelStats).currency
+                ? formatCurrencyAmount((item as UsageProviderModelStats).currency || '', (item as UsageProviderModelStats).estimated_cost, language)
+                : t('未定价'),
+            },
+            { id: 'average', header: t('单次平均'), cell: ([, item]) => formatOptionalTokenUnits(item.avg_tokens_per_call) },
+            {
+              id: 'reasoning',
+              header: t('思考/次'),
+              cell: ([, item]) => formatOptionalTokenUnits(item.avg_reasoning_tokens_per_call),
+              cellProps: ([, item]) => ({
+                title: finite(item.reasoning_output_share) > 0
+                  ? finite(item.reasoning_tracking_coverage) < 1
+                    ? t('占输出 {{share}} · 思考覆盖 {{coverage}}', {
+                      share: formatCacheRate(item.reasoning_output_share),
+                      coverage: formatCacheRate(item.reasoning_tracking_coverage),
+                    })
+                    : t('占输出 {{share}}', { share: formatCacheRate(item.reasoning_output_share) })
+                  : undefined,
+              }),
+            },
+            { id: 'cacheRate', header: t('缓存 Token 占比'), cell: ([, item]) => formatCacheRate(item.cache_rate) },
+            { id: 'exactCoverage', header: t('精确'), cell: ([, item]) => formatCacheRate(item.exact_coverage) },
+          ]}
+        />
       </section>
 
       <section className="admin-panel usage-source-panel">

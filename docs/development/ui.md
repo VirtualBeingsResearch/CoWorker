@@ -10,6 +10,9 @@ Web 使用自身的颜色偏好和语义 Token。插件通过 `dsh-host.css` 继
 
 页面通过 `PortalProvider` 提供浮层挂载点。插件的挂载点跟随 slot 一起卸载。原生 `dialog` 内的浮层挂载到弹窗中，保持它在顶层并允许键盘聚焦。
 
+- `Tooltip` 补充图标按钮的提示，触发器仍需提供无障碍名称。`HoverCard` 用于预览只读详情，支持鼠标悬停和按钮激活，也能通过 Escape 关闭。
+- 在挂载点内使用 `ToastProvider`，调用 `useToast` 发布短暂的成功反馈。错误和需要用户处理的信息放在相关控件旁边。
+
 ## 选择控件
 
 - 有限单选使用 `Select`。将选项作为数据传入。长列表可以通过 `search` 属性提供应用本地化的搜索文案。
@@ -21,7 +24,8 @@ Web 使用自身的颜色偏好和语义 Token。插件通过 `dsh-host.css` 继
 - `PageHeader`、`SettingsSection` 和 `SettingsRow` 定义页头、表面和字段布局。`StickyActionBar` 接收保存和取消按钮的属性，保留原有表单提交行为。
 - `CopyableField` 提供可选中的只读值和复制操作。调用方负责剪贴板访问和反馈。`DangerZone` 将高风险操作放在独立区域，`ConfirmDialog` 默认聚焦取消按钮，可以在操作进行时禁用操作和 Escape。
 - `ChatComposer`、`ChatMessageText` 和 `TimelineFeed` 共享输入、文本展示和具名日志滚动区。草稿、发送重试、提及与已读状态由所属页面管理。
-- `Switch` 保留原生复选框的表单行为，`SegmentedControl` 用原生单选按钮表示同一组中的有限选项。`CodeEditorField` 接收受控文本和由页面提供的行数摘要。
+- `Switch` 保留原生复选框的表单行为。`SegmentedControl` 用原生单选按钮表示同一组中的有限选项。`CodeEditorField` 接收受控文本和由页面提供的行数摘要。
+- `DataTable` 用原生表格呈现结构化行，支持行表头和排序标记。页面负责排序和数据获取。表格横向溢出时，键盘用户可以聚焦并滚动表格区域。
 
 ## 验证
 
@@ -32,4 +36,4 @@ npm --prefix web run build
 pnpm --dir packages/dsh-plugin run build
 ```
 
-浏览器回归使用已安装的 Chromium 和与宿主兼容的 React 18，覆盖表单筛选、多选重试、语音设备焦点、弹窗关闭顺序和原生单选及开关的键盘行为。样式守卫覆盖共享组件、DSH 客户端 CSS Modules 和已迁移的 Web 控件样式。发布构建从共享包复制完整的第三方许可。
+浏览器回归使用已安装的 Chromium 和与宿主兼容的 React 18，覆盖选择控件、原生开关、浮层、窄屏表格和通话栏。样式守卫覆盖共享组件、DSH 客户端 CSS Modules 和全部 Web 样式表。配色定义、图表刻度和装饰形状的例外按声明记录。发布构建从共享包复制完整的第三方许可。

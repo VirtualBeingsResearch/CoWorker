@@ -1,5 +1,5 @@
 import { Button } from '@coworker/ui/primitives'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { VoiceAudioOutput } from './audioOutput.js'
 import { VoiceCall, type CallError, type CallSnapshot } from './call.js'
 import { VoiceDevices, type VoiceDeviceLabel } from './devices.js'
@@ -46,6 +46,11 @@ type VoiceLabel =
 
 type Translate = (key: `voice.${VoiceLabel}`, args?: Record<string, string>) => string
 
+export type VoiceCallControls = {
+  leave: () => void
+  microphone?: { enabled: boolean; disabled: boolean; pending: boolean; toggle: () => void }
+}
+
 export interface VoiceRoomProps {
   roomId: string
   hostNodeId: string
@@ -57,7 +62,7 @@ export interface VoiceRoomProps {
   t: Translate
   iceServers?: readonly RTCIceServer[]
   joinDisabled?: boolean
-  onCallChange?: (leave: (() => void) | undefined) => void
+  onCallChange?: (roomId: string, hostNodeId: string, controls?: VoiceCallControls) => void
 }
 
 export function VoiceRoom(props: VoiceRoomProps) {
@@ -99,40 +104,67 @@ function VoiceRoomPanel({
     typeof RTCPeerConnection === 'function' &&
     !!globalThis.crypto?.randomUUID
 
-  useEffect(() => {
-    const leaveOnPageHide = () => {
-      if (!active.current) return
-      active.current.close()
-      active.current = undefined
-      output.current?.close()
-      output.current = undefined
-      setCall(undefined)
-      onCallChange?.(undefined)
-    }
-    window.addEventListener('pagehide', leaveOnPageHide)
-    return () => window.removeEventListener('pagehide', leaveOnPageHide)
-  }, [onCallChange])
-  useEffect(
-    () => () => {
-      active.current?.close()
-      active.current = undefined
-      output.current?.close()
-      output.current = undefined
-    },
-    [],
-  )
-  useEffect(() => {
-    active.current?.setSpeakPermission(canSpeak)
-  }, [canSpeak])
-
-  function leave() {
+  const leave = useCallback(() => {
     active.current?.close()
     active.current = undefined
     output.current?.close()
     output.current = undefined
     setCall(undefined)
-    onCallChange?.(undefined)
-  }
+    onCallChange?.(roomId, hostNodeId)
+  }, [hostNodeId, onCallChange, roomId])
+
+  useEffect(() => {
+    window.addEventListener('pagehide', leave)
+    return () => window.removeEventListener('pagehide', leave)
+  }, [leave])
+  useEffect(
+    () => () => {
+      const wasActive = Boolean(active.current)
+      active.current?.close()
+      active.current = undefined
+      output.current?.close()
+      output.current = undefined
+      if (wasActive) onCallChange?.(roomId, hostNodeId)
+    },
+    [hostNodeId, onCallChange, roomId],
+  )
+  useEffect(() => {
+    active.current?.setSpeakPermission(canSpeak)
+  }, [canSpeak])
+
+  const toggleMicrophone = useCallback(() => void active.current?.toggle('microphone'), [])
+  const callActive = Boolean(call)
+  const microphoneEnabled = Boolean(call?.preview.microphone)
+  const microphonePending = call?.pending === 'microphone'
+  const microphoneDisabled =
+    !call ||
+    call.joining ||
+    (!microphoneEnabled && (Boolean(call.pending) || !captureAvailable('microphone')))
+  useEffect(() => {
+    if (!callActive) return
+    onCallChange?.(roomId, hostNodeId, {
+      leave,
+      microphone: canSpeak
+        ? {
+            enabled: microphoneEnabled,
+            disabled: microphoneDisabled,
+            pending: microphonePending,
+            toggle: toggleMicrophone,
+          }
+        : undefined,
+    })
+  }, [
+    callActive,
+    canSpeak,
+    hostNodeId,
+    leave,
+    microphoneDisabled,
+    microphoneEnabled,
+    microphonePending,
+    onCallChange,
+    roomId,
+    toggleMicrophone,
+  ])
 
   async function chooseDevice(kind: MediaDeviceKind, id: string) {
     const current = active.current
@@ -188,13 +220,12 @@ function VoiceRoomPanel({
         speaker.close()
         output.current = undefined
         setCall(undefined)
-        onCallChange?.(undefined)
+        onCallChange?.(roomId, hostNodeId)
         setError(failure)
       },
     )
     active.current = next
     output.current = speaker
-    onCallChange?.(leave)
     next.start()
   }
 
@@ -334,8 +365,9 @@ function captureAvailable(kind: MediaKind): boolean {
     : typeof navigator.mediaDevices?.getUserMedia === 'function'
 }
 
-function CaptureButton({
+export function CaptureButton({
   kind,
+  size,
   enabled,
   disabled,
   pending,
@@ -343,6 +375,7 @@ function CaptureButton({
   t,
 }: {
   kind: MediaKind
+  size?: 'sm' | 'md'
   enabled: boolean
   disabled: boolean
   pending: boolean
@@ -352,6 +385,7 @@ function CaptureButton({
   return (
     <Button
       className="cwim-voice-toggle"
+      size={size}
       onClick={() => {
         if (!disabled) toggle()
       }}

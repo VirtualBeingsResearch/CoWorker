@@ -251,10 +251,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .login-sigil i,
-  .login-life-trace i,
-  .life-trace::after,
-  .pulse-organ > i,
-  .state-pulse i,
-  .restart-orbit i,
-  .primary:hover { transform: none; }
+.login-life-trace i,
+.life-trace::after,
+.pulse-organ > i,
+.state-pulse i,
+.restart-orbit i { transform: none; }
+  @media (hover: hover) {
+    .primary:hover { transform: none; }
+  }
 }

@@ -117,5 +117,5 @@ test('gives the new-sprite action room above and below', () => {
 test('gives an empty sprite page a direct creation path', () => {
   assert.match(spriteAdmin, /className="sprite-onboarding"/);
   assert.match(spriteAdmin, /onClick=\{beginCreate\}/);
-  assert.match(styles, /\.sprite-onboarding-mark \{[^}]*border-radius:\s*16px;/);
+  assert.match(styles, /\.sprite-onboarding-mark \{[^}]*border-radius:\s*var\(--cw-radius-lg\);/);
 });

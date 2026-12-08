@@ -1,0 +1,23 @@
+.tooltip,
+.card {
+  position: fixed;
+  z-index: 70;
+  box-sizing: border-box;
+  max-inline-size: min(320px, calc(100vw - 16px));
+  padding: 6px 9px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-overlay);
+  box-shadow: var(--cw-elevation-overlay);
+  color: var(--cw-alias-text);
+  font-size: var(--cw-text-sm);
+  line-height: 1.45;
+}
+
+.card {
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-md);
+}

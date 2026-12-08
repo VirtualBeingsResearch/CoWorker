@@ -1,4 +1,4 @@
-import { Button, Input } from '@coworker/ui/primitives'
+import { Button, Input, Tooltip } from '@coworker/ui/primitives'
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { isRoomConversation, type ConversationRow } from './conversations.js'
 import type { Translate } from './index.js'
@@ -37,7 +37,7 @@ export function ConversationRowControls({
 }) {
   const id = useId()
   const item = useRef<HTMLLIElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
   const firstAction = useRef<HTMLButtonElement>(null)
   const aliasInput = useRef<HTMLInputElement>(null)
   const aliasAction = useRef<HTMLButtonElement>(null)
@@ -174,20 +174,30 @@ export function ConversationRowControls({
         }}
       >
         {children}
-        <Button
-          ref={trigger}
-          variant="ghost"
-          size="sm"
-          className="cwi-row-more"
-
-          aria-expanded={open}
-          aria-controls={open ? id : undefined}
-          aria-label={t('conversations.moreFor', { name: row.title })}
-          title={t('conversations.more')}
-          onClick={() => (open ? close() : show())}
-        >
-          <span aria-hidden="true">⋯</span>
-        </Button>
+        <Tooltip content={t('conversations.more')}>
+          {({ ref, onClick: dismissHint, ...hint }) => (
+            <Button
+              {...hint}
+              ref={(button) => {
+                trigger.current = button
+                ref(button)
+              }}
+              variant="ghost"
+              size="sm"
+              className="cwi-row-more"
+              aria-expanded={open}
+              aria-controls={open ? id : undefined}
+              aria-label={t('conversations.moreFor', { name: row.title })}
+              onClick={() => {
+                dismissHint()
+                if (open) close()
+                else show()
+              }}
+            >
+              <span aria-hidden="true">⋯</span>
+            </Button>
+          )}
+        </Tooltip>
       </div>
       {open && (
         <div id={id} className="cwi-row-actions" role="group" aria-label={t('conversations.more')}>

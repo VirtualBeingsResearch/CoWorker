@@ -3,3 +3,4 @@ export { CopyableField, ConfirmDialog, DangerZone, StickyActionBar } from './Act
 export { ChatComposer, ChatMessageText } from './Chat.js'
 export { MetricCard, StatGrid, TimelineFeed } from './Data.js'
 export { CodeEditorField } from './CodeEditorField.js'
+export { DataTable, type DataTableColumn } from './DataTable.js'

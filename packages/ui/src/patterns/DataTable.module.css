@@ -1,0 +1,35 @@
+.scroll {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.scroll:focus-visible {
+  outline: var(--cw-focus-width) solid var(--cw-alias-accent);
+  outline-offset: calc(-1 * var(--cw-focus-width));
+}
+
+:where(.table) {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--cw-text-sm);
+}
+
+:where(.table th, .table td) {
+  padding: 8px;
+  border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+:where(.table th) {
+  font-weight: 500;
+}
+
+:where(.table thead th) {
+  color: var(--cw-alias-muted);
+}
+
+:where(.table tbody tr:last-child > *) {
+  border-block-end: 0;
+}
