@@ -32,7 +32,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { KeyValueList, MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns';
+import { DataList, KeyValueList, MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns';
 import { Button, EditableCombobox, IconButton, Input, Textarea, Tooltip, Select, type EditableComboboxOption } from '@coworker/ui/primitives';
 import { Loading, Panel, api, useLoad, useUrlParam } from './primitives';
 import {
@@ -304,13 +304,17 @@ export function SpritesPage() {
           >
             {creating ? <X size={14} /> : <Plus size={14} />}{t(creating ? '取消新建' : '新建精灵')}
           </button>
-          <div className="person-list" role="group" aria-label={t('精灵列表')}>
-            {visible.length ? visible.map(item => {
+          {visible.length ? <DataList
+            className="person-list"
+            aria-label={t('精灵列表')}
+            items={visible}
+            itemKey={item => item.manifest.id}
+            renderItem={item => {
               const status = spriteStatus(item);
               const selected = !creating && item.manifest.id === activeId;
               const name = item.manifest.name || item.manifest.id;
               return <button
-                key={item.manifest.id}
+                type="button"
                 aria-pressed={selected}
                 title={`${name} · ${t(spriteStatusLabel(status))}`}
                 className={'person-row sprite-row' + (selected ? ' active' : '') + (status === 'archived' ? ' archived' : '')}
@@ -323,8 +327,8 @@ export function SpritesPage() {
                   <span className="sr-only">{t(spriteStatusLabel(status))}</span>
                 </span>
               </button>;
-            }) : <div className="sprite-directory-empty">{t(sprites.length ? '没有匹配的精灵' : '还没有精灵')}</div>}
-          </div>
+            }}
+          /> : <div className="sprite-directory-empty">{t(sprites.length ? '没有匹配的精灵' : '还没有精灵')}</div>}
         </MasterDetailPane>
 
         <MasterDetailPane as="section" className="person-detail sprite-detail">

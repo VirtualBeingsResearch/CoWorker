@@ -2,7 +2,7 @@ import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { useState } from 'react';
 import { RefreshCw, Search, X, Plus, Check, ChevronRight, Pencil, FileText, Save, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import { Button, Input, SearchField, Select } from '@coworker/ui/primitives';
-import { MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns';
+import { DataList, MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns';
 import type { Json } from './settings/types';
 import { t } from '../i18n/admin';
 import { LineNumberTextarea } from './LineNumberTextarea';
@@ -193,14 +193,26 @@ export function PeopleView() {
             <div className="person-create-row"><Input autoFocus id="person-create-name" value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => { if (guardComposition(event.nativeEvent)) return; if (event.key === 'Enter' && draftName.trim()) void create(); if (event.key === 'Escape') setAddingPerson(false); }} placeholder={t('输入人物称呼')} /><Button variant="primary" className="primary" aria-label={t('新建人物')} title={t('新建人物')} disabled={busy || !draftName.trim()} onClick={() => void create()}><Check size={15} /></Button></div>
           </div>}
           <div className="people-directory-heading"><span>{normalizedQuery ? t('搜索结果') : t('人物')}</span><b>{normalizedQuery ? `${visiblePeople.length}/${people.data.persons.length}` : people.data.persons.length}</b></div>
-          {people.data.persons.length === 0 ? <div className="person-directory-empty">{t('暂无人物：搭档会在对话中通过 persona 工具建立')}</div> : visiblePeople.length === 0 ? <div className="person-directory-empty searched"><Search size={18} /><span>{t('没有匹配的人物')}</span></div> : <div className="person-list">{visiblePeople.map(person => {
-            const selected = person === selectedPerson;
-            return <button type="button" className={`person-row${selected ? ' selected' : ''}`} aria-pressed={selected} onClick={() => selectPerson(person.person_id)} key={person.person_id}>
-              <span className="person-avatar">{personInitial(person)}</span>
-              <span className="person-list-copy"><b>{personName(person)}</b><small>{person.aliases.length ? t('{{count}} 个联系地址', { count: person.aliases.length }) : t('还没有联系地址')}</small></span>
-              <ChevronRight size={15} />
-            </button>;
-          })}</div>}
+          {people.data.persons.length === 0 ? (
+            <div className="person-directory-empty">{t('暂无人物：搭档会在对话中通过 persona 工具建立')}</div>
+          ) : visiblePeople.length === 0 ? (
+            <div className="person-directory-empty searched"><Search size={18} /><span>{t('没有匹配的人物')}</span></div>
+          ) : (
+            <DataList
+              className="person-list"
+              aria-label={t('人物')}
+              items={visiblePeople}
+              itemKey={person => person.person_id}
+              renderItem={person => {
+                const selected = person === selectedPerson;
+                return <button type="button" className={`person-row${selected ? ' selected' : ''}`} aria-pressed={selected} onClick={() => selectPerson(person.person_id)}>
+                  <span className="person-avatar">{personInitial(person)}</span>
+                  <span className="person-list-copy"><b>{personName(person)}</b><small>{person.aliases.length ? t('{{count}} 个联系地址', { count: person.aliases.length }) : t('还没有联系地址')}</small></span>
+                  <ChevronRight size={15} />
+                </button>;
+              }}
+            />
+          )}
         </MasterDetailPane>
         <MasterDetailPane as="section" className="person-detail">
           {selectedPerson ? <>

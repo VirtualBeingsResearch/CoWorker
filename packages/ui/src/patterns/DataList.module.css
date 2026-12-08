@@ -1,0 +1,9 @@
+.list[data-cw-data-list] {
+  margin: 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.item {
+  min-inline-size: 0;
+}

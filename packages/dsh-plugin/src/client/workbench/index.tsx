@@ -7,7 +7,15 @@ import {
   StickyActionBar,
 } from '@coworker/ui/patterns'
 import { Button, EmptyState, LoadingState, Checkbox, Input, Select } from '@coworker/ui/primitives'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+} from 'react'
 import {
   record,
   WORKBENCH_ERROR_CODES,
@@ -551,7 +559,7 @@ function WorkbenchInstancePanel({
   const [settings, setSettings] = useState(false)
   const [nameDraft, setNameDraft] = useState<string>()
   const [entryDraft, setEntryDraft] = useState<string>()
-  const [confirmRemove, setConfirmRemove] = useState(false)
+  const [removeRequested, setRemoveRequested] = useState(false)
   const [disconnectBinding, setDisconnectBinding] = useState<{
     origin: string
     nodeId: string | null
@@ -561,39 +569,57 @@ function WorkbenchInstancePanel({
   const bindingUnavailable = instance.kind === 'remote' && instance.bindingUnavailable === true
   const connectedOrigin = remote ? new URL(remote.adminUrl).origin : undefined
   const nodeId = remote?.nodeId ?? null
+  const confirmRemove = removeRequested && !bindingUnavailable
   const confirmDisconnect =
+    !bindingUnavailable &&
     disconnectBinding !== undefined &&
     disconnectBinding.origin === connectedOrigin &&
     disconnectBinding.nodeId === nodeId
+
+  // Invalidate the requests before committing so they cannot reopen when the binding returns.
+  if (removeRequested && !confirmRemove) setRemoveRequested(false)
+  if (disconnectBinding && !confirmDisconnect) setDisconnectBinding(undefined)
+
+  const activeRemoteCredential = reconcileRemoteCredential(remoteCredential, {
+    unavailable: bindingUnavailable,
+    origin: connectedOrigin,
+    nodeId: remote?.nodeId,
+  })
+  if (remoteCredential !== activeRemoteCredential) setRemoteCredential(activeRemoteCredential)
+  const remoteToken = bindingUnavailable ? '' : (activeRemoteCredential?.token ?? '')
+
   const [focusAfterAction, setFocusAfterAction] = useState<
-    'settings' | 'remove' | 'disconnect' | 'remoteUrl' | 'remoteHeading'
+    'settings' | 'remove' | 'disconnect' | 'remoteUrl'
   >()
   const settingsButton = useRef<HTMLButtonElement>(null)
   const removeButton = useRef<HTMLButtonElement>(null)
   const disconnectButton = useRef<HTMLButtonElement>(null)
   const remoteUrlField = useRef<HTMLInputElement>(null)
   const remoteHeading = useRef<HTMLHeadingElement>(null)
-  const remoteControlsHadFocus = useRef(false)
+  const bindingFocus = useRef<HTMLElement>()
+
+  function forgetBindingFocus(event: FocusEvent<HTMLElement>) {
+    if (event.target === bindingFocus.current && event.relatedTarget) {
+      bindingFocus.current = undefined
+    }
+  }
 
   useLayoutEffect(() => {
     if (!bindingUnavailable) return
+    const previous = bindingFocus.current
+    bindingFocus.current = undefined
     const heading = remoteHeading.current
-    const document = heading?.ownerDocument
-    const active = document?.activeElement
+    if (!heading || !previous) return
+    const document = heading.ownerDocument
+    const active = document.activeElement
+    // Native dialog teardown may leave focus on body or on the disabled remove trigger.
     if (
-      (remoteControlsHadFocus.current && active === document?.body) ||
-      active?.closest('.cwwb-remove-dialog')
+      active === removeButton.current ||
+      (active === document.body && (!previous.isConnected || previous === removeButton.current))
     ) {
-      setFocusAfterAction('remoteHeading')
+      heading.focus()
     }
-    remoteControlsHadFocus.current = false
-    setConfirmRemove(false)
-    setDisconnectBinding(undefined)
   }, [bindingUnavailable])
-
-  useEffect(() => {
-    if (!confirmDisconnect) setDisconnectBinding(undefined)
-  }, [confirmDisconnect])
 
   useEffect(() => {
     if (pending || !focusAfterAction) return
@@ -602,7 +628,6 @@ function WorkbenchInstancePanel({
       remove: removeButton,
       disconnect: disconnectButton,
       remoteUrl: remoteUrlField,
-      remoteHeading,
     }[focusAfterAction]
     setFocusAfterAction(undefined)
     target.current?.focus()
@@ -629,22 +654,6 @@ function WorkbenchInstancePanel({
     return () => controller.abort()
   }, [api, provider, useModel])
 
-  const remoteToken = bindingUnavailable
-    ? ''
-    : (reconcileRemoteCredential(remoteCredential, {
-        unavailable: false,
-        origin: connectedOrigin,
-        nodeId: remote?.nodeId,
-      })?.token ?? '')
-  useEffect(() => {
-    setRemoteCredential((draft) =>
-      reconcileRemoteCredential(draft, {
-        unavailable: bindingUnavailable,
-        origin: connectedOrigin,
-        nodeId: remote?.nodeId,
-      }),
-    )
-  }, [bindingUnavailable, connectedOrigin, remote?.nodeId])
   const commandActive = local?.commandBridge?.active === true
   const localReady = local?.state === 'running'
   const localCanStart = local?.state === 'stopped' || local?.state === 'failed'
@@ -965,13 +974,10 @@ function WorkbenchInstancePanel({
           ) : (
             <div
               className="cwwb-remote-controls"
-              onFocus={() => {
-                remoteControlsHadFocus.current = true
+              onFocus={(event) => {
+                bindingFocus.current = event.target
               }}
-              onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget))
-                  remoteControlsHadFocus.current = false
-              }}
+              onBlur={forgetBindingFocus}
             >
               {remote && (
                 <>
@@ -1111,7 +1117,18 @@ function WorkbenchInstancePanel({
         </>
       )}
       {multi && (
-        <div className="cwwb-command">
+        <div
+          className="cwwb-command"
+          onFocus={(event: FocusEvent<HTMLElement>) => {
+            if (
+              instance.kind === 'remote' &&
+              (event.target === removeButton.current || event.target.closest('.cwwb-remove-dialog'))
+            ) {
+              bindingFocus.current = event.target
+            }
+          }}
+          onBlur={forgetBindingFocus}
+        >
           <Button
             ref={settingsButton}
             type="button"
@@ -1119,7 +1136,7 @@ function WorkbenchInstancePanel({
             onClick={() => {
               setNameDraft(undefined)
               setEntryDraft(undefined)
-              setConfirmRemove(false)
+              setRemoveRequested(false)
               setSettings(!settings)
             }}
             disabled={pending}
@@ -1192,7 +1209,7 @@ function WorkbenchInstancePanel({
                   ref={removeButton}
                   variant="danger"
                   disabled={!canRemove}
-                  onClick={() => setConfirmRemove(true)}
+                  onClick={() => setRemoveRequested(true)}
                 >
                   {t('workbench.removeInstance')}
                 </Button>
@@ -1211,7 +1228,7 @@ function WorkbenchInstancePanel({
                     cancelLabel={t('workbench.cancel')}
                     onDismiss={() => {
                       setFocusAfterAction('remove')
-                      setConfirmRemove(false)
+                      setRemoveRequested(false)
                     }}
                     onConfirm={(event) => void onRemove(event.currentTarget)}
                   >

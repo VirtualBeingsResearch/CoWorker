@@ -30,12 +30,14 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 - `KeyValueList` associates field names and values with native description list markup. It supports aligned rows and a card layout.
 - `MasterDetailLayout` provides a two-column grid with columns that can shrink. The page owns breakpoints, scrolling, and narrow-screen back navigation. `DisclosureRow` uses native disclosure behavior. `CodeSurface` keeps text selectable, and `JsonTree` expands branches on demand. Overflowing content in either component becomes a named region that keyboard users can focus and scroll.
 - `Switch` preserves native checkbox form behavior. `SegmentedControl` uses native radios for a group of finite choices. `CodeEditorField` accepts controlled text and a line summary provided by the page.
+- `DataList` renders directories such as people and sprites as named native lists. The caller provides stable item IDs and chooses whether each row is a button, a link, or text.
 - `DataTable` renders structured rows with native table semantics, row headers, and sort indicators. The page owns sorting and data fetching. When a table overflows horizontally, keyboard users can focus and scroll its viewport.
 
 ## Component implementation
 
 - Use CSS for layout. Pixel measurements belong in dedicated hooks for cases such as choosing where to place a popup or giving keyboard users access to actual scroll overflow.
 - Compute derived state during render. Keep shared form drafts with their common owner and assign stable list IDs when loading or adding rows.
+- The component guard checks direct layout reads inside effects, synchronous calls to common parent state setters, drafts populated on mount, and named child components defined during render. Reviewers still check indirect state writes and whether list keys stay stable as product data changes.
 - Use the composition guard for Enter and Escape. Focus rings use shared tokens. Web tracks input modality and the DSH plugin reads it from the host.
 
 ## Verification
