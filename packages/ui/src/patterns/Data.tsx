@@ -9,7 +9,7 @@ export function StatGrid({ className, children }: { className?: string; children
   return <div className={classes(css.statGrid, className)}>{children}</div>
 }
 
-type MetricCardProps = {
+type MetricCardProps = Pick<ComponentPropsWithoutRef<'div'>, 'title'> & {
   className?: string
   icon?: ReactNode
   label: ReactNode
@@ -26,6 +26,7 @@ export function MetricCard({
   label,
   value,
   note,
+  title,
   href,
   onClick,
 }: MetricCardProps) {
@@ -39,11 +40,13 @@ export function MetricCard({
   )
   const cardClass = classes(css.metricCard, className)
   return href !== undefined ? (
-    <a className={cardClass} href={href} onClick={onClick}>
+    <a className={cardClass} href={href} onClick={onClick} title={title}>
       {body}
     </a>
   ) : (
-    <div className={cardClass}>{body}</div>
+    <div className={cardClass} title={title}>
+      {body}
+    </div>
   )
 }
 

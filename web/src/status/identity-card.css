@@ -20,85 +20,30 @@
   outline-offset: 4px;
   border-radius: var(--cw-radius-xs);
 }
-:where(.shell) .status-token-trigger {
-  width: max-content; min-height: var(--cw-control-sm); padding: 0;
-  display: inline-flex; align-items: center; gap: 6px;
-  border: 0; background: transparent;
-  color: var(--cw-alias-muted); font: 500 11px var(--font-body);
-  transition: color .2s ease;
-}
-:where(.shell) .status-token-trigger svg { width: 13px; height: 13px; color: currentColor; }
-:where(.shell) .status-token-trigger > span { white-space: nowrap; }
-@media (hover: hover) {
-  :where(.shell) .status-token-trigger:hover { color: var(--cw-alias-text); }
-}
-:where(.shell) .status-token-trigger.is-set { color: var(--cw-alias-text); }
-:where(.shell) .status-token-trigger:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: 4px;
-  border-radius: var(--cw-radius-xs);
-}
-:where(.shell) .status-token-pop {
-  position: absolute; z-index: 40; right: 0; top: calc(100% + 8px);
-  width: 260px; padding: 13px;
-  display: grid; gap: 8px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border); border-radius: var(--cw-radius-md);
-  background: var(--cw-alias-overlay);
-  box-shadow: 0 14px 40px var(--cw-alias-shadow);
-}
-:where(.shell) .status-token-pop label {
-  color: var(--cw-alias-text); font: 500 12px var(--font-body);
-}
-:where(.shell) .status-token-pop input {
-  width: 100%; min-height: 34px; padding: 7px 9px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border); border-radius: var(--cw-radius-sm);
-  background: var(--cw-alias-field); color: var(--cw-alias-text);
-  font: 500 13px var(--font-body);
-}
-:where(.shell) .status-token-pop input:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: 1px;
-}
-:where(.shell) .status-token-actions {
-  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-}
-:where(.shell) .status-token-actions button {
-  min-height: var(--cw-control-sm); padding: 0 12px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: 999px;
-  corner-shape: round;
-  background: transparent; color: var(--cw-alias-text);
-  font: 500 11px var(--font-body);
-}
-@media (hover: hover) {
-  :where(.shell) .status-token-actions button:hover { border-color: var(--active-color, var(--coral)); }
-}
-:where(.shell) .status-token-actions button:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: 2px;
-}
-:where(.shell) .status-token-note {
-  margin: 0; color: var(--cw-alias-muted); font-size: 11px; line-height: 1.45;
-}
-:where(.shell) .status-language-toggle {
-  width: max-content; min-height: var(--cw-control-sm); padding: 0;
-  display: inline-flex; align-items: center; gap: 7px;
-  border: 0; background: transparent;
-  color: var(--cw-alias-muted); font: 500 11px var(--font-body); cursor: pointer;
-  transition: color .2s ease;
-}
-:where(.shell) .status-language-toggle svg { width: 13px; height: 13px; color: currentColor; }
-:where(.shell) .status-language-toggle > span { white-space: nowrap; }
-@media (hover: hover) {
-  :where(.shell) .status-language-toggle:hover { color: var(--cw-alias-text); }
-}
-:where(.shell) .status-language-toggle:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: 4px;
-  border-radius: var(--cw-radius-xs);
-}
+.status-token-trigger > span,
+.status-language-toggle > span { white-space: nowrap; }
 
-:where(.shell) .status-token-control { position: relative; }
+.status-token-form {
+  display: grid;
+  gap: 8px;
+}
+.status-token-form label {
+  font-weight: 500;
+  color: var(--cw-alias-text);
+}
+.status-token-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.status-token-note {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+  line-height: 1.45;
+}
 
 .shell {
   width: min(1440px, calc(100% - 28px));
@@ -150,35 +95,7 @@
   bottom: 8px;
   left: 50%;
   transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  corner-shape: round;
-  border: var(--cw-hairline-width) solid var(--border);
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  backdrop-filter: blur(4px);
-  color: var(--muted);
-  cursor: pointer;
   z-index: 6;
-  transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease, transform 0.18s ease;
-}
-@media (hover: hover) {
-  :where(.shell) .card-flip-arrow:hover {
-    color: var(--fg);
-    border-color: color-mix(in oklch, var(--active-color, var(--coral)) 55%, var(--border));
-    background: color-mix(in oklch, var(--active-color, var(--coral)) 10%, color-mix(in srgb, var(--surface) 88%, transparent));
-    transform: translateX(-50%) scale(1.1);
-  }
-}
-:where(.shell) .card-flip-arrow:active { transform: translateX(-50%) scale(0.93); }
-:where(.shell) .card-flip-arrow:focus-visible {
-  color: var(--fg);
-  border-color: color-mix(in oklch, var(--active-color, var(--coral)) 55%, var(--border));
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: 2px;
 }
 
 :where(.shell) .id-flip {
@@ -503,7 +420,6 @@
   :where(.shell) .detail-card { padding: 20px; border-radius: var(--cw-radius-panel); }
   :where(.shell) .avatar-wrap { height: 240px; }
 
-  :where(.shell) .card-flip-arrow { padding: 6px 14px; }
 }
 
 @media (max-width: 460px) {

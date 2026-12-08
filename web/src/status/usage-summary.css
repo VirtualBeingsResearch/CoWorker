@@ -1,70 +1,4 @@
-:where(.usage-panel) .usage-expand-btn {
-  flex: none;
-  min-width: 0;
-  min-height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: 999px;
-  corner-shape: round;
-  background: transparent;
-  color: var(--cw-alias-muted);
-  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
-}
-:where(.usage-panel) .usage-expand-btn span {
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-}
-:where(.usage-panel) .usage-expand-btn svg {
-  flex: none;
-}
-@media (hover: hover) {
-  :where(.usage-panel) .usage-expand-btn:hover {
-    color: var(--cw-alias-text);
-    background: var(--cw-alias-hover);
-  }
-}
-:where(.usage-panel) .usage-expand-btn:focus-visible {
-  color: var(--cw-alias-text);
-  background: var(--cw-alias-hover);
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: 2px;
-}
-:where(.usage-panel) .usage-expand-btn:active {
-  transform: scale(0.96);
-}
-:where(.usage-panel) .usage-tabs button {
-  min-height: 34px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--cw-radius-sm);
-  background: transparent;
-  color: var(--cw-alias-muted);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
-}
-@media (hover: hover) {
-  :where(.usage-panel) .usage-tabs button:hover {
-    color: var(--cw-alias-text);
-  }
-}
-:where(.usage-panel) .usage-tabs button:focus-visible {
-  color: var(--cw-alias-text);
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: 2px;
-}
-:where(.usage-panel) .usage-tabs button.active {
-  color: var(--cw-alias-text);
-  background: var(--cw-alias-selected);
-  box-shadow: inset 0 0 0 var(--cw-hairline-width) var(--cw-alias-border);
-}
-
+:where(.usage-panel) .usage-expand-btn { flex: none; }
 
 :where(.shell) .usage-panel {
   flex: 0 0 auto;
@@ -139,13 +73,6 @@
   display: flex;
   align-items: center;
 }
-:where(.usage-panel) .usage-panel-head span {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  color: color-mix(in oklch, var(--active-color, var(--coral)) 58%, var(--fg));
-  text-transform: uppercase;
-}
 :where(.usage-panel) .usage-panel-head strong {
   color: var(--fg);
   font-size: 13px;
@@ -153,40 +80,25 @@
   line-height: 1.25;
   white-space: nowrap;
 }
-:where(.usage-panel) .usage-tabs {
-  display: inline-grid;
-  grid-template-columns: repeat(3, minmax(48px, 1fr));
-  gap: 4px;
-  padding: 3px;
-  border: var(--cw-hairline-width) solid var(--border);
-  border-radius: var(--cw-radius-sm);
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
-}
 :where(.usage-panel) .usage-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: 7px;
 }
 :where(.usage-panel) .usage-metric {
-  min-width: 0;
   min-height: 66px;
   display: grid;
-  align-content: center;
-  gap: 3px;
-  padding: 9px 11px;
-  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--border) 75%, transparent);
-  border-radius: var(--cw-radius-sm);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--surface) 82%, transparent), color-mix(in srgb, var(--bg) 72%, transparent));
-}
-:where(.usage-panel) .usage-metric-label {
-  min-width: 0;
-  display: flex;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  align-content: center;
+  gap: 3px 8px;
+  padding: 9px 11px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  background: var(--cw-alias-panel);
 }
-:where(.usage-panel) .usage-metric-label span {
+:where(.usage-panel) .usage-metric > span {
+  grid-area: 1 / 1;
   min-width: 0;
   font-size: 11px;
   font-weight: 500;
@@ -195,9 +107,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-:where(.usage-panel) .usage-metric-label svg {
-  flex: none;
+:where(.usage-panel) .usage-metric > svg {
+  grid-area: 1 / 2;
   color: color-mix(in oklch, var(--active-color, var(--coral)) 58%, var(--muted));
+}
+:where(.usage-panel) .usage-metric > :is(strong, small) {
+  grid-column: 1 / -1;
 }
 :where(.usage-panel) .usage-metric strong {
   min-width: 0;
@@ -215,7 +130,7 @@
   font-size: 15px;
   letter-spacing: -0.02em;
 }
-:where(.usage-panel) .usage-metric em {
+:where(.usage-panel) .usage-metric small {
   min-width: 0;
   font-family: var(--font-mono);
   font-size: 10px;

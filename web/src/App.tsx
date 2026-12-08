@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bot,
@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
+import { Button, IconButton, Input, Modal, SegmentedControl } from '@coworker/ui/primitives';
+import { DataList, MetricCard, StatGrid } from '@coworker/ui/patterns';
 import { ChatDock } from './components/ChatDock';
 import { RuntimeLedger, type RuntimeLogFeed } from './components/RuntimeLedger';
 import { useCommunicationToken } from './hooks/useCommunicationToken';
@@ -84,7 +87,18 @@ function App() {
 
   const status = data;
   const flipped = page === 'details';
-  const flip = useCallback(() => setPage(p => (p === 'identity' ? 'details' : 'identity')), []);
+  const frontFlip = useRef<HTMLButtonElement>(null);
+  const backFlip = useRef<HTMLButtonElement>(null);
+  const focusAfterFlip = useRef(false);
+  const flip = () => {
+    focusAfterFlip.current = true;
+    setPage(current => current === 'identity' ? 'details' : 'identity');
+  };
+  useLayoutEffect(() => {
+    if (!focusAfterFlip.current) return;
+    focusAfterFlip.current = false;
+    (flipped ? backFlip : frontFlip).current?.focus({ preventScroll: true });
+  }, [flipped]);
 
   return (
     <>
@@ -95,7 +109,7 @@ function App() {
       >
         <div className={`id-flip ${flipped ? 'flipped' : ''}`} aria-live="polite">
           <div className="id-flip-inner">
-            <div className="id-face id-face-front">
+            <div className="id-face id-face-front" inert={flipped}>
               <IdentityPage
                 data={status}
                 profile={profile}
@@ -104,10 +118,11 @@ function App() {
                 communicationToken={communicationToken}
                 onCommunicationTokenChange={setCommunicationToken}
                 onFlip={flip}
+                flipRef={frontFlip}
               />
             </div>
-            <div className="id-face id-face-back">
-              <BackFace data={status} runtimeLogs={runtimeLogs} onFlip={flip} visible={flipped} />
+            <div className="id-face id-face-back" inert={!flipped}>
+              <BackFace data={status} runtimeLogs={runtimeLogs} onFlip={flip} flipRef={backFlip} visible={flipped} />
             </div>
           </div>
         </div>
@@ -125,69 +140,91 @@ function StatusTokenControl({
   onChange: (token: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(token);
+  const [draft, setDraft] = useState('');
+  const dialogId = useId();
+  const inputId = useId();
+  const noteId = useId();
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const { guards } = useCompositionGuard(passwordInput);
 
-  const toggle = () => {
-    if (!open) setDraft(token);
-    setOpen(current => !current);
-  };
-
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    onChange(draft);
+  const close = () => {
     setOpen(false);
-  };
-
-  const clear = () => {
     setDraft('');
-    onChange('');
-    setOpen(false);
+  };
+  const save = (value: string) => {
+    onChange(value);
+    close();
   };
 
   return (
-    <div className="status-token-control">
-      <button
-        type="button"
-        className={`status-token-trigger ${token ? 'is-set' : ''}`}
-        onClick={toggle}
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="status-token-trigger"
+        onClick={() => {
+          setDraft(token);
+          setOpen(true);
+        }}
+        aria-haspopup="dialog"
         aria-expanded={open}
+        aria-controls={open ? dialogId : undefined}
         aria-label={t('设置通信令牌')}
       >
-        <KeyRound size={12} aria-hidden="true" />
+        <KeyRound size={13} aria-hidden="true" />
         <span>{token ? t('令牌已设置') : t('设置令牌')}</span>
-      </button>
+      </Button>
       {open && (
-        <form className="status-token-pop" onSubmit={submit}>
-          <label htmlFor="status-token-input">{t('通信令牌')}</label>
-          <input
-            className="credential-username"
-            type="text"
-            name="username"
-            value={COMMUNICATION_CREDENTIAL_USERNAME}
-            autoComplete={COMMUNICATION_USERNAME_AUTOCOMPLETE}
-            readOnly
-            tabIndex={-1}
-            aria-hidden="true"
-          />
-          <input
-            id="status-token-input"
-            type="password"
-            name="password"
-            value={draft}
-            onChange={event => setDraft(event.target.value)}
-            placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
-            autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
-            maxLength={4096}
-            autoFocus
-          />
-          <div className="status-token-actions">
-            <button type="submit" className="status-token-save">{t('保存')}</button>
-            <button type="button" className="status-token-clear" onClick={clear}>{t('清除')}</button>
-          </div>
-          <p className="status-token-note">{t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}</p>
-        </form>
+        <Modal
+          id={dialogId}
+          aria-label={t('设置通信令牌')}
+          initialFocus={passwordInput}
+          onDismiss={close}
+          dismissOnBackdrop
+        >
+          <form
+            className="status-token-form"
+            onSubmit={event => {
+              event.preventDefault();
+              save(draft);
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && guards(event.nativeEvent)) event.preventDefault();
+            }}
+          >
+            <label htmlFor={inputId}>{t('通信令牌')}</label>
+            <input
+              className="credential-username"
+              type="text"
+              name="username"
+              value={COMMUNICATION_CREDENTIAL_USERNAME}
+              autoComplete={COMMUNICATION_USERNAME_AUTOCOMPLETE}
+              readOnly
+              tabIndex={-1}
+              aria-hidden="true"
+            />
+            <Input
+              ref={passwordInput}
+              id={inputId}
+              type="password"
+              name="password"
+              value={draft}
+              onChange={event => setDraft(event.target.value)}
+              placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
+              autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
+              aria-describedby={noteId}
+              maxLength={4096}
+            />
+            <p id={noteId} className="status-token-note">{t('通信令牌保存在此浏览器，关闭页面后仍然有效；清空并保存后才会移除。')}</p>
+            <div className="status-token-actions">
+              <Button size="sm" variant="ghost" onClick={close}>{t('取消')}</Button>
+              <Button size="sm" onClick={() => save('')}>{t('清除')}</Button>
+              <Button type="submit" size="sm" variant="primary">{t('保存')}</Button>
+            </div>
+          </form>
+        </Modal>
       )}
-    </div>
+    </>
   );
 }
 
@@ -199,6 +236,7 @@ function IdentityPage({
   communicationToken,
   onCommunicationTokenChange,
   onFlip,
+  flipRef,
 }: {
   data: FullStatus;
   profile: ProfileInfo;
@@ -207,6 +245,7 @@ function IdentityPage({
   communicationToken: string;
   onCommunicationTokenChange: (token: string) => void;
   onFlip: () => void;
+  flipRef: React.Ref<HTMLButtonElement>;
 }) {
   const currentState = STATES[activity];
   const identity = data.identity || {};
@@ -292,9 +331,9 @@ function IdentityPage({
         </div>
       </div>
 
-      <button className="card-flip-arrow" onClick={onFlip} aria-label={t('切换到运行日志')}>
+      <IconButton ref={flipRef} className="card-flip-arrow" onClick={onFlip} aria-label={t('切换到运行日志')}>
         <ChevronRight size={14} strokeWidth={2} />
-      </button>
+      </IconButton>
     </article>
   );
 }
@@ -371,20 +410,22 @@ function BackFace({
   data,
   runtimeLogs,
   onFlip,
+  flipRef,
   visible,
 }: {
   data: FullStatus;
   runtimeLogs: RuntimeLogFeed;
   onFlip: () => void;
+  flipRef: React.Ref<HTMLButtonElement>;
   visible: boolean;
 }) {
   return (
     <article className="detail-card back-card" aria-label={t('{{name}} 的运行日志（实时事件流）', { name: data.identity?.name || t('搭档') })}>
       <UsageStatsPanel data={data} />
       <RuntimeLedger runtimeLogs={runtimeLogs} visible={visible} />
-      <button className="card-flip-arrow" onClick={onFlip} aria-label={t('返回身份档案')}>
+      <IconButton ref={flipRef} className="card-flip-arrow" onClick={onFlip} aria-label={t('返回身份档案')}>
         <ChevronLeft size={14} strokeWidth={2} />
-      </button>
+      </IconButton>
     </article>
   );
 }
@@ -418,18 +459,19 @@ function UsageMetric({
   icon: LucideIcon;
 }) {
   return (
-    <div className={`usage-metric${compact ? ' usage-metric-compact' : ''}`} title={title}>
-      <div className="usage-metric-label">
-        <span>{label}</span>
-        <Icon size={15} strokeWidth={2} aria-hidden="true" />
-      </div>
-      <strong>{value}</strong>
-      {detail && <em>{detail}</em>}
-    </div>
+    <MetricCard
+      className={`usage-metric${compact ? ' usage-metric-compact' : ''}`}
+      title={title}
+      label={label}
+      value={value}
+      note={detail}
+      icon={<Icon size={15} strokeWidth={2} aria-hidden="true" />}
+    />
   );
 }
 
 type UsageTopRow = {
+  id: string;
   name: string;
   value: string;
   meta: string;
@@ -453,9 +495,9 @@ function UsageTopList({
         <span>{title}</span>
         <strong>{rows.length ? note : '—'}</strong>
       </div>
-      <div className="usage-top-rows">
-        {rows.length ? rows.map(row => (
-          <div className="usage-top-row" key={row.name}>
+      {rows.length ? (
+        <DataList className="usage-top-rows" aria-label={title} items={rows} itemKey={row => row.id} renderItem={row => (
+          <div className="usage-top-row">
             <div className="usage-top-main">
               <span title={row.name}>{row.name}</span>
               <strong>{row.value}</strong>
@@ -465,8 +507,8 @@ function UsageTopList({
             </div>
             <em>{row.meta}</em>
           </div>
-        )) : <p>{empty}</p>}
-      </div>
+        )} />
+      ) : <div className="usage-top-rows"><p>{empty}</p></div>}
     </div>
   );
 }
@@ -520,6 +562,7 @@ function UsageScopeCard({ stats }: { stats: UsageWindowStats }) {
 function UsageStatsPanel({ data }: { data: FullStatus }) {
   const [windowKey, setWindowKey] = useState<UsageWindowKey>('today');
   const [expanded, setExpanded] = useState(false);
+  const detailId = useId();
   const stats = data.usage_stats;
   const windowStats = stats?.[windowKey];
   if (!stats || !windowStats) return null;
@@ -537,6 +580,7 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
     .slice(0, 3);
   const maxModelTokens = Math.max(1, ...modelEntries.map(([, item]) => totalFromModelStats(item)));
   const modelRows = modelEntries.map(([name, item]) => ({
+    id: name,
     name: usageModelLabel(name, item),
     value: formatTokenUnits(item.total_tokens),
     meta: t('{{calls}} 次调用 · 缓存 {{rate}}', { calls: formatCount(item.llm_calls), rate: formatCacheRate(item.cache_rate) }),
@@ -548,13 +592,13 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
     .slice(0, 3);
   const maxToolCalls = Math.max(1, ...toolEntries.map(([, count]) => Number(count || 0)));
   const toolRows = toolEntries.map(([name, count]) => ({
+    id: name,
     name,
     value: formatCount(count),
     meta: t('{{calls}} 次工具调用', { calls: formatCount(count) }),
     width: clampPercent((Number(count || 0) / maxToolCalls) * 100),
   }));
   const activeWindowLabel = USAGE_WINDOWS.find(item => item.key === windowKey)?.label ?? '今日';
-  const detailId = 'usage-stats-detail';
 
   return (
     <section
@@ -569,18 +613,19 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
           <span><b>{formatCount(windowStats.tool_calls)}</b> {t('工具')}</span>
           <span><b>{formatDurationSeconds(windowStats.avg_thinking_seconds)}</b> {t('思考')}</span>
         </div>
-        <button
-          type="button"
+        <Button
+          size="sm"
+          variant="ghost"
           className="usage-expand-btn"
           onClick={() => setExpanded(value => !value)}
           aria-expanded={expanded}
-          aria-controls={detailId}
+          aria-controls={expanded ? detailId : undefined}
           aria-label={expanded ? t('收起统计') : t('展开统计')}
           title={expanded ? t('收起统计') : t('展开统计')}
         >
           <span>{expanded ? t('收起') : t('详情')}</span>
           {expanded ? <ChevronUp size={12} strokeWidth={2} /> : <ChevronDown size={12} strokeWidth={2} />}
-        </button>
+        </Button>
       </div>
       {expanded && (
         <div id={detailId} className="usage-expanded-region">
@@ -588,21 +633,15 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
             <div>
               <strong>{t('令牌、缓存与调用')}</strong>
             </div>
-            <div className="usage-tabs" aria-label={t('统计窗口')}>
-              {USAGE_WINDOWS.map(item => (
-                <button
-                  key={item.key}
-                  type="button"
-                  className={item.key === windowKey ? 'active' : ''}
-                  onClick={() => setWindowKey(item.key)}
-                  aria-pressed={item.key === windowKey}
-                >
-                  {t(item.label)}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              className="usage-tabs"
+              label={t('统计窗口')}
+              value={windowKey}
+              onChange={setWindowKey}
+              options={USAGE_WINDOWS.map(item => ({ value: item.key, label: t(item.label) }))}
+            />
           </div>
-          <div className="usage-grid">
+          <StatGrid className="usage-grid">
             <UsageMetric
               label={t('总令牌')}
               value={formatTokenUnits(windowStats.total_tokens)}
@@ -652,7 +691,7 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
               compact
               icon={Timer}
             />
-          </div>
+          </StatGrid>
           <div className="usage-detail-grid">
             <UsageTopList title={t('模型分布')} note={t('按令牌')} empty={t('暂无模型调用')} rows={modelRows} />
             <UsageScopeCard stats={windowStats} />

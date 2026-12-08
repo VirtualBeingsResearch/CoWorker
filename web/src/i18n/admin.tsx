@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Languages } from 'lucide-react';
+import { Button } from '@coworker/ui/primitives';
 
 import { ThemeSwitch } from '../theme/ThemeSwitch';
 import { setDateTimeLocale } from '../lib/dateTime';
@@ -117,10 +118,10 @@ export function LanguageSwitch({ className = '' }: { className?: string }) {
   const nextLanguage = language === 'zh' ? 'en' : 'zh';
   const nextLanguageLabel = language === 'zh' ? 'English' : '中文';
   const label = language === 'zh' ? '切换界面语言为 English' : 'Switch interface language to Chinese';
-  return <button type="button" className={className.trim()} aria-label={label} title={label} onClick={() => setLanguage(nextLanguage)}>
+  return <Button size="sm" variant="ghost" className={className.trim()} aria-label={label} title={label} onClick={() => setLanguage(nextLanguage)}>
     <Languages size={15} aria-hidden="true" />
     <span>{nextLanguageLabel}</span>
-  </button>;
+  </Button>;
 }
 
 export function AppearanceSwitch() {
