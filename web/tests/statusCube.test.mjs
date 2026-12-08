@@ -88,7 +88,25 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
       const style = getComputedStyle(el);
       return [style.animationName, style.animationDuration, style.animationTimingFunction, style.animationIterationCount];
     });
-    assert.deepEqual(spin, ['status-cube-spin', '28s', 'linear', 'infinite']);
+    assert.deepEqual(spin, ['status-cube-spin', '56s', 'linear', 'infinite']);
+    const visibleFaces = await model.evaluate(el => {
+      const [spin] = el.getAnimations();
+      const originalTime = spin.currentTime;
+      const { duration } = spin.effect.getComputedTiming();
+      const visible = new Set();
+      for (let step = 0; step < 32; step++) {
+        spin.currentTime = duration * step / 32;
+        const { m13, m23, m33 } = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+        // The third row projects each face normal onto the camera's Z axis.
+        for (const [index, z] of [m13, m23, m33].entries()) {
+          // Count faces shown at a readable angle, not just grazing the edge.
+          if (Math.abs(z) > 0.5) visible.add(index * 2 + (z > 0 ? 1 : 0));
+        }
+      }
+      spin.currentTime = originalTime;
+      return visible.size;
+    });
+    assert.equal(visibleFaces, 6);
     const initialOrientation = await model.evaluate(el => getComputedStyle(el).transform);
     assert.equal(await ascii.count(), 0);
     assert.equal(await pieces.count(), 27);

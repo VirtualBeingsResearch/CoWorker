@@ -36,12 +36,13 @@
 
 .status-cube-model {
   inset: 0;
-  animation: status-cube-spin 28s linear infinite;
+  animation: status-cube-spin 56s linear infinite;
 }
 
+/* Two yaw revolutions per pitch revolution expose all six faces. */
 @keyframes status-cube-spin {
   from { transform: rotateX(-25deg) rotateY(-34deg); }
-  to { transform: rotateX(-25deg) rotateY(326deg); }
+  to { transform: rotateX(335deg) rotateY(686deg); }
 }
 
 .status-cube-view[data-paused] .status-cube-model,
