@@ -1,0 +1,132 @@
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { afterAll, beforeAll, expect, it } from 'vitest'
+
+const requireCore = createRequire(new URL('../../core/package.json', import.meta.url))
+const requireUi = createRequire(new URL('../../ui/package.json', import.meta.url))
+const { chromium } = requireCore('playwright')
+const ready = existsSync(chromium.executablePath())
+let browser: Awaited<ReturnType<typeof chromium.launch>>
+let code: string
+
+beforeAll(async () => {
+  if (!ready) return
+  const compiled = await build({
+    entryPoints: [fileURLToPath(new URL('./fixtures/message-scroll.tsx', import.meta.url))],
+    jsx: 'automatic',
+    bundle: true,
+    alias: {
+      react: requireUi.resolve('react'),
+      'react/jsx-runtime': requireUi.resolve('react/jsx-runtime'),
+      'react-dom': requireUi.resolve('react-dom'),
+      'react-dom/client': requireUi.resolve('react-dom/client'),
+    },
+    outfile: 'fixture.js',
+    write: false,
+  })
+  code = compiled.outputFiles.find((file) => file.path.endsWith('.js'))!.text
+  browser = await chromium.launch({ executablePath: chromium.executablePath() })
+})
+
+afterAll(async () => {
+  await browser?.close()
+})
+
+async function fixture() {
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5_000)
+  await page.setContent('<main id="fixture"></main>')
+  await page.addStyleTag({
+    content: '[role="log"] { height: 240px; overflow: auto; }',
+  })
+  await page.addScriptTag({ content: code })
+  return page
+}
+
+const bottomGap = (node: HTMLElement) => node.scrollHeight - node.clientHeight - node.scrollTop
+const scrollTop = (node: HTMLElement) => node.scrollTop
+const rowY = (node: HTMLElement) => node.getBoundingClientRect().top
+
+it.skipIf(!ready)(
+  'follows the main and thread logs separately and restores prepended history',
+  async () => {
+    const page = await fixture()
+    try {
+      const main = page.getByRole('log', { name: 'rooms.chat.timeline' })
+      await expect.poll(() => main.evaluate(bottomGap)).toBeLessThan(1)
+      await page.getByRole('button', { name: 'Append root' }).click()
+      await main.locator('[data-cwr-message="root-86"]').waitFor()
+      await expect.poll(() => main.evaluate(bottomGap)).toBeLessThan(1)
+
+      // Reach the history button and let the real scroll event pause following.
+      await main.press('Home')
+      await expect.poll(() => main.evaluate(scrollTop)).toBe(0)
+      const previousFirst = main.locator('[data-cwr-message="root-22"]')
+      const previousY = await previousFirst.evaluate(rowY)
+      await main.getByRole('button', { name: 'rooms.chat.loadOlder' }).click()
+      await main.locator('[data-cwr-message="root-1"]').waitFor()
+      await expect.poll(() => previousFirst.evaluate(rowY)).toBeCloseTo(previousY, 0)
+      expect(
+        await previousFirst.evaluate((node: HTMLElement) => document.activeElement === node),
+      ).toBe(true)
+      const restoredTop = await main.evaluate(scrollTop)
+      await page.getByRole('button', { name: 'Append root' }).click()
+      await main.locator('[data-cwr-message="root-87"]').waitFor()
+      expect(await main.evaluate(scrollTop)).toBe(restoredTop)
+
+      const root = main.locator('[data-cwr-message="root-70"]')
+      await root.getByRole('button', { name: 'rooms.chat.replies', exact: true }).click()
+      const thread = page.getByRole('log', { name: 'rooms.chat.thread' })
+      await expect.poll(() => thread.evaluate(bottomGap)).toBeLessThan(1)
+      await page.getByRole('button', { name: 'Append reply' }).click()
+      await thread.locator('[data-cwr-message="reply-88"]').waitFor()
+      await expect.poll(() => thread.evaluate(bottomGap)).toBeLessThan(1)
+      await thread.press('Home')
+      await expect.poll(() => thread.evaluate(scrollTop)).toBe(0)
+      await page.getByRole('button', { name: 'Append reply' }).click()
+      await thread.locator('[data-cwr-message="reply-89"]').waitFor()
+      expect(await thread.evaluate(scrollTop)).toBe(0)
+      await page.getByRole('button', { name: 'rooms.close' }).click()
+      await expect
+        .poll(() => root.evaluate((node: HTMLElement) => document.activeElement === node))
+        .toBe(true)
+      await root.getByRole('button', { name: 'rooms.chat.replies', exact: true }).click()
+      await expect.poll(() => thread.evaluate(bottomGap)).toBeLessThan(1)
+    } finally {
+      await page.close()
+    }
+  },
+)
+
+it.skipIf(!ready)(
+  'updates a room nickname without remounting its input or reviving a stale draft',
+  async () => {
+    const page = await fixture()
+    try {
+      const nickname = page.getByLabel('rooms.alias', { exact: true })
+      await nickname.fill('Original draft')
+      const input = await nickname.elementHandle()
+      const external = page.getByRole('button', { name: 'Change stored alias' })
+      await external.evaluate((node: HTMLButtonElement) => node.click())
+      await expect.poll(() => nickname.inputValue()).toBe('External alias')
+      expect(
+        await input.evaluate((node: HTMLInputElement) => document.activeElement === node),
+      ).toBe(true)
+      await external.evaluate((node: HTMLButtonElement) => node.click())
+      await expect.poll(() => nickname.inputValue()).toBe('Initial alias')
+      await nickname.fill('  New alias  ')
+      await nickname.press('Enter')
+      await expect.poll(() => nickname.inputValue()).toBe('New alias')
+      expect(await page.getByLabel('Stored alias').textContent()).toBe('New alias')
+      expect(await page.getByText('rooms.aliasSaved').isVisible()).toBe(true)
+      await nickname.fill('  New alias  ')
+      expect(await page.getByText('rooms.aliasSaved').count()).toBe(0)
+      await nickname.press('Enter')
+      await expect.poll(() => nickname.inputValue()).toBe('New alias')
+    } finally {
+      await page.close()
+    }
+  },
+)

@@ -1,3 +1,4 @@
+import { useFollowTail } from '../hooks/useFollowTail';
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { Button, CodeSurface, DisclosureRow, Input, Textarea } from '@coworker/ui/primitives';
 import { useState, useEffect, useRef, FormEvent, useMemo, useCallback } from 'react';
@@ -212,17 +213,8 @@ function ShortTermMemoryView({ coworkerName, confirmationName, spriteId = '', ar
   const [pinMessage, setPinMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
-  const tailRef = useRef<HTMLDivElement | null>(null);
-  const tailStick = useRef(true);
+  const { tailRef, onTailScroll } = useFollowTail(data?.messages);
   const readOnly = Boolean(archived || data?.archived);
-  useEffect(() => {
-    const node = tailRef.current;
-    if (node && tailStick.current) node.scrollTop = node.scrollHeight;
-  }, [data?.messages]);
-  const onTailScroll = () => {
-    const node = tailRef.current;
-    if (node) tailStick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
-  };
   useEffect(() => {
     if (readOnly) return;
     // 实时观察：挂载期间用轻量端点高频刷新当前消息尾部；完整快照在进入页面/手动刷新时拉取。

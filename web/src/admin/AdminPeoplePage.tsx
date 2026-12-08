@@ -1,5 +1,5 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { RefreshCw, Search, X, Plus, Check, ChevronRight, Pencil, FileText, Save, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import { Button, Input, SearchField, Select } from '@coworker/ui/primitives';
 import { MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns';
@@ -53,60 +53,45 @@ export function PeopleView() {
   const [nameDraft, setNameDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [cardLoading, setCardLoading] = useState(false);
-  const [renderedCard, setRenderedCard] = useState('');
-  const [notesDraft, setNotesDraft] = useState('');
+  const [notesEdit, setNotesEdit] = useState<{ personId: string; text: string } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [mergeTargetId, setMergeTargetId] = useState('');
 
-  useEffect(() => {
-    const data = people.data;
-    if (!data) return;
-    setSelectedPersonId(current => (
-      current && data.persons.some(person => person.person_id === current)
-        ? current
-        : data.persons[0]?.person_id ?? null
-    ));
-  }, [people.data]);
+  const persons = people.data?.persons ?? [];
+  const normalizedQuery = personQuery.trim().toLocaleLowerCase();
+  const visiblePeople = normalizedQuery
+    ? persons.filter(person => personMatchesQuery(person, normalizedQuery))
+    : persons;
+  const selectionPool = visiblePeople.length ? visiblePeople : persons;
+  const selectedPerson = selectionPool.find(person => person.person_id === selectedPersonId) ?? selectionPool[0] ?? null;
+  const card = useLoad(async () => selectedPerson ? {
+    person: selectedPerson,
+    ...await api<{ content: string }>(`/api/admin/persons/${selectedPerson.person_id}/card`),
+  } : null, [selectedPerson]);
+  const currentCard = card.data?.person === selectedPerson ? card.data : null;
+  const cardLoading = card.loading || (!currentCard && !card.error);
+  const savedNotes = (selectedPerson?.notes ?? []).join('\n');
+  const notesDraft = notesEdit && notesEdit.personId === selectedPerson?.person_id ? notesEdit.text : savedNotes;
 
-  useEffect(() => {
-    const data = people.data;
-    const query = personQuery.trim().toLocaleLowerCase();
-    if (!data || !query) return;
-    const matches = data.persons.filter(person => personMatchesQuery(person, query));
-    if (!matches.length) return;
-    setSelectedPersonId(current => current && matches.some(person => person.person_id === current)
-      ? current
-      : matches[0].person_id);
-  }, [people.data, personQuery]);
-
-  const selectedPerson = people.data?.persons.find(person => person.person_id === selectedPersonId) ?? null;
-
-  useEffect(() => {
-    if (!selectedPerson) {
-      setRenderedCard('');
-      setNotesDraft('');
-      setCardLoading(false);
-      return;
+  const selectPerson = (next: string | null) => {
+    if (next !== selectedPerson?.person_id) {
+      setRenamingId(null);
+      setDeletingId(null);
+      setMergeTargetId('');
+      setNotesEdit(null);
+      setError(null);
     }
-    let active = true;
-    setError(null);
-    setCardLoading(true);
-    setNotesDraft((selectedPerson.notes ?? []).join('\n'));
-    api<{ content: string }>(`/api/admin/persons/${selectedPerson.person_id}/card`)
-      .then(card => { if (active) setRenderedCard(card.content); })
-      .catch(loadError => { if (active) setError(String(loadError)); })
-      .finally(() => { if (active) setCardLoading(false); });
-    return () => { active = false; };
-  }, [selectedPerson]);
+    setSelectedPersonId(next);
+  };
 
-  useEffect(() => {
-    setRenamingId(null);
-    setDeletingId(null);
-    setMergeTargetId('');
-  }, [selectedPersonId]);
+  const changeQuery = (value: string) => {
+    const query = value.trim().toLocaleLowerCase();
+    const matches = query ? persons.filter(person => personMatchesQuery(person, query)) : persons;
+    if (selectedPerson && matches.length && !matches.includes(selectedPerson)) selectPerson(matches[0].person_id);
+    setPersonQuery(value);
+  };
 
-  if (people.loading || !people.data) return <Loading error={people.error} />;
+  if (!people.data) return <Loading error={people.error} />;
 
   const create = async () => {
     const name = draftName.trim();
@@ -117,7 +102,7 @@ export function PeopleView() {
       setDraftName('');
       setPersonQuery('');
       setAddingPerson(false);
-      setSelectedPersonId(created.person_id);
+      selectPerson(created.person_id);
       await people.reload();
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
@@ -146,7 +131,7 @@ export function PeopleView() {
     try {
       await api<Json>(`/api/admin/persons/${person.person_id}`, { method: 'DELETE' });
       setDeletingId(null);
-      setSelectedPersonId(null);
+      selectPerson(null);
       await people.reload();
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
@@ -168,32 +153,27 @@ export function PeopleView() {
       const notes = notesDraft.split('\n').map(s => s.trim()).filter(Boolean);
       await api<Json>(`/api/admin/persons/${selectedPerson.person_id}`, { method: 'PATCH', body: JSON.stringify({ notes }) });
       await people.reload();
+      setNotesEdit(current => current?.personId === selectedPerson.person_id && current.text === notesDraft ? null : current);
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
 
   const others = selectedPerson
     ? people.data.persons.filter(person => person.person_id !== selectedPerson.person_id)
     : [];
-  const normalizedQuery = personQuery.trim().toLocaleLowerCase();
-  const visiblePeople = normalizedQuery
-    ? people.data.persons.filter(person => personMatchesQuery(person, normalizedQuery))
-    : people.data.persons;
-  const notesChanged = selectedPerson
-    ? notesDraft !== (selectedPerson.notes ?? []).join('\n')
-    : false;
+  const notesChanged = notesDraft !== savedNotes;
   const personName = (person: PersonView) => person.display_name || t('未命名人物');
   const personInitial = (person: PersonView) => Array.from(personName(person))[0]?.toUpperCase() || '?';
 
   return <div className="page-stack">
     <Panel title="人物目录" note="人物是跨信道的「关系」：同一真人的多个地址绑定到一个 person_id；画像由搭档在对话中维护。" className="people-panel" action={<Button variant="outline" size="sm" className="ghost mini" disabled={people.loading} onClick={() => void people.reload()}><RefreshCw size={14} />{t('重新读取')}</Button>}>
-      {error && <div className="notice error">{error}</div>}
+      {(error || people.error || card.error) && <div className="notice error">{error || people.error || card.error}</div>}
       <MasterDetailLayout className="people-workbench">
         <MasterDetailPane as="aside" className="people-directory">
           <div className="people-directory-tools">
             <SearchField
               aria-label={t('搜索人物')}
               value={personQuery}
-              onChange={setPersonQuery}
+              onChange={changeQuery}
               placeholder={t('搜索人物')}
               decoration={{
                 className: 'person-search',
@@ -214,8 +194,8 @@ export function PeopleView() {
           </div>}
           <div className="people-directory-heading"><span>{normalizedQuery ? t('搜索结果') : t('人物')}</span><b>{normalizedQuery ? `${visiblePeople.length}/${people.data.persons.length}` : people.data.persons.length}</b></div>
           {people.data.persons.length === 0 ? <div className="person-directory-empty">{t('暂无人物：搭档会在对话中通过 persona 工具建立')}</div> : visiblePeople.length === 0 ? <div className="person-directory-empty searched"><Search size={18} /><span>{t('没有匹配的人物')}</span></div> : <div className="person-list">{visiblePeople.map(person => {
-            const selected = person.person_id === selectedPersonId;
-            return <button type="button" className={`person-row${selected ? ' selected' : ''}`} aria-pressed={selected} onClick={() => setSelectedPersonId(person.person_id)} key={person.person_id}>
+            const selected = person === selectedPerson;
+            return <button type="button" className={`person-row${selected ? ' selected' : ''}`} aria-pressed={selected} onClick={() => selectPerson(person.person_id)} key={person.person_id}>
               <span className="person-avatar">{personInitial(person)}</span>
               <span className="person-list-copy"><b>{personName(person)}</b><small>{person.aliases.length ? t('{{count}} 个联系地址', { count: person.aliases.length }) : t('还没有联系地址')}</small></span>
               <ChevronRight size={15} />
@@ -243,8 +223,8 @@ export function PeopleView() {
             </section>
             <section className="person-detail-section person-card-section">
               <header><div><b>{t('人物画像')}</b><small>{t('画像由人物备注和联系地址共同组成')}</small></div><FileText size={16} /></header>
-              <div className={`person-card-preview${cardLoading ? ' loading' : ''}`}>{cardLoading ? <Loading /> : <pre>{renderedCard || t('暂无记录')}</pre>}</div>
-              <Field label={t('个性化备注（每行一条）')}><LineNumberTextarea rows={7} value={notesDraft} onChange={event => setNotesDraft(event.target.value)} placeholder={t('每行一条备注：称呼、关系、背景、偏好…')} /></Field>
+              <div className={`person-card-preview${cardLoading ? ' loading' : ''}`}>{cardLoading ? <Loading /> : <pre>{currentCard?.content || t('暂无记录')}</pre>}</div>
+              <Field label={t('个性化备注（每行一条）')}><LineNumberTextarea rows={7} value={notesDraft} onChange={event => setNotesEdit({ personId: selectedPerson.person_id, text: event.target.value })} placeholder={t('每行一条备注：称呼、关系、背景、偏好…')} /></Field>
               <div className="person-note-actions"><small>{t('保存后会立即更新人物画像')}</small><Button variant="primary" className="primary" disabled={busy || !notesChanged} onClick={() => void saveNotes()}><Save size={15} />{t('保存备注')}</Button></div>
             </section>
             <details className="person-maintenance">

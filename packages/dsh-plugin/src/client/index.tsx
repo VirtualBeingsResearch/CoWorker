@@ -77,6 +77,7 @@ import {
   type RoomDmScope,
 } from './roomDm.js'
 import { useMessageExposure } from './messageExposure.js'
+import { useStickyMessageScroll } from './useStickyMessageScroll.js'
 import { CaptureMicrophone, type VoiceApi } from './voice/index.js'
 import { VoiceSessions } from './voice/sessions.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
@@ -652,7 +653,7 @@ function ImWorkspace({
 
   useEffect(() => {
     if (mobileView === 'detail') {
-      if (backRef.current?.getClientRects().length) backRef.current.focus()
+      backRef.current?.focus()
       return
     }
     if (!returningToList.current) return
@@ -1518,7 +1519,7 @@ function Timeline({
   onRead: (id: string) => void
 }) {
   const title = useId()
-  const viewport = useRef<HTMLDivElement>(null)
+  const { viewport, onScroll } = useStickyMessageScroll(messages, { threshold: 48 })
   useMessageExposure(
     viewport,
     '[data-cwi-received]',
@@ -1529,7 +1530,6 @@ function Timeline({
       if (id) onRead(id)
     },
   )
-  const follow = useRef(true)
   const timestamp = useMemo(() => {
     const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
     try {
@@ -1538,10 +1538,6 @@ function Timeline({
       return new Intl.DateTimeFormat(undefined, options)
     }
   }, [locale])
-  useEffect(() => {
-    const node = viewport.current
-    if (node && follow.current) node.scrollTop = node.scrollHeight
-  }, [messages])
 
   return (
     <div className="cwim-timeline">
@@ -1552,10 +1548,7 @@ function Timeline({
         aria-relevant="additions text"
         tabIndex={0}
         className="cwim-message-log"
-        onScroll={(event) => {
-          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
-          follow.current = scrollHeight - scrollTop - clientHeight < 48
-        }}
+        onScroll={onScroll}
       >
         {messages.length ? (
           <ol>

@@ -73,9 +73,8 @@ test('removes the retired desktop release page and keeps the attention surface r
 
 test('identity saving is guarded by dirty state and reports failures', () => {
   assert.match(identity, /disabled=\{saving \|\| !identityDirty\}/)
-  assert.ok(
-    identity.includes("setSaveError(error instanceof Error ? error.message : t('保存失败'))"),
-  )
+  assert.match(identity, /error instanceof Error \? error\.message : t\('保存失败'\)/)
+  assert.match(identity, /\{saveError && <div className="notice error" role="alert">/)
 })
 
 test('localizes every runtime settings field', () => {

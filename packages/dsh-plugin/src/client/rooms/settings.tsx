@@ -1,5 +1,5 @@
 import { Button, DisclosureRow, Input, JsonTree, Select, Textarea } from '@coworker/ui/primitives'
-import { useEffect, useRef, useState, type Ref } from 'react'
+import { useRef, useState, type Ref } from 'react'
 import { Board } from './board.js'
 import { ChildSpaceBinding } from './spaceManagement.js'
 import { Check, Confirm, Label, RoomSection } from './ui.js'
@@ -30,9 +30,10 @@ export function RoomSettings({
   rooms: RoomView[]
   localActor: { nodeId: string }
 }) {
-  const [nickname, setNickname] = useState(alias)
+  const [draft, setDraft] = useState<{ base: string; value: string }>()
   const [aliasSaved, setAliasSaved] = useState(false)
-  useEffect(() => setNickname(alias), [alias])
+  const nickname = draft?.base === alias ? draft.value : alias
+  if (draft && draft.base !== alias) setDraft(undefined)
   return (
     <div className="cwr-stack">
       <RoomSection card title={t('rooms.settings.info')}>
@@ -64,6 +65,7 @@ export function RoomSettings({
           onSubmit={(event) => {
             event.preventDefault()
             setAlias(nickname.trim())
+            setDraft(undefined)
             setAliasSaved(true)
           }}
         >
@@ -72,7 +74,7 @@ export function RoomSettings({
               value={nickname}
               maxLength={160}
               onChange={(event) => {
-                setNickname(event.currentTarget.value)
+                setDraft({ base: alias, value: event.currentTarget.value })
                 setAliasSaved(false)
               }}
             />

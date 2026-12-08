@@ -1,4 +1,4 @@
-import { useState, useEffect, useId, useRef } from 'react';
+import { useState, useEffect, useId } from 'react';
 import { RefreshCw, CloudUpload, ShieldCheck, TriangleAlert, KeyRound } from 'lucide-react';
 import type { Json } from './settings/types';
 import { t } from '../i18n/admin';
@@ -206,10 +206,10 @@ const TUNNEL_PHASE_LABELS: Record<string, string> = {
 
 function TunnelAccess() {
   const tunnel = useLoad<Json>(() => api('/api/admin/tunnel'), []);
-  const [mode, setMode] = useState<'quick' | 'named'>('named');
+  const [modeDraft, setMode] = useState<'quick' | 'named' | null>(null);
   const [token, setToken] = useState('');
-  const [publicUrl, setPublicUrl] = useState('');
-  const [emails, setEmails] = useState('');
+  const [publicUrlDraft, setPublicUrl] = useState<string | null>(null);
+  const [emailsDraft, setEmails] = useState<string | null>(null);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [qr, setQr] = useState('');
@@ -219,16 +219,9 @@ function TunnelAccess() {
   }, [tunnel.reload]);
   const data = tunnel.data || {};
   const url = String(data.url || '');
-  const hydrated = useRef(false);
-  useEffect(() => {
-    if (hydrated.current || !tunnel.data) return;
-    hydrated.current = true;
-    const savedMode = String(tunnel.data.mode || 'off');
-    if (savedMode === 'quick' || savedMode === 'named') setMode(savedMode);
-    setPublicUrl(String(tunnel.data.public_url || ''));
-    const savedEmails = tunnel.data.quick_allowed_emails;
-    if (Array.isArray(savedEmails)) setEmails(savedEmails.map(item => String(item)).join(', '));
-  }, [tunnel.data]);
+  const mode = modeDraft ?? (data.mode === 'quick' ? 'quick' : 'named');
+  const publicUrl = publicUrlDraft ?? String(data.public_url || '');
+  const emails = emailsDraft ?? (Array.isArray(data.quick_allowed_emails) ? data.quick_allowed_emails.join(', ') : '');
   useEffect(() => {
     let cancelled = false;
     let objectUrl = '';

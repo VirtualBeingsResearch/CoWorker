@@ -117,45 +117,7 @@ interface Hero {
   type: 'msg_in' | 'msg_out';
 }
 
-export function RuntimeLedger({
-  runtimeLogs,
-  visible,
-}: {
-  runtimeLogs: RuntimeLogFeed;
-  visible?: boolean;
-}) {
-  const { language } = useAdminI18n();
-  const rows = useMemo(() => deriveFeedRows(runtimeLogs.events), [language, runtimeLogs.events]);
-
-  // 首次翻开时逐行插入动画：先展示最新行，再向上依次插入历史行
-  const [revealCount, setRevealCount] = useState(0);
-  const [revealDone, setRevealDone] = useState(false);
-  const hasRevealedRef = useRef(false);
-  const prevVisibleRef = useRef(false);
-  const revealIvRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  useEffect(() => {
-    const became = visible && !prevVisibleRef.current;
-    prevVisibleRef.current = !!visible;
-    if (!became || hasRevealedRef.current) return;
-    hasRevealedRef.current = true;
-
-    if (rows.length === 0) { setRevealDone(true); return; }
-
-    const total = rows.length;
-    let n = 1; // 最新行（rows[total-1]）立即可见，通过 Math.max(1, revealCount) 保证
-    revealIvRef.current = setInterval(() => {
-      n++;
-      setRevealCount(n);
-      if (n >= total) {
-        clearInterval(revealIvRef.current!);
-        setRevealDone(true);
-      }
-    }, 30);
-    return () => { if (revealIvRef.current) clearInterval(revealIvRef.current); };
-  }, [visible]);
-
-
+function useLedgerScroll(rows: readonly FeedRow[], revealDone: boolean) {
   const feedRef = useRef<HTMLDivElement | null>(null);
   const [following, setFollowing] = useState(true);
   const followingRef = useRef(true);
@@ -165,15 +127,7 @@ export function RuntimeLedger({
   const [unseen, setUnseen] = useState(0);
   const prevLenRef = useRef(0);
 
-  // hero 大动画 + 已触发过的消息行 key
-  const [heroes, setHeroes] = useState<Hero[]>([]);
-  const seenMsgRef = useRef<Set<string>>(new Set());
-  const heroIdRef = useRef(0);
-
   followingRef.current = following;
-
-  // 首次加载时已存在的历史行：跳过入场动效 + 不触发 Hero Burst
-  const initialKeysRef = useRef<Set<string>>(new Set());
 
   // 近底部的增量平滑落底（丝滑），大跨度跳跃用瞬时（避免长动画拖沓）。
   const scrollToBottom = (forceSmooth?: boolean) => {
@@ -222,13 +176,6 @@ export function RuntimeLedger({
   useEffect(() => {
     const added = Math.max(0, rows.length - prevLenRef.current);
     const first = prevLenRef.current === 0;
-    // 第一批数据：记录初始行 key（跳过入场动效）+ 预填 seenMsgRef（阻止 Hero Burst）
-    if (first && rows.length > 0) {
-      rows.forEach(r => {
-        initialKeysRef.current.add(r.key);
-        if (r.kind === 'msg_in' || r.kind === 'msg_out') seenMsgRef.current.add(r.key);
-      });
-    }
     prevLenRef.current = rows.length;
     if (followingRef.current) {
       scrollToBottom(first ? false : undefined);
@@ -283,6 +230,70 @@ export function RuntimeLedger({
       if (raf) cancelAnimationFrame(raf);
     };
   }, []);
+
+  return { feedRef, following, unseen, scrollToLatest, releaseAuto, onScroll };
+}
+
+export function RuntimeLedger({
+  runtimeLogs,
+  visible,
+}: {
+  runtimeLogs: RuntimeLogFeed;
+  visible?: boolean;
+}) {
+  const { language } = useAdminI18n();
+  const rows = useMemo(() => deriveFeedRows(runtimeLogs.events), [language, runtimeLogs.events]);
+
+  // 首次翻开时逐行插入动画：先展示最新行，再向上依次插入历史行
+  const [revealCount, setRevealCount] = useState(0);
+  const [revealDone, setRevealDone] = useState(false);
+  const hasRevealedRef = useRef(false);
+  const prevVisibleRef = useRef(false);
+  const revealIvRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    const became = visible && !prevVisibleRef.current;
+    prevVisibleRef.current = !!visible;
+    if (!became || hasRevealedRef.current) return;
+    hasRevealedRef.current = true;
+
+    if (rows.length === 0) { setRevealDone(true); return; }
+
+    const total = rows.length;
+    let n = 1; // 最新行（rows[total-1]）立即可见，通过 Math.max(1, revealCount) 保证
+    revealIvRef.current = setInterval(() => {
+      n++;
+      setRevealCount(n);
+      if (n >= total) {
+        clearInterval(revealIvRef.current!);
+        setRevealDone(true);
+      }
+    }, 30);
+    return () => { if (revealIvRef.current) clearInterval(revealIvRef.current); };
+  }, [visible]);
+
+
+  const { feedRef, following, unseen, scrollToLatest, releaseAuto, onScroll } = useLedgerScroll(rows, revealDone);
+
+  const hasInitialRows = useRef(false);
+  // hero 大动画 + 已触发过的消息行 key
+  const [heroes, setHeroes] = useState<Hero[]>([]);
+  const seenMsgRef = useRef<Set<string>>(new Set());
+  const heroIdRef = useRef(0);
+
+  // 首次加载时已存在的历史行：跳过入场动效 + 不触发 Hero Burst
+  const initialKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    // 第一批数据：记录初始行 key（跳过入场动效）+ 预填 seenMsgRef（阻止 Hero Burst）
+    if (!hasInitialRows.current && rows.length > 0) {
+      hasInitialRows.current = true;
+      rows.forEach(r => {
+        initialKeysRef.current.add(r.key);
+        if (r.kind === 'msg_in' || r.kind === 'msg_out') seenMsgRef.current.add(r.key);
+      });
+    }
+  }, [rows]);
 
   // 新消息行触发巨型 emoji 冲屏（每个 key 仅一次）
   useEffect(() => {

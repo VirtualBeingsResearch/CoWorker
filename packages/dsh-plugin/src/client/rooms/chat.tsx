@@ -3,6 +3,7 @@ import { AttachmentItem, AttachmentStrip, MessageBubble } from '@coworker/ui/pat
 import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '@coworker/ui/primitives'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
+import { useStickyMessageScroll } from '../useStickyMessageScroll.js'
 import { messageAuthor, rosterHidden, rosterMembers, type ProfileSource } from './memberProfile.js'
 import { MemberProfileButton } from './memberProfileCard.js'
 import { ReadReceipts } from './receipts.js'
@@ -88,13 +89,17 @@ export function Chat(props: ChatProps) {
   const replies = thread
     ? room.messages.filter((message) => message.thread_root_id === thread.message_id)
     : []
-  const log = useRef<HTMLDivElement>(null)
-  const threadLog = useRef<HTMLDivElement>(null)
   const closeThread = useRef<HTMLButtonElement>(null)
-  const following = useRef(true)
-  const followingThread = useRef(true)
-  const lastMessage = room.messages.at(-1)?.message_id
-  const lastReply = replies.at(-1)?.message_id
+  const mainScroll = useStickyMessageScroll(room.messages.at(-1)?.message_id, {
+    enabled: props.readVisible && (!group || !thread),
+    threshold: 42,
+    windowSize: group ? limit : undefined,
+  })
+  const threadScroll = useStickyMessageScroll(replies.at(-1)?.message_id, {
+    enabled: props.readVisible && group && Boolean(thread),
+    threshold: 42,
+    viewKey: threadId,
+  })
   const timelineLabel = useId()
   const threadLabel = useId()
   const shownRoots = roots.slice(-limit)
@@ -106,23 +111,13 @@ export function Chat(props: ChatProps) {
     props.readVisible,
     props.onRead,
   )
-  const mainVisible = props.readVisible && (!group || !thread)
-  useEffect(() => {
-    if (mainVisible && log.current && following.current)
-      log.current.scrollTop = log.current.scrollHeight
-  }, [lastMessage, mainVisible])
-  const threadVisible = props.readVisible && group && Boolean(thread)
-  useEffect(() => {
-    if (threadVisible && threadLog.current && followingThread.current)
-      threadLog.current.scrollTop = threadLog.current.scrollHeight
-  }, [lastReply, threadId, threadVisible])
 
   function dismissSearch() {
     setSearch(false)
     if (props.onSearchDismiss) {
       props.onSearchDismiss()
     } else {
-      const currentLog = thread ? threadLog.current : log.current
+      const currentLog = thread ? threadScroll.viewport.current : mainScroll.viewport.current
       currentLog?.focus({ preventScroll: true })
     }
   }
@@ -134,7 +129,8 @@ export function Chat(props: ChatProps) {
         (node) => node.dataset.cwrMessage === id && !node.closest('[hidden]'),
       )
       item?.scrollIntoView({ block: 'nearest' })
-      ;(item ?? log.current)?.focus({ preventScroll: true })
+      const target = item ?? mainScroll.viewport.current
+      target?.focus({ preventScroll: true })
     })
   }
 
@@ -153,22 +149,20 @@ export function Chat(props: ChatProps) {
       type="button"
       className="cwr-load-older"
       onClick={() => {
-        following.current = false
-        const currentHeight = log.current?.scrollHeight ?? 0
-        const currentScroll = log.current?.scrollTop ?? 0
         const previousFirst = shownRoots[0]?.message_id
-        setLimit((current) => current + WINDOW_SIZE)
-        if (group)
-          requestAnimationFrame(() => {
-            if (!log.current) return
-            log.current.scrollTop = currentScroll + log.current.scrollHeight - currentHeight
+        if (group) {
+          mainScroll.rememberPrepend((node) => {
             if (previousFirst && roots.length <= limit + WINDOW_SIZE) {
               const focusable = Array.from(
-                log.current.querySelectorAll<HTMLElement>('[data-cwr-message]'),
-              ).find((node) => node.dataset.cwrMessage === previousFirst)
+                node.querySelectorAll<HTMLElement>('[data-cwr-message]'),
+              ).find((message) => message.dataset.cwrMessage === previousFirst)
               focusable?.focus({ preventScroll: true })
             }
           })
+        } else {
+          mainScroll.setFollowing(false)
+        }
+        setLimit((current) => current + WINDOW_SIZE)
       }}
     >
       {t('rooms.chat.loadOlder')}
@@ -210,8 +204,8 @@ export function Chat(props: ChatProps) {
             }
             select={(message) => {
               if (group) {
-                following.current = false
-                followingThread.current = false
+                mainScroll.setFollowing(false)
+                threadScroll.setFollowing(false)
               }
               setLimit(roots.length)
               setThread(message.thread_root_id ?? '')
@@ -250,11 +244,8 @@ export function Chat(props: ChatProps) {
             aria-labelledby={group ? undefined : timelineLabel}
             aria-relevant={group ? 'additions text' : undefined}
             tabIndex={0}
-            ref={log}
-            onScroll={(event) => {
-              const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
-              following.current = scrollHeight - scrollTop - clientHeight < 42
-            }}
+            ref={mainScroll.viewport}
+            onScroll={mainScroll.onScroll}
           >
             {group && older}
             {!roots.length && (
@@ -275,7 +266,7 @@ export function Chat(props: ChatProps) {
                     room.allow_comments ||
                     room.messages.some((entry) => entry.thread_root_id === message.message_id)
                       ? () => {
-                          followingThread.current = true
+                          threadScroll.setFollowing(true)
                           setThread(message.message_id)
                           setQuote(undefined)
                           requestAnimationFrame(() => closeThread.current?.focus())
@@ -331,15 +322,8 @@ export function Chat(props: ChatProps) {
               role={group ? 'log' : undefined}
               aria-labelledby={group ? threadLabel : undefined}
               tabIndex={group ? 0 : undefined}
-              ref={group ? threadLog : undefined}
-              onScroll={
-                group
-                  ? (event) => {
-                      const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
-                      followingThread.current = scrollHeight - scrollTop - clientHeight < 42
-                    }
-                  : undefined
-              }
+              ref={group ? threadScroll.viewport : undefined}
+              onScroll={group ? threadScroll.onScroll : undefined}
             >
               <ol className={group ? 'cwr-list cwr-group-messages' : 'cwr-list'}>
                 {[thread, ...replies].map((message) => (

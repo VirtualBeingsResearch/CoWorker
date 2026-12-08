@@ -9,6 +9,7 @@ const web = createRequire(new URL('../../../web/package.json', import.meta.url))
 const core = createRequire(new URL('../../core/package.json', import.meta.url))
 const { chromium } = core('playwright')
 const fixture = `
+  import { useState } from 'react'
   import { createRoot } from 'react-dom/client'
   import { RelayAccess } from './web/src/admin/AdminRelayPage.tsx'
   import { PromptTemplateEditor } from './web/src/admin/PromptTemplateEditor.tsx'
@@ -22,11 +23,16 @@ const fixture = `
     return Response.json({})
   }
   const data = { default_template: 'Starting draft', desired_template: 'Starting draft', variables: ['IDENTITY'] }
+  function TemplateFixture({ variant }) {
+    const [draft, setDraft] = useState(data.desired_template)
+    return <PromptTemplateEditor data={data} draft={draft} dirty={draft !== data.desired_template}
+      onDraftChange={setDraft} variant={variant} descriptions={{}} onSave={async () => {}} />
+  }
   createRoot(document.querySelector('#fixture')).render(<>
     <button type="button">Before relay</button>
     <RelayAccess />
-    <PromptTemplateEditor data={data} variant="main" descriptions={{}} onSave={async () => {}} />
-    <PromptTemplateEditor data={data} variant="sprite" descriptions={{}} onSave={async () => {}} />
+    <TemplateFixture variant="main" />
+    <TemplateFixture variant="sprite" />
   </>)
 `
 

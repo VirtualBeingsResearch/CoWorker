@@ -16,19 +16,27 @@ function sourceFiles(directory: URL) {
 
 function inspect(source: ts.SourceFile, shared = true) {
   const violations: string[] = []
-  function visit(node: ts.Node, inEffect = false) {
+  function visit(node: ts.Node, inEffect = false, inHook = false) {
     let label: string | undefined
-    if (shared && ts.isCallExpression(node)) {
+    if (ts.isFunctionDeclaration(node) && node.name && /^use[A-Z]/.test(node.name.text)) {
+      inHook = true
+    }
+    if (ts.isCallExpression(node)) {
       const callee = node.expression.getText(source)
-      if (callee === 'crypto.randomUUID' || callee === 'globalThis.crypto.randomUUID') {
+      if (shared && (callee === 'crypto.randomUUID' || callee === 'globalThis.crypto.randomUUID')) {
         label = 'use useId or a local sequence for UI identities'
       }
-      if (inEffect && /\.(?:getBoundingClientRect|getClientRects)$/.test(callee)) {
+      if (inEffect && !inHook && /\.(?:getBoundingClientRect|getClientRects)$/.test(callee)) {
         label = 'move pixel measurements into a dedicated hook'
       }
       inEffect ||= /^(?:React\.)?use(?:Layout)?Effect$/.test(callee)
     }
-    if (inEffect && ts.isPropertyAccessExpression(node) && node.name.text === 'scrollHeight') {
+    if (
+      inEffect &&
+      !inHook &&
+      ts.isPropertyAccessExpression(node) &&
+      /^(?:scroll|client|offset)(?:Height|Width)$/.test(node.name.text)
+    ) {
       label = 'move pixel measurements into a dedicated hook'
     }
     if (ts.isJsxAttribute(node) && node.name.getText(source) === 'role') {
@@ -49,7 +57,7 @@ function inspect(source: ts.SourceFile, shared = true) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
       violations.push(`${source.fileName}:${line + 1} ${label}`)
     }
-    ts.forEachChild(node, (child) => visit(child, inEffect))
+    ts.forEachChild(node, (child) => visit(child, inEffect, inHook))
   }
   visit(source)
   return violations
@@ -59,7 +67,6 @@ describe('shared UI component boundaries', () => {
   it('keeps pixel measurements in hooks and uses shared menu surfaces and local IDs', () => {
     function scan(directory: URL, shared: boolean) {
       return sourceFiles(directory).flatMap((file) => {
-        if (shared && file.startsWith('hooks/')) return []
         const url = new URL(file, directory)
         return inspect(
           ts.createSourceFile(
