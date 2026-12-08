@@ -36,15 +36,17 @@
 
 .status-cube-model {
   inset: 0;
-  transform: rotateX(var(--cube-pitch)) rotateY(var(--cube-yaw));
+  animation: status-cube-spin 28s linear infinite;
 }
 
-.status-cube-model[data-reorienting] {
-  animation: status-cube-reorient 950ms ease-in-out both;
+@keyframes status-cube-spin {
+  from { transform: rotateX(-25deg) rotateY(-34deg); }
+  to { transform: rotateX(-25deg) rotateY(326deg); }
 }
 
-@keyframes status-cube-reorient {
-  to { transform: rotateX(var(--cube-target-pitch)) rotateY(var(--cube-target-yaw)); }
+.status-cube-view[data-paused] .status-cube-model,
+.status-cube-view[data-paused] .status-cube-turn {
+  animation-play-state: paused;
 }
 
 .status-cube-turn {
@@ -94,14 +96,28 @@
   background: var(--cube-sticker);
 }
 
-.status-cube-face[data-sticker='cream'] { --cube-sticker: var(--web-cube-cream); }
-.status-cube-face[data-sticker='yellow'] { --cube-sticker: var(--web-cube-yellow); }
-.status-cube-face[data-sticker='red'] { --cube-sticker: var(--web-cube-red); }
-.status-cube-face[data-sticker='orange'] { --cube-sticker: var(--web-cube-orange); }
-.status-cube-face[data-sticker='green'] { --cube-sticker: var(--web-cube-green); }
-.status-cube-face[data-sticker='blue'] { --cube-sticker: var(--web-cube-blue); }
+.status-cube-ascii {
+  position: relative;
+  margin: 0;
+  padding: .9em 1.1em;
+  border-radius: var(--cw-radius-md);
+  background: var(--web-cube-shell);
+  color: color-mix(in oklch, var(--web-cube-cream) 34%, var(--web-cube-shell));
+  font: 500 min(3cqw, 2.7cqh, 16px) / .9 var(--font-mono);
+  font-variant-ligatures: none;
+  white-space: pre;
+}
+
+.status-cube-ascii-ink { color: var(--cube-sticker); }
+
+.status-cube-stage [data-sticker='cream'] { --cube-sticker: var(--web-cube-cream); }
+.status-cube-stage [data-sticker='yellow'] { --cube-sticker: var(--web-cube-yellow); }
+.status-cube-stage [data-sticker='red'] { --cube-sticker: var(--web-cube-red); }
+.status-cube-stage [data-sticker='orange'] { --cube-sticker: var(--web-cube-orange); }
+.status-cube-stage [data-sticker='green'] { --cube-sticker: var(--web-cube-green); }
+.status-cube-stage [data-sticker='blue'] { --cube-sticker: var(--web-cube-blue); }
 
 @media (prefers-reduced-motion: reduce) {
-  .status-cube-model[data-reorienting],
+  .status-cube-model,
   .status-cube-turn { animation: none; }
 }

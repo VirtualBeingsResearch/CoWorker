@@ -69,86 +69,71 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
     const pieces = stage.locator('.status-cube-piece');
     const layer = page.locator('.status-cube-turn');
     const model = stage.locator('.status-cube-model');
-    const reorientation = model.and(page.locator('[data-reorienting]'));
-    const stickerPaint = () => stage.locator('[data-sticker]').evaluateAll(faces => {
+    const ascii = stage.locator('.status-cube-ascii');
+    await ascii.waitFor();
+    const art = await ascii.textContent();
+    assert.match(art, /^[ .#%=*+@\n]+$/);
+    assert.equal(art.split('\n').length, 30);
+    assert.equal(await ascii.locator('[data-sticker]').evaluateAll(
+      elements => new Set(elements.map(element => getComputedStyle(element).color)).size,
+    ), 6);
+    await page.clock.fastForward(3000);
+    assert.equal(await model.count(), 0);
+    assert.equal(await ascii.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+    assert.equal(await ascii.textContent(), art);
+
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await model.waitFor();
+    const spin = await model.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.animationName, style.animationDuration, style.animationTimingFunction, style.animationIterationCount];
+    });
+    assert.deepEqual(spin, ['status-cube-spin', '28s', 'linear', 'infinite']);
+    const initialOrientation = await model.evaluate(el => getComputedStyle(el).transform);
+    assert.equal(await ascii.count(), 0);
+    assert.equal(await pieces.count(), 27);
+    const stickers = stage.locator('.status-cube-face[data-sticker]');
+    assert.equal(await stickers.count(), 54);
+    const stickerPaint = () => stickers.evaluateAll(faces => {
       const paints = {};
       for (const face of faces) {
         (paints[face.dataset.sticker] ??= new Set()).add(getComputedStyle(face, '::after').backgroundColor);
       }
       return Object.fromEntries(Object.entries(paints).map(([color, values]) => [color, [...values]]));
     });
-    const layout = () => pieces.evaluateAll(elements => elements.map(el => [
-      el.style.cssText,
-      [...el.querySelectorAll('[data-sticker]')].map(face => [face.className, face.dataset.sticker]),
-    ]));
-    assert.equal(await pieces.count(), 27);
-    assert.equal(await stage.locator('[data-sticker]').count(), 54);
-    const initial = await layout();
     const paints = await stickerPaint();
     assert.equal(Object.keys(paints).length, 6);
     assert.ok(Object.values(paints).every(values => values.length === 1));
-    const initialOrientation = await model.evaluate(el => getComputedStyle(el).transform);
-    await page.clock.fastForward(3000);
-    assert.equal(await layer.count(), 0);
-    assert.equal(await reorientation.count(), 0);
-    assert.deepEqual(await layout(), initial);
 
-    await page.evaluate(() => {
-      const model = document.querySelector('.status-cube-model');
-      const snapshot = () => ({
-        transform: getComputedStyle(model).transform,
-        pieces: [...model.children].map(piece => piece.outerHTML),
-      });
-      const observer = new MutationObserver(() => {
-        if (model.hasAttribute('data-reorienting')) {
-          window.cubeReorientation = {
-            before: snapshot(),
-            animation: getComputedStyle(model).animationName,
-            layerCount: model.querySelectorAll('.status-cube-turn').length,
-          };
-        } else if (window.cubeReorientation) {
-          window.cubeReorientation.after = snapshot();
-          observer.disconnect();
-        }
-      });
-      observer.observe(model, { attributes: true, attributeFilter: ['data-reorienting'] });
-    });
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await layer.waitFor();
-    assert.equal(await layer.locator('.status-cube-piece').count(), 9);
-    const animation = await layer.evaluate(el => {
-      const style = getComputedStyle(el);
-      return [style.animationName, style.animationDuration];
-    });
-    assert.deepEqual(animation, ['status-cube-quarter-turn', '0.38s']);
+    const turning = await layer.evaluate(el => [
+      el.children.length,
+      getComputedStyle(el).animationName,
+      getComputedStyle(el).animationDuration,
+      getComputedStyle(el.parentElement).transform,
+    ]);
+    assert.deepEqual(turning.slice(0, 3), [9, 'status-cube-quarter-turn', '0.38s']);
+    assert.notEqual(turning[3], initialOrientation);
     await layer.waitFor({ state: 'detached' });
     assert.deepEqual(await stickerPaint(), paints);
 
-    await page.waitForFunction(() => window.cubeReorientation?.after, undefined, { timeout: 10000 });
-    const turn = await page.evaluate(() => window.cubeReorientation);
-    assert.equal(turn.animation, 'status-cube-reorient');
-    assert.equal(turn.layerCount, 0);
-    assert.equal(turn.before.pieces.length, 27);
-    assert.deepEqual(turn.after.pieces, turn.before.pieces);
-    assert.notEqual(turn.after.transform, initialOrientation);
-    assert.deepEqual(await stickerPaint(), paints);
+    await page.getByRole('button', { name: '切换到运行日志' }).click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.status-cube-model')).animationPlayState === 'paused');
+    await page.getByRole('button', { name: '返回身份档案' }).click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.status-cube-model')).animationPlayState === 'running');
 
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
-    await layer.waitFor({ state: 'detached' });
-    await reorientation.waitFor({ state: 'detached' });
-    const resting = await layout();
-    assert.notDeepEqual(resting, initial);
+    await ascii.waitFor();
     await page.clock.fastForward(3000);
-    assert.equal(await layer.count(), 0);
-    assert.equal(await reorientation.count(), 0);
-    assert.equal(await model.evaluate(el => getComputedStyle(el).transform), turn.after.transform);
-    assert.deepEqual(await layout(), resting);
+    assert.equal(await model.count(), 0);
+    assert.equal(await ascii.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+    assert.equal(await ascii.textContent(), art);
 
     await page.getByRole('button', { name: /切换界面语言为 English/ }).click();
     await page.setViewportSize({ width: 375, height: 812 });
     const englishStage = page.getByRole('img', { name: '3×3×3 Rubik’s Cube' });
     const outer = await englishStage.boundingBox();
-    const inner = await englishStage.locator('.status-cube-view').boundingBox();
+    const inner = await englishStage.locator('.status-cube-ascii').boundingBox();
     assert.ok(inner.width > 0 && inner.height > 0);
     assert.ok(inner.x > outer.x && inner.y > outer.y);
     assert.ok(inner.x + inner.width < outer.x + outer.width);

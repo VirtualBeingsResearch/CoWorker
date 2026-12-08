@@ -1,71 +1,61 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { AsciiCube } from './AsciiCube';
 import { FACES, INITIAL_CUBE, randomTurn, sameVector, turnCube, type CubeTurn } from './cube-state';
 import './status-cube.css';
 
 const ROTATION_AXES = ['1, 0, 0', '0, 1, 0', '0, 0, 1'];
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
-type Orientation = { pitch: number; yaw: number };
-type Move = { kind: 'layer'; turn: CubeTurn } | { kind: 'whole'; target: Orientation };
+function subscribeToMotion(onChange: () => void) {
+  const media = window.matchMedia(REDUCED_MOTION);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
 
-function nextOrientation({ yaw }: Orientation): Orientation {
-  const direction = Math.random() < 0.5 ? -1 : 1;
-  const tilt = Math.random() < 0.5 ? -1 : 1;
-  return { pitch: tilt * (18 + Math.random() * 19), yaw: yaw + direction * (70 + Math.random() * 70) };
+function prefersReducedMotion() {
+  return window.matchMedia(REDUCED_MOTION).matches;
+}
+
+function subscribeToVisibility(onChange: () => void) {
+  document.addEventListener('visibilitychange', onChange);
+  return () => document.removeEventListener('visibilitychange', onChange);
+}
+
+function isTabVisible() {
+  return !document.hidden;
 }
 
 export function StatusCube({ label, visible }: { label: string; visible: boolean }) {
+  const reducedMotion = useSyncExternalStore(subscribeToMotion, prefersReducedMotion);
+  return (
+    <div className="avatar-wrap status-cube-stage" role="img" aria-label={label}>
+      {reducedMotion ? <AsciiCube /> : <AnimatedCube visible={visible} />}
+    </div>
+  );
+}
+
+function AnimatedCube({ visible }: { visible: boolean }) {
   const [cube, setCube] = useState(INITIAL_CUBE);
-  const [orientation, setOrientation] = useState<Orientation>({ pitch: -25, yaw: -34 });
-  const [move, setMove] = useState<Move | null>(null);
+  const [turn, setTurn] = useState<CubeTurn | null>(null);
+  const [direction] = useState(() => Math.random() < 0.5 ? 'normal' : 'reverse');
   const previousTurn = useRef<CubeTurn>(undefined);
-  const turnsUntilReorientation = useRef(3);
+  const tabVisible = useSyncExternalStore(subscribeToVisibility, isTabVisible);
+  const paused = !visible || !tabVisible;
 
   useEffect(() => {
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (paused || turn) return;
+    const timer = setTimeout(() => {
+      setTurn(randomTurn(previousTurn.current));
+    }, 600 + Math.random() * 350);
+    return () => clearTimeout(timer);
+  }, [paused, turn]);
 
-    function schedule() {
-      clearTimeout(timer);
-      if (motion.matches || document.hidden) {
-        if (move) setMove(null);
-      } else if (visible && !move) {
-        timer = setTimeout(() => {
-          if (turnsUntilReorientation.current === 0) {
-            setMove({ kind: 'whole', target: nextOrientation(orientation) });
-          } else {
-            setMove({ kind: 'layer', turn: randomTurn(previousTurn.current) });
-          }
-        }, 600 + Math.random() * 350);
-      }
-    }
-
-    schedule();
-    motion.addEventListener('change', schedule);
-    document.addEventListener('visibilitychange', schedule);
-    return () => {
-      clearTimeout(timer);
-      motion.removeEventListener('change', schedule);
-      document.removeEventListener('visibilitychange', schedule);
-    };
-  }, [move, orientation, visible]);
-
-  function finishMove() {
-    if (!move) return;
-    if (move.kind === 'layer') {
-      const { turn } = move;
-      previousTurn.current = turn;
-      turnsUntilReorientation.current -= 1;
-      setCube(current => turnCube(current, turn));
-    } else {
-      const { pitch, yaw } = move.target;
-      turnsUntilReorientation.current = 3 + Math.floor(Math.random() * 3);
-      setOrientation({ pitch, yaw: yaw % 360 });
-    }
-    setMove(null);
+  function finishTurn() {
+    if (!turn) return;
+    previousTurn.current = turn;
+    setCube(current => turnCube(current, turn));
+    setTurn(null);
   }
-
-  const turn = move?.kind === 'layer' ? move.turn : null;
-  const target = move?.kind === 'whole' ? move.target : null;
 
   const stillPieces = [];
   const movingPieces = [];
@@ -88,32 +78,18 @@ export function StatusCube({ label, visible }: { label: string; visible: boolean
   }
 
   return (
-    <div className="avatar-wrap status-cube-stage" role="img" aria-label={label}>
-      <div className="status-cube-view" aria-hidden="true">
-        <div
-          className="status-cube-model"
-          data-reorienting={target ? true : undefined}
-          style={{
-            '--cube-pitch': `${orientation.pitch}deg`,
-            '--cube-yaw': `${orientation.yaw}deg`,
-            '--cube-target-pitch': target && `${target.pitch}deg`,
-            '--cube-target-yaw': target && `${target.yaw}deg`,
-          } as CSSProperties}
-          onAnimationEnd={event => {
-            if (event.target === event.currentTarget) finishMove();
-          }}
-        >
-          {stillPieces}
-          {turn && (
-            <div
-              className="status-cube-turn"
-              style={{ '--cube-axis': ROTATION_AXES[turn.axis], '--cube-angle': `${turn.direction * 90}deg` } as CSSProperties}
-              onAnimationEnd={finishMove}
-            >
-              {movingPieces}
-            </div>
-          )}
-        </div>
+    <div className="status-cube-view" data-paused={paused || undefined} aria-hidden="true">
+      <div className="status-cube-model" style={{ animationDirection: direction }}>
+        {stillPieces}
+        {turn && (
+          <div
+            className="status-cube-turn"
+            style={{ '--cube-axis': ROTATION_AXES[turn.axis], '--cube-angle': `${turn.direction * 90}deg` } as CSSProperties}
+            onAnimationEnd={finishTurn}
+          >
+            {movingPieces}
+          </div>
+        )}
       </div>
     </div>
   );
