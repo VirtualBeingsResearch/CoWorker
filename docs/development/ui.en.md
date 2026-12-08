@@ -40,6 +40,10 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 - The component guard checks direct layout reads inside effects, synchronous calls to common parent state setters, drafts populated on mount, and named child components defined during render. Reviewers still check indirect state writes and whether list keys stay stable as product data changes.
 - Use the composition guard for Enter and Escape. Focus rings use shared tokens. Web tracks input modality and the DSH plugin reads it from the host.
 
+## Status page cube
+
+The status page draws the 3×3×3 cube in CSS 3D. Each move turns one randomly selected layer by 90 degrees and keeps the resulting piece and sticker positions. The cube stays still when reduced motion is enabled.
+
 ## Verification
 
 ```bash

@@ -280,11 +280,13 @@ const exceptions = [
     '--web-shadow-ink: #000',
     '--web-qr-paper: #fff',
     '--web-qr-edge: #f4f7f5',
-    '--web-snow: #fff',
-    '--web-snow-soft: #eef6ff',
-    '--web-snow-shade: #c6dcf5',
-    '--web-snow-ink: #25324d',
-    '--web-snow-blush: #ff9fb8',
+    '--web-cube-shell: #262936',
+    '--web-cube-cream: #f9f2df',
+    '--web-cube-yellow: #f2c76b',
+    '--web-cube-red: #df7769',
+    '--web-cube-orange: #e99b55',
+    '--web-cube-green: #57b18b',
+    '--web-cube-blue: #689ee0',
   ].map((declaration) => `color: ${web}web-foundation.css > :root > ${declaration}`),
   // CSS @property initial values must be computationally independent of tokens.
   `color: ${web}status/identity-card.css > @property --active-color > initial-value: oklch(76% 0.14 28)`,
@@ -294,6 +296,9 @@ const exceptions = [
   `hairline: ${web}admin/styles/memory-and-logs.css > .tree-node-detail > p > border-left: 2px solid color-mix(in oklch, var(--admin-vital) 42%, var(--admin-line))`,
   `hairline: ${web}admin/styles/runtime.css > .bubble-record.child > border-left: 2px solid color-mix(in oklch, var(--admin-sky) 42%, var(--admin-line))`,
   `hairline: ${web}admin/styles/usage-analytics.css > .usage-attention article > border-left: 3px solid var(--admin-line)`,
+  // The cube's decorative bevels scale with the piece and sticker sizes.
+  `radius: ${web}status/status-cube.css > .status-cube-face > border-radius: 5%`,
+  `radius: ${web}status/status-cube.css > .status-cube-face[data-sticker]::after > border-radius: 9%`,
   // Decorative asymmetry in the animated orbit and watermark artwork.
   ...[
     ['access.css', '.login-sigil i', '44% 56% 58% 42%'],

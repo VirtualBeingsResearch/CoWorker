@@ -26,12 +26,14 @@
   /* The QR stage keeps its light quiet zone in both color schemes. */
   --web-qr-paper: #fff;
   --web-qr-edge: #f4f7f5;
-  /* The snow sprite stays snow-white in both color schemes. */
-  --web-snow: #fff;
-  --web-snow-soft: #eef6ff;
-  --web-snow-shade: #c6dcf5;
-  --web-snow-ink: #25324d;
-  --web-snow-blush: #ff9fb8;
+  /* The cube's six sticker colors stay distinct in both color schemes. */
+  --web-cube-shell: #262936;
+  --web-cube-cream: #f9f2df;
+  --web-cube-yellow: #f2c76b;
+  --web-cube-red: #df7769;
+  --web-cube-orange: #e99b55;
+  --web-cube-green: #57b18b;
+  --web-cube-blue: #689ee0;
   --font-display: 'MiSans VF', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   --font-body: 'MiSans VF', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   --font-meta: 'MiSans VF', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;

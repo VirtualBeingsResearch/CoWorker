@@ -30,7 +30,7 @@ import { useRuntimeLogStream } from './hooks/useRuntimeLogStream';
 import { useStatus } from './hooks/useStatus';
 import { useProfile } from './hooks/useProfile';
 import { activityStateFromEvents, type ActivityState } from './lib/runtimeFeed';
-import { LifeformAvatar } from './status/LifeformAvatar';
+import { StatusCube } from './status/StatusCube';
 import {
   USAGE_SCOPE_LABELS,
   USAGE_WINDOWS,
@@ -115,6 +115,7 @@ function App() {
                 profile={profile}
                 error={error}
                 activity={activity}
+                visible={!flipped}
                 communicationToken={communicationToken}
                 onCommunicationTokenChange={setCommunicationToken}
                 onFlip={flip}
@@ -233,6 +234,7 @@ function IdentityPage({
   profile,
   error,
   activity,
+  visible,
   communicationToken,
   onCommunicationTokenChange,
   onFlip,
@@ -242,6 +244,7 @@ function IdentityPage({
   profile: ProfileInfo;
   error: string | null;
   activity: ActivityState;
+  visible: boolean;
   communicationToken: string;
   onCommunicationTokenChange: (token: string) => void;
   onFlip: () => void;
@@ -291,7 +294,7 @@ function IdentityPage({
 
       <div className="id-body">
         <div className="id-left">
-          <LifeformAvatar activity={activity} label={t('雪精灵表情：{{state}}', { state: t(currentState.name) })} />
+          <StatusCube visible={visible} label={t('三阶魔方')} />
         </div>
 
         <div className="id-right">
