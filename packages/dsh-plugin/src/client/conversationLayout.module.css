@@ -1,13 +1,11 @@
 :where(.scope) {
   :global(.cwim):global(.cwi-shell) {
+    --cw-master-detail-master-track: minmax(13rem, 18rem);
     container: cow-im / inline-size;
-    display: grid;
-    grid-template-columns: minmax(13rem, 18rem) minmax(0, 1fr);
     overflow: hidden;
   }
   :global(.cwi-list-pane),
   :global(.cwi-main) {
-    min-inline-size: 0;
     min-block-size: 0;
   }
   :global(.cwi-list-pane) {

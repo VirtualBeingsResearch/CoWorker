@@ -3,36 +3,42 @@ import { useEffect, useRef } from 'react'
 type AccessibleName = { label: string; labelledBy?: never } | { label?: never; labelledBy: string }
 
 /** CSS handles overflow. The DOM measurement only gives keyboard users access to actual overflow. */
-export function useScrollableRegion({ label, labelledBy }: AccessibleName) {
-  const viewport = useRef<HTMLDivElement>(null)
-  const content = useRef<HTMLTableElement>(null)
+export function useScrollableRegion<
+  Viewport extends HTMLElement = HTMLDivElement,
+  Content extends HTMLElement = HTMLTableElement,
+>({ label, labelledBy }: AccessibleName, axis: 'horizontal' | 'both' = 'horizontal') {
+  const viewport = useRef<Viewport>(null)
+  const content = useRef<Content>(null)
 
   useEffect(() => {
-    const element = viewport.current
-    if (!element || !content.current) return
+    const scroller = viewport.current
+    if (!scroller || !content.current) return
+    const element = scroller
 
-    function update(scroller: HTMLDivElement) {
-      const overflowing = scroller.scrollWidth > scroller.clientWidth
+    function update() {
+      const overflowing =
+        element.scrollWidth > element.clientWidth ||
+        (axis === 'both' && element.scrollHeight > element.clientHeight)
       if (overflowing) {
-        scroller.setAttribute('tabindex', '0')
-        scroller.setAttribute('role', 'region')
+        element.setAttribute('tabindex', '0')
+        element.setAttribute('role', 'region')
       } else {
-        scroller.removeAttribute('tabindex')
-        scroller.removeAttribute('role')
+        element.removeAttribute('tabindex')
+        element.removeAttribute('role')
       }
-      if (overflowing && label) scroller.setAttribute('aria-label', label)
-      else scroller.removeAttribute('aria-label')
-      if (overflowing && labelledBy) scroller.setAttribute('aria-labelledby', labelledBy)
-      else scroller.removeAttribute('aria-labelledby')
+      if (overflowing && label) element.setAttribute('aria-label', label)
+      else element.removeAttribute('aria-label')
+      if (overflowing && labelledBy) element.setAttribute('aria-labelledby', labelledBy)
+      else element.removeAttribute('aria-labelledby')
     }
 
-    update(element)
+    update()
     if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => update(element))
+    const observer = new ResizeObserver(update)
     observer.observe(element)
     observer.observe(content.current)
     return () => observer.disconnect()
-  }, [label, labelledBy])
+  }, [axis, label, labelledBy])
 
   return { viewport, content }
 }

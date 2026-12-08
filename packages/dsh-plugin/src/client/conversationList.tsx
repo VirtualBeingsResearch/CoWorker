@@ -1,4 +1,5 @@
-import { Button, EmptyState, Input, LoadingState } from '@coworker/ui/primitives'
+import { Button, EmptyState, LoadingState, SearchField } from '@coworker/ui/primitives'
+import { MasterDetailPane } from '@coworker/ui/patterns'
 import { useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { ConversationRowControls, type ConversationActions } from './conversationActions.js'
 import {
@@ -133,7 +134,7 @@ export function ConversationList({
     )
   }
   return (
-    <aside className="cwi-list-pane" aria-label={t('conversations.title')}>
+    <MasterDetailPane as="aside" className="cwi-list-pane" aria-label={t('conversations.title')}>
       <header className="cwi-list-head">
         <div className="cwi-list-title">
           <h1 tabIndex={-1}>{t('conversations.title')}</h1>
@@ -147,15 +148,14 @@ export function ConversationList({
             {t(refreshing ? 'refreshing' : 'refresh')}
           </Button>
         </div>
-        <Input
+        <SearchField
           ref={searchRef}
           className="cwi-search"
-          type="search"
           autoComplete="off"
           aria-label={t('conversations.search')}
           placeholder={t('conversations.search')}
           value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
+          onChange={setQuery}
         />
         <div className="cwi-tool-groups">
           <nav className="cwi-actions" aria-label={t('conversations.tools')}>
@@ -284,6 +284,6 @@ export function ConversationList({
           </div>
         )}
       </nav>
-    </aside>
+    </MasterDetailPane>
   )
 }

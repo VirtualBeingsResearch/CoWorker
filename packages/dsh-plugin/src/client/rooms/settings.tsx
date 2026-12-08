@@ -1,4 +1,4 @@
-import { Button, Input, Select, Textarea } from '@coworker/ui/primitives'
+import { Button, DisclosureRow, Input, JsonTree, Select, Textarea } from '@coworker/ui/primitives'
 import { useEffect, useRef, useState, type Ref } from 'react'
 import { Board } from './board.js'
 import { ChildSpaceBinding } from './spaceManagement.js'
@@ -147,8 +147,7 @@ function MigrationRecovery({
   const [pending, setPending] = useState(false)
   if (!peers.length) return null
   return (
-    <details className="cwr-card">
-      <summary>{t('rooms.settings.recover')}</summary>
+    <DisclosureRow className="cwr-card" summary={t('rooms.settings.recover')}>
       <form
         className="cwr-stack"
         onSubmit={async (event) => {
@@ -189,7 +188,7 @@ function MigrationRecovery({
           {t(pending ? 'rooms.working' : 'rooms.settings.recover')}
         </Button>
       </form>
-    </details>
+    </DisclosureRow>
   )
 }
 
@@ -266,8 +265,11 @@ export function Migration({
   }
 
   return (
-    <details className="cwr-card" data-room-migration="">
-      <summary>{t('rooms.settings.migrate')}</summary>
+    <DisclosureRow
+      className="cwr-card"
+      summary={t('rooms.settings.migrate')}
+      data-room-migration=""
+    >
       <div className="cwr-stack">
         <p className="cwim-muted">{t('rooms.settings.migrateHelp')}</p>
         {remote && <p className="cwim-muted">{t('rooms.settings.migrateRemote')}</p>}
@@ -314,7 +316,7 @@ export function Migration({
           />
         )}
       </div>
-    </details>
+    </DisclosureRow>
   )
 }
 
@@ -536,7 +538,7 @@ export function Extensions({ room, t, action }: SettingsProps) {
                   <strong>
                     <bdi>{key}</bdi>
                   </strong>
-                  <pre>{JSON.stringify(entry.data, null, 2)}</pre>
+                  <JsonTree label={key} value={entry.data} />
                   {write && (
                     <Confirm
                       label={t('rooms.delete')}
@@ -587,8 +589,7 @@ export function Extensions({ room, t, action }: SettingsProps) {
         </p>
       )}
       {room.role === 'owner' && (
-        <details className="cwr-card">
-          <summary>{t('rooms.ext.configure')}</summary>
+        <DisclosureRow className="cwr-card" summary={t('rooms.ext.configure')}>
           <form
             className="cwr-stack"
             onSubmit={(event) => {
@@ -628,7 +629,7 @@ export function Extensions({ room, t, action }: SettingsProps) {
               {t('rooms.save')}
             </Button>
           </form>
-        </details>
+        </DisclosureRow>
       )}
     </div>
   )

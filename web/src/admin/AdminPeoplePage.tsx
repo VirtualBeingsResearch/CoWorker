@@ -1,7 +1,8 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { useState, useEffect } from 'react';
 import { RefreshCw, Search, X, Plus, Check, ChevronRight, Pencil, FileText, Save, SlidersHorizontal, Trash2, Users } from 'lucide-react';
-import { Button, Input, Select } from '@coworker/ui/primitives';
+import { Button, Input, SearchField, Select } from '@coworker/ui/primitives';
+import { MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns';
 import type { Json } from './settings/types';
 import { t } from '../i18n/admin';
 import { LineNumberTextarea } from './LineNumberTextarea';
@@ -186,10 +187,25 @@ export function PeopleView() {
   return <div className="page-stack">
     <Panel title="人物目录" note="人物是跨信道的「关系」：同一真人的多个地址绑定到一个 person_id；画像由搭档在对话中维护。" className="people-panel" action={<Button variant="outline" size="sm" className="ghost mini" disabled={people.loading} onClick={() => void people.reload()}><RefreshCw size={14} />{t('重新读取')}</Button>}>
       {error && <div className="notice error">{error}</div>}
-      <div className="people-workbench">
-        <aside className="people-directory">
+      <MasterDetailLayout className="people-workbench">
+        <MasterDetailPane as="aside" className="people-directory">
           <div className="people-directory-tools">
-            <div className="person-search"><Search size={15} aria-hidden="true" /><input type="search" aria-label={t('搜索人物')} value={personQuery} onChange={event => setPersonQuery(event.target.value)} placeholder={t('搜索人物')} />{personQuery && <button type="button" className="person-search-clear" aria-label={t('清空搜索')} title={t('清空')} onClick={() => setPersonQuery('')}><X size={13} /></button>}</div>
+            <SearchField
+              aria-label={t('搜索人物')}
+              value={personQuery}
+              onChange={setPersonQuery}
+              placeholder={t('搜索人物')}
+              decoration={{
+                className: 'person-search',
+                icon: <Search size={15} aria-hidden="true" />,
+                clear: {
+                  label: t('清空搜索'),
+                  title: t('清空'),
+                  className: 'person-search-clear',
+                  icon: <X size={13} aria-hidden="true" />,
+                },
+              }}
+            />
             <button type="button" className={`person-add-toggle${addingPerson ? ' active' : ''}`} aria-expanded={addingPerson} aria-controls="person-create-form" aria-label={t('添加人物')} title={t('添加人物')} onClick={() => setAddingPerson(open => !open)}><Plus size={16} /></button>
           </div>
           {addingPerson && <div className="person-create" id="person-create-form">
@@ -205,8 +221,8 @@ export function PeopleView() {
               <ChevronRight size={15} />
             </button>;
           })}</div>}
-        </aside>
-        <section className="person-detail">
+        </MasterDetailPane>
+        <MasterDetailPane as="section" className="person-detail">
           {selectedPerson ? <>
             <header className="person-profile-head">
               <span className="person-avatar large">{personInitial(selectedPerson)}</span>
@@ -239,8 +255,8 @@ export function PeopleView() {
               </div>
             </details>
           </> : <div className="person-detail-empty"><Users size={28} /><b>{t('选择一个人物')}</b><p>{t('在左侧选择人物后，这里会显示名称、联系地址和画像。')}</p></div>}
-        </section>
-      </div>
+        </MasterDetailPane>
+      </MasterDetailLayout>
     </Panel>
   </div>;
 }

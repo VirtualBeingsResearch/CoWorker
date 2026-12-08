@@ -1,8 +1,8 @@
 /* ── 通信录（People） ── */
 .people-panel { max-width: 1180px; }
 .people-panel > .notice { margin-bottom: 14px; }
-.people-workbench { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); min-height: 620px; overflow: hidden; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-md); background: var(--admin-surface); }
-.people-directory { display: flex; min-width: 0; flex-direction: column; padding: 14px; border-right: var(--cw-hairline-width) solid var(--admin-line); background: var(--admin-paper); }
+.people-workbench { --cw-master-detail-master-track: minmax(220px, 280px); min-height: 620px; overflow: hidden; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-md); background: var(--admin-surface); }
+.people-directory { display: flex; flex-direction: column; padding: 14px; border-right: var(--cw-hairline-width) solid var(--admin-line); background: var(--admin-paper); }
 .people-directory-tools { display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: center; gap: 7px; margin-bottom: 13px; }
 .person-search { display: flex; min-width: 0; min-height: 40px; align-items: center; gap: 7px; padding: 0 7px 0 10px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-sm); color: var(--admin-muted); background: var(--admin-surface); transition: border-color .16s ease, box-shadow .16s ease, background .16s ease; }
 .person-search:focus-within { border-color: var(--admin-vital); background: var(--admin-surface); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); }
@@ -46,7 +46,7 @@
 .person-directory-empty { padding: 22px 10px; color: var(--admin-muted); font-size: 10px; line-height: 1.55; text-align: center; }
 .person-directory-empty.searched { display: grid; place-items: center; gap: 7px; }
 .person-directory-empty.searched svg { color: var(--admin-vital); }
-.person-detail { min-width: 0; padding: 22px; }
+.person-detail { padding: 22px; }
 .person-profile-head { display: flex; align-items: center; gap: 14px; padding-bottom: 20px; }
 .person-identity-copy { flex: 1; min-width: 0; }
 .person-name-display { display: flex; align-items: center; gap: 10px; }

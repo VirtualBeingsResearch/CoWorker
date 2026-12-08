@@ -151,7 +151,7 @@ it.skipIf(!ready)(
 )
 
 it.skipIf(!ready)(
-  'focuses the direct chat heading when its already selected conversation is opened again',
+  'preserves the desktop split, narrow back navigation, and focus when reopening the selected chat',
   async () => {
     const { host, artifact } = await compileSlots()
     const browser = await chromium.launch({ executablePath: chromium.executablePath() })
@@ -176,11 +176,34 @@ it.skipIf(!ready)(
       })
       await page.addScriptTag({ content: host })
       await page.addScriptTag({ content: artifact })
+      const shell = page.locator('.cwi-shell')
+      const directory = shell.locator('.cwi-list-pane')
+      const detail = shell.locator('.cwi-main')
+      await directory.waitFor()
+      expect(await shell.evaluate((element: Element) => getComputedStyle(element).display)).toBe(
+        'grid',
+      )
+      const bounds = await Promise.all([directory.boundingBox(), detail.boundingBox()])
+      expect(bounds[0]!.width).toBe(288)
+      expect(bounds[1]!.x).toBe(bounds[0]!.x + bounds[0]!.width)
+
+      await page.setViewportSize({ width: 390, height: 800 })
+      await detail.waitFor({ state: 'hidden' })
+      expect(await directory.isVisible()).toBe(true)
       const heading = page.getByRole('heading', { name: 'Fixture peer' })
-      await page.locator('.cwi-row-button').filter({ hasText: 'Fixture peer' }).click()
+      const selected = page.locator('.cwi-row-button').filter({ hasText: 'Fixture peer' })
+      await selected.click()
+      await directory.waitFor({ state: 'hidden' })
       const headingFocused = () =>
         heading.evaluate((element: Element) => element === document.activeElement)
       await expect.poll(headingFocused).toBe(true)
+      await shell.locator('.cwi-back').click()
+      await detail.waitFor({ state: 'hidden' })
+      await expect
+        .poll(() => selected.evaluate((node: Element) => node === document.activeElement))
+        .toBe(true)
+
+      await page.setViewportSize({ width: 1080, height: 800 })
       await page.locator('.cwi-row-more').press('ArrowDown')
       const open = page.getByRole('menuitem', { name: 'conversations.open' })
       await expect

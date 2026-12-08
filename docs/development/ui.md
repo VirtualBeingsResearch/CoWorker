@@ -20,6 +20,7 @@ Web 使用自身的颜色偏好和语义 Token。插件通过 `dsh-host.css` 继
 - `name` 将实际值写入 `FormData`，`required` 参与原生表单校验。禁用项可以显示当前状态并从键盘浏览中跳过。操作完成后通过 `triggerRef` 恢复焦点。
 - 任意模型 ID 等自由文本使用 `EditableCombobox`。调用方提供展开按钮和空状态的文案。需要多选的邀请和提及使用复选框组。
 - `SegmentedTabs` 关联标签与面板，支持方向键、Home 和 End，可选择切换焦点时自动激活，或由 Enter 和 Space 激活。
+- `SearchField` 保留输入法组合中的文字，在组合结束后更新搜索结果。`FilterBar` 与 `Pill` 通过按下状态表示筛选选项，`Tag` 用于只读标签。
 
 ## 设置与消息
 
@@ -27,6 +28,7 @@ Web 使用自身的颜色偏好和语义 Token。插件通过 `dsh-host.css` 继
 - `CopyableField` 提供可选中的只读值和复制操作。调用方负责剪贴板访问和反馈。`DangerZone` 将高风险操作放在独立区域，`ConfirmDialog` 默认聚焦取消按钮，可以在操作进行时禁用操作和 Escape。
 - `ChatComposer`、`MessageBubble`、`AttachmentStrip` 和 `TimelineFeed` 共享输入、消息与附件展示和具名日志滚动区。草稿、发送重试、提及与已读状态由所属页面管理。
 - `KeyValueList` 用原生描述列表关联字段名与字段值，支持对齐行和卡片布局。
+- `MasterDetailLayout` 提供双栏网格与可收缩列。页面负责断点、滚动与窄屏返回。`DisclosureRow` 使用原生折叠交互。`CodeSurface` 展示可选中文本，`JsonTree` 支持按需展开 JSON 分支。内容溢出时，这两个组件提供可用键盘聚焦的具名滚动区。
 - `Switch` 保留原生复选框的表单行为。`SegmentedControl` 用原生单选按钮表示同一组中的有限选项。`CodeEditorField` 接收受控文本和由页面提供的行数摘要。
 - `DataTable` 用原生表格呈现结构化行，支持行表头和排序标记。页面负责排序和数据获取。表格横向溢出时，键盘用户可以聚焦并滚动表格区域。
 

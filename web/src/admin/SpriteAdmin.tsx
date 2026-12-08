@@ -32,7 +32,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { KeyValueList } from '@coworker/ui/patterns';
+import { KeyValueList, MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns';
 import { Button, EditableCombobox, IconButton, Input, Textarea, Tooltip, Select, type EditableComboboxOption } from '@coworker/ui/primitives';
 import { Loading, Panel, api, useLoad, useUrlParam } from './primitives';
 import {
@@ -291,8 +291,8 @@ export function SpritesPage() {
         )}</Tooltip>
       </div>}
     >
-      {list.loading && !list.data ? <Loading error={list.error} /> : <div className="people-workbench">
-        <aside className="people-directory">
+      {list.loading && !list.data ? <Loading error={list.error} /> : <MasterDetailLayout className="people-workbench">
+        <MasterDetailPane as="aside" className="people-directory">
           <div className="person-search">
             <Search size={14} aria-hidden="true" />
             <input aria-label={t('搜索精灵')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索名字或职责')} />
@@ -325,9 +325,9 @@ export function SpritesPage() {
               </button>;
             }) : <div className="sprite-directory-empty">{t(sprites.length ? '没有匹配的精灵' : '还没有精灵')}</div>}
           </div>
-        </aside>
+        </MasterDetailPane>
 
-        <section className="person-detail sprite-detail">
+        <MasterDetailPane as="section" className="person-detail sprite-detail">
           {creating ? (
             <SpriteCreateForm
               draft={draft}
@@ -356,8 +356,8 @@ export function SpritesPage() {
               onRefresh={refreshAll}
             />
           )}
-        </section>
-      </div>}
+        </MasterDetailPane>
+      </MasterDetailLayout>}
     </Panel>
   </div>;
 }

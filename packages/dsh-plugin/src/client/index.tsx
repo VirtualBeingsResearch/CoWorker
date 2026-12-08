@@ -1,4 +1,10 @@
-import { ChatComposer, ChatMessageText, TimelineFeed } from '@coworker/ui/patterns'
+import {
+  ChatComposer,
+  ChatMessageText,
+  MasterDetailLayout,
+  MasterDetailPane,
+  TimelineFeed,
+} from '@coworker/ui/patterns'
 import { Button, Textarea, ToastProvider, useToast } from '@coworker/ui/primitives'
 import {
   useCallback,
@@ -846,7 +852,8 @@ function ImWorkspace({
   }
 
   return (
-    <section
+    <MasterDetailLayout
+      as="section"
       className="cwim cwi-shell"
       data-mobile-view={mobileView}
       data-has-call={showCallBar || undefined}
@@ -925,7 +932,7 @@ function ImWorkspace({
         }
         onRefresh={refreshAll}
       />
-      <div className="cwi-main">
+      <MasterDetailPane className="cwi-main">
         <div className="cwi-mobile-bar">
           <Button
             ref={backRef}
@@ -1146,8 +1153,8 @@ function ImWorkspace({
             )}
           </div>
         )}
-      </div>
-    </section>
+      </MasterDetailPane>
+    </MasterDetailLayout>
   )
 }
 

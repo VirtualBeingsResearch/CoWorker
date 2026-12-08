@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import { DataTable } from '@coworker/ui/patterns';
+import { DataTable, FilterBar } from '@coworker/ui/patterns';
 import {
   Activity,
   ArrowUpRight,
@@ -358,13 +358,18 @@ function TrendMetricToggle({
   onChange: (metric: UsageTrendMetric) => void;
 }) {
   if (!currencies.length) return null;
-  return <div className="usage-trend-metric-toggle" role="group" aria-label={t('趋势指标')}>
-    <button type="button" className={metric === 'tokens' ? 'active' : ''} aria-pressed={metric === 'tokens'} onClick={() => onChange('tokens')}>Token</button>
-    {currencies.map(currency => {
-      const value = `currency:${currency}` as UsageTrendMetric;
-      return <button type="button" className={metric === value ? 'active' : ''} aria-pressed={metric === value} onClick={() => onChange(value)} key={currency}>{currency}</button>;
-    })}
-  </div>;
+  return <FilterBar<UsageTrendMetric>
+    className="usage-trend-metric-toggle"
+    label={t('趋势指标')}
+    activeClassName="active"
+    appearance="inherit"
+    value={metric}
+    options={[
+      { value: 'tokens', label: 'Token' },
+      ...currencies.map(currency => ({ value: `currency:${currency}` as const, label: currency })),
+    ]}
+    onChange={onChange}
+  />;
 }
 
 function IntradayTrend({
@@ -853,27 +858,23 @@ export function AdminUsageAnalytics({
       </div>
       <div className="usage-scope-filter">
         <span>{t('职责范围')}</span>
-        <div role="group" aria-label={t('按职责筛选统计')}>
-          <button
-            type="button"
-            className={scopeKey === 'all' ? 'active' : ''}
-            aria-pressed={scopeKey === 'all'}
-            onClick={() => {
-              setScopeKey('all');
-              setSelectedIntradayStart('');
-            }}
-          >{t('全部')}</button>
-          {scopeOptions.map(name => <button
-            type="button"
-            className={scopeKey === name ? 'active' : ''}
-            aria-pressed={scopeKey === name}
-            onClick={() => {
-              setScopeKey(name);
-              setSelectedIntradayStart('');
-            }}
-            key={name}
-          ><i className={usageScopeClassName(name)} />{t(USAGE_SCOPE_LABELS[name] || name)}</button>)}
-        </div>
+        <FilterBar
+          label={t('按职责筛选统计')}
+          activeClassName="active"
+          appearance="inherit"
+          value={scopeKey}
+          options={[
+            { value: 'all', label: t('全部') },
+            ...scopeOptions.map(name => ({
+              value: name,
+              label: <><i className={usageScopeClassName(name)} />{t(USAGE_SCOPE_LABELS[name] || name)}</>,
+            })),
+          ]}
+          onChange={name => {
+            setScopeKey(name);
+            setSelectedIntradayStart('');
+          }}
+        />
         <small>{t('指标、趋势、模型与执行明细会一起切换')}</small>
       </div>
       {rangePickerOpen && <form className="usage-date-range" onSubmit={applySelectedRange}>

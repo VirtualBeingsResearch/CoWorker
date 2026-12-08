@@ -1,5 +1,5 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
-import { Button, Input, Textarea } from '@coworker/ui/primitives';
+import { Button, CodeSurface, DisclosureRow, Input, Textarea } from '@coworker/ui/primitives';
 import { useState, useEffect, useRef, FormEvent, useMemo, useCallback } from 'react';
 import { MessagesSquare, Database, Orbit, Brain, Wrench, ShieldCheck, RefreshCw, Plus, Fingerprint, Trash2, FileText, ArchiveRestore, Activity, RotateCcw, CircleGauge, Search, X, ChevronRight, SlidersHorizontal, Pencil } from 'lucide-react';
 import type { Json } from './settings/types';
@@ -176,10 +176,19 @@ function MemoryMessage({ message, index, defaultOpen = false, coworkerName = '' 
     : message.tool_calls?.length
       ? t('{{count}} 个工具调用', { count: message.tool_calls.length })
       : message.stop_reason || '';
-  return <details className={'short-message role-' + message.role} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><span className="message-index">{String(index + 1).padStart(2, '0')}</span><span className="message-summary-copy"><b>{role}</b><small>{formatDateTime(message.timestamp)}{' · '}{sourceName}{usage}</small><em className="message-preview">{memoryPreview(message)}</em></span><i>{summaryState}</i></summary>
-    <div className="short-message-body"><pre>{memoryContentText(message.content)}</pre>{open && <MemoryImageGallery content={message.content} />}{message.reasoning_content && <section className="message-reasoning"><b><Brain size={12} />{t('思考')}</b><pre>{message.reasoning_content}</pre></section>}{message.tool_calls?.length > 0 && <section className="message-tool-section"><b><Wrench size={12} />{t('工具调用')}</b><div className="message-tools">{message.tool_calls.map((call: Json) => <details className="tool-exchange" key={call.id || call.name} open><summary><span><Wrench size={11} />{call.name}</span><small>{'result' in call ? t('已返回') : t('等待结果')}</small></summary><div><label>{t('参数')}</label><pre>{memoryDetailText(call.arguments)}</pre><label>{t('结果')}</label><pre>{'result' in call ? memoryDetailText(call.result) : t('尚未返回结果')}</pre>{open && <MemoryImageGallery content={call.result} />}</div></details>)}</div></section>}{message.recalled_memory_ids?.length > 0 && <p>{t('召回长期记忆：')} {message.recalled_memory_ids.join(' · ')}</p>}{message.tool_call_id && <p>{t('工具调用 ID：')} {message.tool_call_id}</p>}</div>
-  </details>;
+  return <DisclosureRow className={'short-message role-' + message.role} open={open} onToggle={event => setOpen(event.currentTarget.open)} summary={
+    <><span className="message-index">{String(index + 1).padStart(2, '0')}</span><span className="message-summary-copy"><b>{role}</b><small>{formatDateTime(message.timestamp)}{' · '}{sourceName}{usage}</small><em className="message-preview">{memoryPreview(message)}</em></span><i>{summaryState}</i></>
+  }>
+    <div className="short-message-body"><pre>{memoryContentText(message.content)}</pre>{open && <MemoryImageGallery content={message.content} />}{message.reasoning_content && <section className="message-reasoning"><b><Brain size={12} />{t('思考')}</b><pre>{message.reasoning_content}</pre></section>}{message.tool_calls?.length > 0 && <section className="message-tool-section"><b><Wrench size={12} />{t('工具调用')}</b><div className="message-tools">{message.tool_calls.map((call: Json) => <DisclosureRow className="tool-exchange" key={call.id || call.name} open summary={<><span><Wrench size={11} />{call.name}</span><small>{'result' in call ? t('已返回') : t('等待结果')}</small></>}>
+      <div>
+        <label>{t('参数')}</label>
+        <CodeSurface label={t('参数')} text={memoryDetailText(call.arguments)} />
+        <label>{t('结果')}</label>
+        <CodeSurface label={t('结果')} text={'result' in call ? memoryDetailText(call.result) : t('尚未返回结果')} />
+        {open && <MemoryImageGallery content={call.result} />}
+      </div>
+    </DisclosureRow>)}</div></section>}{message.recalled_memory_ids?.length > 0 && <p>{t('召回长期记忆：')} {message.recalled_memory_ids.join(' · ')}</p>}{message.tool_call_id && <p>{t('工具调用 ID：')} {message.tool_call_id}</p>}</div>
+  </DisclosureRow>;
 }
 
 function MemoryTreeNode({ node, depth = 0 }: { node: Json; depth?: number }) {

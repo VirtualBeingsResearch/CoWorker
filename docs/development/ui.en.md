@@ -20,6 +20,7 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 - `name` includes the actual value in `FormData`, and `required` participates in native form validation. Disabled options can represent the current value and are skipped during keyboard navigation. Use `triggerRef` to restore focus after an operation.
 - Use `EditableCombobox` for free text such as custom model IDs. Callers provide the toggle and empty-state copy. Use checkbox groups for invitations and mentions that allow multiple choices.
 - `SegmentedTabs` links tabs and panels. Use Arrow keys, Home, and End to move focus. Tabs can activate with focus or on Enter and Space.
+- `SearchField` shows unfinished IME text and updates the search when composition ends. `FilterBar` uses `Pill` buttons with a pressed state. Use `Tag` for read-only labels.
 
 ## Settings and messages
 
@@ -27,6 +28,7 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 - `CopyableField` renders a selectable read-only value and a copy action. The caller owns clipboard access and feedback. `DangerZone` groups high-impact actions. `ConfirmDialog` focuses Cancel first and can disable actions and Escape while a request is pending.
 - `ChatComposer`, `MessageBubble`, `AttachmentStrip`, and `TimelineFeed` share input, message and attachment presentation, and a named scrolling log. Each page manages drafts, retries, mentions, and read state.
 - `KeyValueList` associates field names and values with native description list markup. It supports aligned rows and a card layout.
+- `MasterDetailLayout` provides a two-column grid with columns that can shrink. The page owns breakpoints, scrolling, and narrow-screen back navigation. `DisclosureRow` uses native disclosure behavior. `CodeSurface` keeps text selectable, and `JsonTree` expands branches on demand. Overflowing content in either component becomes a named region that keyboard users can focus and scroll.
 - `Switch` preserves native checkbox form behavior. `SegmentedControl` uses native radios for a group of finite choices. `CodeEditorField` accepts controlled text and a line summary provided by the page.
 - `DataTable` renders structured rows with native table semantics, row headers, and sort indicators. The page owns sorting and data fetching. When a table overflows horizontally, keyboard users can focus and scroll its viewport.
 

@@ -170,7 +170,7 @@
 .source-schema code { color: var(--admin-vital); font: 9px var(--admin-data); }
 .source-schema > i { width: 1px; height: 13px; margin: 0 2px; background: var(--admin-line); }
 .source-schema p { overflow: hidden; margin: 0; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
-.source-schema kbd { margin-left: auto; padding: 3px 6px; border: var(--cw-hairline-width) solid var(--admin-line); border-bottom-width: 2px; border-radius: var(--cw-radius-xs); color: var(--admin-muted); background: var(--admin-paper); font: 8px var(--admin-data); white-space: nowrap; }
+.source-schema kbd { margin-inline-start: auto; }
 .source-editor { flex: 1; width: 100%; min-height: 510px; padding: 22px 24px; border: 0; outline: 0; color: var(--admin-ink); background: color-mix(in oklch, var(--admin-paper) 35%, var(--admin-surface)); caret-color: var(--admin-vital); font: 13px/1.78 var(--admin-data); resize: vertical; tab-size: 2; }
 .source-editor:focus { background: var(--admin-surface); box-shadow: inset var(--cw-focus-ring-width) 0 var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); }
 .source-line-number-field { flex: 1; min-height: 510px; --line-number-font-size: 13px; --line-number-line-height: 23.14px; --line-number-padding-y: 22px; --line-number-padding-x: 24px; }
