@@ -32,9 +32,8 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { EditableCombobox } from './EditableCombobox';
-import type { EditableComboboxOption } from './comboboxOptions';
-import { Button, Input, Textarea, Select } from '@coworker/ui/primitives';
+import { KeyValueList } from '@coworker/ui/patterns';
+import { Button, EditableCombobox, IconButton, Input, Textarea, Tooltip, Select, type EditableComboboxOption } from '@coworker/ui/primitives';
 import { Loading, Panel, api, useLoad, useUrlParam } from './primitives';
 import {
   SPRITE_ID_PATTERN,
@@ -284,7 +283,12 @@ export function SpritesPage() {
           <span className={'sleeping' + (counts.sleeping ? '' : ' is-zero')}><i aria-hidden="true" />{t('休眠')} <b>{counts.sleeping}</b></span>
           <span className={'archived' + (counts.archived ? '' : ' is-zero')}><i aria-hidden="true" />{t('已归档')} <b>{counts.archived}</b></span>
         </div>
-        <button className="icon-btn" onClick={() => void refreshAll()} title={t('刷新精灵')} aria-label={t('刷新精灵')}><RefreshCw size={15} /></button>
+        <Tooltip content={t('刷新精灵')}>{({ onClick: dismissHint, ...hint }) => (
+          <IconButton {...hint} className="icon-btn" variant="ghost" aria-label={t('刷新精灵')} onClick={() => {
+            dismissHint();
+            void refreshAll();
+          }}><RefreshCw size={15} /></IconButton>
+        )}</Tooltip>
       </div>}
     >
       {list.loading && !list.data ? <Loading error={list.error} /> : <div className="people-workbench">
@@ -300,15 +304,14 @@ export function SpritesPage() {
           >
             {creating ? <X size={14} /> : <Plus size={14} />}{t(creating ? '取消新建' : '新建精灵')}
           </button>
-          <div className="person-list" role="listbox" aria-label={t('精灵列表')}>
+          <div className="person-list" role="group" aria-label={t('精灵列表')}>
             {visible.length ? visible.map(item => {
               const status = spriteStatus(item);
               const selected = !creating && item.manifest.id === activeId;
               const name = item.manifest.name || item.manifest.id;
               return <button
                 key={item.manifest.id}
-                role="option"
-                aria-selected={selected}
+                aria-pressed={selected}
                 title={`${name} · ${t(spriteStatusLabel(status))}`}
                 className={'person-row sprite-row' + (selected ? ' active' : '') + (status === 'archived' ? ' archived' : '')}
                 onClick={() => selectSprite(item.manifest.id)}
@@ -926,27 +929,21 @@ function SpriteOverview({
       </a>
     </div>
 
-    <dl className="sprite-facts">
-      <div><dt>{t('模型')}</dt><dd>{spriteModelLabel(detail)}</dd></div>
-      <div><dt>{t('认领宫殿')}</dt><dd>{manifest.palaces.length ? manifest.palaces.join(', ') : t('未指定')}</dd></div>
-      <div><dt>{t('工作目录')}</dt><dd><code>{manifest.workspace_path || t('继承主线')}</code></dd></div>
-      <div><dt>{t('创建时间')}</dt><dd>{formatDateTime(manifest.created_at)}</dd></div>
-      {manifest.name_meaning.trim() && (
-        <div className="sprite-fact-wide">
-          <dt>{t('名字寓意')}</dt>
-          <dd className="sprite-name-meaning">{manifest.name_meaning}</dd>
-        </div>
-      )}
-      {manifest.system_prompt_overlay.trim() && (
-        <div className="sprite-fact-wide">
-          <dt>
-            <span>{t('专属定位（Overlay）')}</span>
-            <a className="sprite-fact-link" href={identityHref}>{t('身份与提示词')}</a>
-          </dt>
-          <dd className="sprite-overlay-preview" title={manifest.system_prompt_overlay}>{manifest.system_prompt_overlay}</dd>
-        </div>
-      )}
-    </dl>
+    <KeyValueList className="sprite-facts" layout="cards" entries={[
+      { id: 'model', term: t('模型'), value: spriteModelLabel(detail) },
+      { id: 'palaces', term: t('认领宫殿'), value: manifest.palaces.length ? manifest.palaces.join(', ') : t('未指定') },
+      { id: 'workspace', term: t('工作目录'), value: <code>{manifest.workspace_path || t('继承主线')}</code> },
+      { id: 'created', term: t('创建时间'), value: formatDateTime(manifest.created_at) },
+      ...(manifest.name_meaning.trim() ? [{
+        id: 'name', className: 'sprite-fact-wide', term: t('名字寓意'),
+        value: manifest.name_meaning, valueClassName: 'sprite-name-meaning',
+      }] : []),
+      ...(manifest.system_prompt_overlay.trim() ? [{
+        id: 'overlay', className: 'sprite-fact-wide',
+        term: <><span>{t('专属定位（Overlay）')}</span><a className="sprite-fact-link" href={identityHref}>{t('身份与提示词')}</a></>,
+        value: manifest.system_prompt_overlay, valueClassName: 'sprite-overlay-preview', valueTitle: manifest.system_prompt_overlay,
+      }] : []),
+    ]} />
 
     <section className="sprite-section">
       <header className="sprite-section-head">

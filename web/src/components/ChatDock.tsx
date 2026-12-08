@@ -18,8 +18,9 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { Button, Input } from '@coworker/ui/primitives';
-import { ChatComposer, ChatMessageText } from '@coworker/ui/patterns';
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
+import { Button, ConnectionIndicator, Input, StateDot, Tag, type StateDotTone } from '@coworker/ui/primitives';
+import { AttachmentItem, AttachmentStrip, ChatComposer, MessageBubble } from '@coworker/ui/patterns';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
 import { getChatEventStreamUrl, getChatSprites, postMessage } from '../api/client';
 import type { ChatSpriteSummary } from '../api/types';
@@ -43,9 +44,18 @@ import {
   type InboundChatRoute,
 } from '../lib/chatTargets';
 import { t } from '../i18n/admin';
+import './ChatLauncher.css';
+import './ChatDock.css';
 
 type ChatRole = 'user' | 'assistant';
 type ConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+const connectionTones = {
+  idle: 'neutral',
+  connecting: 'accent',
+  connected: 'success',
+  reconnecting: 'warning',
+  error: 'danger',
+} satisfies Record<ConnectionState, StateDotTone>;
 
 type BubbleChatMeta = {
   id: string;
@@ -472,6 +482,7 @@ function SignalMark() {
 }
 
 export function ChatDock({ counterpartName }: { counterpartName: string }) {
+  const { guards: guardComposition } = useCompositionGuard();
   const [initialTarget] = useState(() => parseInitialChatTarget(window.location.search));
   const [profile, setProfile] = useState<ChatProfile>(() => readChatProfile());
   const [participantId, setParticipantId] = useState(() => participantIdFor(profile));
@@ -742,7 +753,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented || guardComposition(event)) return;
       if (isFullPage) {
         setIsFullPage(false);
         return;
@@ -752,7 +763,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFullPage, open]);
+  }, [guardComposition, isFullPage, open]);
 
   useEffect(() => {
     if (!open || !isFullPage) return;
@@ -833,7 +844,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   };
 
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     void sendMessage();
   };
@@ -987,7 +998,10 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
           <b>{sprite.name}</b>
           <small>{sprite.role || sprite.id}</small>
         </span>
-        <span className={`chat-status-dot ${sprite.status}`} aria-hidden="true" />
+        <StateDot
+          tone={sprite.status === 'active' ? 'success' : 'neutral'}
+          label={t(sprite.status === 'active' ? '活跃' : '休眠')}
+        />
         {(unreadCounts[target] || 0) > 0 && (
           <span className="chat-unread-pill">{unreadBadgeText(unreadCounts[target] || 0)}</span>
         )}
@@ -1033,7 +1047,10 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
               <b>{sprite.name}</b>
               <small>{sprite.role || sprite.id}</small>
             </span>
-            <span className={`chat-status-dot ${sprite.status}`} aria-hidden="true" title={t(sprite.status === 'active' ? '活跃' : '休眠')} />
+            <StateDot
+              tone={sprite.status === 'active' ? 'success' : 'neutral'}
+              label={t(sprite.status === 'active' ? '活跃' : '休眠')}
+            />
             {(unreadCounts[target] || 0) > 0 && (
               <span className="chat-unread-pill">{unreadBadgeText(unreadCounts[target] || 0)}</span>
             )}
@@ -1297,33 +1314,40 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                       ? message.actorName || message.actor
                       : '';
                     return (
-                      <article
+                      <MessageBubble
                         className={`msg ${message.role === 'user' ? 'user' : 'ai'}${bubbleReply ? ' bubble-reply' : ''}`}
                         key={message.id}
-                      >
-                        {speaker && <span className="chat-speaker-label">{speaker}</span>}
-                        {bubbleReply && (
-                          <span className="bubble-reply-label">
-                            <span aria-hidden="true">🫧</span>
-                            {t('泡泡直接回复')}
-                            <code title={bubble.id}>{bubble.id}</code>
-                          </span>
+                        text={content}
+                        header={<>
+                          {speaker && <span className="chat-speaker-label">{speaker}</span>}
+                          {bubbleReply && (
+                            <span className="bubble-reply-label">
+                              <span aria-hidden="true">🫧</span>
+                              {t('泡泡直接回复')}
+                              <code title={bubble.id}>{bubble.id}</code>
+                            </span>
+                          )}
+                          {message.connectionStatus && <span className="connection-status-label">
+                            <strong>{t(message.connectionStatus.channel === 'weixin' ? '微信 Claw 连接' : '信道连接')}</strong>
+                            <em>{t(message.connectionStatus.status)}</em>
+                          </span>}
+                        </>}
+                        attachments={!!message.attachments?.length && (
+                          <AttachmentStrip className="chat-message-images" layout="grid">
+                            {message.attachments.map((attachment, attachmentIndex) => {
+                              const source = `data:${attachment.mediaType};base64,${attachment.data}`;
+                              return (
+                                <AttachmentItem key={`${attachment.filename}-${attachmentIndex}`}>
+                                  <a href={source} target="_blank" rel="noreferrer" download={attachment.filename}>
+                                    <img src={source} alt={attachment.filename} loading="lazy" />
+                                    <small>{attachment.filename}</small>
+                                  </a>
+                                </AttachmentItem>
+                              );
+                            })}
+                          </AttachmentStrip>
                         )}
-                        {message.connectionStatus && <span className="connection-status-label">
-                          <strong>{t(message.connectionStatus.channel === 'weixin' ? '微信 Claw 连接' : '信道连接')}</strong>
-                          <em>{t(message.connectionStatus.status)}</em>
-                        </span>}
-                        {content && <ChatMessageText as="span">{content}</ChatMessageText>}
-                        {!!message.attachments?.length && <div className="chat-message-images">
-                          {message.attachments.map((attachment, attachmentIndex) => {
-                            const source = `data:${attachment.mediaType};base64,${attachment.data}`;
-                            return <a href={source} target="_blank" rel="noreferrer" download={attachment.filename} key={`${attachment.filename}-${attachmentIndex}`}>
-                              <img src={source} alt={attachment.filename} loading="lazy" />
-                              <small>{attachment.filename}</small>
-                            </a>;
-                          })}
-                        </div>}
-                      </article>
+                      />
                     );
                   })}
                   {pendingReplies > 0 && (
@@ -1343,16 +1367,16 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                   <div ref={endRef} />
                 </div>
 
-                <div className={`chat-tool chat-tool-${connection}`} role="status" aria-live="polite">
+                <div className="chat-tool" role="status" aria-live="polite">
                   <span className="chat-tool-statuses">
-                    <span className="tool-live"><i className="live-dot" aria-hidden="true" />{status}</span>
+                    <ConnectionIndicator tone={connectionTones[connection]} label={status} />
                     {activeBubble && (
-                      <span className="chat-bubble-live" title={activeBubble.id}>
-                        <span aria-hidden="true">{activeBubble.spriteName ? '✦' : '🫧'}</span>
+                      <Tag className="chat-bubble-live" tone="attention" title={activeBubble.id}>
+                        <span aria-hidden="true">{activeBubble.spriteName ? '✦ ' : '🫧 '}</span>
                         {activeBubble.spriteName
                           ? t('{{name}} 接手中', { name: activeBubble.spriteName })
                           : t('{{id}} 接管中', { id: activeBubble.id })}
-                      </span>
+                      </Tag>
                     )}
                   </span>
                   <span className="chat-session-note">{visibleConnectionDetail || t('回复通过 SSE 实时送达；界面副本保存在此浏览器。')}</span>

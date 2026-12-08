@@ -10,22 +10,31 @@ Web has its own color preference and semantic tokens. The plugin inherits the ho
 
 Pages provide an overlay mount point through `PortalProvider`. The plugin mount point unmounts with its slot. Overlays inside a native `dialog` mount inside the dialog to stay in the top layer and remain keyboard-focusable.
 
-- `Tooltip` adds a hint to an icon button that already has an accessible name. Use `HoverCard` for read-only previews. It opens on hover or button activation and closes with Escape.
+- Pair `IconButton` with an accessible name and a visible `Tooltip` hint. Use `HoverCard` for read-only previews that open on hover or button activation and close with Escape.
+- `Menu` and option lists use the `MenuSurface` material. In the conversation list, the menu expands inline and scrolls with its row.
 - Place `ToastProvider` within the portal provider and call `useToast` for short success messages. Keep errors and messages that require an action next to the relevant control.
 
 ## Selection controls
 
 - Use `Select` for single choices from a fixed set. Pass choices as data. For longer lists, the `search` prop accepts application-localized search copy.
 - `name` includes the actual value in `FormData`, and `required` participates in native form validation. Disabled options can represent the current value and are skipped during keyboard navigation. Use `triggerRef` to restore focus after an operation.
-- Keep an editable input for custom model IDs. Use checkbox groups for invitations and mentions that allow multiple choices.
+- Use `EditableCombobox` for free text such as custom model IDs. Callers provide the toggle and empty-state copy. Use checkbox groups for invitations and mentions that allow multiple choices.
+- `SegmentedTabs` links tabs and panels. Use Arrow keys, Home, and End to move focus. Tabs can activate with focus or on Enter and Space.
 
 ## Settings and messages
 
 - `PageHeader`, `SettingsSection`, and `SettingsRow` define page headings, surfaces, and field layout. `StickyActionBar` takes save and cancel button props and preserves native form submission.
 - `CopyableField` renders a selectable read-only value and a copy action. The caller owns clipboard access and feedback. `DangerZone` groups high-impact actions. `ConfirmDialog` focuses Cancel first and can disable actions and Escape while a request is pending.
-- `ChatComposer`, `ChatMessageText`, and `TimelineFeed` share input, text presentation, and a named scrolling log. Each page manages drafts, retries, mentions, and read state.
+- `ChatComposer`, `MessageBubble`, `AttachmentStrip`, and `TimelineFeed` share input, message and attachment presentation, and a named scrolling log. Each page manages drafts, retries, mentions, and read state.
+- `KeyValueList` associates field names and values with native description list markup. It supports aligned rows and a card layout.
 - `Switch` preserves native checkbox form behavior. `SegmentedControl` uses native radios for a group of finite choices. `CodeEditorField` accepts controlled text and a line summary provided by the page.
 - `DataTable` renders structured rows with native table semantics, row headers, and sort indicators. The page owns sorting and data fetching. When a table overflows horizontally, keyboard users can focus and scroll its viewport.
+
+## Component implementation
+
+- Use CSS for layout. Pixel measurements belong in dedicated hooks for cases such as choosing where to place a popup or giving keyboard users access to actual scroll overflow.
+- Compute derived state during render. Keep shared form drafts with their common owner and assign stable list IDs when loading or adding rows.
+- Use the composition guard for Enter and Escape. Focus rings use shared tokens. Web tracks input modality and the DSH plugin reads it from the host.
 
 ## Verification
 

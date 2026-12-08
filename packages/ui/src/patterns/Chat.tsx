@@ -1,7 +1,7 @@
 import type { ComponentPropsWithRef, FormEventHandler, ReactNode } from 'react'
+import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { Button, type ButtonProps } from '../primitives/Button.js'
 import { Textarea } from '../primitives/FormControl.js'
-import css from './Chat.module.css'
 
 type ChatComposerProps = {
   className?: string
@@ -24,11 +24,21 @@ export function ChatComposer({
   send,
   children,
 }: ChatComposerProps) {
+  const { guards: guardComposition } = useCompositionGuard()
   const action = <Button {...send} type="submit" variant="primary" />
   const fields = (
     <>
       {label}
-      <Textarea {...input} />
+      <Textarea
+        {...input}
+        onKeyDown={
+          input.onKeyDown
+            ? (event) => {
+                if (!guardComposition(event.nativeEvent)) input.onKeyDown?.(event)
+              }
+            : undefined
+        }
+      />
       {actionsClassName ? <div className={actionsClassName}>{action}</div> : action}
     </>
   )
@@ -40,18 +50,4 @@ export function ChatComposer({
   )
 }
 
-export function ChatMessageText({
-  as: Element = 'p',
-  className,
-  children,
-}: {
-  as?: 'p' | 'span'
-  className?: string
-  children: string
-}) {
-  return (
-    <Element className={[css.messageText, className].filter(Boolean).join(' ')} dir="auto">
-      {children}
-    </Element>
-  )
-}
+export { ChatMessageText } from './ChatMessageText.js'

@@ -14,6 +14,8 @@
   --cw-palette-accent: #2459ad;
   --cw-palette-on-accent: #fff;
   --cw-palette-danger: #a52e41;
+  --cw-palette-success: #296233;
+  --cw-palette-warning: #78580d;
   --cw-palette-shadow: #202a421a;
   --cw-alias-bg: var(--cw-palette-bg);
   --cw-alias-panel: var(--cw-palette-panel);
@@ -25,8 +27,11 @@
   --cw-alias-hover: var(--cw-palette-hover);
   --cw-alias-selected: var(--cw-palette-selected);
   --cw-alias-accent: var(--cw-palette-accent);
+  --cw-alias-state-business-primary: var(--cw-alias-accent);
   --cw-alias-on-accent: var(--cw-palette-on-accent);
   --cw-alias-danger: var(--cw-palette-danger);
+  --cw-alias-status-success: var(--cw-palette-success);
+  --cw-alias-status-warning: var(--cw-palette-warning);
   --cw-alias-shadow: var(--cw-palette-shadow);
   --cw-alias-card-border: var(--cw-palette-border);
   --cw-alias-card-fill: var(--cw-palette-panel);
@@ -48,5 +53,7 @@
   --cw-palette-accent: #9bbff9;
   --cw-palette-on-accent: #142441;
   --cw-palette-danger: #ff9eaa;
+  --cw-palette-success: #a6dbac;
+  --cw-palette-warning: #f0cf84;
   --cw-palette-shadow: #0005;
 }

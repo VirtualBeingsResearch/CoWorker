@@ -37,7 +37,7 @@
 .usage-date-range-fields label { display: grid; grid-template-columns: auto minmax(132px, 1fr); align-items: center; gap: 7px; min-width: 0; }
 .usage-date-range-fields label > span { color: var(--admin-muted); font-size: 10px; white-space: nowrap; }
 .usage-date-range-fields input { width: 100%; min-width: 0; height: 36px; padding: 0 9px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-xs); color: var(--admin-ink); background: var(--admin-surface); font: 11px var(--admin-data); color-scheme: light dark; }
-.usage-date-range-fields input:focus { border-color: var(--admin-vital); outline: 2px solid color-mix(in oklch, var(--admin-vital) 12%, transparent); }
+.usage-date-range-fields input:focus { border-color: var(--admin-vital); outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); }
 .usage-date-range-actions { display: flex; gap: 5px; }
 .usage-date-range-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; padding: 0 11px; font-size: 10px; white-space: nowrap; }
 .usage-date-range-error { display: inline-flex; grid-column: 1 / -1; align-items: center; gap: 5px; color: var(--admin-red); font-size: 10px; }
@@ -63,7 +63,7 @@
 @media (hover: hover) {
   .usage-analytics-metric[type="button"]:hover { z-index: 1; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--admin-vital) 35%, var(--admin-line)); }
 }
-.usage-analytics-metric[type="button"]:focus-visible { z-index: 2; outline: 2px solid var(--admin-vital); outline-offset: -2px; }
+.usage-analytics-metric[type="button"]:focus-visible { z-index: 2; outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: -2px; }
 .usage-analytics-metric:first-child { background: linear-gradient(135deg, color-mix(in oklch, var(--admin-vital) 10%, var(--admin-surface)), var(--admin-surface)); }
 .usage-analytics-metric.metric-tool { background: color-mix(in oklch, var(--admin-sky) 4%, var(--admin-surface)); }
 .usage-analytics-metric.metric-skill { background: color-mix(in oklch, var(--web-chart-violet) 4%, var(--admin-surface)); }
@@ -89,13 +89,13 @@
 @media (hover: hover) {
   .currency-cost-summary > button:hover { color: var(--admin-vital); border-color: color-mix(in oklch, var(--admin-vital) 35%, var(--admin-line)); }
 }
-.currency-cost-summary > button:focus-visible { outline: 2px solid var(--admin-vital); outline-offset: 2px; }
+.currency-cost-summary > button:focus-visible { outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: 2px; }
 .currency-cost-summary.empty { align-self: start; height: 18px; min-height: 0; color: var(--admin-muted); font-size: 18px; line-height: 18px; }
 .usage-pricing-shortcut { display: inline-flex; align-items: center; gap: 3px; width: max-content; max-width: 100%; margin-top: 8px; color: var(--admin-vital); font-size: 9px; font-weight: 500; line-height: 1.35; text-decoration: none; }
 @media (hover: hover) {
   .usage-pricing-shortcut:hover { text-decoration: underline; }
 }
-.usage-pricing-shortcut:focus-visible { border-radius: var(--cw-radius-xs); outline: 2px solid var(--admin-vital); outline-offset: 2px; }
+.usage-pricing-shortcut:focus-visible { border-radius: var(--cw-radius-xs); outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: 2px; }
 .usage-quality { display: grid; grid-template-columns: minmax(170px, auto) minmax(180px, 1fr) auto; align-items: center; gap: 12px; margin-top: 9px; padding: 8px 10px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-sm); background: var(--admin-paper); }
 .usage-quality-copy span,
 .usage-quality-copy strong { display: block; }

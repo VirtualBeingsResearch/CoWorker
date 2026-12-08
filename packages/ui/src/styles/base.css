@@ -1,3 +1,5 @@
+@import './focus.css';
+
 [data-cw-theme] {
   --cw-radius-xs: 4px;
   --cw-radius-sm: 8px;
@@ -8,7 +10,6 @@
   --cw-hairline-width: 0.5px;
   --cw-control-sm: 28px;
   --cw-control-md: 36px;
-  --cw-focus-width: 2px;
   --cw-text-sm: 13px;
   --cw-text-md: 14px;
   --cw-elevation-overlay: 0 0 0 var(--cw-hairline-width) var(--cw-alias-border), 0 2px 8px var(--cw-alias-shadow), 0 8px 28px var(--cw-alias-shadow);

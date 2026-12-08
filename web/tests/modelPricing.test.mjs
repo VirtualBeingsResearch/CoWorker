@@ -14,14 +14,15 @@ import {
   modelPriceCurrencyLabel,
   validateModelPrices,
 } from '../src/admin/settings/modelPricing.ts';
-import { filterEditableComboboxOptions } from '../src/admin/comboboxOptions.ts';
+import { filterEditableComboboxOptions } from '../../packages/ui/src/primitives/comboboxOptions.ts';
 
 const analytics = await readFile(new URL('../src/admin/UsageAnalytics.tsx', import.meta.url), 'utf8');
 const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8');
 const bootstrap = await readFile(new URL('../src/admin/AdminBootstrap.tsx', import.meta.url), 'utf8');
 const forms = await readFile(new URL('../src/admin/ConfigurationFields.tsx', import.meta.url), 'utf8');
 const settings = await readFile(new URL('../src/admin/AdminSettingsPage.tsx', import.meta.url), 'utf8');
-const editableCombobox = await readFile(new URL('../src/admin/EditableCombobox.tsx', import.meta.url), 'utf8');
+const editableCombobox = await readFile(new URL('../../packages/ui/src/primitives/EditableCombobox.tsx', import.meta.url), 'utf8');
+const editableComboboxCss = await readFile(new URL('../../packages/ui/src/primitives/EditableCombobox.module.css', import.meta.url), 'utf8');
 const overview = await readFile(new URL('../src/admin/UsageOverview.tsx', import.meta.url), 'utf8');
 const costSummary = await readFile(new URL('../src/admin/CurrencyCostSummary.tsx', import.meta.url), 'utf8');
 const adminCss = await readAdminStyles();
@@ -88,13 +89,13 @@ test('suggests common localized currencies while retaining custom codes', () => 
   assert.match(forms, /<EditableCombobox[\s\S]*model-price-currency-/);
   assert.match(forms, /<EditableCombobox[\s\S]*model-price-provider-/);
   assert.match(bootstrap, /<EditableCombobox id="bootstrap-model-input"/);
-  assert.match(editableCombobox, /const openAll = \(\) =>/);
+  assert.match(editableCombobox, /function openAll\(\)/);
   assert.match(editableCombobox, /setQuery\(null\)/);
   assert.match(editableCombobox, /setHighlightedIndex\(selectedIndex\)/);
   assert.match(editableCombobox, /setHighlightedIndex\(-1\)/);
   assert.match(editableCombobox, /role="combobox"/);
   assert.match(editableCombobox, /role="listbox"/);
-  assert.match(adminCss, /\.editable-combobox > input \{[^}]*width: 100%/);
+  assert.match(editableComboboxCss, /\.root > \.input\s*\{[^}]*inline-size: 100%/);
   assert.doesNotMatch(forms, /provider-price-card-heading/);
   assert.match(forms, /provider-price-remove/);
   assert.match(forms, /可选择常用币种，也可输入其他三字母代码/);

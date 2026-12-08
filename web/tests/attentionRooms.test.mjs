@@ -61,6 +61,8 @@ test('Admin IM console stays operational and transcript audit stays read only', 
   assert.match(page, /注意力与房间策略/)
   assert.match(page, /room\.is_local_member === true/)
   assert.match(page, /messages\.map/)
+  assert.equal([...page.matchAll(/<DataTable\b/g)].length, 4)
+  assert.doesNotMatch(page, /<table\b/)
   assert.doesNotMatch(
     page,
     /sendMessage|postMessage|reply|recall|编辑消息|发送消息|createRoom|deleteRoom/,

@@ -23,7 +23,7 @@
 .button[data-cw-variant='danger'] { color: var(--cw-alias-danger); }
 .button[aria-pressed='true'] { background: var(--cw-alias-selected); }
 .button[data-cw-variant='primary'] { background: var(--cw-alias-action-fill); color: var(--cw-alias-on-accent); }
-.button[data-cw-button]:focus-visible { outline: var(--cw-focus-width) solid var(--cw-alias-accent); outline-offset: 1px; }
+.button[data-cw-button]:focus-visible { outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: 1px; }
 .button:disabled { opacity: .55; cursor: default; }
 @media (hover: hover) {
   .button[data-cw-button]:not(:disabled):hover { background: var(--cw-alias-hover); }

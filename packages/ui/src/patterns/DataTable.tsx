@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type AriaAttributes, type Key, type ReactNode } from 'react'
+import type { AriaAttributes, Key, ReactNode } from 'react'
+import { useScrollableRegion } from '../hooks/scrollableRegion.js'
 import css from './DataTable.module.css'
 
 export type DataTableColumn<Row> = {
@@ -29,34 +30,14 @@ export function DataTable<Row>({
   className,
   scrollClassName,
 }: DataTableProps<Row>) {
-  const viewport = useRef<HTMLDivElement>(null)
-  const table = useRef<HTMLTableElement>(null)
-  const [overflows, setOverflows] = useState(false)
-
-  useEffect(() => {
-    const scroller = viewport.current
-    const content = table.current
-    if (!scroller || !content) return
-    const measure = () => setOverflows(scroller.scrollWidth > scroller.clientWidth)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(scroller)
-    observer.observe(content)
-    return () => observer.disconnect()
-  }, [])
+  const { viewport, content } = useScrollableRegion(
+    labelledBy === undefined ? { label } : { labelledBy },
+  )
 
   return (
-    <div
-      ref={viewport}
-      className={[css.scroll, scrollClassName].filter(Boolean).join(' ')}
-      role={overflows ? 'region' : undefined}
-      aria-label={overflows ? label : undefined}
-      aria-labelledby={overflows ? labelledBy : undefined}
-      tabIndex={overflows ? 0 : undefined}
-    >
+    <div ref={viewport} className={[css.scroll, scrollClassName].filter(Boolean).join(' ')}>
       <table
-        ref={table}
+        ref={content}
         className={[css.table, className].filter(Boolean).join(' ')}
         aria-label={label}
         aria-labelledby={labelledBy}

@@ -1,8 +1,8 @@
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { useState, useRef, useEffect, useCallback, FormEvent } from 'react';
 import { ChevronRight, RotateCcw, ShieldCheck, Orbit, KeyRound, Brain, RefreshCw, TriangleAlert, Clock3, SlidersHorizontal, X, Database } from 'lucide-react';
 import { settingsPanelRegistration } from './settings/registry';
-import { EditableCombobox } from './EditableCombobox';
-import { Button, Checkbox, Input, Select } from '@coworker/ui/primitives';
+import { Button, Checkbox, EditableCombobox, Input, Select } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
 import { SearchBackendOrderEditor } from './settings/searchBackends';
 import { t, useAdminI18n, AdminLanguageSwitch } from '../i18n/admin';
@@ -69,7 +69,7 @@ function bootstrapConfigurationChanges(baseline: Json, draft: Json) {
   return changes;
 }
 
-function BootstrapConfigurationEditor({ baseline, value, change, replaceGroup, secretInputs, setSecretInputs, secretStatus, invalidPaths, setJsonValidity, initialGroup = 'llm' }: {
+function BootstrapConfigurationEditor({ baseline, value, change, replaceGroup, secretInputs, setSecretInputs, secretStatus, invalidJsonDrafts, setInvalidJsonText, initialGroup = 'llm' }: {
   baseline: Json;
   value: Json;
   change: (group: string, key: string, value: unknown) => void;
@@ -77,15 +77,16 @@ function BootstrapConfigurationEditor({ baseline, value, change, replaceGroup, s
   secretInputs: Record<string, string>;
   setSecretInputs: (value: Record<string, string>) => void;
   secretStatus: Json;
-  invalidPaths: Set<string>;
-  setJsonValidity: (path: string, valid: boolean) => void;
+  invalidJsonDrafts: ReadonlyMap<string, string>;
+  setInvalidJsonText: (path: string, text: string | undefined) => void;
   initialGroup?: string;
 }) {
   const [group, setGroup] = useState(initialGroup);
   const panelRef = useRef<HTMLElement>(null);
   const groups = bootstrapConfigurationGroups(value);
   const fields = Object.entries(value[group] || {}).filter(([key]) => bootstrapFieldVisible(group, key) && !(group === 'web_search' && (key === 'provider_order' || key === 'disabled_providers')));
-  const groupDirty = JSON.stringify(baseline[group] || {}) !== JSON.stringify(value[group] || {})
+  const groupHasInvalidJson = [...invalidJsonDrafts.keys()].some(path => path.startsWith(`${group}.`));
+  const groupDirty = groupHasInvalidJson || JSON.stringify(baseline[group] || {}) !== JSON.stringify(value[group] || {})
     || Object.entries(secretInputs).some(([path, secret]) => path.startsWith(`${group}.`) && secret);
   const reset = () => {
     replaceGroup(group, structuredClone(baseline[group] || {}));
@@ -99,7 +100,7 @@ function BootstrapConfigurationEditor({ baseline, value, change, replaceGroup, s
   }, [group]);
   return <div className="bootstrap-config-workbench">
     <nav aria-label={t('完整初始化配置组')}>{groups.map(key => {
-      const dirty = JSON.stringify(baseline[key] || {}) !== JSON.stringify(value[key] || {}) || Object.entries(secretInputs).some(([path, secret]) => path.startsWith(`${key}.`) && secret);
+      const dirty = [...invalidJsonDrafts.keys()].some(path => path.startsWith(`${key}.`)) || JSON.stringify(baseline[key] || {}) !== JSON.stringify(value[key] || {}) || Object.entries(secretInputs).some(([path, secret]) => path.startsWith(`${key}.`) && secret);
       return <button type="button" className={group === key ? 'active' : ''} onClick={() => setGroup(key)} key={key}><span>{t(BOOTSTRAP_CONFIG_GROUP_LABELS[key] || key)}{dirty && <i />}</span><ChevronRight size={13} /></button>;
     })}</nav>
     <section className="bootstrap-config-panel" ref={panelRef}>
@@ -108,9 +109,9 @@ function BootstrapConfigurationEditor({ baseline, value, change, replaceGroup, s
       {group === 'web_search' && <SearchBackendOrderEditor value={value.web_search || {}} onChange={(key, next) => change('web_search', key, next)} />}
       {CustomSettingsPanel ? <CustomSettingsPanel value={value[group] || {}} change={(key, next) => change(group, key, next)} apply={async () => true} dirty={groupDirty} saving={false} request={api} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={secretStatus} /> : <div className="bootstrap-config-grid">{fields.map(([key, fieldValue]) => {
         const path = `${group}.${key}`;
-        return <ConfigurationField key={key} path={path} value={fieldValue} change={next => change(group, key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={secretStatus} setJsonValidity={setJsonValidity} passiveMode={Boolean(value.agent?.passive_mode)} />;
+        return <ConfigurationField key={path} path={path} value={fieldValue} change={next => change(group, key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={secretStatus} invalidJsonText={invalidJsonDrafts.get(path)} setInvalidJsonText={setInvalidJsonText} passiveMode={Boolean(value.agent?.passive_mode)} />;
       })}</div>}
-      {invalidPaths.size > 0 && Array.from(invalidPaths).some(path => path === group || path.startsWith(`${group}.`)) && <p className="field-error" role="alert">{t('请先修正这个配置组中的 JSON 格式。')}</p>}
+      {groupHasInvalidJson && <p className="field-error" role="alert">{t('请先修正这个配置组中的 JSON 格式。')}</p>}
     </section>
   </div>;
 }
@@ -136,13 +137,14 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
   const [discoveryError, setDiscoveryError] = useState('');
   const [configuration, setConfiguration] = useState<Json>(() => structuredClone(configurationBaseline));
   const [configurationSecrets, setConfigurationSecrets] = useState<Record<string, string>>({});
-  const [invalidConfigurationPaths, setInvalidConfigurationPaths] = useState<Set<string>>(new Set());
+  const [invalidJsonDrafts, setInvalidJsonDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [customModelCapabilities, setCustomModelCapabilities] = useState({ tools: false, vision: false, video: false });
   const submitInFlight = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [phase, setPhase] = useState<'form' | 'restarting'>('form');
   const [restartTarget, setRestartTarget] = useState<BootstrapAdminTarget | null>(null);
+  const { guards: guardComposition } = useCompositionGuard();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [advancedInitialGroup, setAdvancedInitialGroup] = useState('llm');
   const advancedReturnFocus = useRef<HTMLButtonElement | null>(null);
@@ -160,11 +162,15 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
     browserTimezone: timezoneAdvice.detectedTimezone,
   });
   const changeConfiguration = (group: string, key: string, next: unknown) => setConfiguration(current => ({ ...current, [group]: { ...(current[group] || {}), [key]: next } }));
-  const replaceConfigurationGroup = (group: string, next: Json) => setConfiguration(current => ({ ...current, [group]: next }));
-  const setConfigurationJsonValidity = useCallback((path: string, valid: boolean) => setInvalidConfigurationPaths(current => {
-    const next = new Set(current);
-    if (valid) next.delete(path); else next.add(path);
-    if (next.size === current.size && Array.from(next).every(item => current.has(item))) return current;
+  const replaceConfigurationGroup = (group: string, next: Json) => {
+    setConfiguration(current => ({ ...current, [group]: next }));
+    setInvalidJsonDrafts(current => new Map([...current].filter(([path]) => !path.startsWith(`${group}.`))));
+  };
+  const setInvalidJsonText = useCallback((path: string, text: string | undefined) => setInvalidJsonDrafts(current => {
+    if (current.get(path) === text) return current;
+    const next = new Map(current);
+    if (text === undefined) next.delete(path);
+    else next.set(path, text);
     return next;
   }), []);
   const setPassiveMode = (next: boolean) => changeConfiguration('agent', 'passive_mode', next);
@@ -215,7 +221,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
     if (!advancedOpen) return;
     const previousOverflow = document.body.style.overflow;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeAdvanced();
+      if (event.key === 'Escape' && !event.defaultPrevented && !guardComposition(event)) closeAdvanced();
     };
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', handleKeyDown);
@@ -223,7 +229,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [advancedOpen]);
+  }, [advancedOpen, guardComposition]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -297,7 +303,7 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
       <section className="bootstrap-form-stage">
         {phase === 'restarting' ? <div className="bootstrap-restarting" role="status"><div className="restart-orbit"><Orbit size={34} /><i /><i /></div><p className="access-step">{t('设置步骤 03')}</p><h2>{t('正在带着新配置醒来')}</h2><p>{t(restartTarget?.originChanged ? '管理员访问地址已变更。服务恢复后会自动前往新地址；浏览器会要求你在新地址重新输入管理员令牌。' : '页面会在服务恢复后自动进入照看室，不需要重复填写。')}</p>{restartTarget?.originChanged && <div className="bootstrap-reconnect-target"><span>{t('新的管理员地址')}</span><code>{restartTarget.adminUrl}</code><a className="primary" href={restartTarget.adminUrl}>{t('立即前往新地址')}<ChevronRight size={15} /></a></div>}{error && <p className="form-error" role="alert">{error}</p>}</div> : <>
           <div className="bootstrap-heading"><p className="access-step">{t('设置步骤 02')}</p><h2>{t('配置第一个模型连接')}</h2><p>{t('这些值会写入本地管理配置，不需要创建')} <code>.env</code>{t('。')}</p></div>
-          <form className="bootstrap-form" onSubmit={submit}>
+          <form className="bootstrap-form" onKeyDown={event => { if (event.key === 'Enter') guardComposition(event.nativeEvent); }} onSubmit={submit}>
             <div className="bootstrap-sections">
               <section className="bootstrap-section">
                 <header className="bootstrap-section-head"><span className="bootstrap-section-index">01</span><div><h3>{t('模型连接')}</h3><p>{t('选择一个 Provider，填写 API Key；模型目录可以实时拉取。')}</p></div></header>
@@ -350,14 +356,14 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
             {error && <p className="form-error" role="alert">{error}</p>}
             <div className="bootstrap-submit-row">
               <button type="button" className="bootstrap-advanced-trigger" onClick={event => openAdvanced('llm', event.currentTarget)}><SlidersHorizontal size={16} /><span><b>{t('高级初始化')}</b><small>{t('全部参数')}</small></span></button>
-              <Button variant="primary" type="submit" className="primary" disabled={submitting || !apiKey.trim() || !normalizedModel || invalidConfigurationPaths.size > 0 || (customModel && !customModelCapabilities.tools)}>{t(submitting ? '正在保存…' : passiveMode ? '保存，等待第一次继续' : '保存并唤醒')} <ChevronRight size={16} /></Button>
+              <Button variant="primary" type="submit" className="primary" disabled={submitting || !apiKey.trim() || !normalizedModel || invalidJsonDrafts.size > 0 || (customModel && !customModelCapabilities.tools)}>{t(submitting ? '正在保存…' : passiveMode ? '保存，等待第一次继续' : '保存并唤醒')} <ChevronRight size={16} /></Button>
             </div>
             {advancedOpen && <div className="modal-layer bootstrap-advanced-layer" onMouseDown={event => { if (event.target === event.currentTarget) closeAdvanced(); }}>
               <section className="bootstrap-advanced-dialog" role="dialog" aria-modal="true" aria-labelledby="bootstrap-advanced-title">
                 <header><div><span>{t('高级初始化')}</span><h3 id="bootstrap-advanced-title">{t('高级初始化 · 全部参数')}</h3><p>{t('初始化时即可调整运行设置中的完整配置面；未修改的字段继续使用推荐值。')}</p></div><button type="button" className="icon-btn" aria-label={t('关闭高级初始化')} title={t('关闭')} onClick={closeAdvanced} autoFocus><X size={16} /></button></header>
                 <div className="bootstrap-advanced-scroll">
                   <div className="bootstrap-config-intro"><Database size={17} /><p><b>{t('完整配置工作台')}</b><span>{t('共覆盖模型、记忆、Agent、运行语言、API、Relay、信道与微信。敏感值单独写入且不会回显。')}</span></p></div>
-                  <BootstrapConfigurationEditor initialGroup={advancedInitialGroup} baseline={configurationBaseline} value={configuration} change={changeConfiguration} replaceGroup={replaceConfigurationGroup} secretInputs={configurationSecrets} setSecretInputs={setConfigurationSecrets} secretStatus={data.defaults?.secret_status || {}} invalidPaths={invalidConfigurationPaths} setJsonValidity={setConfigurationJsonValidity} />
+                  <BootstrapConfigurationEditor initialGroup={advancedInitialGroup} baseline={configurationBaseline} value={configuration} change={changeConfiguration} replaceGroup={replaceConfigurationGroup} secretInputs={configurationSecrets} setSecretInputs={setConfigurationSecrets} secretStatus={data.defaults?.secret_status || {}} invalidJsonDrafts={invalidJsonDrafts} setInvalidJsonText={setInvalidJsonText} />
                 </div>
                 <footer><span>{t('这些修改会与基础设置一起保存。')}</span><Button variant="primary" type="button" className="primary" onClick={closeAdvanced}>{t('完成')}</Button></footer>
               </section>

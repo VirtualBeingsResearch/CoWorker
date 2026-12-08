@@ -1,0 +1,79 @@
+:where(.attention-rooms-page) .im-table code {
+  font-family: var(--admin-data);
+  font-size: var(--admin-type-micro);
+}
+
+:where(.attention-rooms-page) .im-table-scroll {
+  width: 100%;
+  overflow: auto;
+  border: var(--cw-hairline-width) solid var(--admin-line);
+  border-radius: var(--cw-radius-sm);
+}
+:where(.attention-rooms-page) .im-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--admin-type-caption);
+  text-align: left;
+}
+:where(.attention-rooms-page) .im-table th {
+  padding: 9px 10px;
+  color: var(--admin-muted);
+  background: var(--admin-paper);
+  font-size: var(--admin-type-micro);
+  font-weight: 500;
+  border-block-end: 0;
+  overflow-wrap: normal;
+  text-align: left;
+  white-space: nowrap;
+}
+:where(.attention-rooms-page) .im-table td {
+  max-width: 250px;
+  padding: 10px;
+  border-top: var(--cw-hairline-width) solid var(--admin-line);
+  color: var(--admin-ink);
+  border-block-end: 0;
+  text-align: left;
+  vertical-align: top;
+}
+:where(.attention-rooms-page) .im-table td > b,
+:where(.attention-rooms-page) .im-table td > code,
+:where(.attention-rooms-page) .im-table td > small {
+  display: block;
+}
+:where(.attention-rooms-page) .im-table td > code {
+  margin-top: 4px;
+  color: var(--admin-muted);
+}
+:where(.attention-rooms-page) .im-table td > small {
+  margin-top: 5px;
+  color: var(--admin-muted);
+  font-size: var(--admin-type-micro);
+}
+:where(.attention-rooms-page) .im-table td:not(:where(.im-wrap)) {
+  overflow-wrap: normal;
+}
+:where(.attention-rooms-page) .im-wrap {
+  overflow-wrap: anywhere;
+}
+:where(.attention-rooms-page) .im-actions {
+  min-width: 140px;
+}
+:where(.attention-rooms-page) .im-actions > button {
+  margin: 0 4px 4px 0;
+}
+:where(.attention-rooms-page) .im-actions .im-e2ee-notice {
+  max-width: 200px;
+  color: color-mix(in oklch, var(--admin-amber) 72%, var(--admin-ink));
+  line-height: 1.45;
+}
+:where(.attention-rooms-page) .im-quota-edit {
+  display: flex;
+  gap: 5px;
+  margin-top: 8px;
+}
+:where(.attention-rooms-page) .im-quota-edit input {
+  width: 100px;
+}
+:where(.attention-rooms-page) .im-quota-edit button {
+  padding-inline: 7px;
+}

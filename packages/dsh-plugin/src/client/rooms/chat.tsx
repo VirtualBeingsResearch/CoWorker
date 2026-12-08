@@ -1,3 +1,5 @@
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
+import { AttachmentItem, AttachmentStrip, MessageBubble } from '@coworker/ui/patterns'
 import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '@coworker/ui/primitives'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
@@ -63,6 +65,7 @@ const authorId = (message: RoomMessage) => `${message.speaker_actor}@${message.s
 
 export function Chat(props: ChatProps) {
   const { room, t } = props
+  const { guards: guardComposition } = useCompositionGuard()
   const [threadId, setThread] = useState('')
   const [threadSending, setThreadSending] = useState(false)
   const [quote, setQuote] = useState<RoomMessage>()
@@ -190,7 +193,7 @@ export function Chat(props: ChatProps) {
                   if (
                     event.key !== 'Escape' ||
                     event.defaultPrevented ||
-                    event.nativeEvent.isComposing
+                    guardComposition(event.nativeEvent)
                   )
                     return
                   event.preventDefault()
@@ -389,7 +392,8 @@ function Composer({
   const members = rosterMembers(room, ownId)
   const draftKey = thread ? threadKey(keyOf(room), thread.message_id) : roomKey(keyOf(room))
   const content = drafts.get(draftKey) ?? ''
-  const [files, setFiles] = useState<File[]>([])
+  const [files, setFiles] = useState<{ key: number; file: File }[]>([])
+  const nextFileKey = useRef(0)
   const [mentions, setMentions] = useState<string[]>([])
   const [everyone, setEveryone] = useState(false)
   const [attachmentError, setAttachmentError] = useState(false)
@@ -397,7 +401,7 @@ function Composer({
   const prepared = useRef(new Map<File, string>())
   const group = room.kind === 'group'
   const fileInput = useRef<HTMLInputElement>(null)
-  const oversize = files.some((file) => file.size > room.max_attachment_bytes)
+  const oversize = files.some(({ file }) => file.size > room.max_attachment_bytes)
   const textarea = (
     <Textarea
       dir="auto"
@@ -445,7 +449,10 @@ function Composer({
       multiple
       disabled={op.pending}
       onChange={(event) => {
-        const selected = Array.from(event.currentTarget.files ?? [])
+        const selected = Array.from(event.currentTarget.files ?? [], (file) => ({
+          key: nextFileKey.current++,
+          file,
+        }))
         setFiles((current) => [...current, ...selected].slice(0, 8))
         event.currentTarget.value = ''
       }}
@@ -478,7 +485,7 @@ function Composer({
           try {
             setAttachmentError(false)
             const attachmentIds: string[] = []
-            for (const file of files) {
+            for (const { file } of files) {
               let id = prepared.current.get(file)
               if (!id && uploadAttachment) {
                 try {
@@ -560,23 +567,23 @@ function Composer({
         </>
       )}
       {!!files.length && (
-        <ul className="cwr-list">
-          {files.map((file, index) => (
-            <li key={index} className="cwr-row">
+        <AttachmentStrip className="cwr-list">
+          {files.map(({ key, file }) => (
+            <AttachmentItem key={key} className="cwr-row">
               <bdi>{file.name}</bdi>
               <Button
                 type="button"
                 disabled={op.pending}
                 onClick={() => {
-                  setFiles((current) => current.filter((_, i) => i !== index))
+                  setFiles((current) => current.filter((entry) => entry.key !== key))
                   prepared.current.delete(file)
                 }}
               >
                 {t('rooms.chat.removeAttachment', { file: file.name })}
               </Button>
-            </li>
+            </AttachmentItem>
           ))}
-        </ul>
+        </AttachmentStrip>
       )}
       {oversize && (
         <p className="cwim-error" role="alert">
@@ -762,23 +769,22 @@ function Message({
               </div>
             </form>
           ) : (
-            <p
+            <MessageBubble
+              as="p"
               className={group ? 'cwim-bubble' : 'cwr-text'}
-              dir="auto"
-              hidden={group && !message.content}
-            >
-              {message.content}
-            </p>
+              text={message.content}
+              hideEmpty={group}
+            />
           )}
           {!!attachments.length &&
             (renderAttachments?.({ ...targetOf(room), seq: message.seq, attachments }) ?? (
-              <ul className="cwr-list">
+              <AttachmentStrip className="cwr-list">
                 {attachments.map((attachment) => (
-                  <li key={attachment.attachmentId}>
+                  <AttachmentItem key={attachment.attachmentId}>
                     <bdi>{attachment.filename}</bdi>
-                  </li>
+                  </AttachmentItem>
                 ))}
-              </ul>
+              </AttachmentStrip>
             ))}
           {group ? (
             <div className="cwr-row cwr-group-message-tools">

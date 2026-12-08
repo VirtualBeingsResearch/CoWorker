@@ -48,6 +48,8 @@ import type {
   UsageProviderModelStats,
   UsageWindowStats,
 } from './api/types';
+import './status/identity-card.css';
+import './status/usage-summary.css';
 
 const KAOMOJI: Record<string, { open: string; blink: string }> = {
   '思考中': { open: '(｀・ω・´)', blink: '(｀-ω-´)' },

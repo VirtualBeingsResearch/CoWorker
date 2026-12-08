@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ComponentPropsWithoutRef, type RefObject } from 'react'
+import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import css from './Modal.module.css'
 
 type ModalProps = Omit<ComponentPropsWithoutRef<'dialog'>, 'open' | 'onCancel' | 'onClose'> & {
@@ -17,6 +18,7 @@ export function Modal({
   ...props
 }: ModalProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const { guardsCancel } = useCompositionGuard(dialog)
   useLayoutEffect(() => {
     const element = dialog.current
     if (!element) return
@@ -50,8 +52,9 @@ export function Modal({
           onDismiss()
       }}
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return
         event.preventDefault()
-        onDismiss()
+        if (!guardsCancel()) onDismiss()
       }}
     />
   )

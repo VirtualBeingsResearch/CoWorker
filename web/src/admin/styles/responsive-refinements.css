@@ -176,7 +176,7 @@
   box-shadow: none;
   backdrop-filter: none;
 }
-.config-panel:has(> .panel-actions .save-state.dirty) > .panel-actions {
+.config-panel > .panel-actions[data-dirty] {
   position: sticky;
   bottom: 20px;
   margin: 22px -8px -8px;
@@ -188,7 +188,7 @@
 }
 
 @media (max-width: 820px) {
-  .config-panel:has(> .panel-actions .save-state.dirty) > .panel-actions { bottom: 92px; }
+  .config-panel > .panel-actions[data-dirty] { bottom: 92px; }
 }
 
 /* A group with a single setting should not leave an empty second column. */

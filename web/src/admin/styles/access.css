@@ -454,7 +454,7 @@
 .bootstrap-config-grid .field > span:not(:where([data-cw-select])) { min-height: 17px; font-size: 10px; }
 .bootstrap-config-grid .field small { font-size: 9px; }
 .bootstrap-config-grid .field input:not(:where([data-cw-select] *)) { height: 40px; padding: 0 10px; font-size: 10px; }
-.bootstrap-config-grid > :has(.code-area) { grid-column: 1 / -1; }
+.bootstrap-config-grid > .field:has(.code-area) { grid-column: 1 / -1; }
 .bootstrap-config-panel > .field-error { margin: 12px 0 0; color: var(--admin-red); font-size: 10px; }
 .bootstrap-model-warning { display: flex; align-items: flex-start; gap: 10px; padding: 13px 14px; border: var(--cw-hairline-width) solid color-mix(in oklch, var(--admin-amber) 32%, var(--admin-line)); border-radius: var(--cw-radius-sm); color: color-mix(in oklch, var(--admin-amber) 68%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-amber) 8%, var(--admin-surface)); }
 .bootstrap-model-warning > svg { flex: 0 0 auto; margin-top: 1px; }

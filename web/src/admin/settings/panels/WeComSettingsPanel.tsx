@@ -1,4 +1,5 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react';
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { useMemo, useState } from 'react';
 
 import { t } from '../../../i18n/admin';
@@ -20,6 +21,7 @@ export function WeComSettingsPanel({
   setSecretInputs,
   secretStatus,
 }: SettingsPanelProps) {
+  const { guards: guardComposition } = useCompositionGuard();
   const bots = (value.bots || {}) as Record<string, Json>;
   const entries = useMemo(() => Object.entries(bots), [bots]);
   const [instanceId, setInstanceId] = useState(
@@ -61,7 +63,7 @@ export function WeComSettingsPanel({
 
     <section className="telegram-add">
       <div><b>{t('添加 Bot 实例')}</b><small>{t('已生成可编辑的 4 位 instance_id；也可以自定义。')}</small></div>
-      <input className="admin-input" value={instanceId} onChange={event => setInstanceId(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addBot(); } }} aria-label={t('WeCom instance_id')} />
+      <input className="admin-input" value={instanceId} onChange={event => setInstanceId(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) { event.preventDefault(); addBot(); } }} aria-label={t('WeCom instance_id')} />
       <button className="ghost" disabled={!canAdd} onClick={addBot}><Plus size={14} />{t('添加实例')}</button>
       {normalizedId && !WECOM_INSTANCE_ID_PATTERN.test(normalizedId) && <small className="field-error">{t('使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头。')}</small>}
       {normalizedId && WECOM_INSTANCE_ID_PATTERN.test(normalizedId) && bots[normalizedId] && <small className="field-error">{t('这个 instance_id 已经存在，请换一个。')}</small>}

@@ -1,6 +1,26 @@
 import { useState, useEffect } from 'react';
 import { readAdminToken, clearAdminToken } from '../lib/adminToken';
-import './admin.css';
+// Load the shared styles, feature styles, and responsive overrides in cascade order.
+import './styles/foundation.css';
+import './styles/access.css';
+import './styles/actions.css';
+import './styles/shell.css';
+import './styles/overview.css';
+import './styles/usage-analytics.css';
+import './styles/form-controls.css';
+import './styles/panels-and-forms.css';
+import './styles/settings-and-models.css';
+import './styles/runtime.css';
+import './styles/memory-and-logs.css';
+import './styles/identity-and-content.css';
+import './styles/audit.css';
+import './styles/typography-and-motion.css';
+import './styles/responsive.css';
+import './styles/relay.css';
+import './styles/people.css';
+import './styles/responsive-refinements.css';
+import './styles/tunnel.css';
+import './styles/sprites-and-subject.css';
 import { type AdminIdentity, AdminLoading, AdminLogin } from './AdminLogin';
 import { type LifeState, AdminShell } from './AdminShell';
 import { modelPricingHref } from './adminNavigation';

@@ -140,7 +140,7 @@
   .topbar-actions { gap: 10px; }
   .topbar-actions > a,
   .shell-life > span { display: none; }
-  .topbar-title:has(.workspace-picker) > h1 { display: none; }
+  .topbar-title[data-has-workspace-picker] > h1 { display: none; }
   .workspace-picker { display: inline-flex; margin-left: 0; }
   .workspace-picker [data-cw-select] { max-width: min(180px, 52vw); }
   .admin-content { padding: 20px 16px 108px; }

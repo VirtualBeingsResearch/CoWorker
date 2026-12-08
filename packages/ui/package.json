@@ -12,6 +12,7 @@
     "./primitives": "./src/primitives/index.ts",
     "./patterns": "./src/patterns/index.ts",
     "./portal": "./src/hooks/portal.tsx",
+    "./keyboard-composition": "./src/hooks/keyboard-composition.ts",
     "./theme": "./src/theme.ts",
     "./theme/base.css": "./src/styles/base.css",
     "./theme/web.css": "./src/styles/web.css",

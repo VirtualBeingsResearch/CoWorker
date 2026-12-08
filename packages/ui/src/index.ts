@@ -1,4 +1,6 @@
 export * from './primitives/index.js'
 export * from './patterns/index.js'
 export * from './hooks/portal.js'
+export { focusWithoutRing } from './hooks/focus.js'
+export { installInputModality } from './hooks/input-modality.js'
 export * from './theme.js'

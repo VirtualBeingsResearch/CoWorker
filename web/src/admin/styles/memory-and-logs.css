@@ -98,7 +98,7 @@
 .pin-compose { display: grid; grid-template-columns: minmax(150px, .45fr) minmax(260px, 1fr) auto; gap: 9px; align-items: stretch; margin-bottom: 14px; }
 .pin-compose :where(input, textarea) { min-width: 0; min-height: 42px; padding: 9px 12px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-sm); outline: 0; color: var(--admin-ink); background: var(--admin-surface); font: var(--admin-type-small)/1.5 var(--admin-body); }
 .pin-compose textarea { height: 42px; resize: vertical; }
-.pin-compose :where(input, textarea):focus { border-color: var(--admin-vital); box-shadow: 0 0 0 4px color-mix(in oklch, var(--admin-vital) 10%, transparent); }
+.pin-compose :where(input, textarea):focus { border-color: var(--admin-vital); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); }
 .pinned-context-list details { min-width: 0; overflow: hidden; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-sm); background: var(--admin-surface); }
 .pinned-context-list summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 64px; padding: 10px 12px; cursor: pointer; list-style: none; }
 .pinned-context-list summary > svg:first-child { color: var(--admin-vital); }
@@ -124,7 +124,7 @@
 .memory-search-copy h3 { margin: 5px 0 4px; font: 500 20px var(--admin-display); letter-spacing: -.025em; }
 .memory-search-copy p { margin: 0; color: var(--admin-muted); font-size: 10px; line-height: 1.6; }
 .memory-query { position: relative; z-index: 1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; min-height: 52px; padding: 5px 5px 5px 15px; border: 1px solid color-mix(in oklch, var(--admin-ink) 16%, var(--admin-surface)); border-radius: var(--cw-radius-md); color: var(--admin-muted); background: var(--admin-surface); box-shadow: 0 10px 28px color-mix(in oklch, var(--admin-ink) 7%, transparent); transition: border-color .16s ease, box-shadow .16s ease; }
-.memory-query:focus-within { border-color: color-mix(in oklch, var(--admin-vital) 58%, var(--admin-line)); box-shadow: 0 10px 28px color-mix(in oklch, var(--admin-ink) 7%, transparent); }
+.memory-query:focus-within { border-color: color-mix(in oklch, var(--admin-vital) 58%, var(--admin-line)); }
 .memory-query input { min-width: 0; height: 40px; padding: 0 11px; border: 0; outline: 0; color: var(--admin-ink); background: transparent; font-size: 12px; }
 .memory-query input:focus-visible { outline: 0; }
 .memory-query-clear { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--cw-radius-sm); color: var(--admin-muted); background: transparent; }

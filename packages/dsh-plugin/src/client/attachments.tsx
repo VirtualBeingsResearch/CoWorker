@@ -1,3 +1,4 @@
+import { AttachmentItem, AttachmentStrip } from '@coworker/ui/patterns'
 import { Button } from '@coworker/ui/primitives'
 import { useEffect, useRef, useState } from 'react'
 import { MAX_ROOM_FILE_BYTES, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH } from '../wire.js'
@@ -37,7 +38,7 @@ export function RoomAttachments({
   t,
 }: Parameters<NonNullable<RoomsPanelProps['renderAttachments']>>[0] & { t: Translate }) {
   return (
-    <ul className="cwim-files">
+    <AttachmentStrip className="cwim-files">
       {attachments.map((attachment) => {
         const query = new URLSearchParams({
           roomId,
@@ -48,7 +49,7 @@ export function RoomAttachments({
         const url = `${ROOM_DOWNLOAD_PATH.slice(1)}?${query}`
         return <AttachmentDownload key={url} attachment={attachment} url={url} t={t} />
       })}
-    </ul>
+    </AttachmentStrip>
   )
 }
 
@@ -127,7 +128,7 @@ function AttachmentDownload({
   }
 
   return (
-    <li className="cwr-stack">
+    <AttachmentItem className="cwr-stack">
       <span>
         <bdi>{attachment.filename}</bdi>{' '}
         <span className="cwim-muted">{Math.ceil(attachment.size / 1024)} KiB</span>
@@ -158,6 +159,6 @@ function AttachmentDownload({
           {t('attachment.downloadFailed')}
         </span>
       )}
-    </li>
+    </AttachmentItem>
   )
 }

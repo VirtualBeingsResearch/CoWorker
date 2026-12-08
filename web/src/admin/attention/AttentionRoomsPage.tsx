@@ -16,6 +16,7 @@ import {
 import { formatDateTime } from '../../lib/dateTime'
 import { t } from '../../i18n/admin'
 import { Empty, Field, Loading, Panel, TabBar, useLoad, useUrlTab } from '../primitives'
+import { DataTable } from '@coworker/ui/patterns'
 import { Button, Modal, Select } from '@coworker/ui/primitives'
 import {
   addPeer,
@@ -45,10 +46,15 @@ import {
   normalizeMaxAutoHops,
   type AttentionMode,
   type ImInvite,
-  type ImPeer,
   type ImRoom,
 } from './model'
-import './attention.css'
+import './attention-controls.css'
+import './node-operations.css'
+import './operations-table.css'
+import './relay-health.css'
+import './room-policy.css'
+import './actor-picker.css'
+import './room-audit.css'
 
 type OpsView = 'network' | 'rooms' | 'relay' | 'attention'
 const OPS_VIEWS: readonly OpsView[] = ['network', 'rooms', 'relay', 'attention']
@@ -107,6 +113,23 @@ function NetworkPeersView() {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [peerError, setPeerError] = useState('')
+  const [busyPeers, setBusyPeers] = useState<ReadonlySet<string>>(() => new Set())
+  const operatePeer = async (nodeId: string, task: () => Promise<unknown>) => {
+    setBusyPeers((current) => new Set(current).add(nodeId))
+    try {
+      await task()
+      await peerList.reload()
+      setPeerError('')
+    } catch (cause) {
+      setPeerError(cause instanceof Error ? cause.message : t('操作失败'))
+    } finally {
+      setBusyPeers((current) => {
+        const next = new Set(current)
+        next.delete(nodeId)
+        return next
+      })
+    }
+  }
   const settings = node.data?.settings
   const update = async (patch: Record<string, unknown>) => {
     try {
@@ -288,47 +311,77 @@ function NetworkPeersView() {
         ) : peerList.error && !peerList.data ? (
           <Loading error={peerList.error} />
         ) : peerList.data?.length ? (
-          <div className="im-table-scroll">
-            <table className="im-table">
-              <thead>
-                <tr>
-                  <th>{t('节点')}</th>
-                  <th>{t('端点')}</th>
-                  <th>{t('连通性')}</th>
-                  <th>{t('状态')}</th>
-                  <th>{t('允许中继')}</th>
-                  <th>{t('操作')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {peerList.data.map((peer) => (
-                  <PeerRow
-                    key={peer.node_id}
-                    peer={peer}
-                    onChange={async (patch) => {
-                      try {
-                        await patchPeer(peer.node_id, patch)
-                        await peerList.reload()
-                        setPeerError('')
-                      } catch (cause) {
-                        setPeerError(cause instanceof Error ? cause.message : t('操作失败'))
-                      }
-                    }}
-                    onRemove={async () => {
-                      if (!window.confirm(t('移除这个好友节点？'))) return
-                      try {
-                        await deletePeer(peer.node_id)
-                        await peerList.reload()
-                        setPeerError('')
-                      } catch (cause) {
-                        setPeerError(cause instanceof Error ? cause.message : t('操作失败'))
-                      }
+          <DataTable
+            label={t('直接好友')}
+            className="im-table"
+            scrollClassName="im-table-scroll"
+            rows={peerList.data}
+            rowKey={(peer) => peer.node_id}
+            empty={null}
+            columns={[
+              {
+                id: 'node',
+                header: t('节点'),
+                cell: (peer) => (
+                  <>
+                    <b>{text(peer.display_name, text(peer.name, peer.node_id.slice(0, 12)))}</b>
+                    <code title={peer.node_id}>{peer.node_id.slice(0, 15)}</code>
+                  </>
+                ),
+              },
+              {
+                id: 'endpoints',
+                header: t('端点'),
+                cell: (peer) =>
+                  Array.isArray(peer.endpoints) ? peer.endpoints.join(', ') : text(peer.endpoint, '—'),
+                cellProps: () => ({ className: 'im-wrap' }),
+              },
+              {
+                id: 'reachable',
+                header: t('连通性'),
+                cell: (peer) => (
+                  <span className={'im-state ' + (peer.online ? 'online' : 'offline')}>
+                    {t(peer.online ? '可达' : '不可达')}
+                  </span>
+                ),
+              },
+              { id: 'enabled', header: t('状态'), cell: (peer) => t(peer.enabled ? '已启用' : '已停用') },
+              {
+                id: 'relay',
+                header: t('允许中继'),
+                cell: (peer) => (
+                  <input
+                    aria-label={t('允许好友中继')}
+                    type="checkbox"
+                    checked={peer.allow_relay === true}
+                    disabled={busyPeers.has(peer.node_id)}
+                    onChange={(event) => {
+                      const allow_relay = event.target.checked
+                      void operatePeer(peer.node_id, () => patchPeer(peer.node_id, { allow_relay }))
                     }}
                   />
-                ))}
-              </tbody>
-            </table>
-          </div>
+                ),
+              },
+              {
+                id: 'actions',
+                header: t('操作'),
+                cell: (peer) => (
+                  <button
+                    className="danger-outline mini"
+                    type="button"
+                    disabled={busyPeers.has(peer.node_id)}
+                    onClick={() => {
+                      if (window.confirm(t('移除这个好友节点？')))
+                        void operatePeer(peer.node_id, () => deletePeer(peer.node_id))
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    {t('移除')}
+                  </button>
+                ),
+              },
+            ]}
+          />
         ) : (
           <Empty text={t('还没有直接好友节点。')} />
         )}
@@ -362,63 +415,6 @@ function SwitchCard({
         onChange={(event) => onChange(event.target.checked)}
       />
     </label>
-  )
-}
-function PeerRow({
-  peer,
-  onChange,
-  onRemove,
-}: {
-  peer: ImPeer
-  onChange: (patch: Record<string, unknown>) => Promise<void>
-  onRemove: () => Promise<void>
-}) {
-  const [busy, setBusy] = useState(false)
-  const run = async (task: () => Promise<void>) => {
-    setBusy(true)
-    try {
-      await task()
-    } finally {
-      setBusy(false)
-    }
-  }
-  const endpoints = Array.isArray(peer.endpoints)
-    ? peer.endpoints.join(', ')
-    : text(peer.endpoint, '—')
-  return (
-    <tr>
-      <td>
-        <b>{text(peer.display_name, text(peer.name, peer.node_id.slice(0, 12)))}</b>
-        <code title={peer.node_id}>{peer.node_id.slice(0, 15)}</code>
-      </td>
-      <td className="im-wrap">{endpoints}</td>
-      <td>
-        <span className={'im-state ' + (peer.online ? 'online' : 'offline')}>
-          {t(peer.online ? '可达' : '不可达')}
-        </span>
-      </td>
-      <td>{peer.enabled ? t('已启用') : t('已停用')}</td>
-      <td>
-        <input
-          aria-label={t('允许好友中继')}
-          type="checkbox"
-          checked={peer.allow_relay === true}
-          disabled={busy}
-          onChange={(event) => void run(() => onChange({ allow_relay: event.target.checked }))}
-        />
-      </td>
-      <td>
-        <button
-          className="danger-outline mini"
-          type="button"
-          disabled={busy}
-          onClick={() => void run(onRemove)}
-        >
-          <Trash2 size={13} />
-          {t('移除')}
-        </button>
-      </td>
-    </tr>
   )
 }
 
@@ -474,140 +470,170 @@ function HostedRoomsView() {
           />
         </label>
         {rows.length ? (
-          <div className="im-table-scroll">
-            <table className="im-table">
-              <thead>
-                <tr>
-                  <th>{t('房间')}</th>
-                  <th>{t('形态 / 身份')}</th>
-                  <th>{t('成员')}</th>
-                  <th>{t('消息 seq')}</th>
-                  <th>{t('附件占用 / 配额')}</th>
-                  <th>{t('迁移 / 卸任')}</th>
-                  <th>{t('操作')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((room) => {
-                  const members = Array.isArray(room.members) ? room.members : []
+          <DataTable
+            label={t('托管房间与存储')}
+            className="im-table"
+            scrollClassName="im-table-scroll"
+            rows={rows}
+            rowKey={(room) => room.room_id}
+            empty={null}
+            columns={[
+              {
+                id: 'room',
+                header: t('房间'),
+                cell: (room) => (
+                  <>
+                    <b>{text(room.name, room.room_id)}</b>
+                    <code>{room.room_id}</code>
+                  </>
+                ),
+              },
+              {
+                id: 'identity',
+                header: t('形态 / 身份'),
+                cell: (room) => (
+                  <>
+                    <span className="im-kind">{text(room.kind, '—')}</span>
+                    <small>
+                      {room.owner_member_id
+                        ? `${t('房间所有者')}: ${text(room.owner_member_id)}`
+                        : ''}
+                      {room.host_node_id
+                        ? ` · ${t('Host')}: ${text(room.host_node_id).slice(0, 15)}`
+                        : ''}
+                    </small>
+                  </>
+                ),
+              },
+              {
+                id: 'members',
+                header: t('成员'),
+                cell: (room) =>
+                  number(room.member_count || (Array.isArray(room.members) ? room.members.length : 0)),
+              },
+              {
+                id: 'seq',
+                header: t('消息 seq'),
+                cell: (room) => number(room.latest_seq || room.seq),
+              },
+              {
+                id: 'quota',
+                header: t('附件占用 / 配额'),
+                cell: (room) => (
+                  <>
+                    {bytesLabel(number(room.attachment_bytes))}
+                    <small>
+                      {t('已用')} /{' '}
+                      {room.quota_bytes == null ? '—' : bytesLabel(number(room.quota_bytes))}
+                    </small>
+                    <div className="im-quota-edit">
+                      <input
+                        aria-label={t('配额字节')}
+                        type="number"
+                        min="0"
+                        value={quotaDrafts[room.room_id] ?? String(number(room.quota_bytes))}
+                        onChange={(event) =>
+                          setQuotaDrafts((current) => ({
+                            ...current,
+                            [room.room_id]: event.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        className="ghost mini"
+                        type="button"
+                        onClick={() =>
+                          void operate(
+                            () =>
+                              patchRoomQuota(
+                                room.room_id,
+                                Number(quotaDrafts[room.room_id] ?? room.quota_bytes),
+                              ),
+                            t('配额已更新'),
+                          )
+                        }
+                      >
+                        <Check size={13} />
+                        {t('设置配额')}
+                      </button>
+                    </div>
+                  </>
+                ),
+              },
+              {
+                id: 'migration',
+                header: t('迁移 / 卸任'),
+                cell: (room) => {
                   const migration = asRecord(room.migration)
                   const evictionAt = text(room.eviction_at)
+                  return (
+                    <>
+                      {migration.new_host_node_id ? (
+                        <span>
+                          {t('迁移中')} · {text(migration.new_host_node_id)}
+                        </span>
+                      ) : (
+                        <span>{t('无待迁移路由')}</span>
+                      )}
+                      {evictionAt && (
+                        <small>
+                          {t('卸任截止')} · {formatDateTime(evictionAt)}
+                        </small>
+                      )}
+                    </>
+                  )
+                },
+              },
+              {
+                id: 'actions',
+                header: t('操作'),
+                cellProps: () => ({ className: 'im-actions' }),
+                cell: (room) => {
                   const isMember = room.is_local_member === true
                   return (
-                    <tr key={room.room_id}>
-                      <td>
-                        <b>{text(room.name, room.room_id)}</b>
-                        <code>{room.room_id}</code>
-                      </td>
-                      <td>
-                        <span className="im-kind">{text(room.kind, '—')}</span>
-                        <small>
-                          {room.owner_member_id
-                            ? `${t('房间所有者')}: ${text(room.owner_member_id)}`
-                            : ''}
-                          {room.host_node_id
-                            ? ` · ${t('Host')}: ${text(room.host_node_id).slice(0, 15)}`
-                            : ''}
+                    <>
+                      <button
+                        className="ghost mini"
+                        type="button"
+                        disabled={!isMember}
+                        title={isMember ? t('只读审计') : t('非成员无法读取 E2EE 内容')}
+                        onClick={() => setAuditRoom(room)}
+                      >
+                        {t('审计')}
+                      </button>
+                      <button
+                        className="ghost mini"
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(t('发起 7 天卸任托管通知？')))
+                            void operate(() => retireRoom(room.room_id), t('已发起 7 天卸任通知'))
+                        }}
+                      >
+                        <RotateCcw size={13} />
+                        {t('卸任托管')}
+                      </button>
+                      <button
+                        className="danger-outline mini"
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(t('清理该房间已过期或已卸任的数据？')))
+                            void operate(() => purgeRoom(room.room_id), t('过期附件块已清理'))
+                        }}
+                      >
+                        <Trash2 size={13} />
+                        {t('清理过期块')}
+                      </button>
+                      {!isMember && (
+                        <small className="im-e2ee-notice">
+                          {t('本机不是房间成员：内容受 E2EE 保护，无法读取。')}
                         </small>
-                      </td>
-                      <td>{number(room.member_count || members.length)}</td>
-                      <td>{number(room.latest_seq || room.seq)}</td>
-                      <td>
-                        {bytesLabel(number(room.attachment_bytes))}
-                        <small>
-                          {t('已用')} /{' '}
-                          {room.quota_bytes == null ? '—' : bytesLabel(number(room.quota_bytes))}
-                        </small>
-                        <div className="im-quota-edit">
-                          <input
-                            aria-label={t('配额字节')}
-                            type="number"
-                            min="0"
-                            value={quotaDrafts[room.room_id] ?? String(number(room.quota_bytes))}
-                            onChange={(event) =>
-                              setQuotaDrafts((current) => ({
-                                ...current,
-                                [room.room_id]: event.target.value,
-                              }))
-                            }
-                          />
-                          <button
-                            className="ghost mini"
-                            type="button"
-                            onClick={() =>
-                              void operate(
-                                () =>
-                                  patchRoomQuota(
-                                    room.room_id,
-                                    Number(quotaDrafts[room.room_id] ?? room.quota_bytes),
-                                  ),
-                                t('配额已更新'),
-                              )
-                            }
-                          >
-                            <Check size={13} />
-                            {t('设置配额')}
-                          </button>
-                        </div>
-                      </td>
-                      <td>
-                        {migration.new_host_node_id ? (
-                          <span>
-                            {t('迁移中')} · {text(migration.new_host_node_id)}
-                          </span>
-                        ) : (
-                          <span>{t('无待迁移路由')}</span>
-                        )}
-                        {evictionAt && (
-                          <small>
-                            {t('卸任截止')} · {formatDateTime(evictionAt)}
-                          </small>
-                        )}
-                      </td>
-                      <td className="im-actions">
-                        <button
-                          className="ghost mini"
-                          type="button"
-                          disabled={!isMember}
-                          title={isMember ? t('只读审计') : t('非成员无法读取 E2EE 内容')}
-                          onClick={() => setAuditRoom(room)}
-                        >
-                          {t('审计')}
-                        </button>
-                        <button
-                          className="ghost mini"
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(t('发起 7 天卸任托管通知？')))
-                              void operate(() => retireRoom(room.room_id), t('已发起 7 天卸任通知'))
-                          }}
-                        >
-                          <RotateCcw size={13} />
-                          {t('卸任托管')}
-                        </button>
-                        <button
-                          className="danger-outline mini"
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(t('清理该房间已过期或已卸任的数据？')))
-                              void operate(() => purgeRoom(room.room_id), t('过期附件块已清理'))
-                          }}
-                        >
-                          <Trash2 size={13} />
-                          {t('清理过期块')}
-                        </button>
-                        {!isMember && (
-                          <small className="im-e2ee-notice">
-                            {t('本机不是房间成员：内容受 E2EE 保护，无法读取。')}
-                          </small>
-                        )}
-                      </td>
-                    </tr>
+                      )}
+                    </>
                   )
-                })}
-              </tbody>
-            </table>
-          </div>
+                },
+              },
+            ]}
+          />
         ) : (
           <Empty text={t('当前没有本机托管的房间。')} />
         )}
@@ -707,11 +733,14 @@ function RelayView() {
   if (relay.loading && !relay.data) return <Loading />
   if (relay.error && !relay.data) return <Loading error={relay.error} />
   const outbox = Array.isArray(relay.data?.health.outbox)
-    ? relay.data.health.outbox.map(asRecord)
+    ? relay.data.health.outbox.map((item, index) => {
+        const entry = asRecord(item)
+        const frame = asRecord(entry.frame)
+        return { key: text(frame.event_id, String(index)), entry, frame }
+      })
     : []
-  const queued = outbox.filter((item) => item.state === 'queued')
-  const count = (priority: string) =>
-    queued.filter((item) => text(asRecord(item.frame).priority) === priority).length
+  const queued = outbox.filter(({ entry }) => entry.state === 'queued')
+  const count = (priority: string) => queued.filter(({ frame }) => frame.priority === priority).length
   const run = async (action: () => Promise<unknown>, message: string) => {
     try {
       await action()
@@ -773,45 +802,39 @@ function RelayView() {
         </div>
         <h3 className="im-subheading">{t('队列路由明细')}</h3>
         {outbox.length ? (
-          <div className="im-table-scroll">
-            <table className="im-table">
-              <thead>
-                <tr>
-                  <th>{t('优先级')}</th>
-                  <th>{t('目标节点')}</th>
-                  <th>{t('状态')}</th>
-                  <th>{t('尝试次数')}</th>
-                  <th>{t('下次重试')}</th>
-                  <th>{t('有效期')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {outbox.map((entry, index) => {
-                  const frame = asRecord(entry.frame)
-                  return (
-                    <tr key={text(frame.event_id, String(index))}>
-                      <td>{text(frame.priority, '—')}</td>
-                      <td>
-                        {Array.isArray(frame.target_node_ids)
-                          ? (frame.target_node_ids as unknown[]).map(String).join(', ')
-                          : '—'}
-                      </td>
-                      <td>{text(entry.state, '—')}</td>
-                      <td>{number(entry.attempts)}</td>
-                      <td>
-                        {entry.next_retry_at ? formatDateTime(String(entry.next_retry_at)) : '—'}
-                      </td>
-                      <td>
-                        {entry.expires_at
-                          ? formatDateTime(String(entry.expires_at))
-                          : t('ACK 驱动')}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label={t('队列路由明细')}
+            className="im-table"
+            scrollClassName="im-table-scroll"
+            rows={outbox}
+            rowKey={({ key }) => key}
+            empty={null}
+            columns={[
+              { id: 'priority', header: t('优先级'), cell: ({ frame }) => text(frame.priority, '—') },
+              {
+                id: 'targets',
+                header: t('目标节点'),
+                cell: ({ frame }) =>
+                  Array.isArray(frame.target_node_ids)
+                    ? (frame.target_node_ids as unknown[]).map(String).join(', ')
+                    : '—',
+              },
+              { id: 'state', header: t('状态'), cell: ({ entry }) => text(entry.state, '—') },
+              { id: 'attempts', header: t('尝试次数'), cell: ({ entry }) => number(entry.attempts) },
+              {
+                id: 'retry',
+                header: t('下次重试'),
+                cell: ({ entry }) =>
+                  entry.next_retry_at ? formatDateTime(String(entry.next_retry_at)) : '—',
+              },
+              {
+                id: 'expires',
+                header: t('有效期'),
+                cell: ({ entry }) =>
+                  entry.expires_at ? formatDateTime(String(entry.expires_at)) : t('ACK 驱动'),
+              },
+            ]}
+          />
         ) : (
           <Empty text={t('Outbox 当前为空。')} />
         )}
@@ -865,6 +888,12 @@ function AttentionPolicyView() {
   const focus = Array.isArray(policy?.active_focus) ? (policy.active_focus as string[]) : []
   const locks = asRecord(policy?.l0_locks)
   const defaults = asRecord(policy?.channel_defaults)
+  const roomRows = rooms.map((room, index) => {
+    const key = room.room_id || text(room.channel_key, String(index))
+    const lock = asRecord(locks[key])
+    const mode = text(lock.mode, text(defaults[key], 'immediate')) as AttentionMode
+    return { room, key, mode, locked: Boolean(lock.mode) }
+  })
   const versions = Array.isArray(policy?.history_versions)
     ? policy.history_versions
         .map(Number)
@@ -939,98 +968,94 @@ function AttentionPolicyView() {
         {error && <p className="im-feedback error">{error}</p>}
         <h3 className="im-subheading">{t('参与的房间与注意力路由')}</h3>
         {rooms.length ? (
-          <div className="im-table-scroll">
-            <table className="im-table">
-              <thead>
-                <tr>
-                  <th>{t('房间')}</th>
-                  <th>{t('形态 / 角色')}</th>
-                  <th>{t('Seq / 成员')}</th>
-                  <th>{t('可达性')}</th>
-                  <th>{t('注意力模式')}</th>
-                  <th>{t('L0 锁与审计')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rooms.map((room, index) => {
-                  const key = room.room_id || text(room.channel_key, String(index))
-                  const lock = asRecord(locks[key])
-                  const mode = text(lock.mode, text(defaults[key], 'immediate')) as AttentionMode
+          <DataTable
+            label={t('参与的房间与注意力路由')}
+            className="im-table"
+            scrollClassName="im-table-scroll"
+            rows={roomRows}
+            rowKey={({ key }) => key}
+            empty={null}
+            columns={[
+              {
+                id: 'room',
+                header: t('房间'),
+                cell: ({ room, key }) => (
+                  <>
+                    <b>{text(room.name, key)}</b>
+                    <code>{key}</code>
+                  </>
+                ),
+              },
+              {
+                id: 'identity',
+                header: t('形态 / 角色'),
+                cell: ({ room }) => `${text(room.kind, '—')} · ${text(room.role, '—')}`,
+              },
+              {
+                id: 'members',
+                header: t('Seq / 成员'),
+                cell: ({ room }) => `${number(room.latest_seq)} · ${number(room.member_count)}`,
+              },
+              {
+                id: 'reachable',
+                header: t('可达性'),
+                cell: ({ room }) => t(room.reachable === false ? '不可达' : '可达'),
+              },
+              {
+                id: 'mode',
+                header: t('注意力模式'),
+                cell: ({ key, mode, locked }) =>
+                  locked ? (
+                    attentionModeLabel(mode)
+                  ) : (
+                    <Select
+                      value={mode}
+                      onChange={(value) =>
+                        void updatePolicy(() => setAttentionMode(actor, key, value as AttentionMode))
+                      }
+                      options={ATTENTION_MODES.map((value) => ({
+                        value,
+                        label: attentionModeLabel(value),
+                      }))}
+                    />
+                  ),
+              },
+              {
+                id: 'actions',
+                header: t('L0 锁与审计'),
+                cellProps: () => ({ className: 'im-actions' }),
+                cell: ({ room, key, mode, locked }) => {
                   const member = Boolean(room.role)
                   return (
-                    <tr key={key}>
-                      <td>
-                        <b>{text(room.name, key)}</b>
-                        <code>{key}</code>
-                      </td>
-                      <td>
-                        {text(room.kind, '—')} · {text(room.role, '—')}
-                      </td>
-                      <td>
-                        {number(room.latest_seq)} · {number(room.member_count)}
-                      </td>
-                      <td>{t(room.reachable === false ? '不可达' : '可达')}</td>
-                      <td>
-                        {lock.mode ? (
-                          attentionModeLabel(mode)
-                        ) : (
-                          <Select
-                            value={mode}
-                            onChange={(value) =>
-                              void updatePolicy(() =>
-                                setAttentionMode(actor, key, value as AttentionMode),
-                              )
-                            }
-                            options={ATTENTION_MODES.map((value) => ({
-                              value,
-                              label: attentionModeLabel(value),
-                            }))}
-                          />
-                        )}
-                      </td>
-                      <td className="im-actions">
-                        {lock.mode ? (
-                          <button
-                            className="ghost mini"
-                            type="button"
-                            onClick={() =>
-                              void updatePolicy(() => setAttentionLock(actor, key, null))
-                            }
-                          >
-                            <LockOpen size={13} />
-                            {t('解除锁定')}
-                          </button>
-                        ) : (
-                          <button
-                            className="ghost mini"
-                            type="button"
-                            onClick={() =>
-                              void updatePolicy(() => setAttentionLock(actor, key, mode))
-                            }
-                          >
-                            <Lock size={13} />
-                            {t('L0 锁定')}
-                          </button>
-                        )}
-                        <button
-                          className="ghost mini"
-                          type="button"
-                          disabled={!member}
-                          title={member ? t('只读审计') : t('非成员无法读取 E2EE 内容')}
-                          onClick={() => {
-                            setAuditActor(actor)
-                            setAuditRoom(room)
-                          }}
-                        >
-                          {t('审计')}
-                        </button>
-                      </td>
-                    </tr>
+                    <>
+                      <button
+                        className="ghost mini"
+                        type="button"
+                        onClick={() =>
+                          void updatePolicy(() => setAttentionLock(actor, key, locked ? null : mode))
+                        }
+                      >
+                        {locked ? <LockOpen size={13} /> : <Lock size={13} />}
+                        {t(locked ? '解除锁定' : 'L0 锁定')}
+                      </button>
+                      <button
+                        className="ghost mini"
+                        type="button"
+                        disabled={!member}
+                        title={member ? t('只读审计') : t('非成员无法读取 E2EE 内容')}
+                        onClick={() => {
+                          setAuditActor(actor)
+                          setAuditRoom(room)
+                        }}
+                      >
+                        {t('审计')}
+                      </button>
+                    </>
                   )
-                })}
-              </tbody>
-            </table>
-          </div>
+                },
+              },
+            ]}
+          />
         ) : (
           <Empty text={t('当前主体没有可观测的房间。')} />
         )}

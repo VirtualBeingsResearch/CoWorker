@@ -3,13 +3,18 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { AdminLanguageProvider, StatusLanguageProvider, t } from './i18n/admin';
 import { PortalProvider } from '@coworker/ui/portal';
+import { installInputModality } from '@coworker/ui';
 import { installWebTheme } from '@coworker/ui/theme';
 import { ThemeProvider } from './theme/ThemeSwitch';
 import '@coworker/ui/theme/web.css';
-import './styles.css';
+import './web-foundation.css';
 
 const webTheme = installWebTheme(window);
-import.meta.hot?.dispose(() => webTheme.dispose());
+const disposeInputModality = installInputModality(window);
+import.meta.hot?.dispose(() => {
+  disposeInputModality();
+  webTheme.dispose();
+});
 
 const isAdmin = window.location.pathname.startsWith('/admin');
 const AdminApp = lazy(() => import('./admin/AdminApp'));

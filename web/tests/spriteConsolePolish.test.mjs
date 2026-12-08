@@ -73,7 +73,7 @@ test('gives the directory presence avatars and a selected row', () => {
 });
 
 test('clamps a long overlay and links to its editor', () => {
-  assert.match(spriteAdmin, /className="sprite-overlay-preview" title=\{manifest\.system_prompt_overlay\}/);
+  assert.match(spriteAdmin, /valueClassName: 'sprite-overlay-preview', valueTitle: manifest\.system_prompt_overlay/);
   assert.match(styles, /\.sprite-overlay-preview \{[^}]*-webkit-line-clamp:\s*4;/);
   assert.match(spriteAdmin, /className="sprite-fact-link"/);
   assert.match(spriteAdmin, /manifest\.name_meaning\.trim\(\)/);

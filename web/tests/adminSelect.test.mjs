@@ -22,7 +22,10 @@ const selectComponent = await read('../../packages/ui/src/primitives/Select.tsx'
 const selectCss = await read('../../packages/ui/src/primitives/Select.module.css');
 const menuSurface = await read('../../packages/ui/src/primitives/MenuSurface.tsx');
 const menuCss = await read('../../packages/ui/src/primitives/MenuSurface.module.css');
-const editableComboboxComponent = await read('../src/admin/EditableCombobox.tsx');
+const editableComboboxComponent = await read('../../packages/ui/src/primitives/EditableCombobox.tsx');
+const editableComboboxCss = await read('../../packages/ui/src/primitives/EditableCombobox.module.css');
+const anchoredPopup = await read('../../packages/ui/src/hooks/anchoredPopup.ts');
+const activeOptionScroll = await read('../../packages/ui/src/hooks/activeOptionScroll.ts');
 const adminCss = await readAdminStyles();
 const webRoot = fileURLToPath(new URL('../src', import.meta.url));
 
@@ -90,29 +93,42 @@ test('the shared popup escapes clipped layouts and reserves space for choice lab
   assert.match(selectComponent, /usePortalContainer\(/);
   assert.match(selectComponent, /<MenuSurface\s+container=\{target\}/);
   assert.match(menuSurface, /createPortal\(/);
-  assert.match(selectComponent, /addEventListener\('scroll', \w+, true\)/);
-  assert.match(selectComponent, /resolveSelectMenuPlacement\(/);
-  assert.match(menuCss, /\.surface\s*\{[^}]*position: fixed;/);
+  assert.match(selectComponent, /useAnchoredPopup\(/);
+  assert.match(anchoredPopup, /addEventListener\('scroll', \w+, true\)/);
+  assert.match(anchoredPopup, /resolveSelectMenuPlacement\(/);
+  assert.match(menuCss, /\.surface\[data-cw-menu-surface='floating'\]\s*\{[^}]*position: fixed;/);
   assert.match(selectCss, /\.sizer\s*\{[^}]*visibility: hidden;/);
   assert.match(selectComponent, /className=\{css\.sizer\} aria-hidden="true"/);
   assert.match(selectComponent, /className=\{[^}]*css\.root[^}]*className[^}]*\}\s+data-cw-select/);
 });
 
-test('the editable combobox keeps its independently styled popup outside clipped layouts', () => {
-  assert.match(editableComboboxComponent, /createPortal\(/);
-  assert.match(editableComboboxComponent, /document\.body/);
-  assert.match(editableComboboxComponent, /menuRef\.current\?\.contains\(target\)/);
-  assert.match(editableComboboxComponent, /addEventListener\('scroll', onScroll, true\)/);
-  assert.match(editableComboboxComponent, /resolveSelectMenuPlacement\(/);
-  assert.match(editableComboboxComponent, /resolveSelectMenuLeft\(/);
-  assert.match(adminCss, /\.editable-combobox-listbox \{ position: fixed; z-index: 200;/);
+test('the Web uses the shared EditableCombobox and its portaled popup', () => {
+  const consumers = sources.filter(({ source }) => /<EditableCombobox\b/.test(source));
+  assert.ok(consumers.length > 0, 'Web must exercise the shared EditableCombobox');
+  for (const { path, source } of consumers) {
+    assert.match(source, /import\s*\{[^}]*\bEditableCombobox\b[^}]*\}\s*from\s*['"]@coworker\/ui\/primitives['"]/, path);
+  }
+  assert.match(editableComboboxComponent, /usePortalContainer\(/);
+  assert.match(editableComboboxComponent, /<MenuSurface\s+container=\{target\}/);
+  assert.match(editableComboboxComponent, /useAnchoredPopup\(/);
+  assert.match(anchoredPopup, /resolveSelectMenuLeft\(/);
+  assert.doesNotMatch(adminCss, /\.editable-combobox(?:\b|-)/);
+});
+
+test('selection controls isolate pixel measurements in dedicated hooks', () => {
+  for (const component of [selectComponent, editableComboboxComponent]) {
+    assert.match(component, /useActiveOptionScroll\(/);
+    assert.doesNotMatch(component, /\b(?:getBoundingClientRect|scrollHeight|scrollTop)\b/);
+  }
+  assert.match(anchoredPopup, /style\.setProperty\(/);
+  assert.match(activeOptionScroll, /list\.scrollTop/);
 });
 
 test('the editable combobox retains scrolling, highlighting, and wrapping for long option labels', () => {
-  assert.match(adminCss, /\.editable-combobox-listbox \{[^}]*overflow-y: auto;/);
-  assert.match(adminCss, /\.editable-combobox-listbox li\.active \{[^}]*background:/);
-  assert.match(adminCss, /\.editable-combobox-listbox li\.selected \{[^}]*font-weight:/);
-  assert.match(adminCss, /\.editable-combobox-listbox b \{[^}]*overflow-wrap: anywhere;/);
+  assert.match(editableComboboxCss, /\.listbox\[data-cw-menu-surface\]\s*\{[^}]*overflow-y: auto;/);
+  assert.match(editableComboboxCss, /\.option\[data-cw-active\]\s*\{[^}]*background:/);
+  assert.match(editableComboboxCss, /\.option\[aria-selected='true'\]\s*\{[^}]*font-weight:/);
+  assert.match(editableComboboxCss, /\.option b\s*\{[^}]*overflow-wrap: anywhere;/);
 });
 
 test('the admin stylesheet leaves the Select appearance to the shared component', () => {

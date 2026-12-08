@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type ReactNode,
 } from 'react'
@@ -70,7 +71,8 @@ import {
   type RoomDmScope,
 } from './roomDm.js'
 import { useMessageExposure } from './messageExposure.js'
-import { CaptureButton, type VoiceApi, type VoiceCallControls } from './voice/index.js'
+import { CaptureMicrophone, type VoiceApi } from './voice/index.js'
+import { VoiceSessions } from './voice/sessions.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
 import { WorkbenchPanel, createWorkbenchApi } from './workbench/index.js'
 import { RelayPanel } from './relay.js'
@@ -550,40 +552,47 @@ function ImWorkspace({
   useEffect(() => {
     if (inbound) receiveDms(inbound)
   }, [inbound, receiveDms])
-  const [activeVoice, setActiveVoice] = useState<VoiceCallControls & { key: string }>()
-  const updateActiveVoice = useCallback(
-    (roomId: string, hostNodeId: string, controls?: VoiceCallControls) => {
-      const key = roomKey(`${hostNodeId}/${roomId}`)
-      setActiveVoice((current) =>
-        controls ? { key, ...controls } : current?.key === key ? undefined : current,
-      )
-    },
-    [],
+  const [voiceSessions] = useState(() => new VoiceSessions())
+  const activeVoice = useSyncExternalStore(voiceSessions.subscribe, voiceSessions.getActive)
+  const activeRoom =
+    activeVoice?.memberId === `${identity.actorId}@${identity.nodeId}`
+      ? rooms.find(
+          (room) =>
+            room.kind === 'voice' &&
+            !room.archived &&
+            room.room_id === activeVoice.call.roomId &&
+            room.host_node_id === activeVoice.call.hostNodeId,
+        )
+      : undefined
+  const voiceKey = activeRoom && roomKey(keyOf(activeRoom))
+  const canSpeakInCall = Boolean(
+    activeRoom && (activeRoom.voice_speak_policy === 'all' || activeRoom.role !== 'member'),
   )
+  useEffect(() => {
+    const leave = () => voiceSessions.leave()
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.removeEventListener('pagehide', leave)
+      leave()
+    }
+  }, [voiceSessions])
+  useEffect(() => {
+    if (!activeVoice) return
+    // Synchronize room membership with the live media session.
+    if (voiceKey) activeVoice.call.setSpeakPermission(canSpeakInCall)
+    else voiceSessions.leave(activeVoice)
+  }, [activeVoice, voiceKey, canSpeakInCall, voiceSessions])
   const [sendingRooms, setSendingRooms] = useState<ReadonlyMap<string, number>>(() => new Map())
   const voiceApi = useMemo(() => voiceApiFor(api), [api])
-  const voiceKey = rooms.some((room) => roomKey(keyOf(room)) === activeVoice?.key)
-    ? activeVoice?.key
-    : undefined
   const roomProps: RoomsPanelProps = {
     call: api.invoke,
     localActor: identity,
     peers,
     t,
     locale,
-    renderVoice: (props) => {
-      const key = roomKey(`${props.hostNodeId}/${props.roomId}`)
-      return (
-        <ConnectedVoiceRoom
-          {...props}
-          api={voiceApi}
-          connection={api}
-          t={t}
-          joinDisabled={Boolean(voiceKey && voiceKey !== key)}
-          onCallChange={updateActiveVoice}
-        />
-      )
-    },
+    renderVoice: (props) => (
+      <ConnectedVoiceRoom {...props} api={voiceApi} connection={api} t={t} sessions={voiceSessions} />
+    ),
     renderAttachments: (props) => <RoomAttachments {...props} t={t} />,
     uploadAttachment: uploadRoomAttachment,
   }
@@ -661,18 +670,13 @@ function ImWorkspace({
       unavailablePrivateRef.current?.focus()
   }, [pane, mobileView, privateChatUnavailable])
   const directHeadingRef = useRef<HTMLHeadingElement>(null)
-  const focusDirectKey = useRef<string | undefined>(undefined)
+  const [directFocus, setDirectFocus] = useState<{ key: string }>()
   useEffect(() => {
-    if (
-      !pane &&
-      selected &&
-      !isRoomConversation(selected) &&
-      selected.key === focusDirectKey.current
-    ) {
-      focusDirectKey.current = undefined
+    if (!pane && selected && !isRoomConversation(selected) && selected.key === directFocus?.key) {
       directHeadingRef.current?.focus()
+      setDirectFocus(undefined)
     }
-  }, [pane, selected])
+  }, [directFocus, pane, selected])
 
   useEffect(() => {
     if (selected && selected.key !== selection) setSelection(selected.key)
@@ -680,7 +684,7 @@ function ImWorkspace({
 
   function openConversation(key: string, focusHeading = false) {
     setRoomShortcut(undefined)
-    focusDirectKey.current = focusHeading ? key : undefined
+    setDirectFocus(focusHeading ? { key } : undefined)
     setSelection(key)
     setSecondary('chat')
     setMobileView('detail')
@@ -825,6 +829,7 @@ function ImWorkspace({
   }
   const sendState = sendStates.get(selectedKey)
   const activeVoiceRow = rows.find((row) => row.key === voiceKey)
+  const showCallBar = Boolean(activeVoice && activeVoiceRow)
   const renderedRooms = rows.filter(
     (row) =>
       isRoomConversation(row) &&
@@ -841,7 +846,12 @@ function ImWorkspace({
   }
 
   return (
-    <section className="cwim cwi-shell" data-mobile-view={mobileView} aria-label={t('title')}>
+    <section
+      className="cwim cwi-shell"
+      data-mobile-view={mobileView}
+      data-has-call={showCallBar || undefined}
+      aria-label={t('title')}
+    >
       {activeVoiceRow && activeVoice && (
         <div className="cwi-call-bar" role="group" aria-label={t('conversations.activeCall')}>
           <Button
@@ -854,14 +864,12 @@ function ImWorkspace({
             {' · '}
             <bdi>{activeVoiceRow.title}</bdi>
           </Button>
-          {activeVoice.microphone && (
-            <CaptureButton kind="microphone" size="sm" t={t} {...activeVoice.microphone} />
-          )}
+          {canSpeakInCall && <CaptureMicrophone sessions={voiceSessions} t={t} />}
           <Button
             variant="danger"
             size="sm"
             className="cwim-voice-leave"
-            onClick={activeVoice.leave}
+            onClick={() => voiceSessions.leave(activeVoice)}
           >
             {t('voice.leave')}
           </Button>

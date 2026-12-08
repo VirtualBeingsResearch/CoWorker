@@ -1,13 +1,16 @@
 import { readFile } from 'node:fs/promises';
 
-const entry = new URL('../../src/admin/admin.css', import.meta.url);
+const entry = new URL('../../src/admin/AdminApp.tsx', import.meta.url);
 
-// Vite inlines the Care Station's local stylesheet imports in cascade order.
-export async function readAdminStyles() {
-  const manifest = await readFile(entry, 'utf8');
-  const imports = manifest.matchAll(/^@import '\.\/(styles\/[a-z-]+\.css)';$/gm);
+export async function readImportedStyles(source) {
+  const text = await readFile(source, 'utf8');
+  const imports = text.matchAll(/^import ['"](\.\/[^'"\n]+\.css)['"];?$/gm);
   const modules = await Promise.all(Array.from(imports, ([, relativePath]) =>
-    readFile(new URL(relativePath, entry), 'utf8'),
+    readFile(new URL(relativePath, source), 'utf8'),
   ));
   return modules.join('\n');
+}
+
+export function readAdminStyles() {
+  return readImportedStyles(entry);
 }

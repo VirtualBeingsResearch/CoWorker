@@ -92,7 +92,7 @@
 .task-compose input,
 .task-compose textarea { min-width: 0; min-height: 42px; padding: 9px 12px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-sm); outline: 0; color: var(--admin-ink); background: var(--admin-surface); font: 12px/1.5 var(--admin-body); }
 .task-compose textarea { height: 42px; resize: vertical; }
-.task-compose :where(input, textarea):focus { border-color: var(--admin-vital); box-shadow: 0 0 0 4px color-mix(in oklch, var(--admin-vital) 10%, transparent); }
+.task-compose :where(input, textarea):focus { border-color: var(--admin-vital); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); }
 .list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .task-filters { display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: var(--cw-radius-sm); background: var(--admin-paper); }
 .task-filters button { min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--cw-radius-xs); color: var(--admin-muted); background: transparent; font-size: 10px; }

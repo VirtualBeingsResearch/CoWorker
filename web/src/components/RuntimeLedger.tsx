@@ -3,6 +3,7 @@ import { TimelineFeed } from '@coworker/ui/patterns';
 import type { RuntimeLogEvent } from '../api/types';
 import { deriveFeedRows, type FeedRow } from '../lib/runtimeFeed';
 import { t, useAdminI18n } from '../i18n/admin';
+import './RuntimeLedger.css';
 
 // 运行日志的数据源形状（useRuntimeLogStream 的返回值）：events 来自后端
 // /api/logs/stream（InteractionLogger → RuntimeEventCollector 的实时 SSE 流）。

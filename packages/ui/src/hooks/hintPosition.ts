@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
+import { observeAnchorClipping } from './anchoredPopup.js'
 
 const EDGE = 8
 const GAP = 6
@@ -7,6 +8,7 @@ export function useHintPosition(
   anchor: RefObject<HTMLElement | null>,
   panel: RefObject<HTMLElement | null>,
   visible: boolean,
+  onAnchorClipped: () => void,
 ) {
   const [position, setPosition] = useState<CSSProperties>()
 
@@ -45,15 +47,17 @@ export function useHintPosition(
     const observer = new ResizeObserver(update)
     observer.observe(trigger)
     observer.observe(layer)
+    const stopObservingClipping = observeAnchorClipping(trigger, onAnchorClipped)
     document.addEventListener('scroll', update, true)
     view.addEventListener('resize', update)
     update()
     return () => {
       observer.disconnect()
+      stopObservingClipping?.()
       document.removeEventListener('scroll', update, true)
       view.removeEventListener('resize', update)
     }
-  }, [anchor, panel, visible])
+  }, [anchor, panel, visible, onAnchorClipped])
 
   return position
 }

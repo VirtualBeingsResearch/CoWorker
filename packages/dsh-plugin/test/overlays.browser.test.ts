@@ -28,9 +28,12 @@ it.skipIf(!existsSync(chromium.executablePath()))(
             useEffect(() => { dialog.current.showModal() }, [])
             return <dialog ref={dialog}>
               <button autoFocus>Initial focus</button>
-              <Tooltip content="More actions">
-                {props => <button {...props}>Menu</button>}
-              </Tooltip>
+              <div data-test="menu-scroll" style={{height: 70, overflow: 'auto'}}>
+                <Tooltip content="More actions">
+                  {props => <button {...props}>Menu</button>}
+                </Tooltip>
+                <div aria-hidden="true" style={{height: 150}} />
+              </div>
               <HoverCard content="Full host node ID">
                 {props => <button {...props}>Host</button>}
               </HoverCard>
@@ -77,6 +80,19 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       const tip = dialog.getByRole('tooltip', { name: 'More actions' })
       await tip.waitFor()
       expect(await menu.getAttribute('aria-describedby')).toBe(await tip.getAttribute('id'))
+      const scroll = dialog.locator('[data-test="menu-scroll"]')
+      await scroll.evaluate((element: HTMLElement) => {
+        element.scrollTop = 85
+      })
+      await tip.waitFor({ state: 'detached', timeout: 2000 })
+      expect(await menu.getAttribute('aria-describedby')).toBeNull()
+      expect(await menu.evaluate((node: Element) => node === document.activeElement)).toBe(true)
+      await scroll.evaluate((element: HTMLElement) => {
+        element.scrollTop = 0
+      })
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Tab')
+      await tip.waitFor()
       await page.keyboard.press('Escape')
       await tip.waitFor({ state: 'hidden' })
       expect(await dialog.isVisible()).toBe(true)

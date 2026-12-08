@@ -89,7 +89,7 @@ const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const admin = await readAdminStyles();
 const [palette, status, main, bootstrap, preferences, catalog] = await Promise.all([
   '../../packages/ui/src/styles/web.css',
-  '../src/styles.css',
+  '../src/web-foundation.css',
   '../src/main.tsx',
   '../index.html',
   '../src/i18n/admin.tsx',

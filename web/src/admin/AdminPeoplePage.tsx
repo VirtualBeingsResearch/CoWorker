@@ -1,3 +1,4 @@
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { useState, useEffect } from 'react';
 import { RefreshCw, Search, X, Plus, Check, ChevronRight, Pencil, FileText, Save, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import { Button, Input, Select } from '@coworker/ui/primitives';
@@ -22,6 +23,16 @@ type PersonView = {
   updated_at: string;
 };
 
+function keyedAliases(aliases: PersonAliasView[]) {
+  const occurrences = new Map<string, number>();
+  return aliases.map(alias => {
+    const identity = JSON.stringify([alias.channel, alias.participant_id, alias.conversation_id ?? null]);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    return { alias, key: `${identity}:${occurrence}` };
+  });
+}
+
 function personMatchesQuery(person: PersonView, query: string) {
   return [
     person.display_name,
@@ -31,6 +42,7 @@ function personMatchesQuery(person: PersonView, query: string) {
 }
 
 export function PeopleView() {
+  const { guards: guardComposition } = useCompositionGuard();
   const people = useLoad(() => api<{ persons: PersonView[] }>('/api/admin/persons'), []);
   const [draftName, setDraftName] = useState('');
   const [personQuery, setPersonQuery] = useState('');
@@ -182,7 +194,7 @@ export function PeopleView() {
           </div>
           {addingPerson && <div className="person-create" id="person-create-form">
             <label htmlFor="person-create-name">{t('添加人物')}</label>
-            <div className="person-create-row"><Input autoFocus id="person-create-name" value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && draftName.trim()) void create(); if (event.key === 'Escape') setAddingPerson(false); }} placeholder={t('输入人物称呼')} /><Button variant="primary" className="primary" aria-label={t('新建人物')} title={t('新建人物')} disabled={busy || !draftName.trim()} onClick={() => void create()}><Check size={15} /></Button></div>
+            <div className="person-create-row"><Input autoFocus id="person-create-name" value={draftName} onChange={event => setDraftName(event.target.value)} onKeyDown={event => { if (guardComposition(event.nativeEvent)) return; if (event.key === 'Enter' && draftName.trim()) void create(); if (event.key === 'Escape') setAddingPerson(false); }} placeholder={t('输入人物称呼')} /><Button variant="primary" className="primary" aria-label={t('新建人物')} title={t('新建人物')} disabled={busy || !draftName.trim()} onClick={() => void create()}><Check size={15} /></Button></div>
           </div>}
           <div className="people-directory-heading"><span>{normalizedQuery ? t('搜索结果') : t('人物')}</span><b>{normalizedQuery ? `${visiblePeople.length}/${people.data.persons.length}` : people.data.persons.length}</b></div>
           {people.data.persons.length === 0 ? <div className="person-directory-empty">{t('暂无人物：搭档会在对话中通过 persona 工具建立')}</div> : visiblePeople.length === 0 ? <div className="person-directory-empty searched"><Search size={18} /><span>{t('没有匹配的人物')}</span></div> : <div className="person-list">{visiblePeople.map(person => {
@@ -200,7 +212,7 @@ export function PeopleView() {
               <span className="person-avatar large">{personInitial(selectedPerson)}</span>
               <div className="person-identity-copy">
                 {renamingId === selectedPerson.person_id ? <div className="person-name-editor">
-                  <input autoFocus aria-label={t('人物名称')} value={nameDraft} onChange={event => setNameDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void rename(selectedPerson); if (event.key === 'Escape') setRenamingId(null); }} />
+                  <input autoFocus aria-label={t('人物名称')} value={nameDraft} onChange={event => setNameDraft(event.target.value)} onKeyDown={event => { if (guardComposition(event.nativeEvent)) return; if (event.key === 'Enter') void rename(selectedPerson); if (event.key === 'Escape') setRenamingId(null); }} />
                   <span className="person-name-editor-actions">
                     <button type="button" className="person-name-confirm" aria-label={t('保存')} title={t('保存')} disabled={busy} onClick={() => void rename(selectedPerson)}><Check size={16} /></button>
                     <button type="button" className="person-name-cancel" aria-label={t('取消')} title={t('取消')} disabled={busy} onClick={() => setRenamingId(null)}><X size={15} /></button>
@@ -211,7 +223,7 @@ export function PeopleView() {
             </header>
             <section className="person-detail-section">
               <header><div><b>{t('联系地址')}</b><small>{t('来自不同信道、但属于同一个人的身份')}</small></div><span>{selectedPerson.aliases.length}</span></header>
-              {selectedPerson.aliases.length > 0 ? <div className="person-aliases">{selectedPerson.aliases.map((alias, index) => <span className="alias-chip" key={index} title={[alias.conversation_id ? `conversation: ${alias.conversation_id}` : '', ...(alias.notes ?? [])].filter(Boolean).join('\n')}><em>{alias.channel || t('信道')}</em><code>{alias.participant_id}{alias.conversation_id ? ` · ${alias.conversation_id}` : ''}</code></span>)}</div> : <p className="person-section-empty">{t('还没有联系地址；搭档可以在对话中绑定。')}</p>}
+              {selectedPerson.aliases.length > 0 ? <div className="person-aliases">{keyedAliases(selectedPerson.aliases).map(({ alias, key }) => <span className="alias-chip" key={key} title={[alias.conversation_id ? `conversation: ${alias.conversation_id}` : '', ...(alias.notes ?? [])].filter(Boolean).join('\n')}><em>{alias.channel || t('信道')}</em><code>{alias.participant_id}{alias.conversation_id ? ` · ${alias.conversation_id}` : ''}</code></span>)}</div> : <p className="person-section-empty">{t('还没有联系地址；搭档可以在对话中绑定。')}</p>}
             </section>
             <section className="person-detail-section person-card-section">
               <header><div><b>{t('人物画像')}</b><small>{t('画像由人物备注和联系地址共同组成')}</small></div><FileText size={16} /></header>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { t } from '../../i18n/admin';
 import { validateModelPrices } from './modelPricing';
+import { loadSettingsDraft, loadSettingsGroup } from './settingsRowIdentity';
 import type { AdminRequest, Json } from './types';
 
 type SaveMessage = {
@@ -10,7 +11,7 @@ type SaveMessage = {
 };
 
 type SettingsDraftOptions = {
-  serverData: Json | null;
+  serverData: Json;
   updateServerData: (data: Json) => void;
   request: AdminRequest;
 };
@@ -27,17 +28,13 @@ export function useSettingsDraft({
   updateServerData,
   request,
 }: SettingsDraftOptions) {
-  const [draft, setDraft] = useState<Json | null>(null);
+  const [draft, setDraft] = useState(() => loadSettingsDraft(serverData.config));
   const [group, setGroup] = useState(selectedSettingsGroup);
   const [secretInputs, setSecretInputs] = useState<Record<string, string>>({});
   const [clearOverridePaths, setClearOverridePaths] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState<SaveMessage | null>(null);
-  const [invalidJsonPaths, setInvalidJsonPaths] = useState<Set<string>>(new Set());
+  const [invalidJsonDrafts, setInvalidJsonDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (serverData) setDraft(current => current || structuredClone(serverData.config));
-  }, [serverData]);
 
   const dirtyGroups = useMemo(
     () => collectDirtyGroups(serverData, draft, secretInputs, clearOverridePaths),
@@ -56,34 +53,31 @@ export function useSettingsDraft({
     const syncGroupFromLocation = () => {
       if (new URLSearchParams(window.location.search).get('section') !== 'settings') return;
       setGroup(selectedSettingsGroup());
-      setInvalidJsonPaths(new Set());
+      setInvalidJsonDrafts(new Map());
       setMessage(null);
     };
     window.addEventListener('popstate', syncGroupFromLocation);
     return () => window.removeEventListener('popstate', syncGroupFromLocation);
   }, []);
 
-  const setJsonValidity = useCallback((path: string, valid: boolean) => {
-    setInvalidJsonPaths(current => {
-      const next = new Set(current);
-      if (valid) next.delete(path);
-      else next.add(path);
-      return setsEqual(current, next) ? current : next;
+  const setInvalidJsonText = useCallback((path: string, text: string | undefined) => {
+    setInvalidJsonDrafts(current => {
+      if (current.get(path) === text) return current;
+      const next = new Map(current);
+      if (text === undefined) next.delete(path);
+      else next.set(path, text);
+      return next;
     });
   }, []);
 
   const change = useCallback((key: string, value: unknown) => {
     setClearOverridePaths(current => withoutValue(current, `${group}.${key}`));
-    setDraft(current => (
-      current
-        ? { ...current, [group]: { ...current[group], [key]: value } }
-        : current
-    ));
+    setDraft(current => ({ ...current, [group]: { ...current[group], [key]: value } }));
   }, [group]);
 
   const selectGroup = useCallback((nextGroup: string) => {
     setGroup(nextGroup);
-    setInvalidJsonPaths(new Set());
+    setInvalidJsonDrafts(new Map());
     setMessage(null);
     const params = new URLSearchParams(window.location.search);
     params.set('section', 'settings');
@@ -92,7 +86,6 @@ export function useSettingsDraft({
   }, []);
 
   const changeProvider = useCallback((index: number, key: string, value: unknown) => {
-    if (!draft) return;
     const providers = [...(draft.llm?.managed_providers || [])];
     providers[index] = { ...providers[index], [key]: value };
     change('managed_providers', providers);
@@ -108,21 +101,16 @@ export function useSettingsDraft({
   }, []);
 
   const resetGroup = useCallback(() => {
-    if (!serverData) return;
-    setDraft(current => (
-      current
-        ? { ...current, [group]: structuredClone(serverData.config[group] || {}) }
-        : current
-    ));
+    const restored = loadSettingsGroup(group, serverData.config[group] || {}, draft[group]);
+    setDraft(current => ({ ...current, [group]: restored }));
     setSecretInputs(current => omitGroupEntries(current, group));
     setClearOverridePaths(current => omitGroupPaths(current, group));
-    setInvalidJsonPaths(new Set());
+    setInvalidJsonDrafts(new Map());
     setMessage(null);
-  }, [group, serverData]);
+  }, [draft, group, serverData]);
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (!serverData || !draft) return false;
-    const validationMessage = settingsValidationMessage(group, draft, invalidJsonPaths);
+    const validationMessage = settingsValidationMessage(group, draft, invalidJsonDrafts);
     if (validationMessage) {
       setMessage({ kind: 'error', text: validationMessage });
       return false;
@@ -150,11 +138,9 @@ export function useSettingsDraft({
       setMessage({ kind: 'success', text: savedMessage });
       const refreshed = await request<Json>('/api/admin/config');
       updateServerData(refreshed);
-      setDraft(current => (
-        current
-          ? { ...current, [group]: structuredClone(refreshed.config[group] || {}) }
-          : current
-      ));
+      const restored = loadSettingsGroup(group, refreshed.config[group] || {}, draft[group]);
+      setDraft(current => ({ ...current, [group]: restored }));
+      setInvalidJsonDrafts(new Map());
       return true;
     } catch (saveError) {
       setMessage({
@@ -170,7 +156,7 @@ export function useSettingsDraft({
     dirtyGroups,
     draft,
     group,
-    invalidJsonPaths,
+    invalidJsonDrafts,
     request,
     secretInputs,
     serverData,
@@ -191,7 +177,7 @@ export function useSettingsDraft({
     dirtyGroups,
     draft,
     group,
-    invalidJsonPaths,
+    invalidJsonDrafts,
     isHot,
     message,
     resetGroup,
@@ -199,7 +185,7 @@ export function useSettingsDraft({
     saving,
     secretInputs,
     selectGroup,
-    setJsonValidity,
+    setInvalidJsonText,
     setSecretInputs,
     toggleClearOverride,
   };
@@ -231,9 +217,9 @@ function collectDirtyGroups(
 function settingsValidationMessage(
   group: string,
   draft: Json,
-  invalidJsonPaths: Set<string>,
+  invalidJsonDrafts: ReadonlyMap<string, string>,
 ) {
-  if (invalidJsonPaths.size > 0) return t('请先修正标出的 JSON 格式。');
+  if (invalidJsonDrafts.size > 0) return t('请先修正标出的 JSON 格式。');
   const maxTokens = Number(draft.llm?.max_tokens);
   if (group === 'llm' && (!Number.isInteger(maxTokens) || maxTokens <= 0)) {
     return t('单次输出上限必须是正整数。');
@@ -319,8 +305,4 @@ function withoutValue(values: Set<string>, value: string): Set<string> {
   const next = new Set(values);
   next.delete(value);
   return next;
-}
-
-function setsEqual(left: Set<string>, right: Set<string>) {
-  return left.size === right.size && [...left].every(item => right.has(item));
 }

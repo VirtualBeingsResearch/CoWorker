@@ -139,10 +139,10 @@
     padding: 12px 16px;
     cursor: pointer;
   }
-  :global(.cwim-backup) > :not(summary) {
+  :global(.cwim-backup) > :is(:global(.cwim-compose), :global(.cwim-muted), :global(.cwim-files)) {
     margin-inline: 16px;
   }
-  :global(.cwim-backup) > :last-child:not(summary) {
+  :global(.cwim-backup) > :global(.cwim-compose):last-child {
     margin-block-end: 16px;
   }
   :global(.cwim-pairing-settings) > :global(.cwr-card) {
@@ -155,7 +155,7 @@
   :global(.cwim-pairing-settings) > :global(.cwr-card) > summary {
     padding: 12px 16px;
   }
-  :global(.cwim-pairing-settings) > :global(.cwr-card) > :not(summary) {
+  :global(.cwim-pairing-settings) > :global(.cwr-card) > :global(.cwr-section) {
     margin: 0 16px 16px;
   }
   :global(.cwim-pairing-settings) > h2 {
@@ -255,7 +255,7 @@
     font-weight: 500;
   }
   :global(.cwim) :focus-visible {
-    outline: var(--cw-focus-width) solid var(--cw-alias-accent);
+    outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
     outline-offset: 1px;
   }
   :global(.cwim-timeline) {
@@ -346,8 +346,8 @@
   :global(.cwim) :global(.cwim-composer-surface) > textarea:focus-visible {
     outline: none;
   }
-  :global(.cwim-composer-surface):has(> textarea:focus-visible) {
-    outline: var(--cw-focus-width) solid var(--cw-alias-accent);
+  :global(.cwim-composer-surface):has(> textarea:focus-visible:not([data-cw-automatic-focus])) {
+    outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
     outline-offset: 1px;
   }
   :global(.cwim-composer-surface):has(> textarea[aria-invalid='true']) {

@@ -57,6 +57,7 @@ export default defineConfig(({ mode }) => {
         '@coworker/ui/primitives': 'primitives/index.ts',
         '@coworker/ui/patterns': 'patterns/index.ts',
         '@coworker/ui/portal': 'hooks/portal.tsx',
+        '@coworker/ui/keyboard-composition': 'hooks/keyboard-composition.ts',
         '@coworker/ui/theme/web.css': 'styles/web.css',
         '@coworker/ui/theme': 'theme.ts',
         '@coworker/ui': 'index.ts',

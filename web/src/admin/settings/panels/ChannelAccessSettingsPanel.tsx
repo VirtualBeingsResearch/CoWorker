@@ -1,4 +1,5 @@
 import { ArrowDownToLine, ArrowUpFromLine, Plus, ShieldCheck, X } from 'lucide-react';
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { useEffect, useMemo, useState } from 'react';
 
 import { t } from '../../../i18n/admin';
@@ -54,6 +55,7 @@ function PatternList({
   value: string[];
   onChange: (next: string[]) => void;
 }) {
+  const { guards: guardComposition } = useCompositionGuard();
   const [candidate, setCandidate] = useState('');
   const [bulkCandidate, setBulkCandidate] = useState('');
   const add = () => {
@@ -75,11 +77,11 @@ function PatternList({
         <button type="button" onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))} title={t('删除匹配规则')} aria-label={t('删除匹配规则 {{item}}', { item: pattern })}><X size={13} /></button>
       </div>)}</div> : <div className="string-list-empty">{t('未配置规则')}</div>}
       <div className="string-list-add">
-        <input aria-label={t(label)} value={candidate} onChange={event => setCandidate(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add(); } }} placeholder="*" />
+        <input aria-label={t(label)} value={candidate} onChange={event => setCandidate(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) { event.preventDefault(); add(); } }} placeholder="*" />
         <button type="button" className="ghost mini" disabled={!candidate.trim() || value.includes(candidate.trim())} onClick={add}><Plus size={14} />{t('添加规则')}</button>
       </div>
       <div className="string-list-bulk">
-        <LineNumberTextarea aria-label={t('批量添加规则')} value={bulkCandidate} onChange={event => setBulkCandidate(event.target.value)} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); addBulk(); } }} placeholder={t('每行一条规则，重复项会自动忽略。')} rows={3} />
+        <LineNumberTextarea aria-label={t('批量添加规则')} value={bulkCandidate} onChange={event => setBulkCandidate(event.target.value)} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !guardComposition(event.nativeEvent)) { event.preventDefault(); addBulk(); } }} placeholder={t('每行一条规则，重复项会自动忽略。')} rows={3} />
         <button type="button" className="ghost mini" disabled={!parsePatterns(bulkCandidate).length} onClick={addBulk}><Plus size={14} />{t('批量添加')}</button>
       </div>
     </div>
@@ -88,6 +90,7 @@ function PatternList({
 }
 
 export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps) {
+  const { guards: guardComposition } = useCompositionGuard();
   const channelNames = useMemo(
     () => [...new Set([...BUILTIN_CHANNELS, ...Object.keys(value)])],
     [value],
@@ -124,7 +127,7 @@ export function ChannelAccessSettingsPanel({ value, change }: SettingsPanelProps
           const count = Object.values(rulesFor(value, channel)).reduce((total, items) => total + items.length, 0);
           return <button type="button" className={channel === selected ? 'active' : ''} onClick={() => setSelected(channel)} key={channel}><span><b>{channel}</b><small>{count ? t('{{count}} 条规则', { count }) : t('未限制')}</small></span><i>{count || '—'}</i></button>;
         })}
-        <div className="channel-access-add"><input aria-label={t('扩展信道名称')} value={newChannel} onChange={event => setNewChannel(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addChannel(); } }} placeholder={t('扩展信道名称')} /><button type="button" className="ghost mini" disabled={!newChannel.trim() || channelNames.includes(newChannel.trim())} onClick={addChannel}><Plus size={13} />{t('添加')}</button></div>
+        <div className="channel-access-add"><input aria-label={t('扩展信道名称')} value={newChannel} onChange={event => setNewChannel(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) { event.preventDefault(); addChannel(); } }} placeholder={t('扩展信道名称')} /><button type="button" className="ghost mini" disabled={!newChannel.trim() || channelNames.includes(newChannel.trim())} onClick={addChannel}><Plus size={13} />{t('添加')}</button></div>
       </aside>
       <section className="channel-access-detail">
         <header><div><span>{t('当前信道')}</span><h3>{selected}</h3><p>{ruleCount ? t('已配置 {{count}} 条访问规则', { count: ruleCount }) : t('当前保持默认允许行为')}</p></div>{ruleCount > 0 && <button type="button" className="ghost mini" onClick={() => change(selected, structuredClone(EMPTY_RULES))}>{t('清空本信道规则')}</button>}</header>

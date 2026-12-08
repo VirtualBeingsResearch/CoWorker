@@ -6,7 +6,7 @@ const read = name => readFile(new URL(`../src/admin/${name}.tsx`, import.meta.ur
 
 test('first-run form retains a submit button and non-submitting catalog discovery', async () => {
   const bootstrap = await read('AdminBootstrap');
-  assert.match(bootstrap, /<form className="bootstrap-form" onSubmit=\{submit\}>/);
+  assert.match(bootstrap, /<form\s+className="bootstrap-form"\s+onKeyDown=\{[^\n]*guardComposition\(event\.nativeEvent\)[^\n]*\}\s+onSubmit=\{submit\}/);
   assert.match(bootstrap, /<Button\b[^>]*\btype="submit"[^>]*disabled=\{submitting\b/);
   assert.match(bootstrap, /<Button\b[^>]*\btype="button"[^>]*\bonClick=\{\(\) => void discoverModels\(\)\}/);
 });

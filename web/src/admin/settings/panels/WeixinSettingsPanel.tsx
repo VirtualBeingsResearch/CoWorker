@@ -1,4 +1,5 @@
 import { CircleCheckBig, MessagesSquare, QrCode, RefreshCw, Trash2, TriangleAlert, UserRound } from 'lucide-react';
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { t } from '../../../i18n/admin';
@@ -72,6 +73,7 @@ export function WeixinSettingsPanel({ value, change, apply, dirty, saving, reque
   const [loginStatus, setLoginStatus] = useState('');
   const [loginError, setLoginError] = useState('');
   const [managementError, setManagementError] = useState('');
+  const { guards: guardComposition } = useCompositionGuard();
   const [verifyCode, setVerifyCode] = useState('');
   const [starting, setStarting] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
@@ -221,7 +223,7 @@ export function WeixinSettingsPanel({ value, change, apply, dirty, saving, reque
     {showPairing && <section className={'weixin-pairing ' + (loginStatus === 'confirmed' ? 'confirmed' : presentation.failed || loginError ? 'failed' : '')}>
       <div className="weixin-qr-stage">{qrImage ? <img src={qrImage} alt={t('微信 Claw 连接二维码')} /> : loginStatus === 'confirmed' ? <CircleCheckBig size={31} /> : <TriangleAlert size={28} />}</div>
       <div className="weixin-pairing-copy"><span>{t('连接状态')}</span><h3>{presentation.title}</h3><p>{loginError || presentation.detail}</p>
-        {loginStatus === 'need_verifycode' && <div className="weixin-verify"><input autoFocus value={verifyCode} onChange={event => setVerifyCode(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void submitVerifyCode(); }} placeholder={t('手机上显示的数字')} /><button className="primary mini" onClick={() => void submitVerifyCode()}>{t('继续连接')}</button></div>}
+        {loginStatus === 'need_verifycode' && <div className="weixin-verify"><input autoFocus value={verifyCode} onChange={event => setVerifyCode(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) void submitVerifyCode(); }} placeholder={t('手机上显示的数字')} /><button className="primary mini" onClick={() => void submitVerifyCode()}>{t('继续连接')}</button></div>}
         {loginStatus !== 'confirmed' && <button className="ghost mini" disabled={!value.enabled || starting || saving} onClick={() => void startLogin()}><RefreshCw size={13} />{t(qrImage ? '刷新二维码' : '重新生成二维码')}</button>}
       </div>
     </section>}

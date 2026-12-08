@@ -10,6 +10,10 @@ import {
   type Ref,
 } from 'react'
 import { usePortalContainer } from '../hooks/portal.js'
+import { useActiveOptionScroll } from '../hooks/activeOptionScroll.js'
+import { useAnchoredPopup } from '../hooks/anchoredPopup.js'
+import positionCss from '../hooks/anchoredPopup.module.css'
+import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { MenuSurface } from './MenuSurface.js'
 import css from './Select.module.css'
 import {
@@ -18,9 +22,6 @@ import {
   flattenSelectEntries,
   isSelectOptionGroup,
   moveSelectIndex,
-  resolveSelectMenuLeft,
-  resolveSelectMenuPlacement,
-  SELECT_MENU_MARGIN,
   type SelectEntry,
   type SelectOption,
 } from './selectMenu.js'
@@ -41,8 +42,6 @@ export type SelectProps = Pick<
   triggerRef?: Ref<HTMLInputElement> | undefined
   search?: { label: string; emptyMessage: string } | undefined
 }
-
-type Placement = { left: number; top: number; width: number; maxHeight: number }
 
 export function Select({
   options,
@@ -65,6 +64,7 @@ export function Select({
   const validationId = `${listboxId}-validation`
   const root = useRef<HTMLSpanElement>(null)
   const trigger = useRef<HTMLInputElement | null>(null)
+  const { guards: guardComposition } = useCompositionGuard(trigger)
   const formControl = useRef<HTMLInputElement>(null)
   const listbox = useRef<HTMLUListElement>(null)
   const popup = useRef<HTMLDivElement>(null)
@@ -86,7 +86,6 @@ export function Select({
   const [activeValue, setActiveValue] = useState<string>()
   const [query, setQuery] = useState('')
   const [validationMessage, setValidationMessage] = useState('')
-  const [placement, setPlacement] = useState<Placement>()
   const target = usePortalContainer(open ? trigger.current : null)
   const choices = flattenSelectEntries(options)
   const selected = value ?? internalValue ?? choices.find((option) => !option.disabled)?.value ?? ''
@@ -112,15 +111,14 @@ export function Select({
     setOpen(true)
   }
 
-  function close(restoreFocus = false) {
+  const close = useCallback((restoreFocus = false) => {
     liveOpen.current = false
     setOpen(false)
     setQuery('')
     setActiveValue(undefined)
-    setPlacement(undefined)
     typed.current = { query: '', at: 0 }
     if (restoreFocus) trigger.current?.focus()
-  }
+  }, [])
 
   function choose(option: SelectOption | undefined) {
     if (!liveOpen.current || disabled || !option || option.disabled) return
@@ -133,7 +131,8 @@ export function Select({
   }
 
   function handleKey(event: KeyboardEvent<HTMLInputElement>, filter = false) {
-    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+    if (guardComposition(event.nativeEvent) || event.ctrlKey || event.metaKey || event.altKey)
+      return
     const { key } = event
     if (key === 'Tab' && open) {
       // Start tab navigation from the field's position, including if search was focused in a portal.
@@ -221,94 +220,29 @@ export function Select({
     }
   }, [open])
 
-  useLayoutEffect(() => {
-    const anchor = root.current
-    const surface = popup.current
-    const window = anchor?.ownerDocument.defaultView
-    if (!open || !anchor || !surface || !window || !target) return
-    const viewport = window.visualViewport
-    function place() {
-      if (!anchor || !surface || !window) return
-      const bounds = anchor.getBoundingClientRect()
-      const offsetLeft = viewport?.offsetLeft ?? 0
-      const offsetTop = viewport?.offsetTop ?? 0
-      const width = viewport?.width ?? window.innerWidth
-      const height = viewport?.height ?? window.innerHeight
-      const existing = surface.getBoundingClientRect()
-      const list = listbox.current
-      const chrome = list ? Math.max(0, existing.height - list.clientHeight) : 0
-      const menuHeight = Math.min(
-        chrome + (list?.scrollHeight ?? 0),
-        Math.max(80, Math.min(340, height * 0.55)),
-      )
-      const vertical = resolveSelectMenuPlacement({
-        anchorTop: bounds.top - offsetTop,
-        anchorBottom: bounds.bottom - offsetTop,
-        menuHeight,
-        viewportHeight: height,
-      })
-      const menuWidth = Math.max(0, Math.min(bounds.width, width - SELECT_MENU_MARGIN * 2))
-      const next = {
-        left:
-          offsetLeft +
-          resolveSelectMenuLeft({
-            anchorLeft: bounds.left - offsetLeft,
-            menuWidth,
-            viewportWidth: width,
-          }),
-        top: offsetTop + vertical.top,
-        width: menuWidth,
-        maxHeight: Math.min(vertical.maxHeight, menuHeight),
-      }
-      setPlacement((previous) =>
-        previous &&
-        previous.left === next.left &&
-        previous.top === next.top &&
-        previous.width === next.width &&
-        previous.maxHeight === next.maxHeight
-          ? previous
-          : next,
-      )
-    }
-    place()
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
-    const visibility =
-      typeof IntersectionObserver === 'function'
-        ? new IntersectionObserver((entries) => {
-            if (entries.some((entry) => !entry.isIntersecting)) close()
-          })
-        : undefined
-    visibility?.observe(anchor)
-    observer?.observe(anchor)
-    observer?.observe(surface)
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-    viewport?.addEventListener('resize', place)
-    viewport?.addEventListener('scroll', place)
-    return () => {
-      visibility?.disconnect()
-      observer?.disconnect()
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-      viewport?.removeEventListener('resize', place)
-      viewport?.removeEventListener('scroll', place)
-    }
-  }, [open, target, visibleChoices.length])
+  const popupContainer = open ? target : null
+  useAnchoredPopup({
+    container: popupContainer,
+    anchorRef: root,
+    surfaceRef: popup,
+    listRef: listbox,
+    content: visibleChoices.length,
+    onAnchorClipped: close,
+  })
 
-  const positioned = placement !== undefined
   useLayoutEffect(() => {
-    if (open && positioned) searchInput.current?.focus({ preventScroll: true })
-  }, [open, positioned, target])
+    if (popupContainer && popup.current?.hasAttribute('data-cw-positioned')) {
+      searchInput.current?.focus({ preventScroll: true })
+    }
+  }, [popupContainer])
 
-  useEffect(() => {
-    const list = listbox.current
-    const option = activeId ? list?.ownerDocument.getElementById(activeId) : null
-    if (!open || !positioned || !list || !option || !revealActive.current) return
-    const outer = list.getBoundingClientRect()
-    const inner = option.getBoundingClientRect()
-    if (inner.top < outer.top) list.scrollTop += inner.top - outer.top
-    else if (inner.bottom > outer.bottom) list.scrollTop += inner.bottom - outer.bottom
-  }, [activeId, open, positioned])
+  useActiveOptionScroll({
+    container: popupContainer,
+    listRef: listbox,
+    revealRef: revealActive,
+    activeId,
+    content: visibleChoices.length,
+  })
 
   let index = -1
   function renderOption(option: SelectOption) {
@@ -453,13 +387,7 @@ export function Select({
           container={target}
           ref={popup}
           data-cw-select-popup
-          style={{
-            left: placement?.left,
-            top: placement?.top,
-            width: placement?.width,
-            maxHeight: placement?.maxHeight,
-            visibility: positioned ? 'visible' : 'hidden',
-          }}
+          className={positionCss.anchored}
         >
           {search && (
             <input

@@ -10,22 +10,31 @@ Web 使用自身的颜色偏好和语义 Token。插件通过 `dsh-host.css` 继
 
 页面通过 `PortalProvider` 提供浮层挂载点。插件的挂载点跟随 slot 一起卸载。原生 `dialog` 内的浮层挂载到弹窗中，保持它在顶层并允许键盘聚焦。
 
-- `Tooltip` 补充图标按钮的提示，触发器仍需提供无障碍名称。`HoverCard` 用于预览只读详情，支持鼠标悬停和按钮激活，也能通过 Escape 关闭。
+- 图标按钮使用带无障碍名称的 `IconButton`，再用 `Tooltip` 提供可见提示。`HoverCard` 用于只读详情预览，支持悬停或按钮激活，并可用 Escape 关闭。
+- `Menu` 和选择列表使用 `MenuSurface` 的材质。在会话列表中，菜单在当前行内展开并随列表滚动。
 - 在挂载点内使用 `ToastProvider`，调用 `useToast` 发布短暂的成功反馈。错误和需要用户处理的信息放在相关控件旁边。
 
 ## 选择控件
 
 - 有限单选使用 `Select`。将选项作为数据传入。长列表可以通过 `search` 属性提供应用本地化的搜索文案。
 - `name` 将实际值写入 `FormData`，`required` 参与原生表单校验。禁用项可以显示当前状态并从键盘浏览中跳过。操作完成后通过 `triggerRef` 恢复焦点。
-- 允许填写任意模型 ID 的选择框保留可编辑输入。需要多选的邀请和提及使用复选框组。
+- 任意模型 ID 等自由文本使用 `EditableCombobox`。调用方提供展开按钮和空状态的文案。需要多选的邀请和提及使用复选框组。
+- `SegmentedTabs` 关联标签与面板，支持方向键、Home 和 End，可选择切换焦点时自动激活，或由 Enter 和 Space 激活。
 
 ## 设置与消息
 
 - `PageHeader`、`SettingsSection` 和 `SettingsRow` 定义页头、表面和字段布局。`StickyActionBar` 接收保存和取消按钮的属性，保留原有表单提交行为。
 - `CopyableField` 提供可选中的只读值和复制操作。调用方负责剪贴板访问和反馈。`DangerZone` 将高风险操作放在独立区域，`ConfirmDialog` 默认聚焦取消按钮，可以在操作进行时禁用操作和 Escape。
-- `ChatComposer`、`ChatMessageText` 和 `TimelineFeed` 共享输入、文本展示和具名日志滚动区。草稿、发送重试、提及与已读状态由所属页面管理。
+- `ChatComposer`、`MessageBubble`、`AttachmentStrip` 和 `TimelineFeed` 共享输入、消息与附件展示和具名日志滚动区。草稿、发送重试、提及与已读状态由所属页面管理。
+- `KeyValueList` 用原生描述列表关联字段名与字段值，支持对齐行和卡片布局。
 - `Switch` 保留原生复选框的表单行为。`SegmentedControl` 用原生单选按钮表示同一组中的有限选项。`CodeEditorField` 接收受控文本和由页面提供的行数摘要。
 - `DataTable` 用原生表格呈现结构化行，支持行表头和排序标记。页面负责排序和数据获取。表格横向溢出时，键盘用户可以聚焦并滚动表格区域。
+
+## 组件实现约束
+
+- 先用 CSS 表达布局。只有浮层避让和按实际溢出添加键盘入口等需要读取像素，放在专用 Hook 中处理。
+- 在渲染中计算可派生状态。跨组件共享的表单草稿由共同的所有者维护，列表使用在载入或新增时确定的稳定 ID。
+- 处理 Enter 和 Escape 时使用组合态守卫。焦点环使用共享 Token，Web 安装输入模态监听，DSH 直接使用宿主的模态属性。
 
 ## 验证
 

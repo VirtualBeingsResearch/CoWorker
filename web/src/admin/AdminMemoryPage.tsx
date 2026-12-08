@@ -1,3 +1,4 @@
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { Button, Input, Textarea } from '@coworker/ui/primitives';
 import { useState, useEffect, useRef, FormEvent, useMemo, useCallback } from 'react';
 import { MessagesSquare, Database, Orbit, Brain, Wrench, ShieldCheck, RefreshCw, Plus, Fingerprint, Trash2, FileText, ArchiveRestore, Activity, RotateCcw, CircleGauge, Search, X, ChevronRight, SlidersHorizontal, Pencil } from 'lucide-react';
@@ -499,6 +500,7 @@ function BubbleRecord({ bubble, reload, scope, coworkerName, spriteId = '', arch
 }
 
 function Memories({ spriteId = '', subjectName = '' }: { spriteId?: string; subjectName?: string }) {
+  const { guards: guardComposition } = useCompositionGuard();
   const [q, setQ] = useState('');
   const [items, setItems] = useState<Json[]>([]);
   const [error, setError] = useState('');
@@ -538,7 +540,7 @@ function Memories({ spriteId = '', subjectName = '' }: { spriteId?: string; subj
       <div className="memory-search-copy"><span>{t('语义召回')}</span><h3>{spriteId && subjectName ? t('{{name}} 记得什么？', { name: subjectName }) : t('她记得什么？')}</h3><p>{t('不必输入精确关键词，可以描述一件事、一个人或某次决定。')}</p></div>
       <div className="memory-query">
         <Search size={18} aria-hidden="true" />
-        <input aria-label={t('搜索长期记忆')} value={q} onChange={event => setQ(event.target.value)} onKeyDown={event => event.key === 'Enter' && void search()} placeholder={t('例如：我们对发布节奏做过什么决定？')} />
+        <input aria-label={t('搜索长期记忆')} value={q} onChange={event => setQ(event.target.value)} onKeyDown={event => event.key === 'Enter' && !guardComposition(event.nativeEvent) && void search()} placeholder={t('例如：我们对发布节奏做过什么决定？')} />
         {q && <button className="memory-query-clear" aria-label={t('清空搜索')} title={t('清空')} onClick={() => setQ('')}><X size={14} /></button>}
         <button className="memory-query-submit" disabled={!q.trim() || loading} onClick={() => void search()}>{loading ? t('正在召回…') : t('召回记忆')}<ChevronRight size={15} /></button>
       </div>

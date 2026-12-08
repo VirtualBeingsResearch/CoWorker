@@ -35,6 +35,7 @@ const presence = new Map()
 const events = []
 const tracks = []
 let audio
+let failNextJoin = false
 Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
   audio ??= new AudioContext()
   const stream = audio.createMediaStreamDestination().stream
@@ -44,13 +45,18 @@ Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () 
 window.voiceFixture = {
   events,
   states: () => tracks.map((track) => track.readyState),
+  failJoin: () => { failNextJoin = true },
+  setSpeakPermission: (allowed) => {
+    voice.role = allowed ? 'owner' : 'member'
+    voice.voice_speak_policy = allowed ? 'all' : 'admins_only'
+  },
 }
 
 async function rpc(_channel, _endpoint, { method, payload }) {
   const ok = (value) => ({ ok: true, value })
   switch (method) {
     case 'identity': return ok({ nodeId, actorId, endpoint: 'http://local.invalid', pairingCode: 'fixture' })
-    case 'listRooms': return ok([voice, lounge])
+    case 'listRooms': return ok(structuredClone([voice, lounge]))
     case 'listPeers':
     case 'listRoomInvites':
     case 'listRoomInbox':
@@ -64,6 +70,10 @@ async function rpc(_channel, _endpoint, { method, payload }) {
       return ok(undefined)
     }
     case 'pollRoomVoice': {
+      if (failNextJoin) {
+        failNextJoin = false
+        return { ok: false, error: { code: 'unavailable' } }
+      }
       const input = presence.get(payload.roomId)
       return ok({ cursor: 0, signals: [], presence: input ? [{ room_id: payload.roomId,
         host_node_id: nodeId, node_id: nodeId, actor_id: actorId, session_id: input.sessionId,
@@ -96,6 +106,8 @@ type FixtureState = Window & {
   voiceFixture: {
     events: Array<{ roomId: string; joined: boolean; sessionId: string; muted: boolean }>
     states: () => MediaStreamTrackState[]
+    failJoin: () => void
+    setSpeakPermission: (allowed: boolean) => void
   }
 }
 
@@ -222,13 +234,56 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           muted: true,
         })
       await selectRoom('Studio')
-      await page.getByRole('button', { name: 'voice.join', exact: true }).click()
+      const join = page.getByRole('button', { name: 'voice.join', exact: true })
+      await page.evaluate(() => (window as unknown as FixtureState).voiceFixture.failJoin())
+      await join.click()
+      await page.getByText('voice.errorSignaling', { exact: true }).waitFor()
+      await bar.waitFor({ state: 'detached' })
+      await expect.poll(async () => (await readEvents()).at(-1)).toMatchObject({ joined: false })
+      const failedSession = (await readEvents()).at(-1)!.sessionId
+      await join.click()
       await expect.poll(() => mute.getAttribute('aria-disabled')).toBeNull()
       await mute.click()
       await expect.poll(readTracks).toEqual(['ended', 'ended', 'live'])
+      const retriedSession = (await readEvents()).at(-1)!.sessionId
+      expect(retriedSession).not.toBe(failedSession)
+
+      await back.click()
+      const setSpeakPermission = async (allowed: boolean) => {
+        await page.evaluate(
+          (allowed: boolean) =>
+            (window as unknown as FixtureState).voiceFixture.setSpeakPermission(allowed),
+          allowed,
+        )
+        await page.getByRole('button', { name: 'refresh', exact: true }).click()
+      }
+      await setSpeakPermission(false)
+      await mute.waitFor({ state: 'detached' })
+      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended'])
+      await setSpeakPermission(true)
+      await mute.waitFor({ state: 'visible' })
+      expect(await mute.getAttribute('aria-pressed')).toBe('false')
+      await mute.click()
+      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'live'])
+      await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+      await bar.waitFor({ state: 'detached' })
+      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'ended'])
+      await expect
+        .poll(async () => (await readEvents()).at(-1))
+        .toMatchObject({
+          roomId: 'voice',
+          sessionId: retriedSession,
+          joined: false,
+        })
+
+      await selectRoom('Studio')
+      await join.click()
+      await expect.poll(() => mute.getAttribute('aria-disabled')).toBeNull()
+      await mute.click()
+      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'ended', 'live'])
       await page.evaluate(() => document.dispatchEvent(new Event('unmount-main')))
       await page.locator('[data-cw-slot="main"]').waitFor({ state: 'detached' })
-      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended'])
+      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'ended', 'ended'])
       await expect
         .poll(async () => (await readEvents()).at(-1))
         .toMatchObject({

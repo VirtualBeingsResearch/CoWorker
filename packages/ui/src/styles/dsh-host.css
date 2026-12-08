@@ -10,7 +10,8 @@
   --cw-radius-xl: var(--dsw-radius-xl, 20px);
   --cw-radius-panel: var(--dsw-radius-panel, 28px);
   --cw-hairline-width: var(--dsh-hairline-width, 0.5px);
-  --cw-focus-width: var(--dsw-focus-ring-width, 2px);
+  --cw-focus-ring-width: var(--dsw-focus-ring-width, 2px);
+  --cw-focus-ring-color: var(--dsw-focus-ring-color, var(--cw-alias-state-business-primary));
   --cw-text-sm: 0.9286em;
   --cw-text-md: 1em;
   --cw-alias-bg: var(--dsw-alias-bg-base, Canvas);
@@ -22,9 +23,12 @@
   --cw-alias-border: var(--dsw-alias-border-l2, GrayText);
   --cw-alias-hover: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2, Field));
   --cw-alias-selected: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-bg-layer-3, Field));
-  --cw-alias-accent: var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary, LinkText));
+  --cw-alias-accent: var(--dsw-alias-brand-primary, LinkText);
+  --cw-alias-state-business-primary: var(--dsw-alias-state-business-primary, var(--cw-alias-accent));
   --cw-alias-on-accent: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-label-on-color, HighlightText));
   --cw-alias-danger: var(--dsw-alias-state-error-primary, CanvasText);
+  --cw-alias-status-success: var(--dsw-alias-state-success-primary, var(--cw-alias-text));
+  --cw-alias-status-warning: var(--dsw-alias-state-warn-primary, var(--cw-alias-text));
   --cw-alias-shadow: color-mix(in srgb, CanvasText 10%, transparent);
   --cw-alias-card-border: var(--dsw-alias-settings-card-stroke, var(--cw-alias-border));
   --cw-alias-card-fill: var(--dsw-alias-settings-card-fill, var(--cw-alias-panel));

@@ -46,8 +46,8 @@
   background: var(--cw-alias-selected);
   border-color: var(--cw-alias-accent);
 }
-.input:focus-visible + .surface {
-  outline: var(--cw-focus-width) solid var(--cw-alias-accent);
+:global(html:not([data-input-modality='pointer'])) .input:focus-visible:not([data-cw-automatic-focus]) + .surface {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
   outline-offset: 2px;
 }
 .input:disabled + .surface {
@@ -71,7 +71,7 @@
   .input:checked + .surface {
     border-color: Highlight;
   }
-  .input:focus-visible + .surface {
-    outline-color: Highlight;
+  :global(html:not([data-input-modality='pointer'])) .input:focus-visible:not([data-cw-automatic-focus]) + .surface {
+    --cw-focus-ring-color: Highlight;
   }
 }

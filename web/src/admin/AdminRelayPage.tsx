@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useId, useRef } from 'react';
 import { RefreshCw, CloudUpload, ShieldCheck, TriangleAlert, KeyRound } from 'lucide-react';
 import type { Json } from './settings/types';
 import { t } from '../i18n/admin';
 import { useLoad, api, Loading, Panel } from './primitives';
 import { formatDateTime } from '../lib/dateTime';
 import { CopyableField } from '@coworker/ui/patterns';
-import { SegmentedControl } from '@coworker/ui/primitives';
+import { SegmentedControl, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitives';
 import { readAdminToken } from '../lib/adminToken';
 
 function RelayPanels() {
@@ -174,12 +174,26 @@ function RelayPanels() {
 
 export function RelayAccess() {
   const [tab, setTab] = useState<'relay' | 'tunnel'>('relay');
+  const tabsId = useId();
   return <div className="page-stack relay-access">
-    <div className="remote-access-tabs" role="tablist" aria-label={t('远程访问方式')}>
-      <button type="button" role="tab" aria-selected={tab === 'relay'} className={tab === 'relay' ? 'active' : ''} onClick={() => setTab('relay')}>{t('自托管中继（Relay）')}</button>
-      <button type="button" role="tab" aria-selected={tab === 'tunnel'} className={tab === 'tunnel' ? 'active' : ''} onClick={() => setTab('tunnel')}>{t('公网访问（Cloudflare Tunnel）')}</button>
-    </div>
-    {tab === 'relay' ? <RelayPanels /> : <TunnelAccess />}
+    <SegmentedTabs
+      tabsId={tabsId}
+      className="remote-access-tabs"
+      label={t('远程访问方式')}
+      value={tab}
+      onChange={setTab}
+      activation="manual"
+      options={[
+        { value: 'relay', label: t('自托管中继（Relay）') },
+        { value: 'tunnel', label: t('公网访问（Cloudflare Tunnel）') },
+      ]}
+    />
+    <SegmentedTabPanel tabsId={tabsId} value="relay" active={tab === 'relay'} className="page-stack" focusable>
+      <RelayPanels />
+    </SegmentedTabPanel>
+    <SegmentedTabPanel tabsId={tabsId} value="tunnel" active={tab === 'tunnel'} focusable>
+      <TunnelAccess />
+    </SegmentedTabPanel>
   </div>;
 }
 

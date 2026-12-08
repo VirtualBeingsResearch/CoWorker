@@ -35,6 +35,10 @@ beforeAll(async () => {
       'react-dom/client': requireUi.resolve('react-dom/client'),
       '@coworker/ui/theme/dsh-host.css': path.join(repo, 'packages/ui/src/styles/dsh-host.css'),
       '@coworker/ui': path.join(repo, 'packages/ui/src/index.ts'),
+      '@coworker/ui/keyboard-composition': path.join(
+        repo,
+        'packages/ui/src/hooks/keyboard-composition.ts',
+      ),
       '@coworker/ui/patterns': path.join(repo, 'packages/ui/src/patterns/index.ts'),
       '@coworker/ui/primitives': path.join(repo, 'packages/ui/src/primitives/index.ts'),
     },
@@ -47,6 +51,7 @@ beforeAll(async () => {
 
 async function open(touch = false) {
   const page = await browser!.newPage({ viewport: { width: 390, height: 800 }, hasTouch: touch })
+  page.setDefaultTimeout(5_000)
   await page.setContent(
     '<main data-cw-theme="dsh"><div id="fixture"></div><div id="portals"></div></main>',
   )
@@ -123,6 +128,9 @@ it.skipIf(!ready)(
 
       await trigger.click()
       await listbox.waitFor()
+      await expect
+        .poll(() => trigger.evaluate((node: Element) => node === document.activeElement))
+        .toBe(true)
       await page.keyboard.press('Escape')
       await listbox.waitFor({ state: 'detached' })
       expect(await dialog.isVisible()).toBe(true)

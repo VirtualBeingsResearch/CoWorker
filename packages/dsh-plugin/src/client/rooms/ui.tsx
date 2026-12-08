@@ -1,3 +1,4 @@
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { SettingsRow, SettingsSection } from '@coworker/ui/patterns'
 import { Button, Checkbox } from '@coworker/ui/primitives'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
@@ -73,6 +74,7 @@ export function Confirm({
   destructive?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const { guards: guardComposition } = useCompositionGuard()
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
@@ -101,7 +103,9 @@ export function Confirm({
       role="group"
       aria-labelledby={id}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape') return
+        if (event.key !== 'Escape' || event.defaultPrevented || guardComposition(event.nativeEvent))
+          return
+        event.preventDefault()
         event.stopPropagation()
         dismiss()
       }}

@@ -1,9 +1,17 @@
-import { Button } from '@coworker/ui/primitives'
+import { KeyValueList } from '@coworker/ui/patterns'
+import { Button, Tag, type TagTone } from '@coworker/ui/primitives'
 import { useEffect, useRef, useState } from 'react'
 import type { Translate } from './index.js'
 import { hostedRoomState, type HostedRoom } from './hostedRoomsState.js'
 import { KINDS, type FormatDate, type RoomCall } from './rooms/types.js'
 import { Confirm, Feedback, useRoomScope } from './rooms/ui.js'
+
+const hostedRoomTones = {
+  active: 'success',
+  retiring: 'warning',
+  migrated: 'info',
+  archived: 'muted',
+} satisfies Record<ReturnType<typeof hostedRoomState>, TagTone>
 
 function isoDeadline(deadline: number | undefined): string | undefined {
   if (deadline === undefined) return
@@ -154,39 +162,43 @@ export function HostedRoomsPanel({
                   <strong>
                     <bdi>{room.name}</bdi>
                   </strong>
-                  <span className="cwr-room-role">{t(`hostedRooms.${state}`)}</span>
+                  <Tag tone={hostedRoomTones[state]}>{t(`hostedRooms.${state}`)}</Tag>
                 </div>
-                <dl className="cwr-details">
-                  <dt>{t('rooms.kind')}</dt>
-                  <dd>{t(`rooms.kind.${room.kind}`)}</dd>
-                  <dt>{t('hostedRooms.roomId')}</dt>
-                  <dd>
-                    <bdi>{room.room_id}</bdi>
-                  </dd>
-                  <dt>{t('rooms.owner')}</dt>
-                  <dd>
-                    <bdi>{room.owner_member_id}</bdi>
-                  </dd>
-                  <dt>{t('hostedRooms.members')}</dt>
-                  <dd>{room.member_count}</dd>
-                  {deadline && room.eviction_at !== undefined && (
-                    <>
-                      <dt>{t('hostedRooms.deadline')}</dt>
-                      <dd>
-                        <time dateTime={deadline}>{format(room.eviction_at)}</time>
-                      </dd>
-                    </>
-                  )}
-                  {room.migration && (
-                    <>
-                      <dt>{t('hostedRooms.destination')}</dt>
-                      <dd>
-                        <bdi>{room.migration.new_room_id}</bdi> ·{' '}
-                        <bdi>{room.migration.new_host_node_id}</bdi>
-                      </dd>
-                    </>
-                  )}
-                </dl>
+                <KeyValueList
+                  entries={[
+                    { id: 'kind', term: t('rooms.kind'), value: t(`rooms.kind.${room.kind}`) },
+                    { id: 'room', term: t('hostedRooms.roomId'), value: <bdi>{room.room_id}</bdi> },
+                    {
+                      id: 'owner',
+                      term: t('rooms.owner'),
+                      value: <bdi>{room.owner_member_id}</bdi>,
+                    },
+                    { id: 'members', term: t('hostedRooms.members'), value: room.member_count },
+                    ...(deadline && room.eviction_at !== undefined
+                      ? [
+                          {
+                            id: 'deadline',
+                            term: t('hostedRooms.deadline'),
+                            value: <time dateTime={deadline}>{format(room.eviction_at)}</time>,
+                          },
+                        ]
+                      : []),
+                    ...(room.migration
+                      ? [
+                          {
+                            id: 'destination',
+                            term: t('hostedRooms.destination'),
+                            value: (
+                              <>
+                                <bdi>{room.migration.new_room_id}</bdi> ·{' '}
+                                <bdi>{room.migration.new_host_node_id}</bdi>
+                              </>
+                            ),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
                 {state === 'active' && (
                   <div className="cwr-row">
                     <Confirm

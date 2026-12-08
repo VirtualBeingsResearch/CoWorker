@@ -26,7 +26,7 @@ window.__ModuleLoader__ = {
     const { apply } = factory((name) => runtime[name])
     const entries = new Map()
     apply({
-      connection: { rpc: () => new Promise(() => {}) },
+      connection: { rpc: window.fixtureRpc ?? (() => new Promise(() => {})) },
       layout: {},
       locale: { register: () => () => {}, bind: () => (key) => key, getLocale: () => ({ active: 'en' }) },
       effect: (setup) => setup(),
@@ -47,38 +47,43 @@ window.__ModuleLoader__ = {
 }
 `
 
-it.skipIf(!ready)(
-  'scopes the compiled layout CSS to its mounted slots and preserves the responsive cascade',
-  async () => {
-    const [host, client] = await Promise.all([
-      build({ stdin: { contents: mountSlots, resolveDir: web }, bundle: true, write: false }),
-      build({
-        entryPoints: [path.join(here, '../src/client/index.tsx')],
-        bundle: true,
-        jsx: 'automatic',
-        target: 'chrome120',
-        format: 'cjs',
-        external: ['react', 'react/jsx-runtime', 'react-dom'],
-        outfile: path.join(here, 'slot-layout.js'),
-        write: false,
-      }),
-    ])
-    const css = client.outputFiles.find((file) => file.path.endsWith('.css'))!.text
-    const js = client.outputFiles.find((file) => file.path.endsWith('.js'))!.text
-    const artifact = `window.__ModuleLoader__.load({ factory(require) {
+async function compileSlots() {
+  const [host, client] = await Promise.all([
+    build({ stdin: { contents: mountSlots, resolveDir: web }, bundle: true, write: false }),
+    build({
+      entryPoints: [path.join(here, '../src/client/index.tsx')],
+      bundle: true,
+      jsx: 'automatic',
+      target: 'chrome120',
+      format: 'cjs',
+      external: ['react', 'react/jsx-runtime', 'react-dom'],
+      outfile: path.join(here, 'slot-layout.js'),
+      write: false,
+    }),
+  ])
+  const css = client.outputFiles.find((file) => file.path.endsWith('.css'))!.text
+  const js = client.outputFiles.find((file) => file.path.endsWith('.js'))!.text
+  const artifact = `window.__ModuleLoader__.load({ factory(require) {
       const module = { exports: {} }
       const exports = module.exports
       const __COWORKER_UI_CSS__ = ${JSON.stringify(css)}
       ${js}
       return module.exports
     } })`
+  return { host: host.outputFiles[0]!.text, artifact }
+}
+
+it.skipIf(!ready)(
+  'scopes the compiled layout CSS to its mounted slots and preserves the responsive cascade',
+  async () => {
+    const { host, artifact } = await compileSlots()
     const browser = await chromium.launch({ executablePath: chromium.executablePath() })
     try {
       const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
       await page.setContent(
         '<div class="cwi-list" id="outside"></div><div id="main"></div><div id="settings"></div>',
       )
-      await page.addScriptTag({ content: host.outputFiles[0]!.text })
+      await page.addScriptTag({ content: host })
       await page.addScriptTag({ content: artifact })
       const main = page.locator('[data-cw-slot="main"]')
       const settings = page.locator('[data-cw-slot="settings"]')
@@ -138,6 +143,51 @@ it.skipIf(!ready)(
       await main.waitFor({ state: 'detached' })
       expect(await settings.locator('style').count()).toBe(1)
       expect(await page.locator('head style').count()).toBe(0)
+    } finally {
+      await browser.close()
+    }
+  },
+  15_000,
+)
+
+it.skipIf(!ready)(
+  'focuses the direct chat heading when its already selected conversation is opened again',
+  async () => {
+    const { host, artifact } = await compileSlots()
+    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    try {
+      const page = await browser.newPage({ viewport: { width: 1080, height: 800 } })
+      page.setDefaultTimeout(3000)
+      await page.setContent('<div id="main" style="height: 780px"></div><div id="settings"></div>')
+      await page.addScriptTag({
+        content: `
+        window.fixtureRpc = { call: async (_channel, _endpoint, { method }) => {
+          const ok = (value) => ({ ok: true, value })
+          switch (method) {
+            case 'identity': return ok({ nodeId: 'local', actorId: 'human', endpoint: 'http://local.invalid', pairingCode: 'fixture' })
+            case 'listPeers': return ok([{ nodeId: 'remote', name: 'Fixture peer', endpoint: 'http://remote.invalid', actors: ['contact'] }])
+            case 'listChatPreviews':
+            case 'listRoomDmPreviews': return ok({ latest: [], inbound: [] })
+            case 'workbench.reviewCount': return ok(0)
+            default: return ok([])
+          }
+        } }
+      `,
+      })
+      await page.addScriptTag({ content: host })
+      await page.addScriptTag({ content: artifact })
+      const heading = page.getByRole('heading', { name: 'Fixture peer' })
+      await page.locator('.cwi-row-button').filter({ hasText: 'Fixture peer' }).click()
+      const headingFocused = () =>
+        heading.evaluate((element: Element) => element === document.activeElement)
+      await expect.poll(headingFocused).toBe(true)
+      await page.locator('.cwi-row-more').press('ArrowDown')
+      const open = page.getByRole('menuitem', { name: 'conversations.open' })
+      await expect
+        .poll(() => open.evaluate((element: Element) => element === document.activeElement))
+        .toBe(true)
+      await page.keyboard.press('Enter')
+      await expect.poll(headingFocused).toBe(true)
     } finally {
       await browser.close()
     }

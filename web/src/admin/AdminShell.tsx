@@ -76,7 +76,7 @@ export function AdminShell({ name, language, lifeState, section, lastSectionByWo
     </aside>
     <section className="admin-main">
       <header className="admin-topbar">
-        <div className="topbar-title">
+        <div className="topbar-title" data-has-workspace-picker>
           <p className="eyebrow">{t(currentWorkspace.label)}</p>
           <h1>{t(current.label)}</h1>
           <span>{t(current.description)}</span>

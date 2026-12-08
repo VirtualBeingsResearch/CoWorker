@@ -1,8 +1,8 @@
-import { useState, ReactNode, useRef, useEffect, Fragment } from 'react';
+import { useState, type ReactNode, Fragment } from 'react';
 import { Trash2, Plus, X, TriangleAlert, Check } from 'lucide-react';
 import { validateModelPrices, COMMON_MODEL_PRICE_CURRENCIES, modelPriceCurrencyDetails } from './settings/modelPricing';
-import { EditableCombobox } from './EditableCombobox';
-import { Select, Switch } from '@coworker/ui/primitives';
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
+import { EditableCombobox, Select, Switch } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
 import { CONFIG_LABELS } from './settings/configLabels';
 import { configFieldPresentation } from './settings/configFieldPresentation';
@@ -10,6 +10,7 @@ import { t, useAdminI18n } from '../i18n/admin';
 import { LineNumberTextarea } from './LineNumberTextarea';
 import { api, Field } from './primitives';
 import { LOCALE_OPTIONS } from './providerSettings';
+import { createSettingsRow, settingsRowKey } from './settings/settingsRowIdentity';
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -125,6 +126,7 @@ function StringListEditor({ label, hint, value, onChange, placeholder }: {
   onChange: (value: string[]) => void;
   placeholder: string;
 }) {
+  const { guards: guardComposition } = useCompositionGuard();
   const [candidate, setCandidate] = useState('');
   const addCandidate = () => {
     const next = candidate.trim();
@@ -137,7 +139,7 @@ function StringListEditor({ label, hint, value, onChange, placeholder }: {
     <div className="string-list-editor">
       {value.length > 0 ? <div className="string-list-items">{value.map((item, index) => <div className="string-list-item" key={`${item}:${index}`}><code>{item}</code><button type="button" onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))} title={t('删除匹配规则')} aria-label={t('删除匹配规则 {{item}}', { item })}><X size={13} /></button></div>)}</div> : <div className="string-list-empty">{t('当前不按 participant 匹配')}</div>}
       <div className="string-list-add">
-        <input value={candidate} onChange={event => setCandidate(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addCandidate(); } }} placeholder={placeholder} />
+        <input value={candidate} onChange={event => setCandidate(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) { event.preventDefault(); addCandidate(); } }} placeholder={placeholder} />
         <button type="button" className="ghost mini" disabled={!candidate.trim() || value.includes(candidate.trim())} onClick={addCandidate}><Plus size={14} />{t('添加规则')}</button>
       </div>
     </div>
@@ -156,8 +158,8 @@ export function ProviderModelCapabilityEditor({ value, onChange }: {
     onChange(next);
   };
   return <section className="provider-model-capabilities">
-    <header><div><b>{t('自定义模型能力')}</b><small>{t('为当前连接声明目录外模型或覆盖内置判断；能力按模型 ID 精确匹配。')}</small></div><button type="button" className="ghost mini" onClick={() => onChange([...value, { model: '', tools: false, vision: false, video: false }])}><Plus size={13} />{t('添加模型')}</button></header>
-    {value.length ? <div className="provider-model-list">{value.map((capability, index) => <article key={index}>
+    <header><div><b>{t('自定义模型能力')}</b><small>{t('为当前连接声明目录外模型或覆盖内置判断；能力按模型 ID 精确匹配。')}</small></div><button type="button" className="ghost mini" onClick={() => onChange([...value, createSettingsRow({ model: '', tools: false, vision: false, video: false })])}><Plus size={13} />{t('添加模型')}</button></header>
+    {value.length ? <div className="provider-model-list">{value.map((capability, index) => <article key={settingsRowKey(capability)}>
       <label className="provider-model-id"><span>{t('模型 ID')}</span><input value={capability.model || ''} onChange={event => changeCapability(index, 'model', event.target.value)} placeholder="model-id" /></label>
       <div className="model-capability-toggles compact">
         <label><input type="checkbox" checked={Boolean(capability.tools)} onChange={event => changeCapability(index, 'tools', event.target.checked)} /><span>{t('工具调用')}</span></label>
@@ -205,22 +207,22 @@ export function ProviderModelPriceEditor({ value, onChange, providerNames }: {
     };
   });
   return <section className="provider-model-prices" id="model-pricing">
-    <header><div><b>{t('模型定价')}</b><small>{t('按 Provider 与模型 ID 精确匹配；价格单位为每百万 Token，修改后立即重算历史消费估算。')}</small></div><button type="button" className="ghost mini" onClick={() => onChange([...value, {
+    <header><div><b>{t('模型定价')}</b><small>{t('按 Provider 与模型 ID 精确匹配；价格单位为每百万 Token，修改后立即重算历史消费估算。')}</small></div><button type="button" className="ghost mini" onClick={() => onChange([...value, createSettingsRow({
       provider: providerNames[0] || '',
       model: '',
       currency: 'USD',
       input_per_million: 0,
       output_per_million: 0,
       cached_input_per_million: null,
-    }])}><Plus size={13} />{t('添加价格')}</button></header>
-    {value.length ? <div className="provider-price-list">{value.map((price, index) => <article key={index}>
+    })])}><Plus size={13} />{t('添加价格')}</button></header>
+    {value.length ? <div className="provider-price-list">{value.map((price, index) => <article key={settingsRowKey(price)}>
       <div className="provider-price-object-grid">
-        <ComboboxField id={`model-price-provider-${index}`} label="Provider" hint="可选择有效连接，也可输入历史 Provider">
-          <EditableCombobox id={`model-price-provider-${index}`} value={String(price.provider || '')} options={providerOptions} onChange={next => changePrice(index, 'provider', next)} placeholder="openai" emptyMessage={t('没有匹配的 Provider；可继续使用当前输入。')} toggleLabel={t('展开 Provider 选项')} />
+        <ComboboxField id={`model-price-provider-${settingsRowKey(price)}`} label="Provider" hint="可选择有效连接，也可输入历史 Provider">
+          <EditableCombobox id={`model-price-provider-${settingsRowKey(price)}`} value={String(price.provider || '')} options={providerOptions} onChange={next => changePrice(index, 'provider', next)} placeholder="openai" emptyMessage={t('没有匹配的 Provider；可继续使用当前输入。')} toggleLabel={t('展开 Provider 选项')} />
         </ComboboxField>
         <Field label="模型 ID" hint="区分大小写并精确匹配"><input value={price.model || ''} onChange={event => changePrice(index, 'model', event.target.value)} placeholder="gpt-5.2" /></Field>
-        <ComboboxField id={`model-price-currency-${index}`} label="币种" hint="可选择常用币种，也可输入其他三字母代码">
-          <EditableCombobox id={`model-price-currency-${index}`} value={String(price.currency || '')} options={currencyOptions} onChange={next => changePrice(index, 'currency', next)} placeholder="USD" emptyMessage={t('没有匹配的常用币种；可继续使用三字母代码。')} toggleLabel={t('展开币种选项')} maxLength={3} normalize={next => next.toUpperCase()} />
+        <ComboboxField id={`model-price-currency-${settingsRowKey(price)}`} label="币种" hint="可选择常用币种，也可输入其他三字母代码">
+          <EditableCombobox id={`model-price-currency-${settingsRowKey(price)}`} value={String(price.currency || '')} options={currencyOptions} onChange={next => changePrice(index, 'currency', next)} placeholder="USD" emptyMessage={t('没有匹配的常用币种；可继续使用三字母代码。')} toggleLabel={t('展开币种选项')} maxLength={3} normalize={next => next.toUpperCase()} />
         </ComboboxField>
       </div>
       <button type="button" className="danger-icon provider-price-remove" title={t('移除模型价格')} aria-label={t('移除模型价格')} onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}><Trash2 size={14} /></button>
@@ -250,43 +252,28 @@ function TransportListEditor({ value, onChange }: { value: string[]; onChange: (
   </div>;
 }
 
-function JsonEditor({ value, onChange, onValidityChange }: {
+function JsonEditor({ value, onChange, invalidText, onInvalidTextChange }: {
   value: unknown;
   onChange: (value: unknown) => void;
-  onValidityChange: (valid: boolean) => void;
+  invalidText?: string;
+  onInvalidTextChange: (text: string | undefined) => void;
 }) {
-  const serialize = (next: unknown) => JSON.stringify(next, null, 2) ?? '';
-  const [text, setText] = useState(() => serialize(value));
-  const [valid, setValid] = useState(true);
-  const lastSubmitted = useRef(serialize(value));
-  const invalidDraft = useRef(false);
-  const validityCallback = useRef(onValidityChange);
-  validityCallback.current = onValidityChange;
-  useEffect(() => {
-    const serialized = serialize(value);
-    if (invalidDraft.current || serialized !== lastSubmitted.current) {
-      setText(serialized);
-      setValid(true);
-      invalidDraft.current = false;
-      validityCallback.current(true);
-    }
-    lastSubmitted.current = serialized;
-  }, [value]);
+  const [formatted, setFormatted] = useState<{ value: unknown; text: string }>();
+  const valid = invalidText === undefined;
+  const text = invalidText ?? (formatted && Object.is(formatted.value, value)
+    ? formatted.text
+    : JSON.stringify(value, null, 2) ?? '');
   const edit = (next: string) => {
-    setText(next);
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(next);
-      const serialized = serialize(parsed);
-      setValid(true);
-      invalidDraft.current = false;
-      lastSubmitted.current = serialized;
-      onValidityChange(true);
-      onChange(parsed);
+      parsed = JSON.parse(next);
     } catch {
-      setValid(false);
-      invalidDraft.current = true;
-      onValidityChange(false);
+      onInvalidTextChange(next);
+      return;
     }
+    setFormatted({ value: parsed, text: next });
+    if (!valid) onInvalidTextChange(undefined);
+    onChange(parsed);
   };
   return <>
     <LineNumberTextarea className={`code-area compact${valid ? '' : ' invalid'}`} value={text} onChange={event => edit(event.target.value)} aria-invalid={!valid} />
@@ -294,14 +281,15 @@ function JsonEditor({ value, onChange, onValidityChange }: {
   </>;
 }
 
-export function ConfigurationField({ path, value, change, secretInputs, setSecretInputs, secretStatus, setJsonValidity, hot = false, passiveMode = false, activeAdminToken }: {
+export function ConfigurationField({ path, value, change, secretInputs, setSecretInputs, secretStatus, invalidJsonText, setInvalidJsonText, hot = false, passiveMode = false, activeAdminToken }: {
   path: string;
   value: unknown;
   change: (value: unknown) => void;
   secretInputs: Record<string, string>;
   setSecretInputs: (value: Record<string, string>) => void;
   secretStatus: Json;
-  setJsonValidity: (path: string, valid: boolean) => void;
+  invalidJsonText?: string;
+  setInvalidJsonText: (path: string, text: string | undefined) => void;
   hot?: boolean;
   passiveMode?: boolean;
   activeAdminToken?: Json;
@@ -384,7 +372,7 @@ export function ConfigurationField({ path, value, change, secretInputs, setSecre
   if (typeof value === 'boolean') return <Switch className="switch config-switch" checked={value} onChange={event => change(event.target.checked)}>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</Switch>;
   if (typeof value === 'number') return <Field label={label} hint={presentation.hint} hot={hot}><input type="number" value={value} min={presentation.minimum} max={presentation.maximum} step={presentation.step ?? 'any'} onChange={event => change(Number(event.target.value))} /></Field>;
   if (typeof value === 'string') return <Field label={label} hint={presentation.hint} hot={hot}><input type={presentation.inputType} value={value} onChange={event => change(event.target.value)} placeholder={presentation.placeholder} /></Field>;
-  return <Field label={label} hint="JSON 结构" hot={hot}><JsonEditor value={value} onChange={change} onValidityChange={valid => setJsonValidity(path, valid)} /></Field>;
+  return <Field label={label} hint="JSON 结构" hot={hot}><JsonEditor value={value} onChange={change} invalidText={invalidJsonText} onInvalidTextChange={text => setInvalidJsonText(path, text)} /></Field>;
 }
 
 export function humanize(text: string) { return text.replace(/_/g, ' ').replace(/\b\w/g, (m: string) => m.toUpperCase()); }

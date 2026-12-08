@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { readAdminStyles } from './helpers/readAdminStyles.mjs'
+import { readAdminStyles, readImportedStyles } from './helpers/readAdminStyles.mjs'
 
 const styles = await readAdminStyles()
-const attentionStyles = await readFile(
-  new URL('../src/admin/attention/attention.css', import.meta.url),
-  'utf8',
+const attentionStyles = await readImportedStyles(
+  new URL('../src/admin/attention/AttentionRoomsPage.tsx', import.meta.url),
 )
 const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
 const overview = await readFile(new URL('../src/admin/AdminOverviewPages.tsx', import.meta.url), 'utf8')
@@ -43,7 +42,7 @@ test('keeps usage window labels and responsibility filters readable', () => {
 test('floats the settings save bar only while the current group is dirty', () => {
   assert.match(
     styles,
-    /\.config-panel:has\(> \.panel-actions \.save-state\.dirty\) > \.panel-actions \{\s*position: sticky;/,
+    /\.config-panel > \.panel-actions\[data-dirty\] \{\s*position: sticky;/,
   )
   assert.match(styles, /\.config-panel > \.panel-actions \{\s*position: static;/)
 })
@@ -64,10 +63,12 @@ test('removes the retired desktop release page and keeps the attention surface r
   assert.doesNotMatch(styles, /\.release-|\.desktop-update-settings/)
   assert.match(adminApp, /section === 'attention' && <AttentionRoomsPage/)
   assert.match(attentionStyles, /\.im-table-scroll\s*\{[^}]*width:\s*100%;[^}]*overflow:\s*auto;/)
-  assert.match(
-    attentionStyles,
-    /@media \(max-width: 600px\)\s*\{[\s\S]*?\.im-node-summary,\s*\.im-switch-grid,\s*\.im-kpi-grid\s*\{\s*grid-template-columns:\s*1fr;/,
-  )
+  for (const grid of ['im-node-summary', 'im-switch-grid', 'im-kpi-grid']) {
+    assert.match(
+      attentionStyles,
+      new RegExp(`@media \\(max-width: 600px\\)\\s*\\{[^}]*\\.${grid}(?:,[^{]+)?\\s*\\{\\s*grid-template-columns:\\s*1fr;`),
+    )
+  }
 })
 
 test('identity saving is guarded by dirty state and reports failures', () => {

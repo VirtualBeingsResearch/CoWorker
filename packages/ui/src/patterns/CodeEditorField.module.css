@@ -14,8 +14,8 @@
   border-radius: var(--cw-radius-sm);
   background: var(--cw-alias-field);
 }
-.editor:focus-within {
-  outline: var(--cw-focus-width) solid var(--cw-alias-accent);
+.editor:has(> textarea:focus-visible:not([data-cw-automatic-focus])) {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
   outline-offset: 1px;
 }
 .editor:has(textarea:is(.invalid, [aria-invalid='true'])) {

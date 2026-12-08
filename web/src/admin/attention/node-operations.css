@@ -1,0 +1,117 @@
+/* IM operations surface uses the Admin console's shared color and type tokens. */
+:where(.attention-rooms-page) .im-node-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+:where(.attention-rooms-page) .im-node-summary > div,
+:where(.attention-rooms-page) .im-policy-summary > span {
+  min-width: 0;
+  padding: 11px 12px;
+  border: var(--cw-hairline-width) solid var(--admin-line);
+  border-radius: var(--cw-radius-sm);
+  background: var(--admin-paper);
+}
+:where(.attention-rooms-page) .im-node-summary small,
+:where(.attention-rooms-page) .im-policy-summary small {
+  display: block;
+  color: var(--admin-muted);
+  font-size: var(--admin-type-micro);
+}
+:where(.attention-rooms-page) .im-node-summary b,
+:where(.attention-rooms-page) .im-node-summary code,
+:where(.attention-rooms-page) .im-policy-summary b {
+  display: block;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+  color: var(--admin-ink);
+  font-size: var(--admin-type-caption);
+}
+
+:where(.attention-rooms-page) .im-node-summary code {
+  font-family: var(--admin-data);
+  font-size: var(--admin-type-micro);
+}
+
+:where(.attention-rooms-page) .im-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+:where(.attention-rooms-page) .im-pairing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin-top: 14px;
+}
+:where(.attention-rooms-page) .im-switch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+:where(.attention-rooms-page) .im-switch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  min-height: 66px;
+  padding: 11px 13px;
+  border: var(--cw-hairline-width) solid var(--admin-line);
+  border-radius: var(--cw-radius-sm);
+  background: var(--admin-paper);
+}
+:where(.attention-rooms-page) .im-switch-card > span:first-child {
+  min-width: 0;
+}
+:where(.attention-rooms-page) .im-switch-card b,
+:where(.attention-rooms-page) .im-switch-card small {
+  display: block;
+}
+:where(.attention-rooms-page) .im-switch-card b {
+  color: var(--admin-ink);
+  font-size: var(--admin-type-caption);
+}
+:where(.attention-rooms-page) .im-switch-card small {
+  margin-top: 4px;
+  color: var(--admin-muted);
+  font-size: var(--admin-type-micro);
+  line-height: 1.45;
+}
+:where(.attention-rooms-page) .im-lock-card {
+  border-color: color-mix(in oklch, var(--admin-amber) 30%, var(--admin-line));
+}
+:where(.attention-rooms-page) .im-feedback {
+  margin: 10px 0 0;
+  color: var(--admin-vital);
+  font-size: var(--admin-type-caption);
+}
+:where(.attention-rooms-page) .im-feedback.error {
+  color: var(--admin-red);
+}
+:where(.attention-rooms-page) .im-peer-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 9px;
+  margin: 0 0 12px;
+}
+:where(.attention-rooms-page) .im-peer-add label {
+  display: grid;
+  gap: 6px;
+  color: var(--admin-muted);
+  font-size: var(--admin-type-caption);
+}
+
+@media (max-width: 900px) {
+  :where(.attention-rooms-page) .im-node-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 600px) {
+  :where(.attention-rooms-page) .im-node-summary,
+  :where(.attention-rooms-page) .im-switch-grid { grid-template-columns: 1fr; }
+  :where(.attention-rooms-page) .im-pairing,
+  :where(.attention-rooms-page) .im-peer-add { grid-template-columns: 1fr; }
+}

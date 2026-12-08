@@ -410,7 +410,7 @@
     font-size: var(--cw-text-sm);
   }
   :global(.cwr-summary-action):focus-visible {
-    outline: var(--cw-focus-width) solid var(--cw-alias-accent);
+    outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
     outline-offset: 1px;
   }
   @media (hover: hover) {
@@ -445,7 +445,7 @@
     }
   }
   :global(.cwr) :global(.cwr-message) :global(.cwr-profile-button):focus-visible {
-    outline: 2px solid var(--cw-alias-accent);
+    outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
     outline-offset: 2px;
   }
   :global(.cwr-profile-initial) {

@@ -235,13 +235,13 @@
     flex-direction: column;
     overflow: hidden;
   }
-  :global(.cwi-shell):has(> :global(.cwi-call-bar)) {
+  :global(.cwi-shell)[data-has-call] {
     grid-template-rows: auto minmax(0, 1fr);
   }
-  :global(.cwi-shell):has(> :global(.cwi-call-bar)) > :global(.cwi-list-pane) {
+  :global(.cwi-shell)[data-has-call] > :global(.cwi-list-pane) {
     grid-area: 1 / 1 / 3 / 2;
   }
-  :global(.cwi-shell):has(> :global(.cwi-call-bar)) > :global(.cwi-main) {
+  :global(.cwi-shell)[data-has-call] > :global(.cwi-main) {
     grid-area: 2 / 2 / 3 / 3;
   }
   :global(.cwi-call-bar) {
@@ -454,7 +454,7 @@
     :global(.cwi-main) {
       grid-area: 1 / 1 / 2 / 3;
     }
-    :global(.cwi-shell):has(> :global(.cwi-call-bar))
+    :global(.cwi-shell)[data-has-call]
       > :is(:global(.cwi-list-pane), :global(.cwi-main)) {
       grid-area: 2 / 1 / 3 / 3;
     }

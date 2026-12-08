@@ -5,8 +5,8 @@
 }
 
 .scroll:focus-visible {
-  outline: var(--cw-focus-width) solid var(--cw-alias-accent);
-  outline-offset: calc(-1 * var(--cw-focus-width));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  outline-offset: calc(-1 * var(--cw-focus-ring-width));
 }
 
 :where(.table) {

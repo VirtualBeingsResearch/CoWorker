@@ -5,6 +5,7 @@ import { settingsPanelLabels, settingsPanelRegistration } from './settings/regis
 import { Button, Select } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
 import { useSettingsDraft } from './settings/useSettingsDraft';
+import { createSettingsRow, settingsRowKey } from './settings/settingsRowIdentity';
 import { CONFIG_LABELS } from './settings/configLabels';
 import { SearchBackendOrderEditor } from './settings/searchBackends';
 import { t } from '../i18n/admin';
@@ -101,6 +102,11 @@ function orderedConfigEntries(group: string, value: Json): [string, unknown][] {
 
 export function Settings() {
   const { data, error, setData } = useLoad(() => api<Json>('/api/admin/config'), []);
+  if (!data) return <Loading error={error} />;
+  return <SettingsForm data={data} setData={setData} />;
+}
+
+function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => void }) {
   const settings = useSettingsDraft({
     serverData: data,
     updateServerData: setData,
@@ -113,7 +119,7 @@ export function Settings() {
     dirtyGroups,
     draft,
     group,
-    invalidJsonPaths,
+    invalidJsonDrafts,
     isHot,
     message,
     resetGroup,
@@ -121,19 +127,20 @@ export function Settings() {
     saving,
     secretInputs,
     selectGroup,
-    setJsonValidity,
+    setInvalidJsonText,
     setSecretInputs,
     toggleClearOverride,
   } = settings;
-  useNavigationGuard('settings', dirtyGroups.size > 0);
+  useNavigationGuard('settings', dirtyGroups.size > 0 || invalidJsonDrafts.size > 0);
+  const groupDirty = dirtyGroups.has(group) || invalidJsonDrafts.size > 0;
+  const showPriceAnchor = group === 'llm' && window.location.hash === '#model-pricing';
   useEffect(() => {
-    if (!data || !draft || group !== 'llm' || window.location.hash !== '#model-pricing') return;
+    if (!showPriceAnchor) return;
     const frame = window.requestAnimationFrame(() => {
       document.getElementById('model-pricing')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [data, draft, group]);
-  if (!data || !draft) return <Loading error={error} />;
+  }, [showPriceAnchor]);
   const effectiveProviders = data.effective_providers || [];
   const providerTypes: Json[] = Array.isArray(data.provider_types) && data.provider_types.length ? data.provider_types : FALLBACK_PROVIDER_TYPES;
   const externalProviders = effectiveProviders.filter((provider: Json) => !provider.managed);
@@ -174,14 +181,14 @@ export function Settings() {
         if (group === 'llm' && (key === 'providers_file' || LLM_MODEL_ORCHESTRATION_FIELDS.has(key) || /_(api_key|base_url)$/.test(key))) return null;
         if (key === 'model_prices' && Array.isArray(value)) return <ProviderModelPriceEditor key={key} value={value} providerNames={providerNames} onChange={next => change('model_prices', next)} />;
         if (key === 'managed_providers' && Array.isArray(value)) return <div className="provider-editor" key={key}>
-          <div className="provider-editor-head"><div><b>{t('Provider 连接')} <em className="effect-badge hot">{t('修改后立即生效')}</em></b><small>{t('一个连接代表一套模型服务地址、接口协议、访问密钥和模型能力。正在执行的单次调用不受影响，下一次调用使用新连接。')}</small></div><button className="ghost mini" onClick={() => change('managed_providers', [...value, { name: '', type: 'openai', api_key: '', base_url: '', default_model: '', model_capabilities: [] }])}><Plus size={14} />{t('添加连接')}</button></div>
+          <div className="provider-editor-head"><div><b>{t('Provider 连接')} <em className="effect-badge hot">{t('修改后立即生效')}</em></b><small>{t('一个连接代表一套模型服务地址、接口协议、访问密钥和模型能力。正在执行的单次调用不受影响，下一次调用使用新连接。')}</small></div><button className="ghost mini" onClick={() => change('managed_providers', [...value, createSettingsRow({ name: '', type: 'openai', api_key: '', base_url: '', default_model: '', model_capabilities: [] })])}><Plus size={14} />{t('添加连接')}</button></div>
           <div className="provider-source-note"><Database size={16} /><p><b>{t('配置来源彼此独立')}</b><span><code>.env</code> {t('和')} <code>providers.json</code>{t('中的连接只读展示；下方只编辑管理端覆盖，不会复制或接管外部密钥。')}</span></p></div>
           {externalProviders.length > 0 && <div className="provider-effective"><b>{t('外部有效连接（只读）')}</b>{externalProviders.map((provider: Json) => <span key={provider.name}><strong>{provider.name}</strong><code>{provider.type}</code><small>{provider.base_url || t('协议默认地址')}</small></span>)}</div>}
           {value.length ? value.map((provider: Json, index: number) => {
             const secretPath = `llm.managed_providers.${index}.api_key`;
             const status = data.secret_status[secretPath];
             const selectedType = providerTypes.find((item: Json) => item.type === (provider.type || 'openai'));
-            return <article className="provider-row" key={index}>
+            return <article className="provider-row" key={settingsRowKey(provider)}>
               <Field label="连接名称" hint="在模型编排中引用的名称"><input value={provider.name || ''} onChange={e => changeProvider(index, 'name', e.target.value)} placeholder={t('例如 openai-work')} /></Field>
               <Field label="接口协议" hint={selectedType?.apis?.length ? t('支持协议：{{apis}}', { apis: selectedType.apis.join(' / ') }) : undefined}><Select value={provider.type || 'openai'} onChange={type => changeProvider(index, 'type', type)} options={providerTypeSelectEntries(providerTypes, provider.type || 'openai')} /></Field>
               <Field label="服务地址（Base URL）"><input value={provider.base_url || ''} onChange={e => changeProvider(index, 'base_url', e.target.value)} placeholder={selectedType?.default_base_url || t('留空使用协议默认地址')} /></Field>
@@ -194,16 +201,16 @@ export function Settings() {
         </div>;
         if (group === 'llm' && key.endsWith('thinking_effort')) return <Field key={key} label={CONFIG_LABELS[path] || humanize(key)} hint="空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射"><Select value={String(value || '')} onChange={effort => change(key, effort)} options={thinkingEffortOptions()} /></Field>;
         if (path === 'llm.default_provider') return <Field key={key} label={CONFIG_LABELS[path]} hint="Coworker 启动后首先使用的连接"><Select value={String(value)} onChange={name => change(key, name)} options={[...(!providerNames.includes(String(value)) ? [{ value: String(value), label: String(value) }] : []), ...providerOptions(providerNames)]} /></Field>;
-        return <ConfigurationField key={key} path={path} value={value} change={next => change(key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} setJsonValidity={setJsonValidity} hot={isHot(path)} passiveMode={Boolean(draft.agent?.passive_mode)} activeAdminToken={activeAdminToken} />;
+        return <ConfigurationField key={path} path={path} value={value} change={next => change(key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} invalidJsonText={invalidJsonDrafts.get(path)} setInvalidJsonText={setInvalidJsonText} hot={isHot(path)} passiveMode={Boolean(draft.agent?.passive_mode)} activeAdminToken={activeAdminToken} />;
       })}{group === 'api' && <ExtraCommunicationTokens tokens={(draft.api?.communication_tokens && typeof draft.api.communication_tokens === 'object' && !Array.isArray(draft.api.communication_tokens)) ? draft.api.communication_tokens : {}} change={next => change('communication_tokens', next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} hot={isHot('api.communication_tokens')} />}</div></>}
       {message && <div className={`notice ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
-      <div className="panel-actions">
-        <span className={`save-state${dirtyGroups.has(group) ? ' dirty' : ''}`}>{t(dirtyGroups.has(group) ? '有未保存修改' : '当前分组已同步')}</span>
-        <Button variant="primary" disabled={saving || !dirtyGroups.has(group) || invalidJsonPaths.size > 0} onClick={() => void save()}>
+      <div className="panel-actions" data-dirty={groupDirty || undefined}>
+        <span className={`save-state${groupDirty ? ' dirty' : ''}`}>{t(groupDirty ? '有未保存修改' : '当前分组已同步')}</span>
+        <Button variant="primary" disabled={saving || !dirtyGroups.has(group) || invalidJsonDrafts.size > 0} onClick={() => void save()}>
           <Save size={15} />
           {t(saving ? '正在保存…' : ['wecom', 'weixin', 'telegram', 'channel_access'].includes(group) ? '保存并立即应用' : '保存覆盖')}
         </Button>
-        <Button variant="ghost" disabled={saving || !dirtyGroups.has(group)} onClick={resetGroup}>{t('放弃本组修改')}</Button>
+        <Button variant="ghost" disabled={saving || !groupDirty} onClick={resetGroup}>{t('放弃本组修改')}</Button>
       </div></>}
     </Panel>
   </div>;

@@ -1,7 +1,7 @@
 /* Attention fields, checkboxes, and status labels. */
-.im-badges span,
-.im-kind,
-.im-status-chip {
+:where(.attention-rooms-page) .im-badges span,
+:where(.attention-rooms-page) .im-kind,
+:where(.attention-rooms-page) .im-status-chip {
   display: inline-flex;
   align-items: center;
   padding: 4px 7px;
@@ -11,7 +11,7 @@
   background: var(--admin-soft);
   font-size: var(--admin-type-micro);
 }
-.im-pairing textarea {
+:where(.attention-rooms-page) .im-pairing textarea {
   width: 100%;
   resize: vertical;
   padding: 9px 10px;
@@ -22,16 +22,16 @@
   font: var(--admin-type-caption) var(--admin-data);
   overflow-wrap: anywhere;
 }
-.im-switch-card input[type='checkbox'],
-.im-table input[type='checkbox'] {
+:where(.attention-rooms-page) .im-switch-card input[type='checkbox'],
+:where(.attention-rooms-page) .im-table input[type='checkbox'] {
   width: 17px;
   height: 17px;
   flex: 0 0 auto;
   accent-color: var(--cw-alias-accent);
 }
-.im-peer-add input,
-.im-quota-edit input,
-.im-focus-edit input {
+:where(.attention-rooms-page) .im-peer-add input,
+:where(.attention-rooms-page) .im-quota-edit input,
+:where(.attention-rooms-page) .im-focus-edit input {
   min-width: 0;
   height: 37px;
   padding: 0 10px;
@@ -41,14 +41,14 @@
   background: var(--cw-alias-field);
   font-size: var(--admin-type-caption);
 }
-.im-peer-add input:focus-visible,
-.im-quota-edit input:focus-visible,
-.im-focus-edit input:focus-visible,
-.im-pairing textarea:focus-visible {
-  outline: var(--cw-focus-width) solid var(--cw-alias-accent);
+:where(.attention-rooms-page) .im-peer-add input:focus-visible,
+:where(.attention-rooms-page) .im-quota-edit input:focus-visible,
+:where(.attention-rooms-page) .im-focus-edit input:focus-visible,
+:where(.attention-rooms-page) .im-pairing textarea:focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
   outline-offset: 2px;
 }
-.im-state {
+:where(.attention-rooms-page) .im-state {
   display: inline-flex;
   align-items: center;
   padding: 4px 7px;
@@ -57,11 +57,23 @@
   font-size: var(--admin-type-micro);
   white-space: nowrap;
 }
-.im-state.online {
+:where(.attention-rooms-page) .im-state.online {
   color: var(--cw-alias-accent);
   background: var(--admin-soft);
 }
-.im-state.offline {
+:where(.attention-rooms-page) .im-state.offline {
   color: var(--cw-alias-muted);
   background: var(--cw-alias-bg);
+}
+
+@media (max-width: 900px) {
+  .attention-rooms-page > .tabbar:not(.compact) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row;
+  }
+  .attention-rooms-page > .tabbar button {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }

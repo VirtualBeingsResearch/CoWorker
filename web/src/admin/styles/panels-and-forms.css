@@ -72,12 +72,10 @@
 @media (pointer: fine) {
   .inline-form-actions [data-cw-button][data-cw-size='sm'] { min-block-size: var(--admin-control-height); }
 }
-.inline-form .editable-combobox { min-width: 0; }
-.inline-form .editable-combobox > input { min-height: var(--admin-control-height); }
 .source-editor:focus,
 .code-area:focus {
   border-color: var(--admin-vital);
-  box-shadow: 0 0 0 4px color-mix(in oklch, var(--admin-vital) 10%, transparent);
+  box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
 }
 
 .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; align-items: start; }
@@ -98,7 +96,7 @@
 .switch input { position: absolute; opacity: 0; pointer-events: none; }
 .switch > i { width: 38px; height: 22px; padding: 3px; border-radius: 999px; corner-shape: round; background: color-mix(in oklch, var(--admin-ink) 16%, var(--admin-surface)); transition: background .18s ease; }
 .switch > i::after { content: ''; display: block; width: 16px; height: 16px; border-radius: 50%; corner-shape: round; background: var(--admin-surface); box-shadow: 0 2px 5px color-mix(in srgb, var(--web-shadow-ink) 13%, transparent); transition: transform .18s ease; }
-.switch input:focus-visible + i { outline: 3px solid color-mix(in oklch, var(--admin-vital) 28%, transparent); outline-offset: 2px; }
+html:not([data-input-modality='pointer']) .switch input:focus-visible:not([data-cw-automatic-focus]) + i { outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: 2px; }
 .switch input:checked + i { background: var(--admin-vital); }
 .switch input:checked + i::after { transform: translateX(16px); }
 

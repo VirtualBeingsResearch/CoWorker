@@ -14,6 +14,7 @@ export type CallError = 'errorMedia' | 'errorSignaling' | 'errorCapacity' | 'err
 export type InputKind = 'microphone' | 'camera'
 export interface CallSnapshot {
   joining: boolean
+  canSpeak: boolean
   peers: MediaPeer[]
   preview: MediaSlots<MediaStream>
   inputDevices?: Partial<Record<InputKind, string>>
@@ -98,10 +99,12 @@ export class VoiceCall {
   }
 
   setSpeakPermission(allowed: boolean): void {
+    if (this.canSpeak === allowed) return
     this.canSpeak = allowed
     if (!allowed) {
       for (const kind of mediaKinds) this.stopCapture(kind)
     }
+    this.notify()
   }
 
   async setInputDevice(kind: InputKind, deviceId: string): Promise<boolean> {
@@ -342,6 +345,7 @@ export class VoiceCall {
     if (this.scope.signal.aborted) return
     this.update({
       joining: this.joining,
+      canSpeak: this.canSpeak,
       peers: this.peers,
       preview: { ...this.preview },
       inputDevices: { ...this.inputDevices },

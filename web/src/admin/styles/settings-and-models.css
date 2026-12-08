@@ -22,7 +22,7 @@
   .config-override-strip button:hover { color: var(--admin-vital); border-color: color-mix(in oklch, var(--admin-vital) 35%, var(--admin-line)); }
 }
 .config-override-strip button.pending { color: color-mix(in oklch, var(--admin-amber) 74%, var(--admin-ink)); border-color: color-mix(in oklch, var(--admin-amber) 38%, var(--admin-line)); background: color-mix(in oklch, var(--admin-amber) 7%, var(--admin-surface)); }
-.config-override-strip button:focus-visible { outline: 3px solid color-mix(in oklch, var(--admin-vital) 25%, transparent); outline-offset: 1px; }
+.config-override-strip button:focus-visible { outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: 1px; }
 .config-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; margin-top: 17px; }
 .config-switch { align-self: start; margin-top: calc(var(--admin-field-label-height) + var(--admin-field-gap)); }
 .config-fields .field:has(.code-area),
@@ -137,11 +137,11 @@
 @media (hover: hover) {
   .string-list-item button:hover { color: var(--admin-red); background: color-mix(in oklch, var(--admin-red) 7%, var(--admin-surface)); }
 }
-.string-list-item button:focus-visible { outline: 3px solid color-mix(in oklch, var(--admin-vital) 25%, transparent); outline-offset: 1px; }
+.string-list-item button:focus-visible { outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: 1px; }
 .string-list-empty { padding: 18px 12px; border-bottom: 1px dashed var(--admin-line); color: var(--admin-muted); font-size: 11px; text-align: center; }
 .string-list-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 9px; background: color-mix(in oklch, var(--admin-paper) 52%, var(--admin-surface)); }
 .string-list-add input { min-width: 0; min-height: 38px; padding: 8px 10px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-sm); outline: 0; color: var(--admin-ink); background: var(--admin-surface); font: 11px var(--admin-data); }
-.string-list-add input:focus { border-color: var(--admin-vital); box-shadow: 0 0 0 4px color-mix(in oklch, var(--admin-vital) 10%, transparent); }
+.string-list-add input:focus { border-color: var(--admin-vital); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); }
 .string-list-add button { white-space: nowrap; }
 .string-list-bulk { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 9px; border-top: var(--cw-hairline-width) solid var(--admin-line); background: color-mix(in oklch, var(--admin-paper) 52%, var(--admin-surface)); }
 .string-list-bulk .line-number-field { min-width: 0; --line-number-line-height: 16.5px; --line-number-padding-y: 8px; --line-number-padding-x: 10px; }
@@ -154,7 +154,7 @@
 .transport-list-editor input { position: absolute; opacity: 0; pointer-events: none; }
 .transport-list-editor i { display: grid; place-items: center; width: 22px; height: 22px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-xs); color: transparent; background: var(--admin-surface); }
 .transport-list-editor input:checked + i { color: var(--admin-on-vital); border-color: var(--admin-vital); background: var(--admin-vital); }
-.transport-list-editor input:focus-visible + i { outline: 3px solid color-mix(in oklch, var(--admin-vital) 25%, transparent); outline-offset: 2px; }
+html:not([data-input-modality='pointer']) .transport-list-editor input:focus-visible:not([data-cw-automatic-focus]) + i { outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: 2px; }
 .transport-list-editor b,
 .transport-list-editor small { display: block; }
 .transport-list-editor b { font: 500 11px var(--admin-data); }
@@ -181,7 +181,7 @@
 .extra-token-row .ghost.mini { min-height: 38px; }
 .extra-token-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .extra-token-add input { min-width: 0; min-height: 38px; padding: 8px 10px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-sm); outline: 0; color: var(--admin-ink); background: var(--admin-surface); font: 11px var(--admin-data); }
-.extra-token-add input:focus { border-color: var(--admin-vital); box-shadow: 0 0 0 4px color-mix(in oklch, var(--admin-vital) 10%, transparent); }
+.extra-token-add input:focus { border-color: var(--admin-vital); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); }
 .extra-token-add button { white-space: nowrap; }
 .extra-token-hint { grid-column: 1; color: var(--admin-red); font-size: 11px; line-height: 1.45; }
 .channel-access-settings { display: grid; gap: 14px; margin-top: 14px; }
@@ -340,28 +340,9 @@
 .provider-price-rate-heading small { color: var(--admin-muted); font-size: 9px; }
 .provider-price-list .field > :is(span, .field-label):not(:where([data-cw-select])) { min-height: 15px; color: var(--admin-muted); font-size: 9px; font-weight: 500; }
 .provider-price-list .field small { font-size: 9px; }
-.editable-combobox { position: relative; width: 100%; min-width: 0; }
-.editable-combobox > input { box-sizing: border-box; width: 100%; padding-right: 42px; font-family: var(--admin-data); }
-.editable-combobox.open > input { border-color: var(--admin-vital); box-shadow: 0 0 0 4px color-mix(in oklch, var(--admin-vital) 10%, transparent); }
-.editable-combobox-toggle { position: absolute; z-index: 2; top: 5px; right: 5px; display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--cw-radius-sm); color: var(--admin-muted); background: transparent; cursor: pointer; }
-@media (hover: hover) {
-  .editable-combobox-toggle:hover { color: var(--admin-vital); background: var(--admin-soft); }
+@media (pointer: fine) {
+  .bootstrap-model-field [data-cw-editable-combobox] > input { min-block-size: 46px; }
 }
-.editable-combobox-toggle:focus-visible { outline: 2px solid var(--admin-vital); outline-offset: 1px; }
-.editable-combobox-toggle svg { transition: transform .16s ease; }
-.editable-combobox.open .editable-combobox-toggle svg { transform: rotate(180deg); }
-.bootstrap-model-field .editable-combobox-toggle { top: 7px; }
-.editable-combobox-listbox { position: fixed; z-index: 200; max-width: calc(100% - 16px); color: var(--admin-ink); font-family: var(--admin-body); font-size: var(--admin-type-body); line-height: 1.5; display: grid; gap: 3px; max-height: min(280px, 40dvh); margin: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; list-style: none; border: var(--cw-hairline-width) solid color-mix(in oklch, var(--admin-vital) 24%, var(--admin-line)); border-radius: var(--cw-radius-md); background: var(--admin-overlay); box-shadow: 0 18px 42px var(--admin-shadow); }
-.editable-combobox-listbox li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 7px 9px; border-radius: var(--cw-radius-sm); color: var(--admin-ink); cursor: pointer; }
-.editable-combobox-listbox li.active { color: color-mix(in oklch, var(--admin-vital) 62%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-vital) 10%, var(--admin-surface)); }
-.editable-combobox-listbox li.selected { font-weight: 500; }
-.editable-combobox-listbox li > span:first-child { display: grid; min-width: 0; gap: 2px; }
-.editable-combobox-listbox b { display: block; overflow-wrap: anywhere; font: 500 11px/1.5 var(--admin-data); }
-.editable-combobox-listbox small { overflow: hidden; color: var(--admin-muted); font-size: var(--admin-type-caption); line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
-.editable-combobox-option-end { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
-.editable-combobox-option-end em { color: var(--admin-muted); font: 500 10px var(--admin-data); font-style: normal; }
-.editable-combobox-option-end svg { color: var(--admin-vital); }
-.editable-combobox-listbox .editable-combobox-empty { color: var(--admin-muted); font-size: var(--admin-type-caption); line-height: 1.5; cursor: default; }
 
 /* Align the shared Select with adjacent legacy form controls. */
 .inline-form [data-cw-select] > [data-cw-select-trigger],

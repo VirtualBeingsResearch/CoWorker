@@ -1,9 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Bot, TriangleAlert, Check, Save } from 'lucide-react';
 import { useNavigationGuard } from './useAdminNavigation';
-import { EditableCombobox } from './EditableCombobox';
 import { StickyActionBar } from '@coworker/ui/patterns';
-import { Button, Select, Switch } from '@coworker/ui/primitives';
+import { Button, EditableCombobox, Select, Switch } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
 import { t } from '../i18n/admin';
 import { LineNumberTextarea } from './LineNumberTextarea';

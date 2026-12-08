@@ -1,11 +1,12 @@
 import { Button } from '@coworker/ui/primitives'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { VoiceAudioOutput } from './audioOutput.js'
-import { VoiceCall, type CallError, type CallSnapshot } from './call.js'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import type { VoiceAudioOutput } from './audioOutput.js'
+import type { CallError, CallSnapshot } from './call.js'
 import { VoiceDevices, type VoiceDeviceLabel } from './devices.js'
 import { mediaKinds, type MediaKind, type MediaPeer } from './mesh.js'
 import { VoiceTextOverlay } from './overlay.js'
 import { MAX_PARTICIPANTS, memberKey, splitMemberId, voiceKey, type VoiceApi } from './protocol.js'
+import type { VoiceSessions } from './sessions.js'
 import type { VoiceTextOverlayInput } from './textPreview.js'
 import { VideoTrack } from './video.js'
 
@@ -46,11 +47,6 @@ type VoiceLabel =
 
 type Translate = (key: `voice.${VoiceLabel}`, args?: Record<string, string>) => string
 
-export type VoiceCallControls = {
-  leave: () => void
-  microphone?: { enabled: boolean; disabled: boolean; pending: boolean; toggle: () => void }
-}
-
 export interface VoiceRoomProps {
   roomId: string
   hostNodeId: string
@@ -61,8 +57,7 @@ export interface VoiceRoomProps {
   api: VoiceApi
   t: Translate
   iceServers?: readonly RTCIceServer[]
-  joinDisabled?: boolean
-  onCallChange?: (roomId: string, hostNodeId: string, controls?: VoiceCallControls) => void
+  sessions: VoiceSessions
 }
 
 export function VoiceRoom(props: VoiceRoomProps) {
@@ -84,19 +79,29 @@ function VoiceRoomPanel({
   api,
   t,
   iceServers = [],
-  joinDisabled,
-  onCallChange,
+  sessions,
 }: VoiceRoomProps) {
   const title = useId()
   const joinHint = useId()
-  const active = useRef<VoiceCall | undefined>(undefined)
-  const output = useRef<VoiceAudioOutput | undefined>(undefined)
+  const getRoomSnapshot = useCallback(() => {
+    const snapshot = sessions.getSnapshot()
+    if (!snapshot) return undefined
+    const { session } = snapshot
+    return session.memberId === memberId &&
+      session.call.roomId === roomId &&
+      session.call.hostNodeId === hostNodeId
+      ? snapshot
+      : false
+  }, [sessions, memberId, roomId, hostNodeId])
+  const snapshot = useSyncExternalStore(sessions.subscribe, getRoomSnapshot)
+  const session = snapshot ? snapshot.session : undefined
+  const call = snapshot ? snapshot.call : undefined
+  const joinDisabled = snapshot === false
   const choicePending = useRef(false)
   const [outputId, setOutputId] = useState('')
   const [choosing, setChoosing] = useState(false)
   const [inputFailed, setInputFailed] = useState(false)
   const [outputFailed, setOutputFailed] = useState(false)
-  const [call, setCall] = useState<CallSnapshot>()
   const [error, setError] = useState<CallError | 'errorUnsupported'>()
   const identity = splitMemberId(memberId)
   const supported =
@@ -104,87 +109,24 @@ function VoiceRoomPanel({
     typeof RTCPeerConnection === 'function' &&
     !!globalThis.crypto?.randomUUID
 
-  const leave = useCallback(() => {
-    active.current?.close()
-    active.current = undefined
-    output.current?.close()
-    output.current = undefined
-    setCall(undefined)
-    onCallChange?.(roomId, hostNodeId)
-  }, [hostNodeId, onCallChange, roomId])
-
-  useEffect(() => {
-    window.addEventListener('pagehide', leave)
-    return () => window.removeEventListener('pagehide', leave)
-  }, [leave])
-  useEffect(
-    () => () => {
-      const wasActive = Boolean(active.current)
-      active.current?.close()
-      active.current = undefined
-      output.current?.close()
-      output.current = undefined
-      if (wasActive) onCallChange?.(roomId, hostNodeId)
-    },
-    [hostNodeId, onCallChange, roomId],
-  )
-  useEffect(() => {
-    active.current?.setSpeakPermission(canSpeak)
-  }, [canSpeak])
-
-  const toggleMicrophone = useCallback(() => void active.current?.toggle('microphone'), [])
-  const callActive = Boolean(call)
-  const microphoneEnabled = Boolean(call?.preview.microphone)
-  const microphonePending = call?.pending === 'microphone'
-  const microphoneDisabled =
-    !call ||
-    call.joining ||
-    (!microphoneEnabled && (Boolean(call.pending) || !captureAvailable('microphone')))
-  useEffect(() => {
-    if (!callActive) return
-    onCallChange?.(roomId, hostNodeId, {
-      leave,
-      microphone: canSpeak
-        ? {
-            enabled: microphoneEnabled,
-            disabled: microphoneDisabled,
-            pending: microphonePending,
-            toggle: toggleMicrophone,
-          }
-        : undefined,
-    })
-  }, [
-    callActive,
-    canSpeak,
-    hostNodeId,
-    leave,
-    microphoneDisabled,
-    microphoneEnabled,
-    microphonePending,
-    onCallChange,
-    roomId,
-    toggleMicrophone,
-  ])
-
   async function chooseDevice(kind: MediaDeviceKind, id: string) {
-    const current = active.current
-    const player = output.current
-    if (!current || !player || choicePending.current) return
+    if (!session || sessions.getActive() !== session || choicePending.current) return
+    const { call: current, output: player } = session
     if (kind !== 'audiooutput' && !canSpeak) return
     choicePending.current = true
     setChoosing(true)
     try {
       if (kind === 'audiooutput') {
         const ok = await player.select(id)
-        if (active.current !== current) return
+        if (sessions.getActive() !== session) return
         setOutputFailed(!ok)
         if (ok) setOutputId(id)
       } else {
         const ok = await current.setInputDevice(kind === 'audioinput' ? 'microphone' : 'camera', id)
-        if (active.current === current) setInputFailed(!ok)
+        if (sessions.getActive() === session) setInputFailed(!ok)
       }
     } finally {
-      if (active.current === current) {
+      if (sessions.getActive() === session) {
         choicePending.current = false
         setChoosing(false)
       }
@@ -192,7 +134,7 @@ function VoiceRoomPanel({
   }
 
   function join() {
-    if (active.current || !identity || joinDisabled) return
+    if (sessions.getActive() || !identity) return
     setError(undefined)
     if (!supported) {
       setError('errorUnsupported')
@@ -203,30 +145,9 @@ function VoiceRoomPanel({
     setOutputId('')
     setInputFailed(false)
     setOutputFailed(false)
-    const speaker = new VoiceAudioOutput(() => {
-      if (output.current === speaker) setOutputFailed(true)
-    })
-    const next = new VoiceCall(
-      roomId,
-      hostNodeId,
-      identity,
-      canSpeak,
-      api,
-      iceServers,
-      setCall,
-      (failure) => {
-        if (active.current !== next) return
-        active.current = undefined
-        speaker.close()
-        output.current = undefined
-        setCall(undefined)
-        onCallChange?.(roomId, hostNodeId)
-        setError(failure)
-      },
+    sessions.start(roomId, hostNodeId, identity, canSpeak, api, iceServers, setError, () =>
+      setOutputFailed(true),
     )
-    active.current = next
-    output.current = speaker
-    next.start()
   }
 
   const joinGuide = !supported
@@ -264,7 +185,7 @@ function VoiceRoomPanel({
             variant={call ? 'danger' : 'primary'}
             disabled={!call && (!identity || !supported || joinDisabled)}
             aria-describedby={call ? undefined : joinHint}
-            onClick={call ? leave : join}
+            onClick={session ? () => sessions.leave(session) : join}
           >
             {t(call ? 'voice.leave' : 'voice.join')}
           </Button>
@@ -281,17 +202,15 @@ function VoiceRoomPanel({
       )}
       {call && !call.joining && (
         <>
-          {canSpeak ? (
+          {canSpeak && call.canSpeak ? (
             <div className="cwim-voice-controls">
               {mediaKinds.map((kind) => (
                 <CaptureButton
                   key={kind}
                   kind={kind}
-                  enabled={!!call.preview[kind]}
-                  disabled={!call.preview[kind] && (!!call.pending || !captureAvailable(kind))}
-                  pending={call.pending === kind}
+                  {...captureButtonState(call, kind)}
                   t={t}
-                  toggle={() => void active.current?.toggle(kind)}
+                  toggle={() => void session?.call.toggle(kind)}
                 />
               ))}
             </div>
@@ -299,7 +218,7 @@ function VoiceRoomPanel({
             <p className="cwim-voice-muted">{t('voice.listenOnly')}</p>
           )}
           <VoiceDevices
-            canSpeak={canSpeak}
+            canSpeak={canSpeak && call.canSpeak}
             microphoneOn={!!call.preview.microphone}
             cameraOn={!!call.preview.camera}
             selected={{
@@ -341,9 +260,15 @@ function VoiceRoomPanel({
                   )}
                 </li>
               )}
-              {call.peers.map((peer) => (
-                <PeerTile key={voiceKey(peer.presence)} peer={peer} output={output.current} t={t} />
-              ))}
+              {session &&
+                call.peers.map((peer) => (
+                  <PeerTile
+                    key={voiceKey(peer.presence)}
+                    peer={peer}
+                    output={session.output}
+                    t={t}
+                  />
+                ))}
             </ul>
             <VoiceTextOverlay input={textOverlay} label={t('voice.recentText')} />
           </div>
@@ -365,7 +290,30 @@ function captureAvailable(kind: MediaKind): boolean {
     : typeof navigator.mediaDevices?.getUserMedia === 'function'
 }
 
-export function CaptureButton({
+function captureButtonState(call: CallSnapshot, kind: MediaKind) {
+  const enabled = Boolean(call.preview[kind])
+  return {
+    enabled,
+    disabled: call.joining || (!enabled && (Boolean(call.pending) || !captureAvailable(kind))),
+    pending: call.pending === kind,
+  }
+}
+
+export function CaptureMicrophone({ sessions, t }: { sessions: VoiceSessions; t: Translate }) {
+  const snapshot = useSyncExternalStore(sessions.subscribe, sessions.getSnapshot)
+  if (!snapshot?.call.canSpeak) return null
+  return (
+    <CaptureButton
+      kind="microphone"
+      size="sm"
+      t={t}
+      {...captureButtonState(snapshot.call, 'microphone')}
+      toggle={() => void snapshot.session.call.toggle('microphone')}
+    />
+  )
+}
+
+function CaptureButton({
   kind,
   size,
   enabled,

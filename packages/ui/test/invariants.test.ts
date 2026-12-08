@@ -67,7 +67,7 @@ function blocks(source: string) {
 const allowedRadiusPart =
   /^(?:0|inherit|(?:50|100)%|999px|calc\(.+\)|var\(--cw-radius-(?:xs|sm|md|lg|xl|panel)\))$/
 const colorLiteral = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i
-const themeSelector = /\[data-cw-(?:theme|color)[\s=\]]|prefers-color-scheme/i
+const themeSelector = /\[data-cw-(?:theme\s*=|color[\s=\]])|prefers-color-scheme/i
 const neutralBorder = /--(?:cw-alias-(?:card-)?border|admin-line|border)\b/
 
 function excessWeight(property: string, value: string) {
@@ -78,12 +78,145 @@ function excessWeight(property: string, value: string) {
   return explicit !== undefined && (Number(explicit) > 500 || /^bold/.test(explicit))
 }
 
+// Split selector lists and compounds while preserving quoted text, escaped tokens, and function arguments.
+function splitSelector(source: string, separator: RegExp) {
+  let depth = 0
+  let start = 0
+  const parts: string[] = []
+  for (const { 0: mark, index } of source.matchAll(
+    /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\[\s\S]|[()[\],+>~|\s]/g,
+  )) {
+    if (mark === '(' || mark === '[') depth++
+    else if (mark === ')' || mark === ']') depth--
+    else if (!depth && mark.length === 1 && separator.test(mark)) {
+      const part = source.slice(start, index).trim()
+      if (part) parts.push(part)
+      start = index + 1
+    }
+  }
+  const last = source.slice(start).trim()
+  if (last) parts.push(last)
+  return parts
+}
+
+function simpleSelectors(compound: string) {
+  const parts: { key: string; argument: string }[] = []
+  const tokens = /(?:[.#]?(?:[\w-]|\\.)+|::?[\w-]+|\[|[&*])/gy
+  let i = 0
+  while (i < compound.length) {
+    tokens.lastIndex = i
+    const token = tokens.exec(compound)?.[0]
+    if (!token) {
+      i++
+      continue
+    }
+    i += token.length
+    let argument = ''
+    if (token === '[' || compound[i] === '(') {
+      const start = token === '[' ? i - 1 : i
+      let depth = 0
+      for (const { 0: mark, index } of compound
+        .slice(start)
+        .matchAll(/"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\[\s\S]|[()[\]]/g)) {
+        if (mark === '(' || mark === '[') depth++
+        else if ((mark === ')' || mark === ']') && --depth === 0) {
+          argument = compound.slice(start + 1, start + index)
+          i = start + index + 1
+          break
+        }
+      }
+    }
+    parts.push({ key: token, argument })
+  }
+  return parts
+}
+
+const compounds = (selector: string) => splitSelector(selector, /[+>~|\s]/)
+const selectorList = (source: string) => splitSelector(source, /,/)
+const bucketedPseudo =
+  /^:(?:focus|focus-visible|link|visited|any-link|root|host)$|^::(?:placeholder|file-selector-button|part|slotted|details-content|-webkit-scrollbar-(?:thumb|track|track-piece|button|corner))$/
+const selectorArguments = /^:(?:is|where|not|has|host|global|local)$/
+
+function hasKey(compound: string, scoping = false): boolean {
+  return simpleSelectors(compound).some(({ key, argument }) => {
+    if (/^[.#[]/.test(key)) return true
+    if (!scoping && (/^[\w-]/.test(key) || bucketedPseudo.test(key))) return true
+    if (!/^:(?:is|where|global|local)$/.test(key)) return false
+    const branches = selectorList(argument)
+    return (
+      !!branches.length &&
+      branches.every((branch) => {
+        const parts = compounds(branch)
+        return scoping ? parts.some((part) => hasKey(part, true)) : hasKey(parts.at(-1) ?? '')
+      })
+    )
+  })
+}
+
+function subjectHasCost(compound: string): boolean {
+  return simpleSelectors(compound).some(
+    ({ key, argument }) =>
+      /^:(?:not|empty|has)$/.test(key) ||
+      (/^:(?:is|where|global|local)$/.test(key) &&
+        selectorList(argument).some((selector) =>
+          subjectHasCost(compounds(selector).at(-1) ?? ''),
+        )),
+  )
+}
+
+function hasOutsideSubject(selector: string, inAncestor = false): boolean {
+  const parts = compounds(selector)
+  return parts.some((part, index) => {
+    const ancestor = inAncestor || index < parts.length - 1
+    return simpleSelectors(part).some(
+      ({ key, argument }) =>
+        (key === ':has' && ancestor) ||
+        (key !== ':has' &&
+          selectorArguments.test(key) &&
+          selectorList(argument).some((branch) => hasOutsideSubject(branch, ancestor))),
+    )
+  })
+}
+
+const focusColor = 'var(--cw-focus-ring-color, var(--cw-alias-state-business-primary))'
+const focusWidth = 'var(--cw-focus-ring-width)'
+
+function badFocusPaint(property: string, value: string) {
+  if (value === 'none' || (property === 'outline' && value === '0')) return false
+  const normalized = value.replace(/,\s*/g, ', ').replace(/\s+/g, ' ')
+  if (property === 'outline-color') return normalized !== focusColor
+  if (property === 'outline-width') return normalized !== focusWidth
+  if (property === 'outline') return normalized !== `${focusWidth} solid ${focusColor}`
+  if (property === 'box-shadow') {
+    // A focus shadow is a zero-blur ring or an inset accent rail.
+    return ![
+      `0 0 0 ${focusWidth} ${focusColor}`,
+      `inset 0 0 0 ${focusWidth} ${focusColor}`,
+      `inset ${focusWidth} 0 ${focusColor}`,
+    ].includes(normalized)
+  }
+  return false
+}
+
 function violations(file: string, source: string) {
   const issues: string[] = []
   for (const { head, context, declarations } of blocks(source)) {
     const location = [file, ...context, head].join(' > ')
     const issue = (rule: string, detail = '') => issues.push(`${rule}: ${location}${detail}`)
     if (themeSelector.test(head)) issue('color')
+    if (
+      !head.startsWith('@') &&
+      !context.some((parent) => /^@(?:-\w+-)?keyframes\b/.test(parent))
+    ) {
+      for (const selector of selectorList(head)) {
+        const parts = compounds(selector)
+        const subject = parts.at(-1) ?? ''
+        if (hasOutsideSubject(selector)) issue('ancestor-has', ` > ${selector}`)
+        if (!hasKey(subject) && subjectHasCost(subject)) issue('unkeyed-subject', ` > ${selector}`)
+        if (!hasKey(subject) && !parts.some((part) => hasKey(part, true)))
+          issue('unscoped-selector', ` > ${selector}`)
+      }
+    }
     if (
       /:hover\b/.test(head) &&
       !context.some((ancestor) =>
@@ -93,6 +226,8 @@ function violations(file: string, source: string) {
       issue('hover')
     for (const [property, value] of declarations) {
       const detail = ` > ${property}: ${value}`
+      if (/:focus(?:-visible|-within)?\b/.test(head) && badFocusPaint(property, value))
+        issue('focus', detail)
       if (colorLiteral.test(value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '')))
         issue('color', detail)
       if (/^border(?:-[\w-]+)?-radius$/.test(property)) {
@@ -145,12 +280,12 @@ const exceptions = [
     '--web-shadow-ink: #000',
     '--web-qr-paper: #fff',
     '--web-qr-edge: #f4f7f5',
-  ].map((declaration) => `color: ${web}styles.css > :root > ${declaration}`),
+  ].map((declaration) => `color: ${web}web-foundation.css > :root > ${declaration}`),
   // CSS @property initial values must be computationally independent of tokens.
-  `color: ${web}styles.css > @property --active-color > initial-value: oklch(76% 0.14 28)`,
+  `color: ${web}status/identity-card.css > @property --active-color > initial-value: oklch(76% 0.14 28)`,
   // Thick accent rails encode hierarchy or severity even when their fallback is neutral.
-  `hairline: ${web}styles.css > .sk-row > border-left: 3px solid var(--sk-accent, var(--border))`,
-  `hairline: ${web}styles.css > .msg.ai.bubble-reply > border-left: 3px solid color-mix(in oklch, var(--tool-bubble) 72%, var(--border))`,
+  `hairline: ${web}components/RuntimeLedger.css > :where(.ledger) .sk-row > border-left: 3px solid var(--sk-accent, var(--border))`,
+  `hairline: ${web}components/ChatDock.css > :where(.chat-overlay) .msg.ai.bubble-reply > border-left: 3px solid color-mix(in oklch, var(--tool-bubble) 72%, var(--border))`,
   `hairline: ${web}admin/styles/memory-and-logs.css > .tree-node-detail > p > border-left: 2px solid color-mix(in oklch, var(--admin-vital) 42%, var(--admin-line))`,
   `hairline: ${web}admin/styles/runtime.css > .bubble-record.child > border-left: 2px solid color-mix(in oklch, var(--admin-sky) 42%, var(--admin-line))`,
   `hairline: ${web}admin/styles/usage-analytics.css > .usage-attention article > border-left: 3px solid var(--admin-line)`,
@@ -188,11 +323,15 @@ function resolveExceptions(issues: string[], allowed: string[]) {
 it('discovers Web stylesheets beyond the shared controls', () => {
   expect(webCss).toEqual(
     expect.arrayContaining([
-      `${web}styles.css`,
-      `${web}admin/attention/attention.css`,
+      `${web}web-foundation.css`,
+      `${web}status/identity-card.css`,
+      `${web}components/ChatDock.css`,
+      `${web}admin/attention/room-audit.css`,
       `${web}admin/styles/usage-analytics.css`,
     ]),
   )
+  for (const retired of ['styles.css', 'admin/admin.css', 'admin/attention/attention.css'])
+    expect(webCss).not.toContain(`${web}${retired}`)
   expect(componentCss.length).toBeGreaterThan(0)
   expect(pluginModules.length).toBeGreaterThan(0)
 })
@@ -200,6 +339,8 @@ it('discovers Web stylesheets beyond the shared controls', () => {
 it('enforces page and component styles and uses each exception exactly once', () => {
   expect(new Set(exceptions).size).toBe(exceptions.length)
   const issues = guardedCss.flatMap((file) => violations(file, read(file)))
+  const focus = `${ui}styles/focus.css`
+  expect(violations(focus, read(focus))).toEqual([])
   const { unexpected, unused } = resolveExceptions(issues, exceptions)
   expect({ unexpected, unused }).toEqual({ unexpected: [], unused: [] })
 })
@@ -259,6 +400,50 @@ it('binds exceptions to the exact selector, property, value, context, and occurr
     expect(result.unexpected).toHaveLength(1)
     expect(result.unused).toEqual(allowed)
   }
+})
+
+it('rejects unkeyed selector subjects and relational selectors on ancestors', () => {
+  const failures = violations(
+    'fixture.module.css',
+    `
+    * { color: inherit; }
+    body * { color: inherit; }
+    .scope > :not(.named) { color: inherit; }
+    .scope > :empty { color: inherit; }
+    .scope > :global(:has(.icon)) { color: inherit; }
+    .scope:has(.dirty) > .bar { color: inherit; }
+    :where(.scope:has(.dirty) > .bar) { color: inherit; }
+    .scope > .row:has(> .icon) { color: inherit; }
+    :global(.scope) :local(.row):not([hidden]) { color: inherit; }
+    .scope [data-name='a:b, c > :has(.dirty)'] { color: inherit; }
+    .scope * { color: inherit; }
+  `,
+  )
+  expect(failures.map((issue) => issue.split(': ')[0])).toEqual([
+    'unscoped-selector',
+    'unscoped-selector',
+    'unkeyed-subject',
+    'unkeyed-subject',
+    'unkeyed-subject',
+    'ancestor-has',
+    'ancestor-has',
+  ])
+})
+
+it('requires focus paint to use both ring tokens', () => {
+  const failures = violations(
+    'fixture.css',
+    `
+    .one:focus-visible { outline: 2px solid ${focusColor}; }
+    .two:focus { box-shadow: 0 0 0 ${focusWidth} var(--cw-alias-state-business-primary); }
+    .three:focus-within { outline-color: var(--cw-alias-state-business-primary); }
+    .four:focus-visible { outline: ${focusWidth} solid ${focusColor}; }
+    .five:focus { box-shadow: 0 0 0 ${focusWidth} ${focusColor}; }
+    .six:focus-visible { outline: none; }
+  `,
+  )
+  expect(failures).toHaveLength(3)
+  expect(failures.every((issue) => issue.startsWith('focus:'))).toBe(true)
 })
 
 it('defines the same semantic aliases for standalone Web and the DSH slot', () => {

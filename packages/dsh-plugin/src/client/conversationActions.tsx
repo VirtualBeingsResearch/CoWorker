@@ -1,4 +1,14 @@
-import { Button, Input, Tooltip } from '@coworker/ui/primitives'
+import {
+  Button,
+  IconButton,
+  Input,
+  Menu,
+  MenuGroup,
+  MenuRow,
+  Tooltip,
+  type MenuHandle,
+} from '@coworker/ui/primitives'
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { isRoomConversation, type ConversationRow } from './conversations.js'
 import type { Translate } from './index.js'
@@ -37,14 +47,15 @@ export function ConversationRowControls({
 }) {
   const id = useId()
   const item = useRef<HTMLLIElement>(null)
+  const { guards: guardComposition } = useCompositionGuard(item)
   const trigger = useRef<HTMLButtonElement | null>(null)
-  const firstAction = useRef<HTMLButtonElement>(null)
+  const menu = useRef<MenuHandle>(null)
   const aliasInput = useRef<HTMLInputElement>(null)
   const aliasAction = useRef<HTMLButtonElement>(null)
   const press = useRef<{ timer: number; pointerId: number; x: number; y: number }>()
   const heldPointer = useRef<number>()
   const [alias, setAlias] = useState<string>()
-  const focusActions = useRef(true)
+  const focusActions = useRef<'first' | 'last' | false>('first')
   const editingAlias = alias !== undefined
 
   function cancelPress() {
@@ -66,9 +77,7 @@ export function ConversationRowControls({
     }
   }, [open, toggle])
   useEffect(() => {
-    if (open && (editingAlias || focusActions.current)) {
-      ;(editingAlias ? aliasInput : firstAction).current?.focus()
-    }
+    if (open && editingAlias) aliasInput.current?.focus()
   }, [open, editingAlias])
 
   function startPress(event: PointerEvent<HTMLDivElement>) {
@@ -93,14 +102,15 @@ export function ConversationRowControls({
     }
   }
 
-  function show(focus = true) {
+  function show(focus: 'first' | 'last' | false = 'first') {
     focusActions.current = focus
     setAlias(undefined)
     toggle(true)
-    if (open && focus) firstAction.current?.focus()
+    if (open && focus) menu.current?.focus(focus)
   }
 
   function cancelAlias() {
+    focusActions.current = false
     setAlias(undefined)
     requestAnimationFrame(() => aliasAction.current?.focus())
   }
@@ -125,7 +135,7 @@ export function ConversationRowControls({
     <li
       ref={item}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return
+        if (event.defaultPrevented || guardComposition(event.nativeEvent)) return
         if (event.key === 'Escape' && open) {
           event.preventDefault()
           event.stopPropagation()
@@ -148,7 +158,7 @@ export function ConversationRowControls({
           }
         }}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
+          if (guardComposition(event.nativeEvent)) return
           if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
             event.preventDefault()
             show()
@@ -176,7 +186,7 @@ export function ConversationRowControls({
         {children}
         <Tooltip content={t('conversations.more')}>
           {({ ref, onClick: dismissHint, ...hint }) => (
-            <Button
+            <IconButton
               {...hint}
               ref={(button) => {
                 trigger.current = button
@@ -185,81 +195,81 @@ export function ConversationRowControls({
               variant="ghost"
               size="sm"
               className="cwi-row-more"
+              aria-haspopup={open && editingAlias ? undefined : 'menu'}
               aria-expanded={open}
               aria-controls={open ? id : undefined}
               aria-label={t('conversations.moreFor', { name: row.title })}
+              onKeyDown={(event) => {
+                if (guardComposition(event.nativeEvent) || (open && editingAlias)) return
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  dismissHint()
+                  show(event.key === 'ArrowUp' ? 'last' : 'first')
+                }
+              }}
               onClick={() => {
                 dismissHint()
                 if (open) close()
                 else show()
               }}
             >
-              <span aria-hidden="true">⋯</span>
-            </Button>
+              ⋯
+            </IconButton>
           )}
         </Tooltip>
       </div>
       {open && (
-        <div id={id} className="cwi-row-actions" role="group" aria-label={t('conversations.more')}>
-          <p className="cwi-action-metadata cwim-muted" dir="auto">
+        <div className="cwi-row-actions">
+          <p id={`${id}-details`} className="cwi-action-metadata cwim-muted" dir="auto">
             {metadata}
           </p>
           {alias === undefined ? (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
+            <Menu
+              id={id}
+              ref={menu}
+              aria-label={t('conversations.moreFor', { name: row.title })}
+              aria-describedby={`${id}-details`}
+              initialFocus={focusActions.current}
+              onDismiss={(reason) => close(reason === 'escape')}
+            >
+              <MenuRow
                 className="cwi-action"
-                ref={firstAction}
                 onClick={() => {
                   close()
                   select()
                 }}
               >
                 {t('conversations.open')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
+              </MenuRow>
+              <MenuRow
                 className="cwi-action"
                 ref={aliasAction}
                 onClick={() => setAlias(actions.alias(row))}
               >
                 {t('conversations.editAlias')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
+              </MenuRow>
+              <MenuRow
                 className="cwi-action"
                 onClick={() => apply(() => actions.pin(row, !row.pinned))}
               >
                 {t(row.pinned ? 'conversations.unpin' : 'conversations.pin')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
+              </MenuRow>
+              <MenuRow
                 className="cwi-action"
                 onClick={() => apply(() => actions.mute(row, !row.muted))}
               >
                 {t(row.muted ? 'conversations.unmute' : 'conversations.mute')}
-              </Button>
+              </MenuRow>
               {row.unread && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="cwi-action"
-                  onClick={() => apply(() => actions.read(row))}
-                >
+                <MenuRow className="cwi-action" onClick={() => apply(() => actions.read(row))}>
                   {t('conversations.markRead')}
-                </Button>
+                </MenuRow>
               )}
               {isRoomConversation(row) && (
-                <>
+                <MenuGroup>
                   {!row.room.archived &&
                     (row.room.role !== 'member' || row.room.invite_policy !== 'admins_only') && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
+                      <MenuRow
                         className="cwi-action"
                         onClick={() => {
                           close()
@@ -267,11 +277,9 @@ export function ConversationRowControls({
                         }}
                       >
                         {t('rooms.invite')}
-                      </Button>
+                      </MenuRow>
                     )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
+                  <MenuRow
                     className="cwi-action"
                     onClick={() => {
                       close()
@@ -279,12 +287,15 @@ export function ConversationRowControls({
                     }}
                   >
                     {t('rooms.manage')}
-                  </Button>
-                </>
+                  </MenuRow>
+                </MenuGroup>
               )}
-            </>
+            </Menu>
           ) : (
             <form
+              id={id}
+              aria-label={t('conversations.editAlias')}
+              aria-describedby={`${id}-details`}
               onSubmit={(event) => {
                 event.preventDefault()
                 apply(() => actions.saveAlias(row, alias.trim()))

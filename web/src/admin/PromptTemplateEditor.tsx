@@ -4,8 +4,8 @@
  * that takes effect after a safe restart; a sprite's template lives in its
  * manifest and applies from its next turn on.
  */
-import { Button } from '@coworker/ui/primitives';
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitives';
+import { ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Eye, PencilLine, Plus, RotateCcw, Save, TriangleAlert } from 'lucide-react';
 import { LineNumberTextarea } from './LineNumberTextarea';
 import { Loading } from './primitives';
@@ -79,6 +79,7 @@ export type PromptTemplateEditorProps = {
 export function PromptTemplateEditor({ data, variant, onSave, onRestoreInherited, note, descriptions, onDirtyChange }: PromptTemplateEditorProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
+  const tabsId = useId();
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -205,21 +206,29 @@ export function PromptTemplateEditor({ data, variant, onSave, onRestoreInherited
       </div>
       <div className="system-prompt-template-editor">
         <div className="system-prompt-editor-head">
-          <div className="prompt-mode-switch" role="tablist" aria-label={t('模板编辑与预览')}>
-            <button type="button" role="tab" aria-selected={mode === 'edit'} className={mode === 'edit' ? 'active' : ''} onClick={() => setMode('edit')}><PencilLine size={13} />{t('编辑模板')}</button>
-            <button type="button" role="tab" aria-selected={mode === 'preview'} className={mode === 'preview' ? 'active' : ''} onClick={() => setMode('preview')}><Eye size={13} />{t('预览最终 Prompt')}</button>
-          </div>
+          <SegmentedTabs
+            tabsId={tabsId}
+            className="prompt-mode-switch"
+            label={t('模板编辑与预览')}
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'edit', label: <><PencilLine size={13} aria-hidden="true" />{t('编辑模板')}</> },
+              { value: 'preview', label: <><Eye size={13} aria-hidden="true" />{t('预览最终 Prompt')}</> },
+            ]}
+          />
           {mode === 'edit'
             ? <small>{t('{{lines}} 行 · {{blank}} 个空白行 · {{count}} / 100000 字符', { lines: lines.length, blank: blankLines, count: draft.length })}</small>
             : <div className="prompt-preview-meta"><small>{t('{{lines}} 行 · {{count}} 字符', { lines: preview.lines, count: preview.characters })}{dirty ? ` · ${t('草稿预览')}` : ''}</small><Button variant="outline" size="sm" type="button" className="ghost mini" disabled={!preview.text} onClick={() => void copyPreview()}>{copied ? <Check size={12} /> : <Copy size={12} />}{t(copied ? '已复制' : '复制预览')}</Button></div>}
         </div>
-        {mode === 'edit'
-          ? <LineNumberTextarea ref={editor} wrapperClassName="system-prompt-line-number-field" showSummary={false} maxLength={MAX_TEMPLATE_CHARS} spellCheck={false} value={draft} aria-label={t('System Prompt 期望模板')} onChange={event => { setDraft(event.target.value); setMessage(null); }} placeholder={t(isSprite ? '留空使用默认布局，或填写完整模板并插入左侧分段变量。' : '填写完整 System Prompt，或插入左侧分段变量。')} />
-          : <div className="prompt-live-preview">
-            {preview.text
-              ? <pre tabIndex={0}><code>{preview.text}</code></pre>
-              : <div className="prompt-live-preview-empty">{t('当前模板渲染结果为空。')}</div>}
-          </div>}
+        <SegmentedTabPanel tabsId={tabsId} value="edit" active={mode === 'edit'}>
+          <LineNumberTextarea ref={editor} wrapperClassName="system-prompt-line-number-field" showSummary={false} maxLength={MAX_TEMPLATE_CHARS} spellCheck={false} value={draft} aria-label={t('System Prompt 期望模板')} onChange={event => { setDraft(event.target.value); setMessage(null); }} placeholder={t(isSprite ? '留空使用默认布局，或填写完整模板并插入左侧分段变量。' : '填写完整 System Prompt，或插入左侧分段变量。')} />
+        </SegmentedTabPanel>
+        <SegmentedTabPanel tabsId={tabsId} value="preview" active={mode === 'preview'} className="prompt-live-preview" focusable={!preview.text}>
+          {preview.text
+            ? <pre tabIndex={0}><code>{preview.text}</code></pre>
+            : <div className="prompt-live-preview-empty">{t('当前模板渲染结果为空。')}</div>}
+        </SegmentedTabPanel>
       </div>
     </div>
     <div className="system-prompt-template-help"><code>{'\\{{NAME}}'}</code><span>{t('用于输出字面量 {{NAME}}；未知、重复、未独占一行，或同一区段同时使用完整与正文变量都会被拒绝。')}</span></div>

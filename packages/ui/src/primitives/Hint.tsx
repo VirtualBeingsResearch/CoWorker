@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { useHintPosition } from '../hooks/hintPosition.js'
 import { usePortalContainer } from '../hooks/portal.js'
 import css from './Hint.module.css'
@@ -30,6 +31,7 @@ type TooltipTrigger = PointerHandlers & {
 function useHint() {
   const id = useId()
   const anchor = useRef<HTMLElement | null>(null)
+  const { guards: guardComposition } = useCompositionGuard(anchor)
   const panel = useRef<HTMLDivElement>(null)
   const hovered = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -44,20 +46,20 @@ function useHint() {
     setOpen(false)
   }, [cancelTimer])
   const container = usePortalContainer(open ? anchor.current : null)
-  const position = useHintPosition(anchor, panel, open && container !== null)
+  const position = useHintPosition(anchor, panel, open && container !== null, close)
 
   useEffect(() => cancelTimer, [cancelTimer])
   useEffect(() => {
     if (!open) return
     const document = anchor.current?.ownerDocument
     function dismiss(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.key !== 'Escape' || event.defaultPrevented || guardComposition(event)) return
       event.preventDefault()
       close()
     }
     document?.addEventListener('keydown', dismiss)
     return () => document?.removeEventListener('keydown', dismiss)
-  }, [open, close])
+  }, [open, close, guardComposition])
 
   return {
     id,

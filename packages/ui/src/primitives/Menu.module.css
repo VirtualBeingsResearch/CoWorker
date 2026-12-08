@@ -1,0 +1,15 @@
+.rows {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.row[data-cw-menu-row] {
+  justify-content: start;
+  text-align: start;
+}
+
+.row[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
