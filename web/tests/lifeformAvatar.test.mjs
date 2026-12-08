@@ -16,7 +16,7 @@ const hasBrowser = chromium && existsSync(chromium.executablePath());
 
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
 
-test('status avatar follows live activity, localizes its label and respects reduced motion', { skip: !hasBrowser, timeout: 30_000 }, async () => {
+test('snow sprite follows live activity, localizes its label and respects reduced motion', { skip: !hasBrowser, timeout: 30_000 }, async () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const { output } = await build({
     root,
@@ -50,19 +50,23 @@ test('status avatar follows live activity, localizes its label and respects redu
       return route.fulfill({ json: {} });
     });
     await page.goto('http://status.test/');
-    const avatar = page.getByRole('img', { name: /^数字生命表情：/ });
+    const avatar = page.getByRole('img', { name: /^雪精灵表情：/ });
     await avatar.waitFor();
     assert.equal(await avatar.getAttribute('data-activity'), 'idle');
-    assert.equal(await avatar.getAttribute('aria-label'), '数字生命表情：待命中');
+    assert.equal(await avatar.getAttribute('aria-label'), '雪精灵表情：待命中');
     const eyes = page.locator('.lifeform-eyes');
-    const portraitBody = page.locator('.lifeform-body');
-    const reflectionAnimation = el => getComputedStyle(el, '::before').animationName;
-    assert.equal(await eyes.evaluate(el => getComputedStyle(el).animationName), 'lifeform-blink');
-    assert.equal(await portraitBody.evaluate(reflectionAnimation), 'lifeform-lustre');
+    const spriteBody = page.locator('.lifeform-body');
+    const wing = page.locator('.lifeform-wing-left');
+    const animationName = el => getComputedStyle(el).animationName;
+    assert.equal(await eyes.evaluate(animationName), 'lifeform-blink');
+    assert.equal(await spriteBody.evaluate(animationName), 'lifeform-breathe');
+    assert.equal(await wing.evaluate(animationName), 'lifeform-flap-left');
+    assert.equal(await page.locator('.lifeform-mouth').evaluate(el => getComputedStyle(el).display), 'none');
 
     const box = await avatar.boundingBox();
     await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.5);
     await page.waitForFunction(() => document.querySelector('.lifeform-stage').style.getPropertyValue('--lifeform-look-x') !== '');
+    assert.notEqual(await page.locator('.lifeform-gaze').evaluate(el => getComputedStyle(el).transform), 'none');
     await page.mouse.move(0, 0);
     await page.waitForFunction(() => document.querySelector('.lifeform-stage').style.getPropertyValue('--lifeform-look-x') === '');
 
@@ -73,30 +77,35 @@ test('status avatar follows live activity, localizes its label and respects redu
       assert.equal(await page.locator('.lifeform-stage').getAttribute('data-activity'), activity);
     }
     await emit({ type: 'thinking_start', seq: 1 });
-    await expectActivity('thinking', '数字生命表情：思考中');
+    await expectActivity('thinking', '雪精灵表情：思考中');
+    await page.locator('.lifeform-think').waitFor();
+    assert.equal(await page.locator('.lifeform-mouth').evaluate(el => getComputedStyle(el).display), 'block');
     await emit({ type: 'llm_response', seq: 2 });
     await emit({ type: 'tool_call', id: 'look', name: 'read_file', seq: 3 });
-    await expectActivity('exploring', '数字生命表情：探索中');
+    await expectActivity('exploring', '雪精灵表情：探索中');
+    await page.locator('.lifeform-sparkles').waitFor();
     await emit({ type: 'tool_result', id: 'look', seq: 4 });
     await emit({ type: 'tool_call', id: 'say', name: 'communicate', seq: 5 });
-    await expectActivity('communicating', '数字生命表情：沟通中');
-    assert.equal(await page.locator('.lifeform-mouth').evaluate(el => getComputedStyle(el).animationName), 'lifeform-speak');
+    await expectActivity('communicating', '雪精灵表情：沟通中');
+    await page.locator('.lifeform-bubble').waitFor();
+    assert.equal(await page.locator('.lifeform-mouth').evaluate(animationName), 'lifeform-speak');
     await emit({ type: 'tool_result', id: 'say', seq: 6 });
     await emit({ type: 'tool_call', id: 'rest', name: 'sleep', seq: 7 });
-    await expectActivity('sleeping', '数字生命表情：休息中');
+    await expectActivity('sleeping', '雪精灵表情：休息中');
     await page.locator('.lifeform-dream').waitFor();
-    assert.equal(await eyes.evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.equal(await page.locator('.lifeform-lids').evaluate(el => getComputedStyle(el).display), 'block');
+    assert.equal(await eyes.evaluate(animationName), 'none');
 
     await page.getByRole('button', { name: /切换界面语言为 English/ }).click();
-    await expectActivity('sleeping', 'Digital-life expression: Resting');
+    await expectActivity('sleeping', 'Snow sprite expression: Resting');
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
     await page.setViewportSize({ width: 375, height: 812 });
     await page.locator('.lifeform-dream').waitFor({ state: 'detached' });
-    assert.equal(await portraitBody.evaluate(el => getComputedStyle(el).animationName), 'none');
-    assert.equal(await portraitBody.evaluate(reflectionAnimation), 'none');
+    assert.equal(await spriteBody.evaluate(animationName), 'none');
+    assert.equal(await wing.evaluate(animationName), 'none');
     await emit({ type: 'tool_result', id: 'rest', seq: 8 });
-    await expectActivity('idle', 'Digital-life expression: Standing by');
-    assert.equal(await eyes.evaluate(el => getComputedStyle(el).animationName), 'none');
+    await expectActivity('idle', 'Snow sprite expression: Standing by');
+    assert.equal(await eyes.evaluate(animationName), 'none');
     assert.equal(await page.locator('.lifeform-gaze').evaluate(el => getComputedStyle(el).transform), 'none');
     const portrait = await page.locator('.lifeform-scene').boundingBox();
     const stage = await page.locator('.lifeform-stage').boundingBox();

@@ -2565,7 +2565,7 @@ export const STATUS_ENGLISH_PHRASES: Record<string, string> = {
   '暂无工具调用': 'No tool calls',
   '{{minutes}}分 {{seconds}}秒': '{{minutes}} min {{seconds}} sec',
   '{{seconds}}秒': '{{seconds}} sec',
-  '数字生命表情：{{state}}': 'Digital-life expression: {{state}}',
+  '雪精灵表情：{{state}}': 'Snow sprite expression: {{state}}',
   '遨游数据海洋': 'Swimming through the data sea',
   '无限上下文之地': 'The land of infinite context',
   '向量空间漫步': 'Walking in vector space',

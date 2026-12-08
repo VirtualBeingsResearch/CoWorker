@@ -291,7 +291,7 @@ function IdentityPage({
 
       <div className="id-body">
         <div className="id-left">
-          <LifeformAvatar activity={activity} label={t('数字生命表情：{{state}}', { state: t(currentState.name) })} />
+          <LifeformAvatar activity={activity} label={t('雪精灵表情：{{state}}', { state: t(currentState.name) })} />
         </div>
 
         <div className="id-right">
