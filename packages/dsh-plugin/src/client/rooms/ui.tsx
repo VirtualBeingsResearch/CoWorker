@@ -61,12 +61,14 @@ export function Confirm({
   action,
   t,
   disabled,
+  destructive = false,
 }: {
   label: string
   question: string
   action: () => void
   t: RoomTranslate
   disabled?: boolean
+  destructive?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const id = useId()
@@ -80,7 +82,7 @@ export function Confirm({
       <button
         type="button"
         ref={trigger}
-        className="cwim-button"
+        className={destructive ? 'cwim-button cwr-danger' : 'cwim-button'}
         onClick={() => setOpen(true)}
         disabled={disabled}
       >
@@ -97,7 +99,9 @@ export function Confirm({
       role="group"
       aria-labelledby={id}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') dismiss()
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        dismiss()
       }}
     >
       <p id={id}>{question}</p>
@@ -106,7 +110,7 @@ export function Confirm({
       </button>
       <button
         type="button"
-        className="cwim-button"
+        className={destructive ? 'cwim-button cwr-danger' : 'cwim-button'}
         onClick={() => {
           dismiss()
           action()

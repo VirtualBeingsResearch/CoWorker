@@ -86,6 +86,7 @@ export function RoomSettings({
         </form>
         {!room.archived && (
           <Confirm
+            destructive
             label={t('rooms.settings.leave')}
             question={t('rooms.settings.leaveConfirm')}
             t={t}
@@ -117,6 +118,7 @@ export function RoomSettings({
                 <ChildSpaceBinding {...{ room, rooms, action, t }} />
               )}
               <Confirm
+                destructive
                 label={t('rooms.settings.delete')}
                 question={t('rooms.settings.deleteConfirm')}
                 t={t}

@@ -18,17 +18,16 @@ type VoiceLabel =
   | 'join'
   | 'leave'
   | 'joining'
+  | 'joined'
+  | 'joinBlocked'
+  | 'mediaOn'
+  | 'mediaOff'
+  | 'mediaStarting'
   | 'listenHelp'
   | 'meshHelp'
   | 'listenOnly'
   | 'empty'
   | 'you'
-  | 'micOn'
-  | 'micOff'
-  | 'camOn'
-  | 'camOff'
-  | 'screenOn'
-  | 'screenOff'
   | 'camera'
   | 'screen'
   | 'muted'
@@ -84,6 +83,7 @@ function VoiceRoomPanel({
   onCallChange,
 }: VoiceRoomProps) {
   const title = useId()
+  const joinHint = useId()
   const active = useRef<VoiceCall | undefined>(undefined)
   const output = useRef<VoiceAudioOutput | undefined>(undefined)
   const choicePending = useRef(false)
@@ -198,49 +198,58 @@ function VoiceRoomPanel({
     next.start()
   }
 
+  const joinGuide = !supported
+    ? 'voice.errorUnsupported'
+    : joinDisabled
+      ? 'voice.joinBlocked'
+      : 'voice.listenHelp'
+  const callError = error ?? call?.error
+
   return (
     <section className="cwim-voice" aria-labelledby={title}>
       <style>{voiceStyles}</style>
       <header className="cwim-voice-header">
-        <div>
-          <h3 id={title}>{t('voice.title')}</h3>
+        <div className="cwim-voice-heading">
+          <div className="cwim-voice-title">
+            <h3 id={title}>{t('voice.title')}</h3>
+            <span
+              role="status"
+              className="cwim-voice-state"
+              data-joined={Boolean(call && !call.joining)}
+            >
+              {call && t(call.joining ? 'voice.joining' : 'voice.joined')}
+            </span>
+          </div>
           <p className="cwim-voice-muted">
             {t('voice.meshHelp', { count: String(MAX_PARTICIPANTS) })}
           </p>
+          {!call && (
+            <p id={joinHint} className="cwim-voice-muted">
+              {t(joinGuide)}
+            </p>
+          )}
         </div>
-        {call ? (
-          <button type="button" className="cwim-voice-button cwim-voice-leave" onClick={leave}>
-            {t('voice.leave')}
-          </button>
-        ) : (
+        <div className="cwim-voice-actions">
           <button
             type="button"
-            className="cwim-voice-button cwim-voice-join"
-            disabled={!identity || !supported || joinDisabled}
-            onClick={join}
+            className={`cwim-voice-button ${call ? 'cwim-voice-leave' : 'cwim-voice-join'}`}
+            disabled={!call && (!identity || !supported || joinDisabled)}
+            aria-describedby={call ? undefined : joinHint}
+            onClick={call ? leave : join}
           >
-            {t('voice.join')}
+            {t(call ? 'voice.leave' : 'voice.join')}
           </button>
-        )}
-      </header>
-      {textOverlay?.hidden && (
-        <div className="cwim-voice-controls">
-          <button type="button" className="cwim-voice-button" onClick={textOverlay.openText}>
-            {t('voice.openText')}
-          </button>
+          {textOverlay?.hidden && (
+            <button type="button" className="cwim-voice-button" onClick={textOverlay.openText}>
+              {t('voice.openText')}
+            </button>
+          )}
         </div>
-      )}
+      </header>
       {membershipNotice && <p className="cwim-voice-muted">{membershipNotice}</p>}
-      {!supported && !error && <p className="cwim-voice-muted">{t('voice.errorUnsupported')}</p>}
-      {!call && supported && <p className="cwim-voice-muted">{t('voice.listenHelp')}</p>}
-      {(error ?? call?.error) && (
+      {callError && (
         <p className="cwim-voice-error" role="alert">
-          {t(`voice.${error ?? call?.error}` as `voice.${VoiceLabel}`)}
-        </p>
-      )}
-      {call?.joining && (
-        <p role="status" className="cwim-voice-muted">
-          {t('voice.joining')}
+          {t(`voice.${callError}`)}
         </p>
       )}
       {call && !call.joining && (
@@ -272,6 +281,7 @@ function VoiceRoomPanel({
               audiooutput: outputId,
             }}
             disabled={choosing || !!call.pending}
+            changing={choosing}
             choose={(kind, id) => void chooseDevice(kind, id)}
             t={t}
           />
@@ -322,9 +332,9 @@ function VoiceRoomPanel({
 }
 
 const captureLabels = {
-  microphone: ['voice.micOn', 'voice.micOff'],
-  camera: ['voice.camOn', 'voice.camOff'],
-  screen: ['voice.screenOn', 'voice.screenOff'],
+  microphone: 'voice.deviceMicrophone',
+  camera: 'voice.deviceCamera',
+  screen: 'voice.screen',
 } as const
 
 function captureAvailable(kind: MediaKind): boolean {
@@ -348,17 +358,27 @@ function CaptureButton({
   toggle: () => void
   t: Translate
 }) {
-  const [onLabel, offLabel] = captureLabels[kind]
   return (
     <button
       type="button"
-      className="cwim-voice-button"
-      onClick={toggle}
-      aria-busy={pending}
+      className="cwim-voice-button cwim-voice-toggle"
+      onClick={() => {
+        if (!disabled) toggle()
+      }}
+      aria-busy={pending || undefined}
       aria-pressed={enabled}
-      disabled={disabled}
+      aria-disabled={disabled || undefined}
     >
-      {t(enabled ? offLabel : onLabel)}
+      {t(captureLabels[kind])}
+      <span className="cwim-voice-toggle-state" aria-hidden="true">
+        {t(
+          pending && !enabled
+            ? 'voice.mediaStarting'
+            : enabled
+              ? 'voice.mediaOn'
+              : 'voice.mediaOff',
+        )}
+      </span>
     </button>
   )
 }

@@ -304,7 +304,7 @@ export function RoomDetail(props: DetailProps) {
     (pane === 'invite' && !showInvite) || (pane === 'private' && !showPrivate) ? 'main' : pane
   const privateHeading = useRef<HTMLHeadingElement>(null)
   const roomHeading = useRef<HTMLHeadingElement>(null)
-  const roomTabs = useRef<HTMLDivElement>(null)
+  const roomTabs = useRef<HTMLElement>(null)
   const roomHeader = useRef<HTMLElement>(null)
   const deadline =
     room.role === 'owner' && Number.isFinite(room.eviction_at) ? room.eviction_at : undefined
@@ -438,7 +438,7 @@ export function RoomDetail(props: DetailProps) {
   return (
     <section className={group ? 'cwr-stack cwr-group-room' : 'cwr-stack'} aria-labelledby={heading}>
       <header
-        className={groupChat ? 'cwr-group-header cwi-chat-header' : 'cwr-stack'}
+        className={groupChat ? 'cwr-group-header cwi-chat-header' : 'cwr-room-header'}
         ref={roomHeader}
       >
         <div className="cwr-row cwr-header">
@@ -456,14 +456,24 @@ export function RoomDetail(props: DetailProps) {
               {t('rooms.chat.backToChat')}
             </button>
           )}
-          {group && <ConversationAvatar kind="group" title={title} />}
-          <div className={group ? 'cwr-group-title' : undefined}>
-            <h3 id={heading} ref={roomHeading} tabIndex={-1}>
-              <bdi>{title}</bdi>
-            </h3>
-            {group && (
-              <p className="cwim-muted">{t('rooms.members', { count: room.member_count })}</p>
-            )}
+          <div className="cwr-row cwr-room-title">
+            <ConversationAvatar kind={room.kind} title={title} />
+            <div className="cwr-room-name">
+              <h3 id={heading} ref={roomHeading} tabIndex={-1}>
+                <bdi>{title}</bdi>
+              </h3>
+              <p className="cwim-muted">
+                {groupChat ? (
+                  t('rooms.members', { count: room.member_count })
+                ) : (
+                  <>
+                    {t(`rooms.kind.${room.kind}`)}
+                    <span aria-hidden="true"> · </span>
+                    {t('rooms.yourRole', { role: t(`rooms.role.${room.role}`) })}
+                  </>
+                )}
+              </p>
+            </div>
           </div>
           {groupChat ? (
             <div className="cwr-row cwr-group-actions cwr-group-inline-actions">
@@ -503,13 +513,7 @@ export function RoomDetail(props: DetailProps) {
               </button>
             </div>
           ) : (
-            <>
-              <span className="cwr-room-role">
-                {t(`rooms.kind.${room.kind}`)} ·{' '}
-                {t('rooms.yourRole', { role: t(`rooms.role.${room.role}`) })}
-              </span>
-              {syncButton}
-            </>
+            syncButton
           )}
         </div>
         {!groupChat && (
@@ -612,10 +616,10 @@ export function RoomDetail(props: DetailProps) {
             {t('rooms.err.forbidden')}
           </p>
         )}
-        <div className="cwr-row" ref={roomTabs} hidden={groupChat}>
+        <nav className="cwr-room-tabs" ref={roomTabs} hidden={groupChat} aria-labelledby={heading}>
           {(group ? menu.filter((item) => item.pane !== 'main') : menu).map((item) => (
             <button
-              className="cwim-button"
+              className="cwi-action"
               type="button"
               key={item.pane}
               data-room-pane={item.pane}
@@ -623,7 +627,7 @@ export function RoomDetail(props: DetailProps) {
                 setShortcutDenied(false)
                 setPane(item.pane)
               }}
-              aria-pressed={activePane === item.pane}
+              aria-current={activePane === item.pane ? 'page' : undefined}
             >
               {item.label}
               {item.pane === 'private' && unreadPrivate && (
@@ -631,9 +635,9 @@ export function RoomDetail(props: DetailProps) {
               )}
             </button>
           ))}
-        </div>
+        </nav>
       </header>
-      <Feedback text={op.feedback} />
+      <Feedback text={op.pending ? t('rooms.working') : op.feedback} />
       <Feedback text={sync.feedback} />
       {room.kind === 'voice' &&
         !room.archived &&
@@ -651,6 +655,11 @@ export function RoomDetail(props: DetailProps) {
             openText: () => {
               setPane('main')
               open(keyOf(room))
+              requestAnimationFrame(() => {
+                const text =
+                  roomTabs.current?.querySelector<HTMLButtonElement>('[data-room-pane="main"]')
+                ;(text ?? roomHeading.current)?.focus()
+              })
             },
           },
         })}

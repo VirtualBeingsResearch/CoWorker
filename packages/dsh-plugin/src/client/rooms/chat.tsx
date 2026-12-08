@@ -78,6 +78,7 @@ export function Chat(props: ChatProps) {
     : []
   const log = useRef<HTMLDivElement>(null)
   const threadLog = useRef<HTMLDivElement>(null)
+  const closeThread = useRef<HTMLButtonElement>(null)
   const following = useRef(true)
   const followingThread = useRef(true)
   const lastMessage = room.messages.at(-1)?.message_id
@@ -121,7 +122,7 @@ export function Chat(props: ChatProps) {
         (node) => node.dataset.cwrMessage === id && !node.closest('[hidden]'),
       )
       item?.scrollIntoView({ block: 'nearest' })
-      if (group) item?.focus({ preventScroll: true })
+      ;(item ?? log.current)?.focus({ preventScroll: true })
     })
   }
 
@@ -268,12 +269,7 @@ export function Chat(props: ChatProps) {
                           followingThread.current = true
                           setThread(message.message_id)
                           setQuote(undefined)
-                          if (group)
-                            requestAnimationFrame(() => {
-                              surface.current
-                                ?.querySelector<HTMLButtonElement>('.cwr-group-thread-close')
-                                ?.focus()
-                            })
+                          requestAnimationFrame(() => closeThread.current?.focus())
                         }
                       : undefined
                   }
@@ -301,21 +297,22 @@ export function Chat(props: ChatProps) {
         </div>
         {thread && (
           <section
-            className={group ? 'cwr-group-thread' : 'cwr-section'}
+            className={group ? 'cwr-group-thread' : 'cwr-section cwr-channel-thread'}
             aria-labelledby={threadLabel}
           >
-            <div className={group ? 'cwr-row cwr-group-thread-header' : undefined}>
+            <div className="cwr-row cwr-group-thread-header">
               <h3 id={threadLabel}>
                 {t(room.kind === 'channel' ? 'rooms.chat.commentThread' : 'rooms.chat.thread')}
               </h3>
               <button
                 type="button"
-                className={group ? 'cwim-button cwr-group-thread-close' : 'cwim-button'}
-                disabled={group && threadSending}
+                className="cwim-button"
+                ref={closeThread}
+                disabled={threadSending}
                 onClick={() => {
                   setThread('')
                   setQuote(undefined)
-                  if (group) jumpToMessage(thread.message_id)
+                  jumpToMessage(thread.message_id)
                 }}
               >
                 {t('rooms.close')}
@@ -702,7 +699,7 @@ function Message({
           ? `cwr-message cwr-group-message${own ? ' cwr-group-own' : ''}`
           : 'cwr-card cwr-message cwr-stack'
       }
-      tabIndex={group ? -1 : undefined}
+      tabIndex={-1}
       data-cwr-message={message.message_id}
       data-cwr-seq={message.seq}
       data-cwi-received={own || recalled ? undefined : message.message_id}

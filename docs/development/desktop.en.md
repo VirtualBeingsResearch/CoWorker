@@ -16,6 +16,9 @@ chat sidebar or directly from **Plugins → Coworker IM** in DSH.
 A group opens to its message history, with text and attachments available in the composer at the
 bottom. Search messages from the header or open **Group details** to see announcements, members,
 and the management options available to your role.
+Opening channel comments moves keyboard focus to the comment thread. Closing it returns focus to
+the original post. During a voice call, use the call bar at the top to return to the voice room or
+leave the call. The bar stays visible when you return to the conversation list on a narrow screen.
 Unread dots for direct messages and rooms are stored in the current browser. A message is marked as
 read locally after it stays visible in the foreground for 350 ms. Local room reminders also work
 when shared read receipts are disabled. Click **⋯**, right-click or touch and hold a conversation
@@ -32,8 +35,9 @@ who have posted in the group or channel. Their read receipts show aggregate coun
 When the room allows member DMs and its Host supports forwarding, a profile can also start a room
 private chat. It appears separately in the conversation list with its source room. Select the room
 name in the chat header to see that room’s private chats.
-In a Space, owners and admins can open **Members → Edit tags in bulk** to add or remove one tag
-for up to 64 selected members. Other tags are preserved. Child room access follows the updated
+In a Space, owners and admins can use **Child rooms** to preview which rooms match a set of tags.
+Previewing leaves access permissions unchanged. Open **Members → Edit tags in bulk** to add or remove
+one tag for up to 64 selected members. Other tags are preserved. Child room access follows the updated
 membership tags. When your own tags or visible child rooms change, the Space conversation shows a
 notice with the tags added or removed and the number of rooms gained or lost. Mark the notice read
 in the Space or in the System inbox to clear the conversation indicator.

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { rosterHidden, rosterMembers, rosterNames, type ProfileSource } from './memberProfile.js'
 import { MemberProfileButton } from './memberProfileCard.js'
 import { CrossHostManagement } from './spaceManagement.js'
-import { Check, Confirm, Label, RoomSection } from './ui.js'
+import { Check, Confirm, Feedback, Label, RoomSection } from './ui.js'
 import {
   KINDS,
   keyOf,
@@ -82,9 +82,9 @@ export function SpaceOverview({
 }) {
   const [preview, setPreview] = useState<string[] | null>(null)
   const canManage = !room.archived && room.role !== 'member'
-  const children = room.visible_rooms.filter(
-    (child) => preview === null || matchesTags(child, preview),
-  )
+  const canPreview = room.role !== 'member' && room.tags.length > 0
+  const previewing = canPreview && preview !== null
+  const children = room.visible_rooms.filter((child) => !previewing || matchesTags(child, preview))
   return (
     <div className="cwr-stack">
       {room.description && (
@@ -96,42 +96,56 @@ export function SpaceOverview({
         <Tags tags={room.tags} ids={room.self_tag_ids} t={t} />
       </RoomSection>
       <RoomSection title={t('rooms.space.rooms')}>
-        {room.role !== 'member' &&
-          (preview === null ? (
-            <button type="button" className="cwim-button" onClick={() => setPreview([])}>
-              {t('rooms.space.preview')}
-            </button>
-          ) : (
-            <>
+        {canPreview && (
+          <div className="cwr-card cwr-stack">
+            {previewing && (
               <TagSelect
                 title={t('rooms.space.preview')}
                 tags={room.tags}
                 ids={preview}
                 onChange={setPreview}
               />
-              <button type="button" className="cwim-button" onClick={() => setPreview(null)}>
-                {t('rooms.space.previewOff')}
-              </button>
-            </>
-          ))}
-        {children.length === 0 && <p className="cwim-muted">{t('rooms.space.none')}</p>}
+            )}
+            <button
+              type="button"
+              className="cwim-button cwr-start"
+              aria-expanded={previewing}
+              onClick={() => setPreview(previewing ? null : [])}
+            >
+              {t(previewing ? 'rooms.space.previewOff' : 'rooms.space.preview')}
+            </button>
+            {previewing && (
+              <p className="cwim-muted" role="status">
+                {t('rooms.space.previewCount', { count: children.length })}
+              </p>
+            )}
+          </div>
+        )}
+        {children.length === 0 && (
+          <p className="cwim-muted">{t(previewing ? 'rooms.space.none' : 'rooms.space.noRooms')}</p>
+        )}
         <ul className="cwr-list">
           {children.map((child) => {
             const joined = rooms.some((entry) => keyOf(entry) === keyOf(child))
             return (
               <li key={keyOf(child)} className="cwr-card">
-                <div className="cwr-row">
-                  <button
-                    type="button"
-                    className="cwim-button"
-                    disabled={!joined}
-                    onClick={() => select(keyOf(child))}
-                  >
+                <div className="cwr-row cwr-space-room-heading">
+                  <strong>
                     <bdi>{child.name}</bdi>
-                  </button>
+                  </strong>
                   <span className="cwim-muted">{t(`rooms.kind.${child.kind}`)}</span>
+                  {joined && !previewing && (
+                    <button
+                      type="button"
+                      className="cwim-button"
+                      aria-label={t('rooms.space.openNamed', { name: child.name })}
+                      onClick={() => select(keyOf(child))}
+                    >
+                      {t('rooms.space.openChild')}
+                    </button>
+                  )}
                 </div>
-                {!joined && (
+                {!joined && !previewing && (
                   <p className="cwim-muted">
                     {t(
                       child.host_node_id === room.host_node_id
@@ -140,16 +154,10 @@ export function SpaceOverview({
                     )}
                   </p>
                 )}
-                {canManage && (
-                  <ChildAccess
-                    key={JSON.stringify([child.access_tags, child.tag_match_mode])}
-                    child={child}
-                    tags={room.tags}
-                    t={t}
-                    action={action}
-                  />
+                {canManage && !previewing && (
+                  <ChildAccess child={child} tags={room.tags} t={t} action={action} />
                 )}
-                {canManage && child.host_node_id !== room.host_node_id && (
+                {canManage && !previewing && child.host_node_id !== room.host_node_id && (
                   <CrossHostManagement {...{ child, action, t, format }} />
                 )}
               </li>
@@ -157,7 +165,7 @@ export function SpaceOverview({
           })}
         </ul>
         <p className="cwim-muted">{t('rooms.space.tagVisibility')}</p>
-        {canManage && (
+        {canManage && !previewing && (
           <>
             <ChildForm
               room={room}
@@ -193,29 +201,59 @@ function ChildAccess({
   t: RoomTranslate
   action: RoomAction
 }) {
-  const [ids, setIds] = useState(child.access_tags)
-  const [match, setMatch] = useState(child.tag_match_mode)
+  const [draft, setDraft] = useState<{ ids: string[]; match: 'any' | 'all' }>()
+  const [pending, setPending] = useState(false)
+  const [feedback, setFeedback] = useState<string>()
+  const { ids, match } = draft ?? { ids: child.access_tags, match: child.tag_match_mode }
   return (
     <details>
       <summary>{t('rooms.space.access')}</summary>
       <form
         className="cwr-stack"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault()
-          void action('space.room.set_tags', {
-            room_id: child.room_id,
-            host_node_id: child.host_node_id,
-            access_tags: ids,
-            tag_match_mode: match,
-          })
+          if (pending || !draft) return
+          setPending(true)
+          setFeedback(undefined)
+          try {
+            const result = await action('space.room.set_tags', {
+              room_id: child.room_id,
+              host_node_id: child.host_node_id,
+              access_tags: ids,
+              tag_match_mode: match,
+            })
+            setFeedback(localizedOutcome(t, result) ?? t('rooms.err.failed'))
+            if (succeeded(result)) setDraft(undefined)
+          } finally {
+            setPending(false)
+          }
         }}
       >
-        <TagSelect title={t('rooms.space.access')} tags={tags} ids={ids} onChange={setIds} />
-        <TagMatch t={t} match={match} setMatch={setMatch} />
-        {!ids.length && <p className="cwim-muted">{t('rooms.space.everyone')}</p>}
-        <button className="cwim-button" type="submit">
-          {t('rooms.save')}
-        </button>
+        <fieldset className="cwr-stack" disabled={pending}>
+          <legend>{t('rooms.space.access')}</legend>
+          <TagSelect
+            title={t('rooms.space.manageTags')}
+            tags={tags}
+            ids={ids}
+            onChange={(next) => {
+              setDraft({ ids: next, match })
+              setFeedback(undefined)
+            }}
+          />
+          <TagMatch
+            t={t}
+            match={match}
+            setMatch={(next) => {
+              setDraft({ ids, match: next })
+              setFeedback(undefined)
+            }}
+          />
+          {!ids.length && <p className="cwim-muted">{t('rooms.space.everyone')}</p>}
+          <button className="cwim-button cwr-start" type="submit" disabled={!draft}>
+            {t(pending ? 'rooms.working' : 'rooms.save')}
+          </button>
+        </fieldset>
+        <Feedback text={feedback} />
       </form>
     </details>
   )

@@ -809,6 +809,22 @@ function ImWorkspace({
 
   return (
     <section className="cwim cwi-shell" data-mobile-view={mobileView} aria-label={t('title')}>
+      {activeVoiceRow && activeVoice && (
+        <div className="cwi-call-bar" role="group" aria-label={t('conversations.activeCall')}>
+          <button
+            type="button"
+            className="cwi-action"
+            onClick={() => openConversation(activeVoiceRow.key)}
+          >
+            {t('conversations.activeCall')}
+            {' · '}
+            <bdi>{activeVoiceRow.title}</bdi>
+          </button>
+          <button type="button" className="cwi-action cwim-voice-leave" onClick={activeVoice.leave}>
+            {t('voice.leave')}
+          </button>
+        </div>
+      )}
       <ConversationList
         {...{
           rows,
@@ -874,22 +890,6 @@ function ImWorkspace({
             {t('conversations.back')}
           </button>
         </div>
-        {activeVoiceRow && activeVoice && (
-          <div className="cwi-call-bar">
-            <button
-              type="button"
-              className="cwi-action"
-              onClick={() => openConversation(activeVoiceRow.key)}
-            >
-              {t('conversations.activeCall')}
-              {' · '}
-              <bdi>{activeVoiceRow.title}</bdi>
-            </button>
-            <button type="button" className="cwi-action" onClick={activeVoice.leave}>
-              {t('voice.leave')}
-            </button>
-          </div>
-        )}
         <div className="cwi-main-scroll" hidden={Boolean(pane)}>
           {selected && !isRoomConversation(selected) ? (
             <section className="cwi-direct" aria-label={selected.title}>

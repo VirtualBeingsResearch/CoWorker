@@ -168,7 +168,11 @@ export const roomEn = {
   'rooms.settings.migrateHelp':
     'Posting and settings changes pause until the destination host confirms the migration.',
   'rooms.space.rooms': 'Child rooms',
-  'rooms.space.none': 'No rooms are visible with the current tags.',
+  'rooms.space.none': 'No rooms match the preview tags.',
+  'rooms.space.noRooms': 'No child rooms are visible to you.',
+  'rooms.space.openChild': 'Open room',
+  'rooms.space.openNamed': 'Open room {name}',
+  'rooms.space.previewCount': 'Preview only · {count} matching rooms',
   'rooms.space.syncChild':
     'This room may require a separate invitation. If the Space manages access, refresh after the hosts finish syncing.',
   'rooms.space.tagVisibility':
@@ -489,7 +493,11 @@ export const roomZh: Record<keyof typeof roomEn, string> = {
   'rooms.settings.recoverRoomId': '新房间 ID',
   'rooms.settings.migrateHelp': '目标节点确认迁移之前，发帖和设置修改将暂停。',
   'rooms.space.rooms': '子房间',
-  'rooms.space.none': '当前标签没有可见的子房间。',
+  'rooms.space.none': '没有符合预览标签的房间。',
+  'rooms.space.noRooms': '目前没有你可见的子房间。',
+  'rooms.space.openChild': '打开房间',
+  'rooms.space.openNamed': '打开房间「{name}」',
+  'rooms.space.previewCount': '仅预览 · {count} 个符合条件的房间',
   'rooms.space.syncChild':
     '此房间可能需要单独邀请。如果空间管理访问权限，请等托管节点同步后刷新目录。',
   'rooms.space.tagVisibility':
