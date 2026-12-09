@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from 'react'
 import { Button } from '../primitives/Button.js'
+import { IconButton } from '../primitives/IconButton.js'
 import { AttachmentItem, AttachmentStrip } from './AttachmentStrip.js'
 import css from './AttachmentPicker.module.css'
 
@@ -14,6 +15,26 @@ export function hasOversizeAttachments(
   maxBytes: number,
 ): boolean {
   return entries.some(({ file }) => file.size > maxBytes)
+}
+
+const BYTE_UNITS = ['KB', 'MB', 'GB', 'TB']
+
+function formatAttachmentSize(size: number): string {
+  if (size < 1024) return `${size} B`
+  let value = size
+  let unit = -1
+  do {
+    value /= 1024
+    unit += 1
+  } while (value >= 1024 && unit < BYTE_UNITS.length - 1)
+  const rounded = value >= 100 ? Math.round(value) : Number(value.toFixed(1))
+  return `${rounded} ${BYTE_UNITS[unit]}`
+}
+
+function attachmentBadge(name: string): string {
+  const dot = name.lastIndexOf('.')
+  const extension = dot >= 0 ? name.slice(dot + 1) : ''
+  return (extension || 'file').slice(0, 5).toUpperCase()
 }
 
 /** Hidden file input plus the trigger button. The picker enforces the
@@ -65,8 +86,11 @@ export function AttachmentPicker({
   )
 }
 
-/** The pending list for `AttachmentPicker` selections: one removable row per
-    entry plus the oversize alert. Entries and removal stay with the page. */
+/** The pending list for `AttachmentPicker` selections: one removable chip per
+    entry — extension badge, truncated name, human-readable size, and an icon
+    removal button named by `removeLabel` — plus the oversize alert. Entries
+    beyond `maxBytes` are highlighted individually. Pending state stays with
+    the page. */
 export function PendingAttachments({
   entries,
   onRemove,
@@ -75,16 +99,14 @@ export function PendingAttachments({
   maxBytes,
   sizeError,
   className,
-  itemClassName,
 }: {
   entries: readonly PendingAttachment[]
   onRemove: (entry: PendingAttachment) => void
-  removeLabel: (file: File) => ReactNode
+  removeLabel: (file: File) => string
   disabled?: boolean
   maxBytes?: number
   sizeError?: ReactNode
   className?: string
-  itemClassName?: string
 }) {
   const oversize = maxBytes !== undefined && hasOversizeAttachments(entries, maxBytes)
   return (
@@ -92,11 +114,27 @@ export function PendingAttachments({
       {entries.length > 0 && (
         <AttachmentStrip className={className}>
           {entries.map((entry) => (
-            <AttachmentItem key={entry.key} className={itemClassName}>
-              <bdi>{entry.file.name}</bdi>
-              <Button type="button" disabled={disabled} onClick={() => onRemove(entry)}>
-                {removeLabel(entry.file)}
-              </Button>
+            <AttachmentItem
+              key={entry.key}
+              className={css.entry}
+              data-oversize={
+                (maxBytes !== undefined && entry.file.size > maxBytes) || undefined
+              }
+            >
+              <span className={css.badge} aria-hidden="true">
+                {attachmentBadge(entry.file.name)}
+              </span>
+              <bdi className={css.name} title={entry.file.name}>
+                {entry.file.name}
+              </bdi>
+              <span className={css.size}>{formatAttachmentSize(entry.file.size)}</span>
+              <IconButton
+                disabled={disabled}
+                aria-label={removeLabel(entry.file)}
+                onClick={() => onRemove(entry)}
+              >
+                ×
+              </IconButton>
             </AttachmentItem>
           ))}
         </AttachmentStrip>

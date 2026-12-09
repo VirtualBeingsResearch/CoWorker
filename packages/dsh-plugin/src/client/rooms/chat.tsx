@@ -570,8 +570,6 @@ function Composer({
         disabled={op.pending}
         maxBytes={room.max_attachment_bytes}
         sizeError={t('rooms.err.attachmentSize')}
-        className="cwr-list"
-        itemClassName="cwr-row"
       />
       {attachmentError && (
         <p className="cwim-error" role="alert">

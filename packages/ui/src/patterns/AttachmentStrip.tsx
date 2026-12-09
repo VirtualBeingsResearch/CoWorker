@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import css from './AttachmentStrip.module.css'
 
 export function AttachmentStrip({
@@ -20,12 +20,10 @@ export function AttachmentStrip({
   )
 }
 
-export function AttachmentItem({
-  className,
-  children,
-}: {
-  className?: string
-  children: ReactNode
-}) {
-  return <li className={[css.item, className].filter(Boolean).join(' ')}>{children}</li>
+export function AttachmentItem({ className, children, ...props }: ComponentPropsWithoutRef<'li'>) {
+  return (
+    <li {...props} className={[css.item, className].filter(Boolean).join(' ')}>
+      {children}
+    </li>
+  )
 }

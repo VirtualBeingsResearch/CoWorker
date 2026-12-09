@@ -19,13 +19,14 @@ export function AttachmentsSection() {
   const text = useText();
   const [entries, setEntries] = useState<PendingAttachment[]>([
     { key: 0, file: demoFile('notes.txt', 600) },
+    { key: 1, file: demoFile('movie.mp4', 2_500_000) },
   ]);
   return (
     <Demo
       title={['附件选择与文件字段', 'Attachment picking and file fields']}
       caption={[
-        '页面持有待发列表与上传流程；组件只负责选择容量、稳定列表键、移除操作与超限提示。演示上限 1 KB，选择更大的文件即可看到提示。',
-        'The page owns pending entries and the upload flow; the shared parts cover capacity, stable list keys, removal and the oversize alert. Demo limit is 1 KB — pick a larger file to see it.',
+        '每个待发附件一张卡片：扩展名徽章、单行省略的文件名、人性化体积和图标移除按钮；超过演示上限 1 KB 的条目以危险色高亮。',
+        'Each pending file is a chip: extension badge, a one-line truncated name, a human-readable size, and an icon remove button. Entries beyond the 1 KB demo limit are highlighted in the danger tone.',
       ]}
       flow="col"
     >

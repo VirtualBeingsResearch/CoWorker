@@ -43,7 +43,7 @@ describe('AttachmentPicker markup', () => {
 })
 
 describe('PendingAttachments markup', () => {
-  it('lists entries with removable rows and stays quiet within the limit', () => {
+  it('renders chips with a badge, a truncated name, a size, and a named icon removal', () => {
     const html = renderToStaticMarkup(
       createElement(PendingAttachments, {
         entries: [entry('notes.txt', 10, 1)],
@@ -54,22 +54,29 @@ describe('PendingAttachments markup', () => {
       }),
     )
     expect(html).toContain('notes.txt')
-    expect(html).toContain('移除 notes.txt')
+    expect(html).toContain('title="notes.txt"')
+    expect(html).toContain('>TXT</span>')
+    expect(html).toContain('10 B')
+    expect(html).toContain('aria-label="移除 notes.txt"')
+    expect(html).toContain('×')
+    expect(html).not.toContain('data-oversize')
     expect(html).not.toContain('role="alert"')
   })
 
-  it('renders the oversize alert past the limit and hides empty lists', () => {
+  it('marks the offending entries and renders the oversize alert past the limit', () => {
     const oversize = renderToStaticMarkup(
       createElement(PendingAttachments, {
-        entries: [entry('big.bin', 200)],
+        entries: [entry('big.bin', 200_000), entry('small.txt', 10, 1)],
         onRemove: () => {},
         removeLabel: (file) => file.name,
         maxBytes: 100,
         sizeError: 'A selected file exceeds the limit.',
       }),
     )
+    expect(oversize).toContain('data-oversize="true"')
     expect(oversize).toContain('role="alert"')
     expect(oversize).toContain('A selected file exceeds the limit.')
+    expect(oversize).toContain('195 KB')
     const empty = renderToStaticMarkup(
       createElement(PendingAttachments, {
         entries: [],
