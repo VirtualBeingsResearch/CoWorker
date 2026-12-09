@@ -1,5 +1,5 @@
-.overview-operation-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; overflow: hidden; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-md); background: var(--admin-line); }
-.overview-operation { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 7px; min-width: 0; min-height: 70px; padding: 10px 11px; color: var(--admin-ink); background: var(--admin-surface); text-decoration: none; transition: background .16s ease; }
+.overview-operation-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.overview-operation { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 7px; min-width: 0; min-height: 70px; color: var(--admin-ink); text-decoration: none; transition: background .16s ease; }
 @media (hover: hover) {
   .overview-operation:hover { background: var(--cw-alias-hover); }
 }

@@ -11,7 +11,7 @@ export function DataSection() {
         title={['StatGrid 与 MetricCard', 'StatGrid and MetricCard']}
         caption={['指标卡可带图标与备注；href 版本渲染为链接。', 'Metric cards take an icon and a note; the href variant renders as a link.']}
       >
-        <StatGrid className="demo-stat-grid">
+        <StatGrid>
           <MetricCard
             icon={<Database size={15} aria-hidden="true" />}
             label={text('总令牌', 'Total tokens')}

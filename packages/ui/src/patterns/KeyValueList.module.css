@@ -12,6 +12,20 @@
   grid-column: 1 / -1;
   gap: inherit;
 }
+:where(.list[data-cw-key-value-layout='cards']) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 8px;
+}
+:where(.list[data-cw-key-value-layout='cards'] > .entry) {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 8px 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-panel);
+}
 .term {
   color: var(--cw-alias-muted);
 }

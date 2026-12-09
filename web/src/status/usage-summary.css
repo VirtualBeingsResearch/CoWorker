@@ -124,10 +124,6 @@
   align-items: center;
   align-content: center;
   gap: 3px 8px;
-  padding: 9px 11px;
-  border: var(--cw-hairline-width) solid var(--border);
-  border-radius: var(--cw-radius-sm);
-  background: var(--surface);
 }
 :where(.usage-panel) .usage-metric > span {
   grid-area: 1 / 1;

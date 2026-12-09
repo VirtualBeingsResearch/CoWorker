@@ -262,14 +262,8 @@
 
 /* Overflow surfaces */
 
-.demo-table-scroll {
-  max-inline-size: 100%;
-  overflow-x: auto;
-}
-
 .demo-feed {
   max-block-size: 280px;
-  overflow-y: auto;
 }
 
 /* Master-detail sample */
@@ -349,10 +343,6 @@
 
 /* Data section */
 
-.demo-stat-grid {
-  inline-size: 100%;
-}
-
 .demo-person-row {
   display: grid;
   gap: 2px;
@@ -362,7 +352,6 @@
 .demo-feed-row {
   display: flex;
   gap: 8px;
-  padding: 4px 2px;
   font-size: var(--cw-text-sm);
 }
 

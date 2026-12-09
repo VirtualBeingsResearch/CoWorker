@@ -104,8 +104,8 @@
 .sprite-jump-card b { display: block; font-size: 12px; font-weight: 500; }
 .sprite-jump-card small { display: block; margin-top: 2px; color: var(--admin-muted); font-size: 11px; line-height: 1.4; }
 .sprite-jump-card > svg { color: var(--admin-muted); }
-.sprite-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 0; overflow: hidden; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-md); background: var(--admin-line); }
-.sprite-facts > div { min-width: 0; padding: 11px 13px; background: var(--admin-surface); }
+.sprite-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.sprite-facts > div { min-width: 0; }
 .sprite-facts .sprite-fact-wide { grid-column: 1 / -1; }
 .sprite-facts dt { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--admin-muted); font: 10px var(--admin-data); letter-spacing: .05em; text-transform: uppercase; }
 .sprite-facts dd { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 12px; }

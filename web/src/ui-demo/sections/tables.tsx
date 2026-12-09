@@ -81,7 +81,6 @@ export function TablesSection() {
         <DataTable<ModelRow>
           label={text('宽表样例')}
           className="demo-wide-table"
-          scrollClassName="demo-table-scroll"
           rows={rows}
           columns={wideColumns}
           rowKey={(row) => row.id}
