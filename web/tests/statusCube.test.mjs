@@ -57,7 +57,28 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
       const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
       const content = assets.get(path);
       if (content !== undefined) return route.fulfill({ body: content, contentType: contentTypes[path.split('.').at(-1)] });
-      if (path === 'status') return route.fulfill({ json: { identity: { name: 'Atlas' } } });
+      if (path === 'status') return route.fulfill({ json: {
+        identity: { name: 'Atlas' },
+        usage_stats: {
+          today: {
+            total_tokens: 631330,
+            input_tokens: 629240,
+            output_tokens: 2080,
+            cached_tokens: 397180,
+            cache_rate: 0.631,
+            llm_calls: 8,
+            tool_calls: 11,
+            avg_thinking_seconds: 8.8,
+            avg_reasoning_tokens_per_call: 156,
+            thinking_calls: 8,
+            reasoning_output_share: 0.549,
+            by_model: { 'deepseek-v4.1-flash-eco': { total_tokens: 631330, llm_calls: 8, cache_rate: 0.631 } },
+            tools: { read_file: 4, communicate: 2, execute_code: 2 },
+          },
+          last_7_days: {},
+          lifetime: {},
+        },
+      } });
       if (path === 'profile') return route.fulfill({ json: { readme: 'Atlas 的个人档案。' } });
       return route.fulfill({ json: {} });
     });
@@ -135,7 +156,70 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
     assert.deepEqual(await stickerPaint(), paints);
 
     await page.getByRole('button', { name: '切换到运行日志' }).click();
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('.status-cube-model')).animationPlayState === 'paused');
+    const backCard = page.locator('.back-card');
+    const usage = backCard.locator('.usage-panel');
+    await usage.waitFor();
+    await page.getByRole('button', { name: '展开统计' }).click();
+    const expandedRegion = usage.locator('.usage-expanded-region');
+    await expandedRegion.waitFor();
+    const desktopColumns = await usage.locator('.usage-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    assert.equal(desktopColumns, 5);
+    assert.equal(await usage.locator('.usage-detail-grid > *').count(), 3);
+    const timeline = backCard.locator('.ledger-feed');
+    await timeline.waitFor();
+    await timeline.evaluate(el => {
+      el.replaceChildren(...Array.from({ length: 12 }, (_, index) => {
+        const row = document.createElement('div');
+        row.className = 'le msg_in';
+        row.innerHTML = `<span class="le-time">05:28:${String(index + 30).padStart(2, '0')}</span><span class="le-icon">✉</span><span class="le-body"><span class="le-heading"><span class="le-tag">收到消息</span></span><span class="le-text">Status timeline fixture event ${index + 1}</span></span>`;
+        return row;
+      }));
+    });
+    await page.locator('.ledger .le').nth(5).waitFor();
+    const desktopLayout = await page.evaluate(() => {
+      const panel = document.querySelector('.usage-panel.usage-expanded');
+      const ledger = document.querySelector('.back-card .ledger');
+      const row = document.querySelector('.ledger .le');
+      return {
+        panelBasis: getComputedStyle(panel).flexBasis,
+        ledgerHeight: ledger.getBoundingClientRect().height,
+        rowBorder: getComputedStyle(row).borderTopWidth,
+        feedGap: getComputedStyle(document.querySelector('.ledger-feed')).rowGap,
+        marker: getComputedStyle(document.querySelector('.le-time'), '::before').content,
+      };
+    });
+    assert.equal(desktopLayout.panelBasis, '56%');
+    assert.ok(desktopLayout.ledgerHeight >= 160);
+    assert.equal(desktopLayout.rowBorder, '0px');
+    assert.equal(desktopLayout.feedGap, '0px');
+    assert.notEqual(desktopLayout.marker, 'none');
+
+    await page.setViewportSize({ width: 390, height: 812 });
+    const narrowColumns = await usage.locator('.usage-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    const narrowDetails = await usage.locator('.usage-detail-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    assert.equal(narrowColumns, 2);
+    assert.equal(narrowDetails, 1);
+    const narrowLayout = await page.evaluate(() => {
+      const region = document.querySelector('.usage-expanded-region');
+      const ledger = document.querySelector('.back-card .ledger');
+      const feed = document.querySelector('.ledger-feed');
+      return {
+        regionOverflow: getComputedStyle(region).overflowY,
+        regionScrolls: region.scrollHeight > region.clientHeight,
+        ledgerHeight: ledger.getBoundingClientRect().height,
+        feedHeight: feed.getBoundingClientRect().height,
+        feedScrolls: feed.scrollHeight > feed.clientHeight,
+      };
+    });
+    assert.equal(narrowLayout.regionOverflow, 'auto');
+    assert.ok(narrowLayout.regionScrolls);
+    assert.ok(narrowLayout.ledgerHeight >= 160);
+    assert.ok(narrowLayout.feedHeight > 0);
+    assert.ok(narrowLayout.feedScrolls);
+    await page.getByRole('button', { name: '收起统计' }).click();
+    assert.equal(await expandedRegion.count(), 0);
+    await page.getByRole('button', { name: '展开统计' }).click();
+    await page.setViewportSize({ width: 1200, height: 830 });
     await page.getByRole('button', { name: '返回身份档案' }).click();
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.status-cube-model')).animationPlayState === 'running');
 

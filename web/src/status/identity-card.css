@@ -458,3 +458,9 @@
   :where(.shell) .id-card::after,
   :where(.shell) .state-wave i { animation: none; }
 }
+
+:where(.shell) .id-face-back .detail-card.back-card { padding: clamp(16px, 3vw, 36px) clamp(16px, 3vw, 36px) 48px; }
+:where(.shell) .id-face-back .back-card .ledger { flex: 1 1 160px; min-height: 160px; }
+@media (max-width: 820px) {
+  :where(.shell) .id-face-back .detail-card.back-card { padding: 16px 12px 48px; }
+}
