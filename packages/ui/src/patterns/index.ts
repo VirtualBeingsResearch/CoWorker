@@ -6,6 +6,12 @@ export { CodeEditorField } from './CodeEditorField.js'
 export { DataTable, type DataTableColumn } from './DataTable.js'
 export { DataList } from './DataList.js'
 export { AttachmentStrip, AttachmentItem } from './AttachmentStrip.js'
+export {
+  AttachmentPicker,
+  PendingAttachments,
+  hasOversizeAttachments,
+  type PendingAttachment,
+} from './AttachmentPicker.js'
 export { MessageBubble } from './MessageBubble.js'
 export { KeyValueList } from './KeyValueList.js'
 export { MasterDetailLayout, MasterDetailPane } from './MasterDetailLayout.js'

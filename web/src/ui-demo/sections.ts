@@ -13,6 +13,7 @@ import { ToastsSection } from './sections/toasts';
 import { DataSection } from './sections/data';
 import { TablesSection } from './sections/tables';
 import { ChatSection } from './sections/chat';
+import { AttachmentsSection } from './sections/attachments';
 import { CodeSection } from './sections/code';
 import { LayoutSection } from './sections/layout';
 import { SettingsSectionDemo } from './sections/settings';
@@ -65,6 +66,12 @@ export const DEMO_SECTIONS: DemoSectionDef[] = [
   { id: 'data', group: 'data', title: ['指标与目录', 'Metrics and directories'], Component: DataSection },
   { id: 'tables', group: 'data', title: ['表格与时间线', 'Tables and timelines'], Component: TablesSection },
   { id: 'chat', group: 'chat', title: ['对话组合', 'Chat composition'], Component: ChatSection },
+  {
+    id: 'attachments',
+    group: 'chat',
+    title: ['附件与文件选择', 'Attachments and file fields'],
+    Component: AttachmentsSection,
+  },
   { id: 'code', group: 'code', title: ['代码展示', 'Code display'], Component: CodeSection },
   { id: 'layout', group: 'code', title: ['双栏布局', 'Master-detail'], Component: LayoutSection },
   { id: 'settings', group: 'pages', title: ['设置页', 'Settings page'], Component: SettingsSectionDemo },

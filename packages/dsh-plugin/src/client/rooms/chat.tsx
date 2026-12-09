@@ -1,5 +1,13 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { AttachmentItem, AttachmentStrip, MessageBubble } from '@coworker/ui/patterns'
+import {
+  AttachmentItem,
+  AttachmentPicker,
+  AttachmentStrip,
+  MessageBubble,
+  PendingAttachments,
+  hasOversizeAttachments,
+  type PendingAttachment,
+} from '@coworker/ui/patterns'
 import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '@coworker/ui/primitives'
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
@@ -388,8 +396,7 @@ function Composer({
   const members = rosterMembers(room, ownId)
   const draftKey = thread ? threadKey(keyOf(room), thread.message_id) : roomKey(keyOf(room))
   const content = drafts.get(draftKey) ?? ''
-  const [files, setFiles] = useState<{ key: number; file: File }[]>([])
-  const nextFileKey = useRef(0)
+  const [files, setFiles] = useState<PendingAttachment[]>([])
   const [mentions, setMentions] = useState<string[]>([])
   const [everyone, setEveryone] = useState(false)
   const [attachmentError, setAttachmentError] = useState(false)
@@ -400,8 +407,9 @@ function Composer({
   const messageLabel = t(
     channel ? (thread ? 'rooms.chat.comment' : 'rooms.chat.postContent') : 'rooms.chat.message',
   )
-  const fileInput = useRef<HTMLInputElement>(null)
-  const oversize = files.some(({ file }) => file.size > room.max_attachment_bytes)
+  const oversize = hasOversizeAttachments(files, room.max_attachment_bytes)
+  const addFiles = (added: readonly PendingAttachment[]) =>
+    setFiles((current) => [...current, ...added])
   const textarea = (
     <Textarea
       ref={textareaRef}
@@ -441,24 +449,6 @@ function Composer({
     </details>
   )
   const mayAttach = Boolean(uploadAttachment && room.max_attachment_bytes > 0)
-  const attachmentInput = (
-    <input
-      type="file"
-      ref={fileInput}
-      hidden={compactChat}
-      aria-label={t('rooms.chat.attach')}
-      multiple
-      disabled={op.pending}
-      onChange={(event) => {
-        const selected = Array.from(event.currentTarget.files ?? [], (file) => ({
-          key: nextFileKey.current++,
-          file,
-        }))
-        setFiles((current) => [...current, ...selected].slice(0, 8))
-        event.currentTarget.value = ''
-      }}
-    />
-  )
   const sendButton = (
     <Button
       type="submit"
@@ -545,16 +535,12 @@ function Composer({
           {textarea}
           <div className="cwim-composer-actions cwr-row cwr-chat-tools">
             {mayAttach && (
-              <>
-                {attachmentInput}
-                <Button
-                  type="button"
-                  disabled={op.pending}
-                  onClick={() => fileInput.current?.click()}
-                >
-                  {t('rooms.chat.attach')}
-                </Button>
-              </>
+              <AttachmentPicker
+                label={t('rooms.chat.attach')}
+                count={files.length}
+                disabled={op.pending}
+                onAdd={addFiles}
+              />
             )}
             {mentionPicker}
             {sendButton}
@@ -564,33 +550,29 @@ function Composer({
         <>
           <Label title={messageLabel}>{textarea}</Label>
           {mentionPicker}
-          {mayAttach && <Label title={t('rooms.chat.attach')}>{attachmentInput}</Label>}
+          {mayAttach && (
+            <AttachmentPicker
+              label={t('rooms.chat.attach')}
+              count={files.length}
+              disabled={op.pending}
+              onAdd={addFiles}
+            />
+          )}
         </>
       )}
-      {!!files.length && (
-        <AttachmentStrip className="cwr-list">
-          {files.map(({ key, file }) => (
-            <AttachmentItem key={key} className="cwr-row">
-              <bdi>{file.name}</bdi>
-              <Button
-                type="button"
-                disabled={op.pending}
-                onClick={() => {
-                  setFiles((current) => current.filter((entry) => entry.key !== key))
-                  prepared.current.delete(file)
-                }}
-              >
-                {t('rooms.chat.removeAttachment', { file: file.name })}
-              </Button>
-            </AttachmentItem>
-          ))}
-        </AttachmentStrip>
-      )}
-      {oversize && (
-        <p className="cwim-error" role="alert">
-          {t('rooms.err.attachmentSize')}
-        </p>
-      )}
+      <PendingAttachments
+        entries={files}
+        onRemove={(entry) => {
+          setFiles((current) => current.filter((candidate) => candidate.key !== entry.key))
+          prepared.current.delete(entry.file)
+        }}
+        removeLabel={(file) => t('rooms.chat.removeAttachment', { file: file.name })}
+        disabled={op.pending}
+        maxBytes={room.max_attachment_bytes}
+        sizeError={t('rooms.err.attachmentSize')}
+        className="cwr-list"
+        itemClassName="cwr-row"
+      />
       {attachmentError && (
         <p className="cwim-error" role="alert">
           {t('rooms.err.attach')}

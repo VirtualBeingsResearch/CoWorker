@@ -1,0 +1,4 @@
+:where(.error) {
+  margin: 0;
+  color: var(--cw-alias-danger);
+}

@@ -1,0 +1,12 @@
+:where(.field) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+:where(.name) {
+  color: var(--cw-alias-muted);
+  overflow-wrap: anywhere;
+}

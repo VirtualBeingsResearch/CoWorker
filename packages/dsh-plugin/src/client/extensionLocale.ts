@@ -58,6 +58,7 @@ const entries = {
     '选择加密身份备份并输入对应口令。当前配置缺少身份时可恢复。',
   ],
   'backup.file': ['Backup file', '备份文件'],
+  'backup.choose': ['Choose file', '选择文件'],
   'backup.passphrase': ['Backup passphrase', '备份口令'],
   'backup.error.identity_passphrase_invalid': ['Check the backup passphrase.', '请检查备份口令。'],
   'backup.error.identity_backup_invalid': [

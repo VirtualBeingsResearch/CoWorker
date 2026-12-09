@@ -1,5 +1,5 @@
 import { SettingsRow } from '@coworker/ui/patterns'
-import { Button, Input } from '@coworker/ui/primitives'
+import { Button, FileInput, Input } from '@coworker/ui/primitives'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ImApi } from './api.js'
 import type { Translate } from './index.js'
@@ -29,6 +29,9 @@ export function IdentityBackupPanel({
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
+  // `form.reset()` clears the hidden input but cannot reach the displayed
+  // file name inside the shared field, so restore remounts it.
+  const [fileFieldKey, setFileFieldKey] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller
@@ -57,6 +60,7 @@ export function IdentityBackupPanel({
         )
         if (signal.aborted) return
         form.reset()
+        setFileFieldKey((key) => key + 1)
         onRestored()
       } else {
         const { bundle } = await api.invoke<{ bundle: string }>(
@@ -91,7 +95,13 @@ export function IdentityBackupPanel({
         <p className="cwim-muted">{t(restore ? 'backup.restoreHelp' : 'backup.exportHelp')}</p>
         {restore && (
           <SettingsRow className="cwim-field" label={t('backup.file')}>
-            <input name="backup" type="file" accept=".cwim" required />
+            <FileInput
+              key={fileFieldKey}
+              name="backup"
+              accept=".cwim"
+              required
+              browseLabel={t('backup.choose')}
+            />
           </SettingsRow>
         )}
         <SettingsRow className="cwim-field" label={t('backup.passphrase')}>

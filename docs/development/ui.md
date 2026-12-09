@@ -27,6 +27,8 @@ Web 使用自身的颜色偏好和语义 Token。插件通过 `dsh-host.css` 继
 - `PageHeader`、`SettingsSection` 和 `SettingsRow` 定义页头、表面和字段布局。`SettingsRow` 渲染为 `div`（label 不嵌套），通过 `htmlFor` 或自动注入的 id 与 `aria-labelledby` 关联单个控件子元素。`StickyActionBar` 接收保存和取消按钮的属性，保留原有表单提交行为。
 - `CopyableField` 提供可选中的只读值和复制操作。调用方负责剪贴板访问和反馈。`DangerZone` 将高风险操作放在独立区域，`ConfirmDialog` 默认聚焦取消按钮，可以在操作进行时禁用操作和 Escape。
 - `ChatComposer`、`MessageBubble`、`AttachmentStrip` 和 `TimelineFeed` 共享输入、消息与附件展示和具名日志滚动区。草稿、发送重试、提及与已读状态由所属页面管理。
+- `AttachmentPicker` 提供隐藏文件输入与触发按钮，按 `maxCount` 和当前数量截断超额选择并保持列表键稳定。`PendingAttachments` 渲染待发附件条目、移除操作和超限提示，`hasOversizeAttachments` 让页面与提示共用同一判定。待发列表、上传流程与本地化文案由页面管理。
+- `FileInput` 用隐藏的原生输入保持 `name`、`accept`、`required` 与 FormData 行为，通过触发按钮选择文件并显示已选文件名。以编程方式重置表单时，重新挂载该字段以清空显示。
 - `KeyValueList` 用原生描述列表关联字段名与字段值，支持对齐行和卡片布局。
 - `MasterDetailLayout` 提供双栏网格与可收缩列。页面负责断点、滚动与窄屏返回。`DisclosureRow` 使用原生折叠交互。`CodeSurface` 展示可选中文本，`JsonTree` 支持按需展开 JSON 分支。内容溢出时，这两个组件提供可用键盘聚焦的具名滚动区。
 - `Switch` 保留原生复选框的表单行为。`SegmentedControl` 用原生单选按钮表示同一组中的有限选项。`CodeEditorField` 接收受控文本和由页面提供的行数摘要。
