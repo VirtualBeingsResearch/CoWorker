@@ -261,48 +261,9 @@ function violations(file: string, source: string) {
 }
 
 // Every exception authorizes one declaration at an exact source location and value.
+// Color literals belong in the shared palette (packages/ui/src/styles/web.css),
+// so no color exceptions are registered for page or component styles.
 const exceptions = [
-  // Web palette and fixed data/art colors, read through custom properties by consumers.
-  ...[
-    '--peach: light-dark(#8c472e, #f7b596)',
-    '--lavender: light-dark(#6947a5, #d3bcff)',
-    '--sky: light-dark(#17628f, #99d0ff)',
-    '--lime: light-dark(#296233, #a6dbac)',
-    '--on-lime: light-dark(#ffffff, #17341e)',
-    '--amber: light-dark(#78580d, #f0cf84)',
-    '--teal: light-dark(#176659, #97ded0)',
-    '--web-chart-violet: #8c7ed0',
-    '--web-chart-teal: #5a8f84',
-    '--web-chart-green: #80a94d',
-    '--web-chart-peach: #cb866d',
-    '--web-chart-unknown: #a8b0ae',
-    '--web-id-foil: linear-gradient(115deg, transparent 5%, oklch(80% 0.20 320 / 0.11) 18%, oklch(82% 0.16 200 / 0.09) 34%, oklch(80% 0.18 100 / 0.10) 50%, oklch(78% 0.22 28 / 0.09) 66%, oklch(80% 0.18 260 / 0.11) 82%, transparent 95%)',
-    '--web-shadow-ink: #000',
-    '--web-qr-paper: #fff',
-    '--web-qr-edge: #f4f7f5',
-    '--web-cube-shell: #262936',
-    '--web-cube-cream: #f9f2df',
-    '--web-cube-yellow: #f2c76b',
-    '--web-cube-red: #df7769',
-    '--web-cube-orange: #e99b55',
-    '--web-cube-green: #57b18b',
-    '--web-cube-blue: #689ee0',
-  ].map((declaration) => `color: ${web}web-foundation.css > :root > ${declaration}`),
-  // The flip card's analytics palette is independent of the live activity color.
-  ...[
-    '--status-canvas: light-dark(#eef1f7, #141925)',
-    '--status-surface: light-dark(#fcfdff, #1c2333)',
-    '--status-ink: light-dark(#202638, #edf0fa)',
-    '--status-muted: light-dark(#546076, #aab5cd)',
-    '--status-line: light-dark(#d7dfec, #38445d)',
-    '--status-accent: light-dark(#475eff, #96a5ff)',
-    '--status-scope-summary: light-dark(#56c8e8, #6fd2ec)',
-    '--status-scope-vision: light-dark(#5a9de8, #8ab8f2)',
-    '--status-scope-bubble: light-dark(#2fb2d8, #55c4e4)',
-    '--status-scope-subconscious: light-dark(#b3a7ee, #c3b7f4)',
-    '--status-scope-long-term: light-dark(#8583c4, #a09ed8)',
-    '--status-scope-mem0: light-dark(#a488de, #b8a0ea)',
-  ].map((declaration) => `color: ${web}status/identity-card.css > .shell > ${declaration}`),
   // CSS @property initial values must be computationally independent of tokens.
   `color: ${web}status/identity-card.css > @property --active-color > initial-value: oklch(76% 0.14 28)`,
   // Thick accent rails encode hierarchy or severity even when their fallback is neutral.

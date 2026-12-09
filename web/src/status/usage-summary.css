@@ -282,7 +282,7 @@
 :where(.usage-panel) .scope-mem0 {
   background: var(--status-scope-mem0);
 }
-:where(.usage-panel) .scope-unknown { background: var(--web-chart-unknown); }
+:where(.usage-panel) .scope-unknown { background: var(--cw-alias-chart-unknown); }
 :where(.usage-panel) .scope-empty { background: var(--border); }
 
 :where(.usage-panel) .usage-detail-grid {

@@ -66,13 +66,13 @@
 .usage-analytics-metric[type="button"]:focus-visible { z-index: 2; outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: -2px; }
 .usage-analytics-metric:first-child { background: linear-gradient(135deg, color-mix(in oklch, var(--admin-vital) 10%, var(--admin-surface)), var(--admin-surface)); }
 .usage-analytics-metric.metric-tool { background: color-mix(in oklch, var(--admin-sky) 4%, var(--admin-surface)); }
-.usage-analytics-metric.metric-skill { background: color-mix(in oklch, var(--web-chart-violet) 4%, var(--admin-surface)); }
+.usage-analytics-metric.metric-skill { background: color-mix(in oklch, var(--cw-alias-chart-skill) 4%, var(--admin-surface)); }
 .usage-analytics-metric.metric-autonomy { background: color-mix(in oklch, var(--admin-amber) 3%, var(--admin-surface)); }
-.usage-analytics-metric.metric-memory { background: color-mix(in oklch, var(--web-chart-teal) 5%, var(--admin-surface)); }
+.usage-analytics-metric.metric-memory { background: color-mix(in oklch, var(--cw-alias-chart-memory) 5%, var(--admin-surface)); }
 .usage-analytics-metric.metric-tool > svg { color: var(--admin-sky); }
-.usage-analytics-metric.metric-skill > svg { color: var(--web-chart-violet); }
+.usage-analytics-metric.metric-skill > svg { color: var(--cw-alias-chart-skill); }
 .usage-analytics-metric.metric-autonomy > svg { color: var(--admin-amber); }
-.usage-analytics-metric.metric-memory > svg { color: var(--web-chart-teal); }
+.usage-analytics-metric.metric-memory > svg { color: var(--cw-alias-chart-memory); }
 .usage-analytics-metric > svg { position: absolute; top: 12px; right: 12px; color: var(--admin-vital); }
 .usage-analytics-metric > span,
 .usage-analytics-metric > strong,
@@ -128,7 +128,7 @@
 .usage-trend-legend i.output,
 .usage-trend-stack i.output { background: var(--admin-sky); }
 .usage-trend-legend i.cost,
-.usage-trend-stack i.cost { background: var(--web-chart-violet); }
+.usage-trend-stack i.cost { background: var(--cw-alias-chart-skill); }
 .usage-trend-legend i.cumulative { width: 11px; height: 2px; border-radius: 999px; corner-shape: round; background: var(--admin-amber); }
 .usage-trend-chart { display: grid; grid-template-columns: repeat(var(--usage-days, 30), minmax(5px, 1fr)); align-items: end; gap: clamp(2px, .45vw, 7px); min-height: 145px; overflow-x: auto; padding: 4px 2px 0; scrollbar-width: thin; }
 .usage-trend-chart:has(article:nth-child(7):last-child) { --usage-days: 7; }

@@ -130,36 +130,27 @@ test('normal text meets the 4.5:1 contrast target on shared Web surfaces', () =>
   }
 });
 
-test('status back palette keeps readable contrast in light and dark themes', () => {
+test('status analytics read the shared palette through aliases', () => {
   const declarations = Object.fromEntries(
-    [...statusCard.matchAll(/--status-([\w-]+): light-dark\((#[\da-f]+), (#[\da-f]+)\);/gi)]
-      .map(([, name, light, dark]) => [name, [light, dark]]),
+    [...statusCard.matchAll(/--status-([\w-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]),
   );
-  assert.deepEqual(Object.keys(declarations).sort(), [
-    'accent',
-    'canvas',
-    'ink',
-    'line',
-    'muted',
-    'scope-bubble',
-    'scope-long-term',
-    'scope-mem0',
-    'scope-subconscious',
-    'scope-summary',
-    'scope-vision',
-    'surface',
-  ]);
-  for (const [mode, index] of [['light', 0], ['dark', 1]]) {
-    const color = name => declarations[name][index];
-    for (const surface of ['canvas', 'surface']) {
-      for (const foreground of ['ink', 'muted']) {
-        const actual = contrast(color(foreground), color(surface));
-        assert.ok(actual >= 4.5, `${mode} status ${foreground}/${surface}: ${actual.toFixed(2)}`);
-      }
-    }
-    const accentContrast = contrast(color('accent'), color('surface'));
-    assert.ok(accentContrast >= 4.5, `${mode} status accent/surface: ${accentContrast.toFixed(2)}`);
-  }
+  const expected = Object.fromEntries([
+    ['canvas', 'bg'],
+    ['surface', 'panel'],
+    ['ink', 'text'],
+    ['muted', 'muted'],
+    ['line', 'border'],
+    ['accent', 'accent'],
+    ['scope-summary', 'chart-summary'],
+    ['scope-vision', 'chart-vision'],
+    ['scope-bubble', 'chart-bubble'],
+    ['scope-subconscious', 'chart-subconscious'],
+    ['scope-long-term', 'chart-long-term'],
+    ['scope-mem0', 'chart-mem0'],
+  ].map(([name, alias]) => [name, `var(--cw-alias-${alias})`]));
+  assert.deepEqual(declarations, expected);
+  assert.ok(!statusCard.includes('light-dark('), 'status styles must not declare color literals');
+  assert.ok(!status.includes('light-dark('), 'web foundation must not declare color literals');
 });
 
 test('Web mounts and localizes the appearance control using the first-paint theme key', () => {

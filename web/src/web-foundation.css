@@ -8,32 +8,25 @@
   --danger: var(--cw-alias-danger);
   --coral: var(--cw-alias-accent);
   --on-coral: var(--cw-alias-on-accent);
-  --peach: light-dark(#8c472e, #f7b596);
-  --lavender: light-dark(#6947a5, #d3bcff);
-  --sky: light-dark(#17628f, #99d0ff);
-  --lime: light-dark(#296233, #a6dbac);
-  --on-lime: light-dark(#ffffff, #17341e);
-  --amber: light-dark(#78580d, #f0cf84);
-  --teal: light-dark(#176659, #97ded0);
-  /* Fixed art and chart colors preserve distinct series and the identity card foil. */
-  --web-chart-violet: #8c7ed0;
-  --web-chart-teal: #5a8f84;
-  --web-chart-green: #80a94d;
-  --web-chart-peach: #cb866d;
-  --web-chart-unknown: #a8b0ae;
-  --web-id-foil: linear-gradient(115deg, transparent 5%, oklch(80% 0.20 320 / 0.11) 18%, oklch(82% 0.16 200 / 0.09) 34%, oklch(80% 0.18 100 / 0.10) 50%, oklch(78% 0.22 28 / 0.09) 66%, oklch(80% 0.18 260 / 0.11) 82%, transparent 95%);
-  --web-shadow-ink: #000;
-  /* The QR stage keeps its light quiet zone in both color schemes. */
-  --web-qr-paper: #fff;
-  --web-qr-edge: #f4f7f5;
-  /* The cube's six sticker colors stay distinct in both color schemes. */
-  --web-cube-shell: #262936;
-  --web-cube-cream: #f9f2df;
-  --web-cube-yellow: #f2c76b;
-  --web-cube-red: #df7769;
-  --web-cube-orange: #e99b55;
-  --web-cube-green: #57b18b;
-  --web-cube-blue: #689ee0;
+  --peach: var(--cw-alias-peach);
+  --lavender: var(--cw-alias-lavender);
+  --sky: var(--cw-alias-sky);
+  --lime: var(--cw-alias-lime);
+  --on-lime: var(--cw-alias-on-lime);
+  --amber: var(--cw-alias-amber);
+  --teal: var(--cw-alias-teal);
+  /* Chart and art vocabularies live in the shared palette behind aliases. */
+  --web-id-foil: var(--cw-alias-id-foil);
+  --web-shadow-ink: var(--cw-alias-shadow-ink);
+  --web-qr-paper: var(--cw-alias-qr-paper);
+  --web-qr-edge: var(--cw-alias-qr-edge);
+  --web-cube-shell: var(--cw-alias-cube-shell);
+  --web-cube-cream: var(--cw-alias-cube-cream);
+  --web-cube-yellow: var(--cw-alias-cube-yellow);
+  --web-cube-red: var(--cw-alias-cube-red);
+  --web-cube-orange: var(--cw-alias-cube-orange);
+  --web-cube-green: var(--cw-alias-cube-green);
+  --web-cube-blue: var(--cw-alias-cube-blue);
   --font-display: 'MiSans VF', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   --font-body: 'MiSans VF', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   --font-meta: 'MiSans VF', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;

@@ -215,19 +215,19 @@
   .admin-usage-open:hover { border-color: color-mix(in oklch, var(--admin-vital) 38%, var(--admin-line)); background: var(--admin-soft); }
 }
 .admin-usage-panel .scope-main,
-.usage-analytics-page .scope-main { background: var(--admin-vital); }
+.usage-analytics-page .scope-main { background: var(--cw-alias-accent); }
 .admin-usage-panel .scope-summary,
-.usage-analytics-page .scope-summary { background: var(--admin-sky); }
+.usage-analytics-page .scope-summary { background: var(--cw-alias-chart-summary); }
 .admin-usage-panel .scope-vision,
-.usage-analytics-page .scope-vision { background: var(--web-chart-violet); }
+.usage-analytics-page .scope-vision { background: var(--cw-alias-chart-vision); }
 .admin-usage-panel .scope-bubble,
-.usage-analytics-page .scope-bubble { background: var(--web-chart-green); }
+.usage-analytics-page .scope-bubble { background: var(--cw-alias-chart-bubble); }
 .admin-usage-panel .scope-subconscious,
-.usage-analytics-page .scope-subconscious { background: var(--admin-amber); }
+.usage-analytics-page .scope-subconscious { background: var(--cw-alias-chart-subconscious); }
 .admin-usage-panel .scope-long-term,
-.usage-analytics-page .scope-long-term { background: var(--web-chart-teal); }
+.usage-analytics-page .scope-long-term { background: var(--cw-alias-chart-long-term); }
 .admin-usage-panel .scope-mem0,
-.usage-analytics-page .scope-mem0 { background: var(--web-chart-peach); }
+.usage-analytics-page .scope-mem0 { background: var(--cw-alias-chart-mem0); }
 .admin-usage-panel .scope-unknown,
 .admin-usage-panel .scope-empty,
-.usage-analytics-page .scope-unknown { background: var(--web-chart-unknown); }
+.usage-analytics-page .scope-unknown { background: var(--cw-alias-chart-unknown); }
