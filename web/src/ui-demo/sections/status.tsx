@@ -56,18 +56,28 @@ export function StatusSection() {
           '空态可携带动作并宣布变化；加载态始终是 status 区域。',
           'Empty states may carry an action and announce changes; loading states are always status regions.',
         ]}
+        flow="col"
       >
         <Row>
-          <EmptyState
-            message={text('还没有房间', 'No rooms yet')}
-            action={<Button size="sm">{text('创建第一个房间', 'Create the first room')}</Button>}
-          />
-          <EmptyState
-            announce
-            align="center"
-            message={text('没有匹配的结果', 'No matching results')}
-          />
-          <LoadingState align="center" message={text('正在加载人物目录…', 'Loading the people directory…')} />
+          <div className="demo-labeled-sample">
+            <EmptyState
+              message={text('还没有房间', 'No rooms yet')}
+              action={<Button size="sm">{text('创建第一个房间', 'Create the first room')}</Button>}
+            />
+            <p className="demo-caption">{text('空态与动作', 'Empty state with an action')}</p>
+          </div>
+          <div className="demo-labeled-sample">
+            <EmptyState
+              announce
+              align="center"
+              message={text('没有匹配的结果', 'No matching results')}
+            />
+            <p className="demo-caption">{text('无结果空态', 'No-results empty state')}</p>
+          </div>
+          <div className="demo-labeled-sample">
+            <LoadingState align="center" message={text('正在加载人物目录…', 'Loading the people directory…')} />
+            <p className="demo-caption">{text('加载态', 'Loading state')}</p>
+          </div>
         </Row>
       </Demo>
     </>

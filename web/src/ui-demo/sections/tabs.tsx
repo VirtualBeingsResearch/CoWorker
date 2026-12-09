@@ -15,25 +15,31 @@ export function TabsSection() {
         caption={['同一组有限选项用原生单选按钮表达，支持描述文字与禁用项。', 'Finite options in one group use native radios, with descriptions and disabled entries.']}
       >
         <Row>
-          <SegmentedControl
-            label={text('同步频率')}
-            value={frequency}
-            onChange={setFrequency}
-            options={[
-              { value: 'auto', label: text('自动', 'Auto') },
-              { value: 'daily', label: text('每天', 'Daily') },
-              { value: 'hourly', label: text('每小时', 'Hourly'), disabled: true },
-            ]}
-          />
-          <SegmentedControl
-            label={text('视图密度')}
-            value="compact"
-            onChange={() => {}}
-            options={[
-              { value: 'compact', label: text('紧凑', 'Compact') },
-              { value: 'cozy', label: text('舒适', 'Cozy') },
-            ]}
-          />
+          <div className="demo-labeled-sample">
+            <SegmentedControl
+              label={text('同步频率')}
+              value={frequency}
+              onChange={setFrequency}
+              options={[
+                { value: 'auto', label: text('自动', 'Auto') },
+                { value: 'daily', label: text('每天', 'Daily') },
+                { value: 'hourly', label: text('每小时', 'Hourly'), disabled: true },
+              ]}
+            />
+            <p className="demo-caption">{text('同步频率', 'Sync frequency')}</p>
+          </div>
+          <div className="demo-labeled-sample">
+            <SegmentedControl
+              label={text('视图密度')}
+              value="compact"
+              onChange={() => {}}
+              options={[
+                { value: 'compact', label: text('紧凑', 'Compact') },
+                { value: 'cozy', label: text('舒适', 'Cozy') },
+              ]}
+            />
+            <p className="demo-caption">{text('视图密度', 'View density')}</p>
+          </div>
         </Row>
       </Demo>
       <Demo

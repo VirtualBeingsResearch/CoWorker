@@ -170,6 +170,17 @@
   gap: 8px;
 }
 
+/* One labelled sample: the component centered above, its caption below.
+   Samples stretch to the tallest sibling so captions line up. */
+.demo-labeled-sample {
+  align-self: stretch;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 88px;
+}
+
 /* Caller-owned SegmentedTabs appearance */
 
 .demo-pill-tabs {

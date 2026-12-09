@@ -47,6 +47,7 @@ export function DialogsSection() {
               }}
             >
               <div className="demo-stage-col">
+                <h3 className="demo-example-title">{text('示例设置', 'Example settings')}</h3>
                 <label className="demo-field" htmlFor="demo-dialog-name">
                   <span>{text('名称', 'Name')}</span>
                   <Input id="demo-dialog-name" ref={firstField} required />
