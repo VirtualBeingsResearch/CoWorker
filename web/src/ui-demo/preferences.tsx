@@ -80,10 +80,20 @@ function useDocumentPreferences(preferences: {
     const dpr = window.devicePixelRatio;
     root.style.setProperty('--cw-hairline-width', `${dpr > 1 ? 1 / dpr : 0.5}px`);
 
+    // The host declares its tokens on `body`, and custom properties only inherit
+    // downwards: the themed element must sit at or below body or every --dsw-*
+    // lookup falls back to Canvas. The demo theme is document-level, so in DSH
+    // mode both html and body carry the attribute and dsh-host.css expands at
+    // body, right where the host sheet lives.
+    const body = document.body;
+    if (preferences.theme === 'dsh') {
+      body.dataset.cwTheme = 'dsh';
+    } else {
+      delete body.dataset.cwTheme;
+    }
     // The host sheet (custom tokens) owns body colors and the host font stack,
     // mirroring how the DSH host paints its shell. The fallback mode paints with
     // the theme aliases instead, like the browser-test environment.
-    const body = document.body;
     const hostSheet = preferences.theme === 'dsh' && preferences.host === 'custom';
     body.toggleAttribute('data-ds-dark-theme', hostSheet && resolved === 'dark');
     if (preferences.theme === 'dsh' && !hostSheet) {
