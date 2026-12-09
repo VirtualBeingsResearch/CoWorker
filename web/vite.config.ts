@@ -59,6 +59,7 @@ export default defineConfig(({ mode }) => {
         '@coworker/ui/portal': 'hooks/portal.tsx',
         '@coworker/ui/keyboard-composition': 'hooks/keyboard-composition.ts',
         '@coworker/ui/theme/web.css': 'styles/web.css',
+        '@coworker/ui/theme/dsh-host.css': 'styles/dsh-host.css',
         '@coworker/ui/theme': 'theme.ts',
         '@coworker/ui': 'index.ts',
       }).map(([find, file]) => ({

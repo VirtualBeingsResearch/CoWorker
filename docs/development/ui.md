@@ -44,6 +44,12 @@ Web 使用自身的颜色偏好和语义 Token。插件通过 `dsh-host.css` 继
 
 状态页左侧的三阶魔方用 CSS 3D 绕两个轴缓慢地持续旋转，逐一露出六个面，同时随机挑选一层转动 90 度。贴片颜色始终跟随方块。开启系统的「减少动态效果」时，页面用每秒 8 帧的彩色 ASCII 字符画演绎相同的双轴旋转和随机转层。切到运行日志或后台标签页时暂停。
 
+## 组件演示站
+
+`npm --prefix web run demo` 启动开发服务器并打开 `http://localhost:5173/ui.html`，集中展示 `@coworker/ui` 的全部导出。页面可在 Web 与 DSH 主题、浅色与深色、中英文之间切换；DSH 主题提供「模拟宿主」（示意 `--dsw-*` 调色板）和「系统回退」（与浏览器测试一致的语义系统色）两档。偏好通过 URL 参数保存，方便分享定位到具体主题与分节。
+
+演示站仅用于开发，`ui.html` 不进入 `vite build` 的入口列表，正式构建产物 `packages/server/public` 不受影响；演示代码也不得被产品入口引用。`pnpm test packages/ui/test/ui-demo.test.ts` 强制新增的运行时导出同步补充演示，并检查装配所需的 `PortalProvider`、`ToastProvider` 与输入模态监听仍然存在。
+
 ## 验证
 
 ```bash
@@ -52,5 +58,7 @@ npm --prefix web test
 npm --prefix web run build
 pnpm --dir packages/dsh-plugin run build
 ```
+
+样式与覆盖守卫（`invariants.test.ts`、`component-boundaries.test.ts`、`ui-demo.test.ts`）同样约束演示站源码。
 
 浏览器回归使用已安装的 Chromium 和与宿主兼容的 React 18，覆盖选择控件、原生开关、浮层、窄屏表格和通话栏。样式守卫覆盖共享组件、DSH 客户端 CSS Modules 和全部 Web 样式表。配色定义、图表刻度和装饰形状的例外按声明记录。发布构建从共享包复制完整的第三方许可。

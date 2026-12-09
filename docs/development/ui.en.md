@@ -44,6 +44,12 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 
 The status page draws the 3×3×3 cube in CSS 3D. The whole cube rotates slowly around two axes to reveal all six faces as individual layers make random 90-degree turns. Sticker colors stay attached to their pieces. With reduced motion enabled, colored ASCII art renders the same two-axis spin and random layer turns at eight frames per second. Animation pauses in the runtime log and in background tabs.
 
+## Component showcase
+
+`npm --prefix web run demo` starts the dev server and opens `http://localhost:5173/ui.html`, showing every `@coworker/ui` export in one place. The page toggles between the Web and DSH themes, light and dark, and Chinese and English. The DSH theme offers "simulated host" (an illustrative `--dsw-*` palette) and "system fallback" (the semantic system colors the browser tests see). Preferences persist in the URL, so a link lands on a specific theme and section.
+
+The showcase is development-only: `ui.html` is not in the `vite build` entry list, the shipped bundle under `packages/server/public` stays untouched, and product entries must not reference the demo code. `pnpm test packages/ui/test/ui-demo.test.ts` requires every new runtime export to gain a demo and checks that the `PortalProvider`, `ToastProvider`, and input-modality wiring stays intact.
+
 ## Verification
 
 ```bash
@@ -53,4 +59,4 @@ npm --prefix web run build
 pnpm --dir packages/dsh-plugin run build
 ```
 
-Browser regressions use an installed Chromium and host-compatible React 18. They cover selection controls, native switches, overlays, narrow tables, and the call bar. Style guards cover shared components, DSH client CSS Modules, and all Web stylesheets. Exceptions for palette definitions, chart marks, and decorative shapes are recorded by declaration. Release builds copy the full third-party license from the shared package.
+Browser regressions use an installed Chromium and host-compatible React 18. They cover selection controls, native switches, overlays, narrow tables, and the call bar. Style guards cover shared components, DSH client CSS Modules, and all Web stylesheets — including the showcase sources. Exceptions for palette definitions, chart marks, and decorative shapes are recorded by declaration. Release builds copy the full third-party license from the shared package.
