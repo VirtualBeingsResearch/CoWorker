@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react'
+import { useRef, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { Button } from '../primitives/Button.js'
 import { IconButton } from '../primitives/IconButton.js'
 import { AttachmentItem, AttachmentStrip } from './AttachmentStrip.js'
@@ -35,6 +35,36 @@ function attachmentBadge(name: string): string {
   const dot = name.lastIndexOf('.')
   const extension = dot >= 0 ? name.slice(dot + 1) : ''
   return (extension || 'file').slice(0, 5).toUpperCase()
+}
+
+/** One informative attachment chip: an extension badge, a one-line truncated
+    name with the full name on hover, and a human-readable size. Compose it in
+    an `AttachmentStrip`; `actions` adds trailing controls such as removal or
+    download, and native `li` attributes (for example `data-oversize`) pass
+    through. */
+export function AttachmentChip({
+  name,
+  size,
+  actions,
+  className,
+  ...props
+}: ComponentPropsWithoutRef<'li'> & {
+  name: string
+  size?: number
+  actions?: ReactNode
+}) {
+  return (
+    <AttachmentItem {...props} className={[css.entry, className].filter(Boolean).join(' ')}>
+      <span className={css.badge} aria-hidden="true">
+        {attachmentBadge(name)}
+      </span>
+      <bdi className={css.name} title={name}>
+        {name}
+      </bdi>
+      {size !== undefined && <span className={css.size}>{formatAttachmentSize(size)}</span>}
+      {actions}
+    </AttachmentItem>
+  )
 }
 
 /** Hidden file input plus the trigger button. The picker enforces the
@@ -114,28 +144,23 @@ export function PendingAttachments({
       {entries.length > 0 && (
         <AttachmentStrip className={className}>
           {entries.map((entry) => (
-            <AttachmentItem
+            <AttachmentChip
               key={entry.key}
-              className={css.entry}
+              name={entry.file.name}
+              size={entry.file.size}
               data-oversize={
                 (maxBytes !== undefined && entry.file.size > maxBytes) || undefined
               }
-            >
-              <span className={css.badge} aria-hidden="true">
-                {attachmentBadge(entry.file.name)}
-              </span>
-              <bdi className={css.name} title={entry.file.name}>
-                {entry.file.name}
-              </bdi>
-              <span className={css.size}>{formatAttachmentSize(entry.file.size)}</span>
-              <IconButton
-                disabled={disabled}
-                aria-label={removeLabel(entry.file)}
-                onClick={() => onRemove(entry)}
-              >
-                ×
-              </IconButton>
-            </AttachmentItem>
+              actions={
+                <IconButton
+                  disabled={disabled}
+                  aria-label={removeLabel(entry.file)}
+                  onClick={() => onRemove(entry)}
+                >
+                  ×
+                </IconButton>
+              }
+            />
           ))}
         </AttachmentStrip>
       )}

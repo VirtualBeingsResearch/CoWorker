@@ -7,6 +7,7 @@ export { DataTable, type DataTableColumn } from './DataTable.js'
 export { DataList } from './DataList.js'
 export { AttachmentStrip, AttachmentItem } from './AttachmentStrip.js'
 export {
+  AttachmentChip,
   AttachmentPicker,
   PendingAttachments,
   hasOversizeAttachments,

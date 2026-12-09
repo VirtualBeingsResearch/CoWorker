@@ -11,6 +11,9 @@ type ChatComposerProps = {
   input: ComponentPropsWithRef<typeof Textarea>
   label?: ReactNode
   send: Omit<ButtonProps, 'type' | 'variant'>
+  /** Extra controls, such as an attachment picker, rendered beside the send
+      button inside the actions row. */
+  tools?: ReactNode
   children?: ReactNode
 }
 
@@ -22,10 +25,20 @@ export function ChatComposer({
   input,
   label,
   send,
+  tools,
   children,
 }: ChatComposerProps) {
   const { guards: guardComposition } = useCompositionGuard()
   const action = <Button {...send} type="submit" variant="primary" />
+  const actions =
+    tools || actionsClassName ? (
+      <div className={actionsClassName}>
+        {tools}
+        {action}
+      </div>
+    ) : (
+      action
+    )
   const fields = (
     <>
       {label}
@@ -39,7 +52,7 @@ export function ChatComposer({
             : undefined
         }
       />
-      {actionsClassName ? <div className={actionsClassName}>{action}</div> : action}
+      {actions}
     </>
   )
   return (

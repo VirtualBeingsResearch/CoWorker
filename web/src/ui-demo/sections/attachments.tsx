@@ -1,19 +1,18 @@
 import { useState } from 'react';
 import {
+  AttachmentItem,
   AttachmentPicker,
+  AttachmentStrip,
   PendingAttachments,
   hasOversizeAttachments,
   type PendingAttachment,
 } from '@coworker/ui/patterns';
 import { FileInput } from '@coworker/ui/primitives';
+import { demoFile } from '../demoFiles';
 import { useText } from '../text';
 import { Demo, Row } from '../ui';
 
 const DEMO_LIMIT = 1024;
-
-function demoFile(name: string, size: number) {
-  return new File([new Uint8Array(size)], name);
-}
 
 export function AttachmentsSection() {
   const text = useText();
@@ -48,6 +47,19 @@ export function AttachmentsSection() {
         maxBytes={DEMO_LIMIT}
         sizeError={text('所选文件超出 1 KB 演示上限。', 'A selected file exceeds the 1 KB demo limit.')}
       />
+      <AttachmentStrip layout="grid">
+        <AttachmentItem>
+          <a href="#attachment-demo" download="weekly-report.pdf">
+            weekly-report.pdf
+          </a>
+        </AttachmentItem>
+      </AttachmentStrip>
+      <p className="demo-caption">
+        {text(
+          'AttachmentItem 是通用列表项：例如已发送附件的下载链接。',
+          'AttachmentItem is the generic list item, e.g. a download link for a sent attachment.',
+        )}
+      </p>
     </Demo>
   );
 }

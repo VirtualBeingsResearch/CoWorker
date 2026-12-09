@@ -2,11 +2,13 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import {
+  AttachmentChip,
   AttachmentPicker,
   PendingAttachments,
   hasOversizeAttachments,
   type PendingAttachment,
 } from '../src/patterns/AttachmentPicker.js'
+import { AttachmentStrip } from '../src/patterns/AttachmentStrip.js'
 import { FileInput } from '../src/primitives/FileInput.js'
 
 function entry(name: string, size: number, key = 0): PendingAttachment {
@@ -87,6 +89,36 @@ describe('PendingAttachments markup', () => {
       }),
     )
     expect(empty).not.toContain('<ul')
+  })
+})
+
+describe('AttachmentChip markup', () => {
+  it('renders the badge, the hovered full name, and the size inside a strip item', () => {
+    const html = renderToStaticMarkup(
+      createElement(AttachmentStrip, {
+        layout: 'grid',
+        children: createElement(AttachmentChip, { name: 'usage.csv', size: 4300 }),
+      }),
+    )
+    expect(html).toContain('<ul role="list"')
+    expect(html).toContain('title="usage.csv"')
+    expect(html).toContain('>CSV</span>')
+    expect(html).toContain('4.2 KB')
+    expect(html).not.toContain('aria-label')
+  })
+
+  it('appends actions after the size and accepts an extra class', () => {
+    const html = renderToStaticMarkup(
+      createElement(AttachmentChip, {
+        name: 'movie.mp4',
+        size: 2_500_000,
+        className: 'extra',
+        actions: createElement('a', { href: '/movie.mp4', download: 'movie.mp4' }, '下载'),
+      }),
+    )
+    expect(html).toMatch(/class="[^"]*extra"/)
+    expect(html).toContain('2.4 MB')
+    expect(html).toContain('<a href="/movie.mp4" download="movie.mp4">下载</a>')
   })
 })
 
