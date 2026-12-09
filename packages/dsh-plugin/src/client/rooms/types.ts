@@ -76,6 +76,7 @@ export interface RoomsPanelProps {
         hidden: boolean
         messages: readonly { id: string; seq: number; author: string; text: string }[]
         openText: () => void
+        closeText: () => void
       }
     },
   ) => ReactNode

@@ -6,17 +6,18 @@ import { expect, it } from 'vitest'
 import { extensionLocale } from '../src/client/extensionLocale.js'
 
 it.each([
-  [0, 'Call participants', '1/6 in call', 'Microphone on'],
-  [1, '通话成员', '通话中 1/6 人', '麦克风已开启'],
+  [0, 'Call participants', '1/6 in call', 'Microphone on', 'Back to voice room'],
+  [1, '通话成员', '通话中 1/6 人', '麦克风已开启', '返回语音房'],
 ] as const)(
   'localizes joined voice controls and the roster in locale %s',
-  (locale, roster, count, mic) => {
+  (locale, roster, count, mic, closeText) => {
     const messages = extensionLocale(locale)
     expect(messages['voice.roster']).toBe(roster)
     expect(
       messages['voice.participantCount']?.replace('{count}', '1').replace('{limit}', '6'),
     ).toBe(count)
     expect(messages['voice.microphoneLive']).toBe(mic)
+    expect(messages['voice.closeText']).toBe(closeText)
   },
 )
 
@@ -207,6 +208,23 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         page.locator('.cwi-row-button').filter({ hasText: name }).click()
 
       await selectRoom('Studio')
+      const textSlot = page.locator('.cwr-voice-text-slot')
+      await expect.poll(() => textSlot.isVisible()).toBe(false)
+      await expect
+        .poll(() => page.getByRole('button', { name: 'rooms.search.title' }).isVisible())
+        .toBe(false)
+      const textToggle = page.getByRole('button', { name: 'voice.openText', exact: true })
+      await textToggle.click()
+      await expect.poll(() => textSlot.isVisible()).toBe(true)
+      const textDraft = textSlot.locator('textarea').first()
+      await textDraft.fill('Keep this draft while I check the voice room')
+      await page.getByRole('button', { name: 'voice.closeText', exact: true }).click()
+      await expect.poll(() => textSlot.isVisible()).toBe(false)
+      await textToggle.click()
+      await expect
+        .poll(() => textDraft.inputValue())
+        .toBe('Keep this draft while I check the voice room')
+      await page.getByRole('button', { name: 'voice.closeText', exact: true }).click()
       const joinStudio = page.getByRole('button', { name: 'voice.join', exact: true })
       await joinStudio.waitFor({ state: 'visible' })
       expect(await bar.count()).toBe(0)

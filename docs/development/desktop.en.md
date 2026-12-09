@@ -20,9 +20,7 @@ Groups and channels put messages, attachments, search, and details in the same p
 or **Channel details** to see announcements, members, and the management options available to your role.
 Channels retain posts and comments. Opening comments moves keyboard focus to the thread, and closing it
 returns focus to the original post.
-Open a voice room and select **Join and listen** to connect. The voice room and its sidebar row show
-call participants. The controls at the bottom return you to the voice room, toggle the microphone,
-or end the call. They stay available as you switch chats or return to the list on a narrow screen.
+Open a voice room to a voice-focused view; generic message search and the composer are hidden by default. Select **Join and listen** to see call status and participants in the main area, then enable the microphone, camera, or screen sharing as needed. Select **Open room chat** to read or send text. Returning to the voice room keeps the call active and preserves an unsent draft. The room row and bottom call controls remain available when you switch chats or return to the list on a narrow screen.
 Unread dots for direct messages and rooms are stored in the current browser. A message is marked as
 read locally after it stays visible in the foreground for 350 ms. Local room reminders also work
 when shared read receipts are disabled. Click **⋯**, right-click or touch and hold a conversation

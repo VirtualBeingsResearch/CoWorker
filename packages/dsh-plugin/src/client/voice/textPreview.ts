@@ -9,6 +9,7 @@ export interface VoiceTextOverlayInput {
   hidden: boolean
   messages: readonly VoiceTextMessage[]
   openText: () => void
+  closeText: () => void
 }
 
 export interface VisibleMessage extends VoiceTextMessage {

@@ -3,6 +3,25 @@
     padding: 16px;
     min-width: 0;
   }
+  :global(.cwr-voice-room) {
+    min-block-size: min(72vh, 54rem);
+  }
+  :global(.cwr-voice-room) > :global(.cwim-voice) {
+    inline-size: min(100%, 76rem);
+    min-block-size: min(62vh, 44rem);
+    align-content: center;
+    align-self: center;
+    padding: clamp(16px, 3vw, 36px);
+  }
+  :global(.cwr-voice-room) > :global(.cwim-voice) :global(.cwim-voice-stage) {
+    min-block-size: 0;
+  }
+  :global(.cwr-voice-room) > :global(.cwim-voice) :global(.cwim-voice-participants) {
+    align-content: center;
+  }
+  :global(.cwr-voice-room) > :global(.cwr-voice-text-slot)[hidden] {
+    display: none;
+  }
   :global(.cwr-stack) {
     display: grid;
     gap: 10px;

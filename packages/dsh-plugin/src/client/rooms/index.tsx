@@ -416,6 +416,8 @@ export function RoomDetail(props: DetailProps) {
   if (showPrivate) menu.splice(2, 0, { pane: 'private', label: t('rooms.dm.tab') })
   if (room.kind !== 'space') menu.push({ pane: 'extensions', label: t('rooms.ext.title') })
   const title = alias || room.name
+  const voiceRoom = room.kind === 'voice'
+  const [voiceTextOpen, setVoiceTextOpen] = useState(false)
   const chatPane = compactChat && activePane === 'main'
   const syncButton = (
     <Button
@@ -434,7 +436,13 @@ export function RoomDetail(props: DetailProps) {
   )
   return (
     <section
-      className={compactChat ? 'cwr-stack cwr-chat-room' : 'cwr-stack'}
+      className={
+        voiceRoom && !room.archived
+          ? 'cwr-stack cwr-voice-room'
+          : compactChat
+            ? 'cwr-stack cwr-chat-room'
+            : 'cwr-stack'
+      }
       aria-labelledby={heading}
     >
       <header
@@ -635,7 +643,10 @@ export function RoomDetail(props: DetailProps) {
           </p>
         )}
         <nav className="cwr-room-tabs" ref={roomTabs} hidden={chatPane} aria-labelledby={heading}>
-          {(compactChat ? menu.filter((item) => item.pane !== 'main') : menu).map((item) => (
+          {(compactChat || (voiceRoom && !room.archived)
+            ? menu.filter((item) => item.pane !== 'main')
+            : menu
+          ).map((item) => (
             <Button
               variant="ghost"
               size="sm"
@@ -669,17 +680,15 @@ export function RoomDetail(props: DetailProps) {
               ? t('rooms.voice.hiddenMembers')
               : undefined,
           textOverlay: {
-            hidden: inboxOpen || activePane !== 'main',
+            hidden: inboxOpen || activePane !== 'main' || !voiceTextOpen,
             messages: voiceMessages,
             openText: () => {
               setPane('main')
+              setVoiceTextOpen(true)
               open(keyOf(room))
-              requestAnimationFrame(() => {
-                const text =
-                  roomTabs.current?.querySelector<HTMLButtonElement>('[data-room-pane="main"]')
-                ;(text ?? roomHeading.current)?.focus()
-              })
+              requestAnimationFrame(() => roomHeading.current?.focus())
             },
+            closeText: () => setVoiceTextOpen(false),
           },
         })}
       {room.kind === 'space' ? (
@@ -691,7 +700,10 @@ export function RoomDetail(props: DetailProps) {
           />
         )
       ) : (
-        <div className={compactChat ? 'cwr-chat-slot' : undefined} hidden={activePane !== 'main'}>
+        <div
+          className={compactChat ? 'cwr-chat-slot' : voiceRoom ? 'cwr-voice-text-slot' : undefined}
+          hidden={activePane !== 'main' || (voiceRoom && !room.archived && !voiceTextOpen)}
+        >
           <Chat
             {...props}
             {...{ ownId, action }}

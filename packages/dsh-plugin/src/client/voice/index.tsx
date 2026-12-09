@@ -44,6 +44,7 @@ type VoiceLabel =
   | 'enableAudio'
   | 'errorUnsupported'
   | 'openText'
+  | 'closeText'
   | 'recentText'
   | 'pipEnter'
   | 'pipExit'
@@ -203,9 +204,12 @@ function VoiceRoomPanel({
           >
             {t(call ? 'voice.leave' : 'voice.join')}
           </Button>
-          {textOverlay?.hidden && (
-            <Button size="sm" onClick={textOverlay.openText}>
-              {t('voice.openText')}
+          {textOverlay && (
+            <Button
+              size="sm"
+              onClick={textOverlay.hidden ? textOverlay.openText : textOverlay.closeText}
+            >
+              {t(textOverlay.hidden ? 'voice.openText' : 'voice.closeText')}
             </Button>
           )}
         </div>
