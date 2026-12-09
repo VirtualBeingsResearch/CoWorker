@@ -80,6 +80,46 @@
   line-height: 1.25;
   white-space: nowrap;
 }
+:where(.usage-panel) .usage-tabs[data-cw-segmented] {
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 3px;
+  border: var(--cw-hairline-width) solid color-mix(in oklch, var(--border) 76%, transparent);
+  border-radius: var(--cw-radius-md);
+  background: color-mix(in oklch, var(--field) 54%, var(--surface));
+}
+:where(.usage-panel) .usage-tabs [data-cw-segment] {
+  flex: 0 0 auto;
+}
+:where(.usage-panel) .usage-tabs [data-cw-segment-surface] {
+  min-block-size: 32px;
+  padding: 4px 13px;
+  border-color: transparent;
+  border-radius: var(--cw-radius-sm);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+  transition: color .16s ease, background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+:where(.usage-panel) .usage-tabs input:checked + [data-cw-segment-surface] {
+  border-color: color-mix(in oklch, var(--active-color, var(--coral)) 22%, var(--border));
+  color: color-mix(in oklch, var(--active-color, var(--coral)) 76%, var(--fg));
+  background: color-mix(in oklch, var(--active-color, var(--coral)) 10%, var(--surface));
+  box-shadow: 0 1px 2px color-mix(in oklch, var(--active-color, var(--coral)) 8%, transparent);
+}
+@media (hover: hover) {
+  :where(.usage-panel) .usage-tabs [data-cw-segment]:hover > [data-cw-segment-surface] {
+    color: var(--fg);
+    background: color-mix(in oklch, var(--surface) 78%, transparent);
+  }
+  :where(.usage-panel) .usage-tabs [data-cw-segment]:hover > input:checked + [data-cw-segment-surface] {
+    background: color-mix(in oklch, var(--active-color, var(--coral)) 13%, var(--surface));
+  }
+}
+@media (pointer: coarse) {
+  :where(.usage-panel) .usage-tabs [data-cw-segment-surface] { min-block-size: 40px; }
+}
+
 :where(.usage-panel) .usage-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
