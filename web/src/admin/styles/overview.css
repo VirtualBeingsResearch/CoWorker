@@ -224,6 +224,8 @@
 .usage-analytics-page .scope-bubble { background: var(--web-chart-green); }
 .admin-usage-panel .scope-subconscious,
 .usage-analytics-page .scope-subconscious { background: var(--admin-amber); }
+.admin-usage-panel .scope-long-term,
+.usage-analytics-page .scope-long-term { background: var(--web-chart-teal); }
 .admin-usage-panel .scope-mem0,
 .usage-analytics-page .scope-mem0 { background: var(--web-chart-peach); }
 .admin-usage-panel .scope-unknown,

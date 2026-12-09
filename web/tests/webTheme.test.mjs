@@ -135,7 +135,20 @@ test('status back palette keeps readable contrast in light and dark themes', () 
     [...statusCard.matchAll(/--status-([\w-]+): light-dark\((#[\da-f]+), (#[\da-f]+)\);/gi)]
       .map(([, name, light, dark]) => [name, [light, dark]]),
   );
-  assert.deepEqual(Object.keys(declarations).sort(), ['accent', 'canvas', 'ink', 'line', 'muted', 'surface']);
+  assert.deepEqual(Object.keys(declarations).sort(), [
+    'accent',
+    'canvas',
+    'ink',
+    'line',
+    'muted',
+    'scope-bubble',
+    'scope-long-term',
+    'scope-mem0',
+    'scope-subconscious',
+    'scope-summary',
+    'scope-vision',
+    'surface',
+  ]);
   for (const [mode, index] of [['light', 0], ['dark', 1]]) {
     const color = name => declarations[name][index];
     for (const surface of ['canvas', 'surface']) {

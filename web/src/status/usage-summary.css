@@ -97,8 +97,8 @@
   transition: color .16s ease, background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
 }
 :where(.usage-panel) .usage-tabs input:checked + [data-cw-segment-surface] {
-  border-color: color-mix(in srgb, var(--status-accent) 24%, var(--border));
-  color: var(--status-accent);
+  border-color: var(--border);
+  color: var(--fg);
   background: var(--surface);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--web-shadow-ink) 10%, transparent);
 }
@@ -106,9 +106,6 @@
   :where(.usage-panel) .usage-tabs [data-cw-segment]:hover > [data-cw-segment-surface] {
     color: var(--fg);
     background: color-mix(in oklch, var(--surface) 78%, transparent);
-  }
-  :where(.usage-panel) .usage-tabs [data-cw-segment]:hover > input:checked + [data-cw-segment-surface] {
-    background: color-mix(in srgb, var(--status-accent) 8%, var(--surface));
   }
 }
 @media (pointer: coarse) {
@@ -144,7 +141,7 @@
 }
 :where(.usage-panel) .usage-metric > svg {
   grid-area: 1 / 2;
-  color: color-mix(in srgb, var(--status-accent) 48%, var(--muted));
+  color: color-mix(in srgb, var(--fg) 62%, var(--muted));
 }
 :where(.usage-panel) .usage-metric > :is(strong, small) {
   grid-column: 1 / -1;
@@ -268,19 +265,22 @@
   background: var(--status-accent);
 }
 :where(.usage-panel) .scope-summary {
-  background: var(--sky);
+  background: var(--status-scope-summary);
 }
 :where(.usage-panel) .scope-vision {
-  background: color-mix(in srgb, var(--lavender) 65%, var(--muted));
+  background: var(--status-scope-vision);
 }
 :where(.usage-panel) .scope-bubble {
-  background: var(--teal);
+  background: var(--status-scope-bubble);
 }
 :where(.usage-panel) .scope-subconscious {
-  background: var(--lavender);
+  background: var(--status-scope-subconscious);
+}
+:where(.usage-panel) .scope-long-term {
+  background: var(--status-scope-long-term);
 }
 :where(.usage-panel) .scope-mem0 {
-  background: var(--muted);
+  background: var(--status-scope-mem0);
 }
 :where(.usage-panel) .scope-unknown { background: var(--web-chart-unknown); }
 :where(.usage-panel) .scope-empty { background: var(--border); }
@@ -437,10 +437,6 @@
   box-shadow: var(--shadow-soft);
 }
 :where(.usage-panel) .usage-metric strong { font-size: 21px; }
-:where(.usage-panel) .usage-metric:first-child {
-  border-color: color-mix(in srgb, var(--status-accent) 28%, var(--border));
-  background: color-mix(in srgb, var(--status-accent) 6%, var(--surface));
-}
 :where(.usage-panel) .usage-detail-grid {
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr) minmax(0, 1.08fr);
   flex: 1 0 auto;

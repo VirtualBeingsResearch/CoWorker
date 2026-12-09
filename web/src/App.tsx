@@ -7,10 +7,10 @@ import {
   ChevronRight,
   ChevronUp,
   Database,
-  Hammer,
   KeyRound,
   Settings2,
   Timer,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -668,7 +668,7 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
               label={t('工具调用')}
               value={formatCount(windowStats.tool_calls)}
               detail={t('工具执行次数')}
-              icon={Hammer}
+              icon={Wrench}
             />
             <UsageMetric
               label={t('平均思考')}

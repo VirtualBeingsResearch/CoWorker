@@ -459,14 +459,21 @@
   :where(.shell) .state-wave i { animation: none; }
 }
 
-/* Details use a stable palette so event state never recolors the analytics. */
+/* Details use a stable palette so event state never recolors the analytics.
+   Scope chart colors keep every source distinguishable inside the stacked bar. */
 .shell {
   --status-canvas: light-dark(#eef1f7, #141925);
   --status-surface: light-dark(#fcfdff, #1c2333);
   --status-ink: light-dark(#202638, #edf0fa);
   --status-muted: light-dark(#546076, #aab5cd);
   --status-line: light-dark(#d7dfec, #38445d);
-  --status-accent: light-dark(#4d55cf, #a5acff);
+  --status-accent: light-dark(#475eff, #96a5ff);
+  --status-scope-summary: light-dark(#56c8e8, #6fd2ec);
+  --status-scope-vision: light-dark(#5a9de8, #8ab8f2);
+  --status-scope-bubble: light-dark(#2fb2d8, #55c4e4);
+  --status-scope-subconscious: light-dark(#b3a7ee, #c3b7f4);
+  --status-scope-long-term: light-dark(#8583c4, #a09ed8);
+  --status-scope-mem0: light-dark(#a488de, #b8a0ea);
 }
 .shell:has(.id-flip.flipped)::before {
   background: radial-gradient(ellipse at center, var(--status-surface), var(--status-canvas) 50%);

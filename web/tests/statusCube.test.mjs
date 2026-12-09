@@ -202,13 +202,22 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
         timelineAccent: ledger.getPropertyValue('--ledger-in').trim(),
       };
     });
+    const settleColorScheme = async scheme => {
+      await page.emulateMedia({ colorScheme: scheme });
+      // The theme listener flips data-cw-color on a later browser task; wait for it.
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (await page.evaluate(color => document.documentElement.dataset.cwColor === color, scheme)) return;
+        await page.waitForTimeout(20);
+      }
+      throw new Error(`color scheme did not settle to ${scheme}`);
+    };
     const lightStatusColors = await readStatusColors();
     assert.equal(lightStatusColors.timelineAccent, lightStatusColors.accent);
-    await page.emulateMedia({ colorScheme: 'dark' });
+    await settleColorScheme('dark');
     const darkStatusColors = await readStatusColors();
     assert.equal(darkStatusColors.timelineAccent, darkStatusColors.accent);
     assert.notDeepEqual(darkStatusColors, lightStatusColors);
-    await page.emulateMedia({ colorScheme: 'light' });
+    await settleColorScheme('light');
 
     await page.setViewportSize({ width: 390, height: 812 });
     const narrowColumns = await usage.locator('.usage-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
