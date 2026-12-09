@@ -3,6 +3,22 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { expect, it } from 'vitest'
+import { extensionLocale } from '../src/client/extensionLocale.js'
+
+it.each([
+  [0, 'Call participants', '1/6 in call', 'Microphone on'],
+  [1, '通话成员', '通话中 1/6 人', '麦克风已开启'],
+] as const)(
+  'localizes joined voice controls and the roster in locale %s',
+  (locale, roster, count, mic) => {
+    const messages = extensionLocale(locale)
+    expect(messages['voice.roster']).toBe(roster)
+    expect(
+      messages['voice.participantCount']?.replace('{count}', '1').replace('{limit}', '6'),
+    ).toBe(count)
+    expect(messages['voice.microphoneLive']).toBe(mic)
+  },
+)
 
 const repo = fileURLToPath(new URL('../../..', import.meta.url))
 const requireUi = createRequire(new URL('../../ui/package.json', import.meta.url))
@@ -36,7 +52,12 @@ const events = []
 const tracks = []
 let audio
 let failNextJoin = false
+let failNextCapture = false
 Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+  if (failNextCapture) {
+    failNextCapture = false
+    throw new DOMException('Capture denied', 'NotAllowedError')
+  }
   audio ??= new AudioContext()
   const stream = audio.createMediaStreamDestination().stream
   tracks.push(...stream.getTracks())
@@ -46,6 +67,7 @@ window.voiceFixture = {
   events,
   states: () => tracks.map((track) => track.readyState),
   failJoin: () => { failNextJoin = true },
+  failCapture: () => { failNextCapture = true },
   setSpeakPermission: (allowed) => {
     voice.role = allowed ? 'owner' : 'member'
     voice.voice_speak_policy = allowed ? 'all' : 'admins_only'
@@ -63,6 +85,7 @@ async function rpc(_channel, _endpoint, { method, payload }) {
     case 'voice.iceServers': return ok([])
     case 'workbench.reviewCount': return ok(0)
     case 'syncRoom': return ok({ status: 'accepted' })
+    case 'sendVoiceSignal': return ok(undefined)
     case 'setVoicePresence': {
       const { input, roomId } = payload
       presence.set(roomId, input)
@@ -75,10 +98,16 @@ async function rpc(_channel, _endpoint, { method, payload }) {
         return { ok: false, error: { code: 'unavailable' } }
       }
       const input = presence.get(payload.roomId)
-      return ok({ cursor: 0, signals: [], presence: input ? [{ room_id: payload.roomId,
+      const rows = input ? [{ room_id: payload.roomId,
         host_node_id: nodeId, node_id: nodeId, actor_id: actorId, session_id: input.sessionId,
         timestamp: new Date().toISOString(), joined: input.joined, muted: input.muted,
-        cam_on: input.camOn, screen_sharing: input.screenSharing }] : [] })
+        cam_on: input.camOn, screen_sharing: input.screenSharing }] : []
+      if (payload.roomId === voice.room_id) {
+        rows.push({ room_id: payload.roomId, host_node_id: nodeId, node_id: 'peer-node',
+          actor_id: 'guest', session_id: 'peer-session', timestamp: new Date().toISOString(),
+          joined: true, muted: true, cam_on: false, screen_sharing: false })
+      }
+      return ok({ cursor: 0, signals: [], presence: rows })
     }
     default: return { ok: false, error: { code: 'unavailable' } }
   }
@@ -107,6 +136,7 @@ type FixtureState = Window & {
     events: Array<{ roomId: string; joined: boolean; sessionId: string; muted: boolean }>
     states: () => MediaStreamTrackState[]
     failJoin: () => void
+    failCapture: () => void
     setSpeakPermission: (allowed: boolean) => void
   }
 }
@@ -144,7 +174,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       const page = await browser.newPage({ viewport: { width: 390, height: 800 } })
       const pageErrors: string[] = []
       page.on('pageerror', (error: Error) => pageErrors.push(error.message))
-      page.setDefaultTimeout(3500)
+      page.setDefaultTimeout(6500)
       await page.route(
         'http://localhost/call-fixture',
         (route: { fulfill(response: { contentType: string; body: string }): Promise<void> }) =>
@@ -164,9 +194,11 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           return module.exports
         } })`,
       })
-      const bar = page.getByRole('group', { name: 'conversations.activeCall' })
-      const mute = bar.getByRole('button', { name: 'voice.deviceMicrophone' })
-      const leave = bar.getByRole('button', { name: 'voice.leave' })
+      const bar = page.locator(
+        '.cwim-voice-call-bar[role="group"][aria-label="conversations.activeCall"]',
+      )
+      const mute = page.locator('.cwim-voice-call-bar button[aria-label="voice.deviceMicrophone"]')
+      const leave = bar.getByRole('button', { name: 'voice.leave', exact: true })
       const readTracks = () =>
         page.evaluate(() => (window as unknown as FixtureState).voiceFixture.states())
       const readEvents = () =>
@@ -175,8 +207,21 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         page.locator('.cwi-row-button').filter({ hasText: name }).click()
 
       await selectRoom('Studio')
-      await page.getByRole('button', { name: 'voice.join', exact: true }).click()
-      await expect.poll(() => mute.getAttribute('aria-disabled')).toBeNull()
+      const joinStudio = page.getByRole('button', { name: 'voice.join', exact: true })
+      await joinStudio.waitFor({ state: 'visible' })
+      expect(await bar.count()).toBe(0)
+      expect(await readEvents()).toEqual([])
+      expect(await readTracks()).toEqual([])
+      await joinStudio.click()
+      await bar.waitFor({ state: 'visible' })
+      await mute.waitFor({ state: 'visible' })
+      await expect.poll(() => mute.isEnabled()).toBe(true)
+      const roomRoster = page.locator('.cwim-voice-participants')
+      const sidebarRoster = page.locator('.cwim-voice-row-roster')
+      await roomRoster.getByText('guest@peer-node').waitFor({ state: 'visible' })
+      expect(await roomRoster.getByText('voice.you', { exact: true }).isVisible()).toBe(true)
+      expect(await readTracks()).toEqual([])
+      expect((await readEvents())[0]).toMatchObject({ joined: true, muted: true })
       expect(await mute.getAttribute('aria-pressed')).toBe('false')
       await mute.click()
       await expect.poll(readTracks).toEqual(['live'])
@@ -186,11 +231,15 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       const back = page.getByRole('button', { name: 'conversations.back' })
       await back.click()
       await page.locator('.cwi-main').waitFor({ state: 'hidden' })
+      await sidebarRoster.getByText('guest@peer-node').waitFor({ state: 'visible' })
+      const localRosterEntry = sidebarRoster.getByRole('listitem').filter({ hasText: 'voice.you' })
+      await localRosterEntry.getByText('voice.microphoneLive').waitFor({ state: 'visible' })
       await mute.waitFor({ state: 'visible' })
       await leave.waitFor({ state: 'visible' })
       await mute.click()
       await expect.poll(readTracks).toEqual(['ended'])
       await expect.poll(() => mute.getAttribute('aria-pressed')).toBe('false')
+      await localRosterEntry.getByText('voice.muted').waitFor({ state: 'visible' })
 
       await selectRoom('Lounge')
       await page.getByRole('heading', { name: 'Lounge' }).waitFor()
@@ -198,6 +247,11 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         .poll(() => page.getByRole('button', { name: 'voice.join', exact: true }).isDisabled())
         .toBe(true)
       expect(await bar.isVisible()).toBe(true)
+      await page.evaluate(() => (window as unknown as FixtureState).voiceFixture.failCapture())
+      await mute.click()
+      await bar.getByRole('alert').getByText('voice.errorMedia', { exact: true }).waitFor()
+      expect(await mute.getAttribute('aria-pressed')).toBe('false')
+      expect(await readTracks()).toEqual(['ended'])
       await mute.focus()
       await page.keyboard.press('Space')
       await expect.poll(readTracks).toEqual(['ended', 'live'])
@@ -210,6 +264,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
 
       await leave.click()
       await bar.waitFor({ state: 'detached' })
+      await sidebarRoster.waitFor({ state: 'detached' })
       await expect.poll(readTracks).toEqual(['ended', 'ended'])
       await expect
         .poll(async () => (await readEvents()).at(-1))
@@ -237,7 +292,12 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       const join = page.getByRole('button', { name: 'voice.join', exact: true })
       await page.evaluate(() => (window as unknown as FixtureState).voiceFixture.failJoin())
       await join.click()
-      await page.getByText('voice.errorSignaling', { exact: true }).waitFor()
+      await page
+        .locator('.cwim-voice')
+        .getByRole('alert')
+        .getByText('voice.errorSignaling', { exact: true })
+        .waitFor()
+      await page.getByRole('status').getByText('voice.errorSignaling', { exact: true }).waitFor()
       await bar.waitFor({ state: 'detached' })
       await expect.poll(async () => (await readEvents()).at(-1)).toMatchObject({ joined: false })
       const failedSession = (await readEvents()).at(-1)!.sessionId

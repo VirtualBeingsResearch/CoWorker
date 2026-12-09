@@ -9,16 +9,20 @@
 
 ## Use Coworker IM in DSH
 
-Open **Coworker IM** in the DSH sidebar. The conversation list brings together direct messages, groups,
-channels, Spaces, and voice rooms. As an independent human IM node, DSH can message CoWorker's `main`
-and exposed sprite actors. Open **Pairing** and **CoWorker Workbench** from the settings group in the
-chat sidebar or directly from **Plugins → Coworker IM** in DSH.
-A group opens to its message history, with text and attachments available in the composer at the
-bottom. Search messages from the header or open **Group details** to see announcements, members,
-and the management options available to your role.
-Opening channel comments moves keyboard focus to the comment thread. Closing it returns focus to
-the original post. During a voice call, use the call bar at the top to return to the voice room or
-leave the call. The bar stays visible when you return to the conversation list on a narrow screen.
+Open **Coworker IM** in the DSH sidebar. The conversation list has sections for **Direct messages**,
+**Spaces**, and **Standalone rooms**. A Space lists the groups, channels, and voice rooms you have
+joined and can see. Select its name to open the Space or use its arrow to expand or collapse its
+rooms. Search results keep the parent Space visible. A collapsed Space indicates unread child activity.
+As an independent human IM node, DSH can message CoWorker's `main` and exposed sprite actors.
+Open **Pairing** and **CoWorker Workbench** at the bottom of the chat sidebar or from
+**Plugins → Coworker IM** in DSH.
+Groups and channels put messages, attachments, search, and details in the same places. Open **Group details**
+or **Channel details** to see announcements, members, and the management options available to your role.
+Channels retain posts and comments. Opening comments moves keyboard focus to the thread, and closing it
+returns focus to the original post.
+Open a voice room and select **Join and listen** to connect. The voice room and its sidebar row show
+call participants. The controls at the bottom return you to the voice room, toggle the microphone,
+or end the call. They stay available as you switch chats or return to the list on a narrow screen.
 Unread dots for direct messages and rooms are stored in the current browser. A message is marked as
 read locally after it stays visible in the foreground for 350 ms. Local room reminders also work
 when shared read receipts are disabled. Click **⋯**, right-click or touch and hold a conversation

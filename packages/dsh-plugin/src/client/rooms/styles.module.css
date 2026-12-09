@@ -61,7 +61,9 @@
     vertical-align: baseline;
   }
   @media (pointer: coarse) {
-    :global(.cwr-host-preview)[data-cw-button] { min-block-size: 44px; }
+    :global(.cwr-host-preview)[data-cw-button] {
+      min-block-size: 44px;
+    }
   }
   :global(.cwr-grid) {
     display: grid;
@@ -229,34 +231,6 @@
   :global(.cwr-eviction) {
     border-inline-start: 3px solid var(--dsw-alias-state-warn-primary);
   }
-  :global(.cwr-channel-feed) {
-    max-height: min(56vh, 44rem);
-  }
-  :global(.cwr-channel-feed) > :global(.cwr-list) {
-    gap: 14px;
-  }
-  :global(.cwr-channel-feed) :global(.cwr-message) {
-    padding: 16px;
-    gap: 12px;
-  }
-  :global(.cwr-channel-split) {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-    gap: 14px;
-    align-items: start;
-  }
-  :global(.cwr-channel-split) > :global(.cwr-channel-thread) {
-    padding: 12px;
-    border: var(--cw-hairline-width) solid var(--cw-alias-border);
-    border-radius: var(--cw-radius-lg);
-    corner-shape: var(--cw-corner-shape);
-    background: var(--cw-alias-panel);
-  }
-  :global(.cwr-channel-thread) > div:nth-child(2) {
-    max-block-size: min(52vh, 30rem);
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
   :global(.cwr-receipts) > :global(.cwr-card) {
     margin-block-start: 6px;
   }
@@ -267,39 +241,49 @@
     font-size: 0.86em;
     min-block-size: 30px;
   }
-  :global(.cwr-group-chat),
-  :global(.cwr-group-stage),
-  :global(.cwr-group-main),
-  :global(.cwr-group-thread) {
+  :global(.cwr-chat),
+  :global(.cwr-chat-stage),
+  :global(.cwr-chat-main),
+  :global(.cwr-chat-thread) {
     display: flex;
     flex-direction: column;
     flex: 1 1 0;
     min-block-size: 0;
     min-inline-size: 0;
   }
-  :global(.cwr-group-chat) [hidden] {
+  :global(.cwr-chat) [hidden] {
     display: none;
   }
-  :global(.cwr-group-log) {
+  :global(.cwr-chat-log) {
     flex: 1 1 0;
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
     padding: 12px 4px;
   }
-  :global(.cwr-group-log):focus-visible {
+  :global(.cwr-chat-log):focus-visible {
     outline-offset: -2px;
   }
-  :global(.cwr-group-empty) {
+  :global(.cwr-chat-empty) {
     min-block-size: 100%;
     padding: 10px;
   }
-  :global(.cwr-group-chat) :global(.cwr-load-older) {
+  :global(.cwr-chat) :global(.cwr-load-older) {
     display: block;
     margin: 0 auto 12px;
   }
-  :global(.cwr-group-chat) :global(.cwr-group-messages) {
+  :global(.cwr-chat) :global(.cwr-chat-messages) {
     gap: 14px;
+  }
+  :global(.cwr-chat-notice) {
+    padding: 6px 4px 4px;
+  }
+  :global(.cwr-channel-feed) :global(.cwr-message) {
+    padding: 12px;
+    gap: 8px;
+  }
+  :global(.cwr-channel-split) > :global(.cwr-chat-main) {
+    display: none;
   }
   :global(.cwr-group-message) {
     display: grid;
@@ -359,12 +343,12 @@
   :global(.cwr-group-message-menu)[open] :global(.cwr-row) {
     margin-block-start: 4px;
   }
-  :global(.cwr-group-thread-header) {
+  :global(.cwr-chat-thread-header) {
     justify-content: space-between;
     border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
     padding-block-end: 6px;
   }
-  :global(.cwr-group-search) {
+  :global(.cwr-chat-search) {
     flex: 0 0 auto;
     max-block-size: min(38vh, 22rem);
     overflow: auto;
@@ -372,10 +356,10 @@
     border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
     padding: 4px 6px;
   }
-  :global(.cwr-group-search-close) {
+  :global(.cwr-chat-search-close) {
     justify-self: start;
   }
-  :global(.cwr-group-compose) {
+  :global(.cwr-chat-compose) {
     display: grid;
     flex: 0 0 auto;
     gap: 6px;
@@ -384,16 +368,16 @@
     overflow: auto;
     padding: 6px 4px 4px;
   }
-  :global(.cwr-group-entry) {
+  :global(.cwr-chat-entry) {
     margin: 2px;
   }
-  :global(.cwr-group-send) {
+  :global(.cwr-chat-send) {
     margin-inline-start: auto;
   }
-  :global(.cwr-group-tools) details[open] {
+  :global(.cwr-chat-tools) details[open] {
     flex: 1 0 100%;
   }
-  :global(.cwr-group-tools) summary {
+  :global(.cwr-chat-tools) summary {
     list-style: none;
   }
   :global(.cwr-summary-action) {
@@ -410,7 +394,8 @@
     font-size: var(--cw-text-sm);
   }
   :global(.cwr-summary-action):focus-visible {
-    outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+    outline: var(--cw-focus-ring-width) solid
+      var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
     outline-offset: 1px;
   }
   @media (hover: hover) {
@@ -418,10 +403,10 @@
       background: var(--cw-alias-hover);
     }
   }
-  :global(.cwr-group-tools) summary::-webkit-details-marker {
+  :global(.cwr-chat-tools) summary::-webkit-details-marker {
     display: none;
   }
-  :global(.cwr-group-citing) {
+  :global(.cwr-chat-citing) {
     justify-content: space-between;
     padding-inline-start: 8px;
     border-inline-start: var(--cw-hairline-width) solid var(--cw-alias-border);
@@ -445,7 +430,8 @@
     }
   }
   :global(.cwr) :global(.cwr-message) :global(.cwr-profile-button):focus-visible {
-    outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+    outline: var(--cw-focus-ring-width) solid
+      var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
     outline-offset: 2px;
   }
   :global(.cwr-profile-initial) {

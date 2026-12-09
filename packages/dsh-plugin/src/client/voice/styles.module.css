@@ -2,8 +2,8 @@
   :global(.cwim-voice) {
     display: grid;
     min-inline-size: 0;
-    gap: 16px;
-    padding: 16px;
+    gap: 12px;
+    padding: 12px;
     border: var(--cw-hairline-width) solid var(--cw-alias-border);
     border-radius: var(--cw-radius-xl);
     corner-shape: var(--cw-corner-shape);
@@ -30,10 +30,90 @@
     gap: 12px 16px;
   }
   :global(.cwim-voice-heading) {
-    flex: 1 1 18rem;
+    flex: 1 1 14rem;
     display: grid;
     gap: 4px;
     min-inline-size: 0;
+  }
+  :global(.cwim-voice-info) {
+    color: var(--cw-alias-muted);
+    font-size: 12px;
+    line-height: 18px;
+  }
+  :global(.cwim-voice-info) > summary {
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    padding-block: 3px;
+    cursor: pointer;
+  }
+  :global(.cwim-voice-call-bar) {
+    display: grid;
+    min-inline-size: 0;
+    gap: 4px;
+    padding: 8px;
+  }
+  :global(.cwim-voice-call-bar) > :global(.cwim-voice-error) {
+    margin: 0;
+    padding-inline: 4px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  :global(.cwim-voice-call-summary) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    min-inline-size: 0;
+    padding-inline: 4px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  :global(.cwim-voice-call-bar) > :global(.cwim-voice-call-room) {
+    justify-content: start;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  :global(.cwim-voice-call-room) > bdi {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+  :global(.cwim-voice-row-roster) {
+    display: grid;
+    gap: 4px;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 4px 8px 6px 16px;
+    list-style: none;
+  }
+  :global(.cwim-voice-row-roster) > li {
+    min-inline-size: 0;
+    padding-inline-start: 8px;
+    border-inline-start: var(--cw-hairline-width) solid var(--cw-alias-border);
+  }
+  :global(.cwim-voice-participant) {
+    display: grid;
+    gap: 2px;
+    inline-size: 100%;
+    min-inline-size: 0;
+  }
+  :global(.cwim-voice-participant-name) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--cw-alias-text);
+    font-weight: 500;
+  }
+  :global(.cwim-voice-participant-state) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    color: var(--cw-alias-muted);
+    font-size: 12px;
+    line-height: 18px;
   }
   :global(.cwim-voice-actions) {
     min-inline-size: 0;
@@ -145,31 +225,16 @@
     margin: 0;
     list-style: none;
   }
-  :global(.cwim-voice-participants):empty {
-    display: none;
-  }
-  :global(.cwim-voice-stage):not(
-    :has(:global(.cwim-voice-tile), :global(.cwim-voice-overlay-message))
-  ) {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
   :global(.cwim-voice-tile) {
     display: grid;
     align-content: start;
     justify-items: start;
     gap: 6px;
     min-inline-size: 0;
-    padding: 12px;
+    padding: 8px;
     border-radius: var(--cw-radius-lg);
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-field);
-  }
-  :global(.cwim-voice-tile) > strong {
-    font-weight: 500;
   }
   :global(.cwim-voice-video) {
     inline-size: 100%;

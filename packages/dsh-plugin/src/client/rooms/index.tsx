@@ -277,12 +277,12 @@ export function RoomDetail(props: DetailProps) {
     props
   const heading = useId()
   const [pane, setPane] = useState<Pane>('main')
-  const [groupSearchOpen, setGroupSearchOpen] = useState(false)
-  const group = room.kind === 'group'
-  const groupDetailsButton = useRef<HTMLButtonElement>(null)
-  const groupSearchButton = useRef<HTMLButtonElement>(null)
-  const groupBackButton = useRef<HTMLButtonElement>(null)
-  const groupAnnouncement = useRef<HTMLElement>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const compactChat = room.kind === 'group' || room.kind === 'channel'
+  const detailsButton = useRef<HTMLButtonElement>(null)
+  const searchButton = useRef<HTMLButtonElement>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
+  const announcement = useRef<HTMLElement>(null)
   const [profileSource, setProfileSource] = useState<ProfileSource>()
   const op = useOperation(t)
   const sync = useOperation(t)
@@ -327,8 +327,9 @@ export function RoomDetail(props: DetailProps) {
       !denied
     )
       setPane(shortcut.pane)
-    if (shortcut.pane === 'migration') setPane(group || deadline === undefined ? 'manage' : 'main')
-    if (shortcut.pane === 'open' && group) setPane('main')
+    if (shortcut.pane === 'migration')
+      setPane(compactChat || deadline === undefined ? 'manage' : 'main')
+    if (shortcut.pane === 'open' && compactChat) setPane('main')
     const focusFrame = requestAnimationFrame(() => {
       if (shortcut.pane === 'migration') {
         const form = roomHeader.current?.querySelector<HTMLDetailsElement>('[data-room-migration]')
@@ -351,7 +352,7 @@ export function RoomDetail(props: DetailProps) {
       onShortcutHandled(shortcut)
     })
     return () => cancelAnimationFrame(focusFrame)
-  }, [shortcut, readVisible, showInvite, showPrivate, onShortcutHandled, deadline, group])
+  }, [shortcut, readVisible, showInvite, showPrivate, onShortcutHandled, deadline, compactChat])
   const privateNames = useMemo(() => rosterNames(room), [room])
   const privateAddress = ({ actorId, peerNodeId }: RoomDmScope) => `${actorId}@${peerNodeId}`
   const privateName = (scope: RoomDmScope) =>
@@ -415,7 +416,7 @@ export function RoomDetail(props: DetailProps) {
   if (showPrivate) menu.splice(2, 0, { pane: 'private', label: t('rooms.dm.tab') })
   if (room.kind !== 'space') menu.push({ pane: 'extensions', label: t('rooms.ext.title') })
   const title = alias || room.name
-  const groupChat = group && activePane === 'main'
+  const chatPane = compactChat && activePane === 'main'
   const syncButton = (
     <Button
       type="button"
@@ -432,35 +433,38 @@ export function RoomDetail(props: DetailProps) {
     </Button>
   )
   return (
-    <section className={group ? 'cwr-stack cwr-group-room' : 'cwr-stack'} aria-labelledby={heading}>
+    <section
+      className={compactChat ? 'cwr-stack cwr-chat-room' : 'cwr-stack'}
+      aria-labelledby={heading}
+    >
       <header
-        className={groupChat ? 'cwr-group-header cwi-chat-header' : 'cwr-room-header'}
+        className={chatPane ? 'cwr-chat-header cwi-chat-header' : 'cwr-room-header'}
         ref={roomHeader}
       >
         <div className="cwr-row cwr-header">
-          {group && !groupChat && (
+          {compactChat && !chatPane && (
             <Button
-              ref={groupBackButton}
+              ref={backButton}
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => {
                 setPane('main')
-                requestAnimationFrame(() => groupDetailsButton.current?.focus())
+                requestAnimationFrame(() => detailsButton.current?.focus())
               }}
             >
               <span aria-hidden="true">‹ </span>
-              {t('rooms.chat.backToChat')}
+              {t(room.kind === 'channel' ? 'rooms.chat.backToPosts' : 'rooms.chat.backToChat')}
             </Button>
           )}
-          <div className="cwr-row cwr-room-title">
+          <div className={chatPane ? 'cwi-chat-heading' : 'cwr-row cwr-room-title'}>
             <ConversationAvatar kind={room.kind} title={title} />
-            <div className="cwr-room-name">
+            <div className={chatPane ? 'cwi-chat-identity' : 'cwr-room-name'}>
               <h3 id={heading} ref={roomHeading} tabIndex={-1}>
-                <bdi>{title}</bdi>
+                <bdi title={chatPane ? title : undefined}>{title}</bdi>
               </h3>
               <p className="cwim-muted">
-                {groupChat ? (
+                {chatPane ? (
                   t('rooms.members', { count: room.member_count })
                 ) : (
                   <>
@@ -472,8 +476,8 @@ export function RoomDetail(props: DetailProps) {
               </p>
             </div>
           </div>
-          {groupChat ? (
-            <div className="cwr-row cwr-group-actions cwr-group-inline-actions">
+          {chatPane ? (
+            <div className="cwi-chat-actions">
               {unreadPrivate && showPrivate && (
                 <Button
                   type="button"
@@ -489,34 +493,34 @@ export function RoomDetail(props: DetailProps) {
                 </Button>
               )}
               <Button
-                ref={groupSearchButton}
+                ref={searchButton}
                 type="button"
                 variant="ghost"
                 size="sm"
-                aria-expanded={groupSearchOpen}
-                onClick={() => setGroupSearchOpen((open) => !open)}
+                aria-expanded={searchOpen}
+                onClick={() => setSearchOpen((open) => !open)}
               >
                 {t('rooms.search.title')}
               </Button>
               <Button
-                ref={groupDetailsButton}
+                ref={detailsButton}
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  setGroupSearchOpen(false)
+                  setSearchOpen(false)
                   setPane('members')
-                  requestAnimationFrame(() => groupBackButton.current?.focus())
+                  requestAnimationFrame(() => backButton.current?.focus())
                 }}
               >
-                {t('rooms.chat.details')}
+                {t(room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details')}
               </Button>
             </div>
           ) : (
             syncButton
           )}
         </div>
-        {!groupChat && (
+        {!chatPane && (
           <p className="cwim-muted cwr-room-identity">
             {t('rooms.host')}:{' '}
             <HoverCard content={<bdi>{room.host_node_id}</bdi>}>
@@ -530,15 +534,15 @@ export function RoomDetail(props: DetailProps) {
             {t('rooms.owner')}: <bdi>{room.owner_member_id}</bdi>
           </p>
         )}
-        {deadline !== undefined && (!group || !groupChat || !room.archived) && (
+        {deadline !== undefined && (!compactChat || !chatPane || !room.archived) && (
           <EvictionNotice {...{ deadline, countdown, t }} format={props.format} />
         )}
-        {groupChat && countdown && canMigrate && destinations.length > 0 && (
+        {chatPane && countdown && canMigrate && destinations.length > 0 && (
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="cwr-group-migrate"
+            className="cwr-chat-migrate"
             onClick={() => {
               setPane('manage')
               requestAnimationFrame(() => {
@@ -554,7 +558,9 @@ export function RoomDetail(props: DetailProps) {
           </Button>
         )}
         {canMigrate && (
-          <div hidden={group ? activePane !== 'manage' : !countdown && activePane !== 'manage'}>
+          <div
+            hidden={compactChat ? activePane !== 'manage' : !countdown && activePane !== 'manage'}
+          >
             {destinations.length > 0 ? (
               <Migration
                 hostRef={migrationHost}
@@ -595,26 +601,26 @@ export function RoomDetail(props: DetailProps) {
             {t('rooms.unreachable')}
           </p>
         )}
-        {groupChat && room.announcement?.content && (
+        {chatPane && room.announcement?.content && (
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="cwr-group-announcement"
+            className="cwr-chat-announcement"
             onClick={() => {
-              setGroupSearchOpen(false)
+              setSearchOpen(false)
               setPane('members')
-              requestAnimationFrame(() => groupAnnouncement.current?.focus())
+              requestAnimationFrame(() => announcement.current?.focus())
             }}
           >
             <strong>{t('rooms.settings.announcement')}</strong>
             <bdi>{room.announcement.content}</bdi>
           </Button>
         )}
-        {!groupChat && room.announcement?.content && (
+        {!chatPane && room.announcement?.content && (
           <aside
-            ref={group ? groupAnnouncement : undefined}
-            tabIndex={group ? -1 : undefined}
+            ref={compactChat ? announcement : undefined}
+            tabIndex={compactChat ? -1 : undefined}
             className="cwr-card"
           >
             <strong>{t('rooms.settings.announcement')}</strong>
@@ -628,8 +634,8 @@ export function RoomDetail(props: DetailProps) {
             {t('rooms.err.forbidden')}
           </p>
         )}
-        <nav className="cwr-room-tabs" ref={roomTabs} hidden={groupChat} aria-labelledby={heading}>
-          {(group ? menu.filter((item) => item.pane !== 'main') : menu).map((item) => (
+        <nav className="cwr-room-tabs" ref={roomTabs} hidden={chatPane} aria-labelledby={heading}>
+          {(compactChat ? menu.filter((item) => item.pane !== 'main') : menu).map((item) => (
             <Button
               variant="ghost"
               size="sm"
@@ -685,13 +691,13 @@ export function RoomDetail(props: DetailProps) {
           />
         )
       ) : (
-        <div className={group ? 'cwr-group-chat-slot' : undefined} hidden={activePane !== 'main'}>
+        <div className={compactChat ? 'cwr-chat-slot' : undefined} hidden={activePane !== 'main'}>
           <Chat
             {...props}
             {...{ ownId, action }}
-            searchOpen={group ? groupSearchOpen : undefined}
-            onSearchOpenChange={group ? setGroupSearchOpen : undefined}
-            onSearchDismiss={group ? () => groupSearchButton.current?.focus() : undefined}
+            searchOpen={compactChat ? searchOpen : undefined}
+            onSearchOpenChange={compactChat ? setSearchOpen : undefined}
+            onSearchDismiss={compactChat ? () => searchButton.current?.focus() : undefined}
             readVisible={props.readVisible && activePane === 'main'}
             onProfile={setProfileSource}
           />

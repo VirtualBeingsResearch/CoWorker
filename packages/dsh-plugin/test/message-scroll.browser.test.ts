@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { roomEn, roomZh } from '../src/client/rooms/locales.js'
 
 const requireCore = createRequire(new URL('../../core/package.json', import.meta.url))
 const requireUi = createRequire(new URL('../../ui/package.json', import.meta.url))
@@ -10,6 +11,7 @@ const { chromium } = requireCore('playwright')
 const ready = existsSync(chromium.executablePath())
 let browser: Awaited<ReturnType<typeof chromium.launch>>
 let code: string
+let css: string
 
 beforeAll(async () => {
   if (!ready) return
@@ -27,6 +29,7 @@ beforeAll(async () => {
     write: false,
   })
   code = compiled.outputFiles.find((file) => file.path.endsWith('.js'))!.text
+  css = compiled.outputFiles.find((file) => file.path.endsWith('.css'))!.text
   browser = await chromium.launch({ executablePath: chromium.executablePath() })
 })
 
@@ -34,12 +37,12 @@ afterAll(async () => {
   await browser?.close()
 })
 
-async function fixture() {
-  const page = await browser.newPage()
+async function fixture(locale?: string) {
+  const page = await browser.newPage({ viewport: { width: 840, height: 720 } })
   page.setDefaultTimeout(5_000)
-  await page.setContent('<main id="fixture"></main>')
+  await page.setContent(`<main id="fixture"${locale ? ` data-locale="${locale}"` : ''}></main>`)
   await page.addStyleTag({
-    content: '[role="log"] { height: 240px; overflow: auto; }',
+    content: locale ? css : '[role="log"] { height: 240px; overflow: auto; }',
   })
   await page.addScriptTag({ content: code })
   return page
@@ -125,6 +128,74 @@ it.skipIf(!ready)(
       expect(await page.getByText('rooms.aliasSaved').count()).toBe(0)
       await nickname.press('Enter')
       await expect.poll(() => nickname.inputValue()).toBe('New alias')
+    } finally {
+      await page.close()
+    }
+  },
+)
+
+it.skipIf(!ready).each([
+  ['en', roomEn],
+  ['zh-CN', roomZh],
+] as const)(
+  'keeps channel details and comment permissions in the compact chat (%s)',
+  async (locale, catalog) => {
+    const page = await fixture(locale)
+    const isFocused = (node: HTMLElement) => document.activeElement === node
+    try {
+      const header = page.locator('header.cwi-chat-header')
+      const details = header.getByRole('button', { name: catalog['rooms.chat.channelDetails'] })
+      const search = header.getByRole('button', { name: catalog['rooms.search.title'] })
+      const query = page.getByRole('searchbox', { name: catalog['rooms.search.query'] })
+      await search.click()
+      await expect.poll(() => query.evaluate(isFocused)).toBe(true)
+      await query.press('Escape')
+      await expect.poll(() => search.evaluate(isFocused)).toBe(true)
+      expect(await search.getAttribute('aria-expanded')).toBe('false')
+
+      await details.click()
+      const back = page.getByRole('button', { name: catalog['rooms.chat.backToPosts'] })
+      await expect.poll(() => back.evaluate(isFocused)).toBe(true)
+      expect(
+        await page.getByRole('button', { name: catalog['rooms.invite'], exact: true }).count(),
+      ).toBe(0)
+      await page.getByRole('button', { name: catalog['rooms.manage'], exact: true }).click()
+      expect(await page.getByLabel(catalog['rooms.alias'], { exact: true }).isVisible()).toBe(true)
+      await back.click()
+      await expect.poll(() => details.evaluate(isFocused)).toBe(true)
+
+      const posts = page.getByRole('log', { name: catalog['rooms.chat.posts'], exact: true })
+      const post = posts.locator('[data-cwr-message="root-1"]')
+      const comments = post.getByRole('button', {
+        name: catalog['rooms.chat.comments'].replace('{count}', '1'),
+      })
+      expect(await page.getByText(catalog['rooms.chat.adminOnly']).isVisible()).toBe(true)
+      expect(await page.getByRole('button', { name: catalog['rooms.chat.post'] }).count()).toBe(0)
+      await comments.click()
+      const thread = page.getByRole('log', { name: catalog['rooms.chat.commentThread'] })
+      const close = page.getByRole('button', { name: catalog['rooms.close'], exact: true })
+      await expect.poll(() => close.evaluate(isFocused)).toBe(true)
+      expect(await posts.isVisible()).toBe(true)
+      expect(await thread.isVisible()).toBe(true)
+      const comment = page.getByRole('textbox', { name: catalog['rooms.chat.comment'] })
+      await comment.fill('Fixture reply')
+      await page.getByRole('button', { name: catalog['rooms.chat.send'], exact: true }).click()
+      const otherComments = posts.locator('[data-cwr-message="root-3"]').getByRole('button', {
+        name: catalog['rooms.chat.comments'].replace('{count}', '0'),
+      })
+      await expect.poll(() => otherComments.isDisabled()).toBe(true)
+      expect(await close.isDisabled()).toBe(true)
+      await page.getByRole('button', { name: 'Complete send' }).click()
+      await expect.poll(() => otherComments.isEnabled()).toBe(true)
+      await page.setViewportSize({ width: 390, height: 720 })
+      await posts.waitFor({ state: 'hidden' })
+      const sent = page.getByLabel('Sent payload')
+      await expect.poll(() => sent.textContent()).toContain('Fixture reply')
+      expect(JSON.parse((await sent.textContent())!)).toMatchObject({
+        options: { thread_root_id: 'root-1' },
+      })
+      await close.click()
+      await expect.poll(() => post.evaluate(isFocused)).toBe(true)
     } finally {
       await page.close()
     }

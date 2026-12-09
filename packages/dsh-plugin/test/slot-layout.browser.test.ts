@@ -169,6 +169,20 @@ it.skipIf(!ready)(
             case 'listChatPreviews':
             case 'listRoomDmPreviews': return ok({ latest: [], inbound: [] })
             case 'workbench.reviewCount': return ok(0)
+            case 'listRooms': {
+              const shared = {
+                host_node_id: 'local', actor: 'human', role: 'member', reachable: true,
+                messages: [], members: [], member_count: 1, tags: [], self_tag_ids: [],
+              }
+              const child = {
+                host_node_id: 'local', room_id: 'child', kind: 'channel', name: 'Team updates',
+                access_tags: [], tag_match_mode: 'any', order: 0,
+              }
+              return ok([
+                { ...shared, ...child, visible_rooms: [] },
+                { ...shared, room_id: 'space', kind: 'space', name: 'Team Space', visible_rooms: [child] },
+              ])
+            }
             default: return ok([])
           }
         } }
@@ -204,7 +218,30 @@ it.skipIf(!ready)(
         .toBe(true)
 
       await page.setViewportSize({ width: 1080, height: 800 })
-      await page.locator('.cwi-row-more').press('ArrowDown')
+      const spaces = directory.getByRole('region', { name: 'conversations.sections.spaces' })
+      const child = spaces
+        .locator('.cwi-space-children .cwi-row-button')
+        .filter({ hasText: 'Team updates' })
+      const disclosure = spaces.getByRole('button', { name: 'conversations.spaceChildren' })
+      await child.waitFor()
+      expect(
+        await directory.locator('.cwi-row-button').filter({ hasText: 'Team updates' }).count(),
+      ).toBe(1)
+      await disclosure.press('Space')
+      expect(await disclosure.getAttribute('aria-expanded')).toBe('false')
+      await child.waitFor({ state: 'hidden' })
+      const search = directory.getByRole('searchbox', { name: 'conversations.search' })
+      await search.fill('Team updates')
+      await child.waitFor()
+      expect(await spaces.getByText('Team Space', { exact: true }).isVisible()).toBe(true)
+      await search.clear()
+      await child.waitFor({ state: 'hidden' })
+      expect(await disclosure.getAttribute('aria-expanded')).toBe('false')
+
+      await directory
+        .getByRole('button', { name: 'conversations.moreFor' })
+        .first()
+        .press('ArrowDown')
       const open = page.getByRole('menuitem', { name: 'conversations.open' })
       await expect
         .poll(() => open.evaluate((element: Element) => element === document.activeElement))

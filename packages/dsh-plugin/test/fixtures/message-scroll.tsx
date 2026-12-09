@@ -1,8 +1,17 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import layout from '../../src/client/conversationLayout.module.css'
 import { Chat } from '../../src/client/rooms/chat.js'
+import { RoomDetail } from '../../src/client/rooms/index.js'
+import { roomEn, roomZh } from '../../src/client/rooms/locales.js'
 import { RoomSettings } from '../../src/client/rooms/settings.js'
-import type { RoomCall, RoomMessage, RoomView } from '../../src/client/rooms/types.js'
+import styles from '../../src/client/rooms/styles.module.css'
+import type {
+  RoomCall,
+  RoomMessage,
+  RoomTranslate,
+  RoomView,
+} from '../../src/client/rooms/types.js'
 
 const timestamp = '2026-01-01T12:00:00.000Z'
 function message(id: string, thread?: string): RoomMessage {
@@ -96,4 +105,79 @@ function Fixture() {
   )
 }
 
-createRoot(document.querySelector('#fixture')!).render(<Fixture />)
+function ChannelFixture({ locale }: { locale: string }) {
+  const catalog = locale === 'zh-CN' ? roomZh : roomEn
+  const translate: RoomTranslate = (key, args) =>
+    catalog[key].replace(/\{(\w+)\}/g, (placeholder, name) => String(args?.[name] ?? placeholder))
+  const room = {
+    ...roomTemplate,
+    kind: 'channel',
+    name: 'Fixture channel',
+    archived: false,
+    reachable: true,
+    member_count: 2,
+    post_policy: 'admins_only',
+    invite_policy: 'admins_only',
+    messages: [message('root-1'), message('reply-2', 'root-1'), message('root-3')],
+  } as RoomView
+  const [drafts, setDrafts] = useState(new Map<string, string>())
+  const [sent, setSent] = useState('')
+  const pendingSend = useRef<() => void>()
+  const submit: RoomCall = async <T,>(method: string, payload: unknown, signal: AbortSignal) => {
+    if (method === 'postRoom') {
+      setSent(JSON.stringify(payload))
+      await new Promise<void>((resolve) => {
+        pendingSend.current = resolve
+      })
+    }
+    return call<T>(method, payload, signal)
+  }
+  return (
+    <div className={`${layout.scope} ${styles.scope}`}>
+      <div className="cwi-main" style={{ height: 'calc(100vh - 16px)' }}>
+        <div className="cwi-main-scroll">
+          <div className="cwr cwr-chat-frame">
+            <RoomDetail
+              room={room}
+              rooms={[room]}
+              t={translate}
+              call={submit}
+              localActor={{ actorId: 'user', nodeId: 'host' }}
+              locale={locale}
+              peers={[]}
+              inbox={[]}
+              saveMigrationAttempt={() => {}}
+              onShortcutHandled={() => {}}
+              open={() => {}}
+              alias=""
+              setAlias={() => {}}
+              reload={() => {}}
+              format={String}
+              inboxOpen={false}
+              trackSend={() => {}}
+              readVisible
+              onRead={() => {}}
+              openDirect={() => {}}
+              privateChats={[]}
+              privateChatsFailed={false}
+              privateChatsBusy={false}
+              hasUnreadPrivateChat={() => false}
+              openRoomDm={() => {}}
+              drafts={drafts}
+              setDraft={(key, value) => setDrafts((current) => new Map(current).set(key, value))}
+            />
+          </div>
+        </div>
+      </div>
+      <button type="button" onClick={() => pendingSend.current?.()}>
+        Complete send
+      </button>
+      <output aria-label="Sent payload">{sent}</output>
+    </div>
+  )
+}
+
+const target = document.querySelector<HTMLElement>('#fixture')!
+createRoot(target).render(
+  target.dataset.locale ? <ChannelFixture locale={target.dataset.locale} /> : <Fixture />,
+)

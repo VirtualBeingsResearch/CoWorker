@@ -32,6 +32,7 @@ export function ConversationRowControls({
   restoreFocus,
   actions,
   children,
+  nested,
   metadata,
   t,
 }: {
@@ -42,6 +43,7 @@ export function ConversationRowControls({
   restoreFocus: () => void
   actions: ConversationActions
   children: ReactNode
+  nested?: ReactNode
   metadata: string
   t: Translate
 }) {
@@ -322,6 +324,7 @@ export function ConversationRowControls({
           )}
         </div>
       )}
+      {nested}
     </li>
   )
 }

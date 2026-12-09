@@ -225,6 +225,60 @@ export function resolveConversation(
   return followRoom(rooms, routes, source)
 }
 
+export function conversationSections(
+  rows: readonly ConversationRow[],
+  matches: (row: ConversationRow) => boolean,
+) {
+  const spaces = rows.filter(isRoomConversation).filter((row) => row.kind === 'space')
+  const roomById = new Map(
+    rows.flatMap((row) =>
+      isRoomConversation(row) && row.kind !== 'space' ? [[keyOf(row.room), row] as const] : [],
+    ),
+  )
+  const parentByChild = new Map<string, string>()
+  // Prefer the room's own Space over an external link. For shared links, use a
+  // stable key so an incoming message never moves a room between Spaces.
+  for (const space of [...spaces].sort((a, b) => (a.key < b.key ? -1 : 1))) {
+    for (const link of space.room.visible_rooms ?? []) {
+      const child = roomById.get(keyOf(link))
+      if (!child) continue
+      const parent = child.room.parent_space
+      if (
+        !parentByChild.has(child.key) ||
+        (parent &&
+          parent.host_node_id === space.room.host_node_id &&
+          parent.room_id === space.room.room_id)
+      ) {
+        parentByChild.set(child.key, space.key)
+      }
+    }
+  }
+  return {
+    direct: rows.filter((row) => !isRoomConversation(row) && matches(row)),
+    rooms: rows.filter(
+      (row) =>
+        isRoomConversation(row) &&
+        row.kind !== 'space' &&
+        !parentByChild.has(row.key) &&
+        matches(row),
+    ),
+    spaces: spaces.flatMap((space) => {
+      const children = (space.room.visible_rooms ?? [])
+        .map((link) => roomById.get(keyOf(link)))
+        .filter(
+          (row): row is NonNullable<typeof row> =>
+            !!row && parentByChild.get(row.key) === space.key,
+        )
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned))
+      const ownMatch = matches(space)
+      const visibleChildren = ownMatch ? children : children.filter(matches)
+      return ownMatch || visibleChildren.length > 0
+        ? [{ row: space, children: visibleChildren }]
+        : []
+    }),
+  }
+}
+
 export function matchesConversation(row: ConversationRow, query: string, kindLabel: string) {
   const directNames =
     row.kind === 'direct'

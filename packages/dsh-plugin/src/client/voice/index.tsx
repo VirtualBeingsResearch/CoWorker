@@ -21,6 +21,12 @@ type VoiceLabel =
   | 'joining'
   | 'joined'
   | 'joinBlocked'
+  | 'connectionInfo'
+  | 'participantCount'
+  | 'roster'
+  | 'microphoneLive'
+  | 'cameraLive'
+  | 'screenLive'
   | 'mediaOn'
   | 'mediaOff'
   | 'mediaStarting'
@@ -54,6 +60,7 @@ export interface VoiceRoomProps {
   canSpeak: boolean
   membershipNotice?: string
   textOverlay?: VoiceTextOverlayInput
+  onCallFailure?: (message: string) => void
   api: VoiceApi
   t: Translate
   iceServers?: readonly RTCIceServer[]
@@ -76,6 +83,7 @@ function VoiceRoomPanel({
   canSpeak,
   membershipNotice,
   textOverlay,
+  onCallFailure,
   api,
   t,
   iceServers = [],
@@ -145,8 +153,18 @@ function VoiceRoomPanel({
     setOutputId('')
     setInputFailed(false)
     setOutputFailed(false)
-    sessions.start(roomId, hostNodeId, identity, canSpeak, api, iceServers, setError, () =>
-      setOutputFailed(true),
+    sessions.start(
+      roomId,
+      hostNodeId,
+      identity,
+      canSpeak,
+      api,
+      iceServers,
+      (failure) => {
+        setError(failure)
+        onCallFailure?.(t(`voice.${failure}`))
+      },
+      () => setOutputFailed(true),
     )
   }
 
@@ -163,25 +181,21 @@ function VoiceRoomPanel({
         <div className="cwim-voice-heading">
           <div className="cwim-voice-title">
             <h3 id={title}>{t('voice.title')}</h3>
-            <span
-              role="status"
-              className="cwim-voice-state"
-              data-joined={Boolean(call && !call.joining)}
-            >
-              {call && t(call.joining ? 'voice.joining' : 'voice.joined')}
-            </span>
+            {call && <CallStatus call={call} t={t} />}
           </div>
-          <p className="cwim-voice-muted">
-            {t('voice.meshHelp', { count: String(MAX_PARTICIPANTS) })}
-          </p>
           {!call && (
             <p id={joinHint} className="cwim-voice-muted">
               {t(joinGuide)}
             </p>
           )}
+          <details className="cwim-voice-info">
+            <summary>{t('voice.connectionInfo')}</summary>
+            <p>{t('voice.meshHelp', { count: String(MAX_PARTICIPANTS) })}</p>
+          </details>
         </div>
         <div className="cwim-voice-actions">
           <Button
+            size="sm"
             variant={call ? 'danger' : 'primary'}
             disabled={!call && (!identity || !supported || joinDisabled)}
             aria-describedby={call ? undefined : joinHint}
@@ -190,7 +204,9 @@ function VoiceRoomPanel({
             {t(call ? 'voice.leave' : 'voice.join')}
           </Button>
           {textOverlay?.hidden && (
-            <Button onClick={textOverlay.openText}>{t('voice.openText')}</Button>
+            <Button size="sm" onClick={textOverlay.openText}>
+              {t('voice.openText')}
+            </Button>
           )}
         </div>
       </header>
@@ -248,18 +264,23 @@ function VoiceRoomPanel({
           )}
           {!call.peers.length && <p className="cwim-voice-muted">{t('voice.empty')}</p>}
           <div className="cwim-voice-stage">
-            <ul className="cwim-voice-participants">
-              {(call.preview.camera || call.preview.screen) && (
-                <li className="cwim-voice-tile">
-                  <strong>{t('voice.you')}</strong>
-                  {call.preview.camera && (
-                    <VideoTrack stream={call.preview.camera} label={t('voice.camera')} t={t} />
-                  )}
-                  {call.preview.screen && (
-                    <VideoTrack stream={call.preview.screen} label={t('voice.screen')} t={t} />
-                  )}
-                </li>
-              )}
+            <ul className="cwim-voice-participants" aria-label={t('voice.roster')}>
+              <li className="cwim-voice-tile">
+                <ParticipantStatus
+                  name={t('voice.you')}
+                  state={canSpeak && call.canSpeak ? undefined : t('voice.listenOnly')}
+                  muted={!call.preview.microphone}
+                  camera={!!call.preview.camera}
+                  screen={!!call.preview.screen}
+                  t={t}
+                />
+                {call.preview.camera && (
+                  <VideoTrack stream={call.preview.camera} label={t('voice.camera')} t={t} />
+                )}
+                {call.preview.screen && (
+                  <VideoTrack stream={call.preview.screen} label={t('voice.screen')} t={t} />
+                )}
+              </li>
               {session &&
                 call.peers.map((peer) => (
                   <PeerTile
@@ -275,6 +296,155 @@ function VoiceRoomPanel({
         </>
       )}
     </section>
+  )
+}
+
+function CallStatus({ call, t }: { call: CallSnapshot; t: Translate }) {
+  return (
+    <span role="status" className="cwim-voice-state" data-joined={!call.joining}>
+      {t(call.joining ? 'voice.joining' : 'voice.joined')}
+    </span>
+  )
+}
+
+export function VoiceCallBar({
+  sessions,
+  roomTitle,
+  canSpeak,
+  openRoom,
+  t,
+}: {
+  sessions: VoiceSessions
+  roomTitle: string
+  canSpeak: boolean
+  openRoom: () => void
+  t: (
+    key: `voice.${VoiceLabel}` | 'conversations.activeCall',
+    args?: Record<string, string>,
+  ) => string
+}) {
+  const snapshot = useSyncExternalStore(sessions.subscribe, sessions.getSnapshot)
+  if (!snapshot) return null
+  const { session, call } = snapshot
+  return (
+    <div className="cwim-voice-call-bar" role="group" aria-label={t('conversations.activeCall')}>
+      <div className="cwim-voice-call-summary">
+        <CallStatus call={call} t={t} />
+        {!call.joining && (
+          <span className="cwim-voice-muted">
+            {t('voice.participantCount', {
+              count: String(call.peers.length + 1),
+              limit: String(MAX_PARTICIPANTS),
+            })}
+          </span>
+        )}
+      </div>
+      <Button variant="ghost" size="sm" className="cwim-voice-call-room" onClick={openRoom}>
+        {t('conversations.activeCall')}
+        {' · '}
+        <bdi title={roomTitle}>{roomTitle}</bdi>
+      </Button>
+      <div className="cwim-voice-controls">
+        {canSpeak && call.canSpeak && (
+          <CaptureButton
+            kind="microphone"
+            size="sm"
+            t={t}
+            {...captureButtonState(call, 'microphone')}
+            toggle={() => void session.call.toggle('microphone')}
+          />
+        )}
+        <Button variant="danger" size="sm" onClick={() => sessions.leave(session)}>
+          {t('voice.leave')}
+        </Button>
+      </div>
+      {call.error && (
+        <p className="cwim-voice-error" role="alert">
+          {t(`voice.${call.error}`)}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function VoiceRoomRoster({
+  sessions,
+  roomId,
+  hostNodeId,
+  t,
+}: {
+  sessions: VoiceSessions
+  roomId: string
+  hostNodeId: string
+  t: Translate
+}) {
+  const getRoster = useCallback(() => {
+    const snapshot = sessions.getSnapshot()
+    if (
+      snapshot &&
+      !snapshot.call.joining &&
+      snapshot.session.call.roomId === roomId &&
+      snapshot.session.call.hostNodeId === hostNodeId
+    ) {
+      return snapshot.call
+    }
+  }, [sessions, roomId, hostNodeId])
+  const call = useSyncExternalStore(sessions.subscribe, getRoster)
+  if (!call) return null
+  return (
+    <ul className="cwim-voice-row-roster" aria-label={t('voice.roster')}>
+      <li>
+        <ParticipantStatus
+          name={t('voice.you')}
+          muted={!call.preview.microphone}
+          camera={!!call.preview.camera}
+          screen={!!call.preview.screen}
+          t={t}
+        />
+      </li>
+      {call.peers.map(({ presence, state }) => (
+        <li key={voiceKey(presence)}>
+          <ParticipantStatus
+            name={memberKey(presence.node_id, presence.actor_id)}
+            state={state === 'connected' ? undefined : t(`voice.${state}`)}
+            muted={presence.muted}
+            camera={presence.cam_on}
+            screen={presence.screen_sharing}
+            t={t}
+          />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function ParticipantStatus({
+  name,
+  state,
+  muted,
+  camera,
+  screen,
+  t,
+}: {
+  name: string
+  state?: string
+  muted: boolean
+  camera: boolean
+  screen: boolean
+  t: Translate
+}) {
+  return (
+    <div className="cwim-voice-participant">
+      <bdi className="cwim-voice-participant-name" title={name}>
+        {name}
+      </bdi>
+      <div className="cwim-voice-participant-state">
+        {state && <span>{state}</span>}
+        <span>{t(muted ? 'voice.muted' : 'voice.microphoneLive')}</span>
+        {camera && <span>{t('voice.cameraLive')}</span>}
+        {screen && <span>{t('voice.screenLive')}</span>}
+      </div>
+    </div>
   )
 }
 
@@ -297,20 +467,6 @@ function captureButtonState(call: CallSnapshot, kind: MediaKind) {
     disabled: call.joining || (!enabled && (Boolean(call.pending) || !captureAvailable(kind))),
     pending: call.pending === kind,
   }
-}
-
-export function CaptureMicrophone({ sessions, t }: { sessions: VoiceSessions; t: Translate }) {
-  const snapshot = useSyncExternalStore(sessions.subscribe, sessions.getSnapshot)
-  if (!snapshot?.call.canSpeak) return null
-  return (
-    <CaptureButton
-      kind="microphone"
-      size="sm"
-      t={t}
-      {...captureButtonState(snapshot.call, 'microphone')}
-      toggle={() => void snapshot.session.call.toggle('microphone')}
-    />
-  )
 }
 
 function CaptureButton({
@@ -337,6 +493,7 @@ function CaptureButton({
       onClick={() => {
         if (!disabled) toggle()
       }}
+      aria-label={t(captureLabels[kind])}
       aria-busy={pending || undefined}
       aria-pressed={enabled}
       aria-disabled={disabled || undefined}
@@ -367,9 +524,14 @@ function PeerTile({
   const { presence, state, streams } = peer
   return (
     <li className="cwim-voice-tile">
-      <strong>{memberKey(presence.node_id, presence.actor_id)}</strong>
-      <span className="cwim-voice-muted">{t(`voice.${state}`)}</span>
-      {presence.muted && <span className="cwim-voice-muted">{t('voice.muted')}</span>}
+      <ParticipantStatus
+        name={memberKey(presence.node_id, presence.actor_id)}
+        state={t(`voice.${state}`)}
+        muted={presence.muted}
+        camera={presence.cam_on}
+        screen={presence.screen_sharing}
+        t={t}
+      />
       <RemoteAudio stream={presence.muted ? undefined : streams.microphone} output={output} t={t} />
       {presence.cam_on && streams.camera && (
         <VideoTrack stream={streams.camera} label={t('voice.camera')} t={t} />

@@ -7,6 +7,7 @@ import {
 } from '../src/client/conversationPreferences.js'
 import {
   conversationRows,
+  conversationSections,
   dmKey,
   isRoomConversation,
   matchesConversation,
@@ -140,6 +141,53 @@ function rows(
 }
 
 describe('unified conversation list', () => {
+  it('groups joined child rooms by host-scoped links and preserves their Space in search', () => {
+    const group = room('primary')
+    group.parent_space = { host_node_id: 'owner-space', room_id: 'shared-id' }
+    const voice = room('remote', 'voice')
+    const other = room('unrelated', 'channel')
+    const links = [voice, group].map(({ host_node_id, room_id, kind, name }, order) => ({
+      host_node_id,
+      room_id,
+      kind: kind as 'voice' | 'group',
+      name,
+      order,
+      access_tags: [],
+      tag_match_mode: 'any' as const,
+    }))
+    const space = { ...room('owner-space', 'space'), name: 'Studio', visible_rooms: links }
+    const mirror = { ...room('another-space', 'space'), visible_rooms: [links[1]!] }
+    const projected = rows([other, mirror, group, space, voice])
+    const grouped = conversationSections(projected, () => true)
+    expect(grouped.direct).toHaveLength(2)
+    expect(grouped.rooms.map((row) => row.key)).toEqual([roomKey(keyOf(other))])
+    expect(grouped.spaces.find(({ row }) => row.key === roomKey(keyOf(mirror)))?.children).toEqual(
+      [],
+    )
+    expect(
+      grouped.spaces
+        .find(({ row }) => row.key === roomKey(keyOf(space)))
+        ?.children.map((row) => row.key),
+    ).toEqual([roomKey(keyOf(voice)), roomKey(keyOf(group))])
+    const filtered = conversationSections(projected, (row) => row.kind === 'voice')
+    expect(
+      filtered.spaces.map(({ row, children }) => [row.title, children.map((row) => row.kind)]),
+    ).toEqual([['Studio', ['voice']]])
+    expect(filtered.rooms).toEqual([])
+  })
+
+  it.each([
+    [0, 'Direct messages', 'Rooms in {name}'],
+    [1, '私聊', '{name} 的子房间'],
+  ] as const)(
+    'localizes the sidebar section and Space disclosure in locale %i',
+    (language, direct, disclosure) => {
+      const strings = conversationLocale(language)
+      expect(strings['conversations.sections.direct']).toBe(direct)
+      expect(strings['conversations.spaceChildren']).toBe(disclosure)
+    },
+  )
+
   it('merges peers and rooms with actor-specific previews, labels and host-scoped drafts', () => {
     const direct = {
       id: 'dm-1',

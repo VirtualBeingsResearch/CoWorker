@@ -78,7 +78,7 @@ import {
 } from './roomDm.js'
 import { useMessageExposure } from './messageExposure.js'
 import { useStickyMessageScroll } from './useStickyMessageScroll.js'
-import { CaptureMicrophone, type VoiceApi } from './voice/index.js'
+import { VoiceCallBar, VoiceRoomRoster, type VoiceApi } from './voice/index.js'
 import { VoiceSessions } from './voice/sessions.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
 import { WorkbenchPanel, createWorkbenchApi } from './workbench/index.js'
@@ -458,6 +458,7 @@ function ImWorkspace({
   setSecondary: (pane: SecondaryPane | 'chat') => void
 }) {
   const [query, setQuery] = useState('')
+  const notify = useToast()
   const [selection, setSelection] = useState('')
   const [mobileView, setMobileView] = useState<'list' | 'detail'>(() =>
     secondary && secondary !== 'chat' ? 'detail' : 'list',
@@ -598,7 +599,14 @@ function ImWorkspace({
     t,
     locale,
     renderVoice: (props) => (
-      <ConnectedVoiceRoom {...props} api={voiceApi} connection={api} t={t} sessions={voiceSessions} />
+      <ConnectedVoiceRoom
+        {...props}
+        api={voiceApi}
+        connection={api}
+        t={t}
+        sessions={voiceSessions}
+        onCallFailure={(message) => notify({ message })}
+      />
     ),
     renderAttachments: (props) => <RoomAttachments {...props} t={t} />,
     uploadAttachment: uploadRoomAttachment,
@@ -662,6 +670,8 @@ function ImWorkspace({
     const target =
       list?.querySelector<HTMLButtonElement>('.cwi-actions button[aria-current="page"]') ??
       list?.querySelector<HTMLButtonElement>('.cwi-row-button[aria-current="page"]') ??
+      list?.querySelector<HTMLButtonElement>('.cwi-space-toggle[data-current-child]') ??
+      (searchRef.current?.value.trim() ? searchRef.current : undefined) ??
       list?.querySelector<HTMLHeadingElement>('.cwi-list-title h1')
     target?.focus()
   }, [mobileView])
@@ -835,7 +845,7 @@ function ImWorkspace({
     }
   }
   const sendState = sendStates.get(selectedKey)
-  const activeVoiceRow = rows.find((row) => row.key === voiceKey)
+  const activeVoiceRow = rows.find((row) => row.key === voiceKey && row.kind === 'voice')
   const showCallBar = Boolean(activeVoice && activeVoiceRow)
   const renderedRooms = rows.filter(
     (row) =>
@@ -860,29 +870,6 @@ function ImWorkspace({
       data-has-call={showCallBar || undefined}
       aria-label={t('title')}
     >
-      {activeVoiceRow && activeVoice && (
-        <div className="cwi-call-bar" role="group" aria-label={t('conversations.activeCall')}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="cwi-action"
-            onClick={() => openConversation(activeVoiceRow.key)}
-          >
-            {t('conversations.activeCall')}
-            {' · '}
-            <bdi>{activeVoiceRow.title}</bdi>
-          </Button>
-          {canSpeakInCall && <CaptureMicrophone sessions={voiceSessions} t={t} />}
-          <Button
-            variant="danger"
-            size="sm"
-            className="cwim-voice-leave"
-            onClick={() => voiceSessions.leave(activeVoice)}
-          >
-            {t('voice.leave')}
-          </Button>
-        </div>
-      )}
       <ConversationList
         {...{
           rows,
@@ -897,6 +884,17 @@ function ImWorkspace({
           searchRef,
         }}
         selected={selectedKey}
+        callRoomKey={activeVoiceRow?.key}
+        callMembers={
+          activeVoiceRow?.kind === 'voice' ? (
+            <VoiceRoomRoster
+              sessions={voiceSessions}
+              roomId={activeVoiceRow.room.room_id}
+              hostNodeId={activeVoiceRow.room.host_node_id}
+              t={t}
+            />
+          ) : undefined
+        }
         select={(key) => {
           const row = rows.find((entry) => entry.key === key)
           if (row?.kind === 'room-dm') openPrivateChat(row.scope)
@@ -954,36 +952,38 @@ function ImWorkspace({
           {selected && !isRoomConversation(selected) ? (
             <section className="cwi-direct" aria-label={selected.title}>
               <header className="cwi-chat-header cwi-direct-header">
-                <ConversationAvatar {...selected} />
-                <div>
-                  <h2 ref={directHeadingRef} tabIndex={-1}>
-                    <bdi>{selected.title}</bdi>
-                  </h2>
-                  <p className="cwim-muted">
-                    {t(selected.kind === 'room-dm' ? 'rooms.dm.detail' : 'conversations.direct')}
-                    {(selected.kind === 'room-dm' || selected.subtitle !== selected.title) && (
-                      <>
-                        {' '}
-                        ·{' '}
-                        {selected.kind === 'room-dm' ? (
-                          <button
-                            type="button"
-                            className="cwi-action cwi-room-dm-source"
-                            aria-label={t('rooms.dm.back', { room: selected.subtitle })}
-                            onClick={() => {
-                              const key = roomKey(keyOf(selected.room))
-                              openConversation(key)
-                              setRoomShortcut({ key, pane: 'private' })
-                            }}
-                          >
+                <div className="cwi-chat-heading">
+                  <ConversationAvatar {...selected} />
+                  <div className="cwi-chat-identity">
+                    <h2 ref={directHeadingRef} tabIndex={-1}>
+                      <bdi>{selected.title}</bdi>
+                    </h2>
+                    <p className="cwim-muted">
+                      {t(selected.kind === 'room-dm' ? 'rooms.dm.detail' : 'conversations.direct')}
+                      {(selected.kind === 'room-dm' || selected.subtitle !== selected.title) && (
+                        <>
+                          {' '}
+                          ·{' '}
+                          {selected.kind === 'room-dm' ? (
+                            <button
+                              type="button"
+                              className="cwi-action cwi-room-dm-source"
+                              aria-label={t('rooms.dm.back', { room: selected.subtitle })}
+                              onClick={() => {
+                                const key = roomKey(keyOf(selected.room))
+                                openConversation(key)
+                                setRoomShortcut({ key, pane: 'private' })
+                              }}
+                            >
+                              <bdi>{selected.subtitle}</bdi>
+                            </button>
+                          ) : (
                             <bdi>{selected.subtitle}</bdi>
-                          </button>
-                        ) : (
-                          <bdi>{selected.subtitle}</bdi>
-                        )}
-                      </>
-                    )}
-                  </p>
+                          )}
+                        </>
+                      )}
+                    </p>
+                  </div>
                 </div>
               </header>
               <Conversation
@@ -1031,7 +1031,9 @@ function ImWorkspace({
             (row) =>
               isRoomConversation(row) && (
                 <div
-                  className={row.kind === 'group' ? 'cwr cwr-group-frame' : 'cwr'}
+                  className={
+                    row.kind === 'group' || row.kind === 'channel' ? 'cwr cwr-chat-frame' : 'cwr'
+                  }
                   key={row.key}
                   ref={keyOf(row.room) === exposedRoom ? roomNoticeSurface : undefined}
                   data-cwim-room-focus={row.kind === 'space' ? '' : undefined}
@@ -1155,6 +1157,17 @@ function ImWorkspace({
           </div>
         )}
       </MasterDetailPane>
+      {activeVoiceRow?.kind === 'voice' && activeVoice && (
+        <div className="cwi-call-bar">
+          <VoiceCallBar
+            sessions={voiceSessions}
+            roomTitle={activeVoiceRow.title}
+            canSpeak={canSpeakInCall}
+            openRoom={() => openConversation(activeVoiceRow.key)}
+            t={t}
+          />
+        </div>
+      )}
     </MasterDetailLayout>
   )
 }

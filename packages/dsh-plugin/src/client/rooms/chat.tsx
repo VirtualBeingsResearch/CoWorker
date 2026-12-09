@@ -1,7 +1,7 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { AttachmentItem, AttachmentStrip, MessageBubble } from '@coworker/ui/patterns'
 import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '@coworker/ui/primitives'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
 import { useStickyMessageScroll } from '../useStickyMessageScroll.js'
 import { messageAuthor, rosterHidden, rosterMembers, type ProfileSource } from './memberProfile.js'
@@ -58,6 +58,7 @@ type ComposerProps = ChatProps & {
   thread?: RoomMessage
   quote?: RoomMessage
   clearQuote: () => void
+  textareaRef?: RefObject<HTMLTextAreaElement>
 }
 const writablePost = (room: RoomView) =>
   !room.archived && room.kind !== 'space' && (room.post_policy === 'all' || room.role !== 'member')
@@ -69,15 +70,15 @@ export function Chat(props: ChatProps) {
   const { guards: guardComposition } = useCompositionGuard()
   const [threadId, setThread] = useState('')
   const [threadSending, setThreadSending] = useState(false)
-  const [quote, setQuote] = useState<RoomMessage>()
+  const [mainQuote, setMainQuote] = useState<RoomMessage>()
+  const [threadQuote, setThreadQuote] = useState<RoomMessage>()
   const [limit, setLimit] = useState(WINDOW_SIZE)
   const [searchExpanded, setSearchExpanded] = useState(false)
   const group = room.kind === 'group'
-  const showSearch = (group ? props.searchOpen : undefined) ?? searchExpanded
-  const setSearch = (open: boolean) => {
-    if (!group || props.searchOpen === undefined) setSearchExpanded(open)
-    if (group) props.onSearchOpenChange?.(open)
-  }
+  const channel = room.kind === 'channel'
+  const compactChat = group || channel
+  const showSearch = props.searchOpen ?? searchExpanded
+  const setSearch = props.onSearchOpenChange ?? setSearchExpanded
   const byId = useMemo(
     () => new Map(room.messages.map((message) => [message.message_id, message])),
     [room.messages],
@@ -90,13 +91,15 @@ export function Chat(props: ChatProps) {
     ? room.messages.filter((message) => message.thread_root_id === thread.message_id)
     : []
   const closeThread = useRef<HTMLButtonElement>(null)
-  const mainScroll = useStickyMessageScroll(room.messages.at(-1)?.message_id, {
+  const mainTextarea = useRef<HTMLTextAreaElement>(null)
+  const threadTextarea = useRef<HTMLTextAreaElement>(null)
+  const mainScroll = useStickyMessageScroll(roots.at(-1)?.message_id, {
     enabled: props.readVisible && (!group || !thread),
     threshold: 42,
-    windowSize: group ? limit : undefined,
+    windowSize: compactChat ? limit : undefined,
   })
   const threadScroll = useStickyMessageScroll(replies.at(-1)?.message_id, {
-    enabled: props.readVisible && group && Boolean(thread),
+    enabled: props.readVisible && compactChat && Boolean(thread),
     threshold: 42,
     viewKey: threadId,
   })
@@ -134,13 +137,13 @@ export function Chat(props: ChatProps) {
     })
   }
 
-  function cite(message: RoomMessage) {
-    setQuote(message)
-    if (group) {
-      const pane = thread ? '.cwr-group-thread' : '.cwr-group-main'
-      surface.current
-        ?.querySelector<HTMLTextAreaElement>(`${pane} .cwr-group-compose textarea`)
-        ?.focus({ preventScroll: true })
+  function cite(message: RoomMessage, inThread: boolean) {
+    if (inThread) {
+      setThreadQuote(message)
+      if (compactChat) threadTextarea.current?.focus({ preventScroll: true })
+    } else {
+      setMainQuote(message)
+      if (compactChat) mainTextarea.current?.focus({ preventScroll: true })
     }
   }
 
@@ -150,7 +153,7 @@ export function Chat(props: ChatProps) {
       className="cwr-load-older"
       onClick={() => {
         const previousFirst = shownRoots[0]?.message_id
-        if (group) {
+        if (compactChat) {
           mainScroll.rememberPrepend((node) => {
             if (previousFirst && roots.length <= limit + WINDOW_SIZE) {
               const focusable = Array.from(
@@ -170,8 +173,8 @@ export function Chat(props: ChatProps) {
   )
 
   return (
-    <div className={group ? 'cwr-group-chat' : 'cwr-stack'} ref={surface}>
-      {(!group || props.searchOpen === undefined) && (
+    <div className={compactChat ? 'cwr-chat' : 'cwr-stack'} ref={surface}>
+      {props.searchOpen === undefined && (
         <div className="cwr-row">
           <Button type="button" aria-expanded={showSearch} onClick={() => setSearch(!showSearch)}>
             {t('rooms.search.title')}
@@ -180,9 +183,9 @@ export function Chat(props: ChatProps) {
       )}
       {showSearch && (
         <div
-          className={group ? 'cwr-group-search' : undefined}
+          className={compactChat ? 'cwr-chat-search' : undefined}
           onKeyDown={
-            group
+            compactChat
               ? (event) => {
                   if (
                     event.key !== 'Escape' ||
@@ -198,18 +201,20 @@ export function Chat(props: ChatProps) {
         >
           <Search
             {...props}
-            close={group ? dismissSearch : undefined}
+            close={compactChat ? dismissSearch : undefined}
             canSelect={
-              group ? (message) => !threadSending && byId.has(message.message_id) : undefined
+              compactChat ? (message) => !threadSending && byId.has(message.message_id) : undefined
             }
             select={(message) => {
-              if (group) {
+              const nextThread = message.thread_root_id ?? ''
+              if (compactChat) {
                 mainScroll.setFollowing(false)
                 threadScroll.setFollowing(false)
+                if (nextThread !== threadId) setThreadQuote(undefined)
+                setSearch(false)
               }
               setLimit(roots.length)
-              setThread(message.thread_root_id ?? '')
-              if (group) setSearch(false)
+              setThread(nextThread)
               jumpToMessage(message.message_id)
             }}
           />
@@ -217,63 +222,63 @@ export function Chat(props: ChatProps) {
       )}
       <div
         className={
-          group
-            ? 'cwr-group-stage'
-            : room.kind === 'channel' && thread
-              ? 'cwr-channel-split'
+          channel && thread
+            ? 'cwr-chat-stage cwr-channel-split'
+            : compactChat
+              ? 'cwr-chat-stage'
               : 'cwr-stack'
         }
       >
-        <div className={group ? 'cwr-group-main' : 'cwr-stack'} hidden={group && Boolean(thread)}>
-          {!group && (
-            <h3 id={timelineLabel}>
-              {t(room.kind === 'channel' ? 'rooms.chat.posts' : 'rooms.chat.timeline')}
-            </h3>
-          )}
-          {!group && older}
+        <div
+          className={compactChat ? 'cwr-chat-main' : 'cwr-stack'}
+          hidden={group && Boolean(thread)}
+        >
+          {!compactChat && <h3 id={timelineLabel}>{t('rooms.chat.timeline')}</h3>}
+          {!compactChat && older}
           <div
             className={
-              room.kind === 'channel'
-                ? 'cwr-log cwr-channel-feed'
-                : group
-                  ? 'cwr-group-log'
-                  : 'cwr-log'
+              channel ? 'cwr-chat-log cwr-channel-feed' : group ? 'cwr-chat-log' : 'cwr-log'
             }
             role="log"
-            aria-label={group ? t('rooms.chat.timeline') : undefined}
-            aria-labelledby={group ? undefined : timelineLabel}
-            aria-relevant={group ? 'additions text' : undefined}
+            aria-label={
+              compactChat ? t(channel ? 'rooms.chat.posts' : 'rooms.chat.timeline') : undefined
+            }
+            aria-labelledby={compactChat ? undefined : timelineLabel}
+            aria-relevant={compactChat ? 'additions text' : undefined}
             tabIndex={0}
             ref={mainScroll.viewport}
             onScroll={mainScroll.onScroll}
           >
-            {group && older}
+            {compactChat && older}
             {!roots.length && (
               <EmptyState
                 message={t('rooms.chat.none')}
-                align={group ? 'center' : 'start'}
-                className={group ? 'cwr-group-empty' : undefined}
+                align={compactChat ? 'center' : 'start'}
+                className={compactChat ? 'cwr-chat-empty' : undefined}
               />
             )}
-            <ol className={group ? 'cwr-list cwr-group-messages' : 'cwr-list'}>
+            <ol className={compactChat ? 'cwr-list cwr-chat-messages' : 'cwr-list'}>
               {shownRoots.map((message) => (
                 <Message
                   key={message.message_id}
                   {...props}
                   message={message}
                   reply={message.reply_to_id ? byId.get(message.reply_to_id) : undefined}
+                  threadDisabled={channel && threadSending}
                   onThread={
                     room.allow_comments ||
                     room.messages.some((entry) => entry.thread_root_id === message.message_id)
                       ? () => {
+                          if (channel && threadSending) return
                           threadScroll.setFollowing(true)
                           setThread(message.message_id)
-                          setQuote(undefined)
+                          if (!channel) setMainQuote(undefined)
+                          setThreadQuote(undefined)
                           requestAnimationFrame(() => closeThread.current?.focus())
                         }
                       : undefined
                   }
-                  quote={writablePost(room) ? () => cite(message) : undefined}
+                  quote={writablePost(room) ? () => cite(message, false) : undefined}
                   replies={
                     room.messages.filter((entry) => entry.thread_root_id === message.message_id)
                       .length
@@ -286,23 +291,24 @@ export function Chat(props: ChatProps) {
             <Composer
               key={room.room_id}
               {...props}
-              quote={thread ? undefined : quote}
-              clearQuote={() => setQuote(undefined)}
+              quote={mainQuote}
+              clearQuote={() => setMainQuote(undefined)}
+              textareaRef={mainTextarea}
             />
           ) : !room.archived ? (
-            <p className="cwim-muted">
+            <p className="cwim-muted cwr-chat-notice">
               {t(room.allow_comments ? 'rooms.chat.adminOnly' : 'rooms.chat.commentsOff')}
             </p>
           ) : null}
         </div>
         {thread && (
           <section
-            className={group ? 'cwr-group-thread' : 'cwr-section cwr-channel-thread'}
+            className={compactChat ? 'cwr-chat-thread' : 'cwr-section'}
             aria-labelledby={threadLabel}
           >
-            <div className="cwr-row cwr-group-thread-header">
+            <div className="cwr-row cwr-chat-thread-header">
               <h3 id={threadLabel}>
-                {t(room.kind === 'channel' ? 'rooms.chat.commentThread' : 'rooms.chat.thread')}
+                {t(channel ? 'rooms.chat.commentThread' : 'rooms.chat.thread')}
               </h3>
               <Button
                 type="button"
@@ -310,7 +316,7 @@ export function Chat(props: ChatProps) {
                 disabled={threadSending}
                 onClick={() => {
                   setThread('')
-                  setQuote(undefined)
+                  setThreadQuote(undefined)
                   jumpToMessage(thread.message_id)
                 }}
               >
@@ -318,21 +324,25 @@ export function Chat(props: ChatProps) {
               </Button>
             </div>
             <div
-              className={group ? 'cwr-group-log' : undefined}
-              role={group ? 'log' : undefined}
-              aria-labelledby={group ? threadLabel : undefined}
-              tabIndex={group ? 0 : undefined}
-              ref={group ? threadScroll.viewport : undefined}
-              onScroll={group ? threadScroll.onScroll : undefined}
+              className={compactChat ? 'cwr-chat-log' : undefined}
+              role={compactChat ? 'log' : undefined}
+              aria-labelledby={compactChat ? threadLabel : undefined}
+              tabIndex={compactChat ? 0 : undefined}
+              ref={compactChat ? threadScroll.viewport : undefined}
+              onScroll={compactChat ? threadScroll.onScroll : undefined}
             >
-              <ol className={group ? 'cwr-list cwr-group-messages' : 'cwr-list'}>
+              <ol className={compactChat ? 'cwr-list cwr-chat-messages' : 'cwr-list'}>
                 {[thread, ...replies].map((message) => (
                   <Message
                     key={message.message_id}
                     {...props}
                     message={message}
                     reply={message.reply_to_id ? byId.get(message.reply_to_id) : undefined}
-                    quote={room.allow_comments && !room.archived ? () => cite(message) : undefined}
+                    quote={
+                      room.allow_comments && !room.archived && !thread.recalled_at
+                        ? () => cite(message, true)
+                        : undefined
+                    }
                   />
                 ))}
               </ol>
@@ -346,11 +356,12 @@ export function Chat(props: ChatProps) {
                   setThreadSending(sending)
                   props.trackSend(sending)
                 }}
-                quote={quote}
-                clearQuote={() => setQuote(undefined)}
+                quote={threadQuote}
+                clearQuote={() => setThreadQuote(undefined)}
+                textareaRef={threadTextarea}
               />
             ) : !room.archived ? (
-              <p className="cwim-muted">{t('rooms.chat.commentsOff')}</p>
+              <p className="cwim-muted cwr-chat-notice">{t('rooms.chat.commentsOff')}</p>
             ) : null}
           </section>
         )}
@@ -372,6 +383,7 @@ function Composer({
   setDraft,
   trackSend,
   ownId,
+  textareaRef,
 }: ComposerProps) {
   const members = rosterMembers(room, ownId)
   const draftKey = thread ? threadKey(keyOf(room), thread.message_id) : roomKey(keyOf(room))
@@ -383,15 +395,20 @@ function Composer({
   const [attachmentError, setAttachmentError] = useState(false)
   const op = useOperation(t)
   const prepared = useRef(new Map<File, string>())
-  const group = room.kind === 'group'
+  const channel = room.kind === 'channel'
+  const compactChat = channel || room.kind === 'group'
+  const messageLabel = t(
+    channel ? (thread ? 'rooms.chat.comment' : 'rooms.chat.postContent') : 'rooms.chat.message',
+  )
   const fileInput = useRef<HTMLInputElement>(null)
   const oversize = files.some(({ file }) => file.size > room.max_attachment_bytes)
   const textarea = (
     <Textarea
+      ref={textareaRef}
       dir="auto"
-      rows={group ? 2 : 3}
-      aria-label={group ? t('rooms.chat.message') : undefined}
-      placeholder={group ? t('rooms.chat.message') : undefined}
+      rows={compactChat ? 2 : 3}
+      aria-label={compactChat ? messageLabel : undefined}
+      placeholder={compactChat ? messageLabel : undefined}
       maxLength={8000}
       value={content}
       readOnly={op.pending}
@@ -400,7 +417,7 @@ function Composer({
   )
   const mentionPicker = members.length > 0 && (
     <details>
-      <summary className={group ? 'cwr-summary-action' : undefined}>
+      <summary className={compactChat ? 'cwr-summary-action' : undefined}>
         {t('rooms.chat.mentions')}
       </summary>
       <ChoiceChecklist
@@ -428,7 +445,7 @@ function Composer({
     <input
       type="file"
       ref={fileInput}
-      hidden={group}
+      hidden={compactChat}
       aria-label={t('rooms.chat.attach')}
       multiple
       disabled={op.pending}
@@ -446,7 +463,7 @@ function Composer({
     <Button
       type="submit"
       variant="primary"
-      className={group ? 'cwr-group-send' : undefined}
+      className={compactChat ? 'cwr-chat-send' : undefined}
       disabled={op.pending || oversize || (!content.trim() && !files.length)}
     >
       {t(
@@ -460,7 +477,7 @@ function Composer({
   )
   return (
     <form
-      className={group ? 'cwr-group-compose' : 'cwr-card cwr-stack'}
+      className={compactChat ? 'cwr-chat-compose' : 'cwr-card cwr-stack'}
       onSubmit={(event) => {
         event.preventDefault()
         if ((!content.trim() && !files.length) || oversize) return
@@ -516,17 +533,17 @@ function Composer({
       }}
     >
       {quote && (
-        <div className={group ? 'cwr-row cwr-group-citing' : 'cwr-row'}>
+        <div className={compactChat ? 'cwr-row cwr-chat-citing' : 'cwr-row'}>
           <p>{t('rooms.chat.citing', { member: author(quote) })}</p>
           <Button type="button" onClick={clearQuote}>
             {t('rooms.cancel')}
           </Button>
         </div>
       )}
-      {group ? (
-        <div className="cwim-composer-surface cwr-group-entry">
+      {compactChat ? (
+        <div className="cwim-composer-surface cwr-chat-entry">
           {textarea}
-          <div className="cwim-composer-actions cwr-row cwr-group-tools">
+          <div className="cwim-composer-actions cwr-row cwr-chat-tools">
             {mayAttach && (
               <>
                 {attachmentInput}
@@ -545,7 +562,7 @@ function Composer({
         </div>
       ) : (
         <>
-          <Label title={t('rooms.chat.message')}>{textarea}</Label>
+          <Label title={messageLabel}>{textarea}</Label>
           {mentionPicker}
           {mayAttach && <Label title={t('rooms.chat.attach')}>{attachmentInput}</Label>}
         </>
@@ -579,7 +596,7 @@ function Composer({
           {t('rooms.err.attach')}
         </p>
       )}
-      {!group && sendButton}
+      {!compactChat && sendButton}
       {!attachmentError && <Feedback text={op.feedback} />}
     </form>
   )
@@ -589,6 +606,7 @@ function Message({
   message,
   reply,
   onThread,
+  threadDisabled,
   quote,
   replies,
   ...props
@@ -596,6 +614,7 @@ function Message({
   message: RoomMessage
   reply?: RoomMessage
   onThread?: () => void
+  threadDisabled?: boolean
   quote?: () => void
   replies?: number
 }) {
@@ -638,7 +657,7 @@ function Message({
         )
       })}
       {onThread && (
-        <Button type="button" onClick={onThread}>
+        <Button type="button" disabled={threadDisabled} onClick={onThread}>
           {t(room.kind === 'channel' ? 'rooms.chat.comments' : 'rooms.chat.replies', {
             count: replies ?? 0,
           })}
@@ -888,15 +907,15 @@ function Search({
   const members = rosterMembers(room, ownId)
   const [results, setResults] = useState<RoomMessage[]>()
   const query = useRef<HTMLInputElement>(null)
-  const group = room.kind === 'group'
+  const autofocus = room.kind === 'group' || room.kind === 'channel'
   useEffect(() => {
-    if (group) query.current?.focus({ preventScroll: true })
-  }, [group])
+    if (autofocus) query.current?.focus({ preventScroll: true })
+  }, [autofocus])
   const op = useOperation(t)
   return (
     <RoomSection title={t('rooms.search.title')}>
       {close && (
-        <Button type="button" className="cwr-group-search-close" onClick={close}>
+        <Button type="button" className="cwr-chat-search-close" onClick={close}>
           {t('rooms.close')}
         </Button>
       )}
