@@ -20,13 +20,13 @@ export function MenusSection() {
   const floatingTrigger = useRef<HTMLButtonElement>(null);
   const portal = usePortalContainer(null);
 
-  // Esc 关闭时浏览器焦点仍在原处附近，还给触发器；Tab 关闭时浏览器已经移焦，
-  // 再抢回去会打断用户的 Tab 顺序。
-  function dismiss(reason: 'escape' | 'tab') {
+  // Esc 关闭时浏览器焦点仍在原处附近，还给触发器；Tab 与外点关闭时焦点已经
+  // 离开或从未进入菜单，再抢回去会打断用户。
+  function dismiss(reason: 'escape' | 'tab' | 'outside') {
     setOpen(false);
     if (reason === 'escape') trigger.current?.focus();
   }
-  function dismissFloating(reason: 'escape' | 'tab') {
+  function dismissFloating(reason: 'escape' | 'tab' | 'outside') {
     setFloating(false);
     if (reason === 'escape') floatingTrigger.current?.focus();
   }
@@ -50,8 +50,8 @@ export function MenusSection() {
       <Demo
         title={['Menu 行菜单', 'Row menu']}
         caption={[
-          'Esc 或 Tab 关闭，方向键在可用行之间移动并跳过禁用行；关闭后仅 Esc 把焦点还给触发器。',
-          'Escape and Tab dismiss; arrows move between enabled rows and skip disabled ones; only Escape returns focus to the trigger.',
+          'Esc、Tab 或点击菜单和触发器之外的区域关闭，方向键在可用行之间移动并跳过禁用行；关闭后仅 Esc 把焦点还给触发器。',
+          'Escape, Tab, or a press outside the menu and its trigger dismisses; arrows move between enabled rows and skip disabled ones; only Escape returns focus to the trigger.',
         ]}
       >
         <Row>
@@ -61,7 +61,7 @@ export function MenusSection() {
               aria-label={text('会话操作')}
               aria-haspopup="menu"
               aria-expanded={open}
-              onClick={() => setOpen(true)}
+              onClick={() => setOpen((value) => !value)}
             >
               <MoreHorizontal size={15} />
             </IconButton>
@@ -92,7 +92,7 @@ export function MenusSection() {
           size="sm"
           aria-haspopup="menu"
           aria-expanded={floating}
-          onClick={() => setFloating(true)}
+          onClick={() => setFloating((value) => !value)}
         >
           {text('从底部展开菜单', 'Open near the bottom')}
         </Button>

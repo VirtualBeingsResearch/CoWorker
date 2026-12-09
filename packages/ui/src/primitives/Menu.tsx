@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { useCompositionGuard } from '../hooks/keyboard-composition.js'
+import { observeOutsideDismiss } from '../hooks/outsideDismiss.js'
 import { useAnchoredPopup } from '../hooks/anchoredPopup.js'
 import positionCss from '../hooks/anchoredPopup.module.css'
 import { Button, type ButtonProps } from './Button.js'
@@ -20,7 +21,7 @@ export type MenuHandle = { focus: (edge?: Edge) => void }
 
 type MenuProps = Omit<ComponentPropsWithoutRef<'div'>, 'onKeyDown' | 'role'> & {
   initialFocus?: Edge | false
-  onDismiss: (reason: 'escape' | 'tab') => void
+  onDismiss: (reason: 'escape' | 'tab' | 'outside') => void
   /** Portal target. A floating menu also needs `anchor` for placement. */
   container?: HTMLElement
   /** Trigger the floating menu aligns to and escapes clipping with. */
@@ -39,7 +40,9 @@ function menuRows(menu: HTMLDivElement) {
 /** An inline action menu; pass `container` + `anchor` to float it beside a trigger
     and escape clipped layouts. The caller owns the trigger, mount point, and focus
     after dismissal: restore trigger focus for 'escape'; after 'tab' the browser has
-    already moved focus, so do not steal it back. */
+    already moved focus, so do not steal it back. A pointer press or focus move
+    outside the menu and its anchor dismisses with 'outside', which like 'tab'
+    must not grab focus back. */
 export const Menu = forwardRef<MenuHandle, MenuProps>(function Menu(
   { initialFocus = 'first', onDismiss, className, container, anchor, ...props },
   ref,
@@ -62,6 +65,17 @@ export const Menu = forwardRef<MenuHandle, MenuProps>(function Menu(
     rows[edge === 'first' ? 0 : rows.length - 1]?.focus()
   }, [])
   useImperativeHandle(ref, () => ({ focus }), [focus])
+  const onDismissRef = useRef(onDismiss)
+  onDismissRef.current = onDismiss
+  useEffect(() => {
+    const owner = menu.current?.ownerDocument
+    if (!owner) return
+    const observer = observeOutsideDismiss(owner, {
+      surfaces: () => [menu.current, anchorRef.current],
+      onDismiss: () => onDismissRef.current('outside'),
+    })
+    return observer.dispose
+  }, [])
   useEffect(() => {
     if (initialFocus) focus(initialFocus)
   }, [focus, initialFocus])

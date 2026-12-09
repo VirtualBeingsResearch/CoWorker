@@ -5,6 +5,7 @@ import { SegmentedTabs, SegmentedTabPanel } from '../src/primitives/SegmentedTab
 import { SearchField } from '../src/primitives/SearchField.js'
 import { SettingsRow } from '../src/patterns/Settings.js'
 import { observeComposition } from '../src/hooks/keyboard-composition.js'
+import { observeOutsideDismiss } from '../src/hooks/outsideDismiss.js'
 
 type Handler = (event: never) => void
 
@@ -234,5 +235,40 @@ describe('decorated SearchField markup', () => {
       }),
     )
     expect(html).toContain('<button')
+  })
+})
+
+describe('outside dismissal', () => {
+  it('dismisses when a press or focus lands outside the surfaces only', () => {
+    const document = fakeDocument()
+    const menu = {} as Node
+    const anchor = {} as Node
+    const onDismiss = vi.fn()
+    const observer = observeOutsideDismiss(document as unknown as Document, {
+      surfaces: () => [menu, anchor],
+      onDismiss,
+    })
+    document.dispatch('pointerdown', { composedPath: () => [anchor, menu] })
+    document.dispatch('focusin', { composedPath: () => [menu] })
+    expect(onDismiss).not.toHaveBeenCalled()
+    document.dispatch('pointerdown', { composedPath: () => [{}, document] })
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    document.dispatch('focusin', { composedPath: () => [{}, document] })
+    expect(onDismiss).toHaveBeenCalledTimes(2)
+    observer.dispose()
+    document.dispatch('pointerdown', { composedPath: () => [{}, document] })
+    expect(onDismiss).toHaveBeenCalledTimes(2)
+  })
+
+  it('dismisses when no surface exists, such as an inline menu without an anchor', () => {
+    const document = fakeDocument()
+    const onDismiss = vi.fn()
+    const observer = observeOutsideDismiss(document as unknown as Document, {
+      surfaces: () => [null, undefined],
+      onDismiss,
+    })
+    document.dispatch('pointerdown', { composedPath: () => [{}, document] })
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+    observer.dispose()
   })
 })
