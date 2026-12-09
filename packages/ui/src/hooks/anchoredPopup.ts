@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, type RefObject } from 'react'
 import {
   resolveSelectMenuLeft,
   resolveSelectMenuPlacement,
-  SELECT_MENU_MARGIN,
+  resolveSelectMenuWidth,
 } from '../primitives/selectMenu.js'
 
 type ElementRef = RefObject<HTMLElement | null>
@@ -12,6 +12,8 @@ type AnchoredPopup = {
   surfaceRef: ElementRef
   /** Omit when the surface itself scrolls. */
   listRef?: ElementRef
+  /** Width floor for the menu, e.g. so a search field fits a narrow trigger. */
+  minMenuWidth?: number
   content: unknown
   onAnchorClipped?: () => void
 }
@@ -42,6 +44,7 @@ export function useAnchoredPopup({
   anchorRef,
   surfaceRef,
   listRef,
+  minMenuWidth,
   content,
   onAnchorClipped,
 }: AnchoredPopup) {
@@ -57,7 +60,11 @@ export function useAnchoredPopup({
     const offsetTop = viewport?.offsetTop ?? 0
     const width = viewport?.width ?? view.innerWidth
     const height = viewport?.height ?? view.innerHeight
-    const menuWidth = Math.max(0, Math.min(bounds.width, width - SELECT_MENU_MARGIN * 2))
+    const menuWidth = resolveSelectMenuWidth({
+      anchorWidth: bounds.width,
+      viewportWidth: width,
+      minWidth: minMenuWidth,
+    })
     // Apply a changed width before reading wrapped rows. Geometry stays on this surface.
     setPixels(surface, '--cw-popup-width', menuWidth)
     const list = listRef?.current
@@ -91,7 +98,7 @@ export function useAnchoredPopup({
       Math.min(vertical.maxHeight, list ? visibleHeight : heightCap),
     )
     if (!surface.hasAttribute('data-cw-positioned')) surface.setAttribute('data-cw-positioned', '')
-  }, [anchorRef, surfaceRef, listRef])
+  }, [anchorRef, surfaceRef, listRef, minMenuWidth])
 
   // A filtered list can change scrollHeight without changing the capped border box.
   useLayoutEffect(() => {

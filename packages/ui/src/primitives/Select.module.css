@@ -23,6 +23,8 @@
   font-size: var(--cw-text-sm);
   font-weight: 500;
   text-overflow: ellipsis;
+  /* A readOnly input still blinks a caret when focused; the trigger never edits text. */
+  caret-color: transparent;
   cursor: pointer;
 }
 
@@ -123,13 +125,23 @@
   box-sizing: border-box;
   inline-size: 100%;
   min-block-size: var(--cw-control-md);
-  padding-inline: 8px;
+  padding: 6px 10px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
   border-radius: var(--cw-radius-md);
   corner-shape: var(--cw-corner-shape);
   background: var(--cw-alias-field);
   color: var(--cw-alias-text);
   font: inherit;
+  line-height: 1.5;
+}
+.search::placeholder {
+  color: var(--cw-alias-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search::-webkit-search-cancel-button {
+  appearance: none;
+  display: none;
 }
 @media (pointer: coarse) {
   .root > .trigger,

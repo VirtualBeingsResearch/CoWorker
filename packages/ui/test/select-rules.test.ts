@@ -7,6 +7,8 @@ import {
   moveSelectIndex,
   resolveSelectMenuLeft,
   resolveSelectMenuPlacement,
+  resolveSelectMenuWidth,
+  SELECT_MENU_MARGIN,
 } from '../src/primitives/selectMenu.js'
 import { filterEditableComboboxOptions } from '../src/primitives/comboboxOptions.js'
 
@@ -71,6 +73,21 @@ describe('select menu rules', () => {
     expect(resolveSelectMenuLeft({ anchorLeft: 40, menuWidth: 200, viewportWidth: 800 })).toBe(40)
     expect(resolveSelectMenuLeft({ anchorLeft: 700, menuWidth: 200, viewportWidth: 800 })).toBe(592)
     expect(resolveSelectMenuLeft({ anchorLeft: 2, menuWidth: 200, viewportWidth: 800 })).toBe(8)
+  })
+
+  it('follows the anchor width, caps at the viewport margin, and honors the search minimum', () => {
+    expect(resolveSelectMenuWidth({ anchorWidth: 90, viewportWidth: 800 })).toBe(90)
+    expect(resolveSelectMenuWidth({ anchorWidth: 1200, viewportWidth: 800 })).toBe(
+      800 - SELECT_MENU_MARGIN * 2,
+    )
+    expect(resolveSelectMenuWidth({ anchorWidth: 90, viewportWidth: 800, minWidth: 224 })).toBe(224)
+    expect(resolveSelectMenuWidth({ anchorWidth: 400, viewportWidth: 800, minWidth: 224 })).toBe(
+      400,
+    )
+    expect(resolveSelectMenuWidth({ anchorWidth: 90, viewportWidth: 200, minWidth: 224 })).toBe(
+      200 - SELECT_MENU_MARGIN * 2,
+    )
+    expect(resolveSelectMenuWidth({ anchorWidth: 0, viewportWidth: 800 })).toBe(0)
   })
 
   it('flattens groups in menu order and detects group entries', () => {

@@ -105,3 +105,20 @@ export function resolveSelectMenuLeft(input: {
   const rightmost = input.viewportWidth - SELECT_MENU_MARGIN - input.menuWidth
   return Math.max(SELECT_MENU_MARGIN, Math.min(input.anchorLeft, rightmost))
 }
+
+/** Narrow anchors still grow a searchable menu wide enough for its field. */
+export const SELECT_SEARCH_MIN_WIDTH = 224
+
+/**
+ * Menu width for a select menu anchored to the trigger, in viewport pixels:
+ * the anchor's width, grown to `minWidth` when a search field needs room
+ * beyond a narrow trigger's label, but never past the viewport margins.
+ */
+export function resolveSelectMenuWidth(input: {
+  anchorWidth: number
+  viewportWidth: number
+  minWidth?: number
+}): number {
+  const widthCap = Math.max(0, input.viewportWidth - SELECT_MENU_MARGIN * 2)
+  return Math.min(Math.max(input.anchorWidth, input.minWidth ?? 0), widthCap)
+}

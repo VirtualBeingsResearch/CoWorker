@@ -22,6 +22,7 @@ import {
   flattenSelectEntries,
   isSelectOptionGroup,
   moveSelectIndex,
+  SELECT_SEARCH_MIN_WIDTH,
   type SelectEntry,
   type SelectOption,
 } from './selectMenu.js'
@@ -235,6 +236,7 @@ export function Select({
     anchorRef: root,
     surfaceRef: popup,
     listRef: listbox,
+    minMenuWidth: search ? SELECT_SEARCH_MIN_WIDTH : undefined,
     content: visibleChoices.length,
     onAnchorClipped: close,
   })
