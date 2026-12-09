@@ -16,7 +16,9 @@ function panelId(tabsId: string, value: string) {
   return `${tabsId}-panel-${value}`
 }
 
-/** A labeled tablist with one Tab stop and page-controlled selection. */
+/** A labeled tablist with one Tab stop and page-controlled selection. Caller classes
+    merge with zero-specificity defaults; the selected button also carries an `active`
+    class for page CSS. */
 export function SegmentedTabs<Value extends string>({
   tabsId,
   options,
@@ -38,7 +40,9 @@ export function SegmentedTabs<Value extends string>({
   const { guards: guardComposition } = useCompositionGuard(list)
   const [focused, setFocused] = useState<Value>()
   const enabled = options.filter((option) => !option.disabled)
-  const entry = enabled.find((option) => option.value === (focused ?? value)) ?? enabled[0]
+  // Keep a Tab stop and a readable selection even when every option is disabled.
+  const entry =
+    enabled.find((option) => option.value === (focused ?? value)) ?? enabled[0] ?? options[0]
 
   function activate(next: Value) {
     if (next !== value) onChange(next)
@@ -76,7 +80,7 @@ export function SegmentedTabs<Value extends string>({
   return (
     <div
       ref={list}
-      className={className ?? css.tabs}
+      className={[css.tabs, className].filter(Boolean).join(' ')}
       role="tablist"
       aria-label={label}
       onBlur={(event) => {

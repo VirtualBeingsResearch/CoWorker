@@ -59,8 +59,8 @@ export function SelectsSection() {
       <Demo
         title={['长列表搜索', 'Searchable long list']}
         caption={[
-          'search 属性在弹出层内加入搜索框，文案由调用方本地化。',
-          'The search prop adds a search field inside the popup with caller-localized copy.',
+          'search 属性在弹出层内加入搜索框（Esc 先清查询再关闭）；关闭状态下触发器仍支持按字母跳转。',
+          'The search prop adds a search field inside the popup (Escape clears the query first, then closes); the closed trigger still supports type-ahead.',
         ]}
       >
         <Select

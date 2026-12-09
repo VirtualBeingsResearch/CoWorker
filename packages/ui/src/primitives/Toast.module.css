@@ -4,7 +4,9 @@
   inset-inline: 12px;
   inset-block-end: max(16px, env(safe-area-inset-bottom));
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   pointer-events: none;
 }
 
@@ -20,4 +22,11 @@
   box-shadow: var(--cw-elevation-overlay);
   font-size: var(--cw-text-sm);
   line-height: 1.45;
+}
+
+/* Anchored toasts float beside their triggering element instead of the shared
+   bottom viewport. useHintPosition supplies top/left/maxHeight/visibility. */
+.anchored {
+  position: fixed;
+  z-index: 75;
 }

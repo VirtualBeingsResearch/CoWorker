@@ -23,9 +23,15 @@
   --cw-alias-border: var(--dsw-alias-border-l2, GrayText);
   --cw-alias-hover: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2, Field));
   --cw-alias-selected: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-bg-layer-3, Field));
-  --cw-alias-accent: var(--dsw-alias-brand-primary, LinkText);
-  --cw-alias-state-business-primary: var(--dsw-alias-state-business-primary, var(--cw-alias-accent));
-  --cw-alias-on-accent: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-label-on-color, HighlightText));
+  --cw-alias-accent: var(--dsw-alias-state-business-primary, LinkText);
+  --cw-alias-state-business-primary: var(
+    --dsw-alias-state-business-primary,
+    var(--cw-alias-accent)
+  );
+  --cw-alias-on-accent: var(
+    --dsw-alias-label-primary-foreground,
+    var(--dsw-alias-label-on-color, HighlightText)
+  );
   --cw-alias-danger: var(--dsw-alias-state-error-primary, CanvasText);
   --cw-alias-status-success: var(--dsw-alias-state-success-primary, var(--cw-alias-text));
   --cw-alias-status-warning: var(--dsw-alias-state-warn-primary, var(--cw-alias-text));
@@ -34,6 +40,10 @@
   --cw-alias-card-fill: var(--dsw-alias-settings-card-fill, var(--cw-alias-panel));
   --cw-alias-action-fill: var(--dsw-alias-button-primary-fill, Highlight);
   --cw-alias-action-hover: var(--dsw-alias-button-primary-hover, var(--cw-alias-action-fill));
+  /* Accent follows the host's interactive blue (state-business-primary): the
+     host's brand-primary is its monochrome primary-button fill, which
+     --cw-alias-action-fill already carries. Web and DSH then agree that accent
+     means the interactive blue while primary buttons keep the host signature. */
   --cw-alias-peach: color-mix(in srgb, var(--cw-alias-danger) 55%, var(--cw-alias-accent));
   --cw-alias-lavender: color-mix(in srgb, var(--cw-alias-accent) 55%, var(--cw-alias-text));
   --cw-alias-sky: color-mix(in srgb, var(--cw-alias-accent) 60%, var(--cw-alias-panel));
@@ -41,10 +51,22 @@
   --cw-alias-on-lime: var(--cw-alias-on-accent);
   --cw-alias-amber: var(--cw-alias-status-warning);
   --cw-alias-teal: color-mix(in srgb, var(--cw-alias-status-success) 70%, var(--cw-alias-accent));
-  --cw-alias-chart-summary: color-mix(in srgb, var(--cw-alias-accent) 45%, var(--cw-alias-status-success));
+  --cw-alias-chart-summary: color-mix(
+    in srgb,
+    var(--cw-alias-accent) 45%,
+    var(--cw-alias-status-success)
+  );
   --cw-alias-chart-vision: color-mix(in srgb, var(--cw-alias-accent) 70%, var(--cw-alias-panel));
-  --cw-alias-chart-bubble: color-mix(in srgb, var(--cw-alias-accent) 55%, var(--cw-alias-status-success));
-  --cw-alias-chart-subconscious: color-mix(in srgb, var(--cw-alias-accent) 35%, var(--cw-alias-text));
+  --cw-alias-chart-bubble: color-mix(
+    in srgb,
+    var(--cw-alias-accent) 55%,
+    var(--cw-alias-status-success)
+  );
+  --cw-alias-chart-subconscious: color-mix(
+    in srgb,
+    var(--cw-alias-accent) 35%,
+    var(--cw-alias-text)
+  );
   --cw-alias-chart-long-term: color-mix(in srgb, var(--cw-alias-accent) 50%, var(--cw-alias-muted));
   --cw-alias-chart-mem0: color-mix(in srgb, var(--cw-alias-lavender) 70%, var(--cw-alias-text));
   --cw-alias-chart-unknown: var(--cw-alias-muted);
@@ -54,7 +76,11 @@
   --cw-alias-cube-cream: var(--cw-alias-panel);
   --cw-alias-cube-yellow: var(--cw-alias-status-warning);
   --cw-alias-cube-red: var(--cw-alias-danger);
-  --cw-alias-cube-orange: color-mix(in srgb, var(--cw-alias-status-warning) 60%, var(--cw-alias-danger));
+  --cw-alias-cube-orange: color-mix(
+    in srgb,
+    var(--cw-alias-status-warning) 60%,
+    var(--cw-alias-danger)
+  );
   --cw-alias-cube-green: var(--cw-alias-status-success);
   --cw-alias-cube-blue: color-mix(in srgb, var(--cw-alias-accent) 65%, var(--cw-alias-panel));
   --cw-alias-qr-paper: var(--cw-alias-panel);

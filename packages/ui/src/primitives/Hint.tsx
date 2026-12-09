@@ -26,6 +26,7 @@ type TooltipTrigger = PointerHandlers & {
   onFocus: (event: FocusEvent<HTMLElement>) => void
   onBlur: () => void
   onClick: () => void
+  onPointerDown: (event: PointerEvent<HTMLElement>) => void
 }
 
 function useHint() {
@@ -86,6 +87,22 @@ export function Tooltip({
 }) {
   const hint = useHint()
   const focused = useRef(false)
+  const pointerKind = useRef<string>('')
+  const { anchor, close, panel } = hint
+  // Touch has no hover: without this, tap never opens and the click handler
+  // would only ever dismiss. A tap toggles; a tap outside closes.
+  useEffect(() => {
+    if (!hint.open) return
+    const document = anchor.current?.ownerDocument
+    function outside(event: globalThis.PointerEvent) {
+      const paths = event.composedPath()
+      if (anchor.current && paths.includes(anchor.current)) return
+      if (panel.current && paths.includes(panel.current)) return
+      close()
+    }
+    document?.addEventListener('pointerdown', outside)
+    return () => document?.removeEventListener('pointerdown', outside)
+  }, [anchor, close, hint.open, panel])
   const panelHover: PointerHandlers = {
     onPointerEnter: (event) => {
       if (event.pointerType === 'touch') return
@@ -114,7 +131,18 @@ export function Tooltip({
           focused.current = false
           if (!hint.hovered.current) hint.close()
         },
-        onClick: () => hint.close(),
+        onClick: () => {
+          if (pointerKind.current === 'touch') {
+            hint.cancelTimer()
+            if (hint.open) hint.close()
+            else hint.setOpen(true)
+            return
+          }
+          hint.close()
+        },
+        onPointerDown: (event) => {
+          pointerKind.current = event.pointerType
+        },
         onPointerEnter: (event) => {
           panelHover.onPointerEnter(event)
           if (event.pointerType !== 'touch') {

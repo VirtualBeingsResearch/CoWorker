@@ -25,7 +25,9 @@ export function Modal({
     element.showModal()
     initialFocus?.current?.focus({ preventScroll: true })
     return () => element.close()
-  }, [initialFocus])
+    // Mount-to-open contract: refs are stable, and a fresh ref object must not
+    // close and reopen the dialog mid-session.
+  }, [])
 
   return (
     <dialog

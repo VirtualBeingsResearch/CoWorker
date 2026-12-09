@@ -80,19 +80,22 @@ function useDocumentPreferences(preferences: {
     const dpr = window.devicePixelRatio;
     root.style.setProperty('--cw-hairline-width', `${dpr > 1 ? 1 / dpr : 0.5}px`);
 
-    // The DSH host paints its own background and font; the Web app's body carries
-    // decorative gradients and its font stack. Swap them at the document level so
-    // both themes look like their real environment.
-    if (preferences.theme === 'dsh') {
-      document.body.style.background = 'var(--cw-alias-bg)';
-      document.body.style.fontFamily = 'system-ui, "Segoe UI", sans-serif';
+    // The host sheet (custom tokens) owns body colors and the host font stack,
+    // mirroring how the DSH host paints its shell. The fallback mode paints with
+    // the theme aliases instead, like the browser-test environment.
+    const body = document.body;
+    const hostSheet = preferences.theme === 'dsh' && preferences.host === 'custom';
+    body.toggleAttribute('data-ds-dark-theme', hostSheet && resolved === 'dark');
+    if (preferences.theme === 'dsh' && !hostSheet) {
+      body.style.background = 'var(--cw-alias-bg)';
+      body.style.fontFamily = 'system-ui, "Segoe UI", sans-serif';
     } else {
-      document.body.style.background = '';
-      document.body.style.fontFamily = '';
+      body.style.background = '';
+      body.style.fontFamily = '';
     }
 
     let hostTokens = document.getElementById(HOST_TOKEN_ID);
-    if (preferences.theme === 'dsh' && preferences.host === 'custom') {
+    if (hostSheet) {
       hostTokens ??= document.createElement('style');
       hostTokens.id = HOST_TOKEN_ID;
       hostTokens.textContent = buildHostTokenCss();

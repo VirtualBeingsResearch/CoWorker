@@ -142,6 +142,13 @@ export function Select({
     if (key === 'Escape' && open) {
       event.preventDefault()
       event.stopPropagation()
+      // In search mode the first Escape clears the query; the second closes.
+      if (filter && query) {
+        setQuery('')
+        const next = enabledChoices[0]?.value
+        if (next !== undefined) setActiveValue(next)
+        return
+      }
       close(true)
       return
     }
@@ -163,7 +170,9 @@ export function Select({
       else show()
       return
     }
-    if (!filter && key.length === 1 && !search) {
+    // Type-ahead works on the trigger even for searchable selects; the search
+    // input filters through its own onChange instead.
+    if (!filter && key.length === 1) {
       const now = Date.now()
       const nextQuery = appendSelectTypeahead(typed.current.query, key, now - typed.current.at)
       typed.current = { query: nextQuery, at: now }

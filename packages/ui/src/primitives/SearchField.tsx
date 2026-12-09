@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { Input } from './FormControl.js'
+import css from './SearchField.module.css'
 
 type SearchDecoration = {
   className: string
@@ -24,7 +25,9 @@ export type SearchFieldProps = Omit<
   decoration?: SearchDecoration
 }
 
-/** Keeps unfinished IME input visible while publishing only committed search text. */
+/** Keeps unfinished IME input visible while publishing only committed search text.
+    With `decoration`, the field stays caller-styled; the component adds only search
+    hygiene (no native cancel button, coarse-pointer zoom guard). */
 export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(function SearchField(
   {
     value,
@@ -58,6 +61,11 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
     <Control
       {...inputProps}
       ref={attachInput}
+      className={
+        decoration
+          ? [css.input, inputProps.className].filter(Boolean).join(' ')
+          : inputProps.className
+      }
       type="search"
       disabled={disabled}
       readOnly={readOnly}
@@ -92,7 +100,9 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
     <div className={decoration.className}>
       {decoration.icon}
       {field}
-      {clear && current && !disabled && !readOnly && (
+      {/* Hidden while a composition is live: clearing mid-composition would leave
+          the pending commit text to diff against the cleared value. */}
+      {clear && current && !disabled && !readOnly && !composing.current && (
         <button
           type="button"
           className={clear.className}

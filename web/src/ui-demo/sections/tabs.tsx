@@ -62,8 +62,8 @@ export function TabsSection() {
       <Demo
         title={['调用方接管外观', 'Caller-owned appearance']}
         caption={[
-          '传入 className 后组件不再附加默认容器样式，页面用 .demo-pill-tabs 定义胶囊外观，选中态挂在 active 类上。',
-          "Passing a className drops the default container styles; the page defines the pill look in .demo-pill-tabs and the selected state uses the active class.",
+          '传入 className 会与默认样式叠加，但默认值都是零特异性，页面 CSS 原样书写即可覆盖；选中项还带 active 类供页面使用。',
+          'A className merges with the defaults, which are zero-specificity: plain page CSS overrides them, and the selected tab also carries an active class.',
         ]}
       >
         <SegmentedTabs

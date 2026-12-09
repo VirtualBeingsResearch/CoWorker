@@ -8,6 +8,8 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { useCompositionGuard } from '../hooks/keyboard-composition.js'
+import { useAnchoredPopup } from '../hooks/anchoredPopup.js'
+import positionCss from '../hooks/anchoredPopup.module.css'
 import { Button, type ButtonProps } from './Button.js'
 import { MenuSurface } from './MenuSurface.js'
 import css from './Menu.module.css'
@@ -19,22 +21,41 @@ export type MenuHandle = { focus: (edge?: Edge) => void }
 type MenuProps = Omit<ComponentPropsWithoutRef<'div'>, 'onKeyDown' | 'role'> & {
   initialFocus?: Edge | false
   onDismiss: (reason: 'escape' | 'tab') => void
+  /** Portal target. A floating menu also needs `anchor` for placement. */
+  container?: HTMLElement
+  /** Trigger the floating menu aligns to and escapes clipping with. */
+  anchor?: HTMLElement | null
 }
 
 function menuRows(menu: HTMLDivElement) {
   return Array.from(menu.querySelectorAll<HTMLButtonElement>('[data-cw-menu-row]')).filter(
-    (row) => row.closest('[role="menu"]') === menu && !row.closest('[hidden]'),
+    (row) =>
+      row.closest('[role="menu"]') === menu &&
+      !row.closest('[hidden]') &&
+      row.getAttribute('aria-disabled') !== 'true',
   )
 }
 
-/** An inline action menu. The caller owns its trigger, mount point, and focus after dismissal. */
+/** An inline action menu; pass `container` + `anchor` to float it beside a trigger
+    and escape clipped layouts. The caller owns the trigger, mount point, and focus
+    after dismissal: restore trigger focus for 'escape'; after 'tab' the browser has
+    already moved focus, so do not steal it back. */
 export const Menu = forwardRef<MenuHandle, MenuProps>(function Menu(
-  { initialFocus = 'first', onDismiss, className, ...props },
+  { initialFocus = 'first', onDismiss, className, container, anchor, ...props },
   ref,
 ) {
   const menu = useRef<HTMLDivElement>(null)
+  const anchorRef = useRef<HTMLElement | null>(null)
+  anchorRef.current = anchor ?? null
   const { guards: guardComposition } = useCompositionGuard(menu)
   const tabDismissal = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const floating = Boolean(container && anchor)
+  useAnchoredPopup({
+    container: floating ? (container ?? null) : null,
+    anchorRef,
+    surfaceRef: menu,
+    content: props.children,
+  })
   const focus = useCallback((edge: Edge = 'first') => {
     if (!menu.current) return
     const rows = menuRows(menu.current)
@@ -82,7 +103,10 @@ export const Menu = forwardRef<MenuHandle, MenuProps>(function Menu(
   return (
     <MenuSurface
       {...props}
-      className={[css.rows, className].filter(Boolean).join(' ')}
+      container={container}
+      className={[floating ? positionCss.anchored : undefined, css.rows, className]
+        .filter(Boolean)
+        .join(' ')}
       ref={menu}
       role="menu"
       onKeyDown={onKeyDown}

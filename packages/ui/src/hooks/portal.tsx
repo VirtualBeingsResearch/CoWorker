@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from 'react'
 
-const PortalContext = createContext<HTMLElement | null>(null)
+/** Exported so surface providers (toasts) can resolve the same mount point. */
+export const PortalContext = createContext<HTMLElement | null>(null)
 
 export function PortalProvider({
   container,

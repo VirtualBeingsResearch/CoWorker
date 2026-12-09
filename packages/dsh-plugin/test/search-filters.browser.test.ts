@@ -71,6 +71,11 @@ it.skipIf(!ready)(
       await cdp.send('Input.imeSetComposition', { text: '好', selectionStart: 1, selectionEnd: 1 })
       expect(await search.inputValue()).toBe('你好')
       expect(await page.locator('#query').textContent()).toBe('你')
+      // The clear action hides while a composition is live so a pending commit
+      // cannot resurrect the cleared text.
+      expect(await page.getByRole('button', { name: 'Clear search' }).count()).toBe(0)
+      await page.keyboard.insertText('好')
+      await expect.poll(() => page.locator('#query').textContent()).toBe('你好')
       await page.getByRole('button', { name: 'Clear search' }).click()
       expect(await search.inputValue()).toBe('')
       expect(await page.locator('#query').textContent()).toBe('')

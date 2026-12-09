@@ -1,0 +1,14 @@
+/* The decorated input stays caller-styled (the decoration contract supplies all
+   visuals). The component adds search hygiene only: no native cancel button next
+   to the caller's clear action, and the coarse-pointer zoom guard that the shared
+   Input path already gets from FormControl.module.css. */
+.input[type='search']::-webkit-search-cancel-button {
+  appearance: none;
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .input[type='search'] {
+    font-size: max(16px, 1em);
+  }
+}

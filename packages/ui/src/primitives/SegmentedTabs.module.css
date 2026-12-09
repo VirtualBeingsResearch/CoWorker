@@ -1,4 +1,7 @@
-.tabs {
+/* Defaults merge with any caller class, so every layout rule is zero-specificity
+   (:where) and caller CSS always wins without specificity games. The focus ring
+   and forced-colors paint stay keyed on .tab so takeover callers keep them. */
+:where(.tabs) {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -9,7 +12,7 @@
   background: var(--cw-alias-panel);
 }
 
-.tabs > .tab {
+:where(.tabs > .tab) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -24,19 +27,20 @@
   cursor: pointer;
 }
 
-.tabs > .tab[aria-selected='true'] {
+:where(.tabs > .tab[aria-selected='true']) {
   color: var(--cw-alias-text);
   background: var(--cw-alias-selected);
 }
 
-.tabs > .tab:disabled {
+:where(.tabs > .tab:disabled) {
   opacity: 0.55;
   cursor: default;
 }
 
 .tab:focus-visible,
 .panel:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  outline: var(--cw-focus-ring-width) solid
+    var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
   outline-offset: 2px;
 }
 
@@ -45,18 +49,20 @@
   min-inline-size: 0;
 }
 
+/* Hidden panels must stay out of the layout and the accessibility tree even
+   when page CSS sets a display on the panel class, so this keeps its specificity. */
 .panel[hidden] {
   display: none;
 }
 
 @media (hover: hover) {
-  .tabs > .tab:not([aria-selected='true'], :disabled):hover {
+  :where(.tabs > .tab:not([aria-selected='true'], :disabled):hover) {
     background: var(--cw-alias-hover);
   }
 }
 
 @media (pointer: coarse) {
-  .tabs > .tab {
+  :where(.tabs > .tab) {
     min-block-size: 44px;
   }
 }

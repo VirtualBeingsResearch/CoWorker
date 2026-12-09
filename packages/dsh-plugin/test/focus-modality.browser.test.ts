@@ -51,7 +51,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         })
       const modality = () => page.locator('html').getAttribute('data-input-modality')
       const visible = {
-        outlineColor: 'rgb(36, 89, 173)',
+        // The Web palette accent (--cw-alias-accent #4355e0) feeds the default
+        // focus ring through --cw-alias-state-business-primary.
+        outlineColor: 'rgb(67, 85, 224)',
         outlineWidth: '2px',
         outlineStyle: 'solid',
       }

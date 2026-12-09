@@ -10,21 +10,21 @@ Web has its own color preference and semantic tokens. The plugin inherits the ho
 
 Pages provide an overlay mount point through `PortalProvider`. The plugin mount point unmounts with its slot. Overlays inside a native `dialog` mount inside the dialog to stay in the top layer and remain keyboard-focusable.
 
-- Pair `IconButton` with an accessible name and a visible `Tooltip` hint. Use `HoverCard` for read-only previews that open on hover or button activation and close with Escape.
-- `Menu` and option lists use the `MenuSurface` material. In the conversation list, the menu expands inline and scrolls with its row.
-- Place `ToastProvider` within the portal provider and call `useToast` for short success messages. Keep errors and messages that require an action next to the relevant control.
+- Pair `IconButton` with an accessible name and a visible `Tooltip` hint; touch taps now toggle the hint too. Use `HoverCard` for read-only previews that open on hover or button activation and close with Escape.
+- `Menu` and option lists use the `MenuSurface` material. In the conversation list, the menu expands inline and scrolls with its row; pass `container` and `anchor` to float it beside the trigger through clipping ancestors. After Escape dismisses, the caller restores trigger focus; after Tab dismisses, the browser has already moved focus, so do not steal it back. Arrow keys move between enabled rows and skip disabled ones.
+- Place `ToastProvider` within the portal provider and call `useToast` for short success messages: up to three are stacked and each repeat is re-announced; anchored toasts float beside their trigger while the rest use the bottom viewport. Keep errors and messages that require an action next to the relevant control.
 
 ## Selection controls
 
-- Use `Select` for single choices from a fixed set. Pass choices as data. For longer lists, the `search` prop accepts application-localized search copy.
+- Use `Select` for single choices from a fixed set. Pass choices as data. For longer lists, the `search` prop accepts application-localized search copy: Escape clears the query before closing, and the closed trigger still supports type-ahead.
 - `name` includes the actual value in `FormData`, and `required` participates in native form validation. Disabled options can represent the current value and are skipped during keyboard navigation. Use `triggerRef` to restore focus after an operation.
 - Use `EditableCombobox` for free text such as custom model IDs. Callers provide the toggle and empty-state copy. Use checkbox groups for invitations and mentions that allow multiple choices.
-- `SegmentedTabs` links tabs and panels. Use Arrow keys, Home, and End to move focus. Tabs can activate with focus or on Enter and Space.
-- `SearchField` shows unfinished IME text and updates the search when composition ends. `FilterBar` uses `Pill` buttons with a pressed state. Use `Tag` for read-only labels.
+- `SegmentedTabs` links tabs and panels. Use Arrow keys, Home, and End to move focus. Tabs can activate with focus or on Enter and Space. A `className` merges with the defaults, which are zero-specificity, so ordinary page CSS overrides them; the selected button also carries an `active` class.
+- `SearchField` shows unfinished IME text and updates the search when composition ends; the clear action hides during a live composition, and the decorated field shows no native cancel marker. `FilterBar` uses `Pill` buttons with a pressed state. Use `Tag` for read-only labels.
 
 ## Settings and messages
 
-- `PageHeader`, `SettingsSection`, and `SettingsRow` define page headings, surfaces, and field layout. `StickyActionBar` takes save and cancel button props and preserves native form submission.
+- `PageHeader`, `SettingsSection`, and `SettingsRow` define page headings, surfaces, and field layout. `SettingsRow` renders a `div` (labels never nest) and associates a single control child via `htmlFor` or an automatically injected id and `aria-labelledby`. `StickyActionBar` takes save and cancel button props and preserves native form submission.
 - `CopyableField` renders a selectable read-only value and a copy action. The caller owns clipboard access and feedback. `DangerZone` groups high-impact actions. `ConfirmDialog` focuses Cancel first and can disable actions and Escape while a request is pending.
 - `ChatComposer`, `MessageBubble`, `AttachmentStrip`, and `TimelineFeed` share input, message and attachment presentation, and a named scrolling log. Each page manages drafts, retries, mentions, and read state.
 - `KeyValueList` associates field names and values with native description list markup. It supports aligned rows and a card layout.
@@ -46,7 +46,7 @@ The status page draws the 3×3×3 cube in CSS 3D. The whole cube rotates slowly 
 
 ## Component showcase
 
-`npm --prefix web run demo` starts the dev server and opens `http://localhost:5173/ui.html`, showing every `@coworker/ui` export in one place. The page toggles between the Web and DSH themes, light and dark, and Chinese and English. The DSH theme offers "simulated host" (an illustrative `--dsw-*` palette) and "system fallback" (the semantic system colors the browser tests see). Preferences persist in the URL, so a link lands on a specific theme and section.
+`npm --prefix web run demo` starts the dev server and opens `http://localhost:5173/ui.html`, showing every `@coworker/ui` export in one place. The page toggles between the Web and DSH themes, light and dark, and Chinese and English. The DSH theme offers "host tokens" (the real `--dsw-*` palette and host mechanics transcribed from deepseek-harness `ui-theme`) and "system fallback" (the semantic system colors the browser tests see). Preferences persist in the URL, so a link lands on a specific theme and section.
 
 The showcase is development-only: `ui.html` is not in the `vite build` entry list, the shipped bundle under `packages/server/public` stays untouched, and product entries must not reference the demo code. `pnpm test packages/ui/test/ui-demo.test.ts` requires every new runtime export to gain a demo and checks that the `PortalProvider`, `ToastProvider`, and input-modality wiring stays intact.
 

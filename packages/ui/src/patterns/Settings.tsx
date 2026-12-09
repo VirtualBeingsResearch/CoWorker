@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import css from './Settings.module.css'
 
 function classes(base: string | undefined, provided: string | undefined) {
@@ -53,6 +53,16 @@ export function SettingsSection({
   )
 }
 
+type ControlledProps = {
+  id?: string
+  'aria-label'?: string
+  'aria-labelledby'?: string
+}
+
+/** A labeled field row. The row is a plain div — labels must not nest around
+    composite controls such as the switch. The name stays associated by
+    `htmlFor`, or by injecting an id and `aria-labelledby` into a single
+    control child that has none of its own. */
 export function SettingsRow({
   children,
   label,
@@ -66,11 +76,25 @@ export function SettingsRow({
   className?: string
   htmlFor?: string
 }) {
+  const generatedId = useId()
+  const labelId = `${generatedId}-label`
+  let control = children
+  if (!htmlFor && isValidElement(children)) {
+    const owned = children.props as ControlledProps
+    if (!owned.id && !owned['aria-label'] && !owned['aria-labelledby']) {
+      control = cloneElement(children as ReactElement<ControlledProps>, {
+        id: generatedId,
+        'aria-labelledby': labelId,
+      })
+    } else if (!owned.id) {
+      control = cloneElement(children as ReactElement<ControlledProps>, { id: generatedId })
+    }
+  }
   return (
-    <label className={classes(css.row, className)} htmlFor={htmlFor} data-cw-settings-row>
-      <span>{label}</span>
-      {children}
+    <div className={classes(css.row, className)} data-cw-settings-row>
+      <span id={htmlFor || !isValidElement(children) ? undefined : labelId}>{label}</span>
+      {control}
       {hint ? <small>{hint}</small> : null}
-    </label>
+    </div>
   )
 }

@@ -4,7 +4,7 @@
     "composite": false,
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
-    "types": ["react", "react-dom"]
+    "types": ["react", "react-dom", "node"]
   },
-  "include": ["src"]
+  "include": ["src", "test"]
 }

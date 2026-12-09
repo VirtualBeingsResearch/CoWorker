@@ -31,5 +31,5 @@
     "scripts/**/*.ts",
     "vitest.config.ts"
   ],
-  "exclude": ["packages/dsh-plugin/test/*.browser.test.ts"]
+  "exclude": ["packages/ui/test/**/*.ts", "packages/dsh-plugin/test/*.browser.test.ts"]
 }

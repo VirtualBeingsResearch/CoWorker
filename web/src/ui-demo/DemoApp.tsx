@@ -64,7 +64,7 @@ export function DemoApp() {
                 value={preferences.host}
                 onChange={preferences.setHost}
                 options={[
-                  { value: 'custom', label: text('模拟宿主', 'Simulated host') },
+                  { value: 'custom', label: text('宿主 Token', 'Host tokens') },
                   { value: 'system', label: text('系统回退', 'System fallback') },
                 ]}
               />

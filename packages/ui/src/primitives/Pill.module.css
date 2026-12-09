@@ -15,10 +15,11 @@
 }
 .pill:disabled {
   cursor: default;
-  opacity: .55;
+  opacity: 0.55;
 }
 .pill:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  outline: var(--cw-focus-ring-width) solid
+    var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
   outline-offset: 1px;
 }
 @media (hover: hover) {
@@ -32,5 +33,10 @@
 @media (pointer: coarse) {
   .pill {
     min-block-size: 44px;
+  }
+}
+@media (forced-colors: active) {
+  .pill[aria-pressed='true'] {
+    box-shadow: inset 0 0 0 1px Highlight;
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type AriaAttributes } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type AriaAttributes } from 'react'
 import { MenuSurface } from './MenuSurface.js'
 import { usePortalContainer } from '../hooks/portal.js'
 import { useActiveOptionScroll } from '../hooks/activeOptionScroll.js'
@@ -47,6 +47,15 @@ export function EditableCombobox({
   const [highlightedIndex, setHighlightedIndex] = useState(-1)
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  // `normalize` rewrites the committed value; the caret follows once React applies it.
+  const pendingCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return
+    const input = inputRef.current
+    const caret = pendingCaret.current
+    pendingCaret.current = null
+    if (input) input.setSelectionRange(caret, caret)
+  })
   const { guards: guardComposition } = useCompositionGuard(inputRef)
   const menuRef = useRef<HTMLDivElement>(null)
   // Hovering must not scroll the menu under the pointer.
@@ -163,6 +172,14 @@ export function EditableCombobox({
           onChange={(event) => {
             const raw = event.currentTarget.value
             const next = normalize ? normalize(raw) : raw
+            if (next !== raw) {
+              // Trimming edges must not yank the caret to the end mid-typing.
+              const shift = raw.length - next.length
+              pendingCaret.current = Math.max(
+                0,
+                Math.min((event.currentTarget.selectionStart ?? raw.length) - shift, next.length),
+              )
+            }
             onChange(next)
             setQuery(next)
             setHighlightedIndex(-1)
@@ -195,6 +212,7 @@ export function EditableCombobox({
           type="button"
           className={css.toggle}
           aria-label={toggleLabel}
+          aria-haspopup="listbox"
           aria-expanded={showing}
           aria-controls={showing ? listboxId : undefined}
           disabled={disabled}

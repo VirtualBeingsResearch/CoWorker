@@ -1,17 +1,34 @@
 import { useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
-import { IconButton, Menu, MenuGroup, MenuRow, MenuSurface } from '@coworker/ui/primitives';
+import { usePortalContainer } from '@coworker/ui';
+import {
+  Button,
+  IconButton,
+  Menu,
+  MenuGroup,
+  MenuRow,
+  MenuSurface,
+} from '@coworker/ui/primitives';
 import { useText } from '../text';
 import { Demo, Row } from '../ui';
 
 export function MenusSection() {
   const text = useText();
   const [open, setOpen] = useState(false);
+  const [floating, setFloating] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const floatingTrigger = useRef<HTMLButtonElement>(null);
+  const portal = usePortalContainer(null);
 
-  function dismiss() {
+  // Esc 关闭时浏览器焦点仍在原处附近，还给触发器；Tab 关闭时浏览器已经移焦，
+  // 再抢回去会打断用户的 Tab 顺序。
+  function dismiss(reason: 'escape' | 'tab') {
     setOpen(false);
-    trigger.current?.focus();
+    if (reason === 'escape') trigger.current?.focus();
+  }
+  function dismissFloating(reason: 'escape' | 'tab') {
+    setFloating(false);
+    if (reason === 'escape') floatingTrigger.current?.focus();
   }
 
   return (
@@ -33,8 +50,8 @@ export function MenusSection() {
       <Demo
         title={['Menu 行菜单', 'Row menu']}
         caption={[
-          'Esc 或 Tab 关闭，方向键在行间移动；禁用的 MenuRow 吞掉点击；关闭后把焦点还给触发器。',
-          'Escape and Tab dismiss, arrows move between rows; disabled MenuRow entries swallow clicks; focus returns to the trigger on close.',
+          'Esc 或 Tab 关闭，方向键在可用行之间移动并跳过禁用行；关闭后仅 Esc 把焦点还给触发器。',
+          'Escape and Tab dismiss; arrows move between enabled rows and skip disabled ones; only Escape returns focus to the trigger.',
         ]}
       >
         <Row>
@@ -50,17 +67,47 @@ export function MenusSection() {
             </IconButton>
             {open && (
               <Menu aria-label={text('会话操作')} onDismiss={dismiss}>
-                <MenuRow onClick={dismiss}>{text('打开会话', 'Open conversation')}</MenuRow>
+                <MenuRow onClick={() => dismiss('escape')}>{text('打开会话', 'Open conversation')}</MenuRow>
                 <MenuGroup>
-                  <MenuRow onClick={dismiss}>{text('重命名别名', 'Rename alias')}</MenuRow>
+                  <MenuRow onClick={() => dismiss('escape')}>{text('重命名别名', 'Rename alias')}</MenuRow>
                   <MenuRow disabled>{text('置顶（不可用）', 'Pin (unavailable)')}</MenuRow>
                 </MenuGroup>
-                <MenuRow onClick={dismiss}>{text('归档', 'Archive')}</MenuRow>
+                <MenuRow onClick={() => dismiss('escape')}>{text('归档', 'Archive')}</MenuRow>
               </Menu>
             )}
           </span>
           <span className="demo-caption">{text('菜单在当前行内展开。', 'The menu expands inline beside the trigger.')}</span>
         </Row>
+      </Demo>
+      <Demo
+        title={['浮动菜单', 'Floating menu']}
+        caption={[
+          '传入 container 与 anchor 后菜单穿过裁剪容器悬浮在触发器旁，贴近视口边缘时自动翻转。',
+          'With container and anchor the menu floats beside its trigger through clipping ancestors and flips near the viewport edge.',
+        ]}
+      >
+        <Button
+          ref={floatingTrigger}
+          variant="ghost"
+          size="sm"
+          aria-haspopup="menu"
+          aria-expanded={floating}
+          onClick={() => setFloating(true)}
+        >
+          {text('从底部展开菜单', 'Open near the bottom')}
+        </Button>
+        {floating && portal && (
+          <Menu
+            container={portal}
+            anchor={floatingTrigger.current}
+            aria-label={text('浮动菜单')}
+            onDismiss={dismissFloating}
+          >
+            <MenuRow onClick={() => dismissFloating('escape')}>{text('复制链接', 'Copy link')}</MenuRow>
+            <MenuRow onClick={() => dismissFloating('escape')}>{text('在浏览器打开', 'Open in browser')}</MenuRow>
+            <MenuRow disabled>{text('下载（不可用）', 'Download (unavailable)')}</MenuRow>
+          </Menu>
+        )}
       </Demo>
     </>
   );

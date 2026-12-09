@@ -10,21 +10,21 @@ Web 使用自身的颜色偏好和语义 Token。插件通过 `dsh-host.css` 继
 
 页面通过 `PortalProvider` 提供浮层挂载点。插件的挂载点跟随 slot 一起卸载。原生 `dialog` 内的浮层挂载到弹窗中，保持它在顶层并允许键盘聚焦。
 
-- 图标按钮使用带无障碍名称的 `IconButton`，再用 `Tooltip` 提供可见提示。`HoverCard` 用于只读详情预览，支持悬停或按钮激活，并可用 Escape 关闭。
-- `Menu` 和选择列表使用 `MenuSurface` 的材质。在会话列表中，菜单在当前行内展开并随列表滚动。
-- 在挂载点内使用 `ToastProvider`，调用 `useToast` 发布短暂的成功反馈。错误和需要用户处理的信息放在相关控件旁边。
+- 图标按钮使用带无障碍名称的 `IconButton`，再用 `Tooltip` 提供可见提示；触屏点按现在也能开合提示。`HoverCard` 用于只读详情预览，支持悬停或按钮激活，并可用 Escape 关闭。
+- `Menu` 和选择列表使用 `MenuSurface` 的材质。在会话列表中，菜单在当前行内展开并随列表滚动；传入 `container` 和 `anchor` 则悬浮在触发器旁并穿过裁剪容器。Esc 关闭后由调用方把焦点还给触发器，Tab 关闭时浏览器已移焦，不要再抢回焦点。方向键在可用行之间移动并跳过禁用行。
+- 在挂载点内使用 `ToastProvider`，调用 `useToast` 发布短暂的成功反馈：队列最多三条并逐条重播；带 `anchor` 的提示悬浮在触发器旁，其余出现在底部视口。错误和需要用户处理的信息放在相关控件旁边。
 
 ## 选择控件
 
-- 有限单选使用 `Select`。将选项作为数据传入。长列表可以通过 `search` 属性提供应用本地化的搜索文案。
+- 有限单选使用 `Select`。将选项作为数据传入。长列表可以通过 `search` 属性提供应用本地化的搜索文案：Esc 先清空查询再关闭，关闭状态下触发器仍支持按字母跳转。
 - `name` 将实际值写入 `FormData`，`required` 参与原生表单校验。禁用项可以显示当前状态并从键盘浏览中跳过。操作完成后通过 `triggerRef` 恢复焦点。
 - 任意模型 ID 等自由文本使用 `EditableCombobox`。调用方提供展开按钮和空状态的文案。需要多选的邀请和提及使用复选框组。
-- `SegmentedTabs` 关联标签与面板，支持方向键、Home 和 End，可选择切换焦点时自动激活，或由 Enter 和 Space 激活。
-- `SearchField` 保留输入法组合中的文字，在组合结束后更新搜索结果。`FilterBar` 与 `Pill` 通过按下状态表示筛选选项，`Tag` 用于只读标签。
+- `SegmentedTabs` 关联标签与面板，支持方向键、Home 和 End，可选择切换焦点时自动激活，或由 Enter 和 Space 激活。传入 `className` 与默认样式叠加；默认值全部为零特异性，页面按普通写法覆盖即可，选中的按钮还带 `active` 类。
+- `SearchField` 保留输入法组合中的文字，在组合结束后更新搜索结果；组合进行中不显示清除按钮，装饰态也没有原生的清除标记。`FilterBar` 与 `Pill` 通过按下状态表示筛选选项，`Tag` 用于只读标签。
 
 ## 设置与消息
 
-- `PageHeader`、`SettingsSection` 和 `SettingsRow` 定义页头、表面和字段布局。`StickyActionBar` 接收保存和取消按钮的属性，保留原有表单提交行为。
+- `PageHeader`、`SettingsSection` 和 `SettingsRow` 定义页头、表面和字段布局。`SettingsRow` 渲染为 `div`（label 不嵌套），通过 `htmlFor` 或自动注入的 id 与 `aria-labelledby` 关联单个控件子元素。`StickyActionBar` 接收保存和取消按钮的属性，保留原有表单提交行为。
 - `CopyableField` 提供可选中的只读值和复制操作。调用方负责剪贴板访问和反馈。`DangerZone` 将高风险操作放在独立区域，`ConfirmDialog` 默认聚焦取消按钮，可以在操作进行时禁用操作和 Escape。
 - `ChatComposer`、`MessageBubble`、`AttachmentStrip` 和 `TimelineFeed` 共享输入、消息与附件展示和具名日志滚动区。草稿、发送重试、提及与已读状态由所属页面管理。
 - `KeyValueList` 用原生描述列表关联字段名与字段值，支持对齐行和卡片布局。
@@ -46,7 +46,7 @@ Web 使用自身的颜色偏好和语义 Token。插件通过 `dsh-host.css` 继
 
 ## 组件演示站
 
-`npm --prefix web run demo` 启动开发服务器并打开 `http://localhost:5173/ui.html`，集中展示 `@coworker/ui` 的全部导出。页面可在 Web 与 DSH 主题、浅色与深色、中英文之间切换；DSH 主题提供「模拟宿主」（示意 `--dsw-*` 调色板）和「系统回退」（与浏览器测试一致的语义系统色）两档。偏好通过 URL 参数保存，方便分享定位到具体主题与分节。
+`npm --prefix web run demo` 启动开发服务器并打开 `http://localhost:5173/ui.html`，集中展示 `@coworker/ui` 的全部导出。页面可在 Web 与 DSH 主题、浅色与深色、中英文之间切换；DSH 主题提供「宿主 Token」（从 deepseek-harness `ui-theme` 转录的真实 `--dsw-*` 调色板与宿主机制）和「系统回退」（与浏览器测试一致的语义系统色）两档。偏好通过 URL 参数保存，方便分享定位到具体主题与分节。
 
 演示站仅用于开发，`ui.html` 不进入 `vite build` 的入口列表，正式构建产物 `packages/server/public` 不受影响；演示代码也不得被产品入口引用。`pnpm test packages/ui/test/ui-demo.test.ts` 强制新增的运行时导出同步补充演示，并检查装配所需的 `PortalProvider`、`ToastProvider` 与输入模态监听仍然存在。
 
