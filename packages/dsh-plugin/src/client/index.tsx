@@ -677,6 +677,8 @@ function ImWorkspace({
   }, [mobileView])
 
   const unavailablePrivateRef = useRef<HTMLDivElement>(null)
+  const emptyTitle = useId()
+  const secondarySurface = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (
       !pane &&
@@ -763,6 +765,10 @@ function ImWorkspace({
     if (next === pane && mobileView === 'detail') return
     setSecondary(next)
     setMobileView('detail')
+  }
+  function openFromEmpty(next: SecondaryPane) {
+    openSecondary(next)
+    requestAnimationFrame(() => secondarySurface.current?.focus())
   }
   function refreshAll() {
     reloadPeers()
@@ -1008,7 +1014,8 @@ function ImWorkspace({
               />
             </section>
           ) : (
-            !selected && (
+            !selected &&
+            (directory.loading || privateChatUnavailable || selection ? (
               <div
                 className="cwi-placeholder cwim-muted"
                 role="status"
@@ -1020,12 +1027,39 @@ function ImWorkspace({
                     ? 'loading'
                     : privateChatUnavailable
                       ? 'rooms.dm.notAllowed'
-                      : selection
-                        ? 'conversations.emptySelection'
-                        : 'conversations.select',
+                      : 'conversations.emptySelection',
                 )}
               </div>
-            )
+            ) : (
+              <section className="cwi-placeholder cwi-empty-state" aria-labelledby={emptyTitle}>
+                <svg className="cwi-empty-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                  <path
+                    d="M24 6.5a16.5 16.5 0 0 0-9.1 30.3l-1.2 5.1 7.6-2.5c.9.2 1.8.3 2.7.3A16.6 16.6 0 1 0 24 6.5Z"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M17.5 23.5h.1m6.3 0h.1m6.3 0h.1"
+                    stroke="currentColor"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <h2 id={emptyTitle}>{t('conversations.select')}</h2>
+                <nav className="cwi-empty-actions" aria-label={t('conversations.tools')}>
+                  <Button variant="primary" onClick={() => openFromEmpty('create')}>
+                    {t('rooms.create')}
+                  </Button>
+                  <Button variant="ghost" onClick={() => openFromEmpty('pairing')}>
+                    {t('nav.pairing')}
+                  </Button>
+                  <Button variant="ghost" onClick={() => openFromEmpty('workbench')}>
+                    {t('nav.workbench')}
+                  </Button>
+                </nav>
+              </section>
+            ))
           )}
           {renderedRooms.map(
             (row) =>
@@ -1088,7 +1122,7 @@ function ImWorkspace({
           )}
         </div>
         {pane && (
-          <div className="cwi-main-scroll" key={pane}>
+          <div className="cwi-main-scroll" key={pane} ref={secondarySurface} tabIndex={-1}>
             {pane === 'pairing' ? (
               <div className="cwim-page">
                 <Pairing

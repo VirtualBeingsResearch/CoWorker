@@ -21,10 +21,23 @@
   }
   :global(.cwi-list-title) {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
+  }
+  :global(.cwi-title-actions) {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    min-inline-size: 0;
+  }
+  :global(.cwi-primary-tools) > button {
+    inline-size: 100%;
+    justify-content: start;
   }
   :global(.cwi-list-title) h1 {
     font-size: 16px;
@@ -373,6 +386,29 @@
     > header:not(:global(.cwi-chat-header))
     h3 {
     font-size: 1.16em;
+  }
+  :global(.cwi-placeholder):global(.cwi-empty-state) {
+    gap: 16px;
+  }
+  :global(.cwi-empty-mark) {
+    inline-size: 52px;
+    block-size: 52px;
+    color: var(--cw-alias-accent);
+  }
+  :global(.cwi-empty-state) h2 {
+    max-inline-size: 28ch;
+    color: var(--cw-alias-text);
+    font-size: clamp(17px, 1.2vw, 20px);
+    font-weight: 500;
+    line-height: 1.4;
+  }
+  :global(.cwi-empty-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-block-start: 2px;
   }
   :global(.cwi-placeholder) {
     display: grid;

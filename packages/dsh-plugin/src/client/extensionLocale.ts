@@ -37,6 +37,7 @@ const entries = {
   ],
   'voice.openText': ['Open room chat', '打开房间聊天'],
   'voice.closeText': ['Back to voice room', '返回语音房'],
+  'voice.preJoinMedia': ['Media state before joining', '加入前的媒体状态'],
   'voice.recentText': ['New room messages', '房间新消息'],
   'voice.pipEnter': ['Picture-in-picture', '画中画'],
   'voice.pipExit': ['Exit picture-in-picture', '退出画中画'],

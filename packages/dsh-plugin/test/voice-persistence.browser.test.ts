@@ -208,6 +208,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         page.locator('.cwi-row-button').filter({ hasText: name }).click()
 
       await selectRoom('Studio')
+      const prejoin = page.locator('.cwim-voice-prejoin-media')
+      await prejoin.waitFor({ state: 'visible' })
+      expect(await prejoin.getByRole('listitem').count()).toBe(3)
       const textSlot = page.locator('.cwr-voice-text-slot')
       await expect.poll(() => textSlot.isVisible()).toBe(false)
       await expect

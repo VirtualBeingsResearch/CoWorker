@@ -45,6 +45,7 @@ type VoiceLabel =
   | 'errorUnsupported'
   | 'openText'
   | 'closeText'
+  | 'preJoinMedia'
   | 'recentText'
   | 'pipEnter'
   | 'pipExit'
@@ -173,11 +174,36 @@ function VoiceRoomPanel({
     ? 'voice.errorUnsupported'
     : joinDisabled
       ? 'voice.joinBlocked'
-      : 'voice.listenHelp'
+      : canSpeak
+        ? 'voice.listenHelp'
+        : 'voice.listenOnly'
   const callError = error ?? call?.error
 
   return (
-    <section className="cwim-voice" aria-labelledby={title}>
+    <section
+      className="cwim-voice"
+      aria-labelledby={title}
+      data-call-active={call ? 'true' : 'false'}
+      data-text-open={textOverlay && !textOverlay.hidden ? 'true' : undefined}
+    >
+      {!call && (
+        <div className="cwim-voice-emblem" aria-hidden="true">
+          <svg viewBox="0 0 48 48" fill="none">
+            <path
+              d="M9 25v-3a15 15 0 0 1 30 0v3M9 24H7a3 3 0 0 0-3 3v7a3 3 0 0 0 3 3h6V24H9Zm30 0h2a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6V24h4Z"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M19 29v-5m5 9V19m5 11v-8"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      )}
       <header className="cwim-voice-header">
         <div className="cwim-voice-heading">
           <div className="cwim-voice-title">
@@ -189,11 +215,23 @@ function VoiceRoomPanel({
               {t(joinGuide)}
             </p>
           )}
-          <details className="cwim-voice-info">
-            <summary>{t('voice.connectionInfo')}</summary>
-            <p>{t('voice.meshHelp', { count: String(MAX_PARTICIPANTS) })}</p>
-          </details>
         </div>
+        {!call && supported && !joinDisabled && (
+          <ul className="cwim-voice-prejoin-media" aria-label={t('voice.preJoinMedia')}>
+            <li>
+              <span>{t('voice.deviceMicrophone')}</span>
+              <span>{t('voice.mediaOff')}</span>
+            </li>
+            <li>
+              <span>{t('voice.deviceCamera')}</span>
+              <span>{t('voice.mediaOff')}</span>
+            </li>
+            <li>
+              <span>{t('voice.screen')}</span>
+              <span>{t('voice.mediaOff')}</span>
+            </li>
+          </ul>
+        )}
         <div className="cwim-voice-actions">
           <Button
             size="sm"
@@ -213,6 +251,10 @@ function VoiceRoomPanel({
             </Button>
           )}
         </div>
+        <details className="cwim-voice-info">
+          <summary>{t('voice.connectionInfo')}</summary>
+          <p>{t('voice.meshHelp', { count: String(MAX_PARTICIPANTS) })}</p>
+        </details>
       </header>
       {membershipNotice && <p className="cwim-voice-muted">{membershipNotice}</p>}
       {callError && (

@@ -418,6 +418,7 @@ export function RoomDetail(props: DetailProps) {
   const title = alias || room.name
   const voiceRoom = room.kind === 'voice'
   const [voiceTextOpen, setVoiceTextOpen] = useState(false)
+  const voiceTextRef = useRef<HTMLDivElement>(null)
   const chatPane = compactChat && activePane === 'main'
   const syncButton = (
     <Button
@@ -686,7 +687,7 @@ export function RoomDetail(props: DetailProps) {
               setPane('main')
               setVoiceTextOpen(true)
               open(keyOf(room))
-              requestAnimationFrame(() => roomHeading.current?.focus())
+              requestAnimationFrame(() => voiceTextRef.current?.focus())
             },
             closeText: () => setVoiceTextOpen(false),
           },
@@ -702,6 +703,8 @@ export function RoomDetail(props: DetailProps) {
       ) : (
         <div
           className={compactChat ? 'cwr-chat-slot' : voiceRoom ? 'cwr-voice-text-slot' : undefined}
+          ref={voiceRoom ? voiceTextRef : undefined}
+          tabIndex={voiceRoom ? -1 : undefined}
           hidden={activePane !== 'main' || (voiceRoom && !room.archived && !voiceTextOpen)}
         >
           <Chat

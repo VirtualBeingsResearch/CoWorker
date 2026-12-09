@@ -308,15 +308,18 @@ export function ConversationList({
       <header className="cwi-list-head">
         <div className="cwi-list-title">
           <h1 tabIndex={-1}>{t('conversations.title')}</h1>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="cwi-action"
-            onClick={onRefresh}
-            disabled={refreshing}
-          >
-            {t(refreshing ? 'refreshing' : 'refresh')}
-          </Button>
+          <div className="cwi-title-actions">
+            {renderPaneButton('create')}
+            <Button
+              variant="outline"
+              size="sm"
+              className="cwi-action"
+              onClick={onRefresh}
+              disabled={refreshing}
+            >
+              {t(refreshing ? 'refreshing' : 'refresh')}
+            </Button>
+          </div>
         </div>
         <SearchField
           ref={searchRef}
@@ -328,7 +331,6 @@ export function ConversationList({
           onChange={setQuery}
         />
         <nav className="cwi-actions cwi-primary-tools" aria-label={t('conversations.tools')}>
-          {renderPaneButton('create')}
           {renderPaneButton('inbox')}
         </nav>
         {notices}

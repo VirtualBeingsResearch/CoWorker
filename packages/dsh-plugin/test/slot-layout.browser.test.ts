@@ -200,6 +200,22 @@ it.skipIf(!ready)(
       const bounds = await Promise.all([directory.boundingBox(), detail.boundingBox()])
       expect(bounds[0]!.width).toBe(288)
       expect(bounds[1]!.x).toBe(bounds[0]!.x + bounds[0]!.width)
+      const welcome = detail.locator('.cwi-empty-state')
+      await welcome.waitFor()
+      expect(await welcome.getByRole('heading', { name: 'conversations.select' }).isVisible()).toBe(
+        true,
+      )
+      await welcome.getByRole('button', { name: 'rooms.create' }).click()
+      await detail
+        .locator('.cwi-main-scroll:not([hidden])')
+        .getByRole('heading', { name: 'rooms.create' })
+        .waitFor()
+      expect(await welcome.isVisible()).toBe(false)
+      await directory.locator('.cwi-row-button').filter({ hasText: 'Fixture peer' }).click()
+      await detail.getByRole('heading', { name: 'Fixture peer' }).waitFor()
+      // Keep the following narrow-screen back navigation on the list.
+      await page.setViewportSize({ width: 390, height: 800 })
+      await shell.locator('.cwi-back').click()
 
       await page.setViewportSize({ width: 390, height: 800 })
       await detail.waitFor({ state: 'hidden' })
