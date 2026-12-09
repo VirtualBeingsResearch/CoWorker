@@ -5,15 +5,10 @@
   position: relative;
   z-index: 3;
   padding: 7px 24px 8px;
-  border-bottom: var(--cw-hairline-width) solid color-mix(in oklch, var(--active-color, var(--coral)) 18%, var(--border));
+  border-bottom: var(--cw-hairline-width) solid var(--border);
   border-radius: var(--cw-radius-lg) var(--cw-radius-lg) 0 0;
   overflow: hidden;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in oklch, var(--active-color, var(--coral)) 6%, var(--surface)),
-      var(--surface) 76%
-    );
+  background: var(--field);
 }
 :where(.shell) .usage-panel.usage-expanded {
   padding: 7px 24px 10px;
@@ -41,10 +36,10 @@
   align-items: baseline;
   gap: 4px;
   padding: 4px 7px;
-  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--border) 72%, transparent);
+  border: var(--cw-hairline-width) solid var(--border);
   border-radius: 999px;
   corner-shape: round;
-  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  background: var(--surface);
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 10px;
@@ -59,7 +54,7 @@
 :where(.usage-panel) .usage-expanded-region {
   margin-top: 8px;
   padding-top: 8px;
-  border-top: var(--cw-hairline-width) solid color-mix(in srgb, var(--border) 54%, transparent);
+  border-top: var(--cw-hairline-width) solid var(--border);
 }
 :where(.usage-panel) .usage-panel-head {
   display: flex;
@@ -84,9 +79,9 @@
   flex: 0 0 auto;
   gap: 2px;
   padding: 3px;
-  border: var(--cw-hairline-width) solid color-mix(in oklch, var(--border) 76%, transparent);
+  border: var(--cw-hairline-width) solid var(--border);
   border-radius: var(--cw-radius-md);
-  background: color-mix(in oklch, var(--field) 54%, var(--surface));
+  background: color-mix(in srgb, var(--border) 45%, var(--field));
 }
 :where(.usage-panel) .usage-tabs [data-cw-segment] {
   flex: 0 0 auto;
@@ -102,10 +97,10 @@
   transition: color .16s ease, background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
 }
 :where(.usage-panel) .usage-tabs input:checked + [data-cw-segment-surface] {
-  border-color: color-mix(in oklch, var(--active-color, var(--coral)) 22%, var(--border));
-  color: color-mix(in oklch, var(--active-color, var(--coral)) 76%, var(--fg));
-  background: color-mix(in oklch, var(--active-color, var(--coral)) 10%, var(--surface));
-  box-shadow: 0 1px 2px color-mix(in oklch, var(--active-color, var(--coral)) 8%, transparent);
+  border-color: color-mix(in srgb, var(--status-accent) 24%, var(--border));
+  color: var(--status-accent);
+  background: var(--surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--web-shadow-ink) 10%, transparent);
 }
 @media (hover: hover) {
   :where(.usage-panel) .usage-tabs [data-cw-segment]:hover > [data-cw-segment-surface] {
@@ -113,7 +108,7 @@
     background: color-mix(in oklch, var(--surface) 78%, transparent);
   }
   :where(.usage-panel) .usage-tabs [data-cw-segment]:hover > input:checked + [data-cw-segment-surface] {
-    background: color-mix(in oklch, var(--active-color, var(--coral)) 13%, var(--surface));
+    background: color-mix(in srgb, var(--status-accent) 8%, var(--surface));
   }
 }
 @media (pointer: coarse) {
@@ -133,9 +128,9 @@
   align-content: center;
   gap: 3px 8px;
   padding: 9px 11px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border: var(--cw-hairline-width) solid var(--border);
   border-radius: var(--cw-radius-sm);
-  background: var(--cw-alias-panel);
+  background: var(--surface);
 }
 :where(.usage-panel) .usage-metric > span {
   grid-area: 1 / 1;
@@ -149,7 +144,7 @@
 }
 :where(.usage-panel) .usage-metric > svg {
   grid-area: 1 / 2;
-  color: color-mix(in oklch, var(--active-color, var(--coral)) 58%, var(--muted));
+  color: color-mix(in srgb, var(--status-accent) 48%, var(--muted));
 }
 :where(.usage-panel) .usage-metric > :is(strong, small) {
   grid-column: 1 / -1;
@@ -186,9 +181,9 @@
   min-width: 0;
   min-height: 92px;
   padding: 9px 11px;
-  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--border) 68%, transparent);
+  border: var(--cw-hairline-width) solid var(--border);
   border-radius: var(--cw-radius-sm);
-  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  background: var(--surface);
 }
 :where(.usage-panel) .usage-scope-head {
   min-width: 0;
@@ -222,7 +217,7 @@
   overflow: hidden;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--field);
+  background: var(--border);
 }
 :where(.usage-panel) .usage-scope-track i {
   display: block;
@@ -270,27 +265,25 @@
   font-variant-numeric: tabular-nums;
 }
 :where(.usage-panel) .scope-main {
-  background: color-mix(in oklch, var(--active-color, var(--coral)) 74%, var(--fg));
+  background: var(--status-accent);
 }
 :where(.usage-panel) .scope-summary {
-  background: color-mix(in oklch, var(--sky) 78%, var(--fg));
+  background: var(--sky);
 }
 :where(.usage-panel) .scope-vision {
-  background: color-mix(in oklch, var(--lavender) 76%, var(--fg));
+  background: color-mix(in srgb, var(--lavender) 65%, var(--muted));
 }
 :where(.usage-panel) .scope-bubble {
-  background: color-mix(in oklch, var(--lime) 74%, var(--fg));
+  background: var(--teal);
 }
 :where(.usage-panel) .scope-subconscious {
-  background: color-mix(in oklch, var(--amber) 76%, var(--fg));
+  background: var(--lavender);
 }
 :where(.usage-panel) .scope-mem0 {
-  background: color-mix(in oklch, var(--peach) 74%, var(--fg));
+  background: var(--muted);
 }
-:where(.usage-panel) .scope-unknown,
-:where(.usage-panel) .scope-empty {
-  background: var(--web-chart-unknown);
-}
+:where(.usage-panel) .scope-unknown { background: var(--web-chart-unknown); }
+:where(.usage-panel) .scope-empty { background: var(--border); }
 
 :where(.usage-panel) .usage-detail-grid {
   display: grid;
@@ -302,9 +295,9 @@
   min-width: 0;
   min-height: 92px;
   padding: 9px 11px;
-  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--border) 68%, transparent);
+  border: var(--cw-hairline-width) solid var(--border);
   border-radius: var(--cw-radius-sm);
-  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  background: var(--surface);
 }
 :where(.usage-panel) .usage-subhead {
   min-width: 0;
@@ -333,14 +326,14 @@
   overflow: hidden;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--field);
+  background: var(--border);
 }
 :where(.usage-panel) .usage-top-track i {
   display: block;
   width: var(--w, 0%);
   height: 100%;
   border-radius: inherit;
-  background: color-mix(in oklch, var(--active-color, var(--coral)) 66%, var(--lime));
+  background: var(--status-accent);
 }
 :where(.usage-panel) .usage-top-rows {
   display: grid;
@@ -414,8 +407,6 @@
   display: flex;
   flex-direction: column;
   padding: 12px 20px;
-  border-color: var(--border);
-  background: color-mix(in srgb, var(--field) 38%, var(--surface));
 }
 :where(.shell) .usage-panel.usage-expanded {
   flex: 0 1 56%;
@@ -446,7 +437,10 @@
   box-shadow: var(--shadow-soft);
 }
 :where(.usage-panel) .usage-metric strong { font-size: 21px; }
-:where(.usage-panel) .usage-metric > svg { color: var(--muted); }
+:where(.usage-panel) .usage-metric:first-child {
+  border-color: color-mix(in srgb, var(--status-accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--status-accent) 6%, var(--surface));
+}
 :where(.usage-panel) .usage-detail-grid {
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr) minmax(0, 1.08fr);
   flex: 1 0 auto;
@@ -457,12 +451,9 @@
   min-height: 128px;
   padding: 11px 12px;
   border-radius: var(--cw-radius-md);
-  background: color-mix(in srgb, var(--field) 38%, var(--surface));
 }
 :where(.usage-panel) .usage-scope-track,
 :where(.usage-panel) .usage-top-track { height: 6px; }
-:where(.usage-panel) .usage-top-track i,
-:where(.usage-panel) .scope-main { background: var(--cw-alias-accent); }
 :where(.usage-panel) .usage-top-main span { font-weight: 400; }
 :where(.usage-panel) .usage-top-row em { font-size: 10px; }
 @media (max-width: 820px) {

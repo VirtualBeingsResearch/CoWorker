@@ -240,17 +240,17 @@
     background: color-mix(in oklch, var(--surface) 90%, var(--active-color, var(--coral)) 6%);
   }
 }
-:where(.shell) .web-theme-switch:has([aria-expanded='true']) > [data-cw-select-trigger] {
+:where(.shell) .web-theme-switch[data-cw-open] > [data-cw-select-trigger] {
   border-color: color-mix(in oklch, var(--active-color, var(--coral)) 46%, var(--border));
   background: var(--surface);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--active-color, var(--coral)) 10%, transparent);
 }
 :where(.shell) .web-theme-switch > [data-cw-select-trigger]:focus-visible {
   border-color: color-mix(in oklch, var(--active-color, var(--coral)) 50%, var(--border));
-  box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, color-mix(in oklch, var(--active-color, var(--coral)) 42%, transparent));
+  box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
 }
 :where(.shell) .web-theme-switch > svg { color: var(--muted); transition: color .16s ease, transform .16s ease; }
-:where(.shell) .web-theme-switch:has([aria-expanded='true']) > svg {
+:where(.shell) .web-theme-switch[data-cw-open] > svg {
   color: color-mix(in oklch, var(--active-color, var(--coral)) 76%, var(--fg));
   transform: rotate(180deg);
 }
@@ -459,7 +459,54 @@
   :where(.shell) .state-wave i { animation: none; }
 }
 
-:where(.shell) .id-face-back .detail-card.back-card { padding: clamp(16px, 3vw, 36px) clamp(16px, 3vw, 36px) 48px; }
+/* Details use a stable palette so event state never recolors the analytics. */
+.shell {
+  --status-canvas: light-dark(#eef1f7, #141925);
+  --status-surface: light-dark(#fcfdff, #1c2333);
+  --status-ink: light-dark(#202638, #edf0fa);
+  --status-muted: light-dark(#546076, #aab5cd);
+  --status-line: light-dark(#d7dfec, #38445d);
+  --status-accent: light-dark(#4d55cf, #a5acff);
+}
+.shell:has(.id-flip.flipped)::before {
+  background: radial-gradient(ellipse at center, var(--status-surface), var(--status-canvas) 50%);
+  animation: none;
+  will-change: auto;
+}
+:where(.shell) .id-face-back .back-card .ledger {
+  --ledger-in: var(--status-accent);
+  --ledger-out: var(--teal);
+  --ledger-thinking: var(--lavender);
+  --ledger-thinking-done: var(--lavender);
+  --ledger-sleep: var(--sky);
+  --ledger-success: var(--teal);
+  --ledger-skill: var(--sky);
+  --tool-comm: var(--sky);
+  --tool-mem: var(--lavender);
+  --tool-code: var(--peach);
+  --tool-file: var(--sky);
+  --tool-web: var(--status-accent);
+  --tool-bubble: var(--lavender);
+  --tool-alarm: var(--sky);
+  --tool-task: var(--teal);
+  --tool-skill: var(--lavender);
+  --tool-vision: var(--lavender);
+  --tool-doc: var(--sky);
+  --stamp: var(--danger);
+}
+:where(.shell) .id-face-back .detail-card.back-card {
+  --surface: var(--status-surface);
+  --fg: var(--status-ink);
+  --muted: var(--status-muted);
+  --border: var(--status-line);
+  --field: var(--status-canvas);
+  --cw-focus-ring-color: var(--status-accent);
+  --scrollbar-thumb: color-mix(in srgb, var(--status-muted) 45%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--status-muted) 70%, transparent);
+  padding: clamp(16px, 3vw, 36px) clamp(16px, 3vw, 36px) 48px;
+  color: var(--fg);
+  box-shadow: 0 16px 40px -14px color-mix(in srgb, var(--web-shadow-ink) 25%, transparent);
+}
 :where(.shell) .id-face-back .back-card .ledger { flex: 1 1 160px; min-height: 160px; }
 @media (max-width: 820px) {
   :where(.shell) .id-face-back .detail-card.back-card { padding: 16px 12px 48px; }

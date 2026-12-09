@@ -87,9 +87,10 @@ test('explicit preferences still apply when the browser denies storage', () => {
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const admin = await readAdminStyles();
-const [palette, status, main, bootstrap, preferences, catalog] = await Promise.all([
+const [palette, status, statusCard, main, bootstrap, preferences, catalog] = await Promise.all([
   '../../packages/ui/src/styles/web.css',
   '../src/web-foundation.css',
+  '../src/status/identity-card.css',
   '../src/main.tsx',
   '../index.html',
   '../src/i18n/admin.tsx',
@@ -126,6 +127,25 @@ test('normal text meets the 4.5:1 contrast target on shared Web surfaces', () =>
       const actual = contrast(colors[foreground], colors[surface]);
       assert.ok(actual >= 4.5, `${mode} ${foreground}/${surface}: ${actual.toFixed(2)}`);
     }
+  }
+});
+
+test('status back palette keeps readable contrast in light and dark themes', () => {
+  const declarations = Object.fromEntries(
+    [...statusCard.matchAll(/--status-([\w-]+): light-dark\((#[\da-f]+), (#[\da-f]+)\);/gi)]
+      .map(([, name, light, dark]) => [name, [light, dark]]),
+  );
+  assert.deepEqual(Object.keys(declarations).sort(), ['accent', 'canvas', 'ink', 'line', 'muted', 'surface']);
+  for (const [mode, index] of [['light', 0], ['dark', 1]]) {
+    const color = name => declarations[name][index];
+    for (const surface of ['canvas', 'surface']) {
+      for (const foreground of ['ink', 'muted']) {
+        const actual = contrast(color(foreground), color(surface));
+        assert.ok(actual >= 4.5, `${mode} status ${foreground}/${surface}: ${actual.toFixed(2)}`);
+      }
+    }
+    const accentContrast = contrast(color('accent'), color('surface'));
+    assert.ok(accentContrast >= 4.5, `${mode} status accent/surface: ${accentContrast.toFixed(2)}`);
   }
 });
 

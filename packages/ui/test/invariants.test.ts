@@ -288,6 +288,15 @@ const exceptions = [
     '--web-cube-green: #57b18b',
     '--web-cube-blue: #689ee0',
   ].map((declaration) => `color: ${web}web-foundation.css > :root > ${declaration}`),
+  // The flip card's analytics palette is independent of the live activity color.
+  ...[
+    '--status-canvas: light-dark(#eef1f7, #141925)',
+    '--status-surface: light-dark(#fcfdff, #1c2333)',
+    '--status-ink: light-dark(#202638, #edf0fa)',
+    '--status-muted: light-dark(#546076, #aab5cd)',
+    '--status-line: light-dark(#d7dfec, #38445d)',
+    '--status-accent: light-dark(#4d55cf, #a5acff)',
+  ].map((declaration) => `color: ${web}status/identity-card.css > .shell > ${declaration}`),
   // CSS @property initial values must be computationally independent of tokens.
   `color: ${web}status/identity-card.css > @property --active-color > initial-value: oklch(76% 0.14 28)`,
   // Thick accent rails encode hierarchy or severity even when their fallback is neutral.

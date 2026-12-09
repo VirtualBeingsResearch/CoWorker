@@ -474,8 +474,9 @@
   width: 6px;
   height: 6px;
   transform: translateY(-50%);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--muted) 60%, var(--surface));
+  border-radius: 999px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--accent) 62%, var(--surface));
 }
 .ledger .le:not(:last-child) .le-time::after {
   content: '';

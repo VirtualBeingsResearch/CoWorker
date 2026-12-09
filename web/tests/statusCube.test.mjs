@@ -193,6 +193,22 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
     assert.equal(desktopLayout.rowBorder, '0px');
     assert.equal(desktopLayout.feedGap, '0px');
     assert.notEqual(desktopLayout.marker, 'none');
+    const readStatusColors = () => page.evaluate(() => {
+      const shell = getComputedStyle(document.querySelector('.shell'));
+      const ledger = getComputedStyle(document.querySelector('.ledger'));
+      return {
+        surface: shell.getPropertyValue('--status-surface').trim(),
+        accent: shell.getPropertyValue('--status-accent').trim(),
+        timelineAccent: ledger.getPropertyValue('--ledger-in').trim(),
+      };
+    });
+    const lightStatusColors = await readStatusColors();
+    assert.equal(lightStatusColors.timelineAccent, lightStatusColors.accent);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const darkStatusColors = await readStatusColors();
+    assert.equal(darkStatusColors.timelineAccent, darkStatusColors.accent);
+    assert.notDeepEqual(darkStatusColors, lightStatusColors);
+    await page.emulateMedia({ colorScheme: 'light' });
 
     await page.setViewportSize({ width: 390, height: 812 });
     const narrowColumns = await usage.locator('.usage-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
