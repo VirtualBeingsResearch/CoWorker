@@ -1,5 +1,5 @@
 [data-cw-theme] {
-  --cw-focus-ring-width: 2px;
+  --cw-focus-ring-width: 1px;
 }
 
 /* Normalize native rings as well as component rings. The control owns its ring style and offset. */
