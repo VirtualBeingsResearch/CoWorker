@@ -7,6 +7,7 @@ import positionCss from '../hooks/anchoredPopup.module.css'
 import { filterEditableComboboxOptions, type EditableComboboxOption } from './comboboxOptions.js'
 import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { Input } from './FormControl.js'
+import { ANCHORED_MENU_MIN_WIDTH } from './selectMenu.js'
 import css from './EditableCombobox.module.css'
 
 export type EditableComboboxProps = Pick<
@@ -127,6 +128,7 @@ export function EditableCombobox({
     anchorRef: rootRef,
     surfaceRef: menuRef,
     content: visibleOptions,
+    minMenuWidth: ANCHORED_MENU_MIN_WIDTH,
   })
   useActiveOptionScroll({
     container: popupContainer,
