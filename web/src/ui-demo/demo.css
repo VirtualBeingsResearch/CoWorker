@@ -341,6 +341,12 @@
   font-size: 13px;
 }
 
+/* In a horizontal row the labels share one top line; a taller textarea
+   grows downward instead of centering its group against the others. */
+.demo-row > .demo-field {
+  align-self: flex-start;
+}
+
 .demo-field > span {
   color: var(--cw-alias-muted);
 }

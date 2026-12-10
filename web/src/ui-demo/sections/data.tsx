@@ -1,7 +1,7 @@
 import { Bot, Database, Hammer, Timer } from 'lucide-react';
 import { DataList, KeyValueList, MetricCard, StatGrid } from '@coworker/ui/patterns';
 import { useText } from '../text';
-import { Demo, Row } from '../ui';
+import { Demo } from '../ui';
 
 export function DataSection() {
   const text = useText();
@@ -37,31 +37,34 @@ export function DataSection() {
         </StatGrid>
       </Demo>
       <Demo
-        title={['KeyValueList', 'KeyValueList']}
-        caption={['两种布局：inline 行内对齐，cards 卡片化。', 'Two layouts: inline rows and cards.']}
+        title={['KeyValueList 行内对齐', 'KeyValueList inline']}
+        caption={['键与值两列对齐，适合紧凑的属性清单。', 'Terms and values align in two columns; a compact property sheet.']}
       >
-        <Row>
-          <KeyValueList
-            layout="inline"
-            entries={[
-              { id: 'host', term: text('宿主', 'Host'), value: 'dsh-0.2.2' },
-              { id: 'relay', term: text('中继', 'Relay'), value: 'wss://relay.example' },
-              { id: 'latency', term: text('往返延迟', 'Round trip'), value: '38ms' },
-            ]}
-          />
-          <KeyValueList
-            layout="cards"
-            entries={[
-              {
-                id: 'model',
-                term: text('当前模型', 'Current model'),
-                value: 'demo-model-large',
-                valueTitle: 'demo-model-large',
-              },
-              { id: 'ctx', term: text('上下文窗口', 'Context window'), value: '128k' },
-            ]}
-          />
-        </Row>
+        <KeyValueList
+          layout="inline"
+          entries={[
+            { id: 'host', term: text('宿主', 'Host'), value: 'dsh-0.2.2' },
+            { id: 'relay', term: text('中继', 'Relay'), value: 'wss://relay.example' },
+            { id: 'latency', term: text('往返延迟', 'Round trip'), value: '38ms' },
+          ]}
+        />
+      </Demo>
+      <Demo
+        title={['KeyValueList 卡片化', 'KeyValueList cards']}
+        caption={['每个条目一张卡片，适合展示较长的值（如模型 ID）。', 'One card per entry; suited to longer values such as model IDs.']}
+      >
+        <KeyValueList
+          layout="cards"
+          entries={[
+            {
+              id: 'model',
+              term: text('当前模型', 'Current model'),
+              value: 'demo-model-large',
+              valueTitle: 'demo-model-large',
+            },
+            { id: 'ctx', term: text('上下文窗口', 'Context window'), value: '128k' },
+          ]}
+        />
       </Demo>
       <Demo
         title={['DataList', 'DataList']}
