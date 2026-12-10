@@ -1,5 +1,6 @@
 import { Button, HoverCard, Input, Select } from '@coworker/ui/primitives'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { MembersIcon, PinIcon, SearchIcon, TopicIcon } from '../design/icons.js'
 import { ConversationAvatar } from '../conversationList.js'
 import type { RoomDrafts } from '../conversations.js'
 import type { RoomShortcut } from '../conversationActions.js'
@@ -467,23 +468,47 @@ export function RoomDetail(props: DetailProps) {
             </Button>
           )}
           <div className={chatPane ? 'cwi-chat-heading' : 'cwr-row cwr-room-title'}>
-            <ConversationAvatar kind={room.kind} title={title} />
-            <div className={chatPane ? 'cwi-chat-identity' : 'cwr-room-name'}>
-              <h3 id={heading} ref={roomHeading} tabIndex={-1}>
-                <bdi title={chatPane ? title : undefined}>{title}</bdi>
-              </h3>
-              <p className="cwim-muted">
-                {chatPane ? (
-                  t('rooms.members', { count: room.member_count })
-                ) : (
-                  <>
+            {chatPane ? (
+              <div className="cwi-chat-identity">
+                <div className="cwr-chat-title-row">
+                  <span className="cwr-chat-glyph" aria-hidden="true">
+                    {room.kind === 'channel' ? '📢' : <TopicIcon />}
+                  </span>
+                  <h3 id={heading} ref={roomHeading} tabIndex={-1}>
+                    <bdi title={title}>{title}</bdi>
+                  </h3>
+                  <span className="cwr-kind-pill">{t(`rooms.kind.${room.kind}`)}</span>
+                </div>
+                <p className="cwim-muted cwr-chat-hostline">
+                  {t('rooms.host')}:{' '}
+                  <HoverCard content={<bdi>{room.host_node_id}</bdi>}>
+                    {(trigger) => (
+                      <Button {...trigger} variant="ghost" size="sm" className="cwr-host-preview">
+                        <bdi>{hostLabel}</bdi>
+                      </Button>
+                    )}
+                  </HoverCard>
+                  <span className="cwr-chat-members">
+                    <MembersIcon />
+                    {t('rooms.members', { count: room.member_count })}
+                  </span>
+                </p>
+              </div>
+            ) : (
+              <>
+                <ConversationAvatar kind={room.kind} title={title} />
+                <div className="cwr-room-name">
+                  <h3 id={heading} ref={roomHeading} tabIndex={-1}>
+                    <bdi>{title}</bdi>
+                  </h3>
+                  <p className="cwim-muted">
                     {t(`rooms.kind.${room.kind}`)}
                     <span aria-hidden="true"> · </span>
                     {t('rooms.yourRole', { role: t(`rooms.role.${room.role}`) })}
-                  </>
-                )}
-              </p>
-            </div>
+                  </p>
+                </div>
+              </>
+            )}
           </div>
           {chatPane ? (
             <div className="cwi-chat-actions">
@@ -506,23 +531,29 @@ export function RoomDetail(props: DetailProps) {
                 type="button"
                 variant="ghost"
                 size="sm"
+                className="cwr-icon-action"
                 aria-expanded={searchOpen}
+                aria-label={t('rooms.search.title')}
+                title={t('rooms.search.title')}
                 onClick={() => setSearchOpen((open) => !open)}
               >
-                {t('rooms.search.title')}
+                <SearchIcon />
               </Button>
               <Button
                 ref={detailsButton}
                 type="button"
                 variant="ghost"
                 size="sm"
+                className="cwr-icon-action"
+                aria-label={t(room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details')}
+                title={t(room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details')}
                 onClick={() => {
                   setSearchOpen(false)
                   setPane('members')
                   requestAnimationFrame(() => backButton.current?.focus())
                 }}
               >
-                {t(room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details')}
+                <MembersIcon />
               </Button>
             </div>
           ) : (
@@ -616,13 +647,14 @@ export function RoomDetail(props: DetailProps) {
             variant="ghost"
             size="sm"
             className="cwr-chat-announcement"
+            aria-label={`${t('rooms.settings.announcement')}: ${room.announcement.content}`}
             onClick={() => {
               setSearchOpen(false)
               setPane('members')
               requestAnimationFrame(() => announcement.current?.focus())
             }}
           >
-            <strong>{t('rooms.settings.announcement')}</strong>
+            <PinIcon />
             <bdi>{room.announcement.content}</bdi>
           </Button>
         )}

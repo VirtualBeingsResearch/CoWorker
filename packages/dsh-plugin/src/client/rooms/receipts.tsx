@@ -1,5 +1,5 @@
 import { Button } from '@coworker/ui/primitives'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { Tags } from './space.js'
 import {
   targetOf,
@@ -26,11 +26,13 @@ export function ReadReceipts({
   message,
   t,
   call,
+  icon,
 }: {
   room: RoomView
   message: RoomMessage
   t: RoomTranslate
   call: RoomCall
+  icon?: ReactNode
 }) {
   const details = useId()
   const [open, setOpen] = useState(false)
@@ -86,6 +88,7 @@ export function ReadReceipts({
         onClick={toggle}
         disabled={op.pending}
       >
+        {icon}
         {summary ? t('rooms.chat.readSummary', summary) : t('rooms.chat.receipts')}
       </Button>
       {open && (

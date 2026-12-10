@@ -1,6 +1,6 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import {
-  AttachmentItem,
+  AttachmentChip,
   AttachmentPicker,
   AttachmentStrip,
   MessageBubble,
@@ -10,6 +10,14 @@ import {
 } from '@coworker/ui/patterns'
 import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '@coworker/ui/primitives'
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
+import {
+  ArrowUpIcon,
+  BubbleIcon,
+  EmojiIcon,
+  MembersIcon,
+  PlusIcon,
+  ReadIcon,
+} from '../design/icons.js'
 import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
 import { useStickyMessageScroll } from '../useStickyMessageScroll.js'
 import { messageAuthor, rosterHidden, rosterMembers, type ProfileSource } from './memberProfile.js'
@@ -416,7 +424,9 @@ function Composer({
       dir="auto"
       rows={compactChat ? 2 : 3}
       aria-label={compactChat ? messageLabel : undefined}
-      placeholder={compactChat ? messageLabel : undefined}
+      placeholder={
+        compactChat ? t('rooms.chat.composerPlaceholder', { room: room.name }) : undefined
+      }
       maxLength={8000}
       value={content}
       readOnly={op.pending}
@@ -425,8 +435,15 @@ function Composer({
   )
   const mentionPicker = members.length > 0 && (
     <details>
-      <summary className={compactChat ? 'cwr-summary-action' : undefined}>
-        {t('rooms.chat.mentions')}
+      <summary className={compactChat ? 'cwr-summary-action cwr-chat-mention' : undefined}>
+        {compactChat ? (
+          <>
+            <MembersIcon />
+            <span className="cwim-visually-hidden">{t('rooms.chat.mentions')}</span>
+          </>
+        ) : (
+          t('rooms.chat.mentions')
+        )}
       </summary>
       <ChoiceChecklist
         label={t('rooms.chat.mentions')}
@@ -449,6 +466,13 @@ function Composer({
     </details>
   )
   const mayAttach = Boolean(uploadAttachment && room.max_attachment_bytes > 0)
+  const sendLabel = t(
+    op.pending
+      ? 'rooms.working'
+      : room.kind === 'channel' && !thread
+        ? 'rooms.chat.post'
+        : 'rooms.chat.send',
+  )
   const sendButton = (
     <Button
       type="submit"
@@ -456,12 +480,13 @@ function Composer({
       className={compactChat ? 'cwr-chat-send' : undefined}
       disabled={op.pending || oversize || (!content.trim() && !files.length)}
     >
-      {t(
-        op.pending
-          ? 'rooms.working'
-          : room.kind === 'channel' && !thread
-            ? 'rooms.chat.post'
-            : 'rooms.chat.send',
+      {compactChat && !op.pending ? (
+        <>
+          <ArrowUpIcon />
+          <span className="cwim-visually-hidden">{sendLabel}</span>
+        </>
+      ) : (
+        sendLabel
       )}
     </Button>
   )
@@ -536,7 +561,12 @@ function Composer({
           <div className="cwim-composer-actions cwr-row cwr-chat-tools">
             {mayAttach && (
               <AttachmentPicker
-                label={t('rooms.chat.attach')}
+                label={
+                  <>
+                    <PlusIcon />
+                    <span className="cwim-visually-hidden">{t('rooms.chat.attach')}</span>
+                  </>
+                }
                 count={files.length}
                 disabled={op.pending}
                 onAdd={addFiles}
@@ -609,6 +639,7 @@ function Message({
   const attachments = recalled ? [] : projectAttachments(message.attachments)
   const targets = rooms.filter((entry) => writablePost(entry) && entry.room_id !== room.room_id)
   const group = room.kind === 'group'
+  const initialOf = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? '•'
   const controls = (
     <div className="cwr-row">
       {REACTIONS.map((emoji) => {
@@ -674,18 +705,8 @@ function Message({
       )}
     </div>
   )
-  return (
-    <li
-      className={
-        group
-          ? `cwr-message cwr-group-message${own ? ' cwr-group-own' : ''}`
-          : 'cwr-card cwr-message cwr-stack'
-      }
-      tabIndex={-1}
-      data-cwr-message={message.message_id}
-      data-cwr-seq={message.seq}
-      data-cwi-received={own || recalled ? undefined : message.message_id}
-    >
+  const body = (
+    <>
       <div className={group ? 'cwr-row cwr-group-byline' : 'cwr-row'}>
         <MemberProfileButton
           name={author(message)}
@@ -712,6 +733,9 @@ function Message({
             <blockquote className="cwr-quote">
               {reply && !reply.recalled_at ? (
                 <>
+                  <span className="cwr-quote-avatar" aria-hidden="true">
+                    {initialOf(author(reply))}
+                  </span>
                   <bdi>{author(reply)}</bdi>
                   <p className="cwr-text" dir="auto">
                     {reply.content.slice(0, 240)}
@@ -754,55 +778,86 @@ function Message({
           ) : (
             <MessageBubble
               as="p"
-              className={group ? 'cwim-bubble' : 'cwr-text'}
+              className={group ? 'cwr-msg-text' : 'cwr-text'}
               text={message.content}
               hideEmpty={group}
             />
           )}
           {!!attachments.length &&
             (renderAttachments?.({ ...targetOf(room), seq: message.seq, attachments }) ?? (
-              <AttachmentStrip className="cwr-list">
+              <AttachmentStrip className="cwr-list cwr-msg-files">
                 {attachments.map((attachment) => (
-                  <AttachmentItem key={attachment.attachmentId}>
-                    <bdi>{attachment.filename}</bdi>
-                  </AttachmentItem>
+                  <AttachmentChip
+                    key={attachment.attachmentId}
+                    name={attachment.filename}
+                    size={attachment.size}
+                  />
                 ))}
               </AttachmentStrip>
             ))}
           {group ? (
-            <div className="cwr-row cwr-group-message-tools">
-              {onThread && Boolean(replies) && (
-                <Button type="button" onClick={onThread}>
-                  {t('rooms.chat.replies', { count: replies ?? 0 })}
-                </Button>
-              )}
-              {REACTIONS.map((emoji) => {
-                const count = message.reactions.filter(
-                  (reaction) => reaction.emoji === emoji,
-                ).length
-                if (!count) return null
-                return (
-                  <span key={emoji} className="cwr-group-reaction">
-                    {emoji} {count}
-                  </span>
-                )
-              })}
-              <details className="cwr-group-message-menu">
-                <summary
-                  className="cwr-summary-action"
-                  aria-label={t('rooms.chat.messageActions')}
-                  title={t('rooms.chat.messageActions')}
-                >
-                  <span aria-hidden="true">⋯</span>
-                </summary>
-                {controls}
-              </details>
-            </div>
+            <>
+              <div className="cwr-row cwr-group-message-meta">
+                {onThread && Boolean(replies) && (
+                  <Button type="button" className="cwr-msg-thread-link" onClick={onThread}>
+                    <BubbleIcon />
+                    {t('rooms.chat.replies', { count: replies ?? 0 })}
+                  </Button>
+                )}
+                {own && room.read_receipts_enabled && (
+                  <ReadReceipts
+                    room={room}
+                    message={message}
+                    t={t}
+                    call={call}
+                    icon={<ReadIcon />}
+                  />
+                )}
+              </div>
+              <div className="cwr-row cwr-group-message-foot">
+                {REACTIONS.map((emoji) => {
+                  const selected = message.reactions.some(
+                    (reaction) => reaction.emoji === emoji && reaction.member_id === ownId,
+                  )
+                  const count = message.reactions.filter(
+                    (reaction) => reaction.emoji === emoji,
+                  ).length
+                  if (!count && !selected) return null
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className="cwr-msg-reaction"
+                      aria-label={t('rooms.chat.reaction', { emoji })}
+                      aria-pressed={selected}
+                      disabled={room.archived}
+                      onClick={() =>
+                        void action('react', {
+                          message_id: message.message_id,
+                          emoji,
+                          reaction: selected ? 'remove' : 'add',
+                        })
+                      }
+                    >
+                      <span aria-hidden="true">{emoji}</span>
+                      {count > 0 && <span>{count}</span>}
+                    </button>
+                  )
+                })}
+                <details className="cwr-group-message-menu">
+                  <summary
+                    className="cwr-msg-react-add"
+                    aria-label={t('rooms.chat.messageActions')}
+                    title={t('rooms.chat.messageActions')}
+                  >
+                    <EmojiIcon />
+                  </summary>
+                  {controls}
+                </details>
+              </div>
+            </>
           ) : (
             controls
-          )}
-          {own && room.read_receipts_enabled && (
-            <ReadReceipts room={room} message={message} t={t} call={call} />
           )}
           {forward && (
             <form
@@ -866,6 +921,22 @@ function Message({
           <Feedback text={op.feedback} />
         </>
       )}
+    </>
+  )
+  return (
+    <li
+      className={group ? 'cwr-message cwr-group-message' : 'cwr-card cwr-message cwr-stack'}
+      tabIndex={-1}
+      data-cwr-message={message.message_id}
+      data-cwr-seq={message.seq}
+      data-cwi-received={own || recalled ? undefined : message.message_id}
+    >
+      {group && (
+        <span className="cwr-msg-avatar" aria-hidden="true">
+          {initialOf(author(message))}
+        </span>
+      )}
+      {group ? <div className="cwr-msg-body">{body}</div> : body}
     </li>
   )
 }

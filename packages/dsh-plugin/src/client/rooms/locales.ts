@@ -292,6 +292,7 @@ export const roomEn = {
   'rooms.chat.post': 'Publish post',
   'rooms.chat.send': 'Send',
   'rooms.chat.message': 'Message',
+  'rooms.chat.composerPlaceholder': 'Message {room}… (Markdown, @, / supported)',
   'rooms.chat.adminOnly':
     'Owners and admins can publish posts. You can reply in a thread when comments are open.',
   'rooms.chat.commentsOff': 'Replies are turned off.',
@@ -617,6 +618,7 @@ export const roomZh: Record<keyof typeof roomEn, string> = {
   'rooms.chat.post': '发布主贴',
   'rooms.chat.send': '发送',
   'rooms.chat.message': '消息',
+  'rooms.chat.composerPlaceholder': '发送到 {room}…（支持 Markdown、@、/）',
   'rooms.chat.adminOnly': '只有所有者和管理员可以发布主贴。评论开放时，你可以在线程内回复。',
   'rooms.chat.commentsOff': '回复已关闭。',
   'rooms.chat.thread': '线程',
