@@ -252,15 +252,21 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       const back = page.getByRole('button', { name: 'conversations.back' })
       await back.click()
       await page.locator('.cwi-main').waitFor({ state: 'hidden' })
-      await sidebarRoster.getByText('guest@peer-node').waitFor({ state: 'visible' })
+      // The sidebar roster shows avatar chips (visible) and per-member state text
+      // for assistive technology in a visually hidden list.
+      await sidebarRoster.locator('.cwim-voice-row-chip').first().waitFor({ state: 'visible' })
+      expect(await sidebarRoster.locator('.cwim-voice-row-chip').count()).toBe(2)
+      expect(
+        await sidebarRoster.locator('.cwim-voice-row-chip[title="guest@peer-node"]').count(),
+      ).toBe(1)
       const localRosterEntry = sidebarRoster.getByRole('listitem').filter({ hasText: 'voice.you' })
-      await localRosterEntry.getByText('voice.microphoneLive').waitFor({ state: 'visible' })
+      await expect.poll(() => localRosterEntry.getByText('voice.microphoneLive').count()).toBe(1)
       await mute.waitFor({ state: 'visible' })
       await leave.waitFor({ state: 'visible' })
       await mute.click()
       await expect.poll(readTracks).toEqual(['ended'])
       await expect.poll(() => mute.getAttribute('aria-pressed')).toBe('false')
-      await localRosterEntry.getByText('voice.muted').waitFor({ state: 'visible' })
+      await expect.poll(() => localRosterEntry.getByText('voice.muted').count()).toBe(1)
 
       await selectRoom('Lounge')
       await page.getByRole('heading', { name: 'Lounge' }).waitFor()

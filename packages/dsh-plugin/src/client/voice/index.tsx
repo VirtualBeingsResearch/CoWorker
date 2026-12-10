@@ -460,7 +460,13 @@ export function VoiceRoomRoster({
   if (!call) return null
   const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? '•'
   const roster = [
-    { key: 'you', name: t('voice.you'), initial: initial(t('voice.you')), muted: !call.preview.microphone, state: undefined },
+    {
+      key: 'you',
+      name: t('voice.you'),
+      initial: initial(t('voice.you')),
+      muted: !call.preview.microphone,
+      state: undefined,
+    },
     ...call.peers.map(({ presence, state }) => {
       const name = memberKey(presence.node_id, presence.actor_id)
       return {
@@ -598,7 +604,7 @@ function CaptureButton({
         onClick={() => {
           if (!disabled) toggle()
         }}
-        aria-label={`${t(captureLabels[kind])} · ${stateText}`}
+        aria-label={t(captureLabels[kind])}
         title={`${t(captureLabels[kind])} · ${stateText}`}
         aria-busy={pending || undefined}
         aria-pressed={enabled}

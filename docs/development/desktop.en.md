@@ -14,8 +14,8 @@ Open **Coworker IM** in the DSH sidebar. The conversation list has sections for 
 joined and can see. Select its name to open the Space or use its arrow to expand or collapse its
 rooms. Search results keep the parent Space visible. A collapsed Space indicates unread child activity.
 As an independent human IM node, DSH can message CoWorker's `main` and exposed sprite actors.
-Open **Pairing** and **CoWorker Workbench** at the bottom of the chat sidebar or from
-**Plugins → Coworker IM** in DSH.
+Open **Nodes & governance** (the nodes & governance settings page) and **CoWorker Workbench** at the
+bottom of the chat sidebar or from **Plugins → Coworker IM** in DSH.
 Groups and channels put messages, attachments, search, and details in the same places. Open **Group details**
 or **Channel details** to see announcements, members, and the management options available to your role.
 Channels retain posts and comments. Opening comments moves keyboard focus to the thread, and closing it
@@ -52,16 +52,15 @@ pnpm --dir packages/dsh-plugin run build:standalone
 
 In DSH `0.2.2-rc.5`, open **Plugins → Add plugin** and select the `.tgz` printed by the last command. It includes the local CoWorker runtime. Build on the same operating system and CPU architecture as the target DSH Host.
 To link the same checkout for development, select the `packages/dsh-plugin/dist/bundle` directory.
-Open **Coworker IM → Pairing** and exchange pairing bundles with **IM Network & Peers** in
+Open **Coworker IM → Nodes & governance** and exchange pairing bundles with **IM Network & Peers** in
 CoWorker Admin. Obtain bundles through a trusted channel. Pairing steps are visible on first use.
 After importing, use the result card to open a chat and confirm the other node has imported this
-node’s bundle. Existing peers can exchange new bundles to update endpoints and advertised hosting
-support. The **Node settings** section below the pairing form has separate controls for relay, peer routes,
-hosted rooms, and identity backup.
+node’s bundle. The settings page’s nav sections (Identity & network, Hosted rooms, Relay & outbox
+queues, Security & E2EE keys) hold pairing, hosted rooms, relay and peer routes, and identity backup.
 
 ### Host retirement
 
-Under **Coworker IM → Pairing → Hosted rooms**, you can manage rooms hosted by this node even when
+Under **Coworker IM → Nodes & governance → Hosted rooms**, you can manage rooms hosted by this node even when
 it has not joined them. Confirm retirement to start a seven-day grace period. The room Owner sees
 the deadline in the conversation and system inbox and can open the migration form from the notice.
 A remote Owner can move the room to their own DSH node or choose another host-capable node. The
@@ -78,7 +77,7 @@ its history.
   `https://im.example.com/a2a`, then restart DSH. Configure your reverse proxy to forward only this
   `POST /a2a` route to the DSH port, keeping the body and signed request headers intact and allowing
   up to 20 MiB. Exchange fresh pairing bundles to publish the new route.
-- If CoWorker uses Infra Relay, select the peer under **Pairing** and enter the Base URL and
+- If CoWorker uses Infra Relay, select the peer under **Nodes & governance → Relay & outbox queues** and enter the Base URL and
   communication token from its Remote Access page. This setting covers frames sent from DSH to
   that peer. Replies require a reachable DSH inbound endpoint.
 - **Peer relay routes** use paired IM nodes. Each relay needs an explicit next hop for the selected
@@ -147,7 +146,7 @@ The Workbench Host stores its instance registry in `coworker-workbench/instances
 
 A remote binding records the verified IM node ID and public key. After a restart, Workbench shows **IM peer saved in DSH** when the local peer record matches both values. Select **Pair IM nodes again** to exchange pairing information again. The Workbench checks the remote identity when updating the Admin token or retrying pairing. Existing bindings record the identity on the first successful verification. To switch to a different node, disconnect management access and then connect the new node. Disconnecting retains IM pairings.
 
-Use **Pairing → Identity backup** to export an encrypted identity file. Restore requires a profile with a
+Use **Nodes & governance → Security & E2EE keys** to export an encrypted identity file. Restore requires a profile with a
 missing identity, and any existing chat history must match the backed-up node. To restore to a new
 profile, start DSH with `COWORKER_DSH_IM_RECOVERY=1` so the plugin waits for an import. Chat history is
 stored separately.
@@ -307,7 +306,7 @@ The test uses a temporary profile and checks that both instances use the bundled
 In DSH with the plugin installed, open **Coworker IM → Workbench** and use test instances for these checks.
 
 1. Add two local instances. Check the CLI path under **Instance settings** for each one. Clear a path and confirm automatic discovery resumes. Start or stop one instance and check the other instance's status and controls.
-2. Connect to two test CoWorker HTTPS origins. Switch instances and check the address and node ID. After reloading, look for **IM peer saved in DSH** for saved peers. Remove management access for one instance and confirm its peer is still listed under **Pairing**.
+2. Connect to two test CoWorker HTTPS origins. Switch instances and check the address and node ID. After reloading, look for **IM peer saved in DSH** for saved peers. Remove management access for one instance and confirm its peer is still listed under **Nodes & governance → Identity & network**.
 3. Check long instance names, CLI paths, and node IDs in a narrow window and in both light and dark themes. Use the keyboard to start and stop a local instance and cancel a disconnect, then check where focus lands. Use a screen reader to check announcements for startup results and binding errors.
 
 Record the DSH and plugin versions, window width, theme, and results. Cordis can verify sidebar registration. Verify layout, keyboard focus, and screen reader announcements on the running page.

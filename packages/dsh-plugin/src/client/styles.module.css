@@ -336,8 +336,9 @@
     gap: 4px;
     min-inline-size: 0;
     padding: 6px;
-    border: var(--cw-hairline-width) solid var(--cw-alias-border);
-    border-radius: var(--cw-radius-xl);
+    border: var(--cw-hairline-width) solid
+      color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
+    border-radius: var(--cw-radius-panel);
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-panel);
   }

@@ -156,9 +156,9 @@ it.skipIf(!ready).each([
       await details.click()
       const panel = page.getByRole('region', { name: catalog['rooms.info.title'] })
       await panel.waitFor()
-      expect(
-        await panel.getByRole('button', { name: catalog['rooms.info.invite'] }).count(),
-      ).toBe(0)
+      expect(await panel.getByRole('button', { name: catalog['rooms.info.invite'] }).count()).toBe(
+        0,
+      )
       await panel.getByRole('tab', { name: catalog['rooms.info.manage'] }).click()
       expect(await page.getByLabel(catalog['rooms.alias'], { exact: true }).isVisible()).toBe(true)
       await panel.getByRole('button', { name: catalog['rooms.close'], exact: true }).click()
