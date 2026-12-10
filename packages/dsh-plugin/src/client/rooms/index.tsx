@@ -259,6 +259,8 @@ type DetailProps = RoomsPanelProps &
     open: (key: string) => void
     alias: string
     setAlias: (alias: string) => void
+    infoOpen: boolean
+    onToggleInfo: () => void
     reload: () => void
     format: FormatDate
     inboxOpen: boolean
@@ -274,13 +276,33 @@ type DetailProps = RoomsPanelProps &
   }
 type Pane = 'main' | 'members' | 'manage' | 'invite' | 'extensions' | 'private'
 export function RoomDetail(props: DetailProps) {
-  const { room, rooms, open, t, alias, call, localActor, reload, renderVoice, peers, inboxOpen } =
-    props
+  const {
+    room,
+    rooms,
+    open,
+    t,
+    alias,
+    call,
+    localActor,
+    reload,
+    renderVoice,
+    peers,
+    inboxOpen,
+    infoOpen,
+    onToggleInfo,
+  } = props
   const heading = useId()
   const [pane, setPane] = useState<Pane>('main')
   const [searchOpen, setSearchOpen] = useState(false)
   const compactChat = room.kind === 'group' || room.kind === 'channel'
   const detailsButton = useRef<HTMLButtonElement>(null)
+  const wasInfoOpen = useRef(infoOpen)
+  useEffect(() => {
+    // Closing the info panel (from inside it or by opening a secondary pane)
+    // hands focus back to its trigger.
+    if (wasInfoOpen.current && !infoOpen) detailsButton.current?.focus()
+    wasInfoOpen.current = infoOpen
+  }, [infoOpen])
   const searchButton = useRef<HTMLButtonElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
   const announcement = useRef<HTMLElement>(null)
@@ -324,7 +346,10 @@ export function RoomDetail(props: DetailProps) {
       (shortcut.pane === 'invite' && !showInvite) || (shortcut.pane === 'private' && !showPrivate)
     setShortcutDenied(denied)
     if (
-      (shortcut.pane === 'manage' || shortcut.pane === 'invite' || shortcut.pane === 'private') &&
+      (shortcut.pane === 'manage' ||
+        shortcut.pane === 'invite' ||
+        shortcut.pane === 'private' ||
+        shortcut.pane === 'members') &&
       !denied
     )
       setPane(shortcut.pane)
@@ -545,12 +570,12 @@ export function RoomDetail(props: DetailProps) {
                 variant="ghost"
                 size="sm"
                 className="cwr-icon-action"
+                aria-expanded={infoOpen}
                 aria-label={t(room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details')}
                 title={t(room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details')}
                 onClick={() => {
                   setSearchOpen(false)
-                  setPane('members')
-                  requestAnimationFrame(() => backButton.current?.focus())
+                  onToggleInfo()
                 }}
               >
                 <MembersIcon />

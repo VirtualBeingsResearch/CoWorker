@@ -1,0 +1,189 @@
+import { Button, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitives'
+import { useId, useState } from 'react'
+import { CloseIcon, MembersIcon } from '../design/icons.js'
+import { Confirm } from './ui.js'
+import { RoomSettings } from './settings.js'
+import type { RoomAction, RoomPeer, RoomTranslate, RoomView } from './types.js'
+
+type InfoTab = 'profile' | 'manage'
+
+export function RoomInfoPanel({
+  room,
+  t,
+  action,
+  alias,
+  setAlias,
+  peers,
+  rooms,
+  localActor,
+  ownId,
+  onClose,
+  onInvite,
+  onMembers,
+}: {
+  room: RoomView
+  t: RoomTranslate
+  action: RoomAction
+  alias: string
+  setAlias: (value: string) => void
+  peers: readonly RoomPeer[]
+  rooms: RoomView[]
+  localActor: { nodeId: string }
+  ownId: string
+  onClose: () => void
+  onInvite: () => void
+  onMembers: () => void
+}) {
+  const title = useId()
+  const tabs = useId()
+  const [tab, setTab] = useState<InfoTab>('profile')
+  const hostLabel =
+    room.host_node_id === localActor.nodeId
+      ? t('rooms.local')
+      : (peers.find((peer) => peer.nodeId === room.host_node_id)?.name ?? room.host_node_id)
+  const showInvite =
+    !room.archived && (room.role !== 'member' || room.invite_policy !== 'admins_only')
+  const inviteLabel = {
+    all_members: t('rooms.info.inviteAll'),
+    admins_only: t('rooms.info.inviteAdmins'),
+    opt_in: t('rooms.info.inviteOptIn'),
+  }[room.invite_policy]
+  return (
+    <section className="cwi-info" aria-labelledby={title}>
+      <header className="cwi-info-head">
+        <h2 id={title} tabIndex={-1}>
+          {t('rooms.info.title')}
+        </h2>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="cwr-icon-action"
+          aria-label={t('rooms.close')}
+          title={t('rooms.close')}
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </Button>
+      </header>
+      <SegmentedTabs
+        tabsId={tabs}
+        label={t('rooms.info.title')}
+        value={tab}
+        onChange={setTab}
+        className="cwi-info-tabs"
+        options={[
+          { value: 'profile', label: t('rooms.info.profile') },
+          { value: 'manage', label: t('rooms.info.manage') },
+        ]}
+      />
+      <SegmentedTabPanel
+        tabsId={tabs}
+        value="profile"
+        active={tab === 'profile'}
+        className="cwi-info-scroll"
+      >
+        <section className="cwi-info-section" aria-label={t('rooms.info.basic')}>
+          <h3>{t('rooms.info.basic')}</h3>
+          <dl className="cwi-info-fields">
+            <div>
+              <dt>{t('rooms.info.name')}</dt>
+              <dd>
+                <bdi>{alias || room.name}</bdi>
+              </dd>
+            </div>
+            <div>
+              <dt>{t('rooms.info.type')}</dt>
+              <dd>{t(`rooms.kind.${room.kind}`)}</dd>
+            </div>
+            <div>
+              <dt>{t('rooms.owner')}</dt>
+              <dd>
+                <bdi>
+                  {room.owner_member_id}
+                  {room.owner_member_id === ownId && (
+                    <span className="cwi-info-you">{t('rooms.info.you')}</span>
+                  )}
+                </bdi>
+              </dd>
+            </div>
+            <div>
+              <dt>{t('rooms.info.host')}</dt>
+              <dd>
+                <bdi>{room.host_node_id}</bdi>
+              </dd>
+              {hostLabel !== room.host_node_id && (
+                <dd className="cwi-info-hint">
+                  <bdi>{hostLabel}</bdi>
+                </dd>
+              )}
+            </div>
+          </dl>
+          <Button type="button" variant="ghost" size="sm" className="cwi-info-row" onClick={onMembers}>
+            <MembersIcon />
+            {t('rooms.members', { count: room.member_count })}
+          </Button>
+        </section>
+        {!!room.tags.length && (
+          <section className="cwi-info-section" aria-label={t('rooms.info.tags')}>
+            <h3>{t('rooms.info.tags')}</h3>
+            <ul className="cwi-info-tag-row">
+              {room.tags.map((tag) => (
+                <li key={tag.tag_id} className="cwi-info-tag">
+                  <bdi>#{tag.name}</bdi>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <section className="cwi-info-section" aria-label={t('rooms.info.access')}>
+          <h3>{t('rooms.info.access')}</h3>
+          <dl className="cwi-info-fields">
+            <div>
+              <dt>{t('rooms.info.membersVisible')}</dt>
+              <dd>
+                {room.members_visible
+                  ? t('rooms.info.membersVisibleOn', { count: room.member_count })
+                  : t('rooms.info.off')}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('rooms.info.memberDm')}</dt>
+              <dd>{room.allow_member_dm ? t('rooms.info.on') : t('rooms.info.off')}</dd>
+            </div>
+            <div>
+              <dt>{t('rooms.settings.invitePolicy')}</dt>
+              <dd>{inviteLabel}</dd>
+            </div>
+          </dl>
+        </section>
+      </SegmentedTabPanel>
+      <SegmentedTabPanel
+        tabsId={tabs}
+        value="manage"
+        active={tab === 'manage'}
+        className="cwi-info-scroll"
+      >
+        <RoomSettings {...{ room, action, t, alias, setAlias, peers, rooms, localActor }} />
+      </SegmentedTabPanel>
+      <footer className="cwi-info-footer">
+        {showInvite && (
+          <Button type="button" variant="ghost" size="sm" className="cwi-info-row" onClick={onInvite}>
+            <MembersIcon />
+            {t('rooms.info.invite')}
+          </Button>
+        )}
+        {showInvite && <div className="cwi-info-divider" role="presentation" />}
+        {!room.archived && (
+          <Confirm
+            destructive
+            label={t('rooms.settings.leave')}
+            question={t('rooms.settings.leaveConfirm')}
+            t={t}
+            action={() => void action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
+          />
+        )}
+      </footer>
+    </section>
+  )
+}

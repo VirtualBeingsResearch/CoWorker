@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import layout from '../../src/client/conversationLayout.module.css'
 import { Chat } from '../../src/client/rooms/chat.js'
+import { RoomInfoPanel } from '../../src/client/rooms/infoPanel.js'
 import { RoomDetail } from '../../src/client/rooms/index.js'
 import { roomEn, roomZh } from '../../src/client/rooms/locales.js'
 import { RoomSettings } from '../../src/client/rooms/settings.js'
@@ -122,6 +123,7 @@ function ChannelFixture({ locale }: { locale: string }) {
   } as RoomView
   const [drafts, setDrafts] = useState(new Map<string, string>())
   const [sent, setSent] = useState('')
+  const [infoOpen, setInfoOpen] = useState(false)
   const pendingSend = useRef<() => void>()
   const submit: RoomCall = async <T,>(method: string, payload: unknown, signal: AbortSignal) => {
     if (method === 'postRoom') {
@@ -134,40 +136,69 @@ function ChannelFixture({ locale }: { locale: string }) {
   }
   return (
     <div className={`${layout.scope} ${styles.scope}`}>
-      <div className="cwi-main" style={{ height: 'calc(100vh - 16px)' }}>
-        <div className="cwi-main-scroll">
-          <div className="cwr cwr-chat-frame">
-            <RoomDetail
-              room={room}
-              rooms={[room]}
-              t={translate}
-              call={submit}
-              localActor={{ actorId: 'user', nodeId: 'host' }}
-              locale={locale}
-              peers={[]}
-              inbox={[]}
-              saveMigrationAttempt={() => {}}
-              onShortcutHandled={() => {}}
-              open={() => {}}
-              alias=""
-              setAlias={() => {}}
-              reload={() => {}}
-              format={String}
-              inboxOpen={false}
-              trackSend={() => {}}
-              readVisible
-              onRead={() => {}}
-              openDirect={() => {}}
-              privateChats={[]}
-              privateChatsFailed={false}
-              privateChatsBusy={false}
-              hasUnreadPrivateChat={() => false}
-              openRoomDm={() => {}}
-              drafts={drafts}
-              setDraft={(key, value) => setDrafts((current) => new Map(current).set(key, value))}
-            />
+      <div style={{ position: 'relative', display: 'flex' }}>
+        <div className="cwi-main" style={{ height: 'calc(100vh - 16px)', flex: '1 1 0', minInlineSize: 0 }}>
+          <div className="cwi-main-scroll">
+            <div className="cwr cwr-chat-frame">
+              <RoomDetail
+                room={room}
+                rooms={[room]}
+                t={translate}
+                call={submit}
+                localActor={{ actorId: 'user', nodeId: 'host' }}
+                locale={locale}
+                peers={[]}
+                inbox={[]}
+                saveMigrationAttempt={() => {}}
+                onShortcutHandled={() => {}}
+                open={() => {}}
+                alias=""
+                setAlias={() => {}}
+                infoOpen={infoOpen}
+                onToggleInfo={() => setInfoOpen((open) => !open)}
+                reload={() => {}}
+                format={String}
+                inboxOpen={false}
+                trackSend={() => {}}
+                readVisible
+                onRead={() => {}}
+                openDirect={() => {}}
+                privateChats={[]}
+                privateChatsFailed={false}
+                privateChatsBusy={false}
+                hasUnreadPrivateChat={() => false}
+                openRoomDm={() => {}}
+                drafts={drafts}
+                setDraft={(key, value) => setDrafts((current) => new Map(current).set(key, value))}
+              />
+            </div>
           </div>
         </div>
+        {infoOpen && (
+          <aside className="cwi-info-pane" aria-label={translate('rooms.info.title')}>
+            <RoomInfoPanel
+              room={room}
+              t={translate}
+              action={(name) =>
+                call('roomAction', {
+                  host_node_id: room.host_node_id,
+                  room_id: room.room_id,
+                  action: name,
+                  params: {},
+                })
+              }
+              alias=""
+              setAlias={() => {}}
+              peers={[]}
+              rooms={[room]}
+              localActor={{ actorId: 'user', nodeId: 'host' }}
+              ownId="user@host"
+              onClose={() => setInfoOpen(false)}
+              onInvite={() => {}}
+              onMembers={() => {}}
+            />
+          </aside>
+        )}
       </div>
       <button type="button" onClick={() => pendingSend.current?.()}>
         Complete send

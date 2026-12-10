@@ -49,7 +49,13 @@ import {
   useRoomDirectory,
   type RoomsPanelProps,
 } from './rooms/index.js'
-import { keyOf, type MigrationAttempt } from './rooms/types.js'
+import { RoomInfoPanel } from './rooms/infoPanel.js'
+import {
+  keyOf,
+  type MigrationAttempt,
+  type RoomAction,
+  type RoomOutcome,
+} from './rooms/types.js'
 import { projectInbox } from './inboxProjection.js'
 import { SpaceAccessBanner } from './rooms/inbox.js'
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
@@ -591,6 +597,8 @@ function ImWorkspace({
     else voiceSessions.leave(activeVoice)
   }, [activeVoice, voiceKey, canSpeakInCall, voiceSessions])
   const [sendingRooms, setSendingRooms] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const [infoOpen, setInfoOpen] = useState(false)
+  const toggleInfo = useCallback(() => setInfoOpen((open) => !open), [])
   const voiceApi = useMemo(() => voiceApiFor(api), [api])
   const roomProps: RoomsPanelProps = {
     call: api.invoke,
@@ -869,12 +877,27 @@ function ImWorkspace({
     })
   }
 
+  const infoRoom =
+    !pane && infoOpen && selected && isRoomConversation(selected) ? selected.room : undefined
+  let infoAction: RoomAction = async () => ({ status: 'rejected' })
+  if (infoRoom) {
+    const target = { host_node_id: infoRoom.host_node_id, room_id: infoRoom.room_id }
+    const signal = new AbortController().signal
+    infoAction = (name, params = {}) =>
+      api.invoke<RoomOutcome>('roomAction', { ...target, action: name, params }, signal).then(
+        (result) => {
+          directory.refresh()
+          return result
+        },
+      )
+  }
   return (
     <MasterDetailLayout
       as="section"
       className="cwim cwi-shell"
       data-mobile-view={mobileView}
       data-has-call={showCallBar || undefined}
+      data-info-open={infoRoom ? '' : undefined}
       aria-label={t('title')}
     >
       <ConversationList
@@ -1103,6 +1126,8 @@ function ImWorkspace({
                     open={openRoom}
                     alias={aliases[keyOf(row.room)] ?? ''}
                     setAlias={(value) => setAlias(keyOf(row.room), value)}
+                    infoOpen={infoOpen}
+                    onToggleInfo={toggleInfo}
                     reload={directory.refresh}
                     format={format}
                     inboxOpen={pane === 'inbox' || row.key !== selectedKey}
@@ -1192,6 +1217,24 @@ function ImWorkspace({
           </div>
         )}
       </MasterDetailPane>
+      {infoRoom && (
+        <MasterDetailPane as="aside" className="cwi-info-pane" aria-label={t('rooms.info.title')}>
+          <RoomInfoPanel
+            room={infoRoom}
+            t={t}
+            action={infoAction}
+            alias={aliases[keyOf(infoRoom)] ?? ''}
+            setAlias={(value) => setAlias(keyOf(infoRoom), value)}
+            peers={peers}
+            rooms={rooms}
+            localActor={identity}
+            ownId={`${identity.actorId}@${identity.nodeId}`}
+            onClose={() => setInfoOpen(false)}
+            onInvite={() => setRoomShortcut({ key: roomKey(keyOf(infoRoom)), pane: 'invite' })}
+            onMembers={() => setRoomShortcut({ key: roomKey(keyOf(infoRoom)), pane: 'members' })}
+          />
+        </MasterDetailPane>
+      )}
       {activeVoiceRow?.kind === 'voice' && activeVoice && (
         <div className="cwi-call-bar">
           <VoiceCallBar

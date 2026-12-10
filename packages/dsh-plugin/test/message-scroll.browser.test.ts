@@ -154,14 +154,15 @@ it.skipIf(!ready).each([
       expect(await search.getAttribute('aria-expanded')).toBe('false')
 
       await details.click()
-      const back = page.getByRole('button', { name: catalog['rooms.chat.backToPosts'] })
-      await expect.poll(() => back.evaluate(isFocused)).toBe(true)
+      const panel = page.getByRole('region', { name: catalog['rooms.info.title'] })
+      await panel.waitFor()
       expect(
-        await page.getByRole('button', { name: catalog['rooms.invite'], exact: true }).count(),
+        await panel.getByRole('button', { name: catalog['rooms.info.invite'] }).count(),
       ).toBe(0)
-      await page.getByRole('button', { name: catalog['rooms.manage'], exact: true }).click()
+      await panel.getByRole('tab', { name: catalog['rooms.info.manage'] }).click()
       expect(await page.getByLabel(catalog['rooms.alias'], { exact: true }).isVisible()).toBe(true)
-      await back.click()
+      await panel.getByRole('button', { name: catalog['rooms.close'], exact: true }).click()
+      await panel.waitFor({ state: 'hidden' })
       await expect.poll(() => details.evaluate(isFocused)).toBe(true)
 
       const posts = page.getByRole('log', { name: catalog['rooms.chat.posts'], exact: true })
