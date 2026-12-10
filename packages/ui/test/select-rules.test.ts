@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ANCHORED_MENU_MIN_WIDTH,
   appendSelectTypeahead,
   findSelectTypeaheadIndex,
   flattenSelectEntries,
@@ -88,6 +89,25 @@ describe('select menu rules', () => {
       200 - SELECT_MENU_MARGIN * 2,
     )
     expect(resolveSelectMenuWidth({ anchorWidth: 0, viewportWidth: 800 })).toBe(0)
+  })
+
+  it('grows narrow anchors past the shared anchored-menu floor', () => {
+    // The floor mirrors what Select and floating Menu pass as minMenuWidth.
+    expect(ANCHORED_MENU_MIN_WIDTH).toBeGreaterThan(SELECT_MENU_MARGIN)
+    expect(
+      resolveSelectMenuWidth({
+        anchorWidth: 76,
+        viewportWidth: 800,
+        minWidth: ANCHORED_MENU_MIN_WIDTH,
+      }),
+    ).toBe(ANCHORED_MENU_MIN_WIDTH)
+    expect(
+      resolveSelectMenuWidth({
+        anchorWidth: 400,
+        viewportWidth: 800,
+        minWidth: ANCHORED_MENU_MIN_WIDTH,
+      }),
+    ).toBe(400)
   })
 
   it('flattens groups in menu order and detects group entries', () => {

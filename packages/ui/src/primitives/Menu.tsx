@@ -13,6 +13,7 @@ import { useAnchoredPopup } from '../hooks/anchoredPopup.js'
 import positionCss from '../hooks/anchoredPopup.module.css'
 import { Button, type ButtonProps } from './Button.js'
 import { MenuSurface } from './MenuSurface.js'
+import { ANCHORED_MENU_MIN_WIDTH } from './selectMenu.js'
 import css from './Menu.module.css'
 
 type Edge = 'first' | 'last'
@@ -58,6 +59,7 @@ export const Menu = forwardRef<MenuHandle, MenuProps>(function Menu(
     anchorRef,
     surfaceRef: menu,
     content: props.children,
+    minMenuWidth: ANCHORED_MENU_MIN_WIDTH,
   })
   const focus = useCallback((edge: Edge = 'first') => {
     if (!menu.current) return

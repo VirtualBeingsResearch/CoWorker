@@ -17,6 +17,7 @@ import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { MenuSurface } from './MenuSurface.js'
 import css from './Select.module.css'
 import {
+  ANCHORED_MENU_MIN_WIDTH,
   appendSelectTypeahead,
   findSelectTypeaheadIndex,
   flattenSelectEntries,
@@ -236,7 +237,7 @@ export function Select({
     anchorRef: root,
     surfaceRef: popup,
     listRef: listbox,
-    minMenuWidth: search ? SELECT_SEARCH_MIN_WIDTH : undefined,
+    minMenuWidth: search ? SELECT_SEARCH_MIN_WIDTH : ANCHORED_MENU_MIN_WIDTH,
     content: visibleChoices.length,
     onAnchorClipped: close,
   })

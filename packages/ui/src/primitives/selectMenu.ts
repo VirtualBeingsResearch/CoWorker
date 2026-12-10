@@ -110,6 +110,12 @@ export function resolveSelectMenuLeft(input: {
 export const SELECT_SEARCH_MIN_WIDTH = 224
 
 /**
+ * Width floor for menus anchored to a narrow trigger. Without it the selected
+ * row's check glyph and padding squeeze short labels onto a second line.
+ */
+export const ANCHORED_MENU_MIN_WIDTH = 176
+
+/**
  * Menu width for a select menu anchored to the trigger, in viewport pixels:
  * the anchor's width, grown to `minWidth` when a search field needs room
  * beyond a narrow trigger's label, but never past the viewport margins.
