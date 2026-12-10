@@ -20,7 +20,7 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 - `name` includes the actual value in `FormData`, and `required` participates in native form validation. Disabled options can represent the current value and are skipped during keyboard navigation. Use `triggerRef` to restore focus after an operation.
 - Use `EditableCombobox` for free text such as custom model IDs; its suggestion list shares the 176px width floor with select menus. Callers provide the toggle and empty-state copy. Use checkbox groups for invitations and mentions that allow multiple choices.
 - `SegmentedTabs` links tabs and panels. Use Arrow keys, Home, and End to move focus. Tabs can activate with focus or on Enter and Space. A `className` merges with the defaults, which are zero-specificity, so ordinary page CSS overrides them; the selected button also carries an `active` class.
-- `SearchField` shows unfinished IME text and updates the search when composition ends; the clear action hides during a live composition, and the decorated field shows no native cancel marker. `FilterBar` uses `Pill` buttons with a pressed state. Use `Tag` for read-only labels.
+- `SearchField` shows unfinished IME text and updates the search when composition ends; the clear action hides during a live composition, and the decorated field shows no native cancel marker. `FilterBar` uses `Pill` buttons with a pressed state and ships its own wrapping layout with 8px gaps. Use `Tag` for read-only labels.
 
 ## Settings and messages
 

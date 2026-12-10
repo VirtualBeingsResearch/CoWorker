@@ -428,13 +428,3 @@
   gap: 8px;
 }
 
-
-/* FilterBar selected pill */
-
-.demo-row .demo-filter-active {
-  color: var(--cw-alias-on-accent);
-  background: var(--cw-alias-accent);
-  border-color: var(--cw-alias-accent);
-}
-
-

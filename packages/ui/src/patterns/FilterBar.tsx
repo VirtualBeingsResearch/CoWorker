@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react'
 import { Pill } from '../primitives/Pill.js'
+import css from './FilterBar.module.css'
 
 export type FilterBarOption<Value extends string> = {
   value: Value
@@ -25,7 +26,7 @@ export function FilterBar<Value extends string>({
   onChange: (value: Value) => void
 }) {
   return (
-    <div className={className} role="group" aria-label={label}>
+    <div className={[css.bar, className].filter(Boolean).join(' ')} role="group" aria-label={label}>
       {options.map((option) => (
         <Pill
           key={option.value}

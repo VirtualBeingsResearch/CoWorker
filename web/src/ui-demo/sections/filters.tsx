@@ -27,7 +27,6 @@ export function FiltersSection() {
             label={text('筛选范围')}
             value={scope}
             onChange={setScope}
-            activeClassName="demo-filter-active"
             options={[
               { value: 'all', label: text('全部', 'All') },
               { value: 'people', label: text('人物', 'People') },
