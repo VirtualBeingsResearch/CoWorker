@@ -116,10 +116,9 @@
 .option > svg {
   flex: none;
 }
-.option[aria-selected='true'] {
-  background: var(--cw-alias-selected);
-}
-.option[data-cw-active]:not([aria-selected='true']) {
+/* The check glyph alone carries selection, as in the host's menus; the
+   pointer/keyboard cursor paints on every row, selected or not. */
+.option[data-cw-active] {
   background: var(--cw-alias-hover);
 }
 .option[aria-disabled='true'] {
