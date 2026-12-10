@@ -9,13 +9,23 @@ import {
   type ConversationKind,
   type ConversationRow,
 } from './conversations.js'
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  GridIcon,
+  InboxIcon,
+  PlusIcon,
+  ShieldIcon,
+  SpeakerIcon,
+  TopicIcon,
+} from './design/icons.js'
 import type { Translate } from './index.js'
 
 export type SecondaryPane = 'inbox' | 'create' | 'pairing' | 'workbench'
 const paneLabels = {
   inbox: 'rooms.inbox',
   create: 'rooms.create',
-  pairing: 'nav.pairing',
+  pairing: 'conversations.nodes',
   workbench: 'nav.workbench',
 } as const
 
@@ -28,16 +38,40 @@ export function kindLabel(t: Translate, kind: ConversationKind) {
 const kindSymbols = { group: '◉', channel: '#', voice: '♪', space: '▦' } as const
 
 export function ConversationAvatar({ kind, title }: Pick<ConversationRow, 'kind' | 'title'>) {
+  if (kind === 'group')
+    return (
+      <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
+        <TopicIcon />
+      </span>
+    )
+  if (kind === 'channel')
+    return (
+      <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
+        📢
+      </span>
+    )
+  if (kind === 'voice')
+    return (
+      <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
+        <SpeakerIcon />
+      </span>
+    )
   const privateChat = kind === 'direct' || kind === 'room-dm'
   const symbol = privateChat
     ? (Array.from(title.trim())[0]?.toUpperCase() ?? '•')
-    : kindSymbols[kind]
+    : kindSymbols.space
   return (
-    <span className={`cwi-avatar cwi-avatar-${privateChat ? 'direct' : kind}`} aria-hidden="true">
+    <span className={`cwi-avatar cwi-avatar-${privateChat ? 'direct' : 'space'}`} aria-hidden="true">
       {symbol}
     </span>
   )
 }
+
+const spaceChildSections = [
+  { key: 'groups', kinds: ['group'] },
+  { key: 'channels', kinds: ['channel'] },
+  { key: 'voice', kinds: ['voice'] },
+] as const
 
 export function ConversationList({
   rows,
@@ -124,23 +158,27 @@ export function ConversationList({
     }
   }, [locale])
   const today = new Date().toDateString()
-  function renderPaneButton(entry: SecondaryPane) {
+  function renderFeatureRow(entry: SecondaryPane, icon: ReactNode, badge?: number) {
     return (
-      <Button
-        variant={entry === 'create' && pane !== entry ? 'primary' : 'ghost'}
-        size="sm"
-        className="cwi-action"
-
+      <button
+        type="button"
+        className="cwi-feature-row"
         aria-current={pane === entry ? 'page' : undefined}
         onClick={() => setPane(entry)}
       >
-        {entry === 'create' && <span aria-hidden="true">+</span>}
-        {entry === 'inbox' && inboxCount
-          ? t('rooms.inboxCount', { count: inboxCount })
-          : entry === 'workbench' && pendingReviews
-            ? t('workbench.commands.reviewCount', { count: pendingReviews })
-            : t(paneLabels[entry])}
-      </Button>
+        <span className="cwi-feature-icon" aria-hidden="true">
+          {icon}
+        </span>
+        <span className="cwi-feature-label">{t(paneLabels[entry])}</span>
+        {badge ? (
+          <span
+            className="cwi-count-badge"
+            aria-label={t('workbench.commands.reviewCount', { count: badge })}
+          >
+            {badge}
+          </span>
+        ) : undefined}
+      </button>
     )
   }
   function renderRow(row: ConversationRow, spaceChildren?: readonly ConversationRow[]) {
@@ -173,6 +211,8 @@ export function ConversationList({
     const preview = row.state ? `${row.state} · ${row.preview}` : row.preview
     const date = row.time === undefined ? undefined : new Date(row.time)
     const time = date && Number.isFinite(date.getTime()) ? date : undefined
+    const plainRoom = row.kind !== 'space' && row.kind !== 'direct' && row.kind !== 'room-dm'
+    const spaceSubtitle = isRoomConversation(row) ? row.room.host_node_id : undefined
     return (
       <ConversationRowControls
         key={row.key}
@@ -189,7 +229,32 @@ export function ConversationList({
         nested={
           hasChildren ? (
             <ul className="cwi-list cwi-space-children" id={nestedId} hidden={!isExpanded}>
-              {isExpanded && spaceChildren?.map((child) => renderRow(child))}
+              {isExpanded &&
+                spaceChildSections.map(({ key, kinds }) => {
+                  const groupRows = (spaceChildren ?? []).filter((child) =>
+                    (kinds as readonly string[]).includes(child.kind),
+                  )
+                  if (!groupRows.length) return null
+                  const sectionId = `${nestedId}-${key}`
+                  return (
+                    <li key={key} className="cwi-space-section">
+                      <div className="cwi-section-head" id={sectionId}>
+                        <span className="cwi-section-title">{t(`conversations.sections.${key}`)}</span>
+                        <button
+                          type="button"
+                          className="cwi-section-add"
+                          aria-label={t('rooms.create')}
+                          onClick={() => setPane('create')}
+                        >
+                          <PlusIcon />
+                        </button>
+                      </div>
+                      <ul className="cwi-list" aria-labelledby={sectionId}>
+                        {groupRows.map((child) => renderRow(child))}
+                      </ul>
+                    </li>
+                  )
+                })}
             </ul>
           ) : activeCall ? (
             callMembers
@@ -218,12 +283,14 @@ export function ConversationList({
               })
             }
           >
-            <span aria-hidden="true" />
+            {isExpanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
           </Button>
         )}
         <button
           className="cwi-row-button"
           data-kind={row.kind}
+          data-plain={plainRoom || undefined}
+          data-space-card={row.kind === 'space' || undefined}
           data-active-call={activeCall || undefined}
           type="button"
           aria-current={!pane && selected === row.key ? 'page' : undefined}
@@ -240,7 +307,7 @@ export function ConversationList({
                   ◆
                 </span>
               )}
-              {time && row.kind !== 'space' && (
+              {time && !plainRoom && (
                 <time className="cwi-ellipsize" dateTime={time.toISOString()}>
                   {(time.toDateString() === today ? format.time : format.date).format(time)}
                 </time>
@@ -272,19 +339,29 @@ export function ConversationList({
                 </span>
               )}
             </span>
-            <span className="cwi-row-metadata">{metadata}</span>
-            {row.kind !== 'space' && (
-              <span className="cwi-row-preview">
-                {row.kind === 'room-dm' && (
-                  <bdi className="cwi-preview-scope cwi-ellipsize" aria-hidden="true">
-                    {row.subtitle}
-                  </bdi>
-                )}
-                <span className="cwi-preview cwi-ellipsize" dir="auto" title={preview}>
-                  {row.state && <span className="cwi-row-state">{row.state} · </span>}
-                  {row.preview}
+            {row.kind === 'space' ? (
+              spaceSubtitle && (
+                <span className="cwi-space-host cwi-ellipsize">
+                  <bdi>{spaceSubtitle}</bdi>
                 </span>
-              </span>
+              )
+            ) : (
+              <>
+                <span className="cwi-row-metadata">{metadata}</span>
+                {!plainRoom && (
+                  <span className="cwi-row-preview">
+                    {row.kind === 'room-dm' && (
+                      <bdi className="cwi-preview-scope cwi-ellipsize" aria-hidden="true">
+                        {row.subtitle}
+                      </bdi>
+                    )}
+                    <span className="cwi-preview cwi-ellipsize" dir="auto" title={preview}>
+                      {row.state && <span className="cwi-row-state">{row.state} · </span>}
+                      {row.preview}
+                    </span>
+                  </span>
+                )}
+              </>
             )}
           </span>
         </button>
@@ -309,7 +386,6 @@ export function ConversationList({
         <div className="cwi-list-title">
           <h1 tabIndex={-1}>{t('conversations.title')}</h1>
           <div className="cwi-title-actions">
-            {renderPaneButton('create')}
             <Button
               variant="outline"
               size="sm"
@@ -330,15 +406,40 @@ export function ConversationList({
           value={query}
           onChange={setQuery}
         />
-        <nav className="cwi-actions cwi-primary-tools" aria-label={t('conversations.tools')}>
-          {renderPaneButton('inbox')}
-        </nav>
         {notices}
         <p className="cwi-feedback cwim-muted" role="status">
           {feedback}
         </p>
       </header>
       <nav className="cwi-list-scroll" aria-label={t('conversations.title')}>
+        <ul className="cwi-list cwi-inbox-list">
+          <li>
+            <button
+              type="button"
+              className="cwi-row-button"
+              data-kind="inbox"
+              aria-current={pane === 'inbox' ? 'page' : undefined}
+              onClick={() => setPane('inbox')}
+            >
+              <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
+                <InboxIcon />
+              </span>
+              <span className="cwi-row-body">
+                <span className="cwi-row-title">
+                  <bdi className="cwi-ellipsize">{t('rooms.inbox')}</bdi>
+                  {inboxCount > 0 && (
+                    <span
+                      className="cwi-count-badge"
+                      aria-label={t('rooms.inboxCount', { count: inboxCount })}
+                    >
+                      {inboxCount}
+                    </span>
+                  )}
+                </span>
+              </span>
+            </button>
+          </li>
+        </ul>
         {hasMatches ? (
           <>
             {renderSection(
@@ -373,9 +474,10 @@ export function ConversationList({
         )}
       </nav>
       <footer className="cwi-list-footer">
-        <nav className="cwi-actions" aria-label={t('settings.tools')}>
-          {renderPaneButton('pairing')}
-          {renderPaneButton('workbench')}
+        <nav className="cwi-feature-rows" aria-label={t('settings.tools')}>
+          {renderFeatureRow('pairing', <ShieldIcon />)}
+          {renderFeatureRow('create', <PlusIcon />)}
+          {renderFeatureRow('workbench', <GridIcon />, pendingReviews)}
         </nav>
       </footer>
     </MasterDetailPane>

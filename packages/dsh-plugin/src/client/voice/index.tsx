@@ -1,5 +1,15 @@
 import { Button } from '@coworker/ui/primitives'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  CamIcon,
+  CamOffIcon,
+  HangupIcon,
+  MicIcon,
+  MicOffIcon,
+  ScreenIcon,
+  SignalIcon,
+  WaveIcon,
+} from '../design/icons.js'
 import type { VoiceAudioOutput } from './audioOutput.js'
 import type { CallError, CallSnapshot } from './call.js'
 import { VoiceDevices, type VoiceDeviceLabel } from './devices.js'
@@ -374,35 +384,46 @@ export function VoiceCallBar({
   const { session, call } = snapshot
   return (
     <div className="cwim-voice-call-bar" role="group" aria-label={t('conversations.activeCall')}>
-      <div className="cwim-voice-call-summary">
-        <CallStatus call={call} t={t} />
-        {!call.joining && (
-          <span className="cwim-voice-muted">
-            {t('voice.participantCount', {
-              count: String(call.peers.length + 1),
-              limit: String(MAX_PARTICIPANTS),
-            })}
-          </span>
-        )}
-      </div>
       <Button variant="ghost" size="sm" className="cwim-voice-call-room" onClick={openRoom}>
         {t('conversations.activeCall')}
         {' · '}
         <bdi title={roomTitle}>{roomTitle}</bdi>
       </Button>
-      <div className="cwim-voice-controls">
-        {canSpeak && call.canSpeak && (
-          <CaptureButton
-            kind="microphone"
+      <div className="cwim-voice-call-row">
+        <CallStatus call={call} t={t} />
+        <span className="cwim-visually-hidden">
+          {t('voice.participantCount', {
+            count: String(call.peers.length + 1),
+            limit: String(MAX_PARTICIPANTS),
+          })}
+        </span>
+        <div className="cwim-voice-call-controls">
+          {canSpeak &&
+            call.canSpeak &&
+            mediaKinds.map((kind) => (
+              <CaptureButton
+                key={kind}
+                kind={kind}
+                compact
+                size="sm"
+                t={t}
+                {...captureButtonState(call, kind)}
+                toggle={() => void session.call.toggle(kind)}
+              />
+            ))}
+          <Button
+            variant="danger"
             size="sm"
-            t={t}
-            {...captureButtonState(call, 'microphone')}
-            toggle={() => void session.call.toggle('microphone')}
-          />
-        )}
-        <Button variant="danger" size="sm" onClick={() => sessions.leave(session)}>
-          {t('voice.leave')}
-        </Button>
+            className="cwim-voice-call-leave"
+            aria-label={t('voice.leave')}
+            onClick={() => sessions.leave(session)}
+          >
+            <HangupIcon />
+          </Button>
+          <span className="cwim-voice-call-signal" aria-hidden="true">
+            <SignalIcon />
+          </span>
+        </div>
       </div>
       {call.error && (
         <p className="cwim-voice-error" role="alert">
@@ -437,30 +458,47 @@ export function VoiceRoomRoster({
   }, [sessions, roomId, hostNodeId])
   const call = useSyncExternalStore(sessions.subscribe, getRoster)
   if (!call) return null
+  const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? '•'
+  const roster = [
+    { key: 'you', name: t('voice.you'), initial: initial(t('voice.you')), muted: !call.preview.microphone, state: undefined },
+    ...call.peers.map(({ presence, state }) => {
+      const name = memberKey(presence.node_id, presence.actor_id)
+      return {
+        key: voiceKey(presence),
+        name,
+        initial: initial(name),
+        muted: presence.muted,
+        state: state === 'connected' ? undefined : t(`voice.${state}`),
+      }
+    }),
+  ]
   return (
-    <ul className="cwim-voice-row-roster" aria-label={t('voice.roster')}>
-      <li>
-        <ParticipantStatus
-          name={t('voice.you')}
-          muted={!call.preview.microphone}
-          camera={!!call.preview.camera}
-          screen={!!call.preview.screen}
-          t={t}
-        />
-      </li>
-      {call.peers.map(({ presence, state }) => (
-        <li key={voiceKey(presence)}>
-          <ParticipantStatus
-            name={memberKey(presence.node_id, presence.actor_id)}
-            state={state === 'connected' ? undefined : t(`voice.${state}`)}
-            muted={presence.muted}
-            camera={presence.cam_on}
-            screen={presence.screen_sharing}
-            t={t}
-          />
-        </li>
-      ))}
-    </ul>
+    <div className="cwim-voice-row-roster" aria-label={t('voice.roster')}>
+      <span className="cwim-voice-row-wave" aria-hidden="true">
+        <WaveIcon />
+      </span>
+      <ul className="cwim-voice-row-chips">
+        {roster.map(({ key, name, initial: glyph }) => (
+          <li key={key} className="cwim-voice-row-chip" title={name} aria-hidden="true">
+            {glyph}
+          </li>
+        ))}
+      </ul>
+      <span className="cwim-voice-row-state">{t('voice.joined')}</span>
+      <span className="cwim-voice-row-icons" aria-hidden="true">
+        {roster.some(({ muted }) => muted) ? <MicOffIcon /> : <MicIcon />}
+        <WaveIcon />
+      </span>
+      <ul className="cwim-visually-hidden">
+        {roster.map(({ key, name, muted, state }) => (
+          <li key={key}>
+            {name}
+            {state ? ` · ${state}` : ''}
+            {` · ${t(muted ? 'voice.muted' : 'voice.microphoneLive')}`}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
@@ -518,6 +556,7 @@ function captureButtonState(call: CallSnapshot, kind: MediaKind) {
 function CaptureButton({
   kind,
   size,
+  compact,
   enabled,
   disabled,
   pending,
@@ -526,12 +565,49 @@ function CaptureButton({
 }: {
   kind: MediaKind
   size?: 'sm' | 'md'
+  compact?: boolean
   enabled: boolean
   disabled: boolean
   pending: boolean
   toggle: () => void
   t: Translate
 }) {
+  const stateText = t(
+    pending && !enabled ? 'voice.mediaStarting' : enabled ? 'voice.mediaOn' : 'voice.mediaOff',
+  )
+  if (compact) {
+    const glyph = enabled ? (
+      kind === 'microphone' ? (
+        <MicIcon />
+      ) : kind === 'camera' ? (
+        <CamIcon />
+      ) : (
+        <ScreenIcon />
+      )
+    ) : kind === 'microphone' ? (
+      <MicOffIcon />
+    ) : kind === 'camera' ? (
+      <CamOffIcon />
+    ) : (
+      <ScreenIcon />
+    )
+    return (
+      <Button
+        className="cwim-voice-toggle cwim-voice-toggle-compact"
+        size={size}
+        onClick={() => {
+          if (!disabled) toggle()
+        }}
+        aria-label={`${t(captureLabels[kind])} · ${stateText}`}
+        title={`${t(captureLabels[kind])} · ${stateText}`}
+        aria-busy={pending || undefined}
+        aria-pressed={enabled}
+        aria-disabled={disabled || undefined}
+      >
+        {glyph}
+      </Button>
+    )
+  }
   return (
     <Button
       className="cwim-voice-toggle"
@@ -546,13 +622,7 @@ function CaptureButton({
     >
       {t(captureLabels[kind])}
       <span className="cwim-voice-toggle-state" aria-hidden="true">
-        {t(
-          pending && !enabled
-            ? 'voice.mediaStarting'
-            : enabled
-              ? 'voice.mediaOn'
-              : 'voice.mediaOff',
-        )}
+        {stateText}
       </span>
     </Button>
   )

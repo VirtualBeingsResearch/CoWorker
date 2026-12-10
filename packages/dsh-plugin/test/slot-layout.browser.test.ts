@@ -120,7 +120,7 @@ it.skipIf(!ready)(
       expect(layout.main).toEqual({
         styles: 1,
         list: 'grid',
-        row: '52px',
+        row: '38px',
         selected: 'rgb(30, 45, 60)',
         voice: 'grid',
         workbench: 'grid',

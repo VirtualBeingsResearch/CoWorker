@@ -669,6 +669,7 @@ function ImWorkspace({
     const list = searchRef.current?.closest('.cwi-list-pane')
     const target =
       list?.querySelector<HTMLButtonElement>('.cwi-actions button[aria-current="page"]') ??
+      list?.querySelector<HTMLButtonElement>('.cwi-feature-row[aria-current="page"]') ??
       list?.querySelector<HTMLButtonElement>('.cwi-row-button[aria-current="page"]') ??
       list?.querySelector<HTMLButtonElement>('.cwi-space-toggle[data-current-child]') ??
       (searchRef.current?.value.trim() ? searchRef.current : undefined) ??

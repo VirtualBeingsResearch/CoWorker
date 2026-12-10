@@ -179,6 +179,14 @@
   :global(.cwim-muted) {
     color: var(--cw-alias-muted);
   }
+  :global(.cwim-visually-hidden) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   :global(.cwim-error) {
     color: var(--cw-alias-danger);
   }
