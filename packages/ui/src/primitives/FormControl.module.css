@@ -16,7 +16,7 @@
 textarea.field[data-cw-field] { resize: vertical; overflow-wrap: anywhere; }
 .field::placeholder { color: var(--cw-alias-muted); }
 .field[aria-invalid='true'] { border-color: var(--cw-alias-danger); }
-.field:focus-visible, .check:focus-visible { outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: 0; }
+.field:focus-visible, .check:focus-visible { outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); outline-offset: calc(-1 * var(--cw-focus-ring-width)); }
 .field:disabled, .check:disabled { opacity: .55; }
 .check { accent-color: var(--cw-alias-action-fill); }
 @media (pointer: coarse) {

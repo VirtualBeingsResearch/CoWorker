@@ -42,7 +42,7 @@
 
 .toggle:focus-visible {
   outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: 0;
+  outline-offset: calc(-1 * var(--cw-focus-ring-width));
 }
 .toggle:disabled { opacity: .55; cursor: default; }
 .toggle svg { transition: transform .16s ease; }
