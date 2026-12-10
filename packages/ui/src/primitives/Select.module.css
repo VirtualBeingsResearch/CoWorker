@@ -40,7 +40,7 @@
 .search:focus-visible {
   outline: var(--cw-focus-ring-width) solid
     var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 .chevron {
   position: absolute;
