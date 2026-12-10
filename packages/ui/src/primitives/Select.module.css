@@ -35,6 +35,12 @@
 .root > .trigger[aria-invalid='true'] {
   border-color: var(--cw-alias-danger);
 }
+/* While the menu is open the ring is an open-state indicator rather than a
+   focus indicator: it also paints for pointer users, whom the modality rule
+   would otherwise hush on this readonly trigger. */
+.root[data-cw-select][data-cw-open] > .trigger {
+  --cw-focus-ring-color: inherit;
+}
 .root > .trigger:focus-visible,
 .root[data-cw-open] > .trigger,
 .search:focus-visible {
