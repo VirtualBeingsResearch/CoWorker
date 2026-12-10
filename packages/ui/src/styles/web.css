@@ -43,6 +43,7 @@
   --cw-alias-selected: var(--cw-palette-selected);
   --cw-alias-accent: var(--cw-palette-accent);
   --cw-alias-state-business-primary: var(--cw-alias-accent);
+  --cw-alias-focus-halo: color-mix(in oklch, var(--cw-alias-state-business-primary) 18%, transparent);
   --cw-alias-on-accent: var(--cw-palette-on-accent);
   --cw-alias-danger: var(--cw-palette-danger);
   --cw-alias-status-success: var(--cw-palette-success);

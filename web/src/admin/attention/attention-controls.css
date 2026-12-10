@@ -45,7 +45,7 @@
 :where(.attention-rooms-page) .im-quota-edit input:focus-visible,
 :where(.attention-rooms-page) .im-focus-edit input:focus-visible,
 :where(.attention-rooms-page) .im-pairing textarea:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 2px;
 }
 :where(.attention-rooms-page) .im-state {

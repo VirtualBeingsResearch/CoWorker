@@ -66,6 +66,6 @@ html:has(.admin-login),
 
 .admin-shell :where(button, a, input, textarea):not(:where([data-cw-select-trigger])):focus-visible,
 .admin-login :where(button, a, input):not(:where([data-cw-select-trigger])):focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 2px;
 }

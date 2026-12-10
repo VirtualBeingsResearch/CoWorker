@@ -255,7 +255,7 @@
     font-weight: 500;
   }
   :global(.cwim) :focus-visible {
-    outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+    outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: 1px;
   }
   :global(.cwim-timeline) {
@@ -347,7 +347,7 @@
     outline: none;
   }
   :global(.cwim-composer-surface):has(> textarea:focus-visible:not([data-cw-automatic-focus])) {
-    outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+    outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: 1px;
   }
   :global(.cwim-composer-surface):has(> textarea[aria-invalid='true']) {

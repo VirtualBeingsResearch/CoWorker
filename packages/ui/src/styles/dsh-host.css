@@ -28,6 +28,10 @@
     --dsw-alias-state-business-primary,
     var(--cw-alias-accent)
   );
+  --cw-alias-focus-halo: var(
+    --dsw-focus-halo,
+    color-mix(in oklch, var(--cw-alias-state-business-primary) 18%, transparent)
+  );
   --cw-alias-on-accent: var(
     --dsw-alias-label-primary-foreground,
     var(--dsw-alias-label-on-color, HighlightText)

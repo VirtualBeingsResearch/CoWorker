@@ -225,7 +225,7 @@
   font-size: 15px; transition: border-color .18s ease, box-shadow .18s ease;
 }
 :where(.chat-overlay) .chat-name-form input:focus {
-  border-color: var(--coral); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  border-color: var(--coral); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
 }
 :where(.chat-overlay) .chat-name-error { margin: -2px 0 0; color: var(--danger); font-size: 12px; }
 :where(.chat-overlay) .chat-name-start {
@@ -264,7 +264,7 @@
   font-size: 15px; transition: border-color .18s ease, box-shadow .18s ease;
 }
 :where(.chat-overlay) .chat-profile-form input:focus {
-  border-color: var(--coral); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  border-color: var(--coral); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
 }
 :where(.chat-overlay) .chat-profile-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
 :where(.chat-overlay) .chat-profile-actions .chat-name-start { margin-top: 3px; }
@@ -435,7 +435,7 @@
   border-radius: var(--cw-radius-lg); font-size: 14px; line-height: 1.45;
 }
 :where(.chat-overlay) .chat-composer textarea { min-height: 46px; max-height: 116px; resize: vertical; }
-:where(.chat-overlay) .chat-composer :is(input, textarea):focus { border-color: var(--coral); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary)); }
+:where(.chat-overlay) .chat-composer :is(input, textarea):focus { border-color: var(--coral); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-halo-color, var(--cw-alias-focus-halo)); }
 :where(.chat-overlay) .chat-composer :is(input, textarea):disabled { cursor: not-allowed; color: var(--muted); opacity: .72; }
 :where(.chat-overlay) .send-btn {
   border: 0; min-height: 44px; padding: 0 22px; border-radius: 999px; corner-shape: round;
@@ -462,7 +462,7 @@
 :where(.chat-overlay) .chat-history-danger:focus-visible,
 :where(.chat-overlay) .chat-composer :is(input, textarea):focus-visible,
 :where(.chat-overlay) .send-btn:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 3px;
 }
 

@@ -180,16 +180,19 @@ function hasOutsideSubject(selector: string, inAncestor = false): boolean {
 
 const focusColor = 'var(--cw-focus-ring-color, var(--cw-alias-state-business-primary))'
 const focusWidth = 'var(--cw-focus-ring-width)'
+// The halo is the translucent glow that accompanies an accent border on focus.
+const focusHalo = 'var(--cw-focus-halo-color, var(--cw-alias-focus-halo))'
 
 function badFocusPaint(property: string, value: string) {
   if (value === 'none' || (property === 'outline' && value === '0')) return false
   const normalized = value.replace(/,\s*/g, ', ').replace(/\s+/g, ' ')
-  if (property === 'outline-color') return normalized !== focusColor
+  if (property === 'outline-color') return normalized !== focusColor && normalized !== focusHalo
   if (property === 'outline-width') return normalized !== focusWidth
-  if (property === 'outline') return normalized !== `${focusWidth} solid ${focusColor}`
+  if (property === 'outline') return normalized !== `${focusWidth} solid ${focusHalo}`
   if (property === 'box-shadow') {
     // A focus shadow is a zero-blur ring or an inset accent rail.
     return ![
+      `0 0 0 ${focusWidth} ${focusHalo}`,
       `0 0 0 ${focusWidth} ${focusColor}`,
       `inset 0 0 0 ${focusWidth} ${focusColor}`,
       `inset ${focusWidth} 0 ${focusColor}`,
@@ -423,12 +426,13 @@ it('requires focus paint to use both ring tokens', () => {
     .one:focus-visible { outline: 2px solid ${focusColor}; }
     .two:focus { box-shadow: 0 0 0 ${focusWidth} var(--cw-alias-state-business-primary); }
     .three:focus-within { outline-color: var(--cw-alias-state-business-primary); }
-    .four:focus-visible { outline: ${focusWidth} solid ${focusColor}; }
+    .four:focus-visible { outline: ${focusWidth} solid ${focusHalo}; }
+    .four-b:focus-visible { outline: ${focusWidth} solid ${focusColor}; }
     .five:focus { box-shadow: 0 0 0 ${focusWidth} ${focusColor}; }
     .six:focus-visible { outline: none; }
   `,
   )
-  expect(failures).toHaveLength(3)
+  expect(failures).toHaveLength(4)
   expect(failures.every((issue) => issue.startsWith('focus:'))).toBe(true)
 })
 

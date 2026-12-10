@@ -1,12 +1,13 @@
 [data-cw-theme] {
-  --cw-focus-ring-width: 1px;
+  --cw-focus-ring-width: 2px;
 }
 
-/* Normalize native rings as well as component rings. The control owns its ring style and offset. */
+/* Normalize native rings as well as component rings. A focused control turns
+   its own border accent and wears a translucent halo just outside it; the
+   control owns the exact paint. */
 :where([data-cw-theme], [data-cw-theme] *):focus-visible {
-  outline-color: var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-width: var(--cw-focus-ring-width);
-  outline-offset: calc(-1 * var(--cw-focus-ring-width));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 0;
 }
 
 /* Web and DSH publish the same modality on the document element. Text-entry controls
@@ -14,4 +15,5 @@
 html[data-input-modality='pointer'] :where([data-cw-theme], [data-cw-theme] *):focus-visible:not(:read-write),
 :where([data-cw-theme], [data-cw-theme] *)[data-cw-automatic-focus]:focus {
   --cw-focus-ring-color: transparent;
+  --cw-focus-halo-color: transparent;
 }

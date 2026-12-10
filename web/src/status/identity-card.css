@@ -16,7 +16,7 @@
   :where(.shell) .admin-entry:hover { color: var(--cw-alias-text); }
 }
 :where(.shell) .admin-entry:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 4px;
   border-radius: var(--cw-radius-xs);
 }
@@ -247,7 +247,7 @@
 }
 :where(.shell) .web-theme-switch > [data-cw-select-trigger]:focus-visible {
   border-color: color-mix(in oklch, var(--active-color, var(--coral)) 50%, var(--border));
-  box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
 }
 :where(.shell) .web-theme-switch > svg { color: var(--muted); transition: color .16s ease, transform .16s ease; }
 :where(.shell) .web-theme-switch[data-cw-open] > svg {
@@ -508,6 +508,7 @@
   --border: var(--status-line);
   --field: var(--status-canvas);
   --cw-focus-ring-color: var(--status-accent);
+  --cw-focus-halo-color: color-mix(in oklch, var(--status-accent) 18%, transparent);
   --scrollbar-thumb: color-mix(in srgb, var(--status-muted) 45%, transparent);
   --scrollbar-thumb-hover: color-mix(in srgb, var(--status-muted) 70%, transparent);
   padding: clamp(16px, 3vw, 36px) clamp(16px, 3vw, 36px) 48px;

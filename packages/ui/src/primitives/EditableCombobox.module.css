@@ -11,8 +11,9 @@
 }
 
 .root[data-cw-open] > .input:not([aria-invalid='true']) {
-  border-color: var(--cw-alias-accent);
-  box-shadow: 0 0 0 4px color-mix(in oklch, var(--cw-alias-accent) 10%, transparent);
+  border-color: var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+  box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline: none;
 }
 
 .toggle {
@@ -41,8 +42,8 @@
 }
 
 .toggle:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
-  outline-offset: calc(-1 * var(--cw-focus-ring-width));
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 0;
 }
 .toggle:disabled { opacity: .55; cursor: default; }
 .toggle svg { transition: transform .16s ease; }

@@ -16,7 +16,7 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 
 ## Selection controls
 
-- Use `Select` for single choices from a fixed set. Pass choices as data. The menu width follows its trigger but never drops below 176px, or 224px for searchable menus, so short labels are not squeezed onto a second line by the selected check glyph. While the menu is open the trigger keeps its 1px inset open-state ring, pointer interaction included; ordinary focus rings still stay hidden under pointer modality. For longer lists, the `search` prop accepts application-localized search copy: Escape clears the query before closing, and the closed trigger still supports type-ahead.
+- Use `Select` for single choices from a fixed set. Pass choices as data. The menu width follows its trigger but never drops below 176px, or 224px for searchable menus, so short labels are not squeezed onto a second line by the selected check glyph. While the menu is open the trigger keeps its open-state indication (accent border plus translucent halo), pointer interaction included; ordinary focus indication still stays hidden under pointer modality. For longer lists, the `search` prop accepts application-localized search copy: Escape clears the query before closing, and the closed trigger still supports type-ahead.
 - `name` includes the actual value in `FormData`, and `required` participates in native form validation. Disabled options can represent the current value and are skipped during keyboard navigation. Use `triggerRef` to restore focus after an operation.
 - Use `EditableCombobox` for free text such as custom model IDs; its suggestion list shares the 176px width floor with select menus. Callers provide the toggle and empty-state copy. Use checkbox groups for invitations and mentions that allow multiple choices.
 - `SegmentedTabs` links tabs and panels. Use Arrow keys, Home, and End to move focus. Tabs can activate with focus or on Enter and Space. A `className` merges with the defaults, which are zero-specificity, so ordinary page CSS overrides them; the selected button also carries an `active` class.
@@ -40,7 +40,7 @@ Pages provide an overlay mount point through `PortalProvider`. The plugin mount 
 - Use CSS for layout. Pixel measurements belong in dedicated hooks for cases such as choosing where to place a popup or giving keyboard users access to actual scroll overflow.
 - Compute derived state during render. Keep shared form drafts with their common owner and assign stable list IDs when loading or adding rows.
 - The component guard checks direct layout reads inside effects, synchronous calls to common parent state setters, drafts populated on mount, and named child components defined during render. Reviewers still check indirect state writes and whether list keys stay stable as product data changes.
-- Use the composition guard for Enter and Escape. Focus rings use shared tokens. Web tracks input modality and the DSH plugin reads it from the host.
+- Use the composition guard for Enter and Escape. Focus indication uses shared tokens: the control's border turns accent and a translucent halo accompanies it. Web tracks input modality and the DSH plugin reads it from the host.
 
 ## Status page cube
 
