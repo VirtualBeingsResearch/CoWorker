@@ -5,7 +5,7 @@ import {
   MasterDetailPane,
   TimelineFeed,
 } from '@coworker/ui/patterns'
-import { Button, Textarea, ToastProvider, useToast } from '@coworker/ui/primitives'
+import { Button, ToastProvider, useToast } from '@coworker/ui/primitives'
 import {
   useCallback,
   useEffect,
@@ -25,6 +25,7 @@ import conversationLayout from './conversationLayout.module.css'
 import conversationListLayout from './conversationListStyles.module.css'
 import voiceLayout from './voice/styles.module.css'
 import workbenchLayout from './workbench/styles.module.css'
+import governanceLayout from './governance.module.css'
 import en from '../../locale/en.json' with { type: 'json' }
 import zh from '../../locale/zh.json' with { type: 'json' }
 import {
@@ -37,7 +38,9 @@ import {
   type HumanImPeer,
   type ImApi,
 } from './api.js'
-import { pairingInput } from './pairingInput.js'
+import { Pairing } from './pairing.js'
+import { GovernanceSettings } from './governance.js'
+import { useOwnedSignal } from './useOwnedSignal.js'
 import {
   CreateRoom,
   Inbox,
@@ -153,7 +156,7 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
   const [portal, setPortal] = useState<HTMLDivElement | null>(null)
   const scopes =
     slot === 'main'
-      ? `${layout.scope} ${roomsLayout.scope} ${conversationLayout.scope} ${conversationListLayout.scope} ${voiceLayout.scope} ${workbenchLayout.scope}`
+      ? `${layout.scope} ${roomsLayout.scope} ${conversationLayout.scope} ${conversationListLayout.scope} ${voiceLayout.scope} ${workbenchLayout.scope} ${governanceLayout.scope}`
       : layout.scope
   return (
     <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>
@@ -281,19 +284,6 @@ function PanelIcon({ size, active }: IconProps) {
       <path d="M13 18h4l4 3v-4a3 3 0 0 0 1-2v-4a3 3 0 0 0-1-2M7 8.5h7" />
     </svg>
   )
-}
-
-function useOwnedSignal() {
-  const scope = useRef<AbortController | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    scope.current = controller
-    return () => {
-      scope.current = null
-      controller.abort()
-    }
-  }, [])
-  return scope
 }
 
 function useRead<T>(
@@ -1151,40 +1141,46 @@ function ImWorkspace({
           <div className="cwi-main-scroll" key={pane} ref={secondarySurface} tabIndex={-1}>
             {pane === 'pairing' ? (
               <div className="cwim-page">
-                <Pairing
-                  local={identity}
-                  api={api}
+                <GovernanceSettings
+                  nodeId={identity.nodeId}
+                  actorId={identity.actorId}
+                  endpoint={identity.endpoint}
                   t={t}
-                  onOpenChat={(peer) => {
-                    if (peer.actors[0]) openConversation(dmKey(peer.nodeId, peer.actors[0]), true)
-                  }}
-                  onPaired={(peer) => {
-                    snapshot.setData(
-                      (current) =>
-                        current && {
-                          ...current,
-                          peers: [
-                            ...current.peers.filter((entry) => entry.nodeId !== peer.nodeId),
-                            peer,
-                          ],
-                        },
-                    )
-                    if (peer.actors[0]) setSelection(dmKey(peer.nodeId, peer.actors[0]))
-                    // Keep the pairing instructions visible for the reciprocal exchange.
-                    setSecondary('pairing')
-                    reloadPeers()
-                  }}
+                  identity={
+                    <Pairing
+                      local={identity}
+                      api={api}
+                      t={t}
+                      onOpenChat={(peer) => {
+                        if (peer.actors[0]) openConversation(dmKey(peer.nodeId, peer.actors[0]), true)
+                      }}
+                      onPaired={(peer) => {
+                        snapshot.setData(
+                          (current) =>
+                            current && {
+                              ...current,
+                              peers: [
+                                ...current.peers.filter((entry) => entry.nodeId !== peer.nodeId),
+                                peer,
+                              ],
+                            },
+                        )
+                        if (peer.actors[0]) setSelection(dmKey(peer.nodeId, peer.actors[0]))
+                        // Keep the pairing instructions visible for the reciprocal exchange.
+                        setSecondary('pairing')
+                        reloadPeers()
+                      }}
+                    />
+                  }
+                  hosted={<HostedRoomsPanel call={api.invoke} {...{ t, format }} />}
+                  relay={
+                    <>
+                      <RelayPanel api={api} peers={peers} t={t} />
+                      <PeerRoutes api={api} local={identity} peers={peers} t={t} />
+                    </>
+                  }
+                  security={<IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />}
                 />
-                <section className="cwim-pairing-settings" aria-label={t('pairing.advanced')}>
-                  <h2>{t('pairing.advanced')}</h2>
-                  <RelayPanel api={api} peers={peers} t={t} />
-                  <PeerRoutes api={api} local={identity} peers={peers} t={t} />
-                  <details className="cwr-card">
-                    <summary>{t('hostedRooms.title')}</summary>
-                    <HostedRoomsPanel call={api.invoke} {...{ t, format }} />
-                  </details>
-                  <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
-                </section>
               </div>
             ) : pane === 'workbench' ? (
               <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
@@ -1250,202 +1246,6 @@ function ImWorkspace({
   )
 }
 
-function Pairing({
-  local,
-  api,
-  t,
-  onPaired,
-  onOpenChat,
-}: {
-  local: HumanImIdentity
-  api: ImApi
-  t: Translate
-  onPaired: (peer: HumanImPeer) => void
-  onOpenChat: (peer: HumanImPeer) => void
-}) {
-  const title = useId()
-  const inputHint = useId()
-  const inputError = useId()
-  const importForm = useRef<HTMLFormElement>(null)
-  const resultHeading = useRef<HTMLHeadingElement>(null)
-  const [showCode, setShowCode] = useState(false)
-  const [code, setCode] = useState('')
-  const notify = useToast()
-  const [copyStatus, setCopyStatus] = useState<'copyFailed'>()
-  const [pairError, setPairError] = useState<ErrorCode>()
-  const [imported, setImported] = useState<HumanImPeer>()
-  const [busy, setBusy] = useState(false)
-  const scope = useOwnedSignal()
-  const copying = useRef(false)
-  const pending = useRef(false)
-  const pairing = useMemo(() => pairingInput(code), [code])
-  const { tooLong } = pairing
-  useEffect(() => {
-    if (imported && importForm.current?.contains(document.activeElement)) {
-      resultHeading.current?.focus()
-    }
-  }, [imported])
-
-  async function copy() {
-    const signal = scope.current?.signal
-    if (!signal || copying.current) return
-    copying.current = true
-    setCopyStatus(undefined)
-    try {
-      await navigator.clipboard.writeText(local.pairingCode)
-      if (!signal.aborted) notify({ message: t('pairing.copied') })
-    } catch {
-      if (!signal.aborted) {
-        setShowCode(true)
-        setCopyStatus('copyFailed')
-      }
-    } finally {
-      copying.current = false
-    }
-  }
-
-  async function pair(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const signal = scope.current?.signal
-    if (!signal || pending.current || tooLong || !pairing.code) return
-    pending.current = true
-    setBusy(true)
-    setPairError(undefined)
-    setImported(undefined)
-    try {
-      const paired = await api.pair(pairing.code, signal)
-      if (!signal.aborted) {
-        setCode('')
-        setImported(paired)
-        onPaired(paired)
-      }
-    } catch (failure) {
-      if (!signal.aborted) setPairError(errorCode(failure))
-    } finally {
-      pending.current = false
-      if (!signal.aborted) setBusy(false)
-    }
-  }
-
-  return (
-    <section className="cwim-pairing-page" aria-labelledby={title}>
-      <header className="cwim-pairing-heading">
-        <h1 id={title}>{t('pairing.title')}</h1>
-        <p className="cwim-muted">{t('pairing.description')}</p>
-      </header>
-      <div className="cwim-pairing">
-        <ol className="cwim-steps">
-          <li>
-            <h2>{t('pairing.exportTitle')}</h2>
-            <p className="cwim-muted">{t('pairing.exportHelp')}</p>
-            {local.endpoint.startsWith('http:') && (
-              <p className="cwim-muted">{t('pairing.localOnly')}</p>
-            )}
-            <Button onClick={() => void copy()}>{t('pairing.copy')}</Button>
-            <p className={copyStatus === 'copyFailed' ? 'cwim-error' : 'cwim-muted'} role="status">
-              {copyStatus && t(`pairing.${copyStatus}`)}
-            </p>
-            <details open={showCode} onToggle={(event) => setShowCode(event.currentTarget.open)}>
-              <summary>{t('pairing.showCode')}</summary>
-              <label className="cwim-field">
-                {t('pairing.localCode')}
-                <Textarea
-                  readOnly
-                  dir="ltr"
-                  value={local.pairingCode}
-                  rows={3}
-                  onFocus={(event) => event.currentTarget.select()}
-                />
-              </label>
-            </details>
-          </li>
-          <li>
-            <h2>{t('pairing.importTitle')}</h2>
-            <form ref={importForm} onSubmit={(event) => void pair(event)}>
-              <p id={inputHint} className="cwim-muted">
-                {t('pairing.importHelp')}
-              </p>
-              <label className="cwim-field">
-                {t('pairing.remoteCode')}
-                <Textarea
-                  value={code}
-                  rows={3}
-                  dir="ltr"
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoComplete="off"
-                  readOnly={busy}
-                  aria-invalid={tooLong || pairError === 'invalid_pairing'}
-                  aria-describedby={tooLong || pairError ? `${inputHint} ${inputError}` : inputHint}
-                  onChange={(event) => {
-                    setCode(event.target.value)
-                    setPairError(undefined)
-                    setImported(undefined)
-                  }}
-                />
-              </label>
-              <Button
-                type="submit"
-                variant="primary"
-                aria-disabled={busy || !pairing.code || tooLong}
-              >
-                {t(busy ? 'pairing.importing' : 'pairing.import')}
-              </Button>
-              {(tooLong || pairError) && (
-                <p id={inputError} className="cwim-error" role="alert">
-                  {t(tooLong ? 'pairing.tooLong' : `error.${pairError}`)}
-                </p>
-              )}
-            </form>
-          </li>
-        </ol>
-        <p className="cwim-pairing-status" role="status">
-          {imported && t('pairing.imported')}
-        </p>
-        {imported && (
-          <section className="cwim-pairing-result" aria-labelledby={`${title}-result`}>
-            <h2 id={`${title}-result`} ref={resultHeading} tabIndex={-1}>
-              {t('pairing.importedPeer', { name: imported.name })}
-            </h2>
-            <p className="cwim-muted">{t('pairing.imported')}</p>
-            {imported.actors.length > 0 && (
-              <Button
-                variant="primary"
-
-                onClick={() => onOpenChat(imported)}
-              >
-                {t('conversations.openChat')}
-              </Button>
-            )}
-          </section>
-        )}
-        <details className="cwim-pairing-node">
-          <summary>{t('pairing.thisNode')}</summary>
-          <dl className="cwim-identity">
-            <div>
-              <dt>{t('pairing.nodeId')}</dt>
-              <dd>
-                <bdi>{local.nodeId}</bdi>
-              </dd>
-            </div>
-            <div>
-              <dt>{t('pairing.actorId')}</dt>
-              <dd>
-                <bdi>{local.actorId}</bdi>
-              </dd>
-            </div>
-            <div>
-              <dt>{t('pairing.endpoint')}</dt>
-              <dd>
-                <bdi>{local.endpoint}</bdi>
-              </dd>
-            </div>
-          </dl>
-        </details>
-      </div>
-    </section>
-  )
-}
 
 function Conversation({
   api,
