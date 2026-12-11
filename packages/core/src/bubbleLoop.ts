@@ -35,6 +35,7 @@ import { createFileTools } from './tools/builtin.js'
 import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
 import type { Tool, ToolRegistry } from './tools/registry.js'
 import { createPinnedContextTool, createSystemTools } from './tools/systemTools.js'
+import { createToolScriptTool } from './tools/toolScriptTools.js'
 import { createVisionTools } from './tools/visionTools.js'
 import type { UsageStatsStore } from './usageStats.js'
 import type { AgentState } from './agent.js'
@@ -1032,6 +1033,9 @@ export class BubbleMiniLoop {
       this.nestedToolsFactory && !bubble.mode && bubble.depth < BUBBLE_MAX_DEPTH
         ? this.nestedToolsFactory(bubble, stm)
         : []
+    // `tool_script` resolves its registry lazily: the scoped view is created
+    // below, after the replacement list it belongs to.
+    const scopedRegistry: { current: ToolRegistry | null } = { current: null }
     const replacements: Tool[] = [
       ...createTaskTools(taskStore),
       ...(rebuildFileTools
@@ -1040,6 +1044,20 @@ export class BubbleMiniLoop {
           })
         : []),
       ...createCodeTools(jobRunner, effectiveWorkspaceRoot, { allowBlock: true }),
+      ...(this.tools.get('tool_script') !== undefined
+        ? [
+            createToolScriptTool({
+              getRegistry: () => scopedRegistry.current!,
+              cwd: effectiveWorkspaceRoot ?? this.workspaceRoot ?? process.cwd(),
+              pythonCwd: this.workspaceRoot ?? effectiveWorkspaceRoot ?? process.cwd(),
+              scope: bubble.mode ? `subconscious:${bubble.mode}` : 'bubble',
+              interactionLog: ilog,
+              usageStats: this.usageStats ?? null,
+              defaultTimeoutSeconds: 60,
+              maxTimeoutSeconds: 300,
+            }),
+          ]
+        : []),
       createPinnedContextTool(stm),
       ...bubbleVisionTools,
       ...nestedTools,
@@ -1058,6 +1076,7 @@ export class BubbleMiniLoop {
       // `context_mode` existed or constructed directly by older callers.
       hideIntercepted: bubble.context_mode !== 'full' || bubble.fresh_start,
     })
+    scopedRegistry.current = scopedTools
 
     let cycle = bubble.cycles_used
     while (cycle < maxCycles) {

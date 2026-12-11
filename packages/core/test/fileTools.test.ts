@@ -119,6 +119,53 @@ describe('file tools aligned with Python file_tools.py (T1)', () => {
     expect(text(await readFile.execute({ path: 'small.txt' }, {}))).toBe('hello\r\nworld')
   })
 
+  it('read_file pages a single long line by character offset and limit', async () => {
+    const root = tempDir('read-chars')
+    writeFileSync(path.join(root, 'one-line.txt'), 'x'.repeat(12_000), 'utf8')
+    const { readFile } = toolsFor(root)
+
+    const first = text(
+      await readFile.execute({ path: 'one-line.txt', char_offset: 0, char_limit: 5000 }, {}),
+    )
+    expect(first).toContain(
+      tr('tool_result.file.read_chars', { start: 0, end: 5000, total: 12_000 }),
+    )
+    expect(first).toContain(tr('tool_result.file.read_chars_next', { offset: 5000 }))
+    expect(first.slice(first.indexOf('\n') + 1)).toBe('x'.repeat(5000))
+
+    const second = text(
+      await readFile.execute({ path: 'one-line.txt', char_offset: 5000, char_limit: 5000 }, {}),
+    )
+    expect(second).toContain(
+      tr('tool_result.file.read_chars', { start: 5000, end: 10_000, total: 12_000 }),
+    )
+
+    const last = text(
+      await readFile.execute({ path: 'one-line.txt', char_offset: 10_000, char_limit: 5000 }, {}),
+    )
+    expect(last).toContain(
+      tr('tool_result.file.read_chars', { start: 10_000, end: 12_000, total: 12_000 }),
+    )
+    expect(last).not.toContain('char_offset=')
+    expect(last.slice(last.indexOf('\n') + 1)).toBe('x'.repeat(2000))
+  })
+
+  it('read_file character paging decodes multibyte text across stream chunks', async () => {
+    const root = tempDir('read-utf8')
+    // 30,000 CJK characters are 90 KB of UTF-8, so the window crosses the
+    // stream's internal read boundary.
+    writeFileSync(path.join(root, 'long.txt'), '中'.repeat(30_000), 'utf8')
+    const { readFile } = toolsFor(root)
+
+    const page = text(
+      await readFile.execute({ path: 'long.txt', char_offset: 25_000, char_limit: 10 }, {}),
+    )
+    expect(page).toContain(
+      tr('tool_result.file.read_chars', { start: 25_000, end: 25_010, total: 30_000 }),
+    )
+    expect(page.slice(page.indexOf('\n') + 1)).toBe('中'.repeat(10))
+  })
+
   it('write_file appends, overwrites by default and creates parent directories', async () => {
     const root = tempDir('write')
     const { writeFile } = toolsFor(root)

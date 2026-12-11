@@ -41,6 +41,15 @@ export interface ToolContext {
    * inline instead.
    */
   owner?: string
+  /**
+   * Whether the caller needs the real result inline instead of a background
+   * handoff. Deliberately separate from `owner`, which browser sessions use for
+   * their ownership checks: a script run on the main line keeps `owner`
+   * undefined while still waiting for web results.
+   */
+  inline?: boolean
+  /** The outer tool call this context belongs to, set by `ToolRegistry.invoke`. */
+  toolCallId?: string
 }
 
 /** Structured output of a tool; a string is the shorthand for `{ content }`. */
@@ -148,6 +157,11 @@ export class ToolRegistry {
     return this.tools.get(name)
   }
 
+  /** The names of the tools in this view, in registration order. */
+  names(): string[] {
+    return [...this.tools.keys()]
+  }
+
   /** Whether this view refuses to execute `name` at runtime. */
   isIntercepted(name: string): boolean {
     return this.intercepts.has(name)
@@ -246,8 +260,10 @@ export class ToolRegistry {
         is_error: true,
       }
     }
+    const effectiveContext: ToolContext =
+      context.toolCallId !== undefined ? context : { ...context, toolCallId }
     try {
-      const output = await tool.execute(args, context)
+      const output = await tool.execute(args, effectiveContext)
       if (typeof output === 'string') {
         return { tool_call_id: toolCallId, content: output, is_error: false }
       }
