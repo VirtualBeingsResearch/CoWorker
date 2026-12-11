@@ -24,13 +24,14 @@ import {
   type LoopBreakerLimits,
   type LoopTrip,
 } from './events.js'
-import { ObjectGraphService } from './graph.js'
+import { ObjectGraphService, ReferenceIndexer } from './graph.js'
 import { InboxService, governorAccountIds, type InboxChange } from './inbox.js'
 import { ModuleRegistry, type PlatformModuleContext } from './modules.js'
 import { ActionRegistry, ProposalService } from './proposals.js'
 import { WorkRunService } from './runs.js'
 import { SearchService } from './search.js'
 import { ThreadService } from './threads.js'
+import { objectUri } from '../uri.js'
 
 export interface KernelDependencies {
   db: SqlDatabase
@@ -61,6 +62,20 @@ export interface Kernel extends PlatformModuleContext {
   readonly proposals: ProposalService
   readonly runs: WorkRunService
   readonly search: SearchService
+  /**
+   * Forgets a Tag of a Space everywhere the platform names it, as `im-proto`
+   * reports that the Tag is gone. The Tag itself is `im-proto`'s and is
+   * already gone there.
+   */
+  forgetTag(spaceId: string, tagId: string): Promise<TagForgotten>
+}
+
+/** How many places named the Tag, by what keeps them. */
+export interface TagForgotten {
+  collections: number
+  projects: number
+  items: number
+  folders: number
 }
 
 export function createKernel(deps: KernelDependencies): Kernel {
@@ -73,6 +88,12 @@ export function createKernel(deps: KernelDependencies): Kernel {
   const modules = new ModuleRegistry({ onError: deps.onModuleError })
   const graph = new ObjectGraphService(repos, now)
   const actions = new ActionRegistry()
+  // What the texts of the platform name, as links. A work item's short key is
+  // resolved in the Space the text is in.
+  const references = new ReferenceIndexer(graph, async (spaceId, key) => {
+    const item = await repos.works.byKey(spaceId, key)
+    return item ? objectUri('work', spaceId, item.item_id) : null
+  })
 
   const events = new DomainEventBus({
     repos,
@@ -102,6 +123,7 @@ export function createKernel(deps: KernelDependencies): Kernel {
       access: modules,
       titleOf: (uri) => modules.objectTitle(uri),
       graph,
+      references,
       inbox,
       audit,
       after,
@@ -122,6 +144,14 @@ export function createKernel(deps: KernelDependencies): Kernel {
     }),
     runs: new WorkRunService({ repos, access: modules, audit, after, events, now }),
     search: new SearchService(repos.search, modules),
+    references,
+    forgetTag: (spaceId, tagId) =>
+      db.transaction(async () => ({
+        collections: await repos.docs.forgetTag(spaceId, tagId),
+        projects: await repos.projects.forgetTag(spaceId, tagId),
+        items: await repos.works.forgetTag(spaceId, tagId),
+        folders: await repos.drive.forgetTag(spaceId, tagId),
+      })),
   }
 }
 

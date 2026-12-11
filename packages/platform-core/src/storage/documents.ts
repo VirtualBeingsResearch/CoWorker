@@ -12,6 +12,7 @@
 import { PlatformError } from '../errors.js'
 import type { PermissionLevel, TagMatchMode } from '../permission/model.js'
 import { Queries, readers as r } from './queries.js'
+import type { SqlParam } from './sql.js'
 import type { SearchSource } from './search.js'
 import type { SqlDatabase } from './sql.js'
 import { column as c, table, type Row } from './table.js'
@@ -333,15 +334,55 @@ export class SqlDocStore {
     return this.q.one(DOCUMENTS.selectByKey({ doc_id: docId }), documentOf)
   }
 
-  /** The documents of a collection, or those of no collection when `collectionId` is `null`. */
-  listDocuments(spaceId: string, collectionId: string | null): Promise<DocumentRecord[]> {
-    return this.q.many(
-      DOCUMENTS.select(
-        { space_id: spaceId, collection_id: collectionId },
-        { order: '"sort_order", "created_at", "doc_id"' },
-      ),
-      documentOf,
-    )
+  /**
+   * The documents of a collection, or those of no collection when
+   * `collectionId` is `null`. Only those of the kinds named, when any are.
+   */
+  async listDocuments(
+    spaceId: string,
+    collectionId: string | null,
+    kinds?: readonly DocKind[],
+  ): Promise<DocumentRecord[]> {
+    const statement = DOCUMENTS.select({ space_id: spaceId, collection_id: collectionId })
+    let sql = statement.sql
+    const params: SqlParam[] = [...statement.params]
+    if (kinds?.length) {
+      sql += ` AND "kind" IN (${kinds.map(() => '?').join(', ')})`
+      params.push(...kinds)
+    }
+    sql += ` ORDER BY "sort_order", "created_at", "doc_id"`
+    return this.q.rows(sql, params, documentOf)
+  }
+
+  /**
+   * Removes a document with its history and the index of its suggestions.
+   * Resolves whether there was one. What referred to it is not touched: the
+   * module that kept it has removed that first.
+   */
+  async deleteDocument(docId: string): Promise<boolean> {
+    return this.db.transaction(async () => {
+      await this.q.write(DOC_SUGGESTIONS.delete({ doc_id: docId }))
+      await this.q.write(DOC_YJS_UPDATES.delete({ doc_id: docId }))
+      return (await this.q.write(DOCUMENTS.deleteByKey({ doc_id: docId }))) > 0
+    })
+  }
+
+  /** Forgets a Tag of the Space in every collection that names it. Resolves how many did. */
+  async forgetTag(spaceId: string, tagId: string): Promise<number> {
+    let changed = 0
+    for (const collection of await this.listCollections(spaceId)) {
+      const access_tags = collection.access_tags.filter((tag) => tag !== tagId)
+      const tag_permissions = { ...collection.tag_permissions }
+      delete tag_permissions[tagId]
+      if (
+        access_tags.length === collection.access_tags.length &&
+        !(tagId in collection.tag_permissions)
+      )
+        continue
+      await this.putCollection({ ...collection, access_tags, tag_permissions })
+      changed += 1
+    }
+    return changed
   }
 
   /**

@@ -43,7 +43,7 @@ import * as Y from 'yjs'
 import { anchorOf, findPassage, type FoundPassage, type Passage } from './anchors.js'
 import { blocksFromMarkdown } from './blocks.js'
 import { KeyedMutex } from './mutex.js'
-import { projectDocument } from './projection.js'
+import { projectDocument, type ProjectionBody } from './projection.js'
 import { createPlatformDocSchema, seedYDocFromProseMirror } from './schema.js'
 import {
   changeDocument,
@@ -121,6 +121,14 @@ export interface CreateDocInput {
   markdown?: string
 }
 
+/** A document another module keeps. It is in no collection and under no document. */
+export interface OwnedDocInput {
+  space_id: string
+  kind: DocKind
+  title: string
+  markdown?: string
+}
+
 export interface PatchInput {
   ops: readonly BlockOp[]
   /** `direct` unless asked otherwise. */
@@ -162,8 +170,26 @@ interface CommitPlan {
 
 type RecordOf = Pick<
   DocumentRecord,
-  'space_id' | 'doc_id' | 'collection_id' | 'parent_doc_id' | 'archived_at'
+  'space_id' | 'doc_id' | 'collection_id' | 'parent_doc_id' | 'archived_at' | 'kind'
 >
+
+/**
+ * Where a document that is in no collection hangs. It is the module that
+ * keeps such a document — the `work` module, for the body of a work item —
+ * that knows, and it answers for the kind of document it keeps.
+ */
+export interface DocumentHome {
+  /** The rule the document is seen by: the project's, for the body of one of its items. */
+  container: PermissionContainer
+  /**
+   * The objects of the Space the document is part of, so that a grant on one
+   * of them reaches the document.
+   */
+  within: readonly string[]
+}
+
+/** Says where the documents of one kind hang. Resolves `null` for one that is not any more, or was never, kept. */
+export type DocumentHomeResolver = (record: RecordOf) => Promise<DocumentHome | null | undefined>
 
 const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
   Buffer.from(left).equals(Buffer.from(right))
@@ -176,6 +202,8 @@ export class DocService {
   private readonly locks = new KeyedMutex()
   /** The documents a live server is showing, which must stay in memory. */
   private readonly shown = new Set<string>()
+  /** Where the documents of each kind that another module keeps hang, by kind. */
+  private readonly homes = new Map<DocKind, DocumentHomeResolver>()
   private readonly sweeper: NodeJS.Timeout
   private readonly settings: Required<
     Pick<DocServiceOptions, 'debounceMs' | 'compactAfter' | 'idleMs'>
@@ -199,27 +227,45 @@ export class DocService {
 
   // ---- What an account may do --------------------------------------------
 
-  /** The question the permission model answers about a document. */
+  /** The question the permission model answers about a document, or `null` when the document is nobody's to see. */
   private async question(
     actor: ActorContext,
     record: RecordOf,
     required: PermissionLevel,
-  ): Promise<EvaluationInput> {
+  ): Promise<EvaluationInput | null> {
     const space = await this.ctx.spaces.space(record.space_id)
     // A Space this host does not have is not a Space whose documents are here.
     if (!space) throw new PlatformError('not_found')
-    const found = record.collection_id
-      ? await this.ctx.repos.docs.getCollection(record.collection_id)
-      : undefined
-    const collection = found && found.space_id === record.space_id ? found : undefined
+    // A document another module keeps — the body of a work item — hangs by
+    // that module's own container, and is asked for there.
+    if (!record.collection_id) {
+      const home = this.homes.get(record.kind)
+      if (home) {
+        const found = await home(record)
+        // Kept by a module, and that module has nothing for it. Nobody's to see.
+        if (!found) return null
+        return {
+          actor,
+          space,
+          container: found.container,
+          object_chain: [docUri(record), ...found.within],
+          grants: await this.ctx.repos.grants.list(record.space_id),
+          required,
+        }
+      }
+    }
+    const collection = !record.collection_id
+      ? undefined
+      : await this.ctx.repos.docs.getCollection(record.collection_id)
+    const own = collection && collection.space_id === record.space_id ? collection : undefined
     // A collection's rule is the container's. Without a collection the rule is
     // the Space's own: every member may edit.
     const container: PermissionContainer = {
       uri: spaceUri(record.space_id),
-      access_tags: collection?.access_tags ?? [],
-      tag_match_mode: collection?.tag_match_mode ?? 'any',
-      default_member_permission: collection?.default_member_permission ?? 'edit',
-      tag_permissions: collection?.tag_permissions ?? {},
+      access_tags: own?.access_tags ?? [],
+      tag_match_mode: own?.tag_match_mode ?? 'any',
+      default_member_permission: own?.default_member_permission ?? 'edit',
+      tag_permissions: own?.tag_permissions ?? {},
     }
     // The document, the one it is in, and so on up to the one at the top.
     const object_chain: string[] = []
@@ -248,6 +294,7 @@ export class DocService {
   /** Whether the account may do what needs `required` with the document. */
   async may(actor: ActorContext, record: RecordOf, required: PermissionLevel): Promise<boolean> {
     const input = await this.question(actor, record, required)
+    if (!input) return false
     // An archived document is a record: it is read, and only whoever administers the Space changes it.
     if (record.archived_at)
       return required === 'view'
@@ -289,6 +336,70 @@ export class DocService {
 
   /** Makes a document. Whoever may edit where it goes may make one there. */
   async create(actor: ActorContext, input: CreateDocInput): Promise<DocumentRecord> {
+    // The body of a work item is made with the item, by the module that keeps it.
+    if (input.kind === 'work_item_body') throw PlatformError.invalid('kind', 'kept_by_a_module')
+    const { record, markdown, parent } = await this.read(actor, input)
+    await this.need(actor, record, 'edit')
+    if (parent) await this.need(actor, parent, 'edit')
+    return this.insert(actor, record, markdown, true)
+  }
+
+  /**
+   * Makes a document that another module keeps, such as the body of a work
+   * item. The caller is in its own transaction and has already decided that
+   * the account may: nothing is asked of the document, because what it is
+   * allowed to be is what the thing that keeps it is. Nothing is told of the
+   * document on its own either. What happens to it is told as part of what
+   * happens to the thing that keeps it.
+   */
+  async createOwned(actor: ActorContext, input: OwnedDocInput): Promise<DocumentRecord> {
+    const { record, markdown } = await this.read(actor, {
+      ...input,
+      collection_id: null,
+      parent_doc_id: null,
+    })
+    return this.insert(actor, record, markdown, false)
+  }
+
+  /** Says where the documents of a kind hang, when another module keeps them. */
+  home(kind: DocKind, resolver: DocumentHomeResolver): void {
+    this.homes.set(kind, resolver)
+  }
+
+  /** Removes a document another module kept, with its history and its suggestions, as what kept it is removed. */
+  removeOwned(docId: string): Promise<boolean> {
+    return this.ctx.repos.docs.deleteDocument(docId)
+  }
+
+  /**
+   * The documents of a collection, or of none, as the library's tree lists
+   * them: the pages, for an account that may see each. The body of a work
+   * item is a document and is not in the tree.
+   */
+  async listForTree(
+    actor: ActorContext,
+    spaceId: string,
+    collectionId: string | null,
+  ): Promise<DocumentRecord[]> {
+    const documents = await this.ctx.repos.docs.listDocuments(spaceId, collectionId, [
+      'page',
+      'template',
+    ])
+    const seen = await Promise.all(
+      documents.map((record) => this.may(actor, record, 'view').catch(() => false)),
+    )
+    return documents.filter((_, at) => seen[at])
+  }
+
+  /** Reads what a caller sent as a document to make. It is data: every field is read and checked. */
+  private async read(
+    actor: ActorContext,
+    input: CreateDocInput,
+  ): Promise<{
+    record: DocumentRecord
+    markdown: string
+    parent: DocumentRecord | undefined
+  }> {
     const title = input.title.trim()
     if (!title) throw PlatformError.invalid('title', 'empty')
     if (title.length > TITLE_MAX) throw PlatformError.invalid('title', 'too_long')
@@ -314,26 +425,36 @@ export class DocService {
     if (nowhere) throw new PlatformError('permission_denied', { details: { action: 'edit' } })
 
     const at = this.ctx.now().toISOString()
-    const record: DocumentRecord = {
-      doc_id: newDocumentId(),
-      space_id: input.space_id,
-      collection_id: collection?.collection_id ?? null,
-      parent_doc_id: parent?.doc_id ?? null,
-      kind: input.kind ?? 'page',
-      title,
-      version: 1,
-      plain_text_cache: '',
-      search_tokens: '',
-      sort_order: 0,
-      created_by: actor.account_id,
-      updated_by: actor.account_id,
-      archived_at: null,
-      created_at: at,
-      updated_at: at,
+    return {
+      record: {
+        doc_id: newDocumentId(),
+        space_id: input.space_id,
+        collection_id: collection?.collection_id ?? null,
+        parent_doc_id: parent?.doc_id ?? null,
+        kind: input.kind ?? 'page',
+        title,
+        version: 1,
+        plain_text_cache: '',
+        search_tokens: '',
+        sort_order: 0,
+        created_by: actor.account_id,
+        updated_by: actor.account_id,
+        archived_at: null,
+        created_at: at,
+        updated_at: at,
+      },
+      markdown,
+      parent: parent && parent.space_id === input.space_id ? parent : undefined,
     }
-    await this.need(actor, record, 'edit')
-    if (parent) await this.need(actor, parent, 'edit')
+  }
 
+  /** Writes the document, its first state and the entry that says it was made. */
+  private async insert(
+    actor: ActorContext,
+    record: DocumentRecord,
+    markdown: string,
+    announce: boolean,
+  ): Promise<DocumentRecord> {
     const schema = createPlatformDocSchema()
     const blocks = blocksFromMarkdown(markdown, schema)
     // A document always has a block.
@@ -342,7 +463,7 @@ export class DocService {
     )
     const text = documentText(readDocument(yDoc, schema).doc)
     record.plain_text_cache = text.slice(0, PLAIN_TEXT_MAX)
-    record.search_tokens = searchTokens(`${title}\n${text}`)
+    record.search_tokens = searchTokens(`${record.title}\n${text}`)
     await this.ctx.after.run(async (schedule) => {
       await this.ctx.repos.docs.putDocument(record)
       await this.ctx.repos.docs.appendUpdate({
@@ -352,7 +473,7 @@ export class DocService {
         // The first state is kept for good: every later one can be diffed against it.
         is_milestone: true,
         payload: Y.encodeStateAsUpdate(yDoc),
-        created_at: at,
+        created_at: record.created_at,
       })
       await this.ctx.audit.record({
         actor,
@@ -361,13 +482,14 @@ export class DocService {
         target_uri: docUri(record),
         after: JSON.stringify({ doc_id: record.doc_id, kind: record.kind }),
       })
-      schedule(() =>
-        this.tell(actor, record, PLATFORM_EVENT.DOC_UPDATED, {
-          doc_id: record.doc_id,
-          version: 1,
-          created: true,
-        }),
-      )
+      if (announce)
+        schedule(() =>
+          this.tell(actor, record, PLATFORM_EVENT.DOC_UPDATED, {
+            doc_id: record.doc_id,
+            version: 1,
+            created: true,
+          }),
+        )
     })
     return record
   }
@@ -521,6 +643,26 @@ export class DocService {
               version: record.version + 1,
             }),
           })
+          // What the words that were written name is linked to the document, and so is the object a suggestion is about.
+          const written = input.ops
+            .flatMap((op) => ('markdown' in op ? [op.markdown] : []))
+            .join('\n')
+          if (written)
+            await this.ctx.references.index({
+              space_id: record.space_id,
+              source_uri: docUri(record),
+              text: written,
+              relation: 'mentions',
+              created_by: actor.account_id,
+            })
+          if (input.linked_uri)
+            await this.ctx.references.index({
+              space_id: record.space_id,
+              source_uri: docUri(record),
+              text: input.linked_uri,
+              relation: 'implements',
+              created_by: actor.account_id,
+            })
         },
         told: {
           event_type:
@@ -1070,7 +1212,34 @@ export class DocService {
     }
   }
 
-  /** Makes an anchor for a passage of a document, to hang a discussion on. */
+  /**
+   * The words of a document as every collaborator reads them, for a module
+   * that keeps the document and reads it as part of its own object. The
+   * document is read as it is kept, and nothing of it is kept in memory for it.
+   */
+  async bodyOf(
+    docId: string,
+    since?: number,
+    options: ProjectionOptions = {},
+  ): Promise<ProjectionBody | null> {
+    const record = await this.require(docId)
+    const edit = await this.readKept(docId, record.version)
+    if (!edit) return null
+    // What the history no longer reaches back to is not diffed: the whole document is given instead.
+    const before = since !== undefined ? await this.readKept(docId, since) : null
+    const names = new Map<string, string>()
+    for (const suggestion of suggestionsIn(edit.doc).values())
+      names.set(suggestion.author_id, await this.nameOf(suggestion.author_id))
+    return projectDocument(
+      {
+        doc: edit.doc,
+        before: before?.doc ?? null,
+        authorOf: (accountId) => names.get(accountId) ?? accountId,
+      },
+      since === undefined ? options : { ...options, since_version: since },
+    )
+  }
+
   anchor(docId: string, passage: Passage): Promise<ThreadAnchor> {
     return this.withDoc(docId, (frame) =>
       Promise.resolve(anchorOf(readDocument(frame.yDoc), passage)),

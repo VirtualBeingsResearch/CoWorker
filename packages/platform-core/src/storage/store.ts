@@ -11,6 +11,15 @@ import type { ObjectGrantStore } from '../permission/grants.js'
 import { SqlAccountStore } from './accounts.js'
 import { SqlBlobStore, type BlobBytes, type BlobStore } from './blob.js'
 import { DOCUMENT_SEARCH, SqlDocStore } from './documents.js'
+import {
+  SqlDriveStore,
+  SqlExternalLinkStore,
+  SqlWebhookStore,
+  DRIVE_NODE_SEARCH,
+  type DriveStore,
+  type ExternalLinkStore,
+  type WebhookStore,
+} from './drive.js'
 import { SqlObjectGrantStore } from './grants.js'
 import {
   SqlAuditStore,
@@ -33,6 +42,15 @@ import type { SqlDatabase, SqlDialect } from './sql.js'
 import { SearchIndex } from './search.js'
 import { SqlSigningKeyStore } from './signingKeys.js'
 import { SqlSpacePlatformConfigStore, type SpacePlatformConfigStore } from './spaceConfigs.js'
+import {
+  SqlProjectStore,
+  SqlSavedViewStore,
+  SqlWorkItemStore,
+  WORK_ITEM_SEARCH,
+  type ProjectStore,
+  type SavedViewStore,
+  type WorkItemStore,
+} from './work.js'
 
 export interface PlatformRepositories {
   accounts: AccountStore
@@ -49,6 +67,12 @@ export interface PlatformRepositories {
   runs: WorkRunStore
   audit: AuditStore
   docs: SqlDocStore
+  projects: ProjectStore
+  works: WorkItemStore
+  views: SavedViewStore
+  drive: DriveStore
+  externalLinks: ExternalLinkStore
+  webhooks: WebhookStore
   /** Full-text search over the tables the modules register as searchable. */
   search: SearchIndex
 }
@@ -72,7 +96,10 @@ export function repositoriesOf(
   blobBytes: BlobBytes,
   now: () => Date = () => new Date(),
 ): PlatformRepositories {
-  const search = new SearchIndex(db).add(DOCUMENT_SEARCH)
+  const search = new SearchIndex(db)
+    .add(DOCUMENT_SEARCH)
+    .add(WORK_ITEM_SEARCH)
+    .add(DRIVE_NODE_SEARCH)
   return {
     accounts: new SqlAccountStore(db),
     signingKeys: new SqlSigningKeyStore(db),
@@ -88,6 +115,12 @@ export function repositoriesOf(
     runs: new SqlWorkRunStore(db),
     audit: new SqlAuditStore(db),
     docs: new SqlDocStore(db),
+    projects: new SqlProjectStore(db),
+    works: new SqlWorkItemStore(db),
+    views: new SqlSavedViewStore(db),
+    drive: new SqlDriveStore(db),
+    externalLinks: new SqlExternalLinkStore(db),
+    webhooks: new SqlWebhookStore(db),
     search,
   }
 }

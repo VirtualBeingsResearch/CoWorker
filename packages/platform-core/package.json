@@ -14,6 +14,10 @@
       "types": "./dist/collab/index.d.ts",
       "import": "./dist/collab/index.js"
     },
+    "./modules": {
+      "types": "./dist/modules/index.d.ts",
+      "import": "./dist/modules/index.js"
+    },
     "./oidc": {
       "types": "./dist/auth/oidc/index.d.ts",
       "import": "./dist/auth/oidc/index.js"

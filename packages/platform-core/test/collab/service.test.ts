@@ -24,6 +24,9 @@ import {
 
 const uriOf = (docId: string): string => `obj:doc:${SPACE}:${docId}`
 
+/** The account every projection is read for in these tests: one that may see every document. */
+const READER = actor(ADMIN)
+
 const outcome = async (run: () => Promise<unknown>) => {
   try {
     await run()
@@ -105,7 +108,7 @@ describe('a document', () => {
     expect(doc.plain_text_cache).toBe('# 标题\n\n第一段，有这几个字。')
     const uri = uriOf(doc.doc_id)
 
-    const whole = await h.module.projectObject(uri, {})
+    const whole = await h.module.projectObject(READER, uri, {})
     expect(whole).toMatchObject({
       object_uri: uri,
       module: 'doc',
@@ -217,9 +220,9 @@ describe('a document', () => {
         })
       )?.version,
     ).toBe(2)
-    expect((await h.module.projectObject(uriOf(doc.doc_id), {})).frontmatter['archived_at']).toBe(
-      archived.archived_at,
-    )
+    expect(
+      (await h.module.projectObject(READER, uriOf(doc.doc_id), {})).frontmatter['archived_at'],
+    ).toBe(archived.archived_at)
     expect((await h.docs.archive(actor(ADMIN), doc.doc_id, false)).archived_at).toBeNull()
     expect(h.told(PLATFORM_EVENT.DOC_UPDATED).map((event) => event.payload)).toEqual([
       { doc_id: doc.doc_id, version: 1, created: true },
@@ -250,7 +253,7 @@ describe('patching blocks', () => {
     })
     expect(patched).toMatchObject({ version: 2, block_ids: [first], suggestion_id: null })
     expect(await idsOf(h, doc.doc_id)).toEqual([first, second])
-    expect((await h.module.projectObject(uriOf(doc.doc_id), {})).body_markdown).toBe(
+    expect((await h.module.projectObject(READER, uriOf(doc.doc_id), {})).body_markdown).toBe(
       `<!-- blk:${first} -->\n## 改成标题\n\n<!-- blk:${second} -->\n第二段。`,
     )
     const entries = await h.kernel.repos.audit.list(SPACE, { target_uri: uriOf(doc.doc_id) })
@@ -319,7 +322,7 @@ describe('patching blocks', () => {
     const added = offered!.block_ids[2]!
 
     // As it stands the document is what it was, and the suggestion is shown for what it would change.
-    const standing = await h.module.projectObject(uriOf(doc.doc_id), {})
+    const standing = await h.module.projectObject(READER, uriOf(doc.doc_id), {})
     expect(standing.frontmatter['open_suggestions']).toBe(1)
     expect(standing.body_markdown).toBe(
       [
@@ -389,7 +392,7 @@ describe('patching blocks', () => {
     })
     expect(await textOf(h, doc.doc_id)).toBe('结论：本周发布。')
     // The words proposed in place of the block took its id over.
-    expect((await h.module.projectObject(uriOf(doc.doc_id), {})).body_markdown).toBe(
+    expect((await h.module.projectObject(READER, uriOf(doc.doc_id), {})).body_markdown).toBe(
       `<!-- blk:${only} -->\n结论：本周发布。`,
     )
     // Decided once: the row, the words and the audit say the same.
@@ -439,7 +442,7 @@ describe('patching blocks', () => {
       mode: 'suggestion',
       ops: [{ op: 'replace', block_id: only, markdown: '结论：本周发布。' }],
     }))!.suggestion_id!
-    const before = await h.module.projectObject(uriOf(doc.doc_id), {})
+    const before = await h.module.projectObject(READER, uriOf(doc.doc_id), {})
     const told = h.events.length
     const inbox = await h.kernel.inbox.list({ recipient_id: OTHER.account_id })
     const changes = await h.kernel.repos.docs.countUpdates(doc.doc_id)
@@ -460,7 +463,7 @@ describe('patching blocks', () => {
     expect(await h.kernel.repos.audit.list(SPACE, { target_uri: uriOf(doc.doc_id) })).toHaveLength(
       2,
     )
-    expect(await h.module.projectObject(uriOf(doc.doc_id), {})).toEqual(before)
+    expect(await h.module.projectObject(READER, uriOf(doc.doc_id), {})).toEqual(before)
     expect(h.events).toHaveLength(told)
     expect(await h.kernel.inbox.list({ recipient_id: OTHER.account_id })).toEqual(inbox)
   })
@@ -555,7 +558,7 @@ describe('kept before shown', () => {
         ops: [{ op: 'replace', block_id: first, markdown: `第 ${round} 稿。` }],
       })
 
-    const before = await h.module.projectObject(uriOf(doc.doc_id), {})
+    const before = await h.module.projectObject(READER, uriOf(doc.doc_id), {})
     expect(before.version).toBe(10)
     // Ten updates are not ten rows: the history is folded into a snapshot every few updates, and only milestones are kept for good.
     const rows = await h.kernel.repos.docs.updatesAfter(doc.doc_id, 0)
@@ -566,18 +569,18 @@ describe('kept before shown', () => {
     ])
 
     await h.restart()
-    expect(await h.module.projectObject(uriOf(doc.doc_id), {})).toEqual(before)
+    expect(await h.module.projectObject(READER, uriOf(doc.doc_id), {})).toEqual(before)
     expect(await textOf(h, doc.doc_id)).toBe('第 9 稿。\n\n二。\n\n三。')
     // The first state is kept for good, so there is still a diff from it.
-    const diff = await h.module.projectObject(uriOf(doc.doc_id), { since_version: 1 })
+    const diff = await h.module.projectObject(READER, uriOf(doc.doc_id), { since_version: 1 })
     expect(diff.mode).toBe('diff')
     expect(diff.body_markdown).toContain('<!-- diff: 1 blocks changed, 0 removed -->')
     expect(diff.body_markdown).toContain(`<!-- blk:${first} -->\n第 9 稿。`)
     expect(diff.body_markdown).toContain('<!-- unchanged: 1 blocks -->')
     // From a version the history was folded past there is no diff: the whole document is given.
-    expect((await h.module.projectObject(uriOf(doc.doc_id), { since_version: 3 })).mode).toBe(
-      'full',
-    )
+    expect(
+      (await h.module.projectObject(READER, uriOf(doc.doc_id), { since_version: 3 })).mode,
+    ).toBe('full')
     expect(
       (
         await h.docs.patch(actor(AGENT), doc.doc_id, {
@@ -594,17 +597,17 @@ describe('kept before shown', () => {
       Array.from({ length: 12 }, (_empty, at) => `第 ${at} 段。`).join('\n\n'),
     )
     const uri = uriOf(doc.doc_id)
-    const whole = await h.module.projectObject(uri, {})
+    const whole = await h.module.projectObject(READER, uri, {})
     expect(whole.truncated).toBe(false)
 
-    const page = await h.module.projectObject(uri, { limit: 60 })
+    const page = await h.module.projectObject(READER, uri, { limit: 60 })
     expect(page.truncated).toBe(true)
     // The page is the document from its start up to the end of a block.
     expect(page.body_markdown.startsWith('<!-- blk:')).toBe(true)
     expect(page.next_offset).toBe(page.body_markdown.length)
     expect(whole.body_markdown.startsWith(page.body_markdown + '\n\n<!-- blk:')).toBe(true)
 
-    const rest = await h.module.projectObject(uri, { limit: 60, offset: page.next_offset })
+    const rest = await h.module.projectObject(READER, uri, { limit: 60, offset: page.next_offset })
     expect(rest.body_markdown.startsWith('<!-- blk:')).toBe(true)
     expect(rest.mode).toBe('full')
     expect(rest.total_chars).toBe(whole.total_chars)
@@ -614,7 +617,7 @@ describe('kept before shown', () => {
 
     // From the block asked for.
     const ids = await idsOf(h, doc.doc_id)
-    const section = await h.module.projectObject(uri, { section_block_id: ids[4] })
+    const section = await h.module.projectObject(READER, uri, { section_block_id: ids[4] })
     expect(section.body_markdown.startsWith(`<!-- blk:${ids[4]} -->`)).toBe(true)
     expect(section.total_chars).toBeLessThan(whole.total_chars)
   })
@@ -722,14 +725,14 @@ describe('accepting a suggestion through a proposal', () => {
         { type: 'test.boom' },
       ],
     })
-    const before = await h.module.projectObject(uriOf(second.doc_id), {})
+    const before = await h.module.projectObject(READER, uriOf(second.doc_id), {})
     expect(
       await h.kernel.proposals.decide(actor(ADMIN), blown.proposal_id, 'approved').then(
         () => 'done',
         () => 'not done',
       ),
     ).toBe('not done')
-    expect(await h.module.projectObject(uriOf(second.doc_id), {})).toEqual(before)
+    expect(await h.module.projectObject(READER, uriOf(second.doc_id), {})).toEqual(before)
     expect(
       (await h.kernel.repos.docs.listSuggestions(second.doc_id)).map((row) => row.status),
     ).toEqual(['open'])

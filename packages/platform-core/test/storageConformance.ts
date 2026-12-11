@@ -17,25 +17,37 @@ import { isPlatformError } from '../src/errors.js'
 import type { ObjectGrant } from '../src/permission/index.js'
 import {
   platformTables,
+  DEFAULT_WORKFLOW,
   type AuditEntry,
   type CommentRecord,
   type DocCollection,
   type DocSuggestion,
   type DocUpdateRow,
   type DocumentRecord,
+  type DriveNodeRecord,
+  type DriveNodeVersion,
+  type ExternalLinkRecord,
   type InboxItem,
   type Migration,
   type ObjectLink,
   type PlatformStore,
+  type ProjectCycle,
+  type ProjectRecord,
   type Proposal,
+  type SavedViewRecord,
   type SearchTerms,
   type SpacePlatformConfig,
   type Thread,
   type ThreadAnchor,
+  type WebhookDelivery,
+  type WebhookEndpoint,
+  type WorkItemRecord,
+  type WorkItemStore,
   type WorkRun,
   type WorkRunStep,
 } from '../src/storage/index.js'
 import { searchTokens, tokenize } from '../src/tokenizer.js'
+import { compareRanks, rankBetween, spreadRanks } from '../src/work/rank.js'
 
 export interface ConformanceTarget {
   readonly dialect: 'sqlite' | 'postgres'
@@ -197,6 +209,7 @@ const ITEM_URI = 'obj:work:team:wrk_01HZX0ITEM00000000000'
 const DOC_ID = id('doc', 'DOC')
 const DOC_URI = `obj:doc:team:${DOC_ID}`
 const AGENT = account('AGENT', { kind: 'agent', handle: 'coworker-01' }).account_id
+const OTHER = account('OTHER')
 
 const document = (extra: Partial<DocumentRecord> = {}): DocumentRecord => ({
   doc_id: DOC_ID,
@@ -376,6 +389,159 @@ const audit = (suffix: string, extra: Partial<AuditEntry> = {}): AuditEntry => (
   after_summary: '指数退避',
   proposal_id: null,
   created_at: at(11),
+  ...extra,
+})
+
+const PROJECT_ID = id('prj', 'CORE')
+
+/** A record with a value of a kind its type rules out, to ask whether the database rules it out too. */
+const unchecked = <T>(value: unknown): T => value as T
+
+const project = (suffix: string, extra: Partial<ProjectRecord> = {}): ProjectRecord => ({
+  project_id: id('prj', suffix),
+  space_id: 'team',
+  project_key: suffix,
+  name: `Project ${suffix}`,
+  description: '',
+  access_tags: [],
+  tag_match_mode: 'any',
+  default_member_permission: 'edit',
+  tag_permissions: {},
+  next_item_seq: 1,
+  workflow: DEFAULT_WORKFLOW,
+  custom_schema: [],
+  created_by: NICK,
+  created_at: at(15),
+  updated_at: at(15),
+  ...extra,
+})
+
+const cycle = (suffix: string, extra: Partial<ProjectCycle> = {}): ProjectCycle => ({
+  cycle_id: id('cyc', suffix),
+  project_id: PROJECT_ID,
+  name: `Sprint ${suffix}`,
+  kind: 'cycle',
+  status: 'active',
+  starts_at: at(16),
+  ends_at: at(17),
+  created_at: at(16),
+  ...extra,
+})
+
+/** An item of `CORE` whose number is the next one. The suffix says which document is its body. */
+const item = (
+  suffix: string,
+  number: number,
+  extra: Partial<WorkItemRecord> = {},
+): WorkItemRecord => ({
+  item_id: id('wrk', suffix),
+  space_id: 'team',
+  project_id: PROJECT_ID,
+  item_key: `CORE-${number}`,
+  type: 'task',
+  title: `Item ${number}`,
+  description_doc_id: id('doc', `BODY${suffix}`),
+  status: 'todo',
+  status_category: 'todo',
+  priority: 'p2',
+  reporter_id: NICK,
+  assignee_ids: [AGENT],
+  cycle_id: null,
+  parent_item_id: null,
+  tag_ids: [],
+  custom_fields: {},
+  search_tokens: searchTokens(`Item ${number} CORE-${number}`),
+  sort_rank: 'V',
+  due_at: null,
+  archived_at: null,
+  version: 1,
+  created_at: at(18),
+  updated_at: at(18),
+  ...extra,
+})
+
+const view = (suffix: string, extra: Partial<SavedViewRecord> = {}): SavedViewRecord => ({
+  view_id: id('vw', suffix),
+  space_id: 'team',
+  project_id: PROJECT_ID,
+  name: `View ${suffix}`,
+  layout: 'kanban',
+  filter: { status: ['todo'] },
+  group_by: 'assignee',
+  sort: [{ field: 'priority', direction: 'asc' }],
+  visibility: 'space',
+  created_by: NICK,
+  created_at: at(19),
+  ...extra,
+})
+
+const node = (suffix: string, extra: Partial<DriveNodeRecord> = {}): DriveNodeRecord => ({
+  node_id: id('drv', suffix),
+  space_id: 'team',
+  parent_id: null,
+  kind: 'file',
+  name: `${suffix}.md`,
+  mime_type: 'text/markdown',
+  size_bytes: 12,
+  latest_sha256: digest(CONTENT.subarray(0, 12)),
+  version: 1,
+  access_tags: [],
+  tag_match_mode: 'any',
+  default_member_permission: 'edit',
+  tag_permissions: {},
+  search_tokens: searchTokens(`${suffix}.md`),
+  created_by: NICK,
+  updated_by: NICK,
+  created_at: at(20),
+  updated_at: at(20),
+  ...extra,
+})
+
+const nodeVersion = (file: DriveNodeRecord, version: number): DriveNodeVersion => ({
+  node_id: file.node_id,
+  version,
+  sha256: file.latest_sha256!,
+  size_bytes: file.size_bytes,
+  mime_type: file.mime_type,
+  uploaded_by: NICK,
+  created_at: at(20),
+})
+
+const extLink = (suffix: string, extra: Partial<ExternalLinkRecord> = {}): ExternalLinkRecord => ({
+  ext_link_id: id('ext', suffix),
+  space_id: 'team',
+  object_uri: ITEM_URI,
+  provider: 'github',
+  kind: 'pr',
+  external_ref: '412',
+  title: 'Fix: reconnect with backoff',
+  url: 'https://github.com/acme/core/pull/412',
+  status: 'open',
+  meta: { sha: 'ab12' },
+  created_at: at(21),
+  updated_at: at(21),
+  ...extra,
+})
+
+const endpoint = (provider: WebhookEndpoint['provider']): WebhookEndpoint => ({
+  endpoint_id: id('whk', provider.toUpperCase()),
+  space_id: 'team',
+  provider,
+  secret_sealed: 'v1.AQID.AAAA.AAAA',
+  created_by: NICK,
+  created_at: at(22),
+})
+
+const delivery = (
+  provider: WebhookDelivery['provider'],
+  deliveryId: string,
+  extra: Partial<WebhookDelivery> = {},
+): WebhookDelivery => ({
+  space_id: 'team',
+  provider,
+  delivery_id: deliveryId,
+  received_at: at(23),
+  result: 'linked',
   ...extra,
 })
 
@@ -1419,6 +1585,632 @@ export function describePlatformStore(target: ConformanceTarget): void {
         })
       })
 
+      describe('projects, cycles and work items', () => {
+        it('keeps a project, its cycles and its items, and gives every item a number of its own', async () => {
+          await withStore('work', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.accounts.putAccount(
+              account('AGENT', { kind: 'agent', handle: 'coworker-01' }),
+            )
+            await repos.accounts.putAccount(account('OTHER'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.spaceConfigs.put(config('other'))
+            for (const suffix of ['ONE', 'TWO', 'THREE'])
+              await repos.docs.putDocument(
+                document({ doc_id: id('doc', `BODY${suffix}`), kind: 'work_item_body' }),
+              )
+
+            const core = project('CORE', {
+              access_tags: ['tag_core'],
+              tag_permissions: { tag_rev: 'approve' },
+            })
+            // A name in small letters sorts after a capital one, as bytes read.
+            const web = project('WEB', { name: 'design', description: 'The site' })
+            for (const one of [core, web]) await repos.projects.putProject(one)
+            expect(await repos.projects.getProject(core.project_id)).toEqual(core)
+            expect((await repos.projects.listProjects('team')).map(({ name }) => name)).toEqual([
+              'Project CORE',
+              'design',
+            ])
+            expect(await repos.projects.listProjects('other')).toEqual([])
+            // A key is taken once in a Space, and is another project's in another Space.
+            expect(
+              await outcome(() =>
+                repos.projects.putProject(project('CORE', { project_id: id('prj', 'AGAIN') })),
+              ),
+            ).toBe('driver error')
+            await repos.projects.putProject(
+              project('CORE', { project_id: id('prj', 'THERE'), space_id: 'other' }),
+            )
+            expect(
+              await outcome(() =>
+                repos.projects.putProject(
+                  project('GHOST', { created_by: account('NOBODY').account_id }),
+                ),
+              ),
+            ).toBe('driver error')
+
+            // Numbers are taken one at a time: five taken at once are five different ones.
+            const taken = await Promise.all([
+              repos.projects.takeItemNumber(core.project_id),
+              repos.projects.takeItemNumber(core.project_id),
+              repos.projects.takeItemNumber(core.project_id),
+              repos.projects.takeItemNumber(core.project_id),
+              repos.projects.takeItemNumber(core.project_id),
+            ])
+            expect(taken.sort()).toEqual([1, 2, 3, 4, 5])
+            expect((await repos.projects.getProject(core.project_id))!.next_item_seq).toBe(6)
+            expect(await outcome(() => repos.projects.takeItemNumber(id('prj', 'NOWHERE')))).toBe(
+              'not_found',
+            )
+
+            const sprint = cycle('ONE')
+            await repos.projects.putCycle(sprint)
+            await repos.projects.putCycle(cycle('TWO', { name: 'Sprint 0', starts_at: at(15) }))
+            expect(await repos.projects.getCycle(sprint.cycle_id)).toEqual(sprint)
+            expect(
+              (await repos.projects.listCycles(PROJECT_ID)).map(({ cycle_id }) => cycle_id),
+            ).toEqual([id('cyc', 'TWO'), sprint.cycle_id])
+            expect(await repos.projects.listCycles(web.project_id)).toEqual([])
+            expect(
+              await outcome(() =>
+                repos.projects.putCycle(cycle('ORPHAN', { project_id: id('prj', 'NOWHERE') })),
+              ),
+            ).toBe('driver error')
+
+            const one = item('ONE', 1, { sort_rank: 'V', cycle_id: sprint.cycle_id })
+            const two = item('TWO', 2, {
+              sort_rank: 'W',
+              status: 'in_progress',
+              status_category: 'in_progress',
+              type: 'bug',
+              priority: 'p0',
+              title: '多跳路由权限缺陷',
+              search_tokens: searchTokens('多跳路由权限缺陷 CORE-2'),
+            })
+            const archived = item('THREE', 3, {
+              sort_rank: 'X',
+              parent_item_id: one.item_id,
+              archived_at: at(19),
+            })
+            for (const each of [one, two, archived]) await repos.works.putItem(each)
+            expect(await repos.works.getItem(two.item_id)).toEqual(two)
+            const ids = (items: WorkItemRecord[]) => items.map(({ item_id }) => item_id)
+            const list = (filter: Partial<Parameters<WorkItemStore['listItems']>[1]> = {}) =>
+              repos.works.listItems('team', { project_id: PROJECT_ID, ...filter })
+            // A board reads by rank, and an archived item is not on it.
+            expect(ids(await list())).toEqual(ids([one, two]))
+            expect(ids(await list({ status: 'todo' }))).toEqual(ids([one]))
+            expect(ids(await list({ status: ['todo', 'in_progress'] }))).toEqual(ids([one, two]))
+            expect(ids(await list({ status: ['in_progress'] }))).toEqual(ids([two]))
+            // One account among the assignees, read the way each database keeps a JSON array.
+            expect(ids(await list({ assignee_id: AGENT }))).toEqual(ids([one, two]))
+            expect(await list({ assignee_id: OTHER.account_id })).toEqual([])
+            expect(ids(await list({ assignee_id: AGENT, status: 'in_progress' }))).toEqual(
+              ids([two]),
+            )
+            expect(ids(await list({ parent_item_id: 'none' }))).toEqual(ids([one, two]))
+            expect(await list({ parent_item_id: one.item_id })).toEqual([])
+            expect(ids(await list({ parent_item_id: one.item_id, archived: true }))).toEqual(
+              ids([archived]),
+            )
+            expect(ids(await list({ archived: true }))).toEqual(ids([archived]))
+            expect(ids(await list({ cycle_id: sprint.cycle_id }))).toEqual(ids([one]))
+            expect(ids(await list({ type: 'bug', priority: 'p0' }))).toEqual(ids([two]))
+            expect(ids(await list({ limit: 1 }))).toEqual(ids([one]))
+            expect(await repos.works.listItems('other', { project_id: PROJECT_ID })).toEqual([])
+
+            expect(await repos.works.byKey('team', 'CORE-2')).toEqual(two)
+            expect(await repos.works.byKey('team', 'WEB-2')).toBeUndefined()
+            expect(await repos.works.byBodyDoc(two.description_doc_id)).toEqual(two)
+            expect(await repos.works.byBodyDoc(DOC_ID)).toBeUndefined()
+
+            // A change is written on the version the caller read, and moves the version on.
+            expect(
+              await repos.works.setItemFields(
+                two.item_id,
+                1,
+                {
+                  status: 'done',
+                  status_category: 'done',
+                  assignee_ids: [AGENT, OTHER.account_id],
+                },
+                at(20),
+              ),
+            ).toBe(true)
+            expect(await repos.works.getItem(two.item_id)).toMatchObject({
+              version: 2,
+              status: 'done',
+              status_category: 'done',
+              assignee_ids: [AGENT, OTHER.account_id],
+              updated_at: at(20),
+            })
+            expect(await repos.works.setItemFields(two.item_id, 1, { title: '改写' }, at(21))).toBe(
+              false,
+            )
+            expect((await repos.works.getItem(two.item_id))!.title).toBe('多跳路由权限缺陷')
+            await repos.works.setItemFields(archived.item_id, 1, { archived_at: null }, at(21))
+            expect(ids(await list())).toEqual(ids([one, two, archived]))
+
+            // What stands behind the service's own checks.
+            expect(
+              await outcome(() =>
+                repos.works.putItem(
+                  item('CLASH', 2, { project_id: web.project_id, item_key: 'CORE-2' }),
+                ),
+              ),
+            ).toBe('driver error')
+            await repos.works.putItem(
+              item('THERE', 2, {
+                project_id: web.project_id,
+                item_key: 'WEB-2',
+                description_doc_id: id('doc', 'BODYONE'),
+              }),
+            )
+            for (const wrong of unchecked<Record<string, unknown>[]>([
+              { status_category: 'finished' },
+              { priority: 'p9' },
+              { type: 'epic' },
+              { reporter_id: account('NOBODY').account_id },
+              { parent_item_id: id('wrk', 'NOWHERE') },
+              { cycle_id: id('cyc', 'NOWHERE') },
+              { description_doc_id: id('doc', 'NOWHERE') },
+              { project_id: id('prj', 'NOWHERE') },
+            ]))
+              expect(
+                await outcome(() =>
+                  repos.works.putItem(
+                    // Everything else about the item is sound, so that it is the wrong value that is refused.
+                    item(
+                      'WRONG',
+                      9,
+                      unchecked({ description_doc_id: id('doc', 'BODYONE'), ...wrong }),
+                    ),
+                  ),
+                ),
+              ).toBe('driver error')
+            expect(await repos.works.getItem(id('wrk', 'WRONG'))).toBeUndefined()
+
+            await repos.works.setRanks([
+              { item_id: two.item_id, sort_rank: 'A' },
+              { item_id: archived.item_id, sort_rank: 'B' },
+            ])
+            expect(ids(await list())).toEqual(ids([two, archived, one]))
+
+            // A project takes its cycles and its items with it.
+            expect(await repos.projects.deleteProject('team', web.project_id)).toBe(true)
+            expect(await repos.projects.deleteProject('team', web.project_id)).toBe(false)
+            expect(await repos.works.listItems('team', { project_id: web.project_id })).toEqual([])
+            expect(await repos.works.deleteItem('team', one.item_id)).toBe(true)
+            expect(await repos.works.deleteItem('team', one.item_id)).toBe(false)
+            expect(await repos.works.getItem(one.item_id)).toBeUndefined()
+            // The body is a document of the `doc` module's, and is not removed with the item by the database.
+            expect(await repos.docs.getDocument(one.description_doc_id)).toBeDefined()
+          })
+        })
+
+        it('orders a board by the bytes of its ranks, the same on either database', async () => {
+          await withStore('board', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.accounts.putAccount(
+              account('AGENT', { kind: 'agent', handle: 'coworker-01' }),
+            )
+            await repos.spaceConfigs.put(config('team'))
+            await repos.projects.putProject(project('CORE'))
+            await repos.docs.putDocument(document({ kind: 'work_item_body' }))
+
+            // One hundred moves in one column: to the front, to the back, and between neighbours.
+            let seed = 20261212
+            const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+            let ranks: string[] = []
+            for (let move = 0; move < 100; move += 1) {
+              const place =
+                move % 5 === 4
+                  ? Math.floor(next() * (ranks.length + 1))
+                  : Math.min([0, ranks.length, 1, 2, 3][move % 5]!, ranks.length)
+              const rank = rankBetween(
+                place === 0 ? null : ranks[place - 1]!,
+                place === ranks.length ? null : ranks[place]!,
+              )
+              // No room left between two neighbours: the column is numbered again.
+              if (rank === null) {
+                ranks = spreadRanks(ranks.length + 1)
+                continue
+              }
+              ranks.splice(place, 0, rank)
+            }
+            expect(ranks).toHaveLength(100)
+            for (let at = 1; at < ranks.length; at += 1)
+              expect(
+                compareRanks(ranks[at - 1]!, ranks[at]!),
+                `${ranks[at - 1]} ${ranks[at]}`,
+              ).toBeLessThan(0)
+            // Capital and small letters, digits and symbols: everything a byte order puts in its place.
+            const written = [...ranks, ...spreadRanks(100)].join('')
+            for (const kind of [/[A-Z]/, /[a-z]/, /[0-9]/, /[-_]/]) expect(written).toMatch(kind)
+            for (const rank of ranks) expect(rank.length).toBeLessThanOrEqual(9)
+
+            // Written back to front, so that nothing but the rank can put them in order.
+            const items = ranks.map((sort_rank, at) =>
+              item(`B${String(at).padStart(3, '0')}`, at + 1, {
+                sort_rank,
+                description_doc_id: DOC_ID,
+              }),
+            )
+            for (const each of [...items].reverse()) await repos.works.putItem(each)
+            const board = await repos.works.listItems('team', { project_id: PROJECT_ID })
+            expect(board.map(({ sort_rank }) => sort_rank)).toEqual(ranks)
+            expect(new Set(board.map(({ item_id }) => item_id)).size).toBe(100)
+          })
+        })
+
+        it('forgets a Tag of the Space in the projects and the items that name it', async () => {
+          await withStore('work-tags', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.accounts.putAccount(
+              account('AGENT', { kind: 'agent', handle: 'coworker-01' }),
+            )
+            await repos.spaceConfigs.put(config('team'))
+            await repos.docs.putDocument(document({ kind: 'work_item_body' }))
+            await repos.projects.putProject(
+              project('CORE', {
+                access_tags: ['tag_gone', 'tag_core'],
+                tag_permissions: { tag_gone: 'approve' },
+              }),
+            )
+            await repos.projects.putProject(project('WEB', { access_tags: ['tag_gone'] }))
+            await repos.projects.putProject(project('OPS'))
+            await repos.works.putItem(
+              item('ONE', 1, { tag_ids: ['tag_gone', 'tag_core'], description_doc_id: DOC_ID }),
+            )
+            await repos.works.putItem(item('TWO', 2, { description_doc_id: DOC_ID }))
+
+            expect(await repos.projects.forgetTag('team', 'tag_gone')).toBe(2)
+            expect(await repos.works.forgetTag('team', 'tag_gone')).toBe(1)
+            const core = (await repos.projects.getProject(PROJECT_ID))!
+            expect(core.access_tags).toEqual(['tag_core'])
+            expect(core.tag_permissions).toEqual({})
+            // By the bytes of their names: CORE, OPS, WEB.
+            expect(
+              (await repos.projects.listProjects('team')).map(({ access_tags }) => access_tags),
+            ).toEqual([['tag_core'], [], []])
+            expect((await repos.works.getItem(id('wrk', 'ONE')))!.tag_ids).toEqual(['tag_core'])
+            // Nothing was done to an item: its version is what it was.
+            expect((await repos.works.getItem(id('wrk', 'ONE')))!.version).toBe(1)
+            // A Tag that nothing names any more is forgotten again without a word.
+            expect(await repos.projects.forgetTag('team', 'tag_gone')).toBe(0)
+            expect(await repos.works.forgetTag('team', 'tag_gone')).toBe(0)
+          })
+        })
+      })
+
+      describe('saved views', () => {
+        it('keeps a view for the Space or for whoever made it, and shows each only to them', async () => {
+          await withStore('views', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.accounts.putAccount(account('OTHER'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.projects.putProject(project('CORE'))
+            const shared = view('SHARED')
+            const mine = view('MINE', { visibility: 'private' })
+            const theirs = view('THEIRS', { visibility: 'private', created_by: OTHER.account_id })
+            const loose = view('LOOSE', { project_id: null, layout: 'list', group_by: null })
+            for (const each of [shared, mine, theirs, loose]) await repos.views.put(each)
+            expect(await repos.views.get(shared.view_id)).toEqual(shared)
+
+            const ids = (views: SavedViewRecord[]) => views.map(({ view_id }) => view_id)
+            // By the bytes of their names: LOOSE, MINE, SHARED, THEIRS. A private view is its maker's alone.
+            expect(ids(await repos.views.list('team', undefined, NICK))).toEqual(
+              ids([loose, mine, shared]),
+            )
+            expect(ids(await repos.views.list('team', PROJECT_ID, NICK))).toEqual(
+              ids([mine, shared]),
+            )
+            expect(ids(await repos.views.list('team', PROJECT_ID, OTHER.account_id))).toEqual(
+              ids([shared, theirs]),
+            )
+            expect(ids(await repos.views.list('team', null, OTHER.account_id))).toEqual(
+              ids([loose]),
+            )
+            expect(await repos.views.list('other', undefined, NICK)).toEqual([])
+            for (const wrong of unchecked<Record<string, unknown>[]>([
+              { layout: 'grid' },
+              { visibility: 'secret' },
+            ]))
+              expect(await outcome(() => repos.views.put(view('WRONG', wrong)))).toBe(
+                'driver error',
+              )
+            expect(await repos.views.delete('team', mine.view_id)).toBe(true)
+            expect(await repos.views.delete('team', mine.view_id)).toBe(false)
+            expect(await repos.views.get(mine.view_id)).toBeUndefined()
+          })
+        })
+      })
+
+      describe('the drive', () => {
+        it('keeps folders and files, the versions of a file, and reads names in the order of their bytes', async () => {
+          await withStore('drive', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.accounts.putAccount(account('OTHER'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.spaceConfigs.put(config('other'))
+            const docs = node('DOCS', {
+              kind: 'folder',
+              name: 'docs',
+              size_bytes: 0,
+              latest_sha256: null,
+              mime_type: null,
+            })
+            const zeta = node('ZETA', { name: 'Zeta.md', parent_id: docs.node_id })
+            const alpha = node('ALPHA', { name: 'alpha.md', parent_id: docs.node_id })
+            const han = node('HAN', { name: '中文.md', parent_id: docs.node_id, mime_type: null })
+            const inner = node('INNER', {
+              kind: 'folder',
+              name: 'inner',
+              parent_id: docs.node_id,
+              size_bytes: 0,
+              latest_sha256: null,
+            })
+            const nested = node('NESTED', {
+              name: 'nested.png',
+              parent_id: inner.node_id,
+              mime_type: 'image/png',
+            })
+            const root = node('ROOT', {
+              name: 'root.txt',
+              search_tokens: searchTokens('待审阅 root'),
+            })
+            const elsewhere = node('THERE', { space_id: 'other' })
+            const all = [docs, zeta, alpha, han, inner, nested, root, elsewhere]
+            for (const each of all) await repos.drive.putNode(each)
+            expect(await repos.drive.getNode(zeta.node_id)).toEqual(zeta)
+
+            const names = async (parentId: string | null) =>
+              (await repos.drive.listChildren('team', parentId)).map(({ name }) => name)
+            // Folders first, and then names as their bytes read: `Z` before `_`-like small letters, and Chinese last.
+            expect(await names(null)).toEqual(['docs', 'root.txt'])
+            expect(await names(docs.node_id)).toEqual(['inner', 'Zeta.md', 'alpha.md', '中文.md'])
+            expect(await names(inner.node_id)).toEqual(['nested.png'])
+            expect(
+              (await repos.drive.listChildren('team', zeta.node_id)).map(({ name }) => name),
+            ).toEqual([])
+            expect(await repos.drive.childNamed('team', docs.node_id, 'alpha.md')).toEqual(alpha)
+            expect(await repos.drive.childNamed('team', null, 'alpha.md')).toBeUndefined()
+            expect(
+              (await repos.drive.ancestors(nested.node_id)).map(({ node_id }) => node_id),
+            ).toEqual([inner.node_id, docs.node_id])
+            expect(await repos.drive.ancestors(docs.node_id)).toEqual([])
+            expect((await repos.drive.listFiles('team')).map(({ name }) => name)).toEqual([
+              'Zeta.md',
+              'alpha.md',
+              'nested.png',
+              'root.txt',
+              '中文.md',
+            ])
+            // The latest versions of the files: 12 bytes each, and a folder is nothing. Another Space's are not counted.
+            expect(await repos.drive.usage('team')).toBe(12 * 5)
+
+            await repos.drive.putVersion(nodeVersion(zeta, 1))
+            const second = nodeVersion(zeta, 2)
+            await repos.drive.putVersion(second)
+            await repos.drive.putVersion({ ...second, sha256: 'b'.repeat(64) })
+            expect(
+              (await repos.drive.listVersions(zeta.node_id)).map(({ version, sha256 }) => [
+                version,
+                sha256,
+              ]),
+            ).toEqual([
+              [1, zeta.latest_sha256],
+              [2, 'b'.repeat(64)],
+            ])
+            // A third version of the file is kept like the others.
+            expect(await outcome(() => repos.drive.putVersion(nodeVersion(zeta, 3)))).toBe('passed')
+            expect(
+              await outcome(() =>
+                repos.drive.putVersion({
+                  ...nodeVersion(zeta, 3),
+                  node_id: id('drv', 'NOWHERE'),
+                }),
+              ),
+            ).toBe('driver error')
+
+            for (const wrong of unchecked<Record<string, unknown>[]>([
+              { kind: 'symlink' },
+              { parent_id: id('drv', 'NOWHERE') },
+              { created_by: account('NOBODY').account_id },
+              { default_member_permission: 'approve' },
+            ]))
+              expect(await outcome(() => repos.drive.putNode(node('WRONG', wrong)))).toBe(
+                'driver error',
+              )
+
+            // A folder takes what is inside it with it, and a file its versions.
+            expect(await repos.drive.deleteNode('team', inner.node_id)).toBe(true)
+            expect(await repos.drive.getNode(nested.node_id)).toBeUndefined()
+            expect(await repos.drive.getNode(docs.node_id)).toBeDefined()
+            await repos.drive.deleteNode('team', zeta.node_id)
+            expect(await repos.drive.listVersions(zeta.node_id)).toEqual([])
+            expect(await repos.drive.deleteNode('team', zeta.node_id)).toBe(false)
+            expect(await repos.drive.usage('team')).toBe(12 * 3)
+          })
+        })
+
+        it('forgets a Tag of the Space in the folders that name it', async () => {
+          await withStore('drive-tags', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.drive.putNode(
+              node('DOCS', {
+                kind: 'folder',
+                access_tags: ['tag_gone'],
+                tag_permissions: { tag_gone: 'edit', tag_core: 'view' },
+              }),
+            )
+            await repos.drive.putNode(node('OPEN', { kind: 'folder' }))
+            await repos.drive.putNode(node('FILE', { access_tags: ['tag_gone'] }))
+            expect(await repos.drive.forgetTag('team', 'tag_gone')).toBe(2)
+            const docs = (await repos.drive.getNode(id('drv', 'DOCS')))!
+            expect(docs.access_tags).toEqual([])
+            expect(docs.tag_permissions).toEqual({ tag_core: 'view' })
+            expect((await repos.drive.getNode(id('drv', 'FILE')))!.access_tags).toEqual([])
+            expect(await repos.drive.forgetTag('team', 'tag_gone')).toBe(0)
+          })
+        })
+      })
+
+      describe('external links', () => {
+        it('keeps a link once, and brings it up to date when it is reported again', async () => {
+          await withStore('external-links', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.spaceConfigs.put(config('other'))
+            const first = extLink('FIRST')
+            const build = extLink('BUILD', {
+              kind: 'ci',
+              external_ref: 'run-9',
+              title: 'build',
+              url: 'https://ci.example.test/acme/runs/9',
+              status: 'success',
+              created_at: at(22),
+              updated_at: at(22),
+            })
+            expect(await repos.externalLinks.put(first)).toEqual({
+              created: true,
+              ext_link_id: first.ext_link_id,
+            })
+            expect(await repos.externalLinks.put(build)).toEqual({
+              created: true,
+              ext_link_id: build.ext_link_id,
+            })
+            expect(await repos.externalLinks.get(first.ext_link_id)).toEqual(first)
+
+            // The same link, reported again with a new state: the same row, saying the new state.
+            const merged = extLink('AGAIN', {
+              status: 'merged',
+              title: 'Fix: reconnect with backoff',
+              meta: { sha: 'cd34' },
+              created_at: at(23),
+              updated_at: at(23),
+            })
+            expect(await repos.externalLinks.put(merged)).toEqual({
+              created: false,
+              ext_link_id: first.ext_link_id,
+            })
+            expect(await repos.externalLinks.get(first.ext_link_id)).toEqual({
+              ...merged,
+              ext_link_id: first.ext_link_id,
+              created_at: first.created_at,
+            })
+            // The same pull request on another object is another link.
+            expect(
+              (await repos.externalLinks.put(extLink('OTHER', { object_uri: DOC_URI }))).created,
+            ).toBe(true)
+            // The same pull request in another Space is that Space's own link.
+            expect(
+              (await repos.externalLinks.put(extLink('ELSEWHERE', { space_id: 'other' }))).created,
+            ).toBe(true)
+
+            const ids = (links: ExternalLinkRecord[]) => links.map(({ ext_link_id }) => ext_link_id)
+            expect(ids(await repos.externalLinks.list('team', ITEM_URI))).toEqual([
+              first.ext_link_id,
+              build.ext_link_id,
+            ])
+            expect(ids(await repos.externalLinks.list('team', DOC_URI))).toEqual([
+              id('ext', 'OTHER'),
+            ])
+            // Every pull request of the Space, on whatever object it hangs; and of one kind only.
+            expect(ids(await repos.externalLinks.listByKind('team', 'pr'))).toEqual([
+              first.ext_link_id,
+              id('ext', 'OTHER'),
+            ])
+            expect(ids(await repos.externalLinks.listByKind('team', 'ci'))).toEqual([
+              build.ext_link_id,
+            ])
+            expect(ids(await repos.externalLinks.listByKind('other', 'pr'))).toEqual([
+              id('ext', 'ELSEWHERE'),
+            ])
+            expect(await repos.externalLinks.listByKind('other', 'ci')).toEqual([])
+            expect(
+              await repos.externalLinks.list('team', 'obj:work:team:wrk_01HZX0NOWHERE000000000'),
+            ).toEqual([])
+            for (const wrong of unchecked<Record<string, unknown>[]>([
+              { kind: 'issue' },
+              { space_id: 'nowhere' },
+            ]))
+              expect(await outcome(() => repos.externalLinks.put(extLink('WRONG', wrong)))).toBe(
+                'driver error',
+              )
+            expect(await repos.externalLinks.delete('team', build.ext_link_id)).toBe(true)
+            expect(await repos.externalLinks.delete('team', build.ext_link_id)).toBe(false)
+            expect(ids(await repos.externalLinks.list('team', ITEM_URI))).toEqual([
+              first.ext_link_id,
+            ])
+            expect(await repos.externalLinks.listByKind('team', 'ci')).toEqual([])
+          })
+        })
+      })
+
+      describe('webhook endpoints and deliveries', () => {
+        it('keeps one endpoint for a provider and a Space, and writes each delivery down once', async () => {
+          await withStore('webhooks', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            const github = endpoint('github')
+            await repos.webhooks.putEndpoint(github)
+            expect(await repos.webhooks.getEndpoint('team', 'github')).toEqual(github)
+            expect(await repos.webhooks.getEndpoint('team', 'gitlab')).toBeUndefined()
+            // Registered again: the same endpoint, with the secret it was given this time.
+            const again = { ...github, secret_sealed: 'v1.BgYH.AAAA.BBBB', created_at: at(23) }
+            await repos.webhooks.putEndpoint(again)
+            expect(await repos.webhooks.getEndpoint('team', 'github')).toEqual(again)
+            for (const wrong of unchecked<Record<string, unknown>[]>([
+              { provider: 'bitbucket' },
+              { space_id: 'nowhere' },
+              { created_by: account('NOBODY').account_id },
+            ]))
+              expect(
+                await outcome(() =>
+                  repos.webhooks.putEndpoint(unchecked<WebhookEndpoint>({ ...github, ...wrong })),
+                ),
+              ).toBe('driver error')
+
+            // A delivery is written down once: the second time its id is seen, it is not.
+            expect(await repos.webhooks.recordDelivery(delivery('github', 'd-1'))).toBe(true)
+            expect(
+              await repos.webhooks.recordDelivery(delivery('github', 'd-1', { result: 'again' })),
+            ).toBe(false)
+            expect(await repos.webhooks.recordDelivery(delivery('gitea', 'd-1'))).toBe(true)
+            expect(
+              await repos.webhooks.recordDelivery(
+                delivery('github', 'd-0', { received_at: at(10) }),
+              ),
+            ).toBe(true)
+            expect(
+              await outcome(() =>
+                repos.webhooks.recordDelivery(
+                  unchecked<WebhookDelivery>({
+                    ...delivery('github', 'd-2'),
+                    provider: 'bitbucket',
+                  }),
+                ),
+              ),
+            ).toBe('driver error')
+            // What is older than the keeper of the ids needs is forgotten, and nothing newer.
+            expect(await repos.webhooks.forgetDeliveries(at(12))).toBe(1)
+            expect(
+              await repos.webhooks.recordDelivery(
+                delivery('github', 'd-0', { received_at: at(10) }),
+              ),
+            ).toBe(true)
+            expect(await repos.webhooks.recordDelivery(delivery('github', 'd-1'))).toBe(false)
+
+            expect(await repos.webhooks.deleteEndpoint('team', 'github')).toBe(true)
+            expect(await repos.webhooks.deleteEndpoint('team', 'github')).toBe(false)
+            expect(await repos.webhooks.getEndpoint('team', 'github')).toBeUndefined()
+          })
+        })
+      })
+
       describe('the audit log', () => {
         it('is appended to, and never changed or removed, not even by the database', async () => {
           await withStore('audit', async ({ repos, db }) => {
@@ -1499,6 +2291,25 @@ export function describePlatformStore(target: ConformanceTarget): void {
               update(1, CONTENT, { is_snapshot: true, is_milestone: true }),
             )
             await repos.docs.putSuggestion(suggestion('KEPT'))
+            await repos.docs.putDocument(
+              document({ doc_id: id('doc', 'BODYKEPT'), kind: 'work_item_body' }),
+            )
+            const keptFolder = node('KEPTFOLDR', {
+              kind: 'folder',
+              size_bytes: 0,
+              latest_sha256: null,
+            })
+            const keptFile = node('KEPTFILE', { parent_id: keptFolder.node_id })
+            await repos.projects.putProject(project('KEPT'))
+            await repos.projects.putCycle(cycle('KEPT', { project_id: id('prj', 'KEPT') }))
+            await repos.works.putItem(item('KEPT', 7, { project_id: id('prj', 'KEPT') }))
+            await repos.views.put(view('KEPT', { project_id: id('prj', 'KEPT') }))
+            await repos.drive.putNode(keptFolder)
+            await repos.drive.putNode(keptFile)
+            await repos.drive.putVersion(nodeVersion(keptFile, 1))
+            await repos.externalLinks.put(extLink('KEPT'))
+            await repos.webhooks.putEndpoint(endpoint('github'))
+            await repos.webhooks.recordDelivery(delivery('github', 'kept'))
             await repos.audit.append(audit('KEPT'))
 
             await repos.spaceConfigs.delete('team')
@@ -1512,6 +2323,19 @@ export function describePlatformStore(target: ConformanceTarget): void {
             expect(await repos.docs.getDocument(DOC_ID)).toBeUndefined()
             expect(await repos.docs.countUpdates(DOC_ID)).toBe(0)
             expect(await repos.docs.listSuggestions(DOC_ID)).toEqual([])
+            expect(await repos.projects.listProjects('team')).toEqual([])
+            expect(await repos.projects.getCycle(id('cyc', 'KEPT'))).toBeUndefined()
+            expect(await repos.works.getItem(id('wrk', 'KEPT'))).toBeUndefined()
+            expect(await repos.views.get(id('vw', 'KEPT'))).toBeUndefined()
+            expect(await repos.drive.getNode(keptFolder.node_id)).toBeUndefined()
+            // A folder takes what is inside it with it, and a file its versions.
+            expect(await repos.drive.getNode(keptFile.node_id)).toBeUndefined()
+            expect(await repos.drive.listVersions(keptFile.node_id)).toEqual([])
+            expect(await repos.externalLinks.get(id('ext', 'KEPT'))).toBeUndefined()
+            expect(await repos.webhooks.getEndpoint('team', 'github')).toBeUndefined()
+            expect(
+              await outcome(() => repos.webhooks.recordDelivery(delivery('github', 'later'))),
+            ).toBe('driver error')
             // What was done is still what was done.
             expect(await repos.audit.list('team')).toEqual([audit('KEPT')])
           })
@@ -1601,6 +2425,68 @@ export function describePlatformStore(target: ConformanceTarget): void {
             expect(await find('一次性')).toEqual([found('GONE')])
             await db.run(`DELETE FROM documents WHERE "doc_id" = ?`, [id('doc', 'GONE')])
             expect(await find('一次性')).toEqual([])
+          })
+        })
+
+        it('finds a work item by its number and a file by its name, each by its module', async () => {
+          await withStore('search-modules', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.accounts.putAccount(
+              account('AGENT', { kind: 'agent', handle: 'coworker-01' }),
+            )
+            await repos.spaceConfigs.put(config('team'))
+            await repos.spaceConfigs.put(config('other'))
+            await repos.projects.putProject(project('CORE'))
+            await repos.docs.putDocument(document({ kind: 'work_item_body' }))
+            await repos.works.putItem(
+              item('JOIN', 108, {
+                title: 'PendingJoin 幂等重试',
+                search_tokens: searchTokens('PendingJoin 幂等重试 CORE-108'),
+                description_doc_id: DOC_ID,
+              }),
+            )
+            await repos.works.putItem(
+              item('ROUTE', 109, {
+                title: '多跳路由权限缺陷',
+                search_tokens: searchTokens('多跳路由权限缺陷'),
+                description_doc_id: DOC_ID,
+                updated_at: at(19),
+              }),
+            )
+            await repos.drive.putNode(
+              node('ROUTE', {
+                kind: 'folder',
+                name: '路由设计',
+                size_bytes: 0,
+                latest_sha256: null,
+                search_tokens: searchTokens('路由设计'),
+              }),
+            )
+            await repos.drive.putNode(node('THERE', { space_id: 'other', name: '权限' }))
+            const find = async (q: string, modules?: ('doc' | 'work' | 'drive')[]) =>
+              (
+                await repos.search.search({
+                  space_id: 'team',
+                  tokens: tokenize(q),
+                  ...(modules ? { modules } : {}),
+                })
+              ).map(({ module, object_uri }) => `${module} ${object_uri}`)
+            const join = `work obj:work:team:${id('wrk', 'JOIN')}`
+            const route = `work obj:work:team:${id('wrk', 'ROUTE')}`
+            const folder = `drive obj:drive:team:${id('drv', 'ROUTE')}`
+            // The newest comes first, and each module is asked for its own tables.
+            expect(await find('权限', ['work'])).toEqual([route])
+            expect(await find('路由')).toEqual([folder, route])
+            expect(await find('路由', ['work'])).toEqual([route])
+            expect(await find('路由', ['drive'])).toEqual([folder])
+            expect(await find('路由', ['doc'])).toEqual([])
+            expect(await find('CORE-108')).toEqual([join])
+            expect(await find('108', ['work'])).toEqual([join])
+            expect(await find('pendingjoin', ['work'])).toEqual([join])
+            expect(await find('pendingjoin', ['drive'])).toEqual([])
+            // An archived item is not a candidate.
+            await repos.works.setItemFields(id('wrk', 'ROUTE'), 1, { archived_at: at(20) }, at(20))
+            expect(await find('缺陷', ['work'])).toEqual([])
           })
         })
       })
@@ -1741,6 +2627,78 @@ export function describePlatformStore(target: ConformanceTarget): void {
             expect(await repos.docs.listDocuments('team', specs.collection_id)).toEqual([inSpecs])
             expect(ids(await repos.docs.listDocuments('other', null))).toEqual(ids([elsewhere]))
             expect(await repos.docs.listDocuments('team', id('col', 'NOWHERE'))).toEqual([])
+          })
+        })
+
+        it('lists only the pages and the templates in the library’s tree, and removes a document whole', async () => {
+          await withStore('doc-kept-by-modules', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            const kept: DocCollection = {
+              collection_id: id('col', 'KEPT'),
+              space_id: 'team',
+              name: '研发规范',
+              icon: null,
+              access_tags: ['tag_core', 'tag_rev'],
+              tag_match_mode: 'any',
+              default_member_permission: 'edit',
+              tag_permissions: { tag_rev: 'approve' },
+              sort_order: 0,
+              created_by: NICK,
+              created_at: at(7),
+            }
+            await repos.docs.putCollection(kept)
+            const page = document()
+            // The body of a work item is a document that a module keeps. It is reached through the item, and is not in the tree.
+            const body = document({
+              doc_id: id('doc', 'BODY'),
+              kind: 'work_item_body',
+              created_at: at(9),
+            })
+            const template = document({
+              doc_id: id('doc', 'TEMPLATE'),
+              kind: 'template',
+              created_at: at(10),
+            })
+            for (const doc of [page, body, template]) await repos.docs.putDocument(doc)
+            const ids = (docs: DocumentRecord[]) => docs.map(({ doc_id }) => doc_id)
+            expect(ids(await repos.docs.listDocuments('team', null))).toEqual(
+              ids([page, body, template]),
+            )
+            expect(ids(await repos.docs.listDocuments('team', null, ['page', 'template']))).toEqual(
+              ids([page, template]),
+            )
+            expect(ids(await repos.docs.listDocuments('team', null, ['work_item_body']))).toEqual([
+              body.doc_id,
+            ])
+
+            // A document that is removed takes its history and the index of its suggestions with it.
+            await repos.docs.appendUpdate(
+              update(1, new Uint8Array([1, 2]), { doc_id: body.doc_id }),
+            )
+            await repos.docs.putSuggestion(suggestion('BODY', { doc_id: body.doc_id }))
+            expect(await repos.docs.deleteDocument(body.doc_id)).toBe(true)
+            expect(await repos.docs.deleteDocument(body.doc_id)).toBe(false)
+            expect(await repos.docs.getDocument(body.doc_id)).toBeUndefined()
+            expect(await repos.docs.updatesAfter(body.doc_id, 0)).toEqual([])
+            expect(await repos.docs.listSuggestions(body.doc_id)).toEqual([])
+            // The others are where they were.
+            expect(ids(await repos.docs.listDocuments('team', null))).toEqual(ids([page, template]))
+
+            // A Tag that is gone is forgotten by every collection that named it, and by nothing that did not.
+            expect(await repos.docs.forgetTag('team', 'tag_core')).toBe(1)
+            expect(await repos.docs.getCollection(kept.collection_id)).toEqual({
+              ...kept,
+              access_tags: ['tag_rev'],
+            })
+            expect(await repos.docs.forgetTag('team', 'tag_rev')).toBe(1)
+            expect(await repos.docs.getCollection(kept.collection_id)).toEqual({
+              ...kept,
+              access_tags: [],
+              tag_permissions: {},
+            })
+            expect(await repos.docs.forgetTag('team', 'tag_core')).toBe(0)
+            expect(await repos.docs.forgetTag('other', 'tag_core')).toBe(0)
           })
         })
 

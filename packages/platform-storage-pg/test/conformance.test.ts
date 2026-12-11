@@ -136,7 +136,11 @@ const target = (
   unavailable?: string,
 ): ConformanceTarget => ({
   dialect: 'postgres',
-  ownColumns: { documents: ['search_vector'] },
+  ownColumns: {
+    documents: ['search_vector'],
+    work_items: ['search_vector'],
+    drive_nodes: ['search_vector'],
+  },
   ...(unavailable ? { unavailable } : {}),
   open: async (name, options) => {
     const schema = schemaOf(name, prefix)

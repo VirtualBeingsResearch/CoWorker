@@ -101,11 +101,16 @@ export class DocModule implements SpaceModule {
     this.acceptSuggestion = new AcceptSuggestionExecutor(this.docs)
   }
 
-  async projectObject(uri: string, options: ProjectionOptions): Promise<CanonicalProjection> {
-    const object = parseObjectUri(withoutRoutingHint(uri))
-    if (!object || object.module !== 'doc') throw new PlatformError('not_found')
-    const canonical = objectUri('doc', object.space_id, object.object_id)
-    return this.docs.project(canonical, object.space_id, object.object_id, options)
+  async projectObject(
+    actor: ActorContext,
+    uri: string,
+    options: ProjectionOptions,
+  ): Promise<CanonicalProjection> {
+    const found = await this.owned(uri)
+    // An account that may not see the document is told nothing about it but that.
+    if (!found || !(await this.docs.may(actor, found, 'view'))) throw PlatformError.denied('view')
+    const canonical = objectUri('doc', found.space_id, found.doc_id)
+    return this.docs.project(canonical, found.space_id, found.doc_id, options)
   }
 
   async resolveCardSummary(uri: string, actor: ActorContext): Promise<ObjectCardSummary> {

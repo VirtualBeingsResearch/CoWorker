@@ -26,7 +26,7 @@ import { spaceIdOf } from '../uri.js'
 import type { AfterCommit } from './afterCommit.js'
 import type { AuditRecorder } from './audit.js'
 import type { DomainEventBus } from './events.js'
-import { mentionedObjectUris, type ObjectGraphService } from './graph.js'
+import { mentionedObjectUris, type ObjectGraphService, type ReferenceIndexer } from './graph.js'
 import type { InboxService } from './inbox.js'
 import type { ObjectAccess } from './modules.js'
 
@@ -52,6 +52,8 @@ export interface ThreadServiceDependencies {
   /** What an object is called, for a notice. */
   titleOf: (uri: string) => Promise<string | null>
   graph: ObjectGraphService
+  /** Links the object to what the comments on it name. */
+  references: ReferenceIndexer
   inbox: InboxService
   audit: AuditRecorder
   after: AfterCommit
@@ -274,20 +276,15 @@ export class ThreadService {
     if (!(await this.deps.access.can(actor, objectUri, level))) throw PlatformError.denied(level)
   }
 
-  /** Links the thread's object to every object the words name. */
-  private async linkMentions(actor: ActorContext, thread: Thread, body: string): Promise<void> {
-    for (const uri of mentionedObjectUris(body)) {
-      // An object does not refer to itself by being discussed.
-      if (uri === thread.object_uri) continue
-      await this.deps.graph.link({
-        space_id: thread.space_id,
-        source_uri: thread.object_uri,
-        target_uri: uri,
-        relation: 'mentions',
-        context_snippet: excerpt(body, body.indexOf(uri)),
-        created_by: actor.account_id,
-      })
-    }
+  /** Links the thread's object to every object of the Space the words name. A name that is no object of this Space is passed over. */
+  private linkMentions(actor: ActorContext, thread: Thread, body: string): Promise<number> {
+    return this.deps.references.index({
+      space_id: thread.space_id,
+      source_uri: thread.object_uri,
+      text: body,
+      relation: 'mentions',
+      created_by: actor.account_id,
+    })
   }
 
   /** Puts the comment in the inbox of each account it calls, when the account may see the object. */

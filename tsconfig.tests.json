@@ -18,6 +18,7 @@
       "@coworker/server": ["./packages/server/src/index.ts"],
       "@coworker/platform-core": ["./packages/platform-core/src/index.ts"],
       "@coworker/platform-core/collab": ["./packages/platform-core/src/collab/index.ts"],
+      "@coworker/platform-core/modules": ["./packages/platform-core/src/modules/index.ts"],
       "@coworker/platform-core/oidc": ["./packages/platform-core/src/auth/oidc/index.ts"],
       "@coworker/platform-core/oauth-client": ["./packages/platform-core/src/auth/oauth-client.ts"],
       "@coworker/platform-storage-pg": ["./packages/platform-storage-pg/src/index.ts"],

@@ -71,3 +71,11 @@ export const readers = {
     return Array.isArray(parsed) ? parsed.map(String) : []
   },
 }
+
+/**
+ * Puts strings in the order of their bytes, which is the same order on either
+ * database. A database reads a name in the order of its own locale, and the
+ * two do not agree, so a list that people read is put in order here.
+ */
+export const byBytes = (left: string, right: string): number =>
+  Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'))

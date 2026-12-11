@@ -16,6 +16,7 @@ const alias = Object.fromEntries(
 Object.assign(alias, {
   // Subpaths first: a general alias would also match everything below it.
   '@coworker/platform-core/collab': path.join(root, 'packages/platform-core/src/collab/index.ts'),
+  '@coworker/platform-core/modules': path.join(root, 'packages/platform-core/src/modules/index.ts'),
   '@coworker/platform-core/oidc': path.join(root, 'packages/platform-core/src/auth/oidc/index.ts'),
   '@coworker/platform-core/oauth-client': path.join(
     root,

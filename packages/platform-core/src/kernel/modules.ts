@@ -13,16 +13,20 @@
  */
 import type { Hono } from 'hono'
 import type { ActorContext } from '../account.js'
+import { PlatformError } from '../errors.js'
 import type { PermissionLevel } from '../permission/model.js'
 import type { SpaceReader } from '../permission/spaceSource.js'
 import type { PlatformRepositories } from '../storage/store.js'
 import type { SqlDatabase } from '../storage/sql.js'
-import { formatCanonicalUri, parseObjectUri, withoutRoutingHint } from '../uri.js'
+import { formatCanonicalUri, parseObjectUri, spaceIdOf, withoutRoutingHint } from '../uri.js'
 import { PLATFORM_MODULES, type PlatformModule } from '../uri.js'
 import type { AfterCommit } from './afterCommit.js'
 import type { AuditRecorder } from './audit.js'
 import type { DomainEventBus, DomainEventEnvelope } from './events.js'
+import type { ObjectGraphService, ReferenceIndexer } from './graph.js'
 import type { InboxService } from './inbox.js'
+import type { WorkRunService } from './runs.js'
+import type { ThreadService } from './threads.js'
 
 export const PROJECTION_DEFAULT_LIMIT = 3000
 export const PROJECTION_MAX_LIMIT = 10000
@@ -66,6 +70,82 @@ export interface ObjectCardStatus {
 export type ObjectCardState = 'ok' | 'forbidden' | 'not_found'
 
 /**
+ * Cuts what is read to a page, ending it at the end of a line where it can.
+ * The same cut for every module, so that a page of one object is read like a
+ * page of any other.
+ */
+export function paginate(
+  whole: string,
+  options: ProjectionOptions,
+): Pick<CanonicalProjection, 'body_markdown' | 'truncated' | 'total_chars' | 'next_offset'> {
+  const limit = Math.min(
+    Math.max(1, options.limit ?? PROJECTION_DEFAULT_LIMIT),
+    PROJECTION_MAX_LIMIT,
+  )
+  const offset = Math.max(0, options.offset ?? 0)
+  if (offset >= whole.length && offset > 0) throw PlatformError.invalid('offset', 'beyond_the_end')
+  let end = Math.min(whole.length, offset + limit)
+  if (end < whole.length) {
+    // A page ends between lines when there is one to end at in its last third.
+    const line = whole.lastIndexOf('\n', end)
+    if (line > offset + Math.floor(limit / 3)) end = line
+  }
+  const page = whole.slice(offset, end)
+  return {
+    body_markdown: page,
+    truncated: end < whole.length,
+    total_chars: whole.length,
+    ...(end < whole.length ? { next_offset: end + (whole[end] === '\n' ? 1 : 0) } : {}),
+  }
+}
+
+/**
+ * The two things any object can have beside it — what refers to it, and what
+ * it has to do with other systems — as the sections of `include` that ask for
+ * them. A link to an object the account may not see is left out, and so is
+ * the fact that it is there. It is data: no words of the platform's own.
+ */
+export async function referenceSections(
+  ctx: PlatformModuleContext,
+  actor: ActorContext,
+  uri: string,
+  include: ProjectionOptions['include'],
+): Promise<string[]> {
+  const spaceId = spaceIdOf(uri)
+  if (!spaceId) return []
+  const sections: string[] = []
+  for (const section of include ?? []) {
+    if (section === 'backlinks') {
+      const edges = await ctx.graph.graph(spaceId, uri, (other) =>
+        ctx.access.can(actor, other, 'view').catch(() => false),
+      )
+      sections.push(
+        [
+          '<!-- backlinks -->',
+          ...edges.map(
+            (edge) =>
+              `- ${edge.direction} ${edge.relation} ${edge.other_uri} by=${edge.created_by} at=${edge.created_at}${edge.context_snippet ? ` : ${edge.context_snippet}` : ''}`,
+          ),
+        ].join('\n'),
+      )
+    }
+    if (section === 'external_links') {
+      const links = await ctx.repos.externalLinks.list(spaceId, uri)
+      sections.push(
+        [
+          '<!-- external_links -->',
+          ...links.map(
+            (link) =>
+              `- ${link.kind} ${link.provider} ${link.external_ref} status=${link.status} ${link.title} | ${link.url}`,
+          ),
+        ].join('\n'),
+      )
+    }
+  }
+  return sections
+}
+
+/**
  * What a reference to an object shows: a card in a message, a comment or a
  * document. An account that may not see the object gets `forbidden`, and with
  * it nothing else: not its title, and not whether it is there at all.
@@ -95,6 +175,13 @@ export interface PlatformModuleContext {
   readonly audit: AuditRecorder
   /** What an account may do with an object, whichever module owns it. */
   readonly access: ObjectAccess
+  /** The references between objects, of every module. A module adds to them and reads them. */
+  readonly graph: Pick<ObjectGraphService, 'link' | 'unlink' | 'graph' | 'remove'>
+  /** Records, as links, what the texts a module writes name. */
+  readonly references: ReferenceIndexer
+  /** The progress of work on any object, and the discussions on any object. */
+  readonly runs: Pick<WorkRunService, 'list' | 'steps'>
+  readonly threads: Pick<ThreadService, 'listThreads' | 'listComments'>
   readonly modules: ModuleRegistry
   readonly now: () => Date
 }
@@ -108,7 +195,16 @@ export interface SpaceModule {
   readonly id: PlatformModule
   /** Adds the module's routes under `/platform/v1`. A module may have none yet. */
   registerRoutes?(app: Hono, ctx: PlatformModuleContext): void
-  projectObject(uri: string, options: ProjectionOptions): Promise<CanonicalProjection>
+  /**
+   * The object as `actor` reads it. What it shows of other objects is what
+   * that account may see, and an account that may not see the object itself
+   * is refused here.
+   */
+  projectObject(
+    actor: ActorContext,
+    uri: string,
+    options: ProjectionOptions,
+  ): Promise<CanonicalProjection>
   /** The card of one of the module's objects, for one account. */
   resolveCardSummary(uri: string, actor: ActorContext): Promise<ObjectCardSummary>
   checkAccess(actor: ActorContext, uri: string, action: PermissionLevel): Promise<boolean>
