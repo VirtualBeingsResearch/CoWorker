@@ -17,10 +17,25 @@ import { isPlatformError } from '../src/errors.js'
 import type { ObjectGrant } from '../src/permission/index.js'
 import {
   platformTables,
+  type AuditEntry,
+  type CommentRecord,
+  type DocCollection,
+  type DocSuggestion,
+  type DocUpdateRow,
+  type DocumentRecord,
+  type InboxItem,
   type Migration,
+  type ObjectLink,
   type PlatformStore,
+  type Proposal,
+  type SearchTerms,
   type SpacePlatformConfig,
+  type Thread,
+  type ThreadAnchor,
+  type WorkRun,
+  type WorkRunStep,
 } from '../src/storage/index.js'
+import { searchTokens, tokenize } from '../src/tokenizer.js'
 
 export interface ConformanceTarget {
   readonly dialect: 'sqlite' | 'postgres'
@@ -33,6 +48,11 @@ export interface ConformanceTarget {
   columns(store: PlatformStore, table: string): Promise<string[]>
   /** What the other store brings, so the two can be held to the same migrations. */
   readonly counterpart: readonly Migration[]
+  /**
+   * Columns only this database has, by table: the one PostgreSQL generates to
+   * keep a full-text index in. They are expected beside the kernel's own.
+   */
+  readonly ownColumns?: Readonly<Record<string, readonly string[]>>
   /** Why the database could not be reached. The suite is then skipped, and says so. */
   readonly unavailable?: string
 }
@@ -169,6 +189,196 @@ const provider = (slug: string, enabled = true): OauthProviderRecord => ({
 const CONTENT = new TextEncoder().encode('搭档协作空间 — human and agent alike.\n'.repeat(3000))
 const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
 
+/** An id with the platform's prefix and a readable 26-character ULID part. */
+const id = (prefix: string, suffix: string) =>
+  `${prefix}_01HZX0${suffix}${'0'.repeat(20 - suffix.length)}`
+
+const ITEM_URI = 'obj:work:team:wrk_01HZX0ITEM00000000000'
+const DOC_ID = id('doc', 'DOC')
+const DOC_URI = `obj:doc:team:${DOC_ID}`
+const AGENT = account('AGENT', { kind: 'agent', handle: 'coworker-01' }).account_id
+
+const document = (extra: Partial<DocumentRecord> = {}): DocumentRecord => ({
+  doc_id: DOC_ID,
+  space_id: 'team',
+  collection_id: null,
+  parent_doc_id: null,
+  kind: 'page',
+  title: 'im-proto 网络规范',
+  version: 0,
+  plain_text_cache: '',
+  search_tokens: '',
+  sort_order: 0,
+  created_by: NICK,
+  updated_by: NICK,
+  archived_at: null,
+  created_at: at(7),
+  updated_at: at(7),
+  ...extra,
+})
+
+/** An update of the document, with whatever bytes it carries. */
+const update = (
+  seq: number,
+  payload: Uint8Array,
+  extra: Partial<DocUpdateRow> = {},
+): DocUpdateRow => ({
+  doc_id: DOC_ID,
+  seq,
+  is_snapshot: false,
+  is_milestone: false,
+  payload,
+  created_at: at(8),
+  ...extra,
+})
+
+/** The index row of a revision suggestion; its text is in the document itself. */
+const suggestion = (suffix: string, extra: Partial<DocSuggestion> = {}): DocSuggestion => ({
+  suggestion_id: id('sug', suffix),
+  doc_id: DOC_ID,
+  space_id: 'team',
+  author_id: NICK,
+  linked_uri: ITEM_URI,
+  proposal_id: null,
+  summary: '改为指数退避',
+  status: 'open',
+  decided_by: null,
+  decided_at: null,
+  created_at: at(9),
+  ...extra,
+})
+
+const link = (suffix: string, extra: Partial<ObjectLink> = {}): ObjectLink => ({
+  link_id: id('lnk', suffix),
+  space_id: 'team',
+  source_uri: ITEM_URI,
+  target_uri: DOC_URI,
+  relation_type: 'mentions',
+  context_snippet: '见 im-proto 网络规范',
+  created_by: NICK,
+  created_at: at(9),
+  ...extra,
+})
+
+const notice = (suffix: string, extra: Partial<InboxItem> = {}): InboxItem => ({
+  inbox_id: id('inb', suffix),
+  recipient_id: NICK,
+  space_id: 'team',
+  source_domain: 'doc',
+  category: 'assign_mention',
+  event_type: 'doc.suggestion.created',
+  object_uri: DOC_URI,
+  dedup_key: `doc.suggestion.created:${suffix}`,
+  title: 'Alex 对「im-proto 网络规范」提交了修订建议',
+  summary: '改为指数退避',
+  actor_id: null,
+  payload: { suggestion_id: id('sug', suffix) },
+  read_at: null,
+  archived_at: null,
+  created_at: at(10),
+  ...extra,
+})
+
+const ANCHOR: ThreadAnchor = {
+  block_id: 'blk_0001',
+  quote_text: '断线重连间隔固定为 5 秒',
+  yjs_rel_start_b64: 'AAECAwQ=',
+  yjs_rel_end_b64: 'AAECAwU=',
+}
+const thread = (suffix: string, extra: Partial<Thread> = {}): Thread => ({
+  thread_id: id('thr', suffix),
+  space_id: 'team',
+  object_uri: DOC_URI,
+  anchor: ANCHOR,
+  status: 'open',
+  resolved_by: null,
+  resolved_at: null,
+  created_by: NICK,
+  created_at: at(11),
+  ...extra,
+})
+const comment = (suffix: string, extra: Partial<CommentRecord> = {}): CommentRecord => ({
+  comment_id: id('cmt', suffix),
+  thread_id: id('thr', 'FIRST'),
+  space_id: 'team',
+  author_id: NICK,
+  body_md: '请看 `CORE-108`：这里建议改为指数退避。',
+  mentions: [ITEM_URI, 'CORE-108'],
+  reactions: { '👍': [NICK], '✅': [] },
+  edited_at: null,
+  deleted_at: null,
+  created_at: at(14),
+  ...extra,
+})
+
+const proposal = (suffix: string, extra: Partial<Proposal> = {}): Proposal => ({
+  proposal_id: id('prop', suffix),
+  space_id: 'team',
+  title: '关闭 CORE-108',
+  summary: '采纳修订建议后关闭',
+  proposer_id: NICK,
+  primary_uri: ITEM_URI,
+  actions: [
+    { type: 'work.transition', item_uri: ITEM_URI, status: 'done' },
+    { type: 'doc.accept_suggestion', suggestion_id: id('sug', 'FIRST'), expected_version: 3 },
+  ],
+  reviewer_ids: [account('OTHER').account_id],
+  status: 'pending',
+  decided_by: null,
+  decision_note: null,
+  decided_at: null,
+  created_at: at(11),
+  updated_at: at(11),
+  ...extra,
+})
+
+const run = (suffix: string, extra: Partial<WorkRun> = {}): WorkRun => ({
+  run_id: id('run', suffix),
+  space_id: 'team',
+  target_uri: ITEM_URI,
+  actor_id: AGENT,
+  title: '定位断链根因',
+  status: 'in_progress',
+  phase_label: '定位根因',
+  summary: '',
+  external_session_ref: 'sess_01',
+  artifacts: [{ uri: DOC_URI }],
+  started_at: at(11),
+  finished_at: null,
+  updated_at: at(11),
+  ...extra,
+})
+const step = (
+  suffix: string,
+  runId: string,
+  seq: number,
+  extra: Partial<WorkRunStep> = {},
+): WorkRunStep => ({
+  step_id: id('stp', suffix),
+  run_id: runId,
+  seq,
+  label: '复现问题',
+  status: 'completed',
+  detail: '3 次中有 1 次失败',
+  actor_id: AGENT,
+  timestamp: at(12),
+  ...extra,
+})
+
+const audit = (suffix: string, extra: Partial<AuditEntry> = {}): AuditEntry => ({
+  audit_id: id('aud', suffix),
+  space_id: 'team',
+  actor_id: NICK,
+  actor_kind: 'human',
+  action: 'doc.patch_blocks',
+  target_uri: DOC_URI,
+  before_summary: '间隔固定为 5 秒',
+  after_summary: '指数退避',
+  proposal_id: null,
+  created_at: at(11),
+  ...extra,
+})
+
 export function describePlatformStore(target: ConformanceTarget): void {
   const suite = target.unavailable ? describe.skip : describe
 
@@ -204,10 +414,16 @@ export function describePlatformStore(target: ConformanceTarget): void {
         it('has every table the kernel names, with exactly its columns', async () => {
           await withStore('schema', async (store) => {
             for (const described of platformTables()) {
-              const actual = await target.columns(store, described.name)
-              expect([...actual].sort(), described.name).toEqual(
+              const listed = await target.columns(store, described.name)
+              const own = target.ownColumns?.[described.name] ?? []
+              expect(listed.filter((name) => !own.includes(name)).sort(), described.name).toEqual(
                 described.columns.map(({ name }) => name).sort(),
               )
+              // A column the database is said to keep has to be there as well.
+              expect(
+                own.filter((name) => !listed.includes(name)),
+                described.name,
+              ).toEqual([])
             }
             // Both are created outside the kernel's table list and are held to a fixed shape.
             expect([...(await target.columns(store, 'im_proto_kv'))].sort()).toEqual([
@@ -819,6 +1035,837 @@ export function describePlatformStore(target: ConformanceTarget): void {
         })
       })
 
+      describe('the links between objects', () => {
+        it('records a link once however it is asked again, and lists it from each side', async () => {
+          await withStore('links', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            const first = link('FIRST')
+            expect(await repos.links.put(first)).toEqual({ created: true, link_id: first.link_id })
+            // The same link under another id is the one that is already there.
+            expect(await repos.links.put(link('AGAIN'))).toEqual({
+              created: false,
+              link_id: first.link_id,
+            })
+            const blocks = link('BLOCKS', { relation_type: 'blocks', context_snippet: null })
+            await repos.links.put(blocks)
+            const other = 'obj:work:team:wrk_01HZX0OTHER0000000000'
+            const back = link('BACK', { source_uri: other })
+            await repos.links.put(back)
+
+            expect(await repos.links.listFrom('team', ITEM_URI)).toEqual([blocks, first])
+            expect(await repos.links.listTo('team', DOC_URI)).toEqual([back, blocks, first])
+            expect(await repos.links.listFrom('team', other)).toEqual([back])
+            expect(await repos.links.listTo('team', ITEM_URI)).toEqual([])
+
+            expect(await repos.links.delete('team', first.link_id)).toBe(true)
+            expect(await repos.links.delete('team', first.link_id)).toBe(false)
+            // A link is only ever removed from the Space it is in.
+            expect(await repos.links.delete('other', blocks.link_id)).toBe(false)
+            expect(await repos.links.deleteObject('team', DOC_URI)).toBe(2)
+            expect(await repos.links.listTo('team', DOC_URI)).toEqual([])
+          })
+        })
+
+        it('goes with the configuration of its Space, and cannot name one that is not there', async () => {
+          await withStore('links-orphan', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            expect(
+              await outcome(() => repos.links.put(link('ORPHAN', { space_id: 'nowhere' }))),
+            ).toBe('driver error')
+            await repos.spaceConfigs.put(config('team'))
+            await repos.links.put(link('KEPT'))
+            await repos.spaceConfigs.delete('team')
+            expect(await repos.links.listFrom('team', ITEM_URI)).toEqual([])
+          })
+        })
+      })
+
+      describe('the inbox', () => {
+        it('delivers a notice once to a recipient, and lists what is theirs newest first', async () => {
+          await withStore('inbox', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            const other = account('OTHER')
+            await repos.accounts.putAccount(other)
+            await repos.spaceConfigs.put(config('team'))
+            const older = notice('OLDER', {
+              payload: { n: 1, text: '「已读」✓', nested: { a: null } },
+            })
+            const newer = notice('NEWER', { created_at: at(12) })
+            const approval = notice('APPROV', {
+              created_at: at(11),
+              category: 'approval',
+              source_domain: 'proposal',
+              event_type: 'proposal.requested',
+            })
+            // A notice that belongs to no Space in particular is the system's own.
+            const system = notice('SYSTEM', {
+              created_at: at(9),
+              space_id: null,
+              category: 'invite_system',
+              source_domain: 'platform',
+              event_type: 'platform.loop_breaker',
+              object_uri: ITEM_URI,
+              actor_id: AGENT,
+            })
+            // The same key is the same notice to one recipient, and not to another.
+            const yours = notice('YOURS', {
+              recipient_id: other.account_id,
+              dedup_key: older.dedup_key,
+              created_at: at(13),
+            })
+            for (const item of [older, newer, approval, system, yours]) {
+              expect(await repos.inbox.put(item)).toBe(true)
+              expect(await repos.inbox.put({ ...item, inbox_id: id('inb', 'AGAIN') })).toBe(false)
+            }
+            expect(await repos.inbox.get(older.inbox_id)).toEqual(older)
+            expect(await repos.inbox.get(yours.inbox_id)).toEqual(yours)
+
+            const ids = (items: { inbox_id: string }[]) => items.map(({ inbox_id }) => inbox_id)
+            expect(ids(await repos.inbox.list({ recipient_id: NICK }))).toEqual(
+              ids([newer, approval, older, system]),
+            )
+            expect(
+              ids(await repos.inbox.list({ recipient_id: NICK, category: 'approval' })),
+            ).toEqual([approval.inbox_id])
+            expect(ids(await repos.inbox.list({ recipient_id: other.account_id }))).toEqual([
+              yours.inbox_id,
+            ])
+            // A page ends with what comes before the notice the next page starts at.
+            const page = await repos.inbox.list({ recipient_id: NICK, limit: 2 })
+            const rest = await repos.inbox.list({
+              recipient_id: NICK,
+              before: page.at(-1)!.inbox_id,
+              limit: 2,
+            })
+            expect([...page, ...rest]).toEqual([newer, approval, older, system])
+            // A cursor that names no notice of the recipient lists nothing after it.
+            expect(await repos.inbox.list({ recipient_id: NICK, before: yours.inbox_id })).toEqual(
+              [],
+            )
+
+            expect(await repos.inbox.unreadCount(NICK)).toBe(4)
+            expect(await repos.inbox.unreadCount(NICK, 'approval')).toBe(1)
+            expect(await repos.inbox.unreadCount(other.account_id)).toBe(1)
+            // Only the recipient's own notices are marked, and only those named.
+            expect(
+              await repos.inbox.markRead(
+                NICK,
+                [older.inbox_id, newer.inbox_id, yours.inbox_id],
+                at(20),
+              ),
+            ).toBe(2)
+            expect(await repos.inbox.get(older.inbox_id)).toEqual({ ...older, read_at: at(20) })
+            expect(await repos.inbox.get(yours.inbox_id)).toEqual(yours)
+            expect(ids(await repos.inbox.list({ recipient_id: NICK, unread_only: true }))).toEqual(
+              ids([approval, system]),
+            )
+            // With nothing named, every unread notice of the recipient is marked.
+            expect(await repos.inbox.markRead(NICK, undefined, at(21))).toBe(2)
+            expect(await repos.inbox.unreadCount(NICK)).toBe(0)
+            expect(await repos.inbox.markUnread(NICK, [approval.inbox_id], null)).toBe(1)
+            expect(await repos.inbox.unreadCount(NICK)).toBe(1)
+
+            expect(await repos.inbox.archive(NICK, [system.inbox_id, older.inbox_id], at(22))).toBe(
+              2,
+            )
+            // An archived notice is out of the inbox, and is listed only as archived.
+            expect(ids(await repos.inbox.list({ recipient_id: NICK }))).toEqual(
+              ids([newer, approval]),
+            )
+            expect(ids(await repos.inbox.list({ recipient_id: NICK, archived: true }))).toEqual(
+              ids([older, system]),
+            )
+          })
+        })
+
+        it('refuses a notice of a category the inbox does not have, or to an account that is not there', async () => {
+          await withStore('inbox-refused', async ({ repos }) => {
+            expect(await outcome(() => repos.inbox.put(notice('NOBODY')))).toBe('driver error')
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            expect(
+              await outcome(() =>
+                repos.inbox.put(notice('ODD', { category: 'urgent' as InboxItem['category'] })),
+              ),
+            ).toBe('driver error')
+            expect(await repos.inbox.list({ recipient_id: NICK })).toEqual([])
+          })
+        })
+      })
+
+      describe('comment threads', () => {
+        it('keeps a thread with the anchor it hangs by, and its comments in order', async () => {
+          await withStore('threads', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            const first = thread('FIRST')
+            const second = thread('SECOND', { created_at: at(12) })
+            // A thread about a whole object hangs by nothing in it.
+            const onItem = thread('ONITEM', {
+              object_uri: ITEM_URI,
+              anchor: null,
+              created_at: at(10),
+            })
+            for (const item of [first, second, onItem]) await repos.threads.putThread(item)
+            expect(await repos.threads.getThread(first.thread_id)).toEqual(first)
+            expect(await repos.threads.getThread(onItem.thread_id)).toEqual(onItem)
+
+            const ids = (items: { thread_id: string }[]) => items.map(({ thread_id }) => thread_id)
+            expect(ids(await repos.threads.listThreads('team', DOC_URI))).toEqual(
+              ids([first, second]),
+            )
+            expect(
+              await repos.threads.setThreadStatus(
+                'team',
+                second.thread_id,
+                'resolved',
+                NICK,
+                at(13),
+              ),
+            ).toBe(true)
+            expect(await repos.threads.getThread(second.thread_id)).toEqual({
+              ...second,
+              status: 'resolved',
+              resolved_by: NICK,
+              resolved_at: at(13),
+            })
+            expect(ids(await repos.threads.listThreads('team', DOC_URI, 'open'))).toEqual([
+              first.thread_id,
+            ])
+            expect(ids(await repos.threads.listThreads('team', DOC_URI, 'resolved'))).toEqual([
+              second.thread_id,
+            ])
+            // A thread reopened no longer says who had resolved it.
+            expect(
+              await repos.threads.setThreadStatus('team', second.thread_id, 'open', NICK, at(14)),
+            ).toBe(true)
+            expect(await repos.threads.getThread(second.thread_id)).toEqual(second)
+            expect(
+              await repos.threads.setThreadStatus(
+                'team',
+                id('thr', 'NOWHERE'),
+                'resolved',
+                NICK,
+                at(14),
+              ),
+            ).toBe(false)
+
+            const one = comment('ONE')
+            const two = comment('TWO', { created_at: at(15), reactions: {} })
+            const removed = comment('REMOVED', { created_at: at(16), deleted_at: at(17) })
+            const onSecond = comment('ONSECOND', { thread_id: second.thread_id })
+            for (const item of [one, two, removed, onSecond]) await repos.threads.putComment(item)
+            // A comment written again replaces it and adds none.
+            await repos.threads.putComment(one)
+            expect(await repos.threads.getComment(one.comment_id)).toEqual(one)
+            expect(await repos.threads.listComments(first.thread_id)).toEqual([one, two, removed])
+            expect(await repos.threads.listComments(second.thread_id)).toEqual([onSecond])
+          })
+        })
+
+        it('keeps a comment out when its thread is not there', async () => {
+          await withStore('threads-orphan', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            expect(await outcome(() => repos.threads.putComment(comment('ORPHAN')))).toBe(
+              'driver error',
+            )
+          })
+        })
+      })
+
+      describe('proposals', () => {
+        it('keeps who is to decide a proposal as its own rows, and decides it once', async () => {
+          await withStore('proposals', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            const other = account('OTHER').account_id
+            const third = account('THIRD').account_id
+            await repos.accounts.putAccount(account('OTHER'))
+            await repos.accounts.putAccount(account('THIRD'))
+            await repos.spaceConfigs.put(config('team'))
+            const first = proposal('FIRST')
+            const second = proposal('SECOND', {
+              created_at: at(12),
+              reviewer_ids: [third],
+              primary_uri: DOC_URI,
+            })
+            const both = proposal('BOTHR', { created_at: at(13), reviewer_ids: [other, third] })
+            for (const item of [first, second, both]) await repos.proposals.put(item)
+            // Who is to decide is what the proposal says now, and not what it said.
+            await repos.proposals.put({ ...first, reviewer_ids: [other, third] })
+            const reviewed = { ...first, reviewer_ids: [other, third] }
+            expect(await repos.proposals.get(first.proposal_id)).toEqual(reviewed)
+
+            const ids = (items: Proposal[]) => items.map(({ proposal_id }) => proposal_id)
+            expect(ids(await repos.proposals.list('team', { reviewer_id: other }))).toEqual(
+              ids([reviewed, both]),
+            )
+            // A reviewer is found exactly: a prefix of an id, or other case, is nobody.
+            expect(ids(await repos.proposals.list('team', { reviewer_id: third }))).toEqual(
+              ids([reviewed, second, both]),
+            )
+            expect(await repos.proposals.list('team', { reviewer_id: NICK })).toEqual([])
+            expect(ids(await repos.proposals.list('team', { status: 'pending' }))).toEqual(
+              ids([reviewed, second, both]),
+            )
+            expect(await repos.proposals.list('team', { target_uri: DOC_URI })).toEqual([second])
+            expect(await repos.proposals.list('other')).toEqual([])
+
+            expect(
+              await repos.proposals.decide(first.proposal_id, 'approved', other, '同意', at(14)),
+            ).toBe(true)
+            expect(await repos.proposals.get(first.proposal_id)).toEqual({
+              ...reviewed,
+              status: 'approved',
+              decided_by: other,
+              decision_note: '同意',
+              decided_at: at(14),
+              updated_at: at(14),
+            })
+            // A proposal that is decided is not decided again.
+            expect(
+              await repos.proposals.decide(first.proposal_id, 'rejected', third, null, at(15)),
+            ).toBe(false)
+            expect(await repos.proposals.get(first.proposal_id)).toMatchObject({
+              status: 'approved',
+            })
+            expect(
+              await repos.proposals.decide(
+                second.proposal_id,
+                'changes_requested',
+                third,
+                null,
+                at(15),
+              ),
+            ).toBe(true)
+            expect(
+              await repos.proposals.decide(both.proposal_id, 'withdrawn', NICK, null, at(16)),
+            ).toBe(true)
+            expect(
+              ids(await repos.proposals.list('team', { reviewer_id: other, status: 'pending' })),
+            ).toEqual([])
+            expect(ids(await repos.proposals.list('team', { status: 'approved' }))).toEqual(
+              ids([reviewed]),
+            )
+          })
+        })
+
+        it('keeps a proposal out while it names a reviewer that is not there', async () => {
+          await withStore('proposals-orphan', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            const ghost = proposal('ORPHAN', { reviewer_ids: [account('GHOST').account_id] })
+            expect(await outcome(() => repos.proposals.put(ghost))).toBe('driver error')
+            expect(await repos.proposals.get(ghost.proposal_id)).toBeUndefined()
+          })
+        })
+      })
+
+      describe('work runs', () => {
+        it('keeps a run, and one step at each of its numbers', async () => {
+          await withStore('runs', async ({ repos }) => {
+            await repos.accounts.putAccount(
+              account('AGENT', { kind: 'agent', handle: 'coworker-01' }),
+            )
+            await repos.spaceConfigs.put(config('team'))
+            const first = run('FIRST')
+            const second = run('SECOND', {
+              target_uri: DOC_URI,
+              started_at: at(12),
+              updated_at: at(12),
+            })
+            for (const item of [first, second]) await repos.runs.putRun(item)
+            expect(await repos.runs.getRun(first.run_id)).toEqual(first)
+            expect(await repos.runs.listRuns('team', ITEM_URI)).toEqual([first])
+
+            const one = step('ONE', first.run_id, 1)
+            const two = step('TWO', first.run_id, 2, {
+              status: 'running',
+              label: '提出修复',
+              detail: null,
+            })
+            await repos.runs.putStep(one)
+            await repos.runs.putStep(two)
+            expect(await repos.runs.listSteps(first.run_id)).toEqual([one, two])
+            // A step written again replaces it, as a run has one step at a number.
+            await repos.runs.putStep({ ...two, status: 'completed', timestamp: at(13) })
+            expect(await repos.runs.listSteps(first.run_id)).toEqual([
+              one,
+              { ...two, status: 'completed', timestamp: at(13) },
+            ])
+            // Another step at a number that is taken is the platform's own error.
+            const clash = step('CLASH', first.run_id, 2)
+            expect(await outcome(() => repos.runs.putStep(clash))).toBe(
+              'invalid_params {"seq":"work_run_step_seq_taken"}',
+            )
+            expect(await repos.runs.getStep(clash.step_id)).toBeUndefined()
+            expect(
+              await outcome(() => repos.runs.putStep(step('ORPHAN', id('run', 'NOWHERE'), 1))),
+            ).toBe('driver error')
+
+            expect(await repos.runs.setStepStatus(two.step_id, 'failed', '未能复现', at(14))).toBe(
+              true,
+            )
+            expect(await repos.runs.getStep(two.step_id)).toMatchObject({
+              status: 'failed',
+              detail: '未能复现',
+              timestamp: at(14),
+            })
+            expect(
+              await repos.runs.setStepStatus(id('stp', 'NOWHERE'), 'failed', null, at(14)),
+            ).toBe(false)
+          })
+        })
+      })
+
+      describe('the audit log', () => {
+        it('is appended to, and never changed or removed, not even by the database', async () => {
+          await withStore('audit', async ({ repos, db }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.accounts.putAccount(
+              account('AGENT', { kind: 'agent', handle: 'coworker-01' }),
+            )
+            await repos.spaceConfigs.put(config('team'))
+            const first = audit('FIRST')
+            const second = audit('SECOND', {
+              created_at: at(12),
+              actor_id: AGENT,
+              actor_kind: 'agent',
+              action: 'work.transition',
+              target_uri: ITEM_URI,
+              before_summary: 'in_review',
+              after_summary: 'done',
+              proposal_id: id('prop', 'FIRST'),
+            })
+            const third = audit('THIRD', {
+              created_at: at(13),
+              action: 'work.update',
+              target_uri: ITEM_URI,
+              before_summary: null,
+              after_summary: '{"assignee":"acc_other"}',
+            })
+            for (const item of [first, second, third]) await repos.audit.append(item)
+            // An entry that is already there is not written a second time.
+            await repos.audit.append(first)
+            const ids = (items: AuditEntry[]) => items.map(({ audit_id }) => audit_id)
+            expect(await repos.audit.list('team')).toEqual([third, second, first])
+            expect(ids(await repos.audit.list('team', { target_uri: ITEM_URI }))).toEqual(
+              ids([third, second]),
+            )
+            expect(ids(await repos.audit.list('team', { actor_id: AGENT }))).toEqual(ids([second]))
+            expect(await repos.audit.list('team', { limit: 2 })).toEqual([third, second])
+            expect(await repos.audit.list('other')).toEqual([])
+
+            expect(
+              await outcome(() =>
+                db.run(`UPDATE audit_logs SET "after_summary" = ? WHERE "audit_id" = ?`, [
+                  '改写',
+                  first.audit_id,
+                ]),
+              ),
+            ).toBe('driver error')
+            expect(
+              await outcome(() =>
+                db.run(`DELETE FROM audit_logs WHERE "audit_id" = ?`, [first.audit_id]),
+              ),
+            ).toBe('driver error')
+            expect(await repos.audit.list('team')).toEqual([third, second, first])
+            // An entry names an account that is there.
+            const ghost = audit('ORPHAN', { actor_id: account('GHOST').account_id })
+            expect(await outcome(() => repos.audit.append(ghost))).toBe('driver error')
+          })
+        })
+
+        it('outlives the configuration of its Space, which everything else hangs by', async () => {
+          await withStore('audit-outlives', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.accounts.putAccount(account('OTHER'))
+            await repos.accounts.putAccount(
+              account('AGENT', { kind: 'agent', handle: 'coworker-01' }),
+            )
+            await repos.spaceConfigs.put(config('team'))
+            const kept = run('KEPT')
+            const keptThread = thread('KEPT')
+            await repos.links.put(link('KEPT'))
+            await repos.inbox.put(notice('KEPT'))
+            await repos.threads.putThread(keptThread)
+            await repos.threads.putComment(comment('KEPT', { thread_id: keptThread.thread_id }))
+            await repos.proposals.put(proposal('KEPT'))
+            await repos.runs.putRun(kept)
+            await repos.runs.putStep(step('KEPT', kept.run_id, 1))
+            await repos.docs.putDocument(document())
+            await repos.docs.appendUpdate(
+              update(1, CONTENT, { is_snapshot: true, is_milestone: true }),
+            )
+            await repos.docs.putSuggestion(suggestion('KEPT'))
+            await repos.audit.append(audit('KEPT'))
+
+            await repos.spaceConfigs.delete('team')
+            expect(await repos.links.listFrom('team', ITEM_URI)).toEqual([])
+            expect(await repos.inbox.list({ recipient_id: NICK })).toEqual([])
+            expect(await repos.threads.listThreads('team', DOC_URI)).toEqual([])
+            expect(await repos.threads.listComments(keptThread.thread_id)).toEqual([])
+            expect(await repos.proposals.list('team')).toEqual([])
+            expect(await repos.runs.listRuns('team', ITEM_URI)).toEqual([])
+            expect(await repos.runs.listSteps(kept.run_id)).toEqual([])
+            expect(await repos.docs.getDocument(DOC_ID)).toBeUndefined()
+            expect(await repos.docs.countUpdates(DOC_ID)).toBe(0)
+            expect(await repos.docs.listSuggestions(DOC_ID)).toEqual([])
+            // What was done is still what was done.
+            expect(await repos.audit.list('team')).toEqual([audit('KEPT')])
+          })
+        })
+      })
+
+      describe('search', () => {
+        it('finds a document by a two-character word, a longer one, a word and a number, the same on either database', async () => {
+          await withStore('search', async ({ repos, db }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.spaceConfigs.put(config('other'))
+            const write = (suffix: string, text: string, spaceId = 'team', minute = 12) =>
+              repos.docs.putDocument(
+                document({
+                  doc_id: id('doc', suffix),
+                  space_id: spaceId,
+                  title: text,
+                  search_tokens: searchTokens(text),
+                  created_at: at(minute),
+                  updated_at: at(minute),
+                }),
+              )
+            await write('ROUTE', '多跳路由权限缺陷')
+            await write('JOIN', 'PendingJoin 幂等重试 CORE-108')
+            await write('REVIEW', '权限 待审阅', 'team', 13)
+            await write('ELSEWHERE', '权限缺陷', 'other')
+            const found = (suffix: string) => `obj:doc:team:${id('doc', suffix)}`
+            const find = async (q: string, terms: SearchTerms = {}) =>
+              (await repos.search.search({ space_id: 'team', tokens: tokenize(q), terms })).map(
+                ({ object_uri }) => object_uri,
+              )
+
+            // The newest comes first, and a Space's documents are that Space's alone.
+            expect(await find('权限')).toEqual([found('REVIEW'), found('ROUTE')])
+            expect(await find('多跳路由')).toEqual([found('ROUTE')])
+            expect(await find('缺陷')).toEqual([found('ROUTE')])
+            // A word is asked for in any case, and a number is one term.
+            expect(await find('pendingjoin 幂等')).toEqual([found('JOIN')])
+            expect(await find('CORE-108')).toEqual([found('JOIN')])
+            expect(await find('108')).toEqual([found('JOIN')])
+            expect(
+              await repos.search.search({ space_id: 'team', tokens: tokenize('CORE-108') }),
+            ).toEqual([
+              {
+                module: 'doc',
+                object_uri: found('JOIN'),
+                title: 'PendingJoin 幂等重试 CORE-108',
+                updated_at: at(12),
+              },
+            ])
+            // A word still being typed finds what completes it.
+            expect(await find('pen', { prefixLast: true })).toEqual([found('JOIN')])
+            expect(await find('权', { prefixLast: true })).toEqual([
+              found('REVIEW'),
+              found('ROUTE'),
+            ])
+            // Every term has to be there, and words that gave no term find nothing.
+            expect(await find('权限 路由 待审阅')).toEqual([])
+            expect(await find('!!! ...')).toEqual([])
+            // A search asks the modules it names.
+            expect(
+              await repos.search.search({
+                space_id: 'team',
+                tokens: tokenize('权限'),
+                modules: ['work'],
+              }),
+            ).toEqual([])
+
+            // What a document says now is what it is found by.
+            await repos.docs.setDocumentState(id('doc', 'REVIEW'), 0, {
+              version: 1,
+              plain_text_cache: '已归档',
+              search_tokens: searchTokens('已归档'),
+              updated_by: NICK,
+              updated_at: at(14),
+            })
+            expect(await find('权限')).toEqual([found('ROUTE')])
+            expect(await find('已归档')).toEqual([found('REVIEW')])
+            // An archived document is not a candidate, and a deleted one is gone.
+            await db.run(`UPDATE documents SET "archived_at" = ? WHERE "doc_id" = ?`, [
+              at(15),
+              id('doc', 'REVIEW'),
+            ])
+            expect(await find('已归档')).toEqual([])
+            await write('GONE', '一次性', 'team', 16)
+            expect(await find('一次性')).toEqual([found('GONE')])
+            await db.run(`DELETE FROM documents WHERE "doc_id" = ?`, [id('doc', 'GONE')])
+            expect(await find('一次性')).toEqual([])
+          })
+        })
+      })
+
+      describe('documents and the history of their updates', () => {
+        it('keeps the bytes of an update exactly, whatever is in them', async () => {
+          await withStore('doc-updates', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.docs.putDocument(document())
+            // Every byte value, then a run past what a database keeps on one page.
+            const large = new Uint8Array(70_000)
+            for (let n = 0; n < 256; n += 1) large[n] = n
+            large.set(new TextEncoder().encode('搭档协作空间 — Yjs\n'), 256)
+            await repos.docs.appendUpdate(
+              update(1, large, { is_snapshot: true, is_milestone: true }),
+            )
+            await repos.docs.appendUpdate(update(2, new Uint8Array([0x00, 0xff, 0x00])))
+
+            const first = await repos.docs.updatesAfter(DOC_ID, 0)
+            expect(first.map(({ seq }) => seq)).toEqual([1, 2])
+            expect(first[0]).toEqual({
+              doc_id: DOC_ID,
+              seq: 1,
+              is_snapshot: true,
+              is_milestone: true,
+              payload: large,
+              created_at: at(8),
+            })
+            const second = await repos.docs.latestUpdate(DOC_ID)
+            expect(second?.payload).toBeInstanceOf(Uint8Array)
+            expect(Array.from(second!.payload)).toEqual([0, 255, 0])
+            expect(await repos.docs.countUpdates(DOC_ID)).toBe(2)
+
+            // A second update at a number is the conflict it is, and replaces nothing.
+            expect(
+              await outcome(() => repos.docs.appendUpdate(update(2, new Uint8Array([9])))),
+            ).toBe('block_or_version_conflict')
+            expect(Array.from((await repos.docs.latestUpdate(DOC_ID))!.payload)).toEqual([
+              0, 255, 0,
+            ])
+            // An update of a document that is not there is not kept.
+            expect(
+              await outcome(() =>
+                repos.docs.appendUpdate({ ...update(1, large), doc_id: id('doc', 'NOWHERE') }),
+              ),
+            ).toBe('driver error')
+            expect(await repos.docs.updatesAfter(id('doc', 'NOWHERE'), 0)).toEqual([])
+          })
+        })
+
+        it('moves a document to a new version only from the version it is at', async () => {
+          await withStore('doc-version', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.docs.putDocument(document())
+            const text = '客户端重连采用指数退避机制'
+            const state = (version: number) => ({
+              version,
+              plain_text_cache: text,
+              search_tokens: searchTokens(text),
+              updated_by: NICK,
+              updated_at: at(9),
+            })
+            expect(await repos.docs.setDocumentState(DOC_ID, 0, state(1))).toBe(true)
+            expect(await repos.docs.getDocument(DOC_ID)).toEqual(document(state(1)))
+            // A writer that still believes the document is at 0 changes nothing.
+            expect(await repos.docs.setDocumentState(DOC_ID, 0, state(2))).toBe(false)
+            expect(await repos.docs.getDocument(DOC_ID)).toEqual(document(state(1)))
+            expect(await repos.docs.setDocumentState(DOC_ID, 1, state(2))).toBe(true)
+            // The title moves without a version: a document's name is not its content.
+            expect(
+              await repos.docs.setDocumentTitle(DOC_ID, 'im-proto 网络规范（修订）', NICK, at(10)),
+            ).toBe(true)
+            expect(await repos.docs.getDocument(DOC_ID)).toMatchObject({
+              title: 'im-proto 网络规范（修订）',
+              version: 2,
+              updated_at: at(10),
+            })
+            expect(
+              await repos.docs.setDocumentTitle(id('doc', 'NOWHERE'), 'Nowhere', NICK, at(10)),
+            ).toBe(false)
+          })
+        })
+
+        it('lists the documents of a collection, and those of none, in their order', async () => {
+          await withStore('doc-collections', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.spaceConfigs.put(config('other'))
+            const specs: DocCollection = {
+              collection_id: id('col', 'SPECS'),
+              space_id: 'team',
+              name: '研发规范',
+              icon: '📚',
+              access_tags: ['tag_core'],
+              tag_match_mode: 'all',
+              default_member_permission: 'suggest',
+              tag_permissions: { tag_rev: 'approve' },
+              sort_order: 0,
+              created_by: NICK,
+              created_at: at(7),
+            }
+            const guides: DocCollection = {
+              ...specs,
+              collection_id: id('col', 'GUIDES'),
+              name: '指南',
+              icon: null,
+              access_tags: [],
+              tag_match_mode: 'any',
+              default_member_permission: 'edit',
+              tag_permissions: {},
+              sort_order: 1,
+            }
+            await repos.docs.putCollection(specs)
+            await repos.docs.putCollection(guides)
+            expect(await repos.docs.getCollection(specs.collection_id)).toEqual(specs)
+            expect(await repos.docs.getCollection(id('col', 'NOWHERE'))).toBeUndefined()
+            expect(await repos.docs.listCollections('team')).toEqual([specs, guides])
+            expect(await repos.docs.listCollections('other')).toEqual([])
+
+            const inSpecs = document({
+              doc_id: id('doc', 'INSPECS'),
+              collection_id: specs.collection_id,
+              sort_order: 1,
+              created_at: at(8),
+            })
+            const loose = document()
+            const later = document({ doc_id: id('doc', 'LATER'), created_at: at(9) })
+            const elsewhere = document({
+              doc_id: id('doc', 'ELSEWHERE'),
+              space_id: 'other',
+              created_at: at(6),
+            })
+            for (const doc of [inSpecs, loose, later, elsewhere]) await repos.docs.putDocument(doc)
+            const ids = (docs: DocumentRecord[]) => docs.map(({ doc_id }) => doc_id)
+            expect(ids(await repos.docs.listDocuments('team', null))).toEqual(ids([loose, later]))
+            expect(await repos.docs.listDocuments('team', specs.collection_id)).toEqual([inSpecs])
+            expect(ids(await repos.docs.listDocuments('other', null))).toEqual(ids([elsewhere]))
+            expect(await repos.docs.listDocuments('team', id('col', 'NOWHERE'))).toEqual([])
+          })
+        })
+
+        it('reads the document as it was at a version, until that history is folded away', async () => {
+          await withStore('doc-history', async ({ repos }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.docs.putDocument(document())
+            const bytes = (fill: number) => new Uint8Array(64).fill(fill)
+            // The document as it began, and a patch: both are kept for good.
+            await repos.docs.appendUpdate(
+              update(1, bytes(1), { is_snapshot: true, is_milestone: true }),
+            )
+            await repos.docs.appendUpdate(update(2, bytes(2)))
+            await repos.docs.appendUpdate(update(3, bytes(3)))
+            await repos.docs.appendUpdate(
+              update(4, bytes(4), { is_snapshot: true, is_milestone: true }),
+            )
+            await repos.docs.appendUpdate(update(5, bytes(5)))
+            const seqs = (updates: DocUpdateRow[] | undefined) => updates?.map(({ seq }) => seq)
+            expect(seqs(await repos.docs.stateAt(DOC_ID, 0))).toBeUndefined()
+            expect(seqs(await repos.docs.stateAt(DOC_ID, 3))).toEqual([1, 2, 3])
+            expect(seqs(await repos.docs.stateAt(DOC_ID, 4))).toEqual([4])
+            expect(seqs(await repos.docs.stateAt(DOC_ID, 5))).toEqual([4, 5])
+
+            // Fold 3 up to 6 into 6: the ordinary updates before it go, the
+            // milestones in between stay, and 6 is a snapshot to read from.
+            await repos.docs.appendUpdate(update(6, bytes(6)))
+            expect(await repos.docs.compact(DOC_ID, 3, 6, bytes(60))).toBe(2)
+            const kept = await repos.docs.updatesAfter(DOC_ID, 0)
+            expect(
+              kept.map(({ seq, is_snapshot, is_milestone }) => [seq, is_snapshot, is_milestone]),
+            ).toEqual([
+              [1, true, true],
+              [2, false, false],
+              [4, true, true],
+              [6, true, false],
+            ])
+            expect(Array.from(kept.at(-1)!.payload)).toEqual(Array.from(bytes(60)))
+            expect(seqs(await repos.docs.stateAt(DOC_ID, 2))).toEqual([1, 2])
+            expect(seqs(await repos.docs.stateAt(DOC_ID, 4))).toEqual([4])
+            expect(seqs(await repos.docs.stateAt(DOC_ID, 6))).toEqual([6])
+            // Versions 3 and 5 cannot be read any more: an older snapshot is not
+            // the document at that version.
+            expect(await repos.docs.stateAt(DOC_ID, 3)).toBeUndefined()
+            expect(await repos.docs.stateAt(DOC_ID, 5)).toBeUndefined()
+            expect(await repos.docs.countUpdates(DOC_ID)).toBe(4)
+            // Folding what is not there folds nothing.
+            expect(await outcome(() => repos.docs.compact(DOC_ID, 7, 9, bytes(9)))).toBe(
+              'not_found',
+            )
+            expect(await repos.docs.countUpdates(DOC_ID)).toBe(4)
+          })
+        })
+
+        it('keeps the index of a revision suggestion without its text, and decides it once', async () => {
+          await withStore('doc-suggestions', async ({ repos, db }) => {
+            await repos.accounts.putAccount(account('NICK'))
+            const other = account('OTHER').account_id
+            await repos.accounts.putAccount(account('OTHER'))
+            await repos.spaceConfigs.put(config('team'))
+            await repos.docs.putDocument(document())
+            const first = suggestion('FIRST')
+            const second = suggestion('SECOND', {
+              created_at: at(10),
+              linked_uri: null,
+              summary: '',
+            })
+            await repos.docs.putSuggestion(first)
+            await repos.docs.putSuggestion(second)
+            expect(await repos.docs.getSuggestion(first.suggestion_id)).toEqual(first)
+            const ids = (items: DocSuggestion[]) => items.map(({ suggestion_id }) => suggestion_id)
+            expect(ids(await repos.docs.listSuggestions(DOC_ID))).toEqual(ids([first, second]))
+
+            expect(
+              await repos.docs.decideSuggestion(first.suggestion_id, 'accepted', other, at(11)),
+            ).toBe(true)
+            expect(await repos.docs.getSuggestion(first.suggestion_id)).toEqual({
+              ...first,
+              status: 'accepted',
+              decided_by: other,
+              decided_at: at(11),
+            })
+            expect(
+              await repos.docs.decideSuggestion(first.suggestion_id, 'rejected', NICK, at(12)),
+            ).toBe(false)
+            expect(ids(await repos.docs.listSuggestions(DOC_ID, 'open'))).toEqual(ids([second]))
+            expect(ids(await repos.docs.listSuggestions(DOC_ID, 'accepted'))).toEqual(ids([first]))
+
+            // A suggestion hangs by its document, and by a proposal that is there.
+            expect(
+              await outcome(() =>
+                repos.docs.putSuggestion(
+                  suggestion('ORPHAN', { proposal_id: id('prop', 'NOWHERE') }),
+                ),
+              ),
+            ).toBe('driver error')
+            await repos.proposals.put(proposal('DECIDE'))
+            const bundled = suggestion('BUNDLED', { proposal_id: id('prop', 'DECIDE') })
+            await repos.docs.putSuggestion(bundled)
+            expect(await repos.docs.getSuggestion(bundled.suggestion_id)).toEqual(bundled)
+            // A collection that goes leaves the documents that were in it.
+            const collection: DocCollection = {
+              collection_id: id('col', 'GOING'),
+              space_id: 'team',
+              name: '待删',
+              icon: null,
+              access_tags: [],
+              tag_match_mode: 'any',
+              default_member_permission: 'edit',
+              tag_permissions: {},
+              sort_order: 0,
+              created_by: NICK,
+              created_at: at(6),
+            }
+            await repos.docs.putCollection(collection)
+            await repos.docs.putDocument({ ...document(), collection_id: collection.collection_id })
+            await db.run(`DELETE FROM doc_collections WHERE "collection_id" = ?`, [
+              collection.collection_id,
+            ])
+            expect(await repos.docs.getDocument(DOC_ID)).toMatchObject({ collection_id: null })
+          })
+        })
+      })
+
       describe('what the kernel writes and reads back', () => {
         it('keeps a flag, a time to the millisecond, a JSON document and text in any script', async () => {
           await withStore('values', async ({ repos }) => {
@@ -936,6 +1983,40 @@ export function describePlatformStore(target: ConformanceTarget): void {
               .catch(() => undefined)
             expect(await repos.accounts.getAccount(account('OUTER').account_id)).toBeUndefined()
             expect(await repos.accounts.getAccount(account('INNER').account_id)).toBeUndefined()
+          })
+        })
+
+        it('says whether the work asking is inside a transaction that has not committed', async () => {
+          await withStore('transactions-open', async ({ db, repos }) => {
+            expect(db.inTransaction).toBe(false)
+            await db.transaction(async () => {
+              expect(db.inTransaction).toBe(true)
+              await repos.accounts.putAccount(account('OUTER'))
+              // A transaction inside a transaction is the same one, and says so.
+              await db.transaction(async () => {
+                expect(db.inTransaction).toBe(true)
+              })
+              expect(db.inTransaction).toBe(true)
+            })
+            expect(db.inTransaction).toBe(false)
+            await db
+              .transaction(async () => {
+                throw new Error('rolled back')
+              })
+              .catch(() => undefined)
+            expect(db.inTransaction).toBe(false)
+            // Work started inside a transaction that outlives it is no longer inside one.
+            let go!: () => void
+            const gone = new Promise<void>((resolve) => {
+              go = resolve
+            })
+            let later: Promise<boolean> = Promise.resolve(true)
+            await db.transaction(() => {
+              later = gone.then(() => db.inTransaction)
+              return Promise.resolve()
+            })
+            go()
+            expect(await later).toBe(false)
           })
         })
 

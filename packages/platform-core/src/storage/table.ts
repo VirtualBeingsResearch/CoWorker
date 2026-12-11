@@ -9,7 +9,7 @@
  */
 import type { SqlParam } from './sql.js'
 
-export type ColumnType = 'text' | 'integer' | 'boolean' | 'time' | 'json'
+export type ColumnType = 'text' | 'integer' | 'boolean' | 'time' | 'json' | 'binary'
 
 export interface Column {
   readonly name: string
@@ -21,12 +21,13 @@ const integer = (name: string): Column => ({ name, type: 'integer' })
 const boolean = (name: string): Column => ({ name, type: 'boolean' })
 const time = (name: string): Column => ({ name, type: 'time' })
 const json = (name: string): Column => ({ name, type: 'json' })
-export const column = { text, integer, boolean, time, json }
+const binary = (name: string): Column => ({ name, type: 'binary' })
+export const column = { text, integer, boolean, time, json, binary }
 
 /** What is written to a table. */
 export type Row = Record<string, SqlParam>
 
-/** Equality on each column. An array matches any of its values; an empty one matches nothing. */
+/** Equality on each column. An array matches any of its values; an empty one matches nothing. `null` matches an empty column. */
 export type Filters = Record<string, SqlParam | readonly SqlParam[]>
 
 export interface SelectOptions {
@@ -83,6 +84,8 @@ export class Table {
     const clauses = Object.entries(filters).map(([name, value]) => {
       identifier(name)
       if (!isList(value)) {
+        // Nothing equals null: a row is asked for by its column being empty instead.
+        if (value === null) return `${identifier(name)} IS NULL`
         params.push(value)
         return `${identifier(name)} = ?`
       }
@@ -124,11 +127,38 @@ export class Table {
 
   /** Inserts the row, and leaves the row with the same key as it is. */
   insertOrIgnore(row: Row): Statement {
+    return this.insertOrIgnoreOn(row, this.key)
+  }
+
+  /**
+   * Inserts the row, and leaves it out when a row with the same values of
+   * `conflict` (a unique index of the table) is already there.
+   */
+  insertOrIgnoreOn(row: Row, conflict: readonly string[]): Statement {
     const statement = this.insert(row)
+    for (const column of conflict) identifier(column)
+    if (conflict.length === 0) throw new TypeError(`Table ${this.name}: a conflict names columns`)
     return {
-      sql: `${statement.sql} ON CONFLICT (${this.key.map(identifier).join(', ')}) DO NOTHING`,
+      sql: `${statement.sql} ON CONFLICT (${conflict.map(identifier).join(', ')}) DO NOTHING`,
       params: statement.params,
     }
+  }
+
+  /**
+   * Sets each column of `values` on the rows the filters select. An update
+   * always names the rows it touches.
+   */
+  update(values: Row, filters: Filters): Statement {
+    const params: SqlParam[] = []
+    const sets = Object.entries(values).map(([name, value]) => {
+      identifier(name)
+      params.push(value)
+      return `${identifier(name)} = ?`
+    })
+    if (sets.length === 0) throw new TypeError(`Table ${this.name}: an update sets nothing`)
+    const where = this.where(filters, params)
+    if (where.length === 0) throw new TypeError(`Table ${this.name}: an update needs a filter`)
+    return { sql: `UPDATE ${this.name} SET ${sets.join(', ')}${where}`, params }
   }
 
   private insert(row: Row): Statement {

@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./collab": {
+      "types": "./dist/collab/index.d.ts",
+      "import": "./dist/collab/index.js"
+    },
     "./oidc": {
       "types": "./dist/auth/oidc/index.d.ts",
       "import": "./dist/auth/oidc/index.js"
@@ -26,13 +30,22 @@
   "dependencies": {
     "@coworker/i18n": "workspace:*",
     "@hono/node-server": "^2.1.11",
+    "@hocuspocus/server": "^3.1.0",
+    "@tiptap/core": "^2.11.5",
+    "@tiptap/pm": "^2.11.5",
+    "@tiptap/starter-kit": "^2.11.5",
     "@virtualbeings/im-proto": "workspace:*",
     "hono": "^4.7.10",
     "jose": "^6.0.10",
     "oidc-provider": "^9.16.1",
-    "openid-client": "^6.3.2"
+    "openid-client": "^6.3.2",
+    "ws": "^8.18.0",
+    "y-prosemirror": "^1.2.15",
+    "yjs": "^13.6.24"
   },
   "devDependencies": {
-    "@types/oidc-provider": "^9.16.1"
+    "@hocuspocus/provider": "^3.1.0",
+    "@types/oidc-provider": "^9.16.1",
+    "@types/ws": "^8.18.1"
   }
 }

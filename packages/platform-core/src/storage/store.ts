@@ -10,11 +10,27 @@ import type { SigningKeyStore } from '../auth/keyRing.js'
 import type { ObjectGrantStore } from '../permission/grants.js'
 import { SqlAccountStore } from './accounts.js'
 import { SqlBlobStore, type BlobBytes, type BlobStore } from './blob.js'
+import { DOCUMENT_SEARCH, SqlDocStore } from './documents.js'
 import { SqlObjectGrantStore } from './grants.js'
+import {
+  SqlAuditStore,
+  SqlInboxStore,
+  SqlObjectLinkStore,
+  SqlProposalStore,
+  SqlThreadStore,
+  SqlWorkRunStore,
+  type AuditStore,
+  type InboxStore,
+  type ObjectLinkStore,
+  type ProposalStore,
+  type ThreadStore,
+  type WorkRunStore,
+} from './kernel.js'
 import type { AppliedMigration, Migration } from './migrations.js'
 import { SqlOidcPayloadStore } from './oidcPayloads.js'
 import { SqlOauthProviderStore, type OauthProviderStore } from './oauthProviders.js'
 import type { SqlDatabase, SqlDialect } from './sql.js'
+import { SearchIndex } from './search.js'
 import { SqlSigningKeyStore } from './signingKeys.js'
 import { SqlSpacePlatformConfigStore, type SpacePlatformConfigStore } from './spaceConfigs.js'
 
@@ -26,6 +42,15 @@ export interface PlatformRepositories {
   spaceConfigs: SpacePlatformConfigStore
   oauthProviders: OauthProviderStore
   blobs: BlobStore
+  links: ObjectLinkStore
+  threads: ThreadStore
+  inbox: InboxStore
+  proposals: ProposalStore
+  runs: WorkRunStore
+  audit: AuditStore
+  docs: SqlDocStore
+  /** Full-text search over the tables the modules register as searchable. */
+  search: SearchIndex
 }
 
 export interface PlatformStore {
@@ -47,6 +72,7 @@ export function repositoriesOf(
   blobBytes: BlobBytes,
   now: () => Date = () => new Date(),
 ): PlatformRepositories {
+  const search = new SearchIndex(db).add(DOCUMENT_SEARCH)
   return {
     accounts: new SqlAccountStore(db),
     signingKeys: new SqlSigningKeyStore(db),
@@ -55,5 +81,13 @@ export function repositoriesOf(
     spaceConfigs: new SqlSpacePlatformConfigStore(db),
     oauthProviders: new SqlOauthProviderStore(db),
     blobs: new SqlBlobStore(db, blobBytes, now),
+    links: new SqlObjectLinkStore(db),
+    threads: new SqlThreadStore(db),
+    inbox: new SqlInboxStore(db),
+    proposals: new SqlProposalStore(db),
+    runs: new SqlWorkRunStore(db),
+    audit: new SqlAuditStore(db),
+    docs: new SqlDocStore(db),
+    search,
   }
 }

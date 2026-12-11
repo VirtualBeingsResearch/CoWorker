@@ -105,6 +105,10 @@ export class PostgresDatabase implements SqlDatabase {
     }
   }
 
+  get inTransaction(): boolean {
+    return this.inside.getStore()?.open === true
+  }
+
   /** The statements of a transaction; they go to the connection it holds. */
   private readonly executor: SqlExecutor = {
     run: (sql, params) => this.run(sql, params),

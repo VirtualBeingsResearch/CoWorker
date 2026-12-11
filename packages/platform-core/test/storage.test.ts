@@ -152,6 +152,19 @@ describe('a table of the schema', () => {
     })
   })
 
+  it('asks for an empty column with `IS NULL`, because nothing equals null', () => {
+    // `= NULL` is never true on either database, which would make such a filter
+    // match no row at all and say nothing about it.
+    expect(PEOPLE.select({ name: null })).toEqual({
+      sql: 'SELECT "id", "name", "age", "ok", "profile", "seen_at" FROM people WHERE "name" IS NULL',
+      params: [],
+    })
+    expect(PEOPLE.update({ name: 'Ada' }, { id: 'a', seen_at: null })).toEqual({
+      sql: 'UPDATE people SET "name" = ? WHERE "id" = ? AND "seen_at" IS NULL',
+      params: ['Ada', 'a'],
+    })
+  })
+
   it('refuses a name that is not one of its columns', () => {
     expect(() => PEOPLE.select({ 'id; DROP TABLE people': 1 })).toThrow('Not a column name')
     expect(
@@ -189,6 +202,19 @@ describe('reading what a driver hands back', () => {
     expect(cell.text(null)).toBeNull()
     expect(cell.text(undefined)).toBeNull()
     expect(cell.text(5)).toBe('5')
+  })
+
+  it('reads bytes back as plain bytes, from either driver and as the same bytes', () => {
+    const written = new Uint8Array([0, 255, 1, 2])
+    // What SQLite reads back is passed on as it is, and what PostgreSQL reads
+    // back, a Buffer, is the same plain bytes afterwards.
+    const read = cell.binary(Buffer.from(written))
+    expect(read?.constructor).toBe(Uint8Array)
+    expect(read).toEqual(written)
+    expect(cell.binary(written)).toBe(written)
+    expect(cell.binary([3, 4])).toEqual(new Uint8Array([3, 4]))
+    expect(cell.binary(null)).toBeNull()
+    expect(cell.binary(undefined)).toBeNull()
   })
 })
 

@@ -2,13 +2,13 @@
  * The least a SQL database gives the platform's repositories.
  *
  * Every statement is written once, here in the kernel, in the SQL both
- * databases speak: `?` marks a parameter, and a value is a string, a number
- * or `null`. A timestamp is an ISO-8601 string, a flag is `1` or `0`, and a
- * JSON document is its text. The two stores differ only in how they keep
- * those, which is why one conformance suite can hold both to the same
- * behaviour.
+ * databases speak: `?` marks a parameter, and a value is a string, a number,
+ * `null` or bytes. A timestamp is an ISO-8601 string, a flag is `1` or `0`,
+ * a JSON document is its text, and a document's CRDT state is its bytes.
+ * The two stores differ only in how they keep those, which is why one
+ * conformance suite can hold both to the same behaviour.
  */
-export type SqlParam = string | number | null
+export type SqlParam = string | number | null | Uint8Array
 
 /** A row as a database returns it: column names and whatever the driver reads back. */
 export type SqlRow = Record<string, unknown>
@@ -34,6 +34,8 @@ export interface SqlDatabase extends SqlExecutor {
    * transaction, it joins that transaction.
    */
   transaction<T>(work: (tx: SqlExecutor) => Promise<T>): Promise<T>
+  /** Whether the code asking is inside a transaction that has not committed yet. */
+  readonly inTransaction: boolean
   /** Whether a failed statement was refused for a value a unique index already holds. */
   isUniqueViolation(error: unknown): boolean
   close(): Promise<void>
@@ -77,5 +79,12 @@ export const cell = {
   /** A JSON document. PostgreSQL has already parsed it; SQLite kept the text. */
   json<T>(value: unknown): T {
     return (typeof value === 'string' ? (JSON.parse(value) as T) : (value as T)) as T
+  },
+  /** Bytes, as either driver reads a BLOB or a BYTEA back: plain bytes, never a driver’s own kind. */
+  binary(value: unknown): Uint8Array | null {
+    if (value === null || value === undefined) return null
+    if (!(value instanceof Uint8Array)) return Uint8Array.from(value as Iterable<number>)
+    // PostgreSQL reads a BYTEA back as a Buffer, which compares unequal to the bytes written.
+    return value.constructor === Uint8Array ? value : new Uint8Array(value)
   },
 }

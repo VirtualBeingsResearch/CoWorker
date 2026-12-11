@@ -5,10 +5,13 @@
  */
 export * from './accounts.js'
 export * from './blob.js'
+export * from './documents.js'
 export * from './grants.js'
+export * from './kernel.js'
 export * from './localBlob.js'
 export * from './migrations.js'
 export * from './oauthProviders.js'
+export * from './queries.js'
 export * from './oidcPayloads.js'
 export * from './search.js'
 export * from './signingKeys.js'

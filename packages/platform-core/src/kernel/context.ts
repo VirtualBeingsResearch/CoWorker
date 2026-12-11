@@ -1,0 +1,137 @@
+/**
+ * The kernel, put together.
+ *
+ * A host opens a store, says where the `im-proto` Spaces are read from, and
+ * gets everything the platform's services share: the event bus with the loop
+ * breaker, the inbox, the audit trail, and the services over them. What a
+ * module is given is this same kernel, and nothing of the host's own.
+ *
+ * Two things are wired here rather than left to the host, because forgetting
+ * either would be felt only much later:
+ *
+ *  - every event is handed to the modules that act on events;
+ *  - a chain the loop breaker cuts is left in the inbox of whoever governs the
+ *    Space, as a notice.
+ */
+import type { SpaceReader } from '../permission/spaceSource.js'
+import type { SqlDatabase } from '../storage/sql.js'
+import type { PlatformRepositories } from '../storage/store.js'
+import { AfterCommit } from './afterCommit.js'
+import { AuditRecorder } from './audit.js'
+import {
+  DomainEventBus,
+  type ListenerFailure,
+  type LoopBreakerLimits,
+  type LoopTrip,
+} from './events.js'
+import { ObjectGraphService } from './graph.js'
+import { InboxService, governorAccountIds, type InboxChange } from './inbox.js'
+import { ModuleRegistry, type PlatformModuleContext } from './modules.js'
+import { ActionRegistry, ProposalService } from './proposals.js'
+import { WorkRunService } from './runs.js'
+import { SearchService } from './search.js'
+import { ThreadService } from './threads.js'
+
+export interface KernelDependencies {
+  db: SqlDatabase
+  repos: PlatformRepositories
+  spaces: SpaceReader
+  now?: () => Date
+  limits?: Partial<LoopBreakerLimits>
+  onListenerError?: (failure: ListenerFailure) => void
+  onEffectError?: (error: unknown) => void
+  onModuleError?: (error: unknown, uri: string) => void
+  onInboxChange?: (change: InboxChange) => void | Promise<void>
+  /** Told when what was to follow a committed approval failed. The approval stands. */
+  onAfterCommitError?: (error: unknown) => void
+}
+
+/** The kernel: what a module is given, and the services it is given them through. */
+export interface Kernel extends PlatformModuleContext {
+  readonly after: AfterCommit
+  readonly events: DomainEventBus
+  readonly inbox: InboxService
+  readonly audit: AuditRecorder
+  readonly modules: ModuleRegistry
+  readonly access: ModuleRegistry
+  /** What carries the actions of proposals out. A module registers the kinds it owns. */
+  readonly actions: ActionRegistry
+  readonly graph: ObjectGraphService
+  readonly threads: ThreadService
+  readonly proposals: ProposalService
+  readonly runs: WorkRunService
+  readonly search: SearchService
+}
+
+export function createKernel(deps: KernelDependencies): Kernel {
+  const now = deps.now ?? (() => new Date())
+  const { db, repos, spaces } = deps
+
+  const after = new AfterCommit(db, { onEffectError: deps.onEffectError })
+  const audit = new AuditRecorder(repos, now)
+  const inbox = new InboxService(repos, { now, onChange: deps.onInboxChange })
+  const modules = new ModuleRegistry({ onError: deps.onModuleError })
+  const graph = new ObjectGraphService(repos, now)
+  const actions = new ActionRegistry()
+
+  const events = new DomainEventBus({
+    repos,
+    now,
+    limits: deps.limits,
+    onListenerError: deps.onListenerError,
+    onTripped: (trip) => cutChain(trip, spaces, inbox),
+  })
+  // Every module that acts on what was written is told through the bus, after the write.
+  events.on({ name: 'modules', listener: (event) => modules.dispatch(event) })
+
+  return {
+    db,
+    repos,
+    spaces,
+    now,
+    after,
+    events,
+    inbox,
+    audit,
+    modules,
+    access: modules,
+    actions,
+    graph,
+    threads: new ThreadService({
+      repos,
+      access: modules,
+      titleOf: (uri) => modules.objectTitle(uri),
+      graph,
+      inbox,
+      audit,
+      after,
+      events,
+      now,
+    }),
+    proposals: new ProposalService({
+      db,
+      repos,
+      actions,
+      access: modules,
+      inbox,
+      audit,
+      after,
+      events,
+      now,
+      onAfterCommitError: deps.onAfterCommitError,
+    }),
+    runs: new WorkRunService({ repos, access: modules, audit, after, events, now }),
+    search: new SearchService(repos.search, modules),
+  }
+}
+
+/**
+ * Leaves the notice of a cut chain where a person will find it: the inbox of
+ * whoever governs the Space. A Space this host does not have is governed by
+ * nobody here, and then the one whose writes were cut is told instead.
+ */
+async function cutChain(trip: LoopTrip, spaces: SpaceReader, inbox: InboxService): Promise<void> {
+  const space = await spaces.space(trip.plan.space_id)
+  const recipients = space ? governorAccountIds(space) : [trip.plan.actor.account_id]
+  await inbox.loopBreaker(trip, recipients)
+}
