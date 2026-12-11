@@ -154,6 +154,9 @@ stored separately.
 DSH stores keys and tokens in Credentials and keeps peers and chat history in `coworker-im/messages.sqlite`
 in the current profile. Disabling the plugin stops messaging and retains the data. Direct messages
 retry temporary failures for up to 23 hours. The sent status means a peer accepted the message frame.
+Uninstalling or disabling the plugin actively unregisters the sidebar entry, the main panel, and the
+plugin settings page; even when DSH keeps an old client tab around, the entry disappears within a few
+seconds, and chat history is retained.
 
 ## Protocol overview
 

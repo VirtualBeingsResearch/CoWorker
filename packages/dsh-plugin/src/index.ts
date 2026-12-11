@@ -161,11 +161,12 @@ export function apply(ctx: PluginContext): void {
     void open().catch(() => undefined)
     return async () => {
       disposed = true
-      const closing = [...routes.map((unregister) => unregister()), workbench.close()]
       try {
         if (runtime) await (await runtime.catch(() => undefined))?.close()
       } finally {
-        await Promise.all(closing)
+        // A rejecting teardown would abort the rest of DSH's uninstall
+        // sequence, so closing owned children must never throw.
+        await Promise.allSettled([...routes.map((unregister) => unregister()), workbench.close()])
       }
     }
   }, 'coworker-im: human node and workbench')

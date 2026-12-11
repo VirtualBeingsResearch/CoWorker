@@ -9,9 +9,9 @@ import {
 
 export type { HumanImIdentity, HumanImMessage, HumanImPeer }
 
-type WireResult =
+export type WireResult =
   | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly error: { readonly code: string } }
+  | { readonly ok: false; readonly error: { readonly code: string; readonly message?: string } }
 
 export interface ConnectionRpc {
   call(
@@ -22,7 +22,7 @@ export interface ConnectionRpc {
   ): Promise<WireResult>
 }
 
-const errorCodes = [
+export const errorCodes = [
   'invalid_pairing',
   'invalid_message',
   'unknown_peer',

@@ -95,6 +95,7 @@ import { RelayPanel } from './relay.js'
 import { PeerRoutes } from './peerRoutes.js'
 import { IdentityBackupPanel } from './identityBackup.js'
 import { extensionLocale } from './extensionLocale.js'
+import { createSurfaceLifecycle } from './lifecycle.js'
 import { HostedRoomsPanel } from './hostedRooms.js'
 import { hostedRoomsLocale } from './hostedRoomsLocale.js'
 import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
@@ -123,7 +124,11 @@ type IconProps = { size: number; active: boolean }
 
 interface ClientContext {
   connection: { rpc: ConnectionRpc }
-  layout: { selectPanel(id: string): void }
+  layout: {
+    selectPanel(id: string | null): void
+    panelInfo?: { getSnapshot(): { activePanelId: string | null } }
+  }
+  on?(event: string, listener: (...args: never[]) => unknown): () => void
   locale: {
     register(
       namespace: string,
@@ -239,28 +244,46 @@ export function apply(ctx: ClientContext): void {
       </div>
     )
   }
-  ctx.slots.inject('main', () =>
-    ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, (props) => (
-      <CoworkerUi slot="main">
-        <Main {...props} />
-      </CoworkerUi>
-    )),
-  )
-  ctx.slots.inject('plugins.bundle.config', () =>
-    ctx.slots.register({ name: 'plugins.bundle.config', key: BUNDLE, locale: NS }, (props) =>
-      props.view === 'page' ? (
-        <CoworkerUi slot="settings">
-          <BundleSettings {...props} />
-        </CoworkerUi>
-      ) : null,
-    ),
-  )
-  ctx.slots.inject('sidebar.panellist', () =>
-    ctx.slots.register(
-      { name: 'sidebar.panellist', id: PANEL, order: 40, label: () => t('title') },
-      PanelIcon,
-    ),
-  )
+  // Explicit lifecycle ownership keeps uninstall clean even when DSH leaves
+  // the client tab running or aborts its own slot reversion (see lifecycle.ts).
+  createSurfaceLifecycle({
+    panelId: PANEL,
+    slots: ctx.slots,
+    layout: ctx.layout,
+    effect: ctx.effect,
+    on: ctx.on,
+    call: ctx.connection.rpc.call,
+    surfaces: [
+      {
+        name: 'main',
+        register: () =>
+          ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, (props) => (
+            <CoworkerUi slot="main">
+              <Main {...props} />
+            </CoworkerUi>
+          )),
+      },
+      {
+        name: 'sidebar.panellist',
+        register: () =>
+          ctx.slots.register(
+            { name: 'sidebar.panellist', id: PANEL, order: 40, label: () => t('title') },
+            PanelIcon,
+          ),
+      },
+    ],
+    config: {
+      name: 'plugins.bundle.config',
+      register: () =>
+        ctx.slots.register({ name: 'plugins.bundle.config', key: BUNDLE, locale: NS }, (props) =>
+          props.view === 'page' ? (
+            <CoworkerUi slot="settings">
+              <BundleSettings {...props} />
+            </CoworkerUi>
+          ) : null,
+        ),
+    },
+  })
 }
 
 function PanelIcon({ size, active }: IconProps) {
