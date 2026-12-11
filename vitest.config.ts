@@ -21,6 +21,11 @@ Object.assign(alias, {
     'packages/platform-core/src/auth/oauth-client.ts',
   ),
   '@coworker/platform-core': path.join(root, 'packages/platform-core/src/index.ts'),
+  '@coworker/platform-storage-pg': path.join(root, 'packages/platform-storage-pg/src/index.ts'),
+  '@coworker/platform-storage-sqlite': path.join(
+    root,
+    'packages/platform-storage-sqlite/src/index.ts',
+  ),
   '@virtualbeings/im-proto/wire': path.join(root, 'packages/im-proto/src/wire/index.ts'),
   '@virtualbeings/im-proto/node': path.join(root, 'packages/im-proto/src/node/index.ts'),
   '@virtualbeings/im-proto/storage': path.join(root, 'packages/im-proto/src/storage/index.ts'),

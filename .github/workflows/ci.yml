@@ -234,6 +234,64 @@ jobs:
       - name: Run conformance suite
         run: pnpm run conformance
 
+  # The platform's storage conformance suite against real services. The
+  # SQLite half runs in `ts_runtime`; the PostgreSQL and S3 halves are skipped
+  # there, and are run here where the services exist. `PLATFORM_TEST_REQUIRED`
+  # turns a skipped suite into a failure: a suite that verified nothing must
+  # not pass.
+  platform_storage:
+    name: Platform Storage (PostgreSQL 17 & S3)
+    needs: web_bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: platform
+          POSTGRES_PASSWORD: platform_test_only
+          POSTGRES_DB: coworker_platform
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U platform -d coworker_platform"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+      s3:
+        image: adobe/s3mock@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+        ports:
+          - 9090:9090
+    env:
+      PLATFORM_TEST_DATABASE_URL: postgres://platform:platform_test_only@127.0.0.1:5432/coworker_platform
+      PLATFORM_TEST_S3_ENDPOINT: http://127.0.0.1:9090
+      PLATFORM_TEST_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install TypeScript workspace
+        run: pnpm install --frozen-lockfile
+      - name: Wait for the S3 store
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null "http://127.0.0.1:9090/"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::The S3 store did not answer."
+          exit 1
+      - name: Test the platform stores against real services
+        run: pnpm test packages/platform-storage-sqlite packages/platform-storage-pg
+
   container_lock:
     name: Container Memory Lockfile (Python 3.14)
     needs: web_bundle

@@ -1,0 +1,27 @@
+{
+  "name": "@coworker/platform-storage-pg",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "description": "PostgreSQL storage of the collaboration platform: tables, im-proto Spaces, full-text search and blobs on a volume or in S3.",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@coworker/platform-core": "workspace:*",
+    "@virtualbeings/im-proto": "workspace:*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

@@ -1,0 +1,39 @@
+# A throwaway PostgreSQL 17 and an S3-compatible store for the platform's
+# storage conformance suites (`packages/platform-storage-*`). Both listen on
+# 127.0.0.1 only, and the credentials below are for these local test services
+# and nothing else.
+#
+#     docker compose -f docker-compose.storage-test.yaml up -d --wait
+#     pnpm test packages/platform-storage-sqlite packages/platform-storage-pg
+#
+#     docker compose -f docker-compose.storage-test.yaml down --volumes
+#
+# The PostgreSQL suite is skipped, and says so, when no database can be
+# reached; `PLATFORM_TEST_DATABASE_URL` and `PLATFORM_TEST_S3_ENDPOINT` point
+# it somewhere else.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform_test_only
+      POSTGRES_DB: coworker_platform
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform -d coworker_platform"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - platform-test-postgres:/var/lib/postgresql/data
+
+  # MinIO no longer publishes community images. This is an S3-compatible store
+  # made for testing S3 clients (Apache-2.0), pinned by digest.
+  s3:
+    image: adobe/s3mock@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+    ports:
+      - "127.0.0.1:59000:9090"
+
+volumes:
+  platform-test-postgres:

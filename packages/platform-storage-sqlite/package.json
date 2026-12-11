@@ -1,0 +1,22 @@
+{
+  "name": "@coworker/platform-storage-sqlite",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "description": "SQLite storage of the collaboration platform: node:sqlite tables, im-proto Spaces, full-text search and blobs on disk.",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@coworker/platform-core": "workspace:*",
+    "@virtualbeings/im-proto": "workspace:*"
+  }
+}
