@@ -1,6 +1,7 @@
 import { Button, DisclosureRow, Input, JsonTree, Select, Textarea } from '@coworker/ui/primitives'
 import { useRef, useState, type Ref } from 'react'
 import { Board } from './board.js'
+import { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from './confirmKeys.js'
 import { ChildSpaceBinding } from './spaceManagement.js'
 import { Check, Confirm, Label, RoomSection } from './ui.js'
 import {
@@ -11,6 +12,8 @@ import {
   type RoomTranslate,
   type RoomView,
 } from './types.js'
+
+export { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from './confirmKeys.js'
 
 type SettingsProps = { room: RoomView; action: RoomAction; t: RoomTranslate }
 
@@ -91,7 +94,7 @@ export function RoomSettings({
           <Confirm
             destructive
             label={t('rooms.settings.leave')}
-            question={t('rooms.settings.leaveConfirm')}
+            question={t(leaveConfirmKey(room))}
             t={t}
             action={() => void action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
           />
@@ -122,8 +125,8 @@ export function RoomSettings({
               )}
               <Confirm
                 destructive
-                label={t('rooms.settings.delete')}
-                question={t('rooms.settings.deleteConfirm')}
+                label={t(deleteLabelKey(room))}
+                question={t(deleteConfirmKey(room))}
                 t={t}
                 action={() => void action(room.kind === 'space' ? 'space.delete' : 'room.delete')}
               />

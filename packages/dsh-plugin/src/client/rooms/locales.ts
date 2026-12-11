@@ -153,8 +153,14 @@ export const roomEn = {
   'rooms.settings.attachmentLimit': 'Attachment limit (bytes)',
   'rooms.settings.leave': 'Leave',
   'rooms.settings.delete': 'Delete this room',
-  'rooms.settings.leaveConfirm': 'Leave this room or space?',
-  'rooms.settings.deleteConfirm': 'Delete this room or space for everyone?',
+  'rooms.settings.deleteSpace': 'Delete this space',
+  'rooms.settings.leaveConfirm': 'Leave this room?',
+  'rooms.settings.deleteConfirm': 'Delete this room for everyone?',
+  'rooms.settings.leaveSpaceConfirm': 'Leave this space?',
+  'rooms.settings.deleteSpaceConfirm':
+    'Delete this space for everyone? Child rooms hosted on this node will also be deleted. Cross-host child rooms managed by this space will be unbound and kept by their owners.',
+  'rooms.settings.leaveLastSpaceConfirm':
+    'You are the last member. Leaving will delete this space and child rooms hosted on this node, and unbind cross-host child rooms managed by this space.',
   'rooms.settings.announcement': 'Announcement',
   'rooms.settings.publishAnnouncement': 'Publish announcement',
   'rooms.settings.clearAnnouncement': 'Clear announcement',
@@ -503,8 +509,14 @@ export const roomZh: Record<keyof typeof roomEn, string> = {
   'rooms.settings.attachmentLimit': '附件上限（字节）',
   'rooms.settings.leave': '退出',
   'rooms.settings.delete': '删除此房间',
-  'rooms.settings.leaveConfirm': '退出此房间或空间？',
-  'rooms.settings.deleteConfirm': '为所有成员删除此房间或空间？',
+  'rooms.settings.deleteSpace': '删除此空间',
+  'rooms.settings.leaveConfirm': '退出此房间？',
+  'rooms.settings.deleteConfirm': '为所有成员删除此房间？',
+  'rooms.settings.leaveSpaceConfirm': '退出此空间？',
+  'rooms.settings.deleteSpaceConfirm':
+    '为所有成员删除此空间？托管在同一节点的子房间也会一并删除，跨节点绑定的子房间将解除空间绑定并保留给原房主。',
+  'rooms.settings.leaveLastSpaceConfirm':
+    '你是此空间的最后一位成员。退出将删除此空间及托管在同一节点的子房间，并解除跨节点绑定子房间的空间绑定。',
   'rooms.settings.announcement': '公告',
   'rooms.settings.publishAnnouncement': '发布公告',
   'rooms.settings.clearAnnouncement': '清除公告',

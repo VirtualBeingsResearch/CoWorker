@@ -99,7 +99,11 @@ its history.
   by default. The child owner can generate a binding code and give it to a Space admin to enable
   Tag grants. Both hosts and relevant nodes need pairing. The Space shows the child host’s
   acknowledgement. Unbinding at the child revokes access immediately. Stopping renewal at the
-  Space lets the 60-second grant lease expire. Migration moves one room at a time. A Space with
+  Space lets the 60-second grant lease expire. Deleting a Space, or the last member leaving and
+  thereby deleting it, deletes same-host child rooms together with the Space and actively unbinds
+  cross-host child rooms, which stay with their owners. If a child host is briefly offline, the
+  Space host re-sends the unbind; if it stays unreachable, the 60-second lease expiry is the
+  fallback. Migration moves one room at a time. A Space with
   same-host children or managed Tag grants, and any child governed by those grants, stays on its
   current host when a single-room move is attempted.
 - Rooms support encrypted attachments of up to 20 MiB. Downloads show cached chunks and reuse those

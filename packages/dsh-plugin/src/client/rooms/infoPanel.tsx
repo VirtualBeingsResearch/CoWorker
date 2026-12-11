@@ -2,7 +2,7 @@ import { Button, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitive
 import { useId, useState } from 'react'
 import { CloseIcon, MembersIcon } from '../design/icons.js'
 import { Confirm } from './ui.js'
-import { RoomSettings } from './settings.js'
+import { RoomSettings, leaveConfirmKey } from './settings.js'
 import type { RoomAction, RoomPeer, RoomTranslate, RoomView } from './types.js'
 
 type InfoTab = 'profile' | 'manage'
@@ -178,7 +178,7 @@ export function RoomInfoPanel({
           <Confirm
             destructive
             label={t('rooms.settings.leave')}
-            question={t('rooms.settings.leaveConfirm')}
+            question={t(leaveConfirmKey(room))}
             t={t}
             action={() => void action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
           />

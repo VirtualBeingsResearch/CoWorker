@@ -119,6 +119,16 @@ type ManagedPolicyAck = {
   actionId: string
   acknowledged: boolean
 }
+/** A pending cross-host unbind sent because the Space itself was deleted. */
+type ManagedRevoke = {
+  spaceId: string
+  linkKey: string
+  target: string
+  child: string
+  binding: string
+  actionId: string
+  sentAt: number
+}
 const HOST = 'rooms:v1:host:',
   VIEW = 'rooms:v1:view:',
   REMOVED = 'rooms:v1:removed:',
@@ -281,6 +291,8 @@ export class RoomService {
   private readonly busy = new Set<string>()
   private readonly managedPolicyAcks = new Map<string, ManagedPolicyAck>()
   private readonly managedPolicyActions = new Map<string, ManagedPolicyAck>()
+  private readonly managedRevokes = new Map<string, ManagedRevoke>()
+  private readonly managedRevokeActions = new Map<string, ManagedRevoke>()
   private readonly spaceAccessJournal = new Map<string, NodeEvent>()
   private readonly unstagedSpaceAccess = new Map<
     string,
@@ -338,6 +350,9 @@ export class RoomService {
         await this.snapshots(child, previous)
       }
     }
+    // Finish a Space destruction interrupted by a restart: cascade-deleted
+    // children above, and pending cross-host revokes here.
+    await this.refreshSpacePolicies()
   }
   private async locked<T>(id: string, fn: () => Promise<T>): Promise<T> {
     const prior = this.locks.get(id) ?? Promise.resolve()
@@ -545,6 +560,7 @@ export class RoomService {
     skip?: string,
     revocations?: Record<string, string[]>,
   ) {
+    if (space.deleted) return this.deleteLocalChildren(space, skip)
     const changes: Array<{ room: RoomRecord; previous: ActorMember[]; removals?: PolicyRemovals }> =
       []
     for (const child of space.children) {
@@ -566,6 +582,50 @@ export class RoomService {
       }
     }
     return changes
+  }
+
+  /**
+   * A deleted Space takes its same-host children with it: each child room is
+   * tombstoned, emptied and its pending invites revoked, so no zero-member
+   * zombie survives in the hosted store. Cross-host links are handled by
+   * `revokeManagedLinks` and never delete the remote room.
+   */
+  private async deleteLocalChildren(
+    space: RoomRecord,
+    skip?: string,
+  ): Promise<Array<{ room: RoomRecord; previous: ActorMember[]; removals?: PolicyRemovals }>> {
+    const targets = new Set<string>()
+    for (const child of space.children)
+      if (child.host_node_id === this.node && child.room_id !== skip) targets.add(child.room_id)
+    // Also sweep the hosted store so a child whose directory entry disagrees
+    // with its stored parent link is still removed with its Space.
+    for (const room of this.hosted.values())
+      if (this.managedChild(room) === space.room_id) targets.add(room.room_id)
+    const changes: Array<{ room: RoomRecord; previous: ActorMember[] }> = []
+    for (const id of targets) {
+      const change = await this.deleteHostedChild(id)
+      if (change) changes.push(change)
+    }
+    return changes
+  }
+
+  private async deleteHostedChild(id: string) {
+    // Keep the Space -> child lock order used by `reconcileChild`.
+    return this.locked(id, async () => {
+      const current = this.hosted.get(id)
+      // Idempotent: skip rooms that are already deleted or moving between hosts.
+      if (!current || current.deleted || current.migration || current.migration_pending)
+        return undefined
+      const room = structuredClone(current)
+      const previous = [...current.members]
+      room.deleted = true
+      room.members = []
+      for (const invite of room.invites) if (invite.status === 'pending') invite.status = 'revoked'
+      room.room_state_version++
+      addEvent(room, { event_type: 'member_changed' }, this.now())
+      await this.save(room)
+      return { room, previous }
+    })
   }
 
   private async bindRemoteSpace(room: RoomRecord, params: RoomData) {
@@ -716,10 +776,54 @@ export class RoomService {
     return { change, receipt: { binding_id, version, expires_at } }
   }
 
+  /**
+   * Child-host half of Space destruction: the deleted Space's host releases
+   * its own current binding. Only the exact bound Space host may revoke, and
+   * only with the exact binding id, so the remote room survives for its owner
+   * while Space-granted membership is withdrawn immediately.
+   */
+  private async applyRemoteSpaceRevoke(from: string, req: PeerRoomActionPayload) {
+    const { binding_id, space_room_id } = req.params
+    requireRoom(
+      typeof binding_id === 'string' &&
+        SPACE_BINDING_ID.test(binding_id) &&
+        typeof space_room_id === 'string',
+      'invalid_space_binding',
+    )
+    return await this.locked(req.room_id, async () => {
+      const room = this.host(req.room_id)
+      const binding = room.space_access
+      // An archived child can still be unbound to reclaim non-owner access
+      // while keeping the owner's read-only history.
+      requireRoom(!room.deleted, 'room_deleted')
+      requireRoom(!room.migration, 'room_migrated')
+      requireRoom(!room.migration_pending, 'migration_pending')
+      requireRoom(
+        binding &&
+          binding.space_host_node_id === from &&
+          binding.space_room_id === space_room_id &&
+          binding.id === binding_id,
+        'invalid_space_binding',
+      )
+      const previous = [...room.members]
+      delete room.space_access
+      delete room.parent_space
+      room.members = room.members.filter((entry) => entry.member_id === room.owner_member_id)
+      for (const invite of room.invites) if (invite.status === 'pending') invite.status = 'revoked'
+      room.room_state_version++
+      addEvent(room, { event_type: 'member_changed' }, this.now())
+      await this.save(room)
+      return { room, previous }
+    })
+  }
+
   private async refreshManagedLinks() {
     for (const space of this.hosted.values()) {
-      if (space.kind !== 'space' || space.deleted || space.migration || space.migration_pending)
+      if (space.kind !== 'space' || space.migration || space.migration_pending) continue
+      if (space.deleted) {
+        await this.revokeManagedLinks(space)
         continue
+      }
       for (const child of space.children) {
         const key = managedLinkKey(child.host_node_id, child.room_id)
         const binding = space.managed_links?.[key]
@@ -790,6 +894,83 @@ export class RoomService {
       this.policyRefresh = undefined
     })
     return this.policyRefresh
+  }
+
+  /**
+   * Space-destruction half of cross-host links: actively unbind every managed
+   * child instead of waiting for its 60-second lease to lapse. Each revoke is
+   * retried after `SPACE_RETRY_MS` until the child host confirms a terminal
+   * outcome; if the child stays unreachable past the Space's own lease window,
+   * the stale link is dropped and the lapsed remote lease is the fallback.
+   */
+  private async revokeManagedLinks(space: RoomRecord) {
+    const now = this.now()
+    for (const [linkKey, binding] of Object.entries(space.managed_links ?? {})) {
+      const separator = linkKey.indexOf('/')
+      const target = linkKey.slice(0, separator),
+        child = linkKey.slice(separator + 1)
+      if (separator < 1 || !IM_NODE_ID_PATTERN.test(target)) continue
+      const stateKey = `${space.room_id}/${linkKey}`
+      // A deleted Space no longer renews grants, so drop stale renewal tracking.
+      const previous = this.managedPolicyAcks.get(stateKey)
+      if (previous) {
+        this.managedPolicyActions.delete(previous.actionId)
+        this.managedPolicyAcks.delete(stateKey)
+      }
+      const pending = this.managedRevokes.get(stateKey)
+      if (pending && pending.binding === binding) {
+        if (now < pending.sentAt + SPACE_RETRY_MS) continue
+        if (now > space.updated_at + SPACE_LEASE_MS) {
+          this.managedRevokeActions.delete(pending.actionId)
+          this.managedRevokes.delete(stateKey)
+          await this.forgetManagedLink(space.room_id, linkKey)
+          continue
+        }
+      }
+      const actionId = randomUUID()
+      const record: ManagedRevoke = {
+        spaceId: space.room_id,
+        linkKey,
+        target,
+        child,
+        binding,
+        actionId,
+        sentAt: now,
+      }
+      if (pending) this.managedRevokeActions.delete(pending.actionId)
+      this.managedRevokes.set(stateKey, record)
+      this.managedRevokeActions.set(actionId, record)
+      try {
+        await this.deliver(
+          [target],
+          'peer.room.action',
+          {
+            action_id: actionId,
+            room_id: child,
+            host_node_id: target,
+            actor: this.actors[0] ?? 'default',
+            action: 'room.space.revoke',
+            params: { binding_id: binding, space_room_id: space.room_id },
+          } satisfies PeerRoomActionPayload,
+          false,
+        )
+      } catch {
+        // Delivery resumes through the maintenance loop; the 60s lease still lapses.
+      }
+    }
+  }
+
+  /** Drop one managed link from a deleted Space once its unbind attempt is over. */
+  private async forgetManagedLink(spaceId: string, linkKey: string) {
+    await this.locked(spaceId, async () => {
+      const space = this.hosted.get(spaceId)
+      if (!space?.deleted) return
+      const room = structuredClone(space)
+      if (!room.managed_links?.[linkKey]) return
+      delete room.managed_links[linkKey]
+      if (!Object.keys(room.managed_links).length) delete room.managed_links
+      await this.save(room)
+    })
   }
 
   private async saveView(view: RoomView, authoritative = false, notifyAccess = false) {
@@ -2516,6 +2697,18 @@ export class RoomService {
             if (change) await this.snapshots(change.room, change.previous, change.removals)
             return true
           }
+          if (req.action === 'room.space.revoke') {
+            // The deleted Space host is not required to be a room member.
+            const change = await this.applyRemoteSpaceRevoke(from, req)
+            await this.deliver([from], 'peer.room.action_ack', {
+              action_id: req.action_id,
+              room_id: req.room_id,
+              ok: true,
+              result: { binding_id: req.params.binding_id, unbound: true },
+            })
+            if (change) await this.snapshots(change.room, change.previous)
+            return true
+          }
           const outcome = await this.locked(req.room_id, async () => {
             const r = this.host(req.room_id),
               m = this.requireMember(r, from, req.actor),
@@ -2712,6 +2905,29 @@ export class RoomService {
               policy.expires > this.now()
             )
               policy.acknowledged = true
+            return true
+          }
+          const revoke = this.managedRevokeActions.get(actionId)
+          if (revoke) {
+            if (from !== revoke.target || p.room_id !== revoke.child) return false
+            const terminal =
+              p.ok ||
+              ['invalid_space_binding', 'room_deleted', 'room_not_found'].includes(
+                String(p.error_code),
+              )
+            // A transient failure keeps the pending revoke for the next retry.
+            if (!terminal) return true
+            this.managedRevokeActions.delete(actionId)
+            this.managedRevokes.delete(`${revoke.spaceId}/${revoke.linkKey}`)
+            await this.locked(revoke.spaceId, async () => {
+              const space = this.hosted.get(revoke.spaceId)
+              if (!space?.deleted) return
+              const room = structuredClone(space)
+              if (!room.managed_links?.[revoke.linkKey]) return
+              delete room.managed_links[revoke.linkKey]
+              if (!Object.keys(room.managed_links).length) delete room.managed_links
+              await this.save(room)
+            })
             return true
           }
           const op = this.pending.get(actionId)

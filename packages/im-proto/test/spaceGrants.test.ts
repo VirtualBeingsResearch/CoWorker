@@ -1056,3 +1056,353 @@ describe('same-host Space grants', () => {
     })
   })
 })
+
+describe('Space deletion lifecycle', () => {
+  /** Bind a cross-host child room that the Space owner owns on another host. */
+  async function jointChild(f: Awaited<ReturnType<typeof fixture>>) {
+    const child = f.connect(
+      await createImNodeIdentity({
+        actors: [ACTOR],
+        capabilities: { host: true, relay: false, participant: true },
+      }),
+    )
+    const childHost = f.id(child)
+    const joint = 'joint'
+    expect(
+      await f.host.rooms.createOnRemote(
+        { room_id: joint, host_node_id: childHost, kind: 'group', name: 'Joint', actor: ACTOR },
+        750,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    const bound = await f.host.rooms.action(
+      {
+        room_id: joint,
+        host_node_id: childHost,
+        actor: ACTOR,
+        action: 'room.space.bind',
+        params: { space_room_id: SPACE, space_host_node_id: f.hostId },
+      },
+      750,
+    )
+    expect(bound).toMatchObject({ status: 'accepted', result: { binding_id: expect.any(String) } })
+    const binding_id = (bound.result as Record<string, unknown>)['binding_id'] as string
+    const link = { room_id: joint, host_node_id: childHost, name: 'Joint', kind: 'group' }
+    expect(await f.action('space.room.attach', link)).toMatchObject({ status: 'accepted' })
+    expect(await f.action('space.room.manage', { ...link, binding_id })).toMatchObject({
+      status: 'accepted',
+    })
+    const jointView = (peer: typeof f.host) => peer.rooms.peek(joint, childHost, ACTOR)
+    // The policy grant reached the child host, so Space members are enrolled.
+    expect(jointView(f.alice)).toMatchObject({ space_access_expires_at: expect.any(Number) })
+    return { child, childHost, binding_id, link, jointView }
+  }
+
+  it('cascades same-host child deletion to members owned by another admin and revokes pending invites', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    await f.invite(f.alice)
+    await f.accept(f.alice)
+    expect(
+      await f.action('space.members.set_role', { member_id: f.memberId(f.alice), role: 'admin' }),
+    ).toMatchObject({ status: 'accepted' })
+    // The child room is owned by Alice, not by the Space owner.
+    expect(
+      await f.alice.rooms.createOnRemote(
+        { room_id: CHILD, host_node_id: f.hostId, kind: 'group', name: 'Planning', actor: ACTOR },
+        750,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    expect(
+      await f.action(
+        'space.room.attach',
+        { room_id: CHILD, kind: 'group', name: 'Planning' },
+        SPACE,
+        f.alice,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    await f.invite(f.bob)
+    await f.accept(f.bob)
+    // A child invitation that is never accepted must not survive the Space.
+    expect(await f.invite(f.bob, CHILD)).toMatchObject({ status: 'accepted' })
+    // The invite reply precedes the child snapshot, so settle one action delivery first.
+    expect(f.peek(f.bob, CHILD)).toBeDefined()
+    const ticket = f.bob.rooms
+      .peekInvites(ACTOR)
+      .find((entry) => entry.ticket.room_id === CHILD)!.ticket
+
+    expect(await f.action('space.delete', {})).toMatchObject({ status: 'accepted' })
+    for (const peer of [f.alice, f.bob]) {
+      expect(f.peek(peer, CHILD)).toBeUndefined()
+      expect(f.peek(peer, SPACE)).toBeUndefined()
+    }
+    expect(await f.host.rooms.listHosted()).toEqual([])
+    expect(await f.post('gone', f.host, CHILD)).toMatchObject({ status: 'rejected' })
+    expect(await f.bob.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 750)).toMatchObject({
+      status: 'pending_join',
+    })
+    expect(f.peek(f.bob, CHILD)).toBeUndefined()
+  })
+
+  it('deletes same-host children and unbinds the cross-host child only when the last member leaves', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    for (const peer of [f.alice, f.bob]) {
+      await f.invite(peer)
+      await f.accept(peer)
+    }
+    expect(
+      await f.action('space.room.create', { room_id: CHILD, kind: 'group', name: 'Planning' }),
+    ).toMatchObject({ status: 'accepted' })
+    await f.host.rooms.create({
+      kind: 'group',
+      room_id: CHILD,
+      name: 'Planning',
+      actor: ACTOR,
+      parent_space: { room_id: SPACE, host_node_id: f.hostId },
+    })
+    const { child, childHost, jointView } = await jointChild(f)
+
+    // A non-last member leaving keeps the Space, its children and its links.
+    expect(await f.action('space.leave', {}, SPACE, f.alice)).toMatchObject({ status: 'accepted' })
+    expect(f.peek(f.alice, SPACE)).toBeUndefined()
+    expect(f.peek(f.bob, SPACE)).toBeDefined()
+    expect(f.peek(f.bob, CHILD)).toBeDefined()
+    expect(jointView(f.alice)).toBeUndefined()
+    expect(jointView(f.bob)).toBeDefined()
+    expect((await f.host.rooms.listHosted()).map((room) => room.room_id).sort()).toEqual([
+      CHILD,
+      SPACE,
+    ])
+
+    expect(await f.action('space.leave', {}, SPACE, f.bob)).toMatchObject({ status: 'accepted' })
+    // The owner is now the last member; leaving destroys the Space.
+    expect(await f.action('space.leave', {})).toMatchObject({ status: 'accepted' })
+    expect(f.peek(f.bob, CHILD)).toBeUndefined()
+    expect(await f.host.rooms.listHosted()).toEqual([])
+
+    // The cross-host child was unbound at once, never deleted, without the lease wait.
+    expect(jointView(f.alice)).toBeUndefined()
+    expect(jointView(f.bob)).toBeUndefined()
+    expect((await child.rooms.listHosted()).map((room) => room.room_id)).toEqual(['joint'])
+    expect(await child.rooms.authorizeActor('joint', f.id(f.alice), ACTOR)).toBe(false)
+    const ownerView = f.host.rooms.peek('joint', childHost, ACTOR)
+    expect(ownerView).toMatchObject({ role: 'owner', member_count: 1 })
+    expect(ownerView?.parent_space).toBeUndefined()
+    expect(ownerView?.space_access_expires_at).toBeUndefined()
+    // The owner regains full management without waiting for the lease to lapse.
+    expect(
+      await f.host.rooms.issueInvite(
+        {
+          room_id: 'joint',
+          host_node_id: childHost,
+          actor: ACTOR,
+          target_node_id: f.id(f.alice),
+          target_actor: ACTOR,
+        },
+        750,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    const revokes = () =>
+      f.outbound.filter(
+        ({ to, envelope }) =>
+          to === childHost &&
+          envelope.type === 'peer.room.action' &&
+          (envelope.payload as { action?: string }).action === 'room.space.revoke',
+      ).length
+    const sent = revokes()
+    await f.host.rooms.retryPendingJoins()
+    expect(revokes()).toBe(sent)
+  })
+
+  it('rejects forged or mismatched room.space.revoke requests without touching the binding', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    for (const peer of [f.alice, f.bob]) {
+      await f.invite(peer)
+      await f.accept(peer)
+    }
+    const { child, childHost, jointView } = await jointChild(f)
+    const template = f.outbound.find(
+      ({ envelope }) =>
+        envelope.type === 'peer.room.action' &&
+        (envelope.payload as { action?: string }).action === 'room.space.policy',
+    )!.envelope
+    const binding = (
+      (template.payload as Record<string, unknown>).params as Record<string, unknown>
+    ).binding_id as string
+    const forge = async (forger: typeof f.host, params: Record<string, unknown>) => {
+      const envelope = await signEnvelope(
+        {
+          protocol_version: 1,
+          from_node_id: f.id(forger),
+          event_id: createPeerEventId(),
+          timestamp: template.timestamp,
+          type: 'peer.room.action' as PeerEventType,
+          payload: {
+            action_id: randomUUID(),
+            room_id: 'joint',
+            host_node_id: childHost,
+            actor: ACTOR,
+            action: 'room.space.revoke',
+            params,
+          },
+        },
+        forger.identity,
+      )
+      const before = f.outbound.length
+      await child.rooms.receive(validatePeerEnvelope(envelope))
+      expect(f.outbound.at(-1)?.envelope.payload).toMatchObject({
+        ok: false,
+        error_code: 'invalid_space_binding',
+      })
+      expect(f.outbound.length).toBe(before + 1)
+    }
+    // A node that is not the bound Space host may never revoke.
+    await forge(f.bob, { binding_id: binding, space_room_id: SPACE })
+    // The real Space host cannot revoke with a stale or foreign binding id.
+    await forge(f.host, { binding_id: randomUUID(), space_room_id: SPACE })
+    // Nor with a different Space room id.
+    await forge(f.host, { binding_id: binding, space_room_id: 'other' })
+    expect(jointView(f.alice)).toMatchObject({ space_access_expires_at: expect.any(Number) })
+    expect((await child.rooms.listHosted()).map((room) => room.room_id)).toEqual(['joint'])
+  })
+
+  it('keeps unbound external links running and completes their peers without modification', async () => {
+    const f = await fixture()
+    const external = f.connect(
+      await createImNodeIdentity({
+        actors: [ACTOR],
+        capabilities: { host: true, relay: false, participant: true },
+      }),
+    )
+    await external.rooms.create({ kind: 'group', room_id: 'ext', name: 'External', actor: ACTOR })
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    await f.invite(f.alice)
+    await f.accept(f.alice)
+    expect(
+      await f.action('space.room.attach', {
+        room_id: 'ext',
+        host_node_id: f.id(external),
+        name: 'External',
+        kind: 'group',
+      }),
+    ).toMatchObject({ status: 'accepted' })
+    expect(await f.action('space.delete', {})).toMatchObject({ status: 'accepted' })
+    // The externally hosted room keeps its members and keeps working.
+    expect((await external.rooms.listHosted()).map((room) => room.room_id)).toEqual(['ext'])
+    expect(
+      await external.rooms.post(
+        {
+          room_id: 'ext',
+          host_node_id: f.id(external),
+          speaker_actor: ACTOR,
+          speaker_name: 'Owner',
+          content: 'still independent',
+          client_msg_id: randomUUID(),
+        },
+        750,
+      ),
+    ).toMatchObject({ status: 'accepted', seq: 1 })
+    expect(
+      f.outbound.some(
+        ({ envelope }) => (envelope.payload as { action?: string }).action === 'room.space.revoke',
+      ),
+    ).toBe(false)
+  })
+
+  it('keeps deleting the Space while a managed child host is unreachable and falls back to the lease', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    for (const peer of [f.alice, f.bob]) {
+      await f.invite(peer)
+      await f.accept(peer)
+    }
+    const { childHost, jointView } = await jointChild(f)
+    f.partition((from, to) => from === f.hostId && to === childHost)
+    expect(await f.action('space.delete', {})).toMatchObject({ status: 'accepted' })
+    // Deletion is not blocked by the unreachable child host.
+    expect(jointView(f.alice)).toBeDefined()
+    f.advance(5_000) // past the retry cooldown, still partitioned
+    await f.host.rooms.retryPendingJoins()
+    expect(jointView(f.alice)).toBeDefined()
+    f.advance(60_000) // beyond the Space's own lease window: stop retrying
+    await f.host.rooms.retryPendingJoins()
+    f.partition()
+    // The 60-second grant lease lapsed on the child host as the fallback.
+    expect(jointView(f.alice)).toBeUndefined()
+    const revokes = () =>
+      f.outbound.filter(
+        ({ to, envelope }) =>
+          to === childHost &&
+          envelope.type === 'peer.room.action' &&
+          (envelope.payload as { action?: string }).action === 'room.space.revoke',
+      ).length
+    const sent = revokes()
+    await f.host.rooms.retryPendingJoins()
+    expect(revokes()).toBe(sent)
+  })
+
+  it('completes an interrupted deletion on restart for same-host children and cross-host links', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    for (const peer of [f.alice, f.bob]) {
+      await f.invite(peer)
+      await f.accept(peer)
+    }
+    expect(
+      await f.action('space.room.create', { room_id: CHILD, kind: 'group', name: 'Planning' }),
+    ).toMatchObject({ status: 'accepted' })
+    await f.host.rooms.create({
+      kind: 'group',
+      room_id: CHILD,
+      name: 'Planning',
+      actor: ACTOR,
+      parent_space: { room_id: SPACE, host_node_id: f.hostId },
+    })
+    const { child, childHost, jointView } = await jointChild(f)
+    expect(f.peek(f.bob, CHILD)).toBeDefined()
+
+    // Fail the child's persistence so the Space is stored deleted while the child is not.
+    const hostStorage = f.storage.get(f.hostId)!
+    const persist = hostStorage.set.bind(hostStorage)
+    const fault = vi.spyOn(hostStorage, 'set').mockImplementation(async (key, value, options) => {
+      if (key === `rooms:v1:host:${CHILD}`) throw new Error('child write unavailable')
+      return persist(key, value, options)
+    })
+    try {
+      expect(await f.action('space.delete', {})).toMatchObject({
+        status: 'rejected',
+        error_code: 'upstream_unreachable',
+      })
+    } finally {
+      fault.mockRestore()
+    }
+    expect(f.peek(f.bob, CHILD)).toBeDefined()
+
+    const restored = f.connect(f.host.identity)
+    await restored.rooms.hydrate()
+    // The restart completed the same-host cascade…
+    expect(f.peek(f.bob, CHILD)).toBeUndefined()
+    expect((await restored.rooms.listHosted()).map((room) => room.room_id)).toEqual([])
+    // …and re-sent the pending cross-host unbind.
+    expect(jointView(f.alice)).toBeUndefined()
+    expect((await child.rooms.listHosted()).map((room) => room.room_id)).toEqual(['joint'])
+    expect(await child.rooms.authorizeActor('joint', f.id(f.alice), ACTOR)).toBe(false)
+    expect(f.id(child)).toBe(childHost)
+  })
+
+  it('revokes pending invitations when a plain room loses its last member', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'group', room_id: 'plain', name: 'Plain', actor: ACTOR })
+    expect(await f.invite(f.alice, 'plain')).toMatchObject({ status: 'accepted' })
+    const ticket = f.alice.rooms
+      .peekInvites(ACTOR)
+      .find((entry) => entry.ticket.room_id === 'plain')!.ticket
+    expect(await f.action('room.delete', {}, 'plain')).toMatchObject({ status: 'accepted' })
+    // The response can no longer be confirmed by the deleted room, so nobody joins.
+    expect(await f.alice.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 750)).toMatchObject(
+      { status: 'pending_join' },
+    )
+    expect(f.alice.rooms.peek('plain', f.hostId, ACTOR)).toBeUndefined()
+  })
+})

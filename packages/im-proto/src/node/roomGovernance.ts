@@ -29,6 +29,12 @@ function isMemberId(value: unknown): value is string {
   }
 }
 
+/** Finalize a deleted room: pending invites cannot outlive it, nor can stale policy revocations. */
+function destroy(room: RoomRecord): void {
+  room.deleted = true
+  for (const invite of room.invites) if (invite.status === 'pending') invite.status = 'revoked'
+  delete room.managed_policy_revocations
+}
 export function roomActions(v: RoomView): string[] {
   const space = v.kind === 'space',
     admin = v.role !== 'member',
@@ -351,12 +357,12 @@ export function applyGovernance(
     case 'room.leave':
       requireRoom(!owner || room.members.length === 1, 'transfer_owner_first')
       room.members = room.members.filter((m) => m.member_id !== member.member_id)
-      if (!room.members.length) room.deleted = true
+      if (!room.members.length) destroy(room)
       break
     case 'space.delete':
     case 'room.delete':
       requireRoom(owner, 'forbidden')
-      room.deleted = true
+      destroy(room)
       room.members = []
       break
     case 'space.transfer_owner':
