@@ -51,13 +51,18 @@ import {
   type RoomView,
 } from './roomState.js'
 export { roomActions } from './roomGovernance.js'
-export { RoomError } from './roomState.js'
+export { RoomError, memberId } from './roomState.js'
 export type {
   RoomView,
   RoomMessage,
   SpaceChild,
   CreateActorRoom,
   ActorMember,
+  RoomRecord,
+  RoomInfo,
+  RoomTag,
+  RoomKind,
+  MemberRole,
 } from './roomState.js'
 
 const DAY = 86400000
@@ -177,6 +182,18 @@ export interface RoomServiceOptions {
   rehomeMigrationAttachments?: boolean
   /** Allow the verified migration notice to supply a room-scoped counterpart identity. */
   enableMigrationRelayIdentity?: boolean
+  /** Read-only notifications for an embedding that derives its own state from a hosted Space. */
+  lifecycle?: SpaceLifecycleHooks
+}
+/**
+ * Observes a persisted change of a hosted Space (`RoomRecord(kind = 'space')`). A hook only
+ * learns what changed after the write is durable: it cannot alter the Space, and a hook that
+ * fails never fails the room write it describes.
+ */
+export interface SpaceLifecycleHooks {
+  onSpaceStateChanged?(spaceId: string, roomStateVersion: number): void | Promise<void>
+  onSpaceTagDeleted?(spaceId: string, tagId: string): void | Promise<void>
+  onSpaceMemberRemoved?(spaceId: string, member_id: string): void | Promise<void>
 }
 export interface RoomInvite {
   ticket: SignedInviteTicket
@@ -406,6 +423,29 @@ export class RoomService {
     await this.persistSpaceState(key, room, events)
     this.hosted.set(room.room_id, room)
     await this.stageSpaceAccessNotices(key, room, events)
+    await this.notifySpaceLifecycle(previous, room)
+  }
+
+  /** Tells the embedding's hooks what a persisted Space write removed or changed. */
+  private async notifySpaceLifecycle(previous: RoomRecord | undefined, room: RoomRecord) {
+    const hooks = this.options.lifecycle
+    if (!hooks || room.kind !== 'space') return
+    const notify = async (call: () => void | Promise<void>) => {
+      try {
+        await call()
+      } catch {
+        // The Space write is already durable; the embedding's failure is not its concern.
+      }
+    }
+    if (previous?.kind === 'space') {
+      for (const tag of previous.tags)
+        if (!room.tags.some((current) => current.tag_id === tag.tag_id))
+          await notify(() => hooks.onSpaceTagDeleted?.(room.room_id, tag.tag_id))
+      for (const member of previous.members)
+        if (!room.members.some((current) => current.member_id === member.member_id))
+          await notify(() => hooks.onSpaceMemberRemoved?.(room.room_id, member.member_id))
+    }
+    await notify(() => hooks.onSpaceStateChanged?.(room.room_id, room.room_state_version))
   }
 
   private async persistSpaceState(key: string, state: RoomRecord | RoomView, events: NodeEvent[]) {
@@ -462,6 +502,15 @@ export class RoomService {
     const room = this.hosted.get(id)
     requireRoom(room, 'room_not_found')
     return structuredClone(room)
+  }
+  /** A detached copy of one locally hosted record, for an embedding that only reads it. */
+  hostedRoom(id: string): RoomRecord | undefined {
+    const room = this.hosted.get(id)
+    return room && structuredClone(room)
+  }
+  /** The state version of one locally hosted record, without copying it. */
+  hostedRoomVersion(id: string): number | undefined {
+    return this.hosted.get(id)?.room_state_version
   }
   private managedChild(room: RoomRecord) {
     return room.kind !== 'space' && room.parent_space?.host_node_id === this.node

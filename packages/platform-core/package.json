@@ -1,0 +1,38 @@
+{
+  "name": "@coworker/platform-core",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "description": "Kernel of the federated human-agent collaboration platform: identity, permissions, canonical object URIs and module contracts.",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./oidc": {
+      "types": "./dist/auth/oidc/index.d.ts",
+      "import": "./dist/auth/oidc/index.js"
+    },
+    "./oauth-client": {
+      "types": "./dist/auth/oauth-client.d.ts",
+      "import": "./dist/auth/oauth-client.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@coworker/i18n": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "@virtualbeings/im-proto": "workspace:*",
+    "hono": "^4.7.10",
+    "jose": "^6.0.10",
+    "oidc-provider": "^9.16.1",
+    "openid-client": "^6.3.2"
+  },
+  "devDependencies": {
+    "@types/oidc-provider": "^9.16.1"
+  }
+}

@@ -1,0 +1,181 @@
+/**
+ * Decides what an account may do with one object of a Space.
+ *
+ * The decision is the same for every account. `AccountKind` is never read here:
+ * a human and an agent with the same role and Tags get the same answer.
+ */
+import type { ActorContext } from '../account.js'
+import {
+  PERMISSION_LEVELS,
+  findSpaceMember,
+  inheritFromContainer,
+  isGrantActive,
+  matchesContainerAccessTags,
+  permissionImplies,
+  type ObjectGrant,
+  type PermissionContainer,
+  type PermissionLevel,
+  type SpaceMemberSnapshot,
+  type SpaceSnapshot,
+} from './model.js'
+
+export interface EvaluationInput {
+  actor: ActorContext
+  space: SpaceSnapshot
+  container: PermissionContainer
+  /**
+   * The object and its parents, nearest first, as in `document → parent
+   * document → collection`. Defaults to the container alone.
+   */
+  object_chain?: readonly string[]
+  /** Every grant of the Space; the ones that apply are selected below. */
+  grants: readonly ObjectGrant[]
+  required: PermissionLevel
+  now?: number
+  /** Replaces the lookup of the actor in the Space, for a what-if preview. */
+  member?: SpaceMemberSnapshot
+}
+
+/**
+ * The grants that apply to an object: the unexpired ones on the nearest object
+ * of its chain that has any. A grant on a collection therefore reaches every
+ * document inside it that carries no grant of its own.
+ */
+export function collectActiveGrants(
+  chain: readonly string[],
+  grants: readonly ObjectGrant[],
+  now = Date.now(),
+): ObjectGrant[] {
+  const layers = new Map<string, ObjectGrant[]>()
+  for (const grant of grants) {
+    if (!isGrantActive(grant, now)) continue
+    layers.set(grant.object_uri, [...(layers.get(grant.object_uri) ?? []), grant])
+  }
+  for (const uri of chain) {
+    const layer = layers.get(uri)
+    if (layer?.length) return layer
+  }
+  return []
+}
+
+/** The levels the grants name the caller in, whether by account, by Tag or by share link. */
+export function matchGrantsForActor(
+  grants: readonly ObjectGrant[],
+  actor: Pick<ActorContext, 'account_id' | 'public_links'>,
+  tagIds: readonly string[],
+): PermissionLevel[] {
+  const levels: PermissionLevel[] = []
+  for (const grant of grants) {
+    const named =
+      (grant.principal_type === 'account' && grant.principal_id === actor.account_id) ||
+      (grant.principal_type === 'tag' && tagIds.includes(grant.principal_id)) ||
+      (grant.principal_type === 'public_link' && actor.public_links?.includes(grant.principal_id))
+    if (named) levels.push(grant.permission)
+  }
+  return levels
+}
+
+/**
+ * The levels the actor holds here. Each is enough on its own: `edit` covers
+ * `suggest`, `comment` and `view`. An empty set means the object is invisible.
+ */
+export function effectivePermissions(input: EvaluationInput): Set<PermissionLevel> {
+  const member = input.member ?? findSpaceMember(input.space, input.actor)
+  const held = new Set<PermissionLevel>()
+
+  // 1. The Owner is never shut out: the Space must always stay governable.
+  if (member?.role === 'owner') return new Set<PermissionLevel>(['admin'])
+
+  // The object and its parents, nearest first, end with the container itself:
+  // an entry on the container reaches every object inside it that has none.
+  const chain = [...new Set([...(input.object_chain ?? []), input.container.uri])]
+  const grants = collectActiveGrants(chain, input.grants, input.now)
+  const explicit = matchGrantsForActor(grants, input.actor, member?.tag_ids ?? [])
+
+  // 2. A `restrict` entry cuts the inheritance on this object. Only what is
+  //    written for the caller applies, and it applies to an admin as well.
+  if (grants.some((grant) => grant.override_mode === 'restrict')) return new Set(explicit)
+
+  // 3. Without a restriction an admin has every capability.
+  if (member?.role === 'admin') return new Set<PermissionLevel>(['admin'])
+
+  // 4. A member inherits from the container rule. A caller outside the Space
+  //    inherits nothing and has only what a grant gives.
+  if (member)
+    for (const level of inheritFromContainer(input.container, member.tag_ids)) held.add(level)
+  for (const level of explicit) held.add(level)
+  return held
+}
+
+/** Whether the actor may perform an action that needs `required`. */
+export function evaluatePermission(input: EvaluationInput): boolean {
+  for (const level of effectivePermissions(input))
+    if (permissionImplies(level, input.required)) return true
+  return false
+}
+
+/** Whether the actor can see the object at all. */
+export function canSee(input: Omit<EvaluationInput, 'required'>): boolean {
+  return evaluatePermission({ ...input, required: 'view' })
+}
+
+export interface PreviewResource {
+  uri: string
+  container: PermissionContainer
+}
+
+export interface PreviewEntry {
+  uri: string
+  visible: boolean
+  /** The levels the member would hold, from `view` to `admin`. */
+  permissions: PermissionLevel[]
+}
+
+/**
+ * What a member holding exactly `tagIds` would see and could do in each
+ * resource. It runs the same decision as a real request, so the answer is what
+ * that member later gets. Only a Space owner or admin may ask for it.
+ */
+export function previewByTags(
+  space: SpaceSnapshot,
+  tagIds: readonly string[],
+  resources: readonly PreviewResource[],
+  grants: readonly ObjectGrant[] = [],
+  now = Date.now(),
+): PreviewEntry[] {
+  const entries = resources.map((resource) => {
+    const held = effectivePermissions({
+      actor: { account_id: 'preview', home_platform_node_id: 'preview', kind: 'human' },
+      space,
+      container: resource.container,
+      object_chain: resource.uri === resource.container.uri ? undefined : [resource.uri],
+      grants,
+      required: 'view',
+      member: {
+        member_id: 'preview',
+        actor: 'preview',
+        node_id: 'preview',
+        role: 'member',
+        tag_ids: tagIds,
+      },
+      now,
+    })
+    // A held level covers those below it: holding `edit` means the object can be seen.
+    const visible = [...held].some((level) => permissionImplies(level, 'view'))
+    return {
+      uri: resource.uri,
+      visible,
+      permissions: PERMISSION_LEVELS.filter((level) => held.has(level)),
+    }
+  })
+  // The `im-proto` child rooms follow the visibility rule the Space states for them.
+  for (const child of space.children) {
+    const visible = matchesContainerAccessTags(child.access_tags, child.tag_match_mode, tagIds)
+    entries.push({
+      uri: `obj:im:${space.space_id}:${child.room_id}`,
+      visible,
+      permissions: visible ? ['view'] : [],
+    })
+  }
+  return entries
+}
