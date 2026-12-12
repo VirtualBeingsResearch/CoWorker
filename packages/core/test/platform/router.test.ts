@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { tr, withLocale } from '@coworker/i18n'
+import { parse } from 'yaml'
 import {
   PlatformRefused,
   PlatformRouter,
@@ -205,7 +206,35 @@ describe('help', () => {
 })
 
 describe('a projection', () => {
-  const DOC = { module: 'doc', uri: 'obj:doc:spc_1:doc_1', version: 2, markdown: '# Title\n\nBody' }
+  /** A document as the platform answers `doc.read`: what it keeps of the document, and the document itself. */
+  const DOC = {
+    object_uri: 'obj:doc:spc_1:doc_1',
+    module: 'doc',
+    version: 2,
+    etag: 'v2',
+    frontmatter: {
+      uri: 'obj:doc:spc_1:doc_1',
+      title: 'Title',
+      version: 2,
+      kind: 'page',
+      collection_id: null,
+      access_tags: [],
+    },
+    body_markdown: '<!-- blk:blk_1 -->\n# Title\n\nBody',
+    mode: 'full',
+    truncated: false,
+    total_chars: 29,
+  }
+  const FRONT = [
+    '---',
+    'uri: obj:doc:spc_1:doc_1',
+    'title: Title',
+    'version: 2',
+    'kind: page',
+    'access_tags: []',
+    '---',
+  ].join('\n')
+  const BODY = '<!-- blk:blk_1 -->\n# Title\n\nBody'
   const ADDRESS = ask('obj:doc:spc_1:doc_1', undefined, 'main')
   const notes = (module: string): string =>
     withLocale('en', () => tr(`platform.projection_intro.${module}`))
@@ -214,8 +243,8 @@ describe('a projection', () => {
     const intros = new ProjectionIntros()
     const { router } = routerOf(() => DOC, intros)
     const first = await say(router, ADDRESS)
-    expect(first).toBe(`${notes('doc')}\n\n# Title\n\nBody`)
-    expect(await say(router, ADDRESS)).toBe('# Title\n\nBody')
+    expect(first).toBe(`${notes('doc')}\n\n${FRONT}\n\n${BODY}`)
+    expect(await say(router, ADDRESS)).toBe(`${FRONT}\n\n${BODY}`)
   })
 
   it('is read by each context on its own', async () => {
@@ -237,7 +266,12 @@ describe('a projection', () => {
 
   it('has the notes of its own module, and of a module alone', async () => {
     const { router } = routerOf(
-      (call) => ({ module: call.target.split(':')[1], markdown: 'text' }),
+      (call) => ({
+        module: call.target.split(':')[1],
+        frontmatter: {},
+        body_markdown: 'text',
+        truncated: false,
+      }),
       new ProjectionIntros(),
     )
     expect(await say(router, ADDRESS)).toBe(`${notes('doc')}\n\ntext`)
@@ -249,27 +283,72 @@ describe('a projection', () => {
     )
   })
 
-  it('shows its markdown, or its content, or its text, and otherwise what was answered', async () => {
-    const { router } = routerOf(
-      (call) =>
-        call.target.includes(':doc:')
-          ? { module: 'doc', markdown: 'the markdown', content: 'the content' }
-          : call.target.includes(':work:')
-            ? { module: 'work', content: 'the content' }
-            : { module: 'drive', version: 4 },
-      new ProjectionIntros(),
-    )
-    expect(await say(router, ADDRESS)).toContain('the markdown')
-    const work = await say(router, ask('obj:work:spc_1:wrk_1', undefined, 'main'))
-    expect(work).toContain('the content')
-    expect(work).not.toContain('markdown')
+  it('is its frontmatter and its body as they are, with nothing of the answer around them', async () => {
+    const kept = {
+      uri: 'obj:doc:spc_1:doc_1',
+      title: 'Release: the plan',
+      tags: ['core', '#核心研发'],
+      open_suggestions: 0,
+      archived: false,
+      'updated-at': '2026-12-11T14:32:00Z',
+      when: '2026-12-11',
+      yes: 'true',
+      note: 'a #note\nand a "quote"',
+      spaced: ' padded ',
+      empty: '',
+      核心研发: '可见',
+      archived_at: null,
+      parent_doc_id: null,
+    }
+    const { router } = routerOf(() => ({ ...DOC, frontmatter: kept }), new ProjectionIntros())
+    const said = await say(router, ADDRESS)
+    const lines = said.split('\n')
+    const from = lines.indexOf('---')
+    const to = lines.lastIndexOf('---')
+    expect(from).toBeGreaterThan(0)
+    // The frontmatter is a block of it above the body, and reads back as what the host wrote.
+    const read = parse(lines.slice(from + 1, to).join('\n')) as Record<string, unknown>
+    expect(read).toEqual({ ...kept, archived_at: undefined, parent_doc_id: undefined })
+    // After the frontmatter there is the body and nothing else.
+    const after = said.slice(said.lastIndexOf('\n---\n') + 5).replace(/^\n/, '')
+    expect(after.startsWith(BODY)).toBe(true)
+    // The body is the Markdown itself — not a string inside a document of JSON — and nothing else of the answer is in it.
+    for (const notSaid of ['body_markdown', 'object_uri', '"etag"', '"module"', 'total_chars'])
+      expect(said).not.toContain(notSaid)
+    expect(after).not.toContain('\\n')
+  })
+
+  it('is said as it was answered, when what names a module is not a projection', async () => {
+    const { router } = routerOf(() => ({ module: 'drive', version: 4 }), new ProjectionIntros())
     expect(await say(router, ask('obj:drive:spc_1:nd_1', undefined, 'main'))).toBe(
       `${notes('drive')}\n\n{\n  "module": "drive",\n  "version": 4\n}`,
     )
   })
 
+  it('says where the rest of a body is read from, when the host cut it', async () => {
+    const body = 'x'.repeat(3000)
+    const { router } = routerOf(
+      () => ({
+        ...DOC,
+        frontmatter: {},
+        body_markdown: body,
+        truncated: true,
+        total_chars: 9000,
+        next_offset: 3000,
+      }),
+      new ProjectionIntros(),
+    )
+    const more = withLocale('en', () =>
+      tr('platform.projection.more', { total: '9000', shown: '3000', offset: '3000' }),
+    )
+    expect(await say(router, ADDRESS)).toBe(`${notes('doc')}\n\n${body}\n\n${more}`)
+  })
+
   it('is not paged in characters, but cut where a response ends, and says to page it as the platform does', async () => {
-    const { router } = routerOf(() => ({ module: 'doc', markdown: 'x'.repeat(40_000) }))
+    const { router } = routerOf(
+      () => ({ ...DOC, frontmatter: {}, body_markdown: 'x'.repeat(40_000) }),
+      new ProjectionIntros(),
+    )
     const said = await say(router, ADDRESS)
     const whole = `${notes('doc')}\n\n${'x'.repeat(40_000)}`
     expect(said).toBe(

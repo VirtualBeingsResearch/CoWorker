@@ -84,6 +84,9 @@ im = '''[投影说明 · 房间历史投影 (im)]
 drive = '''[投影说明 · 资产文件 (drive)]
 - Frontmatter 提供文件名、MIME、版本与 `sha256` 校验值；文本/代码/配置类文件按 `offset`/`limit` 分页输出正文片段，二进制文件仅展示元数据与引用位置。'''
 
+[platform.projection]
+more = "（投影被宿主截断：正文共 {{total}} 字符，此处为前 {{shown}} 字符；继续读取请传 offset={{offset}}。）"
+
 [platform.inbound]
 work_assigned = "[工作项指派 | {{time}}] {{actor}} 将 {{item_key}}（「{{title}}」，{{priority}}）指派给你 · 地址：{{uri}}"
 mentioned = "[提及 | {{time}}] {{actor}} 在 {{object_title}}（{{uri}}）提及了你：{{excerpt}}"

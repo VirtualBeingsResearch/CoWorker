@@ -84,6 +84,9 @@ im = '''[Projection notes · Room history projection (im)]
 drive = '''[Projection notes · Asset file (drive)]
 - The frontmatter gives the file name, MIME type, version, and `sha256` checksum; text/code/config files are paged by `offset`/`limit`, while binary files show metadata and reference locations only.'''
 
+[platform.projection]
+more = "(The host cut this projection: the body is {{total}} characters, and the first {{shown}} are here. Read the rest with offset={{offset}}.)"
+
 [platform.inbound]
 work_assigned = "[Work item assigned | {{time}}] {{actor}} assigned you {{item_key}} (“{{title}}”, {{priority}}) · Address: {{uri}}"
 mentioned = "[Mentioned | {{time}}] {{actor}} mentioned you in {{object_title}} ({{uri}}): {{excerpt}}"

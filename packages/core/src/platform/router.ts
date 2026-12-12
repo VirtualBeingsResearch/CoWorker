@@ -197,17 +197,75 @@ function renderHelp(help: unknown, target: string): string {
   return lines.join('\n')
 }
 
-/** A projection, with its notes above it the first time this context reads its module. */
+/**
+ * A string YAML reads back as the same string when it is written bare: no
+ * whitespace or line break anywhere that matters, none of the marks a line of
+ * YAML starts on, nothing in it that ends the value, and neither a number, a
+ * date, nor one of YAML's own words. Anything else is written as JSON writes a
+ * string, which YAML reads the same.
+ */
+const bare = (value: string): boolean =>
+  value !== '' &&
+  !/^[\s\-?:,[\]{}#&*!|>'"%@`]/.test(value) &&
+  !/[\s:]/.test(value.slice(-1)) &&
+  !/[\n\r\t]|: | #/.test(value) &&
+  !/[\u0080-\u009F\u00A0\u1680\u2000-\u200F\u2028-\u202F\u205F\u2060-\u206F\u3000\uFEFF]/.test(
+    value,
+  ) &&
+  !/^(?:true|false|null|yes|no|on|off|~)$/i.test(value) &&
+  !/^[-+.?\d]/.test(value)
+
+/** A value of a projection's frontmatter, as the one line of YAML that holds it. */
+function fieldOf(value: unknown): string | undefined {
+  if (value === null || value === undefined) return undefined
+  if (typeof value === 'string') return bare(value) ? value : JSON.stringify(value)
+  if (typeof value === 'object') return JSON.stringify(value)
+  return typeof value === 'number' || typeof value === 'boolean' ? String(value) : undefined
+}
+
+/**
+ * The frontmatter of a projection as a document keeps its own: a block of it
+ * above the body, one field a line. A list or a record is written as JSON
+ * writes it, which YAML reads the same. Nothing is said of a field that holds
+ * nothing.
+ */
+function frontmatterOf(value: unknown): string {
+  const lines: string[] = []
+  for (const [key, field] of Object.entries(record(value))) {
+    const said = fieldOf(field)
+    if (said !== undefined) lines.push(`${bare(key) ? key : JSON.stringify(key)}: ${said}`)
+  }
+  return lines.length ? `---\n${lines.join('\n')}\n---` : ''
+}
+
+/**
+ * A projection, as the CoWorker reads it: the notes of its module above it the
+ * first time this context reads one; then the object as its host wrote it —
+ * its frontmatter, and its body as Markdown, with nothing escaped or wrapped
+ * around it; and, where the host cut the body, how the rest of it is asked for.
+ */
 function renderProjection(
   result: Record<string, unknown>,
   contextId: string,
   intros: ProjectionIntros,
 ): string {
   const notes = intros.take(contextId, String(result['module']))
-  const body = [result['markdown'], result['content'], result['text']]
-    .map(text)
-    .find((part) => part !== undefined)
-  return [notes, body ?? compact(result)].filter(Boolean).join('\n\n')
+  const body = result['body_markdown']
+  // What says nothing of a body is not a projection, whatever module it names: it is said as it was answered.
+  if (typeof body !== 'string') return [notes, compact(result)].filter(Boolean).join('\n\n')
+  const parts = [notes, frontmatterOf(result['frontmatter']), body].filter(Boolean)
+  if (result['truncated'] === true) {
+    const offset = result['next_offset']
+    parts.push(
+      tr('platform.projection.more', {
+        shown: String(body.length),
+        total: typeof result['total_chars'] === 'number' ? String(result['total_chars']) : '?',
+        // Where the rest is read from is the host's to say; failing that, it is from where the body stopped.
+        offset: typeof offset === 'number' ? String(offset) : String(body.length),
+      }),
+    )
+  }
+  return parts.join('\n\n')
 }
 
 /**
