@@ -288,6 +288,7 @@ describe('the collaboration platform inside the DSH Host', () => {
     const me = await api('GET', '/me')
     expect(me.status).toBe(200)
     expect(me.headers['access-control-allow-origin']).toBe(CLIENT)
+    expect(me.headers['access-control-expose-headers']).toContain('x-space-bundle-sha256')
     expect(JSON.parse(me.text)['account']).toMatchObject({
       account_id: session.account.account_id,
       handle: 'nick',

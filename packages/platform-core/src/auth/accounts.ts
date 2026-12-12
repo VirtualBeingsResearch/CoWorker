@@ -382,7 +382,11 @@ export class AccountService {
   async loginWithExternalIdentity(login: ExternalIdentity): Promise<ExternalLoginResult> {
     this.requireIdentity(login)
     const bound = await this.store.findIdentity(login.issuer, login.subject)
-    if (bound) return { status: 'authenticated', account: await this.resolve(bound.account_id) }
+    if (bound) {
+      const account = await this.resolve(bound.account_id)
+      if (account.status !== 'active') throw new PlatformError('auth_token_family_revoked')
+      return { status: 'authenticated', account }
+    }
 
     const email = emailOf(login.verified_email)
     const sameEmail = email ? await this.store.findIdentitiesByEmail(email) : []

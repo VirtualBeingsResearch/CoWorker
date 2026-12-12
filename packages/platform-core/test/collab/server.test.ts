@@ -291,4 +291,24 @@ describe('the live connection', () => {
     const { editor: again } = await enter('admin', name)
     expect(seenBy(again)).toBe('第一段。还没落盘的。')
   })
+
+  it('indexes object_links backlinks when live Hocuspocus edits mention another object URI', async () => {
+    const targetDoc = await make()
+    const doc = await make()
+    const targetUri = collabDocumentName(SPACE, targetDoc.doc_id)
+    const docUri = collabDocumentName(SPACE, doc.doc_id)
+    const { editor } = await enter('agent', docUri)
+    editor.write((copy) => wordsOf(copy, 0).insert(4, ` 关联 ${targetUri}`))
+    await until(async () => (await h.docs.get(doc.doc_id))!.version === 2)
+    const edges = await h.kernel.graph.graph(SPACE, targetUri, async () => true)
+    expect(edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          direction: 'in',
+          relation: 'mentions',
+          other_uri: docUri,
+        }),
+      ]),
+    )
+  })
 })

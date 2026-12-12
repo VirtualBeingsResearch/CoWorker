@@ -286,6 +286,7 @@ export async function openPlatform(options: OpenPlatformOptions): Promise<Platfo
     ...(options.corsOrigins?.length ? { corsOrigins: options.corsOrigins } : {}),
     ...(options.openSpace ? { openSpace: options.openSpace } : {}),
     ...(options.governSpace ? { governSpace: options.governSpace } : {}),
+    onDeviceRevoked: (deviceId) => attached.disconnectDevice(deviceId),
     onUnexpected: onError,
   })
 

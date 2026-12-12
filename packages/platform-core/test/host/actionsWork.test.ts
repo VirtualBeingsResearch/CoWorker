@@ -657,4 +657,61 @@ describe('what is refused before anything is asked of a module', () => {
       await codeOf(() => run(OTHER, 'obj:work:elsewhere:wrk_01HZX0ELSEWHERE0000000', 'work.read')),
     ).toBe('not_found')
   })
+
+  it('marks view.save as a write action with accurate layout and visibility parameter contracts', async () => {
+    const helpDoc = await help(OTHER, project)
+    const save = helpDoc.actions.find((action) => action.name === 'view.save')
+    expect(save?.writes).toBe(true)
+    expect(save?.params.find((p) => p.name === 'layout')).toMatchObject({
+      type: 'string',
+      values: expect.arrayContaining(['list', 'kanban', 'table', 'timeline']),
+    })
+    expect(save?.params.find((p) => p.name === 'visibility')).toMatchObject({
+      type: 'string',
+      values: ['private', 'space'],
+    })
+  })
+
+  it('rejects cross-target thread_id, run_id, and ext_link_id references with not_found', async () => {
+    const first = await item('First item')
+    const second = await item('Second item')
+    const started = recordOf(
+      await run(OTHER, first.uri, 'work.progress.upsert', { title: 'Run on first' }),
+    )
+    const runId = String(recordOf(started['run'])['run_id'])
+    expect(
+      await codeOf(() =>
+        run(OTHER, second.uri, 'work.progress.upsert', { run_id: runId, summary: 'Wrong item' }),
+      ),
+    ).toBe('not_found')
+
+    const linked = recordOf(
+      await run(OTHER, first.uri, 'work.link.add', {
+        external_ref: 'PR #1',
+        url: 'https://github.com/org/repo/pull/1',
+      }),
+    )
+    const extLinkId = String(linked['ext_link_id'])
+    expect(
+      await codeOf(() => run(OTHER, second.uri, 'work.link.remove', { ext_link_id: extLinkId })),
+    ).toBe('not_found')
+
+    const d1 = await h.platform.modules.doc.docs.create(actor(NICK), {
+      space_id: SPACE,
+      title: 'Doc 1',
+      markdown: 'Body 1',
+    })
+    const d2 = await h.platform.modules.doc.docs.create(actor(NICK), {
+      space_id: SPACE,
+      title: 'Doc 2',
+      markdown: 'Body 2',
+    })
+    const d1Uri = `obj:doc:${SPACE}:${d1.doc_id}`
+    const d2Uri = `obj:doc:${SPACE}:${d2.doc_id}`
+    const commented = recordOf(await run(OTHER, d1Uri, 'doc.comment', { text: 'Hello' }))
+    const threadId = String(recordOf(commented['thread'])['thread_id'])
+    expect(
+      await codeOf(() => run(OTHER, d2Uri, 'doc.comment.resolve', { thread_id: threadId })),
+    ).toBe('not_found')
+  })
 })

@@ -242,6 +242,7 @@ export class LocalPlatformHost {
       path: path.join(options.directory, 'platform.db'),
       blobDir: path.join(options.directory, 'blobs'),
     })
+    let spaces: NodeSpaces | undefined
     let platform: Platform | undefined
     let unfollow: (() => void) | undefined
     let server: Server | undefined
@@ -254,6 +255,7 @@ export class LocalPlatformHost {
         await new Promise<void>((done) => server!.close(() => done()))
       }
       unfollow?.()
+      spaces?.stop()
       await platform?.close().catch(() => undefined)
       await store.close().catch(() => undefined)
     }
@@ -272,7 +274,7 @@ export class LocalPlatformHost {
       opening.actors.readWith(async () =>
         (await accounts.listAccountIds(nodeId)).filter((id) => id !== account.account_id),
       )
-      const spaces = nodeSpaces(
+      spaces = nodeSpaces(
         { rooms: node.rooms(), node_id: nodeId, naming },
         accounts,
         opening.lifecycle,
@@ -361,7 +363,10 @@ export class LocalPlatformHost {
           response.setHeader('vary', 'Origin')
           response.setHeader('access-control-allow-methods', CORS_METHODS)
           response.setHeader('access-control-allow-headers', CORS_HEADERS)
-          response.setHeader('access-control-expose-headers', 'x-request-id, etag')
+          response.setHeader(
+            'access-control-expose-headers',
+            'x-request-id, etag, x-space-bundle-sha256',
+          )
           response.setHeader('access-control-max-age', '600')
         }
         // What a browser asks before it sends a request with a token in it carries no token itself.

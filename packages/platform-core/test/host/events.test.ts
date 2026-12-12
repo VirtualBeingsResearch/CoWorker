@@ -244,6 +244,107 @@ describe('following a Space', () => {
     await new Promise((done) => setTimeout(done, 30))
     expect(member.drain()).toEqual([])
   })
+
+  it('disconnects live event sockets immediately when their device is revoked', async () => {
+    const dev = await h.platform.accounts.registerDevice({
+      account_id: OTHER.account_id,
+      im_node_id: 'im_9xK2mPqR7vLK',
+      device_name: 'Revocable laptop',
+      device_kind: 'dsh_desktop',
+      ed25519_pub: 'A'.repeat(43),
+      x25519_pub: 'B'.repeat(43),
+      enc_key_binding: 'C'.repeat(32),
+    })
+    const devToken = (
+      await h.platform.localJwt!.issueAccessToken(OTHER, { device_id: dev.device_id })
+    ).access_token
+    const { listener, ready } = await Listener.enter(server.url, devToken)
+    expect(ready).toEqual({ type: 'ready', account_id: OTHER.account_id })
+
+    const revokeRes = await h.call('POST', `/platform/v1/me/devices/${dev.device_id}/revoke`, {
+      token: await h.token(OTHER),
+      body: {},
+    })
+    expect(revokeRes.status).toBe(200)
+    expect(await listener.shut()).toEqual({ code: 4401, reason: 'Unauthorized' })
+  })
+
+  it('rechecks live collab connections when space.grant.set writes a grant', async () => {
+    const rechecked: string[] = []
+    const prev = h.platform.modules.doc.docs.live
+    h.platform.modules.doc.docs.live = {
+      onKept: prev?.onKept ?? (() => {}),
+      onDropped: prev?.onDropped ?? (() => {}),
+      onAccessChanged: (spaceId) => {
+        rechecked.push(spaceId)
+        prev?.onAccessChanged(spaceId)
+      },
+    }
+    await h.call('POST', `/platform/v1/spaces/${SPACE}/enable-platform`, {
+      token: await h.token(NICK),
+      body: {},
+    })
+    const doc = await h.platform.modules.doc.docs.create(actor(NICK), {
+      space_id: SPACE,
+      title: 'Restricted doc',
+      markdown: 'Body',
+    })
+    const res = await h.call('POST', `/platform/v1/spaces/${SPACE}/grants`, {
+      token: await h.token(NICK),
+      body: {
+        object_uri: `obj:doc:${SPACE}:${doc.doc_id}`,
+        principal_type: 'account',
+        principal_id: NICK.account_id,
+        permission: 'admin',
+        override_mode: 'restrict',
+      },
+    })
+    expect(res.status).toBe(200)
+    expect(rechecked).toEqual([SPACE])
+  })
+
+  it('pushes space.state_changed and project.updated events to eligible subscribers', async () => {
+    const coreMember = await enter(OTHER)
+    const untagged = await enter(AGENT2)
+    coreMember.send({ type: 'subscribe', space_ids: [SPACE] })
+    untagged.send({ type: 'subscribe', space_ids: [SPACE] })
+    await coreMember.next()
+    await untagged.next()
+
+    // Space-level event (space:<id>) must reach every subscribed member.
+    await h.platform.kernel.events.emit({
+      event_type: 'space.state_changed',
+      actor: actor(NICK),
+      space_id: SPACE,
+      object_uri: `space:${SPACE}`,
+      payload: { action: 'space.tag.create', room_state_version: 2 },
+    })
+    expect(await coreMember.next()).toMatchObject({
+      event_type: 'space.state_changed',
+      object_uri: `space:${SPACE}`,
+    })
+    expect(await untagged.next()).toMatchObject({
+      event_type: 'space.state_changed',
+      object_uri: `space:${SPACE}`,
+    })
+
+    // Project-level event (project:<space>:<id>) must reach coreMember (has tag_core) and NOT untagged.
+    const proj = await h.platform.modules.work.projects.createProject(actor(NICK), {
+      space_id: SPACE,
+      project_key: 'CORE',
+      name: 'Core Only',
+      access_tags: ['tag_core'],
+    })
+    await h.platform.modules.work.projects.updateProject(actor(NICK), proj.project_id, {
+      name: 'Core Only Renamed',
+    })
+    expect(await coreMember.next()).toMatchObject({
+      event_type: 'work.updated',
+      object_uri: `project:${SPACE}:${proj.project_id}`,
+    })
+    await new Promise((done) => setTimeout(done, 30))
+    expect(untagged.drain()).toEqual([])
+  })
 })
 
 describe('a shared port', () => {

@@ -310,6 +310,18 @@ export class DriveService {
     if (!(await this.may(actor, spaceId, nodeId, required))) throw PlatformError.denied(required)
   }
 
+  /** Folder access-control rules are Space-governance policy and require Space admin/owner. */
+  private requireAdmin(actor: ActorContext, space: SpaceSnapshot): void {
+    const held = effectivePermissions({
+      actor,
+      space,
+      container: this.containerOf(null, space.space_id),
+      grants: [],
+      required: 'admin',
+    })
+    if (!held.has('admin')) throw PlatformError.denied('admin')
+  }
+
   /** Reads the rule of a folder as a caller sent it. */
   private readAccess(space: SpaceSnapshot, input: AccessInput) {
     const tag_permissions: Record<string, PermissionLevel> = {}
@@ -368,6 +380,14 @@ export class DriveService {
     await this.need(actor, spaceId, parent ? parent.node_id : null, 'edit')
     const name = readNodeName(input.name)
     await this.free(parent, spaceId, name)
+    const access = this.readAccess(space, input)
+    if (
+      access.access_tags.length > 0 ||
+      access.tag_match_mode !== 'any' ||
+      access.default_member_permission !== 'edit' ||
+      Object.keys(access.tag_permissions).length > 0
+    )
+      this.requireAdmin(actor, space)
     const at = this.now().toISOString()
     const node: DriveNodeRecord = {
       node_id: newDriveNodeId(),
@@ -379,7 +399,7 @@ export class DriveService {
       size_bytes: 0,
       latest_sha256: null,
       version: 1,
-      ...this.readAccess(space, input),
+      ...access,
       search_tokens: searchTokens(name),
       created_by: actor.account_id,
       updated_by: actor.account_id,
@@ -552,32 +572,53 @@ export class DriveService {
     await this.free(parent, spaceId, name)
     const digest = needed(input.sha256, 'sha256', 64).toLowerCase()
     if (!SHA256_PATTERN.test(digest)) throw PlatformError.invalid('sha256', 'not_a_sha256')
+    const sourceUri = optional(input.source_uri, 'source_uri', 256)
+    if (sourceUri) {
+      const parsedSource = parseObjectUri(withoutRoutingHint(sourceUri))
+      if (parsedSource) {
+        if (parsedSource.space_id !== spaceId)
+          throw PlatformError.invalid('source_uri', 'not_in_this_space')
+        if (!(await this.ctx.access.can(actor, sourceUri, 'view').catch(() => false)))
+          throw PlatformError.denied('view')
+      }
+    }
     // Only content the Space already keeps can be made a file of it.
     const blob = (await this.ctx.repos.blobs.stat(spaceId, digest)) ?? null
     if (!blob) throw PlatformError.invalid('sha256', 'not_uploaded')
+    // If existing objects already hold this blob in the Space, the caller must be able to view
+    // at least one holder; otherwise a restricted file's bytes could be copied by guessing its hash.
+    const holders = await this.ctx.db.all(
+      'SELECT object_uri FROM blob_refs WHERE space_id = ? AND sha256 = ?',
+      [spaceId, digest],
+    )
+    if (holders.length > 0) {
+      let readable = false
+      for (const row of holders) {
+        const uri = String(row['object_uri'] ?? '')
+        if (uri && (await this.ctx.access.can(actor, uri, 'view').catch(() => false))) {
+          readable = true
+          break
+        }
+      }
+      if (!readable) throw PlatformError.invalid('sha256', 'not_uploaded')
+    }
     const bytes = await this.ctx.repos.blobs.read(spaceId, digest)
     if (!bytes) throw new PlatformError('internal_error')
     // What is already kept is not sent again, and it is the Space's drive that now holds it.
     this.fitsFile(bytes.byteLength)
     await this.roomFor(spaceId, bytes.byteLength)
-    return this.keep(
-      actor,
-      space,
-      parent,
-      name,
-      bytes,
-      blob.media_type,
-      optional(input.source_uri, 'source_uri', 256),
-    )
+    return this.keep(actor, space, parent, name, bytes, blob.media_type, sourceUri)
   }
 
   /** Gives a file a new version. The versions before it stay, each by the hash of its bytes. */
   async newVersion(
     actor: ActorContext,
     nodeId: string,
-    input: { data: Uint8Array; mime_type?: unknown },
+    input: { space_id?: string; data: Uint8Array; mime_type?: unknown },
   ): Promise<DriveNodeRecord> {
     const node = await this.nodeOf(nodeId)
+    if (input.space_id !== undefined && node.space_id !== input.space_id)
+      throw new PlatformError('not_found')
     await this.need(actor, node.space_id, node.node_id, 'edit')
     if (node.kind !== 'file') throw PlatformError.invalid('node_id', 'not_a_file')
     if (!(input.data instanceof Uint8Array)) throw PlatformError.invalid('data', 'not_bytes')
@@ -646,6 +687,8 @@ export class DriveService {
         throw PlatformError.invalid('parent_id', 'inside_itself')
     }
     const parentId = parent ? parent.node_id : null
+    // Moving a node into another folder requires edit permission on the destination folder as well.
+    if (parentId !== node.parent_id) await this.need(actor, node.space_id, parentId, 'edit')
     // A name is free where the node goes, and only looked for where it does not already stand.
     if (name !== node.name || parentId !== node.parent_id)
       await this.free(parent, node.space_id, name)
@@ -668,6 +711,7 @@ export class DriveService {
               input.tag_permissions === undefined ? node.tag_permissions : input.tag_permissions,
           })
         : null
+    if (rule) this.requireAdmin(actor, space)
     const changed: DriveNodeRecord = {
       ...node,
       name,

@@ -314,6 +314,47 @@ describe('the rule a folder states', () => {
       details: { access_tags: 'unknown_tag' },
     })
   })
+
+  it('requires edit on the destination folder when moving, and admin to set or change folder access rules', async () => {
+    const restricted = await folder('restricted', {
+      access_tags: ['tag_core'],
+      default_member_permission: 'edit',
+    })
+    const open = await folder('open-src')
+    const mine = await h.modules.drive.drive.upload(actor(AGENT2), {
+      space_id: SPACE,
+      parent_id: open.node_id,
+      name: 'mine.txt',
+      data: bytes('hello'),
+    })
+    // AGENT2 has edit on open-src but NO access to restricted: moving into restricted must be denied.
+    expect(
+      await outcome(() =>
+        h.modules.drive.drive.update(actor(AGENT2), mine.node_id, {
+          parent_id: restricted.node_id,
+        }),
+      ),
+    ).toMatchObject({ code: 'permission_denied', details: { action: 'edit' } })
+    expect((await h.kernel.repos.drive.getNode(mine.node_id))?.parent_id).toBe(open.node_id)
+
+    // Non-admin member cannot lock down a folder's access rules on create or update.
+    expect(
+      await outcome(() =>
+        h.modules.drive.drive.createFolder(actor(OTHER), {
+          space_id: SPACE,
+          name: 'locked-by-member',
+          access_tags: ['tag_core'],
+        }),
+      ),
+    ).toMatchObject({ code: 'permission_denied', details: { action: 'admin' } })
+    expect(
+      await outcome(() =>
+        h.modules.drive.drive.update(actor(OTHER), open.node_id, {
+          default_member_permission: 'view',
+        }),
+      ),
+    ).toMatchObject({ code: 'permission_denied', details: { action: 'admin' } })
+  })
 })
 
 describe('how much a Space keeps', () => {
@@ -404,6 +445,39 @@ describe('a file made from what the Space already keeps', () => {
         }),
       ),
     ).toMatchObject({ code: 'invalid_params', details: { sha256: 'not_a_sha256' } })
+  })
+
+  it('refuses archiving a blob held only by an object the caller cannot view, or from an unreadable source_uri', async () => {
+    const secretFolder = await folder('secret', { access_tags: ['tag_core'] })
+    const secretFile = await h.modules.drive.drive.upload(actor(OTHER), {
+      space_id: SPACE,
+      parent_id: secretFolder.node_id,
+      name: 'payroll.txt',
+      data: bytes('top-secret-payroll-bytes'),
+    })
+    // AGENT2 cannot see secretFolder/secretFile, so archiving its sha256 into root must fail.
+    expect(
+      await outcome(() =>
+        h.modules.drive.drive.archiveFromIm(actor(AGENT2), {
+          space_id: SPACE,
+          name: 'stolen.txt',
+          sha256: secretFile.latest_sha256!,
+        }),
+      ),
+    ).toMatchObject({ code: 'invalid_params', details: { sha256: 'not_uploaded' } })
+
+    // Archiving a fresh IM blob while naming an unreadable source_uri (room_core) must be denied.
+    const fresh = await h.kernel.repos.blobs.put(SPACE, bytes('core-only-attachment'), 'text/plain')
+    expect(
+      await outcome(() =>
+        h.modules.drive.drive.archiveFromIm(actor(AGENT2), {
+          space_id: SPACE,
+          name: 'from-core.txt',
+          sha256: fresh.sha256,
+          source_uri: 'obj:im:team:room_core',
+        }),
+      ),
+    ).toMatchObject({ code: 'permission_denied', details: { action: 'view' } })
   })
 })
 

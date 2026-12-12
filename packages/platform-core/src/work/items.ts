@@ -467,7 +467,7 @@ export class WorkItems {
     options: { expected_version?: unknown; force?: unknown; proposal?: Proposal } = {},
   ): Promise<TransitionResult> {
     const item = await this.item(itemId)
-    await this.access.needWith(actor, item, 'edit')
+    await this.access.needWith(actor, item, options.proposal ? 'approve' : 'edit')
     this.checkVersion(item, options.expected_version)
     const project = await this.access.projectOfItem(item)
     const state = this.stateOf(project, status)

@@ -107,6 +107,7 @@ const refusalIn = (req: IncomingMessage, origin: string): string | undefined => 
 interface PendingSignIn {
   slug: string
   uid: string
+  redirect_uri: string
   authorization: PendingAuthorization
   config: client.Configuration
   expires_at: number
@@ -254,6 +255,15 @@ export class SignInPages {
     try {
       const url = new URL(req.url ?? '/', this.options.origin)
       const parts = url.pathname.slice(`${OIDC_ROUTES.interaction}/`.length).split('/')
+      // Static per-provider callback registered with external OAuth/OIDC IdPs:
+      // bridges back into the interaction-scoped path where oidc-provider's cookie is sent.
+      if (
+        req.method === 'GET' &&
+        parts[0] === 'signin' &&
+        parts[2] === 'callback' &&
+        parts.length === 3
+      )
+        return this.bridgeCallback(res, parts[1]!, url)
       const uid = parts[0] ?? ''
       if (req.method === 'GET' && parts.length === 1) return await this.show(req, res, uid)
       // A page of another site is not answered, whatever it posts.
@@ -509,8 +519,9 @@ export class SignInPages {
       this.options.onError?.(error)
       throw new Refused('provider_unreachable')
     }
+    const redirect_uri = `${this.options.origin}${OIDC_ROUTES.interaction}/signin/${encodeURIComponent(slug)}/callback`
     const authorization = await beginAuthorization(config, {
-      redirect_uri: `${this.options.origin}${OIDC_ROUTES.interaction}/${encodeURIComponent(uid)}/signin/${encodeURIComponent(slug)}/callback`,
+      redirect_uri,
       scope: ['openid', 'profile', 'email', ...provider.scopes.split(/\s+/).filter(Boolean)]
         .filter((scope, at, all) => all.indexOf(scope) === at)
         .join(' '),
@@ -519,11 +530,22 @@ export class SignInPages {
     this.pending.set(authorization.state, {
       slug,
       uid,
+      redirect_uri,
       authorization,
       config,
       expires_at: this.now() + SIGNIN_PENDING_TTL_MS,
     })
     res.writeHead(302, { ...PAGE_HEADERS, location: authorization.url.toString() }).end()
+  }
+
+  /** Bridges a static external IdP callback back onto the interaction-scoped path so the provider cookie is sent. */
+  private bridgeCallback(res: ServerResponse, slug: string, url: URL): void {
+    const state = url.searchParams.get('state') ?? ''
+    const entry = this.pending.get(state)
+    if (!entry || entry.slug !== slug || entry.expires_at <= this.now())
+      throw new Refused('unknown_state')
+    const target = `${OIDC_ROUTES.interaction}/${encodeURIComponent(entry.uid)}/signin/${encodeURIComponent(slug)}/callback${url.search}`
+    res.writeHead(302, { ...PAGE_HEADERS, location: target }).end()
   }
 
   /** Reads what the outside provider sent the browser back with, and signs an account in. */
@@ -545,7 +567,10 @@ export class SignInPages {
     if (url.searchParams.has('error')) throw new Refused('provider_refused')
     let tokens: Awaited<ReturnType<typeof finishAuthorization>>
     try {
-      tokens = await finishAuthorization(entry.config, url, entry.authorization)
+      // Match the exact static redirect_uri originally sent to the external provider.
+      const callbackUrl = new URL(entry.redirect_uri)
+      callbackUrl.search = url.search
+      tokens = await finishAuthorization(entry.config, callbackUrl, entry.authorization)
     } catch (error) {
       this.options.onError?.(error)
       throw new Refused('login_refused')
@@ -577,6 +602,8 @@ export class SignInPages {
       // An unverified email that matches an account proves nothing, and is not a way in.
       if (isPlatformError(error) && error.code === 'oauth_email_unverified_merge_blocked')
         throw new Refused('email_matches')
+      if (isPlatformError(error) && error.code === 'auth_token_family_revoked')
+        throw new Refused('login_refused')
       throw error
     }
     if (login.status === 'authenticated') return login.account

@@ -159,6 +159,15 @@ describe('asking for a change', () => {
     expect(await outcome(() => ask({ reviewer_ids: ['acc_01HZX0GHST00000000000000'] }))).toBe(
       'invalid_params {"reviewer_ids":"not_an_account"}',
     )
+    expect(await outcome(() => ask({ reviewer_ids: [OUTSIDER.account_id] }))).toBe(
+      'invalid_params {"reviewer_ids":"not_an_account"}',
+    )
+    await h.kernel.repos.accounts.putAccount({ ...NICK, status: 'suspended' })
+    h.access.allow(NICK.account_id, DOC, 'approve')
+    expect(await outcome(() => ask({ reviewer_ids: [NICK.account_id] }))).toBe(
+      'invalid_params {"reviewer_ids":"not_an_account"}',
+    )
+    await h.kernel.repos.accounts.putAccount(NICK)
     expect(
       await outcome(() => ask({ primary_uri: 'obj:doc:elsewhere:doc_01HZX0ELSEWHERE0000000' })),
     ).toBe('invalid_params {"primary_uri":"not_in_this_space"}')
@@ -336,6 +345,24 @@ describe('approving a proposal', () => {
     ])
   })
 
+  it('acquires a shared lockKey only once when multiple actions target the same object', async () => {
+    const log: string[] = []
+    h.kernel.actions.register(recorder(log, { type: 'same.first', lock: 'doc:same' }))
+    h.kernel.actions.register(recorder(log, { type: 'same.second', lock: 'doc:same' }))
+    const proposal = await ask({
+      actions: [{ type: 'same.first' }, { type: 'same.second' }],
+    })
+    await h.kernel.proposals.decide(actor(OTHER), proposal.proposal_id, 'approved')
+    expect(log).toEqual([
+      'hold:doc:same:false',
+      'run:same.first:true:approved',
+      'run:same.second:true:approved',
+      'afterCommit:same.first:false',
+      'afterCommit:same.second:false',
+      'release:doc:same',
+    ])
+  })
+
   it('goes on when what cannot be taken back fails, says so, and keeps the approval', async () => {
     h.kernel.actions.register({
       type: 'test.unreachable',
@@ -405,6 +432,18 @@ describe('who may decide', () => {
     expect(await h.kernel.proposals.list(actor(OTHER), SPACE)).toHaveLength(1)
     expect(await h.kernel.proposals.list(actor(NICK), SPACE)).toHaveLength(1)
     expect(await h.kernel.proposals.list(actor(NICK), 'elsewhere')).toEqual([])
+
+    // Revoking view access hides the proposal even from its proposer and reviewer.
+    h.access.revoke(AGENT.account_id, DOC)
+    h.access.revoke(OTHER.account_id, DOC)
+    expect(await outcome(() => h.kernel.proposals.get(actor(AGENT), proposal.proposal_id))).toBe(
+      'not_found',
+    )
+    expect(await outcome(() => h.kernel.proposals.get(actor(OTHER), proposal.proposal_id))).toBe(
+      'not_found',
+    )
+    expect(await h.kernel.proposals.list(actor(AGENT), SPACE)).toEqual([])
+    expect(await h.kernel.proposals.list(actor(OTHER), SPACE)).toEqual([])
   })
 
   it('closes a proposal without carrying anything out, and tells whoever wrote it', async () => {

@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isPlatformError } from '../../src/errors.js'
 import { PLATFORM_EVENT } from '../../src/events.js'
 import { ACCEPT_SUGGESTION } from '../../src/collab/module.js'
-import { blocksOf, documentText, idOf, readDocument } from '../../src/collab/transform.js'
+import {
+  blocksOf,
+  documentText,
+  idOf,
+  patchBlocks,
+  readDocument,
+} from '../../src/collab/transform.js'
 import {
   ADMIN,
   AGENT,
@@ -772,5 +778,122 @@ describe('accepting a suggestion through a proposal', () => {
     expect(
       (await h.kernel.repos.audit.list(SPACE, { target_uri: uri })).map((entry) => entry.action),
     ).not.toContain('proposal.create')
+  })
+
+  it('accepts suggestions across two different documents in one atomic proposal', async () => {
+    const firstDoc = await make(h, '文档一：旧内容。')
+    const secondDoc = await make(h, '文档二：旧内容。')
+    const [b1] = await idsOf(h, firstDoc.doc_id)
+    const [b2] = await idsOf(h, secondDoc.doc_id)
+    const s1 = await offer(firstDoc.doc_id, b1)
+    const s2 = await offer(secondDoc.doc_id, b2)
+    const proposal = await h.kernel.proposals.create(actor(OTHER), {
+      space_id: SPACE,
+      title: '跨文档联合采纳',
+      primary_uri: uriOf(firstDoc.doc_id),
+      reviewer_ids: [ADMIN.account_id],
+      actions: [
+        { type: ACCEPT_SUGGESTION, suggestion_id: s1 },
+        { type: ACCEPT_SUGGESTION, suggestion_id: s2 },
+      ],
+    })
+    const decided = await h.kernel.proposals.decide(actor(ADMIN), proposal.proposal_id, 'approved')
+    expect(decided.status).toBe('approved')
+    expect(await textOf(h, firstDoc.doc_id)).toBe('结论：本周发布。')
+    expect(await textOf(h, secondDoc.doc_id)).toBe('结论：本周发布。')
+  })
+
+  it('refuses proposing a suggestion on a restricted document the proposer cannot access', async () => {
+    const pubDoc = await make(h, '公开文档。')
+    const secretDoc = await make(h, '受限文档。')
+    const [secretBlock] = await idsOf(h, secretDoc.doc_id)
+    // Admin creates a suggestion on secretDoc, then restricts secretDoc to ADMIN only.
+    const secretSug = (await h.docs.patch(actor(ADMIN), secretDoc.doc_id, {
+      mode: 'suggestion',
+      ops: [{ op: 'replace', block_id: secretBlock, markdown: '机密改动。' }],
+    }))!.suggestion_id!
+    await h.kernel.repos.grants.put({
+      grant_id: 'grt_secret_doc_only_admin',
+      space_id: SPACE,
+      object_uri: uriOf(secretDoc.doc_id),
+      principal_type: 'account',
+      principal_id: ADMIN.account_id,
+      override_mode: 'restrict',
+      permission: 'admin',
+      expires_at: null,
+      created_by: ADMIN.account_id,
+      created_at: '2026-12-12T00:00:00.000Z',
+    })
+    // OTHER has suggest on pubDoc, NOT on secretDoc. Must not be able to probe or leak secretDoc's doc_id.
+    expect(
+      await outcome(() =>
+        h.kernel.proposals.create(actor(OTHER), {
+          space_id: SPACE,
+          title: '探测受限建议',
+          primary_uri: uriOf(pubDoc.doc_id),
+          reviewer_ids: [ADMIN.account_id],
+          actions: [{ type: ACCEPT_SUGGESTION, suggestion_id: secretSug }],
+        }),
+      ),
+    ).toBe('invalid_params {"suggestion_id":"unknown"}')
+  })
+
+  it('accepts two suggestions on the same document in one atomic proposal without deadlocking or losing updates', async () => {
+    const doc = await make(h, '第一段：旧。\n\n第二段：旧。')
+    const [b1, b2] = await idsOf(h, doc.doc_id)
+    const s1 = (await h.docs.patch(actor(OTHER), doc.doc_id, {
+      mode: 'suggestion',
+      ops: [{ op: 'replace', block_id: b1, markdown: '第一段：新。' }],
+    }))!.suggestion_id!
+    const s2 = (await h.docs.patch(actor(OTHER), doc.doc_id, {
+      mode: 'suggestion',
+      ops: [{ op: 'replace', block_id: b2, markdown: '第二段：新。' }],
+    }))!.suggestion_id!
+
+    const proposal = await h.kernel.proposals.create(actor(OTHER), {
+      space_id: SPACE,
+      title: '同文档双建议原子采纳',
+      primary_uri: uriOf(doc.doc_id),
+      reviewer_ids: [ADMIN.account_id],
+      actions: [
+        { type: ACCEPT_SUGGESTION, suggestion_id: s1 },
+        { type: ACCEPT_SUGGESTION, suggestion_id: s2 },
+      ],
+    })
+    const decided = await h.kernel.proposals.decide(actor(ADMIN), proposal.proposal_id, 'approved')
+    expect(decided.status).toBe('approved')
+    expect(await textOf(h, doc.doc_id)).toBe('第一段：新。\n\n第二段：新。')
+    expect(await fromDatabase(h, doc.doc_id)).toBe('第一段：新。\n\n第二段：新。')
+    expect((await h.docs.get(doc.doc_id))!.plain_text_cache).toBe('第一段：新。\n\n第二段：新。')
+  })
+
+  it('approves a suggestion cleanly even when the document has unsaved live editor edits', async () => {
+    const doc = await make(h, '第一段：旧。\n\n第二段：原。')
+    const [b1, b2] = await idsOf(h, doc.doc_id)
+    const s1 = (await h.docs.patch(actor(OTHER), doc.doc_id, {
+      mode: 'suggestion',
+      ops: [{ op: 'replace', block_id: b1, markdown: '第一段：新。' }],
+    }))!.suggestion_id!
+    // Simulate an unsaved live editor edit sitting in memory before the proposal is approved.
+    const liveCopy = new Y.Doc()
+    Y.applyUpdate(liveCopy, await h.docs.stateOf(doc.doc_id))
+    const liveEdit = patchBlocks(
+      liveCopy,
+      [{ op: 'replace', block_id: b2, markdown: '第二段：实时编辑。' }],
+      { mode: 'direct', authorId: AGENT.account_id },
+    )
+    h.docs.changed(doc.doc_id, liveEdit.update!, actor(AGENT))
+
+    const proposal = await h.kernel.proposals.create(actor(OTHER), {
+      space_id: SPACE,
+      title: '带实时脏编辑采纳建议',
+      primary_uri: uriOf(doc.doc_id),
+      reviewer_ids: [ADMIN.account_id],
+      actions: [{ type: ACCEPT_SUGGESTION, suggestion_id: s1 }],
+    })
+    const decided = await h.kernel.proposals.decide(actor(ADMIN), proposal.proposal_id, 'approved')
+    expect(decided.status).toBe('approved')
+    expect(await textOf(h, doc.doc_id)).toBe('第一段：新。\n\n第二段：实时编辑。')
+    expect(await fromDatabase(h, doc.doc_id)).toBe('第一段：新。\n\n第二段：实时编辑。')
   })
 })

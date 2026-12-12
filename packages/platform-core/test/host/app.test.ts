@@ -123,6 +123,44 @@ describe('signed in', () => {
     // A token issued for reading may read, and not change anything.
     const reading = await token(OTHER, 'platform:read')
     expect((await h.call('GET', `${V1}/me`, { token: reading })).status).toBe(200)
+    // Read-only token must work on POST /v1/objects/resolve-cards and read-only POST /v1/actions.
+    expect(
+      (
+        await h.call('POST', `${V1}/objects/resolve-cards`, {
+          token: reading,
+          body: { uris: [CORE_ROOM] },
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await h.call('POST', `${V1}/actions`, {
+          token: reading,
+          body: { target: `space:${SPACE}`, action: 'space.info' },
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await h.call('POST', `${V1}/actions`, {
+          token: reading,
+          body: { target: `space:${SPACE}`, action: 'help' },
+        })
+      ).status,
+    ).toBe(200)
+    // Write actions over POST /v1/actions still require platform:write.
+    expect(
+      (
+        await h.call('POST', `${V1}/actions`, {
+          token: reading,
+          body: {
+            target: `space:${SPACE}`,
+            action: 'space.doc.create',
+            input: { title: 'No write' },
+          },
+        })
+      ).status,
+    ).toBe(403)
     const write = await h.call('POST', `${V1}/inbox/read`, { token: reading, body: {} })
     expect(write.status).toBe(403)
     expect(errorOf(write)).toMatchObject({ code: 'permission_denied' })
@@ -324,6 +362,47 @@ describe('signed in', () => {
     // The other account's token now says who it was merged into.
     const after = recordOf((await h.call('GET', `${V1}/me`, { token: duplicate })).body)
     expect(field(recordOf(after['account']), 'account_id')).toBe(OTHER.account_id)
+  })
+
+  it('keeps a merged account’s device token valid after mergeAccounts moves the device', async () => {
+    const dev = await h.platform.accounts.registerDevice({
+      account_id: OUTSIDER.account_id,
+      im_node_id: 'im_9xK2mPqR7vLM',
+      device_name: 'Old laptop',
+      device_kind: 'dsh_desktop',
+      ed25519_pub: 'A'.repeat(43),
+      x25519_pub: 'B'.repeat(43),
+      enc_key_binding: 'C'.repeat(32),
+    })
+    const deviceToken = (
+      await h.platform.localJwt!.issueAccessToken(OUTSIDER, { device_id: dev.device_id })
+    ).access_token
+    const merged = await h.call('POST', `${V1}/me/merge`, {
+      token: await token(),
+      body: { account_token: deviceToken },
+    })
+    expect(merged.status).toBe(200)
+    // Device moved to OTHER; existing JWT carrying sub=OUTSIDER + device_id must still authenticate as OTHER.
+    const me = await h.call('GET', `${V1}/me`, { token: deviceToken })
+    expect(me.status).toBe(200)
+    expect(field(recordOf(recordOf(me.body)['account']), 'account_id')).toBe(OTHER.account_id)
+  })
+
+  it('refuses PUT /v1/drive/:spaceId/:nodeId/versions with a mismatched spaceId before writing anything', async () => {
+    await enabled()
+    const uploaded = await h.platform.modules.drive.drive.upload(actor(NICK), {
+      space_id: SPACE,
+      name: 'spec.txt',
+      data: new TextEncoder().encode('v1'),
+    })
+    const wrong = await h.fetch('PUT', `${V1}/drive/wrong_space/${uploaded.node_id}/versions`, {
+      token: owner,
+      body: new TextEncoder().encode('v2-should-not-write'),
+      headers: { 'content-type': 'text/plain' },
+    })
+    expect(wrong.status).toBe(404)
+    expect((await h.store.repos.drive.getNode(uploaded.node_id))?.version).toBe(1)
+    expect(await h.store.repos.drive.listVersions(uploaded.node_id)).toHaveLength(1)
   })
 
   it('turns the platform on for a Space by whoever administers it, once', async () => {

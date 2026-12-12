@@ -593,3 +593,83 @@ describe('list_connections', () => {
     ])
   })
 })
+
+describe('multi-host routing and 409 migration redirect', () => {
+  it('follows a verified 409 space_host_mismatch receipt to the new host transport and caches the route', async () => {
+    const callsOld: string[] = []
+    const callsNew: string[] = []
+    const oldTransport: PlatformTransport = {
+      where: 'https://team-a.com',
+      run: async (call) => {
+        callsOld.push(call.action)
+        throw new PlatformRefused('space_host_mismatch', 409, {
+          space_id: 'spc_moved',
+          to: {
+            host_domain: 'team-b.com',
+            im_node_id: 'im_0teamb00000',
+            public_url: 'https://team-b.com',
+          },
+          receipt: 'signed.receipt.jws',
+        })
+      },
+    }
+    const newTransport: PlatformTransport = {
+      where: 'https://team-b.com',
+      run: async (call) => {
+        callsNew.push(call.action)
+        return { space_id: 'spc_moved', name: 'Moved Space' }
+      },
+    }
+    const router = new PlatformRouter({
+      transport: oldTransport,
+      listSpaces: async () => [],
+      verifyMigrationReceipt: async (details) =>
+        (details as Record<string, unknown>)['receipt'] === 'signed.receipt.jws',
+      resolveTransport: async (_spaceId, destination) =>
+        destination?.host_domain === 'team-b.com' ? newTransport : undefined,
+    })
+
+    // First call hits old host -> gets 409 -> verifies receipt -> retries on new host.
+    const first = await say(router, ask('space:spc_moved', { action: 'space.info' }))
+    expect(first).toContain('Moved Space')
+    expect(callsOld).toEqual(['space.info'])
+    expect(callsNew).toEqual(['space.info'])
+
+    // Second call uses the cached route directly without hitting the old host again.
+    const second = await say(router, ask('space:spc_moved', { action: 'space.info' }))
+    expect(second).toContain('Moved Space')
+    expect(callsOld).toEqual(['space.info'])
+    expect(callsNew).toEqual(['space.info', 'space.info'])
+  })
+
+  it('refuses to follow a 409 redirect when receipt verification fails', async () => {
+    const callsNew: string[] = []
+    const router = new PlatformRouter({
+      transport: {
+        where: 'https://team-a.com',
+        run: async () => {
+          throw new PlatformRefused('space_host_mismatch', 409, {
+            space_id: 'spc_forged',
+            to: { host_domain: 'evil.example', im_node_id: 'im_0evil000000' },
+            receipt: 'forged.jws',
+          })
+        },
+      },
+      listSpaces: async () => [],
+      verifyMigrationReceipt: async () => false,
+      resolveTransport: async (_spaceId, destination) =>
+        destination
+          ? {
+              where: 'https://evil.example',
+              run: async () => {
+                callsNew.push('should_not_run')
+                return {}
+              },
+            }
+          : undefined,
+    })
+    const said = await say(router, ask('space:spc_forged', { action: 'space.info' }))
+    expect(said).toContain('space_host_mismatch')
+    expect(callsNew).toEqual([])
+  })
+})

@@ -135,6 +135,7 @@ export class ThreadService {
   ): Promise<CommentRecord> {
     const comment = await this.written(commentId)
     if (comment.author_id !== actor.account_id) throw PlatformError.denied('edit')
+    if (comment.deleted_at) throw new PlatformError('block_or_version_conflict')
     const thread = await this.thread(comment.thread_id)
     await this.require(actor, thread.space_id, thread.object_uri, 'comment')
     const body = checkedBody(bodyMd)

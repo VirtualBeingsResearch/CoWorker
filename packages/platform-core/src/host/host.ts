@@ -96,6 +96,12 @@ export class PlatformHost {
     await Promise.all([this.collab.recheck(spaceId), this.events.recheck(spaceId)])
   }
 
+  /** Immediately terminates all live WebSocket connections belonging to a revoked device. */
+  disconnectDevice(deviceId: string): void {
+    this.collab.disconnectDevice(deviceId)
+    this.events.disconnectDevice(deviceId)
+  }
+
   /**
    * Tells whoever follows a Space, over the push channel, that it stopped or
    * started being written to here — or that it is here no longer.

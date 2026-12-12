@@ -18,7 +18,7 @@ import {
   type SpaceNaming,
   type SpaceSnapshot,
 } from '../../src/permission/index.js'
-import { nodeSpaces } from '../../src/host/actors.js'
+import { LocalActors, nodeSpaces } from '../../src/host/actors.js'
 import { SPACE_NAME_MAX_LENGTH, spaceGovernorOf, spaceOpenerOf } from '../../src/host/spaces.js'
 
 const NICK = 'acc_01HZX0NCK0000000000000000'
@@ -350,6 +350,27 @@ describe('a node that had actors before it had accounts', () => {
     const space = await node.openSpace(actorOf(late), { name: 'Late' })
     expect(space.space_id).toEqual(expect.any(String))
     expect(node.actors.list()).toEqual(['default'])
+    node.stop()
+  })
+
+  it('preserves a custom actors.readWith reader supplied by the host', async () => {
+    const { identity, rooms, accounts, naming, person } = await desktop()
+    const nick = await person()
+    const extra = await accounts.localAccount({
+      im_node_id: identity.node_id,
+      handle: 'extra',
+      display_name: 'Extra',
+    })
+    const lifecycle = createSpaceLifecycleHub()
+    const actors = new LocalActors()
+    actors.readWith(async () =>
+      (await accounts.listAccountIds(identity.node_id)).filter((id) => id !== nick.account_id),
+    )
+    const node = nodeSpaces({ rooms, node_id: identity.node_id, naming }, accounts, lifecycle, {
+      actors,
+    })
+    await node.refresh()
+    expect(actors.list()).toEqual([extra.account_id])
     node.stop()
   })
 })

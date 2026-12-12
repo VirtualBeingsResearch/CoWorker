@@ -202,6 +202,11 @@ describe('comment threads', () => {
     })
     expect(removed.deleted_at).not.toBeNull()
     expect(await h.kernel.threads.listComments(actor(NICK), thread.thread_id)).toEqual([removed])
+    // A soft-deleted comment cannot be edited back to life.
+    expect(
+      await outcome(() => h.kernel.threads.editComment(actor(AGENT), comment.comment_id, '复活')),
+    ).toBe('block_or_version_conflict')
+    expect(await h.kernel.threads.listComments(actor(NICK), thread.thread_id)).toEqual([removed])
     expect((await h.kernel.repos.audit.list(SPACE)).map(({ action }) => action)).toEqual([
       'comment.delete',
       'comment.edit',

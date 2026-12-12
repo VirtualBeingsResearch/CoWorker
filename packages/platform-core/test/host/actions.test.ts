@@ -244,6 +244,66 @@ describe('a Space', () => {
     expect(await codeOf(() => run(OUTSIDER, `space:${SPACE}`, 'space.tree'))).toBe('not_found')
   })
 
+  it('includes a restricted collection document in space.tree when the member holds an explicit object grant', async () => {
+    await h.store.repos.docs.putCollection({
+      collection_id: 'col_restricted',
+      space_id: SPACE,
+      name: 'Restricted',
+      icon: null,
+      access_tags: ['tag_core'],
+      tag_match_mode: 'any',
+      default_member_permission: 'edit',
+      tag_permissions: {},
+      sort_order: 0,
+      created_by: NICK.account_id,
+      created_at: '2026-12-12T09:00:00.000Z',
+    })
+    const secret = await h.platform.modules.doc.docs.create(actor(NICK), {
+      space_id: SPACE,
+      collection_id: 'col_restricted',
+      title: 'Secret Note',
+      markdown: 'Private',
+    })
+    const shared = await h.platform.modules.doc.docs.create(actor(NICK), {
+      space_id: SPACE,
+      collection_id: 'col_restricted',
+      title: 'Shared With Agent2',
+      markdown: 'Explicitly shared',
+    })
+    await run(ADMIN, `space:${SPACE}`, 'space.grant.set', {
+      object_uri: `obj:doc:${SPACE}:${shared.doc_id}`,
+      principal_type: 'account',
+      principal_id: AGENT2.account_id,
+      permission: 'view',
+      override_mode: 'grant',
+    })
+    const tree = await run(AGENT2, `space:${SPACE}`, 'space.tree')
+    const cols = listOf(tree['collections'])
+    expect(cols).toHaveLength(1)
+    expect(listOf(cols[0]!['documents']).map(({ title }) => title)).toEqual(['Shared With Agent2'])
+    expect(secret.doc_id).toBeTruthy()
+  })
+
+  it('indexes object_links backlinks when im.send mentions a document URI', async () => {
+    const doc = await h.platform.modules.doc.docs.create(actor(NICK), {
+      space_id: SPACE,
+      title: 'Spec',
+      markdown: 'Hello',
+    })
+    const docUri = `obj:doc:${SPACE}:${doc.doc_id}`
+    await run(OTHER, GENERAL, 'im.send', { text: `Please check ${docUri}` })
+    const links = await run(OTHER, docUri, 'doc.links')
+    expect(listOf(links['edges'])).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          direction: 'in',
+          relation: 'mentions',
+          other_uri: GENERAL,
+        }),
+      ]),
+    )
+  })
+
   it('finds what an account may see, and says nothing of the rest', async () => {
     await h.platform.modules.doc.docs.create(actor(NICK), {
       space_id: SPACE,

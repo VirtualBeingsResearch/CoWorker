@@ -301,6 +301,16 @@ export class CollabServer {
     }
   }
 
+  /** Closes every open connection authenticated by a revoked device. */
+  disconnectDevice(deviceId: string): void {
+    for (const document of [...this.hocuspocus.documents.values()]) {
+      for (const connection of document.getConnections()) {
+        const who = whoOf(connection.context)
+        if (who?.actor.device_id === deviceId) connection.close(REVOKED)
+      }
+    }
+  }
+
   /** Cuts every connection to a document, keeps what was written, and lets go of it. */
   async evict(docId: string): Promise<void> {
     await this.options.docs.evict(docId)

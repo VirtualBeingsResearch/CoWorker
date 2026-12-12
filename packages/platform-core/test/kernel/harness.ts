@@ -108,6 +108,12 @@ export class TestAccess implements ObjectAccess {
     return this
   }
 
+  /** Removes every capability an account held on an object. */
+  revoke(accountId: string, uri: string): this {
+    this.held.delete(`${accountId}\n${withoutRoutingHint(uri)}`)
+    return this
+  }
+
   async can(actor: ActorContext, uri: string, required: PermissionLevel): Promise<boolean> {
     const held = this.held.get(`${actor.account_id}\n${withoutRoutingHint(uri)}`)
     return [...(held ?? [])].some((level) => permissionImplies(level, required))

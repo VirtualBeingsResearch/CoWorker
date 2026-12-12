@@ -510,6 +510,8 @@ export class SpaceMigrations {
   private readonly known = new Map<string, { at: number; where: SpaceWhere; note: Note | null }>()
   /** The Spaces a move is being made of right now. */
   private readonly busy = new Set<string>()
+  /** Active export streams reading a frozen Space's rows; cancelExport waits until none are open. */
+  private readonly streaming = new Map<string, number>()
   /** Whether a bundle is being read into this host. */
   private importing = false
 
@@ -616,7 +618,9 @@ export class SpaceMigrations {
   }
 
   private reserve(spaceId: string): void {
-    if (this.busy.has(spaceId)) throw conflict(spaceId, 'migration_busy', { space_id: spaceId })
+    if (this.busy.has(spaceId) || (this.streaming.get(spaceId) ?? 0) > 0)
+      throw conflict(spaceId, 'migration_busy', { space_id: spaceId })
+    this.busy.add(spaceId)
   }
 
   private audit(
@@ -778,12 +782,19 @@ export class SpaceMigrations {
     spaceId: string,
     weighed: SpaceExport,
   ): AsyncGenerator<TarFile> {
-    for await (const file of weighed.files()) yield file
-    await this.audit(actor, spaceId, 'space.export', {
-      bundle_sha256: weighed.bundle_sha256,
-      files: weighed.manifest.files.length,
-      bytes: weighed.manifest.total_bytes,
-    })
+    this.streaming.set(spaceId, (this.streaming.get(spaceId) ?? 0) + 1)
+    try {
+      for await (const file of weighed.files()) yield file
+      await this.audit(actor, spaceId, 'space.export', {
+        bundle_sha256: weighed.bundle_sha256,
+        files: weighed.manifest.files.length,
+        bytes: weighed.manifest.total_bytes,
+      })
+    } finally {
+      const remaining = (this.streaming.get(spaceId) ?? 1) - 1
+      if (remaining <= 0) this.streaming.delete(spaceId)
+      else this.streaming.set(spaceId, remaining)
+    }
   }
 
   /** Reads the Space as a bundle and signs what it holds, without streaming it. */
@@ -1217,11 +1228,18 @@ export class SpaceMigrations {
         final[account.account_id] = resolve(into)
         return final[account.account_id]!
       }
+      // A suspended historical account keeps its own id and stays suspended so FK references remain valid.
+      if (account.status === 'suspended') {
+        final[account.account_id] = account.account_id
+        return account.account_id
+      }
       const asked = mapping[account.account_id]
       final[account.account_id] = asked === undefined ? account.account_id : asked
       return final[account.account_id]!
     }
-    for (const account of accounts) if (account.status === 'active') resolve(account)
+    for (const account of accounts)
+      if (account.status === 'active' || account.status === 'suspended') resolve(account)
+    for (const account of accounts) if (account.status === 'merged') resolve(account)
     // The owner of the Space is the account asking, or the Space is not taken in.
     const owner = snapshot.accounts.find(({ role }) => role === 'owner')
     if (!owner || final[owner.account_id] !== actor.account_id)
@@ -1236,7 +1254,7 @@ export class SpaceMigrations {
     }
     // Accounts are written before the rows, as rows name them; a duplicate after the account it is a duplicate of.
     const order = [
-      ...accounts.filter(({ status }) => status === 'active'),
+      ...accounts.filter(({ status }) => status === 'active' || status === 'suspended'),
       ...accounts.filter(({ status }) => status === 'merged'),
     ]
     const made: string[] = []
@@ -1255,6 +1273,17 @@ export class SpaceMigrations {
               await store.putAccount(record)
               made.push(account.account_id)
             } else if (known.status !== 'merged' || known.merged_into_id !== into)
+              throw conflict(spaceId, 'account_here', { account_id: account.account_id })
+            continue
+          }
+          if (account.status === 'suspended') {
+            const record = { ...carriedRecord(account, node), status: 'suspended' as const }
+            if (!known) {
+              const taken = await store.findAccountByHandle(account.handle, account.home_domain)
+              if (taken) throw conflict(spaceId, 'account_here', { account_id: taken.account_id })
+              await store.putAccount(record)
+              made.push(account.account_id)
+            } else if (known.handle !== account.handle || known.home_domain !== account.home_domain)
               throw conflict(spaceId, 'account_here', { account_id: account.account_id })
             continue
           }
@@ -1468,11 +1497,13 @@ export class SpaceMigrations {
       throw refused(thrown, spaceId)
     }
     // The accounts made for the bundle are actors of the node from this reading on, and not before.
+    // Suspended historical accounts stay in SQL for FK integrity but are not re-added as active im-proto members.
+    const suspended = new Set(
+      carried.filter(({ status }) => status === 'suspended').map(({ account_id }) => account_id),
+    )
     await this.options.refresh!()
-    const rebuilt = await this.options.rebuild!(
-      actor,
-      snapshot,
-      (accountId) => accounts[accountId] ?? null,
+    const rebuilt = await this.options.rebuild!(actor, snapshot, (accountId) =>
+      suspended.has(accountId) ? null : (accounts[accountId] ?? null),
     )
     const config = await this.kernel.repos.spaceConfigs.get(spaceId)
     if (!config) throw new PlatformError('not_found')

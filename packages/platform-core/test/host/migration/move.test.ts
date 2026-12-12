@@ -173,4 +173,66 @@ describe('a Space moving from one host to another', () => {
       await b.close()
     }
   })
+
+  it('migrates a Space that references a suspended historical account without crashing or reactivating it', async () => {
+    const a = await openMoveHost({ domain: 'team-a.com', publicUrl: 'https://team-a.com' })
+    const b = await openMoveHost({ domain: 'team-b.com', publicUrl: 'https://team-b.com' })
+    try {
+      const nick = await a.account('nick')
+      const former = await a.account('former')
+      const space = await a.openSpace(nick, 'With Suspended')
+      // Add former as a member, have them create a doc, then suspend them.
+      const invited = await a.host.rooms.issueInvite({
+        room_id: space.space_id,
+        host_node_id: a.host.node_id,
+        actor: nick.account_id,
+        target_node_id: a.host.node_id,
+        target_actor: former.account_id,
+      })
+      if (!('invite_id' in invited)) throw new Error('invite failed')
+      await new Promise((done) => setTimeout(done, 5))
+      await a.host.rooms.respondInvite(String(invited.invite_id), former.account_id, 'accept')
+      await a.node.refresh()
+      await a.platform.modules.doc.docs.create(
+        { account_id: former.account_id, home_platform_node_id: a.host.node_id, kind: 'human' },
+        { space_id: space.space_id, title: 'Former doc', markdown: 'Authored before departure' },
+      )
+      await a.store.repos.accounts.putAccount({ ...former, status: 'suspended' })
+
+      const tokenA = await a.token(nick)
+      const exported = await a.fetch('POST', `/platform/v1/spaces/${space.space_id}/export`, {
+        token: tokenA,
+      })
+      expect(exported.status).toBe(200)
+      const bundle = new Uint8Array(await exported.arrayBuffer())
+
+      const there = await b.account('nick')
+      const tokenB = await b.token(there)
+      const staged = await b.call('POST', '/platform/v1/spaces/imports', {
+        token: tokenB,
+        body: new Blob([bundle]).stream(),
+      })
+      expect(staged.status).toBe(201)
+      const committed = await b.call(
+        'POST',
+        `/platform/v1/spaces/imports/${space.space_id}/commit`,
+        {
+          token: tokenB,
+          json: { accounts: { [nick.account_id]: there.account_id } },
+        },
+      )
+      expect(committed.status).toBe(200)
+      const activated = await b.call(
+        'POST',
+        `/platform/v1/spaces/imports/${space.space_id}/activate`,
+        { token: tokenB },
+      )
+      expect(activated.status).toBe(200)
+      const importedFormer = await b.store.repos.accounts.getAccount(former.account_id)
+      expect(importedFormer?.status).toBe('suspended')
+    } finally {
+      await a.close()
+      await b.close()
+    }
+  })
 })

@@ -44,6 +44,7 @@ import {
   EXTERNAL_LINK_PROVIDERS,
   PRIORITIES,
   PROPOSAL_STATUSES,
+  VIEW_LAYOUTS,
   WORK_RUN_STATUSES,
   WORK_TYPES,
 } from '../storage/index.js'
@@ -888,7 +889,7 @@ async function writeGrant(
     created_by: actor.account_id,
     created_at: scope.kernel.now().toISOString(),
   }
-  await scope.kernel.after.run(async () => {
+  await scope.kernel.after.run(async (schedule) => {
     await scope.kernel.repos.grants.put(grant)
     await scope.kernel.audit.record({
       actor,
@@ -901,6 +902,9 @@ async function writeGrant(
         permission,
         override_mode: mode,
       }),
+    })
+    schedule(() => {
+      scope.modules.doc.docs.live?.onAccessChanged?.(space.space_id)
     })
   })
   return grant
@@ -1122,24 +1126,27 @@ export function platformActions(): ActionCatalog {
       run: async (scope, actor, target) => {
         const { kernel, modules } = scope
         const space = await spaceOf(scope, actor, target)
+        const grants = await kernel.repos.grants.list(space.space_id)
         const collections = []
         for (const collection of await kernel.repos.docs.listCollections(space.space_id)) {
-          // A collection the account may not see is left out whole, with the pages in it.
+          // A collection the account may not see is still shown if the account holds an explicit
+          // grant on at least one document inside it; otherwise it is left out whole.
           const seen = effectivePermissions({
             actor,
             space,
             container: containerOf(space.space_id, 'doc', collection.collection_id, collection),
-            grants: [],
+            grants,
             required: 'view',
           }).has('view')
-          if (!seen) continue
+          const documents = (
+            await modules.doc.docs.listForTree(actor, space.space_id, collection.collection_id)
+          ).map(docSummary)
+          if (!seen && documents.length === 0) continue
           collections.push({
             collection_id: collection.collection_id,
             name: collection.name,
             default_member_permission: collection.default_member_permission,
-            documents: (
-              await modules.doc.docs.listForTree(actor, space.space_id, collection.collection_id)
-            ).map(docSummary),
+            documents,
           })
         }
         const projects = []
@@ -1480,8 +1487,13 @@ export function platformActions(): ActionCatalog {
       'doc.comment.resolve',
       ['comment'],
       [string('thread_id', true)],
-      (scope, actor, target, input) =>
-        scope.kernel.threads.setStatus(actor, text(input, 'thread_id', 64), 'resolved'),
+      async (scope, actor, target, input) => {
+        const threadId = text(input, 'thread_id', 64)
+        const thread = await scope.kernel.repos.threads.getThread(threadId)
+        if (!thread || thread.object_uri !== formatCanonicalUri(target))
+          throw new PlatformError('not_found')
+        return scope.kernel.threads.setStatus(actor, threadId, 'resolved')
+      },
     ),
     write(
       ['doc'],
@@ -1606,6 +1618,11 @@ export function platformActions(): ActionCatalog {
       async (scope, actor, target, input) => {
         // A run is named to be brought up to date; without one, a run is started and needs a title.
         const runId = optionalId(input, 'run_id')
+        const targetUri = formatCanonicalUri(target)
+        if (runId) {
+          const existing = await scope.kernel.repos.runs.getRun(runId)
+          if (!existing || existing.target_uri !== targetUri) throw new PlatformError('not_found')
+        }
         const run = runId
           ? await scope.kernel.runs.update(
               actor,
@@ -1614,7 +1631,7 @@ export function platformActions(): ActionCatalog {
             )
           : await scope.kernel.runs.start(actor, {
               space_id: target.space_id,
-              target_uri: formatCanonicalUri(target),
+              target_uri: targetUri,
               title: text(input, 'title', 200),
               ...fields(input, ['status', 'phase_label', 'external_session_ref', 'artifacts']),
             })
@@ -1654,12 +1671,15 @@ export function platformActions(): ActionCatalog {
       'work.link.remove',
       ['comment'],
       [string('ext_link_id', true)],
-      async (scope, actor, target, input) => ({
-        removed: await scope.modules.work.items.removeExternalLink(
-          actor,
-          text(input, 'ext_link_id', 64),
-        ),
-      }),
+      async (scope, actor, target, input) => {
+        const extLinkId = text(input, 'ext_link_id', 64)
+        const existing = await scope.kernel.repos.externalLinks.get(extLinkId)
+        if (!existing || existing.object_uri !== formatCanonicalUri(target))
+          throw new PlatformError('not_found')
+        return {
+          removed: await scope.modules.work.items.removeExternalLink(actor, extLinkId),
+        }
+      },
     ),
     write(
       ['work'],
@@ -1832,16 +1852,17 @@ export function platformActions(): ActionCatalog {
     ofProject('view.list', [], async (scope, actor, target) => ({
       views: await scope.modules.work.projects.listViews(actor, target.project_id),
     })),
-    ofProject(
+    inProject(
       'view.save',
+      ['view'],
       [
         string('view_id'),
         string('name', true),
-        param('layout', 'object'),
+        choice('layout', VIEW_LAYOUTS),
         param('filter', 'object'),
         param('group_by', 'string'),
         param('sort', 'array'),
-        choice('visibility', ['private', 'shared']),
+        choice('visibility', ['private', 'space']),
       ],
       (scope, actor, target, input) =>
         scope.modules.work.projects.saveView(actor, {
@@ -1942,6 +1963,15 @@ export function platformActions(): ActionCatalog {
         const said = text(input, 'text', CHAT_TEXT_MAX)
         if (!said.trim()) throw PlatformError.invalid('text', 'empty')
         const message = await scope.modules.im.say(actor, uri, said)
+        if (await platformIsOn(scope.kernel, target.space_id)) {
+          await scope.kernel.references.index({
+            space_id: target.space_id,
+            source_uri: uri,
+            text: said,
+            relation: 'mentions',
+            created_by: actor.account_id,
+          })
+        }
         // Told of as every write is, so that the chat open elsewhere reads again. The words stay in the chat.
         await scope.kernel.events.emit({
           event_type: PLATFORM_EVENT.IM_MESSAGE,

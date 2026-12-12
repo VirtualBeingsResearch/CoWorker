@@ -88,6 +88,12 @@ export interface Frame {
   changes: number
   /** Whether anything in memory is not kept yet. */
   dirty: boolean
+  /**
+   * Uncommitted transactional snapshot of `yDoc` while a multi-action proposal
+   * holds this document's turn. Cleared as soon as the turn exits so rolled-back
+   * changes never touch the live `yDoc`.
+   */
+  staged?: Y.Doc
   usedAt: number
   timer?: NodeJS.Timeout
 }
@@ -590,6 +596,7 @@ export class DocService {
       })
       await this.writeState(record, version, text, actor.account_id, at)
       await plan.alongside?.(at)
+      if (frame.staged) Y.applyUpdate(frame.staged, update, SERVER_ORIGIN)
       schedule(async () => {
         Y.applyUpdate(frame.yDoc, update, SERVER_ORIGIN)
         frame.version = version
@@ -737,9 +744,11 @@ export class DocService {
         throw new PlatformError('block_or_version_conflict', {
           details: { suggestion_id: suggestionId, status: row.status },
         })
-      const made = await this.settled(frame, () =>
-        changeDocument(frame.yDoc, suggestionChange(suggestionId, decision)),
-      )
+      const made = frame.staged
+        ? changeDocument(frame.staged, suggestionChange(suggestionId, decision))
+        : await this.settled(frame, () =>
+            changeDocument(frame.yDoc, suggestionChange(suggestionId, decision)),
+          )
       // Its marks are gone from the document: there is nothing left to decide.
       if (!made.update) throw new PlatformError('not_found')
       // Read once everything not kept yet is kept: the version is the one the decision is written on.
@@ -918,7 +927,25 @@ export class DocService {
     return this.locks.hold(docId, async () => {
       const frame = await this.open(docId)
       frame.usedAt = Date.now()
-      return this.guarded(frame, () => work(frame))
+      try {
+        return await this.guarded(frame, () => work(frame))
+      } finally {
+        frame.staged = undefined
+      }
+    })
+  }
+
+  /**
+   * Flushes any unsaved live edits before an outer proposal transaction opens,
+   * and captures a clean transactional snapshot on `frame.staged` so multiple
+   * actions targeting this document in one proposal compose cleanly without
+   * mutating the live `yDoc` before commit.
+   */
+  async stageForTransaction(frame: Frame): Promise<void> {
+    await this.settled(frame, () => {
+      const copy = new Y.Doc()
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(frame.yDoc))
+      frame.staged = copy
     })
   }
 
@@ -966,6 +993,14 @@ export class DocService {
       })
       await this.writeState(record, version, text, writer?.account_id ?? record.updated_by, at)
       await this.indexSuggestions(writer, record, doc, at)
+      if (text)
+        await this.ctx.references.index({
+          space_id: record.space_id,
+          source_uri: docUri(record),
+          text,
+          relation: 'mentions',
+          created_by: writer?.account_id ?? record.updated_by,
+        })
       schedule(async () => {
         frame.version = version
         frame.persisted = kept

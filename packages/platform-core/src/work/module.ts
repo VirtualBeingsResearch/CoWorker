@@ -82,6 +82,13 @@ export class WorkModule implements SpaceModule {
   }
 
   async checkAccess(actor: ActorContext, uri: string, action: PermissionLevel): Promise<boolean> {
+    const canonical = parseCanonicalUri(withoutRoutingHint(uri))
+    if (canonical?.kind === 'project') {
+      const project = await this.items.access
+        .project(canonical.space_id, canonical.project_id)
+        .catch(() => undefined)
+      return project ? this.items.access.may(actor, project, action) : false
+    }
     return this.items.mayWithUri(actor, uri, action)
   }
 
@@ -118,7 +125,19 @@ export class TransitionExecutor implements ActionExecutor {
       throw PlatformError.invalid('item_uri', 'not_an_item')
     if (address.space_id !== context.space_id)
       throw PlatformError.invalid('item_uri', 'not_in_this_space')
-    const item = await this.items.item(address.object_id)
+    let item
+    try {
+      item = await this.items.item(address.object_id)
+    } catch {
+      throw PlatformError.invalid('item_uri', 'unknown')
+    }
+    if (
+      item.space_id !== context.space_id ||
+      !(await this.items.access.mayWith(context.actor, item, 'view'))
+    )
+      throw PlatformError.invalid('item_uri', 'unknown')
+    if (!(await this.items.access.mayWith(context.actor, item, 'suggest')))
+      throw PlatformError.denied('suggest')
     const project = await this.items.access.projectOfItem(item)
     const status = action['status']
     if (typeof status !== 'string' || !project.workflow.states.some(({ id }) => id === status))

@@ -96,11 +96,30 @@ export interface PlatformSpaceSummary {
   modules?: readonly string[]
 }
 
+export interface PlatformRouteDestination {
+  host_domain?: string
+  im_node_id?: string
+  public_url?: string | null
+}
+
 export interface PlatformRouterOptions {
   transport: PlatformTransport
   /** Its Spaces, for `list_connections`. */
   listSpaces(): Promise<readonly PlatformSpaceSummary[]>
   intros?: ProjectionIntros
+  /**
+   * Resolves a Space's transport (by `space_id`, and optionally by migration destination after a
+   * verified `409 space_host_mismatch` receipt). Falls back to `transport` when omitted or undefined.
+   */
+  resolveTransport?: (
+    spaceId: string,
+    destination?: PlatformRouteDestination,
+  ) => PlatformTransport | undefined | Promise<PlatformTransport | undefined>
+  /**
+   * Verifies the signed migration receipt carried in a `409 space_host_mismatch` refusal before
+   * updating the Space route table. If provided and returning `false`, no redirect is performed.
+   */
+  verifyMigrationReceipt?: (details: unknown) => boolean | Promise<boolean>
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -386,8 +405,19 @@ function refusalOf(error: unknown, action: string, target: string): string {
   return generic
 }
 
+/** Extracts the `space_id` segment from any canonical platform URI. */
+const spaceIdOfTarget = (target: string): string | null => {
+  const parts = target.split(':')
+  const kind = (parts[0] ?? '').toLowerCase()
+  if (kind === 'space' || kind === 'project' || kind === 'proposal') return parts[1] || null
+  if (kind === 'obj') return parts[2] || null
+  return null
+}
+
 export class PlatformRouter {
   private readonly intros: ProjectionIntros
+  /** Cached per-Space transport overrides learned from multi-host resolution or verified 409 redirects. */
+  private readonly routes = new Map<string, PlatformTransport>()
 
   constructor(private readonly options: PlatformRouterOptions) {
     this.intros = options.intros ?? new ProjectionIntros()
@@ -398,16 +428,68 @@ export class PlatformRouter {
     return this.options.transport.where
   }
 
+  private async transportFor(spaceId: string | null): Promise<PlatformTransport> {
+    if (!spaceId) return this.options.transport
+    const cached = this.routes.get(spaceId)
+    if (cached) return cached
+    const resolved = await this.options.resolveTransport?.(spaceId)
+    if (resolved) {
+      this.routes.set(spaceId, resolved)
+      return resolved
+    }
+    return this.options.transport
+  }
+
+  private async followRedirect(
+    spaceId: string,
+    previous: PlatformTransport,
+    error: PlatformRefused,
+  ): Promise<PlatformTransport | null> {
+    if (error.code !== 'space_host_mismatch' || !this.options.resolveTransport) return null
+    if (this.options.verifyMigrationReceipt) {
+      const ok = await this.options.verifyMigrationReceipt(error.details)
+      if (!ok) return null
+    }
+    const details = record(error.details)
+    const to = record(details['to'])
+    const destination: PlatformRouteDestination = {
+      ...(typeof to['host_domain'] === 'string' ? { host_domain: to['host_domain'] } : {}),
+      ...(typeof to['im_node_id'] === 'string' ? { im_node_id: to['im_node_id'] } : {}),
+      ...(typeof to['public_url'] === 'string' || to['public_url'] === null
+        ? { public_url: to['public_url'] as string | null }
+        : {}),
+    }
+    const next = await this.options.resolveTransport(spaceId, destination)
+    if (!next || next === previous) return null
+    this.routes.set(spaceId, next)
+    return next
+  }
+
   async send(request: CommunicateDispatchRequest): Promise<string> {
     const target = targetOf(request.participant_id)
     const asked = actionOf(request)
     const action = asked || (SPACE_PREFIX.test(target) ? HELP : (READ_OF[moduleOf(target)] ?? HELP))
     const call: PlatformCall = { target, action, input: inputOf(request.extra) }
+    const spaceId = spaceIdOfTarget(target)
+    const transport = await this.transportFor(spaceId)
     let result: unknown
     try {
-      result = await this.options.transport.run(call)
+      result = await transport.run(call)
     } catch (error) {
-      return refusalOf(error, action, target)
+      if (spaceId && error instanceof PlatformRefused && error.code === 'space_host_mismatch') {
+        const redirected = await this.followRedirect(spaceId, transport, error)
+        if (redirected) {
+          try {
+            result = await redirected.run(call)
+          } catch (retryError) {
+            return refusalOf(retryError, action, target)
+          }
+        } else {
+          return refusalOf(error, action, target)
+        }
+      } else {
+        return refusalOf(error, action, target)
+      }
     }
     if (action === HELP) return renderHelp(result, target)
     const data = record(result)

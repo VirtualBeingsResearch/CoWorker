@@ -158,8 +158,8 @@ export class DocModule implements SpaceModule {
  */
 export class AcceptSuggestionExecutor implements ActionExecutor {
   readonly type = ACCEPT_SUGGESTION
-  /** The document whose turn is held for the approval being carried out. */
-  private readonly holding = new AsyncLocalStorage<Frame>()
+  /** The documents whose turns are held for the approval being carried out, keyed by doc_id. */
+  private readonly holding = new AsyncLocalStorage<Map<string, Frame>>()
 
   constructor(private readonly docs: DocService) {}
 
@@ -173,6 +173,10 @@ export class AcceptSuggestionExecutor implements ActionExecutor {
     // What a proposal is to accept has to be there to accept when the proposal is made.
     if (!row || row.space_id !== context.space_id)
       throw PlatformError.invalid('suggestion_id', 'unknown')
+    const doc = await this.docs.get(row.doc_id)
+    if (!doc || !(await this.docs.may(context.actor, doc, 'view')))
+      throw PlatformError.invalid('suggestion_id', 'unknown')
+    if (!(await this.docs.may(context.actor, doc, 'suggest'))) throw PlatformError.denied('suggest')
     if (row.status !== 'open') throw PlatformError.invalid('suggestion_id', 'not_open')
     const expected = action['expected_version']
     if (expected !== undefined && (!Number.isSafeInteger(expected) || Number(expected) < 1))
@@ -191,13 +195,18 @@ export class AcceptSuggestionExecutor implements ActionExecutor {
     work: () => Promise<T>,
   ): Promise<T> {
     const docId = String(action['doc_id'])
-    return this.docs.oneAtATime(docId, (frame) => this.holding.run(frame, work))
+    return this.docs.oneAtATime(docId, async (frame) => {
+      await this.docs.stageForTransaction(frame)
+      const held = new Map(this.holding.getStore())
+      held.set(docId, frame)
+      return this.holding.run(held, work)
+    })
   }
 
   async run(action: ProposalAction, context: ActionContext): Promise<ActionOutcome> {
     const doc_id = String(action['doc_id'])
     const suggestion_id = String(action['suggestion_id'])
-    const frame = this.holding.getStore()
+    const frame = this.holding.getStore()?.get(doc_id)
     // Decided in the turn already held. Asking for it again would wait for it to be given up.
     if (!frame || frame.docId !== doc_id)
       throw new TypeError('A suggestion is accepted in the turn of the document it is in')

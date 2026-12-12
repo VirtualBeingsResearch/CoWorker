@@ -389,7 +389,13 @@ async function comeBack(h: PublicHarness, idp: IdentityProvider, profile: Record
   const out = await signIn.session.get(new URL(`${page}/signin/${SLUG}`, h.origin))
   const authorize = new URL(out.headers.get('location') ?? 'about:blank')
   const back = idp.agree(authorize, profile)
-  const returned = await signIn.session.get(back)
+  let returned = await signIn.session.get(back)
+  if (
+    returned.status === 302 &&
+    returned.headers.get('location')?.includes(`/signin/${SLUG}/callback`)
+  ) {
+    returned = await signIn.session.get(new URL(returned.headers.get('location')!, h.origin))
+  }
   return { signIn, page, out, authorize, back, returned }
 }
 
@@ -618,14 +624,14 @@ describe('a host with a public address', () => {
     })
 
     it('opens an account for a login nobody has registered', async () => {
-      const { signIn, page, out, authorize, back, returned } = await comeBack(h, idp, ALICE)
+      const { signIn, out, authorize, back, returned } = await comeBack(h, idp, ALICE)
       expect(await signIn.page.text()).toContain(`signin/${SLUG}`)
 
       // Out to the provider, with a state, a nonce and a PKCE challenge of this host's own.
       expect(out.status).toBe(302)
       expect([authorize.origin, authorize.pathname]).toEqual([idp.issuer, '/authorize'])
       expect(authorize.searchParams.get('redirect_uri')).toBe(
-        `${h.origin}${page}/signin/${SLUG}/callback`,
+        `${h.origin}${OIDC_ROUTES.interaction}/signin/${SLUG}/callback`,
       )
       expect(authorize.searchParams.get('code_challenge_method')).toBe('S256')
       expect(authorize.searchParams.get('scope')?.split(' ').sort()).toEqual([
@@ -649,9 +655,10 @@ describe('a host with a public address', () => {
       expect(exchange.get('client_secret')).toBe(SECRET)
 
       // The same callback again is nobody's: its state was read with the first.
-      const replay = await signIn.session.get(back)
-      expect(replay.status).toBeGreaterThanOrEqual(300)
-      expect(replay.headers.get('location') ?? (await replay.text())).toContain('unknown_state')
+      // Replaying the callback URL fails once the one-time state has been consumed.
+      const replay = await signIn.session.get(back, { 'accept-language': 'en' })
+      expect(replay.status).toBe(400)
+      expect(await replay.text()).toContain('This sign-in did not start here, or has run out.')
       expect(idp.exchanges).toHaveLength(1)
 
       const { tokens, refused } = await signIn.complete(returned)

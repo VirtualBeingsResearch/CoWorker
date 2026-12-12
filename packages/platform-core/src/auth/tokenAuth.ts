@@ -90,7 +90,10 @@ export class TokenAuthenticator {
     // A suspended account, a revoked device or a replayed refresh token ends the
     // session of this account alone. Other accounts on the node are untouched.
     if (account.status !== 'active') throw new PlatformError('auth_token_family_revoked')
-    if (claims.device_id && !(await this.options.accounts.liveDevice(claims.device_id, claims.sub)))
+    if (
+      claims.device_id &&
+      !(await this.options.accounts.liveDevice(claims.device_id, account.account_id))
+    )
       throw new PlatformError('auth_token_family_revoked')
     return {
       actor: actorOf(account, { ...(claims.device_id ? { device_id: claims.device_id } : {}) }),

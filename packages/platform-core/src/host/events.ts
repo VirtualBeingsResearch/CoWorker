@@ -32,6 +32,7 @@ import type { InboxChange, UnreadCounts } from '../kernel/inbox.js'
 import type { ObjectAccess } from '../kernel/modules.js'
 import { findSpaceMember, spaceMoved, type SpaceMoving } from '../permission/index.js'
 import type { SpaceReader } from '../permission/spaceSource.js'
+import { parseCanonicalUri } from '../uri.js'
 import { WebSocket, WebSocketServer } from 'ws'
 
 export const EVENTS_PATH = '/ws/events'
@@ -269,9 +270,13 @@ export class EventSocket {
       for (const client of [...this.clients]) {
         if (!client.actor || !client.subscribed.has(event.space_id)) continue
         // Asked again for every frame: what the account may see may have changed since the last one.
-        const seen = await this.options.access
-          .can(client.actor, event.object_uri, 'view')
-          .catch(() => false)
+        const parsed = parseCanonicalUri(event.object_uri)
+        const seen =
+          parsed?.kind === 'space'
+            ? await this.isIn(client.actor, event.space_id)
+            : await this.options.access
+                .can(client.actor, event.object_uri, 'view')
+                .catch(() => false)
         if (!seen) continue
         this.push(client, {
           space_id: event.space_id,
@@ -330,6 +335,13 @@ export class EventSocket {
       if (await this.isIn(client.actor, spaceId)) continue
       client.subscribed.delete(spaceId)
       this.reply(client, { type: 'revoked', space_ids: [spaceId] })
+    }
+  }
+
+  /** Closes every open event connection authenticated by a revoked device. */
+  disconnectDevice(deviceId: string): void {
+    for (const client of [...this.clients]) {
+      if (client.actor?.device_id === deviceId) this.shut(client, CLOSED.unauthorized)
     }
   }
 

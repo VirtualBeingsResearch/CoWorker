@@ -343,6 +343,52 @@ describe('TC-PERM-03: a restrict entry and the Tag preview', () => {
     ).toEqual([D2])
   })
 
+  it('keeps an ancestor restrict lock intact when a child carries an explicit grant', () => {
+    // D3 is a child document under restricted D2. Adding a guest view grant on D3
+    // must NOT restore inherited access for regular members or admins.
+    const childGrant = grant({
+      grant_id: 'grt_01JFK00000000000000000099',
+      object_uri: D3,
+      principal_type: 'account',
+      principal_id: 'acc_guest',
+      override_mode: 'grant',
+      permission: 'view',
+    })
+    const grants = [restrictCore, childGrant]
+    const chain = [D3, D2]
+    expect(
+      canSee({
+        actor: who('acc_other'),
+        space,
+        container: COLLECTION,
+        grants,
+        object_chain: chain,
+      }),
+    ).toBe(false)
+    expect(
+      canSee({
+        actor: who('acc_admin'),
+        space,
+        container: COLLECTION,
+        grants,
+        object_chain: chain,
+      }),
+    ).toBe(false)
+    expect(
+      canSee({
+        actor: who('acc_owner'),
+        space,
+        container: COLLECTION,
+        grants,
+        object_chain: chain,
+      }),
+    ).toBe(true)
+    expect(
+      canSee({ actor: who('acc_core'), space, container: COLLECTION, grants, object_chain: chain }),
+    ).toBe(true)
+    expect(allowed(space, who('acc_guest'), COLLECTION, grants, chain)).toEqual(new Set(['view']))
+  })
+
   it('ignores an entry that ran out of time', () => {
     const expired = grant({ permission: 'edit', expires_at: '2026-12-10T00:00:00.000Z' })
     const now = Date.parse('2026-12-11T14:32:00.000Z')
@@ -420,7 +466,7 @@ describe('TC-PERM-03: a restrict entry and the Tag preview', () => {
       { uri: PROJECT.uri, visible: false, permissions: [] },
       // The collection is open and the document is restricted to tag_core.
       { uri: D2, visible: false, permissions: [] },
-      { uri: 'obj:im:spc_core:rm_general', visible: true, permissions: ['view'] },
+      { uri: 'obj:im:spc_core:rm_general', visible: true, permissions: ['comment'] },
       { uri: 'obj:im:spc_core:rm_core', visible: false, permissions: [] },
     ])
     // The same answer a real member with only tag_fe receives.

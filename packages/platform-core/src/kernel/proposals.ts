@@ -22,7 +22,7 @@
  * has left a kept change, which is told of when the next connection loads the
  * document from the database.
  */
-import type { ActorContext } from '../account.js'
+import { actorOf, type ActorContext } from '../account.js'
 import { PLATFORM_EVENT } from '../events.js'
 import { PlatformError } from '../errors.js'
 import { newProposalId } from '../ids.js'
@@ -156,7 +156,7 @@ export class ProposalService {
       const executor = this.executorOf(action)
       await executor.validate?.(action, { actor, space_id: input.space_id })
     }
-    const reviewers = await this.reviewersOf(input.reviewer_ids)
+    const reviewers = await this.reviewersOf(input.reviewer_ids, primary)
     return this.deps.after.run(async (schedule) => {
       const at = this.now().toISOString()
       const proposal: Proposal = {
@@ -222,11 +222,8 @@ export class ProposalService {
   ): Promise<Proposal[]> {
     const proposals = await this.deps.repos.proposals.list(spaceId, filter)
     const readable = await Promise.all(
-      proposals.map(async (proposal) =>
-        proposal.proposer_id === actor.account_id ||
-        proposal.reviewer_ids.includes(actor.account_id)
-          ? true
-          : this.deps.access.can(actor, proposal.primary_uri, 'view').catch(() => false),
+      proposals.map((proposal) =>
+        this.deps.access.can(actor, proposal.primary_uri, 'view').catch(() => false),
       ),
     )
     return proposals.filter((_, at) => readable[at])
@@ -293,6 +290,9 @@ export class ProposalService {
       executor: this.executorOf(action),
     }))
     // What each action locks is held around the whole decision, least name first.
+    // A resource locked by more than one action in the same proposal is held once
+    // so non-reentrant locks never wait on themselves.
+    const seen = new Set<string>()
     const held = carrying
       .flatMap((entry) => {
         const key = entry.executor.serialise
@@ -303,6 +303,11 @@ export class ProposalService {
       .sort((left, right) =>
         left.key < right.key ? -1 : left.key > right.key ? 1 : left.order - right.order,
       )
+      .filter(({ key }) => {
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
 
     const around = <T>(at: number, work: () => Promise<T>): Promise<T> => {
       const entry = held[at]
@@ -500,12 +505,7 @@ export class ProposalService {
 
   /** Whether the account may read the proposal. One that may not is told that it is not there. */
   private async visible(actor: ActorContext, proposal: Proposal): Promise<void> {
-    const own =
-      proposal.proposer_id === actor.account_id || proposal.reviewer_ids.includes(actor.account_id)
-    if (
-      !own &&
-      !(await this.deps.access.can(actor, proposal.primary_uri, 'view').catch(() => false))
-    )
+    if (!(await this.deps.access.can(actor, proposal.primary_uri, 'view').catch(() => false)))
       throw new PlatformError('not_found')
   }
 
@@ -527,13 +527,19 @@ export class ProposalService {
     return executor
   }
 
-  /** The accounts asked to decide, each once, and each one that is there. */
-  private async reviewersOf(ids: readonly string[]): Promise<string[]> {
+  /** The accounts asked to decide, each once, active, and able to see the object. */
+  private async reviewersOf(ids: readonly string[], primaryUri: string): Promise<string[]> {
     const unique = [...new Set(ids)]
     if (!unique.length) throw PlatformError.invalid('reviewer_ids', 'nobody_is_asked')
-    for (const id of unique)
-      if (!(await this.deps.repos.accounts.getAccount(id)))
+    for (const id of unique) {
+      const account = await this.deps.repos.accounts.getAccount(id)
+      if (
+        !account ||
+        account.status !== 'active' ||
+        !(await this.deps.access.can(actorOf(account), primaryUri, 'view').catch(() => false))
+      )
         throw PlatformError.invalid('reviewer_ids', 'not_an_account')
+    }
     return unique
   }
 }

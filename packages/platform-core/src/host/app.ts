@@ -108,6 +108,8 @@ export interface PlatformAppDependencies {
   migrations?: SpaceMigrations | null
   /** Origins a browser may call this API from, when the interface is served from another address. */
   corsOrigins?: readonly string[]
+  /** Told when a device is revoked so live channels can disconnect its sessions immediately. */
+  onDeviceRevoked?: (deviceId: string) => void
   onUnexpected?: (error: unknown) => void
 }
 
@@ -256,10 +258,24 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
 
   // ---- Signed in ----------------------------------------------------------
 
+  /** POST endpoints whose scope depends on the route/action rather than HTTP method alone. */
+  const ACTIONS_POST = /\/v1\/actions$/
+  const RESOLVE_CARDS_POST = /\/v1\/objects\/resolve-cards$/
+
   /** Who sent a request, and whether the token was issued for what the request does. */
-  const callerOf = async (c: Context): Promise<AuthenticatedCaller> => {
+  const callerOf = async (c: Context<PlatformEnv>): Promise<AuthenticatedCaller> => {
+    const kept = c.get('platformCaller')
+    if (kept) return kept
     const caller = await deps.auth.authenticate(c.req.header('authorization'))
-    deps.auth.requireScope(caller, WRITING.has(c.req.method) ? PLATFORM_WRITE : PLATFORM_READ)
+    if (!(c.req.method === 'POST' && ACTIONS_POST.test(c.req.path))) {
+      const requiredScope =
+        c.req.method === 'POST' && RESOLVE_CARDS_POST.test(c.req.path)
+          ? PLATFORM_READ
+          : WRITING.has(c.req.method)
+            ? PLATFORM_WRITE
+            : PLATFORM_READ
+      deps.auth.requireScope(caller, requiredScope)
+    }
     return caller
   }
 
@@ -496,6 +512,7 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
       accountUri(caller.account.account_id),
       { device_id: device.device_id, im_node_id: device.im_node_id },
     )
+    deps.onDeviceRevoked?.(device.device_id)
     return c.json({ device })
   })
 
@@ -865,11 +882,14 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
   })
 
   app.post('/v1/actions', async (c) => {
+    const caller = await callerOf(c)
     const body = await readJsonBody(c)
     if (typeof body['action'] !== 'string' || !body['action'])
       throw PlatformError.invalid('action', 'required')
     if (typeof body['target'] !== 'string' || !body['target'])
       throw PlatformError.invalid('target', 'required')
+    const catalogAction = deps.actions.get(body['action'])
+    deps.auth.requireScope(caller, catalogAction?.writes ? PLATFORM_WRITE : PLATFORM_READ)
     return c.json({ result: await run(c, body['target'], body['action'], body['input']) })
   })
 
@@ -900,12 +920,12 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
 
   app.put('/v1/drive/:spaceId/:nodeId/versions', async (c) => {
     const caller = await callerOf(c)
+    const spaceId = c.req.param('spaceId')
     const node = await deps.modules.drive.drive.newVersion(caller.actor, c.req.param('nodeId'), {
+      space_id: spaceId,
       data: await bytesOf(c, deps.capabilities.limits.maxFileBytes),
       mime_type: c.req.header('content-type')?.split(';')[0] || undefined,
     })
-    // A file of another Space is not the one this address names.
-    if (node.space_id !== c.req.param('spaceId')) throw new PlatformError('not_found')
     return c.json({ node })
   })
 

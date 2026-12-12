@@ -423,6 +423,56 @@ describe('a proposal that moves a work item (TC-MOD-02)', () => {
       title: 'Changed since',
     })
   })
+
+  it('lets an approve-only reviewer (without edit) approve a work.transition proposal', async () => {
+    const made = await project({
+      access_tags: ['tag_core', 'tag_docs'],
+      default_member_permission: 'view',
+      tag_permissions: { tag_core: 'suggest', tag_docs: 'approve' },
+    })
+    const first = await item(made.project_id, 'Reviewer-only approval')
+    const uri = uriOf(first)
+    // Grant OTHER approve-only on this item (no edit).
+    await h.grant(uri, { account: OTHER.account_id }, 'approve', 'restrict')
+    await h.grant(uri, { account: AGENT.account_id }, 'suggest', 'restrict')
+    const proposal = await h.kernel.proposals.create(actor(AGENT), {
+      space_id: SPACE,
+      title: 'Close with reviewer approval',
+      primary_uri: uri,
+      actions: [{ type: TRANSITION, item_uri: uri, status: 'done', expected_version: 1 }],
+      reviewer_ids: [OTHER.account_id],
+    })
+    const decided = await h.kernel.proposals.decide(actor(OTHER), proposal.proposal_id, 'approved')
+    expect(decided.status).toBe('approved')
+    expect(await h.modules.work.items.item(first.item_id)).toMatchObject({
+      status: 'done',
+      status_category: 'done',
+      version: 2,
+    })
+  })
+
+  it('refuses a work.transition proposal action targeting an item the proposer cannot access without leaking workflow states', async () => {
+    const publicProj = await project({ project_key: 'PUB', name: 'Public' })
+    const secretProj = await project({
+      project_key: 'SEC',
+      name: 'Secret',
+      access_tags: ['tag_docs'],
+      default_member_permission: 'edit',
+    })
+    const pubItem = await item(publicProj.project_id, 'Public item')
+    const secretItem = await item(secretProj.project_id, 'Secret item')
+    // OTHER does not hold tag_docs, so probing secretItem via a proposal on pubItem must fail as unknown (never reveal invalid status).
+    const probe = await outcome(() =>
+      h.kernel.proposals.create(actor(OTHER), {
+        space_id: SPACE,
+        title: 'Probe secret item',
+        primary_uri: uriOf(pubItem),
+        actions: [{ type: TRANSITION, item_uri: uriOf(secretItem), status: 'not_a_real_state' }],
+        reviewer_ids: [ADMIN.account_id],
+      }),
+    )
+    expect(probe).toMatchObject({ code: 'invalid_params', details: { item_uri: 'unknown' } })
+  })
 })
 
 describe('what hangs on an item', () => {

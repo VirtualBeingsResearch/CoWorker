@@ -53,11 +53,16 @@ export function collectActiveGrants(
     if (!isGrantActive(grant, now)) continue
     layers.set(grant.object_uri, [...(layers.get(grant.object_uri) ?? []), grant])
   }
+  const active: ObjectGrant[] = []
   for (const uri of chain) {
     const layer = layers.get(uri)
-    if (layer?.length) return layer
+    if (!layer?.length) continue
+    active.push(...layer)
+    // A restrict layer cuts inheritance and replaces ancestor grants; a plain grant on a child
+    // must not hide an ancestor's restrict lock.
+    if (layer.some((grant) => grant.override_mode === 'restrict')) break
   }
-  return []
+  return active
 }
 
 /** The levels the grants name the caller in, whether by account, by Tag or by share link. */
@@ -195,19 +200,21 @@ export function previewByTags(
   // It is said once, here, and is not among the resources.
   for (const child of space.children) {
     const uri = `obj:im:${space.space_id}:${child.room_id}`
-    const visible = seen(
-      holds(
-        {
-          uri,
-          access_tags: child.access_tags,
-          tag_match_mode: child.tag_match_mode,
-          default_member_permission: 'comment',
-          tag_permissions: {},
-        },
-        [uri],
-      ),
+    const held = holds(
+      {
+        uri,
+        access_tags: child.access_tags,
+        tag_match_mode: child.tag_match_mode,
+        default_member_permission: 'comment',
+        tag_permissions: {},
+      },
+      [uri],
     )
-    entries.push({ uri, visible, permissions: visible ? ['view'] : [] })
+    entries.push({
+      uri,
+      visible: seen(held),
+      permissions: PERMISSION_LEVELS.filter((level) => held.has(level)),
+    })
   }
   return entries
 }

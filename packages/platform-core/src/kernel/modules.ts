@@ -18,7 +18,13 @@ import type { PermissionLevel } from '../permission/model.js'
 import type { SpaceReader } from '../permission/spaceSource.js'
 import type { PlatformRepositories } from '../storage/store.js'
 import type { SqlDatabase } from '../storage/sql.js'
-import { formatCanonicalUri, parseObjectUri, spaceIdOf, withoutRoutingHint } from '../uri.js'
+import {
+  formatCanonicalUri,
+  parseCanonicalUri,
+  parseObjectUri,
+  spaceIdOf,
+  withoutRoutingHint,
+} from '../uri.js'
 import { PLATFORM_MODULES, type PlatformModule } from '../uri.js'
 import type { AfterCommit } from './afterCommit.js'
 import type { AuditRecorder } from './audit.js'
@@ -260,8 +266,14 @@ export class ModuleRegistry implements ObjectAccess {
 
   can(actor: ActorContext, uri: string, required: PermissionLevel): Promise<boolean> {
     const owner = this.ownerOf(uri)
+    if (owner) return owner.checkAccess(actor, uri, required)
+    const canonical = parseCanonicalUri(withoutRoutingHint(uri))
+    if (canonical?.kind === 'project') {
+      const work = this.modules.get('work')
+      return work ? work.checkAccess(actor, uri, required) : Promise.resolve(false)
+    }
     // An object of a module that is not mounted is nobody to let anyone do anything with.
-    return owner ? owner.checkAccess(actor, uri, required) : Promise.resolve(false)
+    return Promise.resolve(false)
   }
 
   async objectTitle(uri: string): Promise<string | null> {

@@ -29,10 +29,17 @@ export class LocalActors {
   private readonly names = new Set<string>()
   private reading: Promise<void> | undefined
   private read: () => Promise<string[]> = async () => []
+  private configured = false
+
+  /** Whether a custom reader has already been wired via `readWith`. */
+  get isConfigured(): boolean {
+    return this.configured
+  }
 
   /** Says where the names come from. */
   readWith(read: () => Promise<string[]>): void {
     this.read = read
+    this.configured = true
   }
 
   /** The names as they were last read, for `RoomService`'s synchronous question. */
@@ -83,8 +90,10 @@ export function spaceAccessOf(
 ): SpaceAccess {
   const actors = options.actors ?? new LocalActors()
   // `im-proto` knows an account by the name the host gives it, which is its id unless the node says otherwise.
-  const nameOf = (accountId: string): string => host.naming?.actorOf(accountId) ?? accountId
-  actors.readWith(async () => (await accounts.listAccountIds(host.node_id)).map(nameOf))
+  if (!actors.isConfigured) {
+    const nameOf = (accountId: string): string => host.naming?.actorOf(accountId) ?? accountId
+    actors.readWith(async () => (await accounts.listAccountIds(host.node_id)).map(nameOf))
+  }
   const opener = spaceOpenerOf(host)
   const governor = spaceGovernorOf(host)
   const everyMs = options.everyMs ?? ACTORS_REFRESH_MS

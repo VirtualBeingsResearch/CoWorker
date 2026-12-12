@@ -242,6 +242,18 @@ describe('accounts', () => {
     expect(identities[0]).toMatchObject({ verified_email: 'nick@team-a.com', email_verified: true })
   })
 
+  it('refuses external login when the matched account is suspended', async () => {
+    const store = new InMemoryAccountStore()
+    const service = new AccountService(store)
+    const nick = await service.createLocalAccount({ im_node_id: NODE_A, handle: 'nick' })
+    const github = { issuer: 'https://github.com', subject: 'suspended-1' }
+    await service.linkIdentity(nick.account_id, github)
+    await store.putAccount({ ...nick, status: 'suspended' })
+    expect(await codeOf(() => service.loginWithExternalIdentity(github))).toBe(
+      'auth_token_family_revoked',
+    )
+  })
+
   it('refuses to bind one login source to two accounts', async () => {
     const service = new AccountService(new InMemoryAccountStore())
     const one = await service.createLocalAccount({ im_node_id: NODE_A, handle: 'one' })
