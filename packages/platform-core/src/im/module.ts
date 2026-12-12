@@ -135,8 +135,10 @@ export class ImModule implements SpaceModule {
     uri: string,
     options: ProjectionOptions = {},
   ): Promise<CanonicalProjection> {
-    const found = await this.found(uri)
+    // Asked before the chat is looked for: a chat the account may not see and a chat that is not
+    // there are told of the same way, and which is which is not said.
     if (!(await this.may(actor, uri, 'view'))) throw PlatformError.denied('view')
+    const found = await this.found(uri)
     if (!this.options.history)
       throw new PlatformError('host_capability_unavailable', {
         details: { capability: 'im.history' },

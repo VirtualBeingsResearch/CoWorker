@@ -47,6 +47,8 @@
   },
   "devDependencies": {
     "@coworker/core": "workspace:*",
+    "@coworker/platform-core": "workspace:*",
+    "@coworker/platform-storage-sqlite": "workspace:*",
     "@coworker/ui": "workspace:*",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.7",

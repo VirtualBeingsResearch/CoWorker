@@ -16,6 +16,7 @@ import { PLATFORM_EVENT } from '../events.js'
 import { PlatformError } from '../errors.js'
 import { newCycleId, newProjectId, newViewId } from '../ids.js'
 import {
+  impliedLevels,
   PERMISSION_LEVELS,
   type PermissionLevel,
   type SpaceSnapshot,
@@ -263,7 +264,7 @@ export class WorkProjects {
     const held = await this.access.held(actor, project)
     return {
       project,
-      permissions: PERMISSION_LEVELS.filter((level) => held.has(level)),
+      permissions: impliedLevels(held),
       cycles: await this.ctx.repos.projects.listCycles(project.project_id),
     }
   }

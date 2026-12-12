@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { SqliteStorage } from '@virtualbeings/im-proto/storage-sqlite'
+import type { JsonKeyValueStore } from '@virtualbeings/im-proto/storage'
 import {
   ImNode,
   roomAllowsMultiHop,
@@ -11,6 +12,7 @@ import {
   type RelayPriority,
   type RoomRelayScope,
   type PeerRelayFrame as NodePeerRelayFrame,
+  type SpaceLifecycleHooks,
 } from '@virtualbeings/im-proto/node'
 import { ImAttachmentService } from '@virtualbeings/im-proto/node'
 import {
@@ -60,6 +62,18 @@ export interface ImRuntimeOptions {
   capabilities?: ImSettings['capabilities']
   transport?: (peer: ImPeer, frame: PeerRelayFrame) => Promise<void>
   now?: () => number
+  /**
+   * Where `im-proto` keeps its state: peers, rooms, the outbox. Without it a
+   * SQLite file under the data directory. A host that keeps other state of its
+   * own in a database hands the store that database is read through, so that
+   * a Space and what is kept beside it are written together.
+   */
+  storage?: JsonKeyValueStore
+  /**
+   * Told, read-only, by `im-proto` of a change to a Space this node hosts.
+   * A host that derives state from a Space hears of it here.
+   */
+  lifecycle?: SpaceLifecycleHooks
 }
 export class ImTransportError extends Error {
   constructor(
@@ -124,7 +138,9 @@ class Runtime implements ImRuntime {
   readonly rooms: RoomService
   readonly attachments: ImAttachmentService
   readonly name: string
-  private readonly storage: SqliteStorage
+  private readonly storage: JsonKeyValueStore
+  /** Whether the storage is the runtime's own file, and is closed with it. */
+  private readonly ownsStorage: boolean
   private readonly roomDm: RoomDmService
   private readonly directRoomDmRecipients = new WeakSet<
     PeerRelayFrame['encrypted']['recipients'][number]
@@ -139,10 +155,12 @@ class Runtime implements ImRuntime {
   constructor(
     readonly identity: ImNodeIdentity,
     private readonly opts: ImRuntimeOptions,
-    storage: SqliteStorage,
+    storage: JsonKeyValueStore,
     settings: ImSettings,
+    ownsStorage: boolean,
   ) {
     this.storage = storage
+    this.ownsStorage = ownsStorage
     this.name = opts.name?.trim() || identity.node_id
     this.publicIdentity = publicImIdentity(identity)
     this.config = settings
@@ -204,6 +222,7 @@ class Runtime implements ImRuntime {
         }
       },
       routeViaOldHost: async (_new, old) => !!(await this.peers.get(old))?.enabled,
+      ...(opts.lifecycle ? { lifecycle: opts.lifecycle } : {}),
     })
     this.roomDm = new RoomDmService(identity, this.rooms, {
       now: () => this.opts.now?.() ?? Date.now(),
@@ -676,7 +695,8 @@ class Runtime implements ImRuntime {
     if (this.timer) clearInterval(this.timer)
     await Promise.allSettled(this.roomDmInboxWrites.values())
     await this.attachments.close()
-    this.storage.close()
+    // A store the host brought is the host's to close.
+    if (this.ownsStorage) this.storage.close?.()
   }
   async start() {
     await this.peers.list()
@@ -690,7 +710,9 @@ class Runtime implements ImRuntime {
 }
 export async function createImRuntime(options: ImRuntimeOptions): Promise<ImRuntime> {
   await mkdir(path.join(options.dataDir, 'im'), { recursive: true })
-  const storage = new SqliteStorage(path.join(options.dataDir, 'im', 'im.sqlite'))
+  const ownsStorage = options.storage === undefined
+  const storage: JsonKeyValueStore =
+    options.storage ?? new SqliteStorage(path.join(options.dataDir, 'im', 'im.sqlite'))
   const saved = await storage.get<ImSettings>('im:settings')
   const settings: ImSettings = saved ?? {
     ...DEFAULTS,
@@ -701,7 +723,7 @@ export async function createImRuntime(options: ImRuntimeOptions): Promise<ImRunt
     endpoints: typeof options.endpoints === 'function' ? options.endpoints() : options.endpoints,
     actors: ['main', ...(options.actors?.() ?? [])],
   })
-  const runtime = new Runtime(identity, options, storage, settings)
+  const runtime = new Runtime(identity, options, storage, settings, ownsStorage)
   await runtime.start()
   return runtime
 }

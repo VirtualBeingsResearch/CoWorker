@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { AccountService, InMemoryAccountStore } from '../../src/auth/accounts.js'
-import { type AccountRecord, accountHandle } from '../../src/account.js'
+import { type AccountRecord, accountHandle, handleFromName } from '../../src/account.js'
 import { isPlatformError } from '../../src/errors.js'
 
 const NODE_A = 'im_AAAAAAAAAAAA'
 const NODE_B = 'im_BBBBBBBBBBBB'
+const NODE_C = 'im_CCCCCCCCCCCC'
+const NODE_D = 'im_DDDDDDDDDDDD'
 const KEY = 'dGVzdC1lZDI1NTE5LXB1YmxpYy1rZXktMDAx'
 const BINDING = 'dGVzdC1lZDI1NTE5LWtleS1iaW5kaW5nLTAwMQ'
 
@@ -45,6 +47,118 @@ describe('accounts', () => {
         service.createLocalAccount({ im_node_id: NODE_A, handle: 'nick', kind: 'robot' as never }),
       ),
     ).toBe('invalid_params')
+  })
+
+  it('finds again the account a host made for someone it is itself, and opens it once', async () => {
+    const service = new AccountService(new InMemoryAccountStore())
+    const nick = { im_node_id: NODE_A, handle: 'nick', display_name: 'Nick' }
+    const first = await service.localAccount(nick)
+    // Asked for on every start, it is the same account every time.
+    expect(await service.localAccount(nick)).toEqual(first)
+    expect(first).toMatchObject({ handle: 'nick', home_domain: `${NODE_A}.local`, kind: 'human' })
+    // The agent beside it is another account, and the same handle on another node another one still.
+    const agent = await service.localAccount({
+      im_node_id: NODE_A,
+      handle: 'coworker',
+      kind: 'agent',
+    })
+    expect(agent).toMatchObject({ kind: 'agent', display_name: 'coworker' })
+    expect((await service.localAccount({ ...nick, im_node_id: NODE_B })).account_id).not.toBe(
+      first.account_id,
+    )
+    expect(await service.listAccountIds(NODE_A)).toEqual([first.account_id, agent.account_id])
+  })
+
+  it('gives an account a handle from a name, when nobody chose one', () => {
+    expect(handleFromName('Atlas', 'me')).toBe('atlas')
+    expect(handleFromName('  Nick Zhang ', 'me')).toBe('nick-zhang')
+    expect(handleFromName('Jürgen MüLLER', 'me')).toBe('jurgen-muller')
+    // A name in another script leaves nothing that fits a handle.
+    expect(handleFromName('张三', 'me')).toBe('me')
+    expect(handleFromName('', 'me')).toBe('me')
+    expect(handleFromName('a'.repeat(40), 'me')).toHaveLength(32)
+  })
+
+  it('opens the account of the person at a device once, under an address that names nobody elsewhere (TC-AUTH-04)', async () => {
+    const service = new AccountService(new InMemoryAccountStore())
+    const nick = await service.sovereignAccount({ im_node_id: NODE_A, display_name: 'Nick' })
+    expect(nick).toMatchObject({
+      handle: 'nick',
+      home_domain: `${NODE_A}.local`,
+      home_platform_node_id: NODE_A,
+      kind: 'human',
+      display_name: 'Nick',
+    })
+    expect(accountHandle(nick)).toBe(`@nick@${NODE_A}.local`)
+    // Asked for on every start, it is the same account — renamed or not.
+    expect(
+      (await service.sovereignAccount({ im_node_id: NODE_A, display_name: 'Nick' })).account_id,
+    ).toBe(nick.account_id)
+    expect(
+      await service.sovereignAccount({ im_node_id: NODE_A, display_name: 'Nick Zhang' }),
+    ).toMatchObject({ account_id: nick.account_id, handle: 'nick', display_name: 'Nick Zhang' })
+    // The same name on another device is another person, and never a clash.
+    const elsewhere = await service.sovereignAccount({ im_node_id: NODE_B, display_name: 'Nick' })
+    expect(elsewhere.account_id).not.toBe(nick.account_id)
+    expect(accountHandle(elsewhere)).toBe(`@nick@${NODE_B}.local`)
+    // A name that gives no handle still leaves the person an address.
+    const unnamed = await service.sovereignAccount({ im_node_id: NODE_C, display_name: '张三' })
+    expect(accountHandle(unnamed)).toBe(`@me@${NODE_C}.local`)
+    // So does a name whose handle an agent on the device already has: the person is not named after it.
+    await service.localAccount({ im_node_id: NODE_D, handle: 'atlas', kind: 'agent' })
+    const namesake = await service.sovereignAccount({ im_node_id: NODE_D, display_name: 'Atlas' })
+    expect(namesake).toMatchObject({ handle: 'me', display_name: 'Atlas', kind: 'human' })
+    expect(await service.listAccountIds(NODE_A)).toEqual([nick.account_id])
+  })
+
+  it('does not hand a host the account of somebody else under the handle it asked for', async () => {
+    const service = new AccountService(new InMemoryAccountStore())
+    const nick = { im_node_id: NODE_A, handle: 'coworker', display_name: 'Nick' }
+    // A person who took the handle first keeps it: the agent is not that person.
+    await service.localAccount(nick)
+    expect(await codeOf(() => service.localAccount({ ...nick, kind: 'agent' }))).toBe(
+      'invalid_params',
+    )
+    expect(await service.listAccountIds(NODE_A)).toHaveLength(1)
+  })
+
+  it('names an account as its host names itself, and nothing else about it changes', async () => {
+    let now = new Date('2026-01-01T00:00:00.000Z')
+    const store = new InMemoryAccountStore()
+    const service = new AccountService(store, () => now)
+    const agent = await service.localAccount({
+      im_node_id: NODE_A,
+      handle: 'coworker',
+      display_name: 'Atlas',
+      kind: 'agent',
+    })
+    now = new Date('2026-02-01T00:00:00.000Z')
+    await service.renameAccount(agent.account_id, '  Atlas Two ')
+    const named = await store.getAccount(agent.account_id)
+    expect(named).toMatchObject({
+      account_id: agent.account_id,
+      handle: 'coworker',
+      kind: 'agent',
+      display_name: 'Atlas Two',
+      created_at: agent.created_at,
+      updated_at: '2026-02-01T00:00:00.000Z',
+    })
+    // Asked for under the name it has, nothing is written.
+    now = new Date('2026-03-01T00:00:00.000Z')
+    await service.renameAccount(agent.account_id, 'Atlas Two')
+    expect((await store.getAccount(agent.account_id))?.updated_at).toBe('2026-02-01T00:00:00.000Z')
+    expect(await codeOf(() => service.renameAccount('acc_nobody', 'X'))).toBe('not_found')
+  })
+
+  it('does not count an agent’s account as somebody who can sign in', async () => {
+    const service = new AccountService(new InMemoryAccountStore())
+    expect(await service.hasHumanAccount(NODE_A)).toBe(false)
+    await service.localAccount({ im_node_id: NODE_A, handle: 'coworker', kind: 'agent' })
+    expect(await service.hasHumanAccount(NODE_A)).toBe(false)
+    // On another node, nobody at all.
+    expect(await service.hasHumanAccount(NODE_B)).toBe(false)
+    await service.localAccount({ im_node_id: NODE_B, handle: 'nick' })
+    expect(await service.hasHumanAccount(NODE_B)).toBe(true)
   })
 
   it('never merges on a matching email: an unverified one is refused (TC-AUTH-03)', async () => {

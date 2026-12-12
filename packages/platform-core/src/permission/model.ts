@@ -31,6 +31,12 @@ export function permissionImplies(held: PermissionLevel, required: PermissionLev
   return GRANTED_BY[held].includes(required)
 }
 
+/** What an account holds, written out in full: every level that what it holds implies. */
+export function impliedLevels(held: Iterable<PermissionLevel>): PermissionLevel[] {
+  const owned = [...held]
+  return PERMISSION_LEVELS.filter((level) => owned.some((each) => permissionImplies(each, level)))
+}
+
 const RANK: Record<PermissionLevel, number> = {
   view: 0,
   comment: 1,
@@ -78,23 +84,55 @@ export interface SpaceChildSnapshot {
   tag_match_mode: 'any' | 'all'
 }
 
-export function spaceSnapshotOf(record: RoomRecord): SpaceSnapshot {
+/**
+ * How a host that names its actors itself is read by the platform.
+ *
+ * An account of a host is an actor of its `im-proto` node. On most hosts the
+ * two are the same word, the account id. A host whose node had actors before
+ * it had accounts — a desktop that has always spoken as `default` — says here
+ * which account each of its actors is, and the platform reads every Space
+ * with its own names in it, and acts in `im-proto` with the node's.
+ */
+export interface SpaceNaming {
+  /** The node whose actors are named. An actor of another node is never read as an account. */
+  node_id: string
+  /** The account an actor of the node is, or `undefined` when it is nobody's. */
+  accountOf(actor: string): string | undefined
+  /** The actor the node knows an account of its own by. */
+  actorOf(accountId: string): string
+}
+
+/** The member as the platform names it: by the account it is, when the host says who that is. */
+const memberOf = (
+  member: RoomRecord['members'][number],
+  naming: SpaceNaming | undefined,
+): SpaceMemberSnapshot => {
+  const account =
+    naming && member.node_id === naming.node_id ? naming.accountOf(member.actor) : undefined
+  const actor = account ?? member.actor
+  return {
+    member_id: `${actor}@${member.node_id}`,
+    actor,
+    node_id: member.node_id,
+    role: member.role,
+    tag_ids: [...member.tag_ids],
+  }
+}
+
+export function spaceSnapshotOf(record: RoomRecord, naming?: SpaceNaming): SpaceSnapshot {
+  const members = record.members.map((member) => memberOf(member, naming))
+  // The owner is the member `im-proto` names, read as the platform names it.
+  const owner = record.members.findIndex(({ member_id }) => member_id === record.owner_member_id)
   return {
     space_id: record.room_id,
     name: record.name,
     host_node_id: record.host_node_id,
     room_state_version: record.room_state_version,
     deleted: record.deleted === true,
-    owner_member_id: record.owner_member_id,
+    owner_member_id: members[owner]?.member_id ?? record.owner_member_id,
     members_visible: record.members_visible,
     tags: record.tags.map((tag) => ({ tag_id: tag.tag_id, name: tag.name })),
-    members: record.members.map((member) => ({
-      member_id: member.member_id,
-      actor: member.actor,
-      node_id: member.node_id,
-      role: member.role,
-      tag_ids: [...member.tag_ids],
-    })),
+    members,
     children: record.children.map((child) => ({
       room_id: child.room_id,
       host_node_id: child.host_node_id,

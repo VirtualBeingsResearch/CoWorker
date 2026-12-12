@@ -15,6 +15,118 @@ not_found = "对象不存在。"
 space_route_unknown = "尚未加入这个空间，无法确定它的宿主。"
 payload_too_large = "请求内容超出大小限制。"
 rate_limited = "请求过于频繁，请稍后重试。"
+space_platform_off = "这个 Space 还没有开启平台模块，目前只是一个聊天空间；需由它的 owner 或 admin 开启后才能使用文档、项目与文件。"
 host_capability_unavailable = "当前宿主不提供这项能力。"
 upstream_unreachable = "上游宿主暂时无法访问，请稍后重试。"
 internal_error = "服务暂时出现内部错误，请稍后重试。"
+
+[platform.server]
+landing = "这是一个协作平台宿主。接口位于 /platform/v1，健康状态见 /platform/health。"
+not_found = "这个地址下没有任何内容。"
+
+[platform.signin]
+title = "登录"
+host = "正在登录 {{host}}。"
+no_way = "此主机还没有可用的登录方式，请管理员配置一个外部登录源。"
+open_first = "此主机还没有账号，凭引导令牌创建第一个账号。"
+signin_with = "使用{{provider}}登录"
+handle = "账号名"
+display_name = "显示名称"
+account_kind_label = "这个账号是"
+token = "引导令牌"
+open = "创建账号并登录"
+
+[platform.signin.account_kind]
+human = "成员"
+agent = "搭档"
+
+[platform.signin.scope]
+openid = "查看账号身份"
+profile = "查看账号资料"
+email = "查看账号邮箱地址"
+offline_access = "保持登录"
+platform_read = "读取这个账号在本主机有权查看的内容"
+platform_write = "以这个账号的身份在本主机写入"
+
+[platform.signin.consent]
+title = "允许访问"
+asks = "{{client}} 请求以下权限："
+allow = "允许"
+deny = "拒绝"
+
+[platform.signin.error]
+expired = "这次登录已完成或已过期，请回到发起登录的页面重新开始。"
+mismatched = "这次登录不是从当前页面发起的，请回到发起登录的页面重新开始。"
+bootstrap_refused = "引导令牌与本主机的不一致，或者本主机已经有账号了。"
+signup_closed = "此主机不接受自行开通账号，请联系管理员开通。"
+email_matches = "这次登录使用的邮箱属于一个已有账号。请先登录那个账号，再在账号设置里绑定这次登录。"
+login_refused = "外部登录源没有确认这次登录，请重试。"
+provider_refused = "你已取消在外部登录源的登录。"
+unknown_state = "这次登录不是从这里发起的，或者已经过期，请重新开始。"
+unknown_provider = "此主机不认识这个登录源。"
+provider_unreachable = "暂时无法连接外部登录源，请稍后重试或联系管理员。"
+too_large = "提交的内容超出了登录表单的大小限制。"
+failed = "登录未能完成，请重试。"
+
+[platform.projection_intro]
+doc = '''[投影说明 · 协同文档 (doc)]
+- 正文每个顶层块前标有稳定锚点 `<!-- blk:<id> -->`；修改文档使用 `extra={"action":"doc.patch_blocks","ops":[...],"mode":"direct"|"suggestion"}` 按 `block_id` 定点替换/插入/删除，不要整篇覆写。
+- `~~~suggestion id=...` 围栏块（`<<< OLD / === NEW / >>>`）表示待审修订建议，可用 `extra={"action":"doc.suggestion.decide","suggestion_id":"...","decision":"accept"|"reject"}` 处理。
+- 下次读取同一文档可传 `since_version` 拉取增量变更，大文档可传 `section_block_id` 或 `offset`/`limit` 分页。'''
+work = '''[投影说明 · 工作项 (work)]
+- Frontmatter 为结构化字段（status/priority/assignees/cycle/tags/pending_proposals），改字段用 `extra={"action":"work.update",...}`。
+- 正文直接复用块级协同文档（见顶部 `<!-- body_doc: obj:doc:... -->`），可用同样 `<!-- blk:<id> -->` 对该 `body_doc` 发起 `doc.patch_blocks`。
+- 记录进展步骤用 `work.progress.upsert`，挂载 PR/CI 用 `work.link.add`，需审阅关闭或同步采纳文档建议用 `proposal.create`；按需传 `include=["runs","external_links","backlinks","comments"]` 展开附属区。'''
+im = '''[投影说明 · 房间历史投影 (im)]
+- 每行按权威序号升序排列：`[seq=<n> <时间> <发言人>] <正文>`；正文中的 `obj:...` 为可继续读取的跨模块引用 URI。
+- `security_tier=tier2_e2ee` 房间由本地解密后投影；翻阅更早记录或增量补拉请传 `since_version` 或 `offset`/`limit`。'''
+drive = '''[投影说明 · 资产文件 (drive)]
+- Frontmatter 提供文件名、MIME、版本与 `sha256` 校验值；文本/代码/配置类文件按 `offset`/`limit` 分页输出正文片段，二进制文件仅展示元数据与引用位置。'''
+
+[platform.inbound]
+work_assigned = "[工作项指派 | {{time}}] {{actor}} 将 {{item_key}}（「{{title}}」，{{priority}}）指派给你 · 地址：{{uri}}"
+mentioned = "[提及 | {{time}}] {{actor}} 在 {{object_title}}（{{uri}}）提及了你：{{excerpt}}"
+doc_suggestion = "[文档修订建议 | {{time}}] {{actor}} 对「{{doc_title}}」（{{uri}}）提交了修订建议 {{suggestion_id}}（关联 {{linked_ref}}）"
+doc_suggestion_decided = "[文档修订建议结果 | {{time}}] {{actor}} {{decision_label}}了你在「{{doc_title}}」（{{uri}}）提交的修订建议 {{suggestion_id}}"
+proposal_requested = "[待审批提案 | {{time}}] {{actor}} 发起提案 {{proposal_uri}}：{{title}}（主对象：{{primary_uri}}）"
+proposal_decided = "[提案结果 | {{time}}] {{actor}} {{decision_label}}了你的提案 {{proposal_uri}}：{{note}}"
+federated_notice = "[外部空间 {{source_domain}} | {{time}}] {{title}} · {{summary}} · 地址：{{uri}}"
+loop_breaker = "[防环熔断 | {{time}}] 对象 {{uri}} 连续自动触发已达上限（hop={{hop}}），已暂停自动联动并转交人工确认。"
+notice = "[{{kind}} | {{time}}] {{title}} · 地址：{{uri}}"
+decision_approved = "批准"
+decision_rejected = "退回"
+decision_changes = "要求修改"
+decision_unknown = "处理"
+
+[platform.receipt]
+doc_patched = "已更新 {{uri}}（v{{version}}），修改 {{count}} 个块。"
+doc_suggested = "已提交修订建议 [suggestion_id={{id}}] 至 {{uri}}（共 {{count}} 处改动，待审阅）。"
+conflict = "操作未生效 [error={{error}}]：目标块 {{block_id}} 已变更（当前 v{{current_version}}），请先用 since_version={{base_version}} 读取增量后重试。"
+work_saved = "已{{verb}}工作项 {{item_key}}（{{uri}}，状态={{status}}，v{{version}}）。"
+work_verb_created = "创建"
+work_verb_updated = "更新"
+progress = "已更新 {{uri}} 工作进展 [run_id={{run_id}}，当前步骤={{step_label}}（{{step_status}}）]。"
+proposal = "提案 {{proposal_uri}} 已{{status_label}}（影响对象：{{affected_uris}}）。"
+denied = "操作被拒绝 [error=permission_denied]：当前账号对 {{uri}} 缺少 {{action}} 权限。"
+not_found = "操作未生效 [error=not_found]：{{uri}} 不存在，或当前账号不在它所属的 Space 中。"
+conflicted = "操作未生效 [error={{error}}]：目标已被他人修改，请先重新读取最新版本后重试。"
+refused = "操作未生效 [error={{error}}]：{{detail}}"
+unreachable = "等待 {{timeout}} 宿主 {{host}} 未响应 [error=upstream_unreachable]；这次请求没有送达，也没有入队，请稍后重试。"
+not_enabled = "操作未生效：{{uri}} 所在的 Space 还没有开启平台模块，目前只是一个聊天空间。若当前账号是该 Space 的 owner/admin，可先发送 extra={\"action\":\"space.enable_platform\"} 开启；否则需由它的 owner/admin 开启。"
+done = "已完成 {{action}} · {{target}}"
+truncated = "（回答共 {{total}} 字符，此处仅显示前 {{shown}} 字符；请用更窄的参数分页读取，例如 limit、offset 或 section_block_id。）"
+
+[platform.help]
+header = "{{target}} 上当前账号可用的操作："
+line = "- {{action}}（{{params}}）"
+writes = "写入"
+reads = "读取"
+none = "（当前账号在这个地址上没有可用的操作。）"
+im_actions = "Space 治理动作（space.info、space.list_rooms、space.issue_invite、space.leave 等）由 IM 网络在同一地址上提供。"
+
+[platform.tray]
+label = "平台待办"
+label_named = "{{name}} · 平台待办"
+
+[platform.space]
+summary = "{{name}}（{{role}} · 模块：{{modules}}）"

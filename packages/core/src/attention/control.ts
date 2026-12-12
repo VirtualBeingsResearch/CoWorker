@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import type { CommunicateDispatchRequest } from '../tools/communicateTools.js'
-import { formatRotationStamp } from '../logger.js'
+import { formatRotationStamp, getLogger } from '../logger.js'
 import { shortLocalTime } from '../localTime.js'
 import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
 import type { MailboxMessage, MailboxStore, UnreadChannelSummary } from './mailbox.js'
@@ -37,9 +37,25 @@ export interface AttentionControlOptions {
   /** Directory that receives oversized `read_unread` dumps; inline only without it. */
   dumpDir?: string | null
   now?: () => Date
+  /**
+   * Told after `read_unread` read a channel, with what it read. A channel
+   * whose messages are kept somewhere else as well is marked read there.
+   */
+  /**
+   * How a channel's message is shown when it is read, when the channel keeps
+   * its own way of saying it. `undefined` leaves it to the usual line.
+   */
+  renderMessage?: (ownerId: string, message: MailboxMessage) => string | undefined
+  onRead?: (
+    ownerId: string,
+    channel: string,
+    messages: readonly MailboxMessage[],
+  ) => Promise<void> | void
 }
 
 /** Inline budget for one read; a longer record is written to a file instead. */
+const log = getLogger('core.attention.control')
+
 const MAX_INLINE_READ_CHARS = 4_000
 /** Message lines kept inline when a read is dumped to a file. */
 const READ_PREVIEW_LINES = 10
@@ -66,6 +82,8 @@ export class AttentionControl {
   private readonly scheduler: AttentionFeedbackScheduler | null
   private readonly dumpDir: string | null
   private readonly now: () => Date
+  private readonly onRead: AttentionControlOptions['onRead']
+  private readonly renderMessage: AttentionControlOptions['renderMessage']
 
   constructor(options: AttentionControlOptions) {
     this.mailbox = options.mailbox
@@ -74,6 +92,8 @@ export class AttentionControl {
     const dumpDir = options.dumpDir?.trim()
     this.dumpDir = dumpDir ? path.resolve(dumpDir) : null
     this.now = options.now ?? (() => new Date())
+    this.onRead = options.onRead
+    this.renderMessage = options.renderMessage
   }
 
   private inspection(ownerId: string): AttentionInspection {
@@ -106,8 +126,15 @@ export class AttentionControl {
     switch (action) {
       case 'list_unread':
         return this.handleListUnread(owner)
-      case 'read_unread':
-        return this.handleReadUnread(owner, extra)
+      case 'read_unread': {
+        const channel = typeof extra['channel_key'] === 'string' ? extra['channel_key'].trim() : ''
+        if (!channel) throw new Error(tr('attention.control.read_missing_channel'))
+        const rawLimit = Number(extra['limit'])
+        const limit = Number.isFinite(rawLimit)
+          ? Math.max(1, Math.min(200, Math.trunc(rawLimit)))
+          : 20
+        return this.handleReadUnread(owner, channel, limit)
+      }
       case 'set_attention':
         return this.handleSetAttention(owner, extra)
       case 'feedback':
@@ -143,12 +170,19 @@ export class AttentionControl {
     })
   }
 
-  private handleReadUnread(ownerId: string, extra: Record<string, unknown>): string {
-    const channel = typeof extra['channel_key'] === 'string' ? extra['channel_key'].trim() : ''
-    if (!channel) throw new Error(tr('attention.control.read_missing_channel'))
-    const rawLimit = Number(extra['limit'])
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 20
+  private async handleReadUnread(ownerId: string, channel: string, limit: number): Promise<string> {
+    let untold = false
     const result = this.router.readUnread(ownerId, channel, { limit, markRead: true })
+    // The read stands, wherever else the channel is kept. What could not be told
+    // of it there is said here, and the read is not taken back: the owner has read these.
+    if (this.onRead && result.messages.length > 0) {
+      try {
+        await this.onRead(ownerId, channel, result.messages)
+      } catch (error) {
+        log.warn(`The read of ${channel} could not be told of where the channel is kept`, error)
+        untold = true
+      }
+    }
     const announcement = result.announcement
     if (result.messages.length === 0) {
       const empty = tr('attention.control.read_empty', { channel })
@@ -172,7 +206,8 @@ export class AttentionControl {
     }
     for (const message of result.messages) {
       lines.push(
-        this.router.renderInbound(ownerId, message) ??
+        this.renderMessage?.(ownerId, message) ??
+          this.router.renderInbound(ownerId, message) ??
           tr('attention.control.read_line', {
             seq: message.seq,
             time: shortLocalTime(message.created_at),
@@ -181,6 +216,7 @@ export class AttentionControl {
           }),
       )
     }
+    if (untold) lines.push(tr('attention.control.read_sync_failed', { channel }))
     const summary = this.router.listUnread(ownerId).find((item) => item.channel_key === channel)
     const remaining = summary?.unread_count ?? 0
     if (remaining > 0) {

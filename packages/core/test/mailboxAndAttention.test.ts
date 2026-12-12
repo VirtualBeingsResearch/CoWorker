@@ -740,3 +740,135 @@ describe('AttentionFeedbackScheduler', () => {
     expect(inbox.size).toBe(0)
   })
 })
+
+describe('AttentionControl for a channel kept somewhere else as well', () => {
+  const CHANNEL = 'platform:spc_1'
+  const read = (control: AttentionControl, extra: Record<string, unknown> = {}) =>
+    withLocale('en', () =>
+      control.handle('main', {
+        participant_id: 'attention:control',
+        message: '',
+        extra: { action: 'read_unread', channel_key: CHANNEL, ...extra },
+      }),
+    )
+
+  function setup() {
+    const mailbox = new MailboxStore(':memory:')
+    const shortTerm = new ShortTermMemory(':memory:')
+    const router = new AttentionRouter({ mailbox })
+    const scorer = new HeuristicAttentionScorer({
+      ownerId: 'main',
+      dataDir: tempDir('kept-elsewhere'),
+    })
+    router.registerOwner({ ownerId: 'main', shortTerm, inbox: new InboxWatcher(), scorer })
+    // Left waiting in the tray, as the platform's notices are.
+    scorer.setChannelDefault('platform:*', 'badge')
+    for (const content of ['first', 'second', 'third'])
+      mailbox.appendMessage({
+        channel_key: CHANNEL,
+        channel_label: 'A Space',
+        speaker_kind: 'peer',
+        speaker_id: 'acc_alex',
+        speaker_name: 'Alex',
+        content,
+        recipient_owner_ids: ['main'],
+      })
+    cleanups.push(() => {
+      router.shutdown()
+      mailbox.close()
+      shortTerm.close()
+    })
+    return { mailbox, router }
+  }
+
+  it('tells, after `read_unread` read a channel, what was read — the one way in, and the only one', async () => {
+    const { mailbox, router } = setup()
+    const told: Array<{ owner: string; channel: string; messages: string[] }> = []
+    const control = new AttentionControl({
+      mailbox,
+      router,
+      onRead: (owner, channel, messages) => {
+        told.push({ owner, channel, messages: messages.map((message) => message.content) })
+      },
+    })
+    expect(
+      await control.handle('main', {
+        participant_id: 'attention:control',
+        message: '',
+        extra: { action: 'list_unread' },
+      }),
+    ).toContain('3')
+    expect(told).toEqual([])
+    await read(control, { limit: 2 })
+    expect(told).toEqual([{ owner: 'main', channel: CHANNEL, messages: ['first', 'second'] }])
+    // Told when the read is over: the cursor has moved by the time it hears.
+    expect(mailbox.getCursor('main', CHANNEL).last_read_seq).toBe(2)
+    await read(control)
+    expect(told).toEqual([
+      { owner: 'main', channel: CHANNEL, messages: ['first', 'second'] },
+      { owner: 'main', channel: CHANNEL, messages: ['third'] },
+    ])
+    // Nothing left to read: nothing is told of.
+    expect(await read(control)).toBe(
+      withLocale('en', () => tr('attention.control.read_empty', { channel: CHANNEL })),
+    )
+    expect(told).toHaveLength(2)
+  })
+
+  it('says when the other side could not be told, and the read stands', async () => {
+    const { mailbox, router } = setup()
+    const control = new AttentionControl({
+      mailbox,
+      router,
+      onRead: () => Promise.reject(new Error('The store is closed')),
+    })
+    const said = await read(control)
+    expect(said).toContain('first')
+    expect(
+      said.endsWith(
+        withLocale('en', () => tr('attention.control.read_sync_failed', { channel: CHANNEL })),
+      ),
+    ).toBe(true)
+    expect(said).not.toContain('The store is closed')
+    expect(mailbox.getCursor('main', CHANNEL).last_read_seq).toBe(3)
+    expect(control.listUnread('main').filter((summary) => summary.unread_count > 0)).toEqual([])
+  })
+
+  it('shows a channel’s message as the channel says it is shown, and every other as ever', async () => {
+    const { mailbox, router } = setup()
+    mailbox.appendMessage({
+      channel_key: 'wecom:group:plain',
+      channel_label: 'A room',
+      speaker_kind: 'peer',
+      speaker_id: 'bob',
+      speaker_name: 'Bob',
+      content: 'a room message',
+    })
+    const control = new AttentionControl({
+      mailbox,
+      router,
+      renderMessage: (_owner, message) =>
+        message.channel_key === CHANNEL
+          ? `[${message.extra['kind'] ?? 'notice'}] ${message.content}`
+          : undefined,
+    })
+    const said = await read(control)
+    expect(said).toBe(
+      [
+        'Read 3 message(s) from platform:spc_1:',
+        '[notice] first',
+        '[notice] second',
+        '[notice] third',
+      ].join('\n'),
+    )
+    const room = await withLocale('en', () =>
+      control.handle('main', {
+        participant_id: 'attention:control',
+        message: '',
+        extra: { action: 'read_unread', channel_key: 'wecom:group:plain' },
+      }),
+    )
+    expect(room).toContain('- [1] ')
+    expect(room).toContain('Bob (bob): a room message')
+  })
+})

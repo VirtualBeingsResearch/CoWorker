@@ -11,19 +11,24 @@ import {
   DOMAIN_PATTERN,
   HANDLE_PATTERN,
   LOCAL_DOMAIN,
+  handleFromName,
   type AccountDeviceRecord,
   type AccountIdentityRecord,
   type AccountKind,
   type AccountRecord,
   type DeviceKind,
 } from '../account.js'
-import { PlatformError } from '../errors.js'
+import { isPlatformError, PlatformError } from '../errors.js'
 import { newAccountId, newDeviceId, newIdentityId } from '../ids.js'
 
 export interface AccountStore {
   getAccount(accountId: string): Promise<AccountRecord | undefined>
   /** The account with a handle in a domain, or `undefined`. `(handle, home_domain)` is unique. */
   findAccountByHandle(handle: string, homeDomain: string): Promise<AccountRecord | undefined>
+  /** How many accounts the host has, merged ones included. */
+  countAccounts(): Promise<number>
+  /** The active accounts a node is the platform of, oldest first. */
+  listAccountIds(homePlatformNodeId: string): Promise<string[]>
   /** Inserts or replaces an account by id. */
   putAccount(account: AccountRecord): Promise<void>
   getIdentity(identityId: string): Promise<AccountIdentityRecord | undefined>
@@ -57,6 +62,21 @@ export class InMemoryAccountStore implements AccountStore {
         (account) => account.handle === handle && account.home_domain === homeDomain,
       ),
     )
+  }
+  async countAccounts(): Promise<number> {
+    return this.accounts.size
+  }
+  async listAccountIds(homePlatformNodeId: string): Promise<string[]> {
+    return [...this.accounts.values()]
+      .filter(
+        ({ home_platform_node_id, status }) =>
+          home_platform_node_id === homePlatformNodeId && status === 'active',
+      )
+      .sort(
+        (a, b) =>
+          a.created_at.localeCompare(b.created_at) || a.account_id.localeCompare(b.account_id),
+      )
+      .map(({ account_id }) => account_id)
   }
   async putAccount(account: AccountRecord): Promise<void> {
     this.accounts.set(account.account_id, structuredClone(account))
@@ -155,6 +175,8 @@ const ISSUER = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/
 const SUBJECT = /^[\x21-\x7e]{1,255}$/
 /** A public key or key binding, as base64url or PEM: bounded so a stored value stays small. */
 const KEY_MATERIAL = /^[A-Za-z0-9+/=_\-\s\r\n]{16,2048}$/
+/** The handle of a person whose name gave none: their address is `@me@<node>.local`. */
+const SOVEREIGN_HANDLE = 'me'
 const emailOf = (email: string | null | undefined) => email?.trim().toLowerCase() || null
 
 export class AccountService {
@@ -220,6 +242,86 @@ export class AccountService {
       kind: input.kind ?? 'human',
       display_name: input.display_name ?? input.handle,
     })
+  }
+
+  /**
+   * Whether anyone has an account a node is the platform of. An agent's
+   * account is made for it by its host, and nobody signs in to one.
+   */
+  async hasHumanAccount(imNodeId: string): Promise<boolean> {
+    for (const accountId of await this.store.listAccountIds(imNodeId)) {
+      if ((await this.store.getAccount(accountId))?.kind === 'human') return true
+    }
+    return false
+  }
+
+  /**
+   * The account a node knows a handle by, opened the first time it is asked
+   * for. It is for an account a host makes for someone it is itself — its
+   * agent, the person at the device — so that the same account is found on
+   * every start and is never opened twice.
+   */
+  async localAccount(input: {
+    im_node_id: string
+    handle: string
+    display_name?: string
+    kind?: AccountKind
+  }): Promise<AccountRecord> {
+    const kind = input.kind ?? 'human'
+    const known = await this.store.findAccountByHandle(input.handle, LOCAL_DOMAIN(input.im_node_id))
+    if (known && known.status === 'active' && known.kind === kind) return known
+    // A handle held by somebody of another kind is theirs: an agent is never handed a person's account.
+    if (known) throw PlatformError.invalid('handle', 'handle_taken')
+    return this.createLocalAccount(input)
+  }
+
+  /**
+   * The account of the person at a device whose node has no public domain:
+   * the one human account the node is the platform of, opened the first time
+   * it is asked for. Its handle is given from a name when nobody chose one,
+   * and its address — `@<handle>@<node>.local` — names nobody on any other
+   * device (TC-AUTH-04). Asked for again, it is the same account, under the
+   * name it is asked for today.
+   */
+  async sovereignAccount(input: {
+    im_node_id: string
+    display_name: string
+  }): Promise<AccountRecord> {
+    for (const accountId of await this.store.listAccountIds(input.im_node_id)) {
+      const known = await this.store.getAccount(accountId)
+      if (known?.kind === 'human') return this.renameAccount(known.account_id, input.display_name)
+    }
+    const opened = { im_node_id: input.im_node_id, display_name: input.display_name }
+    try {
+      return await this.createLocalAccount({
+        ...opened,
+        handle: handleFromName(input.display_name, SOVEREIGN_HANDLE),
+      })
+    } catch (error) {
+      // The name gave a handle that an agent on this node already has: the person is not named after it.
+      if (!isPlatformError(error) || error.code !== 'invalid_params') throw error
+      return this.createLocalAccount({ ...opened, handle: SOVEREIGN_HANDLE })
+    }
+  }
+
+  /**
+   * Names an account as the host it is of names itself — a CoWorker that was
+   * renamed — so that it is the same account in every Space under its name of
+   * today. Nothing else about it changes, and an account that is gone is not
+   * brought back. The account is returned as it is named now.
+   */
+  async renameAccount(accountId: string, displayName: string): Promise<AccountRecord> {
+    const account = await this.store.getAccount(accountId)
+    if (!account || account.status !== 'active') throw new PlatformError('not_found')
+    const name = displayName.trim()
+    if (!name || name === account.display_name) return account
+    const named: AccountRecord = {
+      ...account,
+      display_name: name,
+      updated_at: this.now().toISOString(),
+    }
+    await this.store.putAccount(named)
+    return named
   }
 
   /** The account an id names today, following the trail of any merges into it. */
@@ -386,5 +488,15 @@ export class AccountService {
 
   listIdentities(accountId: string): Promise<AccountIdentityRecord[]> {
     return this.store.listIdentities(accountId)
+  }
+
+  /** How many accounts the host has. */
+  countAccounts(): Promise<number> {
+    return this.store.countAccounts()
+  }
+
+  /** The active accounts a node is the platform of, oldest first. */
+  listAccountIds(homePlatformNodeId: string): Promise<string[]> {
+    return this.store.listAccountIds(homePlatformNodeId)
   }
 }

@@ -18,6 +18,14 @@
       "types": "./dist/modules/index.d.ts",
       "import": "./dist/modules/index.js"
     },
+    "./host": {
+      "types": "./dist/host/index.d.ts",
+      "import": "./dist/host/index.js"
+    },
+    "./local": {
+      "types": "./dist/host/local.d.ts",
+      "import": "./dist/host/local.js"
+    },
     "./oidc": {
       "types": "./dist/auth/oidc/index.d.ts",
       "import": "./dist/auth/oidc/index.js"

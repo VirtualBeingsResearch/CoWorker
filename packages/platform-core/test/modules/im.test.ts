@@ -116,11 +116,12 @@ describe('a chat', () => {
       ).toMatchObject({
         code: 'permission_denied',
       })
-    // A room that is not a child of the Space is not there, whatever its address says.
+    // A room that is not a child of the Space is not there, whatever its address says. It is
+    // told of exactly as a room the account may not see, so that neither says which it is.
     const nowhere = `obj:im:${SPACE}:room_nowhere`
     expect(await outcome(() => h.modules.im.projectObject(actor(NICK), nowhere, {}))).toMatchObject(
       {
-        code: 'not_found',
+        code: 'permission_denied',
       },
     )
     expect((await h.kernel.modules.resolveCards([nowhere], actor(NICK)))[0]).toEqual({

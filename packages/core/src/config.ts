@@ -196,6 +196,28 @@ export interface RuntimeConfig {
     maxUploadMb: number
     uploadTimeoutSeconds: number
   }
+  platform: {
+    /** Whether this CoWorker server is also a host of the collaboration platform. Off until said. */
+    enabled: boolean
+    /** Where the platform keeps what it keeps: a SQLite file, or PostgreSQL. */
+    storage: 'sqlite' | 'postgres'
+    databaseUrl: string
+    databaseSchema: string
+    /** The `http(s)://` address browsers reach the platform at, when something speaks for this server. Empty for the server's own. */
+    publicUrl: string
+    /** The domain accounts opened here are named by. Empty for the host of that address. */
+    hostDomain: string
+    /** Whether an outside login that matches nobody opens an account. Closed until said. */
+    signup: 'open' | 'closed'
+    /** The secret that opens the first account on a host that has none. */
+    bootstrapToken: string
+    /** Outside login providers, as a JSON list. */
+    providers: string
+    /** Providers placed in a private network, by host name. */
+    outboundAllowedHosts: string[]
+    /** The PEM file of the certificate authority a private provider's certificate is signed with. */
+    outboundCaFile: string
+  }
 }
 
 function parseJsonRecord(raw: string | undefined): Record<string, string> {
@@ -746,6 +768,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       maxDownloadMb: parseOptionalInt(env['WEIXIN__MAX_DOWNLOAD_MB'], 200, 1, 10000),
       maxUploadMb: parseOptionalInt(env['WEIXIN__MAX_UPLOAD_MB'], 200, 1, 10000),
       uploadTimeoutSeconds: parseOptionalInt(env['WEIXIN__UPLOAD_TIMEOUT_SECONDS'], 300, 1, 3600),
+    },
+    platform: {
+      enabled: parseOptionalBool(env['PLATFORM__ENABLED'], false),
+      storage: env['PLATFORM__STORAGE']?.trim() === 'postgres' ? 'postgres' : 'sqlite',
+      databaseUrl: env['PLATFORM__DATABASE_URL']?.trim() || '',
+      databaseSchema: env['PLATFORM__DATABASE_SCHEMA']?.trim() || '',
+      publicUrl: env['PLATFORM__PUBLIC_URL']?.trim().replace(/\/+$/, '') || '',
+      hostDomain: env['PLATFORM__HOST_DOMAIN']?.trim() || '',
+      signup: env['PLATFORM__SIGNUP']?.trim() === 'open' ? 'open' : 'closed',
+      bootstrapToken: env['PLATFORM__BOOTSTRAP_TOKEN']?.trim() || '',
+      providers: env['PLATFORM__OAUTH_PROVIDERS']?.trim() || '[]',
+      outboundAllowedHosts: parseStringList(env['PLATFORM__OUTBOUND_ALLOWED_HOSTS']),
+      outboundCaFile: env['PLATFORM__OUTBOUND_CA_FILE']?.trim() || '',
     },
   }
 }

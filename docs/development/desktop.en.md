@@ -7,15 +7,15 @@
 > This page covers the Coworker IM plugin for DSH and the separate server-side Workbench protocol,
 > local hosting, and release workflow.
 
-## Use Coworker IM in DSH
+## Use Partner Spaces in DSH
 
-Open **Coworker IM** in the DSH sidebar. The conversation list has sections for **Direct messages**,
+Open **Partner Spaces** in the DSH sidebar. The conversation list has sections for **Direct messages**,
 **Spaces**, and **Standalone rooms**. A Space lists the groups, channels, and voice rooms you have
 joined and can see. Select its name to open the Space or use its arrow to expand or collapse its
 rooms. Search results keep the parent Space visible. A collapsed Space indicates unread child activity.
 As an independent human IM node, DSH can message CoWorker's `main` and exposed sprite actors.
 Open **Nodes & governance** (the nodes & governance settings page) and **CoWorker Workbench** at the
-bottom of the chat sidebar or from **Plugins → Coworker IM** in DSH.
+bottom of the chat sidebar or from **Plugins → Partner Spaces** in DSH.
 Groups and channels put messages, attachments, search, and details in the same places. Open **Group details**
 or **Channel details** to see announcements, members, and the management options available to your role.
 Channels retain posts and comments. Opening comments moves keyboard focus to the thread, and closing it
@@ -52,7 +52,7 @@ pnpm --dir packages/dsh-plugin run build:standalone
 
 In DSH `0.2.2-rc.5`, open **Plugins → Add plugin** and select the `.tgz` printed by the last command. It includes the local CoWorker runtime. Build on the same operating system and CPU architecture as the target DSH Host.
 To link the same checkout for development, select the `packages/dsh-plugin/dist/bundle` directory.
-Open **Coworker IM → Nodes & governance** and exchange pairing bundles with **IM Network & Peers** in
+Open **Partner Spaces → Nodes & governance** and exchange pairing bundles with **IM Network & Peers** in
 CoWorker Admin. Obtain bundles through a trusted channel. Pairing steps are visible on first use.
 After importing, use the result card to open a chat and confirm the other node has imported this
 node’s bundle. The settings page’s nav sections (Identity & network, Hosted rooms, Relay & outbox
@@ -60,7 +60,7 @@ queues, Security & E2EE keys) hold pairing, hosted rooms, relay and peer routes,
 
 ### Host retirement
 
-Under **Coworker IM → Nodes & governance → Hosted rooms**, you can manage rooms hosted by this node even when
+Under **Partner Spaces → Nodes & governance → Hosted rooms**, you can manage rooms hosted by this node even when
 it has not joined them. Confirm retirement to start a seven-day grace period. The room Owner sees
 the deadline in the conversation and system inbox and can open the migration form from the notice.
 A remote Owner can move the room to their own DSH node or choose another host-capable node. The
@@ -310,7 +310,7 @@ The test uses a temporary profile and checks that both instances use the bundled
 
 #### Workbench UI acceptance
 
-In DSH with the plugin installed, open **Coworker IM → Workbench** and use test instances for these checks.
+In DSH with the plugin installed, open **Partner Spaces → Workbench** and use test instances for these checks.
 
 1. Add two local instances. Check the CLI path under **Instance settings** for each one. Clear a path and confirm automatic discovery resumes. Start or stop one instance and check the other instance's status and controls.
 2. Connect to two test CoWorker HTTPS origins. Switch instances and check the address and node ID. After reloading, look for **IM peer saved in DSH** for saved peers. Remove management access for one instance and confirm its peer is still listed under **Nodes & governance → Identity & network**.

@@ -756,14 +756,18 @@ export function describePlatformStore(target: ConformanceTarget): void {
 
         it('answers a second account with the same handle in a domain with the platform’s error', async () => {
           await withStore('accounts-handle', async ({ repos }) => {
+            expect(await repos.accounts.countAccounts()).toBe(0)
             await repos.accounts.putAccount(account('NICK'))
+            expect(await repos.accounts.countAccounts()).toBe(1)
             expect(
               await outcome(() => repos.accounts.putAccount(account('OTHER', { handle: 'nick' }))),
             ).toBe('invalid_params {"handle":"account_handle_taken"}')
             expect(await repos.accounts.getAccount(account('OTHER').account_id)).toBeUndefined()
+            expect(await repos.accounts.countAccounts()).toBe(1)
             // Replacing the same account is not a second account.
             await repos.accounts.putAccount(account('NICK', { display_name: 'Renamed' }))
             expect(await repos.accounts.getAccount(NICK)).toMatchObject({ display_name: 'Renamed' })
+            expect(await repos.accounts.countAccounts()).toBe(1)
             // A handle is not another one's case: the two differ as identifiers.
             await repos.accounts.putAccount(account('UPPER', { handle: 'Nick' }))
             expect(await repos.accounts.findAccountByHandle('nick', 'team-a.com')).toMatchObject({
@@ -772,6 +776,12 @@ export function describePlatformStore(target: ConformanceTarget): void {
             expect(await repos.accounts.findAccountByHandle('Nick', 'team-a.com')).toMatchObject({
               account_id: account('UPPER').account_id,
             })
+            expect(await repos.accounts.countAccounts()).toBe(2)
+            // A node is the platform of its own accounts, and of nobody else's.
+            expect(
+              await repos.accounts.listAccountIds(account('NICK').home_platform_node_id),
+            ).toEqual([NICK, account('UPPER').account_id])
+            expect(await repos.accounts.listAccountIds('im_0123456789ab')).toEqual([])
           })
         })
 

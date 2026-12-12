@@ -1,17 +1,17 @@
 {
   "meta": {
-    "title": "Coworker 即时消息",
-    "description": "在 DeepSeek Harness 侧栏打开 Coworker 即时消息和 CoWorker 工作台。配对可信节点、收发私信、加入房间与空间、使用 WebRTC 通话，并管理你的 CoWorker 实例。"
+    "title": "搭档协作空间",
+    "description": "在 DeepSeek Harness 侧栏打开 搭档协作空间和 CoWorker 工作台。配对可信节点、收发私信、加入房间与空间、使用 WebRTC 通话，并管理你的 CoWorker 实例。"
   },
   "ui": {
-    "title": "Coworker 即时消息",
+    "title": "搭档协作空间",
     "settings.description": "配对节点、管理即时消息连接，或配置本地和远程 CoWorker 实例。",
-    "settings.navigationFailed": "无法打开 Coworker 即时消息，请从侧栏重试",
+    "settings.navigationFailed": "无法打开 搭档协作空间，请从侧栏重试",
     "settings.tools": "Coworker 设置",
     "workbench.description": "启动本地 CoWorker，或连接你管理的远程实例。",
     "refresh": "刷新",
     "refreshing": "正在刷新…",
-    "loading": "正在加载 Coworker 即时消息…",
+    "loading": "正在加载 搭档协作空间…",
     "refreshFailed": "无法刷新本地节点或已配对节点。{reason}",
     "pairing.title": "配对 CoWorker 节点",
     "pairing.advanced": "节点设置",
@@ -62,7 +62,7 @@
     "error.unknown_peer": "此节点已不可用。请刷新已配对节点列表。",
     "error.unknown_actor": "此角色已不可用。请刷新已配对节点列表。",
     "error.outbox_full": "发送队列已满。请等待待发消息处理后重试。",
-    "error.forbidden": "当前会话无权使用 Coworker 即时消息。",
-    "error.unavailable": "Coworker 即时消息目前不可用，请稍后重试。"
+    "error.forbidden": "当前会话无权使用 搭档协作空间。",
+    "error.unavailable": "搭档协作空间目前不可用，请稍后重试。"
   }
 }

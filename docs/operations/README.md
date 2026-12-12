@@ -16,4 +16,5 @@
 - [自托管中继（Relay）](relay.md)：路径型公网入口、端到端加密、配对、封禁与运维。
 - [公网访问（Cloudflare Tunnel）](tunnel.md)：出站隧道、临时与固定域名、能力边界和安全前提。
 - [Relay v1 协议](relay-protocol.md)：密钥派生、内层 TLS、虚拟 HTTP 与兼容边界。
+- [协作平台（搭档协作空间）](collaboration-platform.md)：三种宿主形态、开启方式、账号与权限、存储、备份与排障。
 - 涉及本地数据、外部服务和清理范围时，另见[数据与信任边界](../architecture/data-boundaries.md)。

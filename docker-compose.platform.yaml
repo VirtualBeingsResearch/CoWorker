@@ -1,0 +1,119 @@
+# The collaboration platform on its own: the server, PostgreSQL 17, and — for
+# those who keep files in a bucket rather than on a volume — an S3-compatible
+# store.
+#
+#     export PLATFORM_PUBLIC_URL=https://team-a.example
+#     export PLATFORM_PG_PASSWORD=...        # PostgreSQL's password
+#     export PLATFORM_SEALING_SECRET=...     # at least 32 bytes, the same on every start
+#     export PLATFORM_BOOTSTRAP_TOKEN=...    # at least 32 characters; opens the first account
+#     docker compose -p coworker-platform -f docker-compose.platform.yaml up -d
+#     docker compose -p coworker-platform -f docker-compose.platform.yaml logs platform
+#
+# `-p` names the stack. `docker-compose.storage-test.yaml` has services named
+# the same — `postgres`, `s3` — and without a name of its own this stack would
+# take theirs over.
+#
+# Everything the server is told comes from the environment (read in
+# `packages/platform-server/src/config.ts`), and nothing is set here that
+# would quietly differ from that file's defaults — except what a container,
+# and not the server, decides: the address it listens at inside the network,
+# the directory a volume is mounted on, and the names of the other services.
+#
+# Put HTTPS in front of it: a reverse proxy that forwards to
+# `${PLATFORM_BIND}` and speaks for `PLATFORM_PUBLIC_URL`. The server answers
+# plain HTTP on one port — the provider, the sign-in pages, the API, the two
+# sockets, the federation entry and the client.
+#
+# The health check asks Node itself, which is in the image: there is no curl,
+# and no need for one.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PLATFORM_PG_DB:-coworker_platform}
+      POSTGRES_USER: ${PLATFORM_PG_USER:-platform}
+      POSTGRES_PASSWORD: ${PLATFORM_PG_PASSWORD:?set PLATFORM_PG_PASSWORD}
+    volumes:
+      - platform-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PLATFORM_PG_USER:-platform} -d ${PLATFORM_PG_DB:-coworker_platform}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Files in a bucket instead of on the volume:
+  #
+  #     docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3 up -d
+  #
+  # Any S3-compatible store answers. This one is Apache-2.0, and is pinned by
+  # digest; MinIO is not used — its community images are no longer published,
+  # and its license (AGPL) is not one this project takes a dependency on. The
+  # server makes the bucket when the store has none (`PLATFORM_S3_CREATE_BUCKET`),
+  # so nothing has to be made by hand. It is not in `depends_on`: a service
+  # named there is always started, and this one is optional. The server is
+  # restarted until the store answers.
+  s3:
+    image: rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    profiles: ["s3"]
+    restart: unless-stopped
+    environment:
+      # The same two the server is given below. The defaults are the store's
+      # own, for a first start on one machine: change them before the port is
+      # reachable by anyone else.
+      RUSTFS_ACCESS_KEY: ${PLATFORM_S3_ACCESS_KEY:-minioadmin}
+      RUSTFS_SECRET_KEY: ${PLATFORM_S3_SECRET_KEY:-minioadmin}
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - platform-s3-data:/data
+
+  platform:
+    build:
+      context: .
+      dockerfile: Dockerfile.platform
+    image: coworker-platform
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PLATFORM_BIND:-127.0.0.1:3000}:3000"
+    environment:
+      PLATFORM_PUBLIC_URL: ${PLATFORM_PUBLIC_URL:?set PLATFORM_PUBLIC_URL, e.g. https://team-a.com}
+      PLATFORM_DATABASE_URL: postgres://${PLATFORM_PG_USER:-platform}:${PLATFORM_PG_PASSWORD}@postgres:5432/${PLATFORM_PG_DB:-coworker_platform}
+      PLATFORM_DATABASE_SCHEMA: ${PLATFORM_DATABASE_SCHEMA:-}
+      PLATFORM_SEALING_SECRET: ${PLATFORM_SEALING_SECRET:?set PLATFORM_SEALING_SECRET (at least 32 bytes, and the same on every start)}
+      PLATFORM_HOST_DOMAIN: ${PLATFORM_HOST_DOMAIN:-}
+      # An outside login opens an account only when this says so.
+      PLATFORM_SIGNUP: ${PLATFORM_SIGNUP:-closed}
+      PLATFORM_BOOTSTRAP_TOKEN: ${PLATFORM_BOOTSTRAP_TOKEN:-}
+      PLATFORM_OAUTH_PROVIDERS: ${PLATFORM_OAUTH_PROVIDERS:-[]}
+      # An outside provider placed in a private network: its host names here,
+      # and — when its certificate is signed privately — the PEM file, mounted
+      # into the container and named by its path inside it.
+      PLATFORM_OUTBOUND_ALLOWED_HOSTS: ${PLATFORM_OUTBOUND_ALLOWED_HOSTS:-}
+      PLATFORM_OUTBOUND_CA_FILE: ${PLATFORM_OUTBOUND_CA_FILE:-}
+      PLATFORM_BLOB_DRIVER: ${PLATFORM_BLOB_DRIVER:-local}
+      PLATFORM_S3_ENDPOINT: ${PLATFORM_S3_ENDPOINT:-http://s3:9000}
+      PLATFORM_S3_BUCKET: ${PLATFORM_S3_BUCKET:-coworker-platform}
+      PLATFORM_S3_ACCESS_KEY: ${PLATFORM_S3_ACCESS_KEY:-minioadmin}
+      PLATFORM_S3_SECRET_KEY: ${PLATFORM_S3_SECRET_KEY:-minioadmin}
+      PLATFORM_S3_CREATE_BUCKET: ${PLATFORM_S3_CREATE_BUCKET:-1}
+      # The built single-page client, in the image once it is built with one.
+      PLATFORM_WEB_DIR: ${PLATFORM_WEB_DIR:-}
+      PLATFORM_DATA_DIR: /var/lib/coworker-platform
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - platform-data:/var/lib/coworker-platform
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/platform/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  platform-pg-data:
+  platform-data:
+  platform-s3-data:

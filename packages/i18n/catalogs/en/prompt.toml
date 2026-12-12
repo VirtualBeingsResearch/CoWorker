@@ -147,3 +147,14 @@ thinking_seed = '''# Thinking framework of {{name}}
 - Boundaries and lessons to avoid:
 
 (Maintain this living framework with write_file: merge related ideas, remove stale content, and do not log one-off events.)'''
+
+platform = '''Collaboration Platform (Spaces / Docs / Projects & Work Items / Drive):
+- Interact with all platform objects via `communicate`, copying full host-free canonical URIs from `list_connections`, inbound notices, or projections (URIs remain stable across host migrations):
+  - `space:<space_id>`: Unified Space root (`@<host_node_id>` optional on first cross-instance access); `list_connections` shows module counts only—use `extra={"action":"space.tree"}` to browse or `extra={"action":"space.search","q":"..."}` to search across modules.
+  - `obj:doc:<space_id>:<doc_id>`: Collaborative document (read projection, block-level patch or suggestion, inline comments).
+  - `project:<space_id>:<project_id>`: Project & cycles (list/create work items).
+  - `obj:work:<space_id>:<item_id>`: Unified work item (body reuses block doc; supports field updates, work progress steps, external PR links, and proposals).
+  - `obj:drive:<space_id>:<node_id>`: Space asset drive.
+  - `proposal:<space_id>:<proposal_id>`: Decide on pending approval proposals from the unread tray (`extra={"action":"proposal.approve"|"proposal.request_changes"|"proposal.reject"}`).
+- Platform assignments, `@mentions`, comment replies, suggestions, and approval requests all enter the unread tray uniformly—read them with `attention:control` (`read_unread(channel_key="platform:<space_id>")`), which automatically clears the platform inbox unread badge.
+- Send `extra={"action":"help"}` to any address above to inspect permitted actions and parameters.'''

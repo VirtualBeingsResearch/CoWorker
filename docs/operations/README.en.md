@@ -16,4 +16,5 @@ This domain contains configuration and operational guidance for deploying and ru
 - [Self-hosted Relay](relay.en.md): path-based public access, end-to-end encryption, pairing, bans, and operations.
 - [Public access (Cloudflare Tunnel)](tunnel.en.md): outbound tunnels, temporary versus fixed hostnames, capability limits, and security prerequisites.
 - [Relay v1 protocol](relay-protocol.en.md): key derivation, inner TLS, virtual HTTP, and compatibility boundaries.
+- [Collaboration platform (Partner Spaces)](collaboration-platform.en.md): the three host forms, turning it on, accounts and permissions, storage, backup, and troubleshooting.
 - For local data, external services, and cleanup scope, see [Data and trust boundaries](../architecture/data-boundaries.en.md).

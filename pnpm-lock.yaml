@@ -124,6 +124,12 @@ importers:
       '@coworker/core':
         specifier: workspace:*
         version: link:../core
+      '@coworker/platform-core':
+        specifier: workspace:*
+        version: link:../platform-core
+      '@coworker/platform-storage-sqlite':
+        specifier: workspace:*
+        version: link:../platform-storage-sqlite
       '@coworker/ui':
         specifier: workspace:*
         version: link:../ui
@@ -230,6 +236,37 @@ importers:
         specifier: ^8.18.1
         version: 8.18.2
 
+  packages/platform-server:
+    dependencies:
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../core
+      '@coworker/i18n':
+        specifier: workspace:*
+        version: link:../i18n
+      '@coworker/platform-core':
+        specifier: workspace:*
+        version: link:../platform-core
+      '@coworker/platform-storage-pg':
+        specifier: workspace:*
+        version: link:../platform-storage-pg
+      '@coworker/platform-storage-sqlite':
+        specifier: workspace:*
+        version: link:../platform-storage-sqlite
+      hono:
+        specifier: ^4.7.10
+        version: 4.13.22
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+      openid-client:
+        specifier: ^6.3.2
+        version: 6.9.1
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+
   packages/platform-storage-pg:
     dependencies:
       '@aws-sdk/client-s3':
@@ -278,6 +315,15 @@ importers:
       '@coworker/migrate':
         specifier: workspace:*
         version: link:../migrate
+      '@coworker/platform-core':
+        specifier: workspace:*
+        version: link:../platform-core
+      '@coworker/platform-storage-pg':
+        specifier: workspace:*
+        version: link:../platform-storage-pg
+      '@coworker/platform-storage-sqlite':
+        specifier: workspace:*
+        version: link:../platform-storage-sqlite
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.22)

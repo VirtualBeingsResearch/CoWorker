@@ -43,6 +43,8 @@ export interface KernelDependencies {
   onEffectError?: (error: unknown) => void
   onModuleError?: (error: unknown, uri: string) => void
   onInboxChange?: (change: InboxChange) => void | Promise<void>
+  /** Told of a chain the loop breaker cut, once its notice is left. The notice is not told of on the bus. */
+  onChainCut?: (trip: LoopTrip) => void | Promise<void>
   /** Told when what was to follow a committed approval failed. The approval stands. */
   onAfterCommitError?: (error: unknown) => void
 }
@@ -100,7 +102,10 @@ export function createKernel(deps: KernelDependencies): Kernel {
     now,
     limits: deps.limits,
     onListenerError: deps.onListenerError,
-    onTripped: (trip) => cutChain(trip, spaces, inbox),
+    onTripped: async (trip) => {
+      await cutChain(trip, spaces, inbox)
+      await deps.onChainCut?.(trip)
+    },
   })
   // Every module that acts on what was written is told through the bus, after the write.
   events.on({ name: 'modules', listener: (event) => modules.dispatch(event) })

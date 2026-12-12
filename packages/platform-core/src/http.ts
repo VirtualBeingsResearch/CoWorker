@@ -14,12 +14,23 @@ import {
 } from './errors.js'
 
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/
+/** Where a request's id is kept while the request is answered. */
+export const REQUEST_ID_KEY = 'requestId'
 
-/** Gives every response an `X-Request-Id`: the request's own when it sent a usable one. */
+/**
+ * Gives every response an `X-Request-Id`: the request's own when it sent a
+ * usable one. A request keeps the one it was first given, however many
+ * routers it passes through.
+ */
 export function requestIdMiddleware(): MiddlewareHandler {
   return async (c, next) => {
-    const incoming = c.req.header(X_REQUEST_ID)
-    const id = incoming && REQUEST_ID.test(incoming) ? incoming : newRequestId()
+    const kept: unknown = c.get(REQUEST_ID_KEY)
+    let id = typeof kept === 'string' ? kept : undefined
+    if (!id) {
+      const incoming = c.req.header(X_REQUEST_ID)
+      id = incoming && REQUEST_ID.test(incoming) ? incoming : newRequestId()
+      c.set(REQUEST_ID_KEY, id)
+    }
     await next()
     c.header(X_REQUEST_ID, id)
   }

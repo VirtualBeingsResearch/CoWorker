@@ -48,7 +48,8 @@ export type WsEventReply =
   | { type: 'subscribed'; space_ids: string[] }
   | { type: 'unsubscribed'; space_ids: string[] }
   | { type: 'pong' }
-  | { type: 'error'; error: { code: string; message: string } }
+  /** A command was refused. `space_ids` names the ones a subscribe was refused for. */
+  | { type: 'error'; error: { code: string; message: string }; space_ids?: string[] }
 
 export const WS_EVENT_MAX_FRAME_BYTES = 4 * 1024
 export const WS_EVENT_MAX_SPACES_PER_COMMAND = 64

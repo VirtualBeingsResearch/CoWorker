@@ -1,17 +1,17 @@
 {
   "meta": {
-    "title": "Coworker IM",
-    "description": "Discover Coworker IM and CoWorker Workbench in the DeepSeek Harness sidebar. Pair trusted nodes, exchange direct messages, join rooms and spaces, make WebRTC calls, and manage your CoWorker instances."
+    "title": "Partner Spaces",
+    "description": "Discover Partner Spaces and CoWorker Workbench in the DeepSeek Harness sidebar. Pair trusted nodes, exchange direct messages, join rooms and spaces, make WebRTC calls, and manage your CoWorker instances."
   },
   "ui": {
-    "title": "Coworker IM",
+    "title": "Partner Spaces",
     "settings.description": "Pair nodes, manage IM connections, or configure local and remote CoWorker instances.",
-    "settings.navigationFailed": "Could not open Coworker IM. Try opening it from the sidebar.",
+    "settings.navigationFailed": "Could not open Partner Spaces. Try opening it from the sidebar.",
     "settings.tools": "Coworker settings",
     "workbench.description": "Start a local CoWorker or connect a remote instance you manage.",
     "refresh": "Refresh",
     "refreshing": "Refreshing…",
-    "loading": "Loading Coworker IM…",
+    "loading": "Loading Partner Spaces…",
     "refreshFailed": "Could not refresh the local node or paired peers. {reason}",
     "pairing.title": "Pair a CoWorker node",
     "pairing.advanced": "Node settings",
@@ -62,7 +62,7 @@
     "error.unknown_peer": "This peer is no longer available. Refresh the peer list.",
     "error.unknown_actor": "This actor is no longer available. Refresh the peer list.",
     "error.outbox_full": "The outgoing queue is full. Try again after pending messages are processed.",
-    "error.forbidden": "This session is not authorized to use Coworker IM.",
-    "error.unavailable": "Coworker IM is currently unavailable. Try again shortly."
+    "error.forbidden": "This session is not authorized to use Partner Spaces.",
+    "error.unavailable": "Partner Spaces is currently unavailable. Try again shortly."
   }
 }

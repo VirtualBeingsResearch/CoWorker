@@ -12,6 +12,9 @@ import {
 } from '../../src/auth/oauth-client.js'
 import { isPlatformError } from '../../src/errors.js'
 
+/** What the safe fetch may be given as a body, as its own type says. */
+type Sent = NonNullable<NonNullable<Parameters<ReturnType<typeof createSafeFetch>>[1]>['body']>
+
 const tls = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/tls')
 const ca = readFileSync(path.join(tls, 'ca-cert.pem'))
 
@@ -179,6 +182,17 @@ describe('the safe fetch', () => {
           return
         }
         if (req.url === '/hang') return
+        // Says back what a request with a body carried.
+        if (req.url === '/echo') {
+          let body = ''
+          req.setEncoding('utf8')
+          req.on('data', (chunk: string) => (body += chunk))
+          req.on('end', () => {
+            res.writeHead(200, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ method: req.method, body }))
+          })
+          return
+        }
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ issuer: 'https://idp.example.test' }))
       },
@@ -232,6 +246,30 @@ describe('the safe fetch', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ issuer: 'https://idp.example.test' })
     expect(seen.at(-1)).toBe('GET /.well-known/openid-configuration sent')
+  })
+
+  it('sends the body a request is given, in each of the shapes a client sends one', async () => {
+    const fetch = createSafeFetch({ lookup: loopback, allowedHosts: ['idp.example.test'], ca })
+    const post = (body: unknown) =>
+      fetch(`https://idp.example.test:${securePort}/echo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: body as Sent,
+        redirect: 'manual',
+      }).then(async (response) => response.json() as Promise<Record<string, unknown>>)
+    // A token request's form is a `URLSearchParams`, as `openid-client` sends it.
+    expect(
+      await post(new URLSearchParams({ grant_type: 'authorization_code', code: 'c d' })),
+    ).toEqual({
+      method: 'POST',
+      body: 'grant_type=authorization_code&code=c+d',
+    })
+    expect(await post('{"a":1}')).toEqual({ method: 'POST', body: '{"a":1}' })
+    expect(await post(new TextEncoder().encode('bytes'))).toEqual({ method: 'POST', body: 'bytes' })
+    // A body that cannot be sent fails the request at once, and leaves none open.
+    const started = Date.now()
+    expect(await codeOf(() => post({ not: 'sendable' }))).toBe('internal_error')
+    expect(Date.now() - started).toBeLessThan(2_000)
   })
 
   it('checks each redirect before following it', async () => {

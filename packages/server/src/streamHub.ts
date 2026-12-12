@@ -112,6 +112,8 @@ export interface StreamHubAttachOptions {
   dataDir?: string
   /** Server ping interval; a socket that misses two consecutive pings is dropped. 0 disables. */
   heartbeatMs?: number
+  /** Paths under the prefix that are another's to answer, such as the collaboration platform's two channels. */
+  except?: readonly string[]
   onInbound?: (message: StreamInboundMessage) => void
 }
 
@@ -402,6 +404,7 @@ export class StreamHub {
       if (!url.pathname.startsWith(prefix)) {
         return
       }
+      if (options.except?.includes(url.pathname)) return
       let participantId = ''
       try {
         participantId = decodeURIComponent(url.pathname.slice(prefix.length)).trim()

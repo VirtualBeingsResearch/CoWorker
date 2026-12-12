@@ -234,13 +234,13 @@ jobs:
       - name: Run conformance suite
         run: pnpm run conformance
 
-  # The platform's storage conformance suite against real services. The
-  # SQLite half runs in `ts_runtime`; the PostgreSQL and S3 halves are skipped
-  # there, and are run here where the services exist. `PLATFORM_TEST_REQUIRED`
-  # turns a skipped suite into a failure: a suite that verified nothing must
-  # not pass.
+  # The platform's storage conformance suite and its server, against real
+  # services. The SQLite halves run in `ts_runtime`; the PostgreSQL and S3
+  # halves are skipped there, and are run here where the services exist.
+  # `PLATFORM_TEST_REQUIRED` turns a skipped suite into a failure: a suite
+  # that verified nothing must not pass.
   platform_storage:
-    name: Platform Storage (PostgreSQL 17 & S3)
+    name: Platform Storage & Server (PostgreSQL 17 & S3)
     needs: web_bundle
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -289,8 +289,65 @@ jobs:
           done
           echo "::error::The S3 store did not answer."
           exit 1
-      - name: Test the platform stores against real services
-        run: pnpm test packages/platform-storage-sqlite packages/platform-storage-pg
+      - name: Test the platform stores and server against real services
+        run: pnpm test packages/platform-storage-sqlite packages/platform-storage-pg packages/platform-server
+
+  # The platform as a server of its own, as it is shipped: the image
+  # `Dockerfile.platform` builds, with what `docker-compose.platform.yaml`
+  # starts beside it — PostgreSQL 17 and, under the `s3` profile, a bucket.
+  # The running server is then asked over HTTP, as a browser and a client ask
+  # it. The secrets below are for this one run and nothing else.
+  platform_image:
+    name: Platform Container Image (PostgreSQL 17 & S3)
+    needs: web_bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PLATFORM_PUBLIC_URL: http://127.0.0.1:3000
+      PLATFORM_PG_PASSWORD: platform_test_only
+      PLATFORM_SEALING_SECRET: platform-container-test-only-sealing-secret
+      PLATFORM_BOOTSTRAP_TOKEN: platform-container-test-only-bootstrap-token
+      PLATFORM_BLOB_DRIVER: s3
+      PLATFORM_TEST_SERVER_URL: http://127.0.0.1:3000
+      PLATFORM_TEST_BOOTSTRAP_TOKEN: platform-container-test-only-bootstrap-token
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v7
+      # The Compose file runs the image under its own name, so no build happens
+      # a second time when the stack starts.
+      - name: Build platform image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.platform
+          load: true
+          tags: coworker-platform
+          cache-from: type=gha,scope=coworker-platform
+          cache-to: ${{ github.event_name != 'merge_group' && 'type=gha,mode=max,scope=coworker-platform' || '' }}
+      - name: Start it with PostgreSQL and a bucket
+        run: >
+          docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3
+          up -d --no-build --wait
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install TypeScript workspace
+        run: pnpm install --frozen-lockfile
+      - name: Ask the running server
+        run: pnpm test packages/platform-server/test/container.test.ts
+      - name: Server logs
+        if: failure()
+        run: >
+          docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3
+          logs --no-color platform
 
   container_lock:
     name: Container Memory Lockfile (Python 3.14)

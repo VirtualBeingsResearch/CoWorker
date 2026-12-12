@@ -17,12 +17,15 @@ Object.assign(alias, {
   // Subpaths first: a general alias would also match everything below it.
   '@coworker/platform-core/collab': path.join(root, 'packages/platform-core/src/collab/index.ts'),
   '@coworker/platform-core/modules': path.join(root, 'packages/platform-core/src/modules/index.ts'),
+  '@coworker/platform-core/host': path.join(root, 'packages/platform-core/src/host/index.ts'),
+  '@coworker/platform-core/local': path.join(root, 'packages/platform-core/src/host/local.ts'),
   '@coworker/platform-core/oidc': path.join(root, 'packages/platform-core/src/auth/oidc/index.ts'),
   '@coworker/platform-core/oauth-client': path.join(
     root,
     'packages/platform-core/src/auth/oauth-client.ts',
   ),
   '@coworker/platform-core': path.join(root, 'packages/platform-core/src/index.ts'),
+  '@coworker/platform-server': path.join(root, 'packages/platform-server/src/index.ts'),
   '@coworker/platform-storage-pg': path.join(root, 'packages/platform-storage-pg/src/index.ts'),
   '@coworker/platform-storage-sqlite': path.join(
     root,

@@ -19,6 +19,7 @@ import {
   type PeerRelayFrame as NodePeerRelayFrame,
   type RelayPriority,
   type RoomView,
+  type SpaceLifecycleHooks,
 } from '@virtualbeings/im-proto/node'
 import { SqliteStorage } from '@virtualbeings/im-proto/storage-sqlite'
 import {
@@ -345,6 +346,18 @@ function migrationScope(envelope: PeerEnvelope, target: string): MigrationScope 
   }
 }
 
+/**
+ * What else acts on this node, and what is told of every Space it changes.
+ * The collaboration platform on this device gives both (see `host/platform.ts`);
+ * a node without it gives neither.
+ */
+export interface RoomHooks {
+  /** Actors beside the person at the device. */
+  actors?: () => readonly string[]
+  /** Told of every change `im-proto` reports to a Space this node hosts. */
+  lifecycle?: SpaceLifecycleHooks
+}
+
 export class HumanRooms {
   readonly node: ImNode
   readonly rooms: RoomService
@@ -371,6 +384,7 @@ export class HumanRooms {
     private readonly now: () => number,
     send: Send,
     deliver: (frame: PeerRelayFrame) => Promise<void>,
+    hooks: RoomHooks = {},
   ) {
     this.storage = new SqliteStorage(databasePath, { now })
     try {
@@ -412,7 +426,8 @@ export class HumanRooms {
           this.sendEvent(targets, type, payload, priority),
         sendTransient: (targets, type, payload) =>
           this.sendEvent(targets, type, payload, 'control', true),
-        actors: () => [HUMAN_ACTOR],
+        actors: () => [HUMAN_ACTOR, ...(hooks.actors?.() ?? [])],
+        ...(hooks.lifecycle ? { lifecycle: hooks.lifecycle } : {}),
         now,
         // The human explicitly accepts a membership invitation from the inbox.
         canAutoJoin: () => false,

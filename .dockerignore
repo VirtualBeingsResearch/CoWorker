@@ -1,3 +1,10 @@
+# At any depth, and from any host: a package's `node_modules` holds links that
+# are absolute on Windows and macOS, and would replace the ones the image makes
+# for itself; `dist` is built in the image, and is not carried into it.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+
 # Version-control, agent, and editor state
 .git/
 .agents/

@@ -53,6 +53,8 @@ const MAX_REDIRECTS = 4
 function bodyOf(body: unknown): Buffer | undefined {
   if (body === undefined || body === null) return undefined
   if (typeof body === 'string') return Buffer.from(body, 'utf8')
+  // A token request's form, as `openid-client` sends one.
+  if (body instanceof URLSearchParams) return Buffer.from(body.toString(), 'utf8')
   if (body instanceof ArrayBuffer) return Buffer.from(body)
   if (ArrayBuffer.isView(body))
     return Buffer.from(body.buffer as ArrayBuffer, body.byteOffset, body.byteLength)
@@ -120,7 +122,13 @@ function send(
         (incoming) => resolve(responseFrom(incoming, maxBytes)),
       )
       request.on('error', reject)
-      request.end(bodyOf(init.body))
+      // A body that cannot be sent fails the request; it never leaves one open.
+      try {
+        request.end(bodyOf(init.body))
+      } catch (error) {
+        request.destroy()
+        reject(error)
+      }
     }, reject)
   })
 }
@@ -142,6 +150,24 @@ export function createSafeFetch(policy: SafeOutboundPolicy = {}): client.CustomF
     }
     throw new PlatformError('ssrf_target_blocked')
   }
+}
+
+/**
+ * The same fetch, in the shape a library that only reads takes: a plain
+ * `fetch` with no body. Where it may go is checked the same way.
+ */
+export function createSafeGetFetch(
+  policy: SafeOutboundPolicy = {},
+): (url: string | URL, options?: RequestInit) => Promise<Response> {
+  const safe = createSafeFetch(policy)
+  return (url, options) =>
+    safe(url.toString(), {
+      body: undefined,
+      headers: Object.fromEntries(new Headers(options?.headers).entries()),
+      method: 'GET',
+      redirect: 'manual',
+      signal: options?.signal ?? new AbortController().signal,
+    })
 }
 
 export interface ExternalProviderConfig {

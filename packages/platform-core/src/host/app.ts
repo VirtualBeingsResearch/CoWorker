@@ -1,0 +1,774 @@
+/**
+ * The platform's HTTP surface, written once for every host.
+ *
+ * A host mounts this under `/platform` and answers, on one port:
+ *
+ *   `/platform/health`            whether the host is ready — asked by nobody in particular
+ *   `/platform/v1/host/capabilities`  what this host can do — asked before anyone is signed in
+ *   `/platform/v1/*`              the API, each request signed with a `Bearer` token
+ *
+ * Everything under `/v1` answers the same way. A failure is the one error
+ * envelope, with the `X-Request-Id` of its response. A token says who sent a
+ * request and what it was issued for: a read token (`platform:read`) may ask
+ * and may not change, and a write (`platform:write`) may. A browser cannot
+ * attach a bearer token to a request it did not mean to make, so nothing here
+ * rests on a cookie and nothing here can be sent on an account's behalf by a
+ * page the account merely opened.
+ *
+ * Most of the surface is one thing: an action, asked of an address. The
+ * routes that are not are the few that are about the caller itself — its
+ * account, its devices, its inbox — and the two that carry bytes.
+ */
+import type { ActorContext, DeviceKind } from '../account.js'
+import type { Context } from 'hono'
+import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { cors } from 'hono/cors'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import type { AccountService } from '../auth/accounts.js'
+import type { AuthenticatedCaller, TokenAuthenticator } from '../auth/tokenAuth.js'
+import { PLATFORM_READ, PLATFORM_WRITE } from '../auth/tokenAuth.js'
+import type { UnreadCounts } from '../kernel/inbox.js'
+import type { Kernel } from '../kernel/index.js'
+import type { CanonicalProjection } from '../kernel/modules.js'
+import type { InboxCategory, InboxItem } from '../storage/kernel.js'
+import type { MountedModules } from '../modules/index.js'
+import { findSpaceMember } from '../permission/index.js'
+import type { SpaceSnapshot } from '../permission/index.js'
+import { formatCanonicalUri, parseCanonicalUri, spaceUri, withoutRoutingHint } from '../uri.js'
+import type { PlatformModule } from '../uri.js'
+import type { WebhookService } from '../work/webhook.js'
+import { errorEnvelope, PlatformError, X_REQUEST_ID } from '../errors.js'
+import { readJsonBody, requestIdMiddleware } from '../http.js'
+import { administersSpace, HELP, type ActionScope } from './actions.js'
+import { enablePlatformFor, modulesAsked } from './enablePlatform.js'
+import type { ActionCatalog } from './actions.js'
+import type { HostCapabilities } from './capabilities.js'
+import {
+  deviceProofMessage,
+  readKey,
+  verifyDeviceProof,
+  type ExternalIdentities,
+} from './identity.js'
+import { objectRoutes, webhookRoutes } from '../kernel/routes.js'
+import type { SpacePlatformConfig } from '../storage/spaceConfigs.js'
+import {
+  SPACE_ACTION,
+  type OpenSpaceInput,
+  type SpaceGovernor,
+  type SpaceOpener,
+} from './spaces.js'
+
+/** A JSON body is at most this large; a file has a limit of its own. */
+export const JSON_BODY_MAX_BYTES = 1024 * 1024
+
+const WRITING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const CATEGORIES: readonly InboxCategory[] = ['approval', 'assign_mention', 'invite_system']
+const INBOX_IDS_MAX = 500
+
+export interface PlatformAppDependencies {
+  auth: TokenAuthenticator
+  accounts: AccountService
+  kernel: Kernel
+  modules: MountedModules
+  webhooks: WebhookService
+  actions: ActionCatalog
+  capabilities: HostCapabilities
+  /** Says the store answers. A failure here means the host is not ready. */
+  ready(): Promise<void>
+  /** The domain this host is the authority under, as a Space's configuration records it. */
+  hostDomain: string
+  /** Every Space this host has. Without it, `GET /v1/me` lists no Spaces. */
+  listSpaces?(): Promise<readonly SpaceSnapshot[]>
+  /** Checks the tokens of outside providers before an identity is bound. */
+  identities?: ExternalIdentities
+  /** Opens a Space on this host for an account whose platform it is. Without it, no Space is opened here. */
+  openSpace?: SpaceOpener['open']
+  /** Carries out an action of `im-proto`'s on a Space this host has, as the account that asked. */
+  governSpace?: SpaceGovernor['act']
+  /** Origins a browser may call this API from, when the interface is served from another address. */
+  corsOrigins?: readonly string[]
+  onUnexpected?: (error: unknown) => void
+}
+
+/** A Space as its member is told of it: where it is, what it is called, and what is on in it. */
+function describeSpace(
+  space: SpaceSnapshot,
+  config: SpacePlatformConfig | undefined,
+  actor: ActorContext,
+  hostDomain: string,
+) {
+  return {
+    uri: spaceUri(space.space_id),
+    space_id: space.space_id,
+    name: space.name,
+    host_node_id: space.host_node_id,
+    host_domain: config?.host_domain ?? hostDomain,
+    role: findSpaceMember(space, actor)?.role ?? null,
+    enabled_modules: config ? (JSON.parse(config.enabled_modules_json) as PlatformModule[]) : [],
+  }
+}
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** The object a body is, when the request has one: an empty object when it has none. */
+async function optionalJson(c: Context): Promise<Record<string, unknown>> {
+  return c.req.raw.body === null ? {} : readJsonBody(c)
+}
+
+/** Reads a field a client left out, or sent as `null`, as absent. */
+function present<T>(value: T | null | undefined): T | undefined {
+  return value === null ? undefined : value
+}
+
+/** The parameters of a query that are numbers, read as such. */
+function numbersOf(
+  query: Record<string, string>,
+  names: readonly string[],
+): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const name of names) {
+    const value = present(query[name])
+    if (value === undefined) continue
+    // A number that is not one is refused, and never read as the text it is.
+    if (!/^[0-9]{1,15}$/.test(value)) throw PlatformError.invalid(name, 'not_a_number')
+    out[name] = Number(value)
+  }
+  return out
+}
+
+/** The parameters of a query that are lists, written as names separated by commas. */
+function listsOf(
+  query: Record<string, string>,
+  names: readonly string[],
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const name of names) {
+    const value = present(query[name])
+    if (value === undefined) continue
+    out[name] = value
+      .split(',')
+      .map((each) => each.trim())
+      .filter(Boolean)
+  }
+  return out
+}
+
+/** The inbox ids a body names: a list of short ids, or none for every one of the account's. */
+function inboxIdsOf(body: Record<string, unknown>): readonly string[] | undefined {
+  const ids = present(body['inbox_ids'])
+  if (ids === undefined) return undefined
+  if (
+    !Array.isArray(ids) ||
+    ids.length > INBOX_IDS_MAX ||
+    !ids.every((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id))
+  )
+    throw PlatformError.invalid('inbox_ids', 'not_a_list_of_inbox_ids')
+  return ids as string[]
+}
+
+/** What a request carries while it is answered: who sent it, said once. */
+export interface PlatformEnv {
+  Variables: { platformCaller: AuthenticatedCaller }
+}
+
+/** The API, to be mounted under `/platform`. */
+export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformEnv> {
+  const app = new Hono<PlatformEnv>()
+  app.use('*', requestIdMiddleware())
+  if (deps.corsOrigins?.length) {
+    const allowed = new Set(deps.corsOrigins)
+    app.use(
+      '*',
+      cors({
+        // Only an origin the host named is answered, and it is answered with its own name.
+        origin: (origin) => (allowed.has(origin) ? origin : undefined),
+        allowHeaders: ['Authorization', 'Content-Type', X_REQUEST_ID],
+        exposeHeaders: [X_REQUEST_ID, 'ETag'],
+        // Nothing here is read from a cookie, so a browser is not asked to send one.
+        credentials: false,
+      }),
+    )
+  }
+
+  // ---- Asked by anyone ----------------------------------------------------
+
+  app.get('/health', async (c) => {
+    try {
+      await deps.ready()
+    } catch {
+      // What is wrong is the host's to read in its own log, and nobody else's to read here.
+      return c.json({ status: 'unavailable' }, 503)
+    }
+    return c.json({
+      status: 'ok',
+      storage: { dialect: deps.capabilities.storage.dialect },
+    })
+  })
+
+  /** The refusal of what is past a limit, before it is read. */
+  const tooLarge = (limit: 'body' | 'file', maxBytes?: number) =>
+    new PlatformError('payload_too_large', {
+      details: { limit, ...(maxBytes !== undefined ? { max_bytes: maxBytes } : {}) },
+    })
+  /** Answers a body that was cut off at a limit. */
+  const cutOff = (limit: 'body' | 'file') => (failed: Context) =>
+    failed.json(errorEnvelope(tooLarge(limit)), 413)
+
+  /** The paths that carry a file rather than JSON, matched by their end so that the mount point does not matter. */
+  const CARRYING_BYTES = /\/drive\/(files|[^/]+\/[^/]+\/versions)$/
+
+  app.get('/v1/host/capabilities', (c) => c.json({ capabilities: deps.capabilities }))
+
+  // The two that anyone may ask come before anyone is asked who they are: a
+  // handler that answers ends the request, and the check below is never reached.
+  app.use('/v1/webhooks/*', bodyLimit({ maxSize: 1024 * 1024, onError: cutOff('body') }))
+  app.route(
+    '/v1',
+    webhookRoutes({
+      receive: (receipt) => deps.webhooks.receive(receipt),
+      onUnexpected: deps.onUnexpected,
+    }),
+  )
+
+  // ---- Signed in ----------------------------------------------------------
+
+  /** Who sent a request, and whether the token was issued for what the request does. */
+  const callerOf = async (c: Context): Promise<AuthenticatedCaller> => {
+    const caller = await deps.auth.authenticate(c.req.header('authorization'))
+    deps.auth.requireScope(caller, WRITING.has(c.req.method) ? PLATFORM_WRITE : PLATFORM_READ)
+    return caller
+  }
+
+  const scope = (): ActionScope => ({
+    kernel: deps.kernel,
+    modules: deps.modules,
+    webhooks: deps.webhooks,
+    publicWebhooks: deps.capabilities.public_webhooks,
+    hostDomain: deps.hostDomain,
+  })
+
+  app.use('/v1/*', async (c, next) => {
+    // Nothing of the API is kept by a browser or by anything between it and the host.
+    c.header('Cache-Control', 'no-store')
+    const caller = await callerOf(c)
+    c.set('platformCaller', caller)
+    await next()
+  })
+  app.use('/v1/*', async (c, next) => {
+    if (c.req.method === 'GET' || CARRYING_BYTES.test(c.req.path)) return next()
+    return bodyLimit({ maxSize: JSON_BODY_MAX_BYTES, onError: cutOff('body') })(c, next)
+  })
+
+  /** The account of the request, as the modules and the services are given it. */
+  const actorOf = async (c: Context<PlatformEnv>): Promise<ActorContext> => {
+    // Said once by the check above, and not asked of the token again for each route.
+    const kept: AuthenticatedCaller | undefined = c.get('platformCaller')
+    return kept ? kept.actor : (await callerOf(c)).actor
+  }
+  /** Carries out one action for the account of the request. */
+  const run = (c: Context<PlatformEnv>, target: string, action: string, input?: unknown) =>
+    actorOf(c).then((actor) => deps.actions.run(scope(), actor, { target, action, input }))
+  const act = async (c: Context<PlatformEnv>, target: string, action: string, input?: unknown) =>
+    c.json(await run(c, target, action, input))
+
+  /** What was done to an account, which is no Space's. */
+  const auditAccount = (
+    actor: ActorContext,
+    action: string,
+    target: string,
+    after: Record<string, unknown>,
+  ) =>
+    deps.kernel.audit.record({
+      actor,
+      space_id: '',
+      action,
+      target_uri: target,
+      after: JSON.stringify(after),
+    })
+
+  app.route(
+    '/v1',
+    objectRoutes({
+      modules: deps.kernel.modules,
+      graph: deps.kernel.graph,
+      access: deps.kernel.modules,
+      authenticate: actorOf,
+      onUnexpected: deps.onUnexpected,
+    }),
+  )
+
+  app.onError((error, c) => {
+    // A failure the platform did not raise carries internals: it is reported, and not sent.
+    if (!(error instanceof PlatformError)) deps.onUnexpected?.(error)
+    return c.json(
+      errorEnvelope(error),
+      (error instanceof PlatformError ? error.status : 500) as ContentfulStatusCode,
+    )
+  })
+
+  // ---- The caller --------------------------------------------------------
+
+  /** What an account is called in the audit trail, which knows objects by address. */
+  const accountUri = (accountId: string): string => `account:${accountId}`
+
+  /** The Spaces this host has that the account is in. */
+  const spacesOf = async (actor: ActorContext): Promise<SpaceSnapshot[]> => {
+    const hosted = (await deps.listSpaces?.()) ?? []
+    const inIt = await Promise.all(
+      hosted.map(async (space) => !space.deleted && !!findSpaceMember(space, actor)),
+    )
+    return hosted.filter((_, at) => inIt[at])
+  }
+
+  /** Whether this host lets an account bring an outside identity in. */
+  const needExternalLogin = (): ExternalIdentities => {
+    // A host that nothing on the public web reaches has no address for an outside provider to come back to.
+    if (!deps.identities || !deps.capabilities.external_login)
+      throw new PlatformError('host_capability_unavailable', {
+        details: { capability: 'external_login' },
+      })
+    return deps.identities
+  }
+
+  app.get('/v1/me', async (c) => {
+    const caller = await callerOf(c)
+    const { account, actor } = caller
+    const [identities, devices, configured, spaces] = await Promise.all([
+      deps.accounts.listIdentities(account.account_id),
+      deps.accounts.listDevices(account.account_id),
+      deps.kernel.repos.spaceConfigs.listByHost(deps.hostDomain),
+      spacesOf(actor),
+    ])
+    const configs = new Map(configured.map((config) => [config.space_id, config]))
+    return c.json({
+      account,
+      // How an identity was proved is nobody's to read back.
+      identities: identities.map(
+        ({ identity_id, issuer, subject, verified_email, email_verified, created_at }) => ({
+          identity_id,
+          issuer,
+          subject,
+          verified_email,
+          email_verified,
+          created_at,
+        }),
+      ),
+      devices,
+      spaces: spaces.map((space) =>
+        describeSpace(space, configs.get(space.space_id), actor, deps.hostDomain),
+      ),
+    })
+  })
+
+  app.post('/v1/me/identities/challenge', async (c) => {
+    const { account } = await callerOf(c)
+    const identities = needExternalLogin()
+    return c.json({
+      nonce: identities.challenge(account.account_id),
+      providers: await identities.issuers(),
+    })
+  })
+
+  app.post('/v1/me/identities/link', async (c) => {
+    const caller = await callerOf(c)
+    const identities = needExternalLogin()
+    const body = await readJsonBody(c)
+    if (typeof body['id_token'] !== 'string' || !body['id_token'])
+      throw PlatformError.invalid('id_token', 'not_a_token')
+    // Proved before anything is bound: an email that matches is not a login.
+    const identity = await identities.prove(body['id_token'], caller.account.account_id)
+    const linked = await deps.accounts.linkIdentity(caller.account.account_id, identity)
+    await auditAccount(
+      caller.actor,
+      'account.identity.link',
+      accountUri(caller.account.account_id),
+      { issuer: identity.issuer, identity_id: linked.identity_id },
+    )
+    return c.json({ identity: linked })
+  })
+
+  app.post('/v1/me/merge', async (c) => {
+    const caller = await callerOf(c)
+    const body = await readJsonBody(c)
+    const token = body['account_token']
+    if (typeof token !== 'string' || !token)
+      throw PlatformError.invalid('account_token', 'not_a_token')
+    // The other account is proven by its own token. Knowing an account's id proves nothing.
+    const other = await deps.auth.authenticate(`Bearer ${token}`).catch(() => {
+      throw new PlatformError('unauthorized')
+    })
+    const merged = await deps.accounts.mergeAccounts(
+      other.account.account_id,
+      caller.account.account_id,
+    )
+    await auditAccount(caller.actor, 'account.merge', accountUri(merged.account_id), {
+      merged_account_id: other.account.account_id,
+    })
+    return c.json({ account: merged, merged_account_id: other.account.account_id })
+  })
+
+  app.post('/v1/me/devices/register', async (c) => {
+    const caller = await callerOf(c)
+    const body = await readJsonBody(c)
+    const account_id = caller.account.account_id
+    const im_node_id = body['im_node_id']
+    if (typeof im_node_id !== 'string' || !im_node_id)
+      throw PlatformError.invalid('im_node_id', 'invalid_node_id')
+    const ed25519_pub = readKey(body['ed25519_pub'], 'ed25519_pub', 32)
+    const x25519_pub = readKey(body['x25519_pub'], 'x25519_pub', 32)
+    const enc_key_binding = body['enc_key_binding']
+    if (typeof enc_key_binding !== 'string' || !/^[A-Za-z0-9_-]{16,512}$/.test(enc_key_binding))
+      throw PlatformError.invalid('enc_key_binding', 'invalid_key')
+    // Whoever names a key signs with it, or the key is not theirs.
+    if (
+      !verifyDeviceProof(
+        body['proof'],
+        deviceProofMessage({ account_id, im_node_id, ed25519_pub, x25519_pub, enc_key_binding }),
+        ed25519_pub,
+      )
+    )
+      throw new PlatformError('unauthorized')
+    const device_name = body['device_name']
+    if (typeof device_name !== 'string') throw PlatformError.invalid('device_name', 'required')
+    const device = await deps.accounts.registerDevice({
+      account_id,
+      im_node_id,
+      device_name,
+      device_kind: body['device_kind'] as DeviceKind,
+      ed25519_pub,
+      x25519_pub,
+      enc_key_binding,
+      ...(record(body['capabilities']) ? { capabilities: body['capabilities'] } : {}),
+    })
+    await auditAccount(caller.actor, 'account.device.register', accountUri(account_id), {
+      device_id: device.device_id,
+      im_node_id,
+      device_kind: device.device_kind,
+    })
+    return c.json({ device })
+  })
+
+  app.post('/v1/me/devices/:deviceId/revoke', async (c) => {
+    const caller = await callerOf(c)
+    const device = await deps.accounts.revokeDevice(
+      caller.account.account_id,
+      c.req.param('deviceId'),
+    )
+    await auditAccount(
+      caller.actor,
+      'account.device.revoke',
+      accountUri(caller.account.account_id),
+      { device_id: device.device_id, im_node_id: device.im_node_id },
+    )
+    return c.json({ device })
+  })
+
+  // ---- Spaces -------------------------------------------------------------
+
+  /** Turns the platform on for a Space one of its governors asked it for. Nothing is written when it already is. */
+  const enablePlatform = (
+    caller: Awaited<ReturnType<typeof callerOf>>,
+    spaceId: string,
+    asked: unknown,
+  ) => enablePlatformFor(deps.kernel, caller.actor, spaceId, asked, deps.hostDomain)
+
+  /** Opens a Space on this host, owned by whoever asks, with the platform on in it. */
+  app.post('/v1/spaces', async (c) => {
+    const caller = await callerOf(c)
+    const body = await optionalJson(c)
+    if (!deps.openSpace)
+      throw new PlatformError('host_capability_unavailable', {
+        details: { capability: 'open_space' },
+      })
+    // The whole body is read before anything is made: a Space is not left behind by a request that cannot be answered.
+    const name = body['name']
+    if (typeof name !== 'string' || !name.trim()) throw PlatformError.invalid('name', 'required')
+    const members_visible = present(body['members_visible'])
+    if (members_visible !== undefined && typeof members_visible !== 'boolean')
+      throw PlatformError.invalid('members_visible', 'not_a_boolean')
+    modulesAsked(present(body['modules']))
+    const input: OpenSpaceInput = { name }
+    if (members_visible !== undefined) input.members_visible = members_visible
+    const space = await deps.openSpace(caller.actor, input)
+    await deps.kernel.audit.record({
+      actor: caller.actor,
+      space_id: space.space_id,
+      action: 'space.open',
+      target_uri: spaceUri(space.space_id),
+    })
+    const { config } = await enablePlatform(caller, space.space_id, present(body['modules']))
+    return c.json(
+      { space: describeSpace(space, config, caller.actor, deps.hostDomain), config },
+      201,
+    )
+  })
+
+  /**
+   * Carries out one of `im-proto`'s own `space.*` actions as the account —
+   * who is invited, who holds which Tag, which chats a Tag opens. `im-proto`
+   * asks whether this account may, as it does for every Space; the platform
+   * only carries the question, writes down that it was asked, and tells the
+   * account's editors and sidebars that the Space is not what it was.
+   */
+  app.post('/v1/spaces/:spaceId/governance', async (c) => {
+    const caller = await callerOf(c)
+    const spaceId = c.req.param('spaceId')
+    const space = await deps.kernel.spaces.space(spaceId)
+    // A Space that is not here is not here to the caller either.
+    if (!space || space.deleted || !findSpaceMember(space, caller.actor))
+      throw new PlatformError('not_found')
+    if (!deps.governSpace)
+      throw new PlatformError('host_capability_unavailable', {
+        details: { capability: 'govern_space' },
+      })
+    const body = await optionalJson(c)
+    const action = body['action']
+    if (typeof action !== 'string' || !SPACE_ACTION.test(action))
+      throw PlatformError.invalid('action', 'not_a_space_action')
+    const params = present(body['params'])
+    if (params !== undefined && !record(params))
+      throw PlatformError.invalid('params', 'not_an_object')
+    const done = await deps.governSpace(caller.actor, spaceId, action, params ?? {})
+    if (done.changed_to !== null) {
+      await deps.kernel.audit.record({
+        actor: caller.actor,
+        space_id: spaceId,
+        action: 'space.govern',
+        target_uri: spaceUri(spaceId),
+        after: JSON.stringify({ action }),
+      })
+      await deps.kernel.events.emit({
+        event_type: 'space.state_changed',
+        actor: caller.actor,
+        space_id: spaceId,
+        object_uri: spaceUri(spaceId),
+        payload: { action, room_state_version: done.changed_to },
+      })
+    }
+    // What `im-proto` gave the account, and the Space as it is now.
+    return c.json({ result: done.result, space: done.space })
+  })
+
+  app.post('/v1/spaces/:spaceId/enable-platform', async (c) => {
+    const caller = await callerOf(c)
+    const spaceId = c.req.param('spaceId')
+    const space = await deps.kernel.spaces.space(spaceId)
+    // A Space that is not here is not here to the caller either.
+    if (!space || space.deleted || !findSpaceMember(space, caller.actor))
+      throw new PlatformError('not_found')
+    if (!administersSpace(caller.actor, space)) throw PlatformError.denied('admin')
+    const body = await optionalJson(c)
+    return c.json(await enablePlatform(caller, spaceId, present(body['modules'])))
+  })
+
+  app.get('/v1/spaces/:spaceId/tree', (c) => act(c, spaceUri(c.req.param('spaceId')), 'space.tree'))
+  app.get('/v1/spaces/:spaceId/preview', (c) =>
+    act(c, spaceUri(c.req.param('spaceId')), 'space.preview_by_tags', {
+      ...listsOf(c.req.query(), ['tag_ids']),
+    }),
+  )
+  app.get('/v1/spaces/:spaceId/grants', (c) => {
+    const uri = present(c.req.query()['object_uri'])
+    return act(c, spaceUri(c.req.param('spaceId')), 'space.grant.list', {
+      ...(uri !== undefined ? { object_uri: uri } : {}),
+    })
+  })
+  app.post('/v1/spaces/:spaceId/grants', async (c) =>
+    act(c, spaceUri(c.req.param('spaceId')), 'space.grant.set', await readJsonBody(c)),
+  )
+  app.post('/v1/spaces/:spaceId/webhooks', async (c) =>
+    act(c, spaceUri(c.req.param('spaceId')), 'space.webhook.register', await readJsonBody(c)),
+  )
+  app.delete('/v1/spaces/:spaceId/webhooks/:provider', (c) =>
+    act(c, spaceUri(c.req.param('spaceId')), 'space.webhook.unregister', {
+      provider: c.req.param('provider'),
+    }),
+  )
+
+  // ---- Objects ------------------------------------------------------------
+
+  app.get('/v1/objects/projection', async (c) => {
+    const query = c.req.query()
+    const uri = query['uri'] ?? ''
+    const object = uri.length <= 512 ? parseCanonicalUri(withoutRoutingHint(uri)) : null
+    if (!object || object.kind !== 'object') throw PlatformError.invalid('uri', 'not_an_object_uri')
+    const projection = (await run(c, formatCanonicalUri(object), `${object.module}.read`, {
+      ...numbersOf(query, ['since_version', 'offset', 'limit']),
+      ...listsOf(query, ['include']),
+      ...(query['section_block_id'] ? { section_block_id: query['section_block_id'] } : {}),
+    })) as CanonicalProjection
+    // A page is identified by the object's version, so a client can ask whether its copy still is.
+    c.header('ETag', `"${projection.etag}"`)
+    return c.json(projection)
+  })
+
+  app.get('/v1/search', (c) => {
+    const query = c.req.query()
+    return act(c, spaceUri(query['space_id'] ?? ''), 'space.search', {
+      q: query['q'],
+      ...listsOf(query, ['modules']),
+      ...numbersOf(query, ['limit']),
+      ...(query['prefix_last'] ? { prefix_last: query['prefix_last'] === 'true' } : {}),
+    })
+  })
+
+  // ---- The inbox ----------------------------------------------------------
+
+  /** Whether the account may still read what a notice is about. One it may not is not shown, as the object would not be. */
+  const mayRead = async (actor: ActorContext, item: InboxItem): Promise<boolean> => {
+    const uri = parseCanonicalUri(item.object_uri)
+    if (!uri || uri.kind === 'space') return true
+    return deps.kernel.access.can(actor, formatCanonicalUri(uri), 'view').catch(() => false)
+  }
+
+  /** Counts the notices the account may read, as the badge shows them. */
+  const unreadOf = async (actor: ActorContext): Promise<UnreadCounts> => {
+    const unread = await deps.kernel.inbox.list({
+      recipient_id: actor.account_id,
+      unread_only: true,
+    })
+    const may = await Promise.all(unread.map((item) => mayRead(actor, item)))
+    const seen = unread.filter((_, at) => may[at])
+    const count = (category?: InboxCategory) =>
+      seen.filter((item) => category === undefined || item.category === category).length
+    return {
+      total: seen.length,
+      approval: count('approval'),
+      assign_mention: count('assign_mention'),
+      invite_system: count('invite_system'),
+    }
+  }
+
+  /** Reads a query flag that says `true` or `false`. Anything else is refused. */
+  const flagOf = (query: Record<string, string>, name: string): boolean | undefined => {
+    const value = present(query[name])
+    if (value === undefined) return undefined
+    if (value !== 'true' && value !== 'false') throw PlatformError.invalid(name, 'not_a_boolean')
+    return value === 'true'
+  }
+
+  app.get('/v1/inbox', async (c) => {
+    const { actor } = await callerOf(c)
+    const query = c.req.query()
+    const category = present(query['category'])
+    if (category !== undefined && !CATEGORIES.includes(category as InboxCategory))
+      throw PlatformError.invalid('category', 'unknown_value')
+    const unread_only = flagOf(query, 'unread')
+    const archived = flagOf(query, 'archived')
+    const { limit } = numbersOf(query, ['limit'])
+    const before = present(query['before'])
+    const [listed, unread] = await Promise.all([
+      deps.kernel.inbox.list({
+        recipient_id: actor.account_id,
+        ...(category !== undefined ? { category: category as InboxCategory } : {}),
+        ...(unread_only !== undefined ? { unread_only } : {}),
+        ...(archived !== undefined ? { archived } : {}),
+        ...(before !== undefined ? { before } : {}),
+        ...(limit !== undefined ? { limit: Math.min(limit, 200) } : {}),
+      }),
+      unreadOf(actor),
+    ])
+    const may = await Promise.all(listed.map((item) => mayRead(actor, item)))
+    return c.json({ items: listed.filter((_, at) => may[at]), unread })
+  })
+
+  /** Marks the notices a body names — or every one of the account's when it names none. */
+  const marking = async (
+    c: Context,
+    change: (recipientId: string, inboxIds: readonly string[] | undefined) => Promise<number>,
+  ) => {
+    const caller = await callerOf(c)
+    const changed = await change(caller.account.account_id, inboxIdsOf(await readJsonBody(c)))
+    return c.json({ changed, unread: await unreadOf(caller.actor) })
+  }
+  /** A change that is asked of notices one by one, and never of every one at once. */
+  const named = (
+    c: Context,
+    change: (recipientId: string, inboxIds: readonly string[]) => Promise<number>,
+  ) =>
+    marking(c, (recipientId, inboxIds) => {
+      if (!inboxIds) throw PlatformError.invalid('inbox_ids', 'required')
+      return change(recipientId, inboxIds)
+    })
+
+  app.post('/v1/inbox/read', (c) => marking(c, (id, ids) => deps.kernel.inbox.markRead(id, ids)))
+  app.post('/v1/inbox/unread', (c) => named(c, (id, ids) => deps.kernel.inbox.markUnread(id, ids)))
+  app.post('/v1/inbox/archive', (c) => named(c, (id, ids) => deps.kernel.inbox.archive(id, ids)))
+
+  // ---- Actions ------------------------------------------------------------
+
+  app.get('/v1/actions/help', async (c) => {
+    const target = c.req.query('target') ?? ''
+    if (!target) throw PlatformError.invalid('target', 'required')
+    return act(c, target, HELP)
+  })
+
+  app.post('/v1/actions', async (c) => {
+    const body = await readJsonBody(c)
+    if (typeof body['action'] !== 'string' || !body['action'])
+      throw PlatformError.invalid('action', 'required')
+    if (typeof body['target'] !== 'string' || !body['target'])
+      throw PlatformError.invalid('target', 'required')
+    return c.json({ result: await run(c, body['target'], body['action'], body['input']) })
+  })
+
+  // ---- Files --------------------------------------------------------------
+
+  /** Reads the body of a request that carries a file, refusing one past the host's limit before it is read. */
+  const bytesOf = async (c: Context, maxBytes: number): Promise<Uint8Array> => {
+    const declared = Number(c.req.header('content-length'))
+    if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge('file', maxBytes)
+    const bytes = new Uint8Array(await c.req.arrayBuffer())
+    if (bytes.byteLength > maxBytes) throw tooLarge('file', maxBytes)
+    return bytes
+  }
+
+  app.post('/v1/spaces/:spaceId/drive/files', async (c) => {
+    const caller = await callerOf(c)
+    const name = c.req.query('name')
+    if (!name) throw PlatformError.invalid('name', 'required')
+    const node = await deps.modules.drive.drive.upload(caller.actor, {
+      space_id: c.req.param('spaceId'),
+      ...(c.req.query('parent_id') ? { parent_id: c.req.query('parent_id') } : {}),
+      name,
+      data: await bytesOf(c, deps.capabilities.limits.maxFileBytes),
+      mime_type: c.req.header('content-type')?.split(';')[0] || undefined,
+    })
+    return c.json({ node })
+  })
+
+  app.put('/v1/drive/:spaceId/:nodeId/versions', async (c) => {
+    const caller = await callerOf(c)
+    const node = await deps.modules.drive.drive.newVersion(caller.actor, c.req.param('nodeId'), {
+      data: await bytesOf(c, deps.capabilities.limits.maxFileBytes),
+      mime_type: c.req.header('content-type')?.split(';')[0] || undefined,
+    })
+    // A file of another Space is not the one this address names.
+    if (node.space_id !== c.req.param('spaceId')) throw new PlatformError('not_found')
+    return c.json({ node })
+  })
+
+  app.get('/v1/drive/:spaceId/:nodeId/content', async (c) => {
+    const caller = await callerOf(c)
+    const { node, bytes } = await deps.modules.drive.drive.content(
+      caller.actor,
+      c.req.param('nodeId'),
+    )
+    if (node.space_id !== c.req.param('spaceId') || !bytes) throw new PlatformError('not_found')
+    const etag = `"${node.latest_sha256}"`
+    if (c.req.header('if-none-match') === etag) return c.body(null, 304)
+    // A file is shown as what it says it is, and as nothing else; and it runs nowhere.
+    c.header('ETag', etag)
+    c.header('Cache-Control', 'private, no-cache')
+    c.header('X-Content-Type-Options', 'nosniff')
+    c.header('Content-Security-Policy', 'sandbox')
+    c.header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(node.name)}`)
+    return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
+      'Content-Type': node.mime_type ?? 'application/octet-stream',
+    })
+  })
+
+  return app
+}

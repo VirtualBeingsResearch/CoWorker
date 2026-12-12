@@ -67,7 +67,7 @@ describe('Coworker IM RPC', () => {
       ok: true,
       value: { configured: true },
     })
-    expect(extension).toHaveBeenCalledWith('workbench.status', {}, signal)
+    expect(extension).toHaveBeenCalledWith('workbench.status', {}, signal, { origin: null })
   })
 
   it('routes only its RPC namespace and validates wire inputs', async () => {

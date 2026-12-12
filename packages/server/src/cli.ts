@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, rmSync } from 'node:fs'
-import type { Server } from 'node:http'
+import { createServer, type RequestListener, type Server, type ServerOptions } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
@@ -89,6 +89,9 @@ import {
   parseModelPrices,
   parseConsoleLogLevel,
   PersonStore,
+  PlatformInboxBridge,
+  PlatformRouter,
+  ProjectionIntros,
   RelayClient,
   type RelayWebSocketLike,
   type RestartCheckResult,
@@ -134,6 +137,9 @@ import {
   type BootstrapStartupIntent,
 } from './startupIntent.js'
 import { attentionUpdateMetadata, StreamChannelAdapter, StreamHub } from './streamHub.js'
+import { COLLAB_PATH, EVENTS_PATH } from '@coworker/platform-core/host'
+import { PlatformHostError, stateCarriedAway } from './platformState.js'
+import type { CoworkerPlatformHost } from './platformHost.js'
 
 const log = getLogger('server.cli')
 
@@ -592,6 +598,8 @@ export async function createRuntimeFromConfig(
   attentionRouter: AttentionRouter
   attentionControl: AttentionControl
   im: ImRuntime
+  /** The collaboration platform, when it is turned on. It answers on the same port, by path. */
+  platform?: CoworkerPlatformHost
   relayClient: RelayClient
   tunnelManager: TunnelManager
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
@@ -1024,7 +1032,12 @@ export async function createRuntimeFromConfig(
   if (envSnapshot.envDiff) {
     log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
   }
-  const channelInstructions = () => [...channels.agentInstructions(), tr('prompt.channel.im')]
+  // The platform is spoken of as a channel only when this CoWorker has one to reach.
+  const channelInstructions = () => [
+    ...channels.agentInstructions(),
+    tr('prompt.channel.im'),
+    ...(config.platform.enabled ? [tr('prompt.channel.platform')] : []),
+  ]
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
@@ -1208,6 +1221,9 @@ export async function createRuntimeFromConfig(
     scheduler: attentionFeedback,
     // Oversized unread reads land here so the transcript keeps only a preview.
     dumpDir: path.join(config.dataDir, 'outbox'),
+    // A channel kept somewhere else as well — the platform's notices — is marked read there too.
+    onRead: (owner, channel, messages) => platformInbox?.noteRead(channel, messages),
+    renderMessage: (owner, message) => platformInbox?.renderRead(message),
   })
   runtime.addCloseHook(() => {
     attentionRouter.shutdown()
@@ -1347,6 +1363,7 @@ export async function createRuntimeFromConfig(
     getBubbles: () => bubbles.store,
     getAttentionControl: () => attentionControl,
     getIm: () => imTools,
+    getPlatform: () => platformLink,
     getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
@@ -1696,16 +1713,50 @@ export async function createRuntimeFromConfig(
     recordPath: path.join(config.dataDir, 'tunnel_child.json'),
   })
 
-  const im = await createImRuntime({
-    dataDir: config.dataDir,
-    name: identity.name,
-    listSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
-    endpoints: () => {
-      const host =
-        effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
-      return [...(tunnelManager.url ? [tunnelManager.url] : []), `http://${host}:${effectivePort}`]
-    },
-  })
+  // The platform, when it is turned on, opens what the node keeps before the node starts.
+  // The platform host is loaded only when the platform is on: with it off, none of it is so much as evaluated.
+  const platformHost = config.platform.enabled ? await import('./platformHost.js') : undefined
+  const platformOpening = platformHost
+    ? await platformHost.openPlatformStore(config, config.dataDir, {
+        host: effectiveHost,
+        port: effectivePort,
+      })
+    : undefined
+  if (!platformOpening && (await stateCarriedAway(config.dataDir)))
+    throw new PlatformHostError([
+      'The node’s state was carried to PostgreSQL on an earlier start, and the platform is off now. Turn it back on with PLATFORM__STORAGE=postgres and PLATFORM__DATABASE_URL, or move the state back to im/im.sqlite by hand.',
+    ])
+  let im: ImRuntime
+  try {
+    im = await createImRuntime({
+      dataDir: config.dataDir,
+      name: identity.name,
+      listSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
+      endpoints: () => {
+        const host =
+          effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
+        return [
+          // Told where it is reached at, the platform's address is where peers post their frames.
+          ...(config.platform.enabled && config.platform.publicUrl
+            ? [config.platform.publicUrl]
+            : []),
+          ...(tunnelManager.url ? [tunnelManager.url] : []),
+          `http://${host}:${effectivePort}`,
+        ]
+      },
+      // One database: the node keeps its Spaces where the platform keeps the rest, and reports every change to it.
+      ...(platformOpening
+        ? {
+            storage: platformOpening.store.kv,
+            lifecycle: platformOpening.lifecycle.hooks,
+            actors: platformOpening.actors.list,
+          }
+        : {}),
+    })
+  } catch (error) {
+    await platformOpening?.store.close().catch(() => undefined)
+    throw error
+  }
   const imBridge = new ImProtoAttentionBridge({ runtime: im, router: attentionRouter, mailbox })
   const imTools = new ImToolService({
     resolveContext: (actor) => (im.actors().includes(actor) ? { im } : null),
@@ -1718,6 +1769,46 @@ export async function createRuntimeFromConfig(
     },
     createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
   })
+
+  // The platform, on the port everything else answers on. Its own failure closes the node it was opened for.
+  const platform: CoworkerPlatformHost | undefined =
+    platformHost && platformOpening
+      ? await platformHost
+          .openCoworkerPlatform({
+            config,
+            dataDir: config.dataDir,
+            im,
+            opening: platformOpening,
+            onError: (error) =>
+              log.child('platform').error('The platform host failed on its own', error),
+          })
+          .catch(async (error: unknown) => {
+            await im.close().catch(() => undefined)
+            throw error
+          })
+      : undefined
+
+  // The CoWorker's own way into the platform it hosts: its action catalog through `communicate`,
+  // as the account `coworker` and no other, and the notices of that account in the unread tray.
+  // Both are opened after the runtime exists, so a notice waiting from an earlier run reaches a tray that is listening.
+  let platformLink: PlatformRouter | null = null
+  let platformInbox: PlatformInboxBridge | null = null
+  if (platform && platformHost) {
+    const intros = new ProjectionIntros()
+    // What a context had read is gone from it once its memory is compressed: the notes are said again.
+    runtime.shortTerm.onContextReset(() => intros.forget('main'))
+    platformLink = new PlatformRouter({
+      transport: platformHost.coworkerPlatformTransport(platform),
+      listSpaces: () => platformHost.coworkerSpaces(platform),
+      intros,
+    })
+    platformInbox = await PlatformInboxBridge.open({
+      port: platformHost.coworkerInboxPort(platform),
+      mailbox,
+      router: attentionRouter,
+      accountId: platform.account.account_id,
+    })
+  }
 
   const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
     ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
@@ -1748,6 +1839,7 @@ export async function createRuntimeFromConfig(
     attentionRouter,
     attentionControl,
     im,
+    platform,
     auditStore,
     browserSessions,
     spriteManager: spriteHost,
@@ -1807,6 +1899,10 @@ export async function createRuntimeFromConfig(
       alarms.close()
       tasks.close()
       imBridge.close()
+      // Before the platform whose notices it reads goes away.
+      platformInbox?.close()
+      // Before the node it reads Spaces from goes away.
+      await platform?.close()
       await im.close()
       usageStats.close()
       runtime.close()
@@ -2207,6 +2303,7 @@ async function main(): Promise<void> {
     onBubbleThinkingChange,
     startChannels,
     close,
+    platform,
   } = await createRuntimeFromConfig(config, {
     cliHost,
     cliPort,
@@ -2265,6 +2362,13 @@ async function main(): Promise<void> {
       fetch: app.fetch,
       hostname: effectiveApi.host,
       port: effectiveApi.port,
+      // The platform answers first, by path; everything else is the console's, as it was.
+      // `serve` types this as Node's own overloaded `createServer`; it always calls it with both arguments.
+      createServer: ((serverOptions: ServerOptions, listener: RequestListener) =>
+        createServer(serverOptions, (request, response) => {
+          if (platform?.answer(request, response)) return
+          listener(request, response)
+        })) as unknown as typeof createServer,
     },
     (info) => {
       const host = info.address === '0.0.0.0' ? '127.0.0.1' : info.address
@@ -2305,6 +2409,8 @@ async function main(): Promise<void> {
   // traffic before publishing an inbound message here.
   streamHub.attach(server as unknown as Server, {
     tokens,
+    // The two channels under `/ws` that are the platform's, and not the console's.
+    ...(platform ? { except: [COLLAB_PATH, EVENTS_PATH] } : {}),
     access: channels.access,
     traffic: trafficStore,
     dataDir: config.dataDir,
@@ -2318,6 +2424,7 @@ async function main(): Promise<void> {
       })
     },
   })
+  platform?.attach(server as unknown as Server)
 
   await startChannels()
   void tunnelManager.startFromConfig()

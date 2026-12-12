@@ -42,7 +42,7 @@ export const GENERAL = 'obj:im:team:room_general'
 export const CORE_ROOM = 'obj:im:team:room_core'
 
 /** The Space as the tests start with it. */
-const firstSnapshot = (): SpaceSnapshot => ({
+export const firstSpace = (): SpaceSnapshot => ({
   space_id: SPACE,
   name: 'Core Engineering Space',
   host_node_id: NODE,
@@ -138,7 +138,7 @@ export async function openModules(options: ModulesHarnessOptions = {}): Promise<
     created_at: at,
     updated_at: at,
   })
-  const space = firstSnapshot()
+  const space = firstSpace()
   const chat = new Map<string, ImMessage[]>()
   const failures: unknown[] = []
   const events: DomainEventEnvelope[] = []

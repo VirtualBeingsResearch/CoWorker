@@ -7,8 +7,10 @@
  * alphabet that cannot name anything but an object.
  */
 import {
+  CreateBucketCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -26,21 +28,24 @@ export interface S3BlobOptions {
   forcePathStyle?: boolean
 }
 
+const clientOf = (options: S3BlobOptions): S3Client =>
+  new S3Client({
+    endpoint: options.endpoint,
+    region: options.region ?? 'us-east-1',
+    forcePathStyle: options.forcePathStyle ?? true,
+    credentials: {
+      accessKeyId: options.accessKeyId,
+      secretAccessKey: options.secretAccessKey,
+    },
+  })
+
 export class S3BlobBytes implements BlobBytes {
   private readonly client: S3Client
   private readonly bucket: string
 
   constructor(options: S3BlobOptions) {
     this.bucket = options.bucket
-    this.client = new S3Client({
-      endpoint: options.endpoint,
-      region: options.region ?? 'us-east-1',
-      forcePathStyle: options.forcePathStyle ?? true,
-      credentials: {
-        accessKeyId: options.accessKeyId,
-        secretAccessKey: options.secretAccessKey,
-      },
-    })
+    this.client = clientOf(options)
   }
 
   async write(key: string, data: Uint8Array): Promise<void> {
@@ -89,6 +94,33 @@ export class S3BlobBytes implements BlobBytes {
       if (isAbsent(thrown)) return undefined
       throw thrown
     }
+  }
+}
+
+/**
+ * Makes sure the bucket is there before anything is written to it. A
+ * self-hosted store starts empty, and the first write would fail on a bucket
+ * nobody made. Says whether this had to make it.
+ */
+export async function ensureS3Bucket(options: S3BlobOptions): Promise<'present' | 'created'> {
+  const client = clientOf(options)
+  try {
+    try {
+      await client.send(new HeadBucketCommand({ Bucket: options.bucket }))
+      return 'present'
+    } catch (thrown) {
+      if (!isAbsent(thrown)) throw thrown
+    }
+    // A bucket made by whoever got there first is as good as one made here.
+    await client
+      .send(new CreateBucketCommand({ Bucket: options.bucket }))
+      .catch((thrown: unknown) => {
+        const name = thrown instanceof Error ? thrown.name : ''
+        if (name !== 'BucketAlreadyOwnedByYou' && name !== 'BucketAlreadyExists') throw thrown
+      })
+    return 'created'
+  } finally {
+    client.destroy()
   }
 }
 

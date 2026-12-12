@@ -1,0 +1,28 @@
+{
+  "name": "@coworker/platform-server",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "description": "The collaboration platform as a server of its own: one port, PostgreSQL or SQLite, sign-in, the im-proto node and the single-page client.",
+  "license": "MIT",
+  "bin": {
+    "platform-server": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@coworker/core": "workspace:*",
+    "@coworker/i18n": "workspace:*",
+    "@coworker/platform-core": "workspace:*",
+    "@coworker/platform-storage-pg": "workspace:*",
+    "@coworker/platform-storage-sqlite": "workspace:*",
+    "hono": "^4.7.10"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "openid-client": "^6.3.2",
+    "pg": "^8.23.1"
+  }
+}

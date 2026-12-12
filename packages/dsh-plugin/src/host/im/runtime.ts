@@ -1,8 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
-import { RoomDmService, type RoomView } from '@virtualbeings/im-proto/node'
+import { RoomDmService, type RoomService, type RoomView } from '@virtualbeings/im-proto/node'
 import {
   buildImA2aAgentCard,
   canonicalJson,
@@ -76,6 +76,7 @@ export type {
   RoomView,
   RoomInvite,
 } from './rooms.js'
+import type { RoomHooks } from './rooms.js'
 
 export interface HumanImIdentity {
   nodeId: string
@@ -139,6 +140,11 @@ export interface HumanImRuntimeOptions<Key extends string = string> {
     signal: AbortSignal,
     fallback: () => Promise<SendOutcome>,
   ) => Promise<SendOutcome>
+  /**
+   * Ties the collaboration platform on this device to the node from its first
+   * moment: who else may act on it, and every change to a Space it hosts.
+   */
+  platform?: RoomHooks
   now?: () => number
   retryIntervalMs?: number
 }
@@ -214,6 +220,21 @@ function validText(text: unknown): text is string {
   )
 }
 
+/**
+ * What the collaboration platform needs of the node, and nothing more of it.
+ * The runtime gives it through `platformNode()`; anything else that keeps
+ * rooms may give the same.
+ */
+export interface PlatformNode {
+  node_id: string
+  /** What the person at the device is called. */
+  name: string
+  /** The rooms the node hosts, which are its Spaces. */
+  rooms: () => RoomService
+  /** A key for something of the node's own to seal with. Drawn from the node's signing key, which itself is never given out. */
+  secret(label: string): Uint8Array
+}
+
 function fail(status: number, res: ServerResponse): void {
   res.writeHead(status, { connection: 'close' }).end()
 }
@@ -260,6 +281,7 @@ export class HumanImRuntime {
     private readonly now: () => number,
     databasePath: string,
     private readonly relayPost?: HumanImRuntimeOptions['relayPost'],
+    platformHooks: RoomHooks = {},
   ) {
     this.#identity = identity
     this.rooms = new HumanRooms(
@@ -271,6 +293,7 @@ export class HumanImRuntime {
       (frame, multiHop, migration) =>
         this.transmitRoom(frame, multiHop, migration).then((outcome) => outcome === 'sent'),
       async (frame) => this.receiveRoomFrame(frame),
+      platformHooks,
     )
     this.roomDm = new RoomDmService(identity, this.rooms.rooms, {
       now,
@@ -335,6 +358,7 @@ export class HumanImRuntime {
         options.now ?? Date.now,
         options.databasePath,
         options.relayPost,
+        options.platform,
       )
       await runtime.rooms.start()
       const port = await listen(runtime.server, options.port ?? saved?.port ?? 0)
@@ -357,6 +381,22 @@ export class HumanImRuntime {
         store.close()
       }
       throw error
+    }
+  }
+
+  /**
+   * For the collaboration platform on this device: the node's id, the rooms it
+   * hosts, and a key drawn from its own.
+   */
+  platformNode(): PlatformNode {
+    return {
+      node_id: this.#identity.node_id,
+      name: this.name,
+      rooms: () => this.rooms.rooms,
+      secret: (label) =>
+        createHmac('sha256', this.#identity.private_key)
+          .update(`coworker-platform:${this.#identity.node_id}:${label}`)
+          .digest(),
     }
   }
 

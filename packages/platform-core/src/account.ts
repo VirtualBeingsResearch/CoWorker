@@ -95,3 +95,21 @@ export function accountHandle(account: Pick<AccountRecord, 'handle' | 'home_doma
 }
 
 export const LOCAL_DOMAIN = (imNodeId: string) => `${imNodeId}.local`
+
+/**
+ * The handle an account is given from a name, when nobody chose one: what
+ * fits a handle out of the name, and `fallback` when nothing does — a name in
+ * another script leaves nothing.
+ */
+export function handleFromName(name: string, fallback: string): string {
+  const handle = name
+    .normalize('NFKD')
+    // What a letter is written with — the dots of an umlaut — is not a letter of a handle.
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .slice(0, 32)
+    .replace(/[_-]+$/, '')
+  return handle && HANDLE_PATTERN.test(handle) ? handle : fallback
+}

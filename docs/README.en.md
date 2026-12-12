@@ -75,6 +75,7 @@ Runtime configuration, model providers, multi-instance setup, and operational gu
 - [Self-hosted Relay](operations/relay.en.md)
 - [Public access (Cloudflare Tunnel)](operations/tunnel.en.md)
 - [Relay v1 protocol](operations/relay-protocol.en.md)
+- [Collaboration platform (Partner Spaces)](operations/collaboration-platform.en.md)
 
 ### [Development and collaboration](development/README.en.md)
 

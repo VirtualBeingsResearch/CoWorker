@@ -4,7 +4,7 @@
  */
 import type { RoomService } from '@virtualbeings/im-proto/node'
 import { type RoomRecord, type SpaceLifecycleHooks } from '@virtualbeings/im-proto/node'
-import { spaceSnapshotOf, type SpaceSnapshot } from './model.js'
+import { spaceSnapshotOf, type SpaceNaming, type SpaceSnapshot } from './model.js'
 
 /** The authoritative `im-proto` Space record, or `undefined` when this host does not host it. */
 export interface SpaceRecordSource {
@@ -65,6 +65,8 @@ export class ImSpaceSource implements SpaceRecordSource, SpaceReader {
   constructor(
     private readonly rooms: () => RoomService | undefined,
     lifecycle?: SpaceLifecycleHub,
+    /** How the host names its accounts, when it does not name them by their account ids. */
+    private readonly naming?: SpaceNaming,
   ) {
     const forget = (spaceId: string) => this.forget(spaceId)
     this.unsubscribe = lifecycle?.subscribe({
@@ -89,7 +91,7 @@ export class ImSpaceSource implements SpaceRecordSource, SpaceReader {
     if (cached?.room_state_version === version) return cached
     const record = await this.read(spaceId)
     if (!record || record.kind !== 'space') return undefined
-    const snapshot = spaceSnapshotOf(record)
+    const snapshot = spaceSnapshotOf(record, this.naming)
     this.cache.set(spaceId, snapshot)
     return snapshot
   }

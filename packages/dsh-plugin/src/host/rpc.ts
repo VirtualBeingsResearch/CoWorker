@@ -13,6 +13,14 @@ export interface RpcPeer {
   readonly principal: { readonly kind: string }
 }
 
+/** Where a request came from, as its headers say: nothing a client decides is read from its body. */
+export interface RpcContext {
+  /** The `Origin` the request was sent with, when it was sent with one. */
+  origin: string | null
+}
+
+const NO_CONTEXT: RpcContext = { origin: null }
+
 function failure(code: string) {
   return { ok: false as const, error: { code, message: code, details: {} } }
 }
@@ -39,9 +47,16 @@ export function createImRpc(
     method: string,
     fields: Record<string, unknown>,
     signal: AbortSignal,
+    context: RpcContext,
   ) => Promise<unknown>,
 ) {
-  return async (endpoint: string, payload: unknown, signal: AbortSignal, peer: RpcPeer) => {
+  return async (
+    endpoint: string,
+    payload: unknown,
+    signal: AbortSignal,
+    peer: RpcPeer,
+    context: RpcContext = NO_CONTEXT,
+  ) => {
     if (peer.principal.kind !== 'owner' || peer.id !== browserPeerId) return failure('forbidden')
     if (signal.aborted) return failure('unavailable')
     const fields = record(payload)
@@ -71,7 +86,7 @@ export function createImRpc(
         }
         default:
           return extension
-            ? success(await extension(action, fields, signal))
+            ? success(await extension(action, fields, signal, context))
             : failure('invalid_request')
       }
     } catch (error) {

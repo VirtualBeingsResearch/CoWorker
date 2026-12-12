@@ -118,6 +118,10 @@ COPY packages/core/package.json packages/core/
 COPY packages/i18n/package.json packages/i18n/
 COPY packages/memory/package.json packages/memory/
 COPY packages/migrate/package.json packages/migrate/
+COPY packages/platform-core/package.json packages/platform-core/
+COPY packages/platform-storage-pg/package.json packages/platform-storage-pg/
+COPY packages/platform-storage-sqlite/package.json packages/platform-storage-sqlite/
+COPY packages/platform-server/package.json packages/platform-server/
 COPY packages/server/package.json packages/server/
 COPY packages/ui/package.json packages/ui/
 RUN pnpm install --frozen-lockfile \

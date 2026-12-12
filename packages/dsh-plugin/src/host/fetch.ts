@@ -61,6 +61,9 @@ export function createImFetch(admit: Admit, rpc: ReturnType<typeof createImRpc>)
       input.payload,
       request.signal,
       admission.peer,
+      {
+        origin: request.headers.get('origin'),
+      },
     )
     return Response.json(
       { type: 'server-response', rpcId, result },

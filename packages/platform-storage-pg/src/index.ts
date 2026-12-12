@@ -84,4 +84,4 @@ const blobBytesOf = (blobs: PostgresStoreOptions['blobs']): BlobBytes =>
 export { PostgresDatabase, numbered } from './database.js'
 export { PostgresKvStore } from './kv.js'
 export { MIGRATIONS } from './migrations/index.js'
-export { S3BlobBytes, type S3BlobOptions } from './s3.js'
+export { S3BlobBytes, ensureS3Bucket, type S3BlobOptions } from './s3.js'

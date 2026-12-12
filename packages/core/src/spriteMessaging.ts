@@ -6,6 +6,7 @@ import type { Bubble, BubbleStore } from './bubble.js'
 import type { IncomingEvent } from './incomingContent.js'
 import type { InboundInterceptor, InboxWatcher } from './inboxWatcher.js'
 import { isImDestination, type ImToolService } from './im/tools.js'
+import { claimsPlatform, type PlatformRouter } from './platform/index.js'
 import { findSpriteBinding, isValidSpriteId, type SpriteManifest } from './sprite.js'
 import type {
   CommunicateDispatcher,
@@ -516,6 +517,8 @@ export function createMainCommunicateAdapter(options: {
   /** The main line's attention controller, resolved per send. */
   getAttentionControl?: () => AttentionControl | null
   getIm?: () => ImToolService | null
+  /** The collaboration platform, resolved per send; absent where the CoWorker has none. */
+  getPlatform?: () => PlatformRouter | null
   workspaceRoot?: string
   getMainDisplayName?: () => string
   /** Optional metadata-only traffic recorder for in-process deliveries. */
@@ -528,6 +531,11 @@ export function createMainCommunicateAdapter(options: {
         if (!control) throw new Error(tr('attention.control.control_unavailable'))
         return await deliverToAttentionControl(control, MAIN_PARTICIPANT_ID, request)
       }
+      // An object of the platform is an address, and no channel's — where the CoWorker has a
+      // platform — save for what is asked of a Space's governance, which the IM network
+      // answers at the same address. Where it has none, nothing here is any different.
+      const platform = options.getPlatform?.() ?? null
+      if (platform && claimsPlatform(request)) return platform.send(request)
       if (isImDestination(request.participant_id)) {
         return deliverToIm(
           options.getIm?.(),
@@ -587,6 +595,7 @@ export function createMainCommunicateAdapter(options: {
           ...bubbleConnectionSummaries(options.getBubbles?.()?.listActive() ?? []),
           ...(await (options.getIm?.()?.listConnections(MAIN_PARTICIPANT_ID) ??
             Promise.resolve([]))),
+          ...(await (options.getPlatform?.()?.listConnections() ?? [])),
         ],
         await options.fallback.listConnections(),
       )

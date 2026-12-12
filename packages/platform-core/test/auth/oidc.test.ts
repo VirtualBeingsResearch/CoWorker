@@ -1,9 +1,11 @@
+import { createPublicKey } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Hono } from 'hono'
 import * as client from 'openid-client'
 import { decodeJwt, exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose'
+import type { AdapterConstructor, ClientMetadata } from 'oidc-provider'
 import type Provider from 'oidc-provider'
 import { AccountService, InMemoryAccountStore } from '../../src/auth/accounts.js'
 import {
@@ -13,6 +15,9 @@ import {
 } from '../../src/auth/keyRing.js'
 import { TokenAuthenticator, tokenVerifier } from '../../src/auth/tokenAuth.js'
 import {
+  createDeviceClientAdapter,
+  deviceKeysOf,
+  ed25519Jwk,
   InMemoryOidcPayloadStore,
   OIDC_ACCESS_TOKEN_TTL_SECONDS,
   OIDC_ROUTES,
@@ -20,6 +25,7 @@ import {
   createOidcRequestScope,
   createPlatformOidcProvider,
   createSinglePortHandler,
+  type OidcAdapterHooks,
   webPublicClient,
 } from '../../src/auth/oidc/index.js'
 import { platformOnError, requestIdMiddleware } from '../../src/http.js'
@@ -27,6 +33,20 @@ import { platformOnError, requestIdMiddleware } from '../../src/http.js'
 const HOST = '127.0.0.1'
 const REDIRECT = 'http://127.0.0.1:4000/callback'
 const SCOPES = 'openid profile offline_access platform:read platform:write'
+
+interface StartOptions {
+  /**
+   * The provider's storage contract, given the accounts the host keeps.
+   * Without it the plain payload adapter.
+   */
+  adapter?: (
+    payloadStore: InMemoryOidcPayloadStore,
+    hooks: OidcAdapterHooks,
+    accounts: AccountService,
+  ) => AdapterConstructor
+  /** The clients the host configured by hand. Without it the web client and one static partner. */
+  clients?: (agent: { account_id: string }) => ClientMetadata[]
+}
 
 interface Harness {
   baseUrl: string
@@ -37,6 +57,8 @@ interface Harness {
   agent: { account_id: string }
   agentKey: CryptoKey
   agentKid: string
+  /** The partner's public key, as a key set states it. */
+  agentJwk: Record<string, unknown>
   payloadStore: InMemoryOidcPayloadStore
   close: () => Promise<void>
 }
@@ -45,7 +67,7 @@ interface Harness {
  * One Node `http.Server` carrying the OIDC provider, its interaction pages
  * and the platform's Hono app, exactly as a host with a public address runs them.
  */
-async function start(): Promise<Harness> {
+async function start(options: StartOptions = {}): Promise<Harness> {
   const accounts = new AccountService(new InMemoryAccountStore())
   const base = {
     home_platform_node_id: 'im_9xK2mPqR7vLw',
@@ -86,21 +108,25 @@ async function start(): Promise<Harness> {
 
   const provider = createPlatformOidcProvider({
     issuer: baseUrl,
-    adapter: createOidcAdapter(payloadStore, scope.hooks),
+    adapter: options.adapter
+      ? options.adapter(payloadStore, scope.hooks, accounts)
+      : createOidcAdapter(payloadStore, scope.hooks),
     keys: keys.signingJwks(),
     cookieKeys: ['a cookie signing key of at least thirty-two characters'],
-    clients: [
-      webPublicClient('web-spa-public', [REDIRECT]),
-      // A partner that signs in with its own key is registered under its account id.
-      {
-        client_id: agent.account_id,
-        client_name: 'CoWorker partner',
-        token_endpoint_auth_method: 'private_key_jwt',
-        grant_types: ['client_credentials'],
-        response_types: [],
-        jwks: { keys: [{ ...agentJwk, kid: agentKid, use: 'sig' }] },
-      },
-    ],
+    clients: options.clients
+      ? options.clients(agent)
+      : [
+          webPublicClient('web-spa-public', [REDIRECT]),
+          // A partner that signs in with its own key is registered under its account id.
+          {
+            client_id: agent.account_id,
+            client_name: 'CoWorker partner',
+            token_endpoint_auth_method: 'private_key_jwt',
+            grant_types: ['client_credentials'],
+            response_types: [],
+            jwks: { keys: [{ ...agentJwk, kid: agentKid, use: 'sig' }] },
+          },
+        ],
     account: (id) => accounts.resolve(id).catch(() => undefined),
     resource,
     interactionUrl: (uid) => `${OIDC_ROUTES.interaction}/${uid}`,
@@ -180,6 +206,7 @@ async function start(): Promise<Harness> {
     agent,
     agentKey: agentKeys.privateKey as CryptoKey,
     agentKid,
+    agentJwk: agentJwk as Record<string, unknown>,
     payloadStore,
     close: () =>
       new Promise<void>((resolve) => {
@@ -240,6 +267,38 @@ async function signIn(url: URL): Promise<URL> {
   }
   throw new Error('Too many redirects')
 }
+
+/** A client assertion: a short-lived JWT signed with the partner's own Ed25519 key. */
+const assertion = (h: Harness, jti: string, key = h.agentKey, kid = h.agentKid) =>
+  new SignJWT({})
+    .setProtectedHeader({ alg: 'EdDSA', kid })
+    .setIssuer(h.agent.account_id)
+    .setSubject(h.agent.account_id)
+    .setAudience(`${h.baseUrl}${OIDC_ROUTES.token}`)
+    .setJti(jti)
+    .setIssuedAt()
+    .setExpirationTime('60s')
+    .sign(key)
+
+/** Asks for tokens with a client assertion, the way a node that signs in with its key does. */
+const tokenRequest = (h: Harness, assertion: string) =>
+  fetch(`${h.baseUrl}${OIDC_ROUTES.token}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      scope: 'platform:read platform:write',
+      resource: h.resource,
+      client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+      client_assertion: assertion,
+    }),
+  })
+
+/** What a refused token request said, with its status. */
+const refusal = async (response: Response): Promise<[number, Record<string, unknown>]> => [
+  response.status,
+  (await response.json()) as Record<string, unknown>,
+]
 
 const discover = (baseUrl: string, clientId: string, auth?: client.ClientAuth) =>
   client.discovery(new URL(baseUrl), clientId, undefined, auth, {
@@ -458,31 +517,6 @@ describe('the built-in OIDC provider on one port', () => {
     expect(decode(unnamed.access_token).aud).toBe(h.resource)
   })
 
-  /** A client assertion: a short-lived JWT signed with the partner's own Ed25519 key. */
-  const assertion = (h: Harness, jti: string, key = h.agentKey) =>
-    new SignJWT({})
-      .setProtectedHeader({ alg: 'EdDSA', kid: h.agentKid })
-      .setIssuer(h.agent.account_id)
-      .setSubject(h.agent.account_id)
-      .setAudience(`${h.baseUrl}${OIDC_ROUTES.token}`)
-      .setJti(jti)
-      .setIssuedAt()
-      .setExpirationTime('60s')
-      .sign(key)
-
-  const tokenRequest = (h: Harness, assertion: string) =>
-    fetch(`${h.baseUrl}${OIDC_ROUTES.token}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'client_credentials',
-        scope: 'platform:read platform:write',
-        resource: h.resource,
-        client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
-        client_assertion: assertion,
-      }),
-    })
-
   it('TC-AUTH-02: authenticates a partner by a private-key JWT and names the account in the token', async () => {
     const config = await discover(
       h.baseUrl,
@@ -526,5 +560,115 @@ describe('the built-in OIDC provider on one port', () => {
   it('keeps its state in the payload store, so a store can be any platform database', () => {
     // The grant behind the tokens issued above lives in the store, not in the provider.
     expect(h.payloadStore.size()).toBeGreaterThan(0)
+  })
+})
+
+describe('an account’s devices as its OAuth client', () => {
+  let h: Harness
+  beforeAll(async () => {
+    h = await start({
+      // No partner is configured by hand: the web client alone.
+      clients: () => [webPublicClient('web-spa-public', [REDIRECT])],
+      adapter: (payloadStore, hooks, accounts) =>
+        createDeviceClientAdapter(payloadStore, deviceKeysOf(accounts), hooks),
+    })
+  })
+  afterAll(async () => {
+    await h.close()
+  })
+
+  const register = (im_node_id: string) =>
+    h.accounts.registerDevice({
+      account_id: h.agent.account_id,
+      im_node_id,
+      device_name: 'CoWorker node',
+      device_kind: 'coworker_runtime',
+      ed25519_pub: String(h.agentJwk['x']),
+      x25519_pub: Buffer.alloc(32, 1).toString('base64url'),
+      enc_key_binding: Buffer.alloc(32, 2).toString('base64url'),
+    })
+
+  it('is nobody to the provider until a key is registered', async () => {
+    const nobody = await tokenRequest(
+      h,
+      await assertion(h, 'device_nobody_0001', h.agentKey, 'im_7Rq2mPxW9kLb'),
+    )
+    expect(await refusal(nobody)).toMatchObject([401, { error: 'invalid_client' }])
+  })
+
+  it('is read from the devices the account has mounted, in the one shape a key set states', async () => {
+    const keys = deviceKeysOf(h.accounts)
+    expect(await keys.keys(h.agent.account_id)).toBeUndefined()
+    await register('im_7Rq2mPxW9kLb')
+    const x = String(h.agentJwk['x'])
+    const stated = { kty: 'OKP', crv: 'Ed25519', x, kid: 'im_7Rq2mPxW9kLb' }
+    expect(await keys.keys(h.agent.account_id)).toEqual({ keys: [stated] })
+
+    // The same key written as PEM is the same key.
+    const pem = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x }, format: 'jwk' })
+      .export({ type: 'spki', format: 'pem' })
+      .toString()
+    expect(ed25519Jwk(pem, 'pem')).toEqual({ kty: 'OKP', crv: 'Ed25519', x, kid: 'pem' })
+    // A key that is not one is left out, and an account that is not there has none.
+    for (const wrong of [
+      '',
+      'not a key',
+      Buffer.alloc(31, 1).toString('base64url'),
+      '-----BEGIN PUBLIC KEY-----\nnope',
+    ])
+      expect(ed25519Jwk(wrong, 'x'), wrong).toBeUndefined()
+    expect(await keys.keys('acc_nobody')).toBeUndefined()
+
+    // A device that was withdrawn is no longer among them.
+    const second = await register('im_7Rq2mPxW9kLc')
+    expect((await keys.keys(h.agent.account_id))!.keys).toHaveLength(2)
+    await h.accounts.revokeDevice(h.agent.account_id, second.device_id)
+    expect(await keys.keys(h.agent.account_id)).toEqual({ keys: [stated] })
+  })
+
+  it('TC-AUTH-02: signs in by a private-key JWT once a device is registered', async () => {
+    const KID = 'im_7Rq2mPxW9kLb'
+    const signed = (jti: string, key = h.agentKey) => assertion(h, jti, key, KID)
+    const config = await discover(
+      h.baseUrl,
+      h.agent.account_id,
+      client.PrivateKeyJwt({ key: h.agentKey, kid: KID }),
+    )
+    const tokens = await client.clientCredentialsGrant(config, {
+      scope: 'platform:read platform:write',
+      resource: h.resource,
+    })
+    const me = await fetch(`${h.baseUrl}/platform/v1/me`, {
+      headers: { authorization: `Bearer ${tokens.access_token}` },
+    })
+    // The device is the account, as a partner registered by hand would be.
+    expect(await me.json()).toMatchObject({ account_id: h.agent.account_id, kind: 'agent' })
+
+    // An assertion that is sent twice is refused by name...
+    const first = await tokenRequest(h, await signed('device_replay_0001'))
+    expect(first.status).toBe(200)
+    expect(await refusal(await tokenRequest(h, await signed('device_replay_0001')))).toMatchObject([
+      401,
+      { error: 'invalid_client', code: 'oauth_jti_replayed' },
+    ])
+    // ...and one signed with a key that was never registered is not a replay.
+    const impostor = await generateKeyPair('EdDSA', { extractable: true })
+    const forged = await refusal(
+      await tokenRequest(h, await signed('device_forged_0001', impostor.privateKey as CryptoKey)),
+    )
+    expect(forged).toMatchObject([401, { error: 'invalid_client' }])
+    expect(forged[1]['code']).toBeUndefined()
+  })
+
+  it('stops signing in with the request that withdraws it', async () => {
+    const KID = 'im_7Rq2mPxW9kLd'
+    const device = await register(KID)
+    const signed = (jti: string) => assertion(h, jti, h.agentKey, KID)
+    expect((await tokenRequest(h, await signed('device_live_0001'))).status).toBe(200)
+
+    await h.accounts.revokeDevice(h.agent.account_id, device.device_id)
+    expect(
+      await refusal(await tokenRequest(h, await signed('device_withdrawn_0001'))),
+    ).toMatchObject([401, { error: 'invalid_client' }])
   })
 })

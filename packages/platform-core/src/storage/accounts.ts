@@ -131,6 +131,21 @@ export class SqlAccountStore implements AccountStore {
     return row && accountOf(row)
   }
 
+  async countAccounts(): Promise<number> {
+    const row = await this.db.get(`SELECT CAST(COUNT(*) AS INTEGER) AS n FROM ${ACCOUNTS.name}`)
+    return Number(row?.n ?? 0)
+  }
+
+  async listAccountIds(homePlatformNodeId: string): Promise<string[]> {
+    const rows = await this.many(
+      ACCOUNTS.select(
+        { home_platform_node_id: homePlatformNodeId, status: 'active' },
+        { order: '"created_at", "account_id"' },
+      ),
+    )
+    return rows.map((row) => String(row.account_id))
+  }
+
   async putAccount(account: AccountRecord): Promise<void> {
     await uniqueAs(
       this.db,

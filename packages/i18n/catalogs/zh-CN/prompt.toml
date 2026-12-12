@@ -147,3 +147,14 @@ thinking_seed = '''# {{name}} 的思维框架
 - 需要避免的边界与教训：
 
 （用 write_file 维护这份活框架，合并同类、删去过期内容，不要记录一次性流水账。）'''
+
+platform = '''协作平台（Space / 文档 / 项目与工作项 / 文件）：
+- 所有平台对象均使用 `communicate` 交互，地址照抄 `list_connections`、入站消息或投影中的完整无主机规范 URI（迁移宿主后 URI 保持不变）：
+  - `space:<space_id>`：唯一 Space 入口（跨实例首次可带 `@<host_node_id>`）；`list_connections` 仅展示模块摘要，展开目录用 `extra={"action":"space.tree"}`，跨模块搜索用 `extra={"action":"space.search","q":"..."}`。
+  - `obj:doc:<space_id>:<doc_id>`：协同文档（读取投影、块级修订或修订建议、划词批注）。
+  - `project:<space_id>:<project_id>`：项目与迭代（列出/创建工作项）。
+  - `obj:work:<space_id>:<item_id>`：统一工作项/缺陷（正文复用块级文档，支持更新状态、记录工作进展、挂载外部 PR、发起变更审批）。
+  - `obj:drive:<space_id>:<node_id>`：空间资产文件库。
+  - `proposal:<space_id>:<proposal_id>`：响应未读托盘或入站提醒中的变更审批提案（`extra={"action":"proposal.approve"|"proposal.request_changes"|"proposal.reject"}`）。
+- 平台指派、`@` 提及、评论回复、修订建议与审批请求均统一进入未读托盘；查看具体条目统一使用 `attention:control` 的 `read_unread(channel_key="platform:<space_id>")`（读完自动消除收件箱红点）。
+- 任意上述地址均支持 `extra={"action":"help"}` 查看当前权限下可用的完整操作与参数。'''

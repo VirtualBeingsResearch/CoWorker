@@ -83,6 +83,11 @@ export interface CollabServerOptions {
   onError?: (error: unknown, documentName: string) => void
   /** Told when an account that may only suggest sent more than a suggestion. */
   onRefused?: (actor: ActorContext, docId: string, wrong: string) => void
+  /**
+   * Asked of a handshake for `/ws/collab` before it is answered, on a host
+   * that lets only its own client reach it. `false` and the socket is cut.
+   */
+  mayUpgrade?(request: HttpRequest): boolean
 }
 
 export class CollabServer {
@@ -238,6 +243,7 @@ export class CollabServer {
       }
       // Anything else on this port is someone else's to answer.
       if (path !== COLLAB_PATH) return
+      if (this.options.mayUpgrade && !this.options.mayUpgrade(request)) return void socket.destroy()
       this.sockets.handleUpgrade(request, socket, head, (ws) =>
         this.hocuspocus.handleConnection(ws, request),
       )

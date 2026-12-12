@@ -15,6 +15,8 @@ import { paginateText } from '../tools/paginate.js'
 import type { ImRuntime } from './runtime.js'
 
 const RESERVED_IM_PREFIX = /^(?:peer|node|room|room_dm|space|invite|im):/i
+/** A Space's address without the host it is on. */
+const BARE_SPACE = /^space:[^@\s]+$/i
 const DEFAULT_WAIT_MS = 2_000
 const MAX_WAIT_MS = 60_000
 
@@ -124,7 +126,7 @@ export class ImToolService {
     const target = request.participant_id.trim()
     let address: ImAddress
     try {
-      address = parseImAddress(target)
+      address = parseImAddress(this.ofThisNode(target, actor))
     } catch {
       if (RESERVED_IM_PREFIX.test(target)) throw new Error(tr('im.invalid_address', { target }))
       throw new Error(tr('im.invalid_address', { target }))
@@ -134,6 +136,16 @@ export class ImToolService {
     // The path root comes from the caller's adapter binding, never from tool input.
     const workspaceRoot = boundContext?.workspaceRoot
     return this.dispatch(context, actor, displayName, request, address, workspaceRoot)
+  }
+
+  /**
+   * A Space named without its host — `space:<id>`, the one address a Space is
+   * asked by, for its governance as for everything else the platform keeps
+   * beside it — is one this node hosts, and this node is asked.
+   */
+  private ofThisNode(target: string, actor: string): string {
+    const here = this.options.resolveContext(actor)?.im.identity.node_id
+    return here && BARE_SPACE.test(target) ? `${target}@${here}` : target
   }
 
   private async dispatch(

@@ -53,9 +53,16 @@ export class PlatformError extends Error {
       cause?: unknown
     } = {},
   ) {
-    super(options.message ?? tr(`platform.error.${code}`, options.params), {
-      cause: options.cause,
-    })
+    // A refusal names the missing capability in its details; its message says so too.
+    const missing = code === 'permission_denied' ? options.details?.['action'] : undefined
+    super(
+      options.message ??
+        tr(`platform.error.${code}`, {
+          ...(typeof missing === 'string' ? { action: missing } : {}),
+          ...options.params,
+        }),
+      { cause: options.cause },
+    )
     this.name = 'PlatformError'
     this.code = code
     this.details = options.details

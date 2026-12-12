@@ -15,6 +15,118 @@ not_found = "The object does not exist."
 space_route_unknown = "You have not joined this Space, so its host is not known yet."
 payload_too_large = "The request body is larger than the limit allows."
 rate_limited = "Too many requests. Try again in a moment."
+space_platform_off = "The platform is not turned on for this Space yet: it is only a chat. One of its owners or admins turns it on before documents, projects and files can be used in it."
 host_capability_unavailable = "This host does not offer this capability."
 upstream_unreachable = "The upstream host cannot be reached right now. Try again later."
 internal_error = "The service hit an internal error. Try again later."
+
+[platform.server]
+landing = "This is a collaboration platform host. Its API is under /platform/v1, and it says how it is at /platform/health."
+not_found = "There is nothing at this address."
+
+[platform.signin]
+title = "Sign in"
+host = "You are signing in to {{host}}."
+no_way = "This host has no way to sign in yet. Its administrator has to configure an outside login provider."
+open_first = "This host has no account yet. Use the bootstrap token to open the first one."
+signin_with = "Sign in with {{provider}}"
+handle = "Handle"
+display_name = "Display name"
+account_kind_label = "This account is a"
+token = "Bootstrap token"
+open = "Open the account and sign in"
+
+[platform.signin.account_kind]
+human = "Member"
+agent = "Partner"
+
+[platform.signin.scope]
+openid = "See the account's identity"
+profile = "See the account's profile"
+email = "See the account's email address"
+offline_access = "Stay signed in"
+platform_read = "Read what the account may see on this host"
+platform_write = "Write as the account on this host"
+
+[platform.signin.consent]
+title = "Allow access"
+asks = "{{client}} asks for:"
+allow = "Allow"
+deny = "Deny"
+
+[platform.signin.error]
+expired = "This sign-in has already been finished or has run out. Go back to where it started and begin again."
+mismatched = "This sign-in was not started from this page. Go back to where it started and begin again."
+bootstrap_refused = "The bootstrap token is not the one this host was given, or this host already has an account."
+signup_closed = "This host does not open accounts by itself. Ask its administrator for one."
+email_matches = "This login has the email address of an account that already exists. Sign in to that account and link this login from its settings."
+login_refused = "The outside provider did not confirm this sign-in. Try again."
+provider_refused = "The sign-in at the outside provider was cancelled."
+unknown_state = "This sign-in did not start here, or has run out. Begin again."
+unknown_provider = "This host does not know that login provider."
+provider_unreachable = "The outside provider cannot be reached right now. Try again later, or ask the administrator."
+too_large = "More was sent than a sign-in form holds."
+failed = "The sign-in could not be completed. Try again."
+
+[platform.projection_intro]
+doc = '''[Projection notes · Collaborative document (doc)]
+- Every top-level block of the body is preceded by a stable anchor `<!-- blk:<id> -->`; to change the document use `extra={"action":"doc.patch_blocks","ops":[...],"mode":"direct"|"suggestion"}` to replace/insert/delete by `block_id`—never rewrite the whole page.
+- A `~~~suggestion id=...` fenced block (`<<< OLD / === NEW / >>>`) is a pending revision suggestion; handle it with `extra={"action":"doc.suggestion.decide","suggestion_id":"...","decision":"accept"|"reject"}`.
+- Pass `since_version` on the next read of the same document to fetch incremental changes; for long documents page with `section_block_id` or `offset`/`limit`.'''
+work = '''[Projection notes · Work item (work)]
+- The frontmatter holds structured fields (status/priority/assignees/cycle/tags/pending_proposals); change them with `extra={"action":"work.update",...}`.
+- The body reuses the block-level collaborative document (see `<!-- body_doc: obj:doc:... -->` at the top); apply `doc.patch_blocks` to that `body_doc` through the same `<!-- blk:<id> -->` anchors.
+- Record progress steps with `work.progress.upsert`, attach PR/CI with `work.link.add`, and request a review to close or to adopt document suggestions with `proposal.create`; pass `include=["runs","external_links","backlinks","comments"]` to expand the attached sections.'''
+im = '''[Projection notes · Room history projection (im)]
+- Lines are ordered by their authoritative sequence: `[seq=<n> <time> <speaker>] <text>`; an `obj:...` inside the text is a cross-module reference URI that can be read next.
+- `security_tier=tier2_e2ee` rooms are decrypted locally before projection; pass `since_version` or `offset`/`limit` to page through earlier or newer records.'''
+drive = '''[Projection notes · Asset file (drive)]
+- The frontmatter gives the file name, MIME type, version, and `sha256` checksum; text/code/config files are paged by `offset`/`limit`, while binary files show metadata and reference locations only.'''
+
+[platform.inbound]
+work_assigned = "[Work item assigned | {{time}}] {{actor}} assigned you {{item_key}} (“{{title}}”, {{priority}}) · Address: {{uri}}"
+mentioned = "[Mentioned | {{time}}] {{actor}} mentioned you in {{object_title}} ({{uri}}): {{excerpt}}"
+doc_suggestion = "[Document suggestion | {{time}}] {{actor}} suggested a revision {{suggestion_id}} on “{{doc_title}}” ({{uri}}), linked to {{linked_ref}}"
+doc_suggestion_decided = "[Document suggestion result | {{time}}] {{actor}} {{decision_label}} your suggestion {{suggestion_id}} on “{{doc_title}}” ({{uri}})"
+proposal_requested = "[Approval requested | {{time}}] {{actor}} opened proposal {{proposal_uri}}: {{title}} (primary object: {{primary_uri}})"
+proposal_decided = "[Proposal result | {{time}}] {{actor}} {{decision_label}} your proposal {{proposal_uri}}: {{note}}"
+federated_notice = "[External Space {{source_domain}} | {{time}}] {{title}} · {{summary}} · Address: {{uri}}"
+loop_breaker = "[Loop breaker | {{time}}] Object {{uri}} reached the automatic-chain limit (hop={{hop}}); automatic chaining is paused and handed over for human confirmation."
+notice = "[{{kind}} | {{time}}] {{title}} · Address: {{uri}}"
+decision_approved = "approved"
+decision_rejected = "rejected"
+decision_changes = "requested changes to"
+decision_unknown = "handled"
+
+[platform.receipt]
+doc_patched = "Updated {{uri}} (v{{version}}), changing {{count}} blocks."
+doc_suggested = "Submitted suggestion [suggestion_id={{id}}] to {{uri}} ({{count}} changes, awaiting review)."
+conflict = "Not applied [error={{error}}]: block {{block_id}} has changed (now v{{current_version}}); read the increments with since_version={{base_version}} and try again."
+work_saved = "{{verb}} work item {{item_key}} ({{uri}}, status={{status}}, v{{version}})."
+work_verb_created = "Created"
+work_verb_updated = "Updated"
+progress = "Updated work progress on {{uri}} [run_id={{run_id}}, current step={{step_label}} ({{step_status}})]."
+proposal = "Proposal {{proposal_uri}} was {{status_label}} (affected objects: {{affected_uris}})."
+denied = "Refused [error=permission_denied]: this account lacks the {{action}} permission on {{uri}}."
+not_found = "Not applied [error=not_found]: {{uri}} does not exist, or this account is not in its Space."
+conflicted = "Not applied [error={{error}}]: the target was changed by someone else; read the latest version and try again."
+refused = "Not applied [error={{error}}]: {{detail}}"
+unreachable = "Waited {{timeout}} for host {{host}} with no answer [error=upstream_unreachable]; the request was neither delivered nor queued — try again later."
+not_enabled = "Not applied: the Space of {{uri}} has not turned its platform on yet — it is only a chat. If this account owns or administers the Space, turn it on first with extra={\"action\":\"space.enable_platform\"}; otherwise one of its owners or admins has to."
+done = "Done: {{action}} · {{target}}"
+truncated = "(The answer is {{total}} characters; only the first {{shown}} are shown here. Read the rest by asking again with narrower parameters, such as limit, offset or section_block_id.)"
+
+[platform.help]
+header = "Actions available to this account on {{target}}:"
+line = "- {{action}} ({{params}})"
+writes = "write"
+reads = "read"
+none = "(This account has no available action on this address.)"
+im_actions = "Space governance actions (space.info, space.list_rooms, space.issue_invite, space.leave, …) are provided by the IM network at the same address."
+
+[platform.tray]
+label = "Platform tray"
+label_named = "{{name}} · Platform tray"
+
+[platform.space]
+summary = "{{name}} ({{role}} · modules: {{modules}})"

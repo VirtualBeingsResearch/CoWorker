@@ -1,4 +1,10 @@
 export {
+  createDeviceClientAdapter,
+  deviceKeysOf,
+  ed25519Jwk,
+  type DeviceKeySource,
+} from './deviceClients.js'
+export {
   createOidcAdapter,
   InMemoryOidcPayloadStore,
   type OidcAdapterHooks,

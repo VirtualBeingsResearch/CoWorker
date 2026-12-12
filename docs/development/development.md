@@ -47,6 +47,33 @@ git status --short -- packages/server/public
 Debian/Ubuntu 如果缺少浏览器系统库，使用
 `pnpm run browser:install --with-deps chromium`。
 
+### 协作平台
+
+平台分在 `packages/platform-core`（内核与 `im | doc | work | drive` 四个模块）、
+`packages/platform-storage-sqlite` 与 `packages/platform-storage-pg`（两套存储适配器）和
+`packages/platform-server`（独立服务器）里，都在 `pnpm test` 之内。其中要对着真实服务跑的用例
+（PostgreSQL、S3 兼容存储）在本机默认跳过。要真的跑一遍：
+
+```bash
+docker compose -f docker-compose.storage-test.yaml up -d --wait
+PLATFORM_TEST_DATABASE_URL=postgres://platform:platform_test_only@127.0.0.1:55432/coworker_platform \
+PLATFORM_TEST_S3_ENDPOINT=http://127.0.0.1:59000 \
+pnpm test packages/platform-storage-sqlite packages/platform-storage-pg packages/platform-server
+docker compose -f docker-compose.storage-test.yaml down --volumes
+```
+
+`PLATFORM_TEST_REQUIRED=1` 把「跳过」变成失败：什么都没验证的一轮不算通过。CI 的 `platform_storage`
+作业就是这样跑的。`Dockerfile.platform` 构建出的镜像、连同 `docker-compose.platform.yaml` 起的
+PostgreSQL 与 S3，另有一组对着 HTTP 发问的黑盒用例（先 `export` 该文件开头注释列出的变量）。`-p`
+给这套服务起名：它与上面的测试栈有同名的服务，不命名会互相接管：
+
+```bash
+docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3 up -d --build --wait
+PLATFORM_TEST_SERVER_URL=http://127.0.0.1:3000 PLATFORM_TEST_BOOTSTRAP_TOKEN=<启动时给的那个令牌> \
+pnpm test packages/platform-server/test/container.test.ts
+docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3 down --volumes
+```
+
 ### Dev Container
 
 在 Intel macOS 上，部分 PyTorch 版本不再提供 `macosx_x86_64` wheel。仓库内的

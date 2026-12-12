@@ -3,6 +3,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HumanImRuntime, RoomError } from './host/im/runtime.js'
 import { createImRpc, ExtensionRpcError, type RpcPeer } from './host/rpc.js'
+import {
+  LocalPlatformHost,
+  platformHooksOf,
+  platformOpening,
+  type PlatformOpening,
+} from './host/platform.js'
 import { roomMethods, roomRpc } from './host/roomRpc.js'
 import { createImFetch } from './host/fetch.js'
 import { createRoomAttachmentRoute } from './host/attachmentRoutes.js'
@@ -48,6 +54,10 @@ export function apply(ctx: PluginContext): void {
   const credentials = ctx.credentials
   const credentialKey = `coworker-im/human-${profileId}`
   const databasePath = path.join(profile, 'coworker-im', 'messages.sqlite')
+  // The collaboration platform keeps its own beside the node's messages, and is tied to the node before it starts.
+  const platformDirectory = path.join(profile, 'coworker-im', 'platform')
+  const platformTether: PlatformOpening = platformOpening()
+  let platform: Promise<LocalPlatformHost | undefined> | undefined
   const backup = new IdentityBackup({ credentials, credentialKey, databasePath })
   const relay = new RelaySettings(credentials, profileId)
   const publicEndpoint = process.env.COWORKER_DSH_IM_ENDPOINT?.trim()
@@ -68,14 +78,22 @@ export function apply(ctx: PluginContext): void {
       if (recoveryMode && !(await credentials.readRecord(credentialKey))) {
         throw new IdentityBackupError('human_identity_missing')
       }
-      return HumanImRuntime.start({
+      const started = await HumanImRuntime.start({
         credentials,
         credentialKey,
         databasePath,
         relayPost: relay.post,
+        platform: platformHooksOf(platformTether),
         ...(publicEndpoint ? { publicEndpoint } : {}),
         ...(port === undefined ? {} : { port }),
       })
+      // The platform is a guest of the node: should it fail to start, the node carries on without it.
+      platform ??= LocalPlatformHost.open({
+        node: started.platformNode(),
+        opening: platformTether,
+        directory: platformDirectory,
+      }).catch(() => undefined)
+      return started
     })().catch((error: unknown) => {
       runtime = undefined
       throw error
@@ -92,8 +110,14 @@ export function apply(ctx: PluginContext): void {
   })
   const browserPeerId = connection.browserPeer.id
   const admit = (request: Request) => connection.admit(request)
-  const rpc = createImRpc(browserPeerId, open, async (method, fields, signal) => {
+  const rpc = createImRpc(browserPeerId, open, async (method, fields, signal, context) => {
     try {
+      // The owner's own page asks where the platform is and who it is there; nobody else can reach this.
+      if (method === 'platformBootstrap') {
+        const host = await platform
+        if (!host) throw new ExtensionRpcError('platform_unavailable')
+        return host.session(context.origin)
+      }
       if (method === 'voice.iceServers')
         return voiceIceServers(process.env.COWORKER_DSH_ICE_SERVERS)
       if (method === 'identity.backup') return await backup.export(fields.passphrase)
@@ -162,6 +186,8 @@ export function apply(ctx: PluginContext): void {
     return async () => {
       disposed = true
       try {
+        // The platform reads the node's Spaces: it goes before they do.
+        await (await platform?.catch(() => undefined))?.close().catch(() => undefined)
         if (runtime) await (await runtime.catch(() => undefined))?.close()
       } finally {
         // A rejecting teardown would abort the rest of DSH's uninstall
