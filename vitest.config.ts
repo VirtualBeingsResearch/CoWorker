@@ -20,6 +20,10 @@ Object.assign(alias, {
   '@coworker/platform-core/host': path.join(root, 'packages/platform-core/src/host/index.ts'),
   '@coworker/platform-core/local': path.join(root, 'packages/platform-core/src/host/local.ts'),
   '@coworker/platform-core/oidc': path.join(root, 'packages/platform-core/src/auth/oidc/index.ts'),
+  '@coworker/platform-core/doc-schema': path.join(
+    root,
+    'packages/platform-core/src/collab/schema.ts',
+  ),
   '@coworker/platform-core/oauth-client': path.join(
     root,
     'packages/platform-core/src/auth/oauth-client.ts',
@@ -55,7 +59,12 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['packages/*/test/**/*.test.ts', 'scripts/test/**/*.test.ts'],
+    // `.tsx` tests render the interface's own pieces to markup; they are typechecked by the package they are in.
+    include: [
+      'packages/*/test/**/*.test.ts',
+      'packages/*/test/**/*.test.tsx',
+      'scripts/test/**/*.test.ts',
+    ],
     exclude: ['packages/conformance/**'],
     testTimeout: 30_000,
     hookTimeout: 30_000,

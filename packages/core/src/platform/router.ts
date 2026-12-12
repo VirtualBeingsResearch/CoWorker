@@ -303,6 +303,16 @@ function refusalOf(error: unknown, action: string, target: string): string {
   if (error.code === 'permission_denied')
     return tr('platform.receipt.denied', { action, uri: target })
   if (error.code === 'not_found') return tr('platform.receipt.not_found', { uri: target })
+  // A Space that has moved: where it went is said, so that it is asked for there.
+  if (error.code === 'space_host_mismatch') {
+    const to = record(record(error.details)['to'])
+    return tr('platform.receipt.moved', {
+      uri: target,
+      host: typeof to['host_domain'] === 'string' ? to['host_domain'] : '',
+    })
+  }
+  if (error.code === 'space_migration_pending')
+    return tr('platform.receipt.moving', { uri: target })
   // A Space that is only a chat: the platform is not on in it, and who governs it turns it on.
   if (
     error.code === 'host_capability_unavailable' &&

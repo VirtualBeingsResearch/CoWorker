@@ -101,8 +101,10 @@ services:
       PLATFORM_S3_ACCESS_KEY: ${PLATFORM_S3_ACCESS_KEY:-minioadmin}
       PLATFORM_S3_SECRET_KEY: ${PLATFORM_S3_SECRET_KEY:-minioadmin}
       PLATFORM_S3_CREATE_BUCKET: ${PLATFORM_S3_CREATE_BUCKET:-1}
-      # The built single-page client, in the image once it is built with one.
-      PLATFORM_WEB_DIR: ${PLATFORM_WEB_DIR:-}
+      # The single-page client the image was built with, served at `/`. It
+      # names where the image put it; another directory can be mounted and
+      # named here instead.
+      PLATFORM_WEB_DIR: ${PLATFORM_WEB_DIR:-/app/packages/platform-ui/dist/web}
       PLATFORM_DATA_DIR: /var/lib/coworker-platform
       TZ: ${TZ:-Asia/Shanghai}
     volumes:

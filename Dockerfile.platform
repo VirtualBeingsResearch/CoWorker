@@ -10,11 +10,12 @@
 #
 # It is Node and nothing else: no Python, no browser, no model. What it keeps
 # is in a database — a SQLite file on a volume, or PostgreSQL in another
-# container — so the image holds the compiled platform and, when it was
-# built, the single-page client. Everything else the server is told comes
-# from the environment (`packages/platform-server/src/config.ts`), and the
-# image sets only what a container, and not the server, decides: where it
-# listens inside the network, and which directory the volume is mounted on.
+# container — so the image holds the compiled platform and the single-page
+# client, which it serves at `/` (`PLATFORM_WEB_DIR` names another directory,
+# and set empty serves none). Everything else the server is told comes from
+# the environment (`packages/platform-server/src/config.ts`), and the image
+# sets only what a container, and not the server, decides: where it listens
+# inside the network, and which directory the volume is mounted on.
 #
 # The health check asks Node itself, which is in the image: there is no curl,
 # and no need for one.
@@ -27,9 +28,10 @@ ENV CI=true
 RUN npm install -g pnpm@10.19.0
 WORKDIR /app
 
-# The manifests of the server and of every package it is built from, so that
-# the install is cached unless one of them or the lockfile changes. The
-# lockfile still names every package of the workspace, and is used as it is.
+# The manifests of the server, of the client and of every package either is
+# built from, so that the install is cached unless one of them or the lockfile
+# changes. The lockfile still names every package of the workspace, and is
+# used as it is.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/i18n/package.json packages/i18n/
@@ -40,20 +42,26 @@ COPY packages/platform-core/package.json packages/platform-core/
 COPY packages/platform-storage-sqlite/package.json packages/platform-storage-sqlite/
 COPY packages/platform-storage-pg/package.json packages/platform-storage-pg/
 COPY packages/platform-server/package.json packages/platform-server/
-# Only what the server is made of is installed. That includes the agent
-# runtime's two optional packages — a browser driver and an image encoder —
-# because their types are needed to compile the runtime the server imports
-# from; the server never loads them.
-RUN --mount=type=cache,id=coworker-platform-pnpm,target=/root/.local/share/pnpm/store     pnpm install --frozen-lockfile --filter @coworker/platform-server...
+COPY packages/ui/package.json packages/ui/
+COPY packages/platform-ui/package.json packages/platform-ui/
+# Only what the server and the client are made of is installed. That includes
+# the agent runtime's two optional packages — a browser driver and an image
+# encoder — because their types are needed to compile the runtime the server
+# imports from; the server never loads them. The client brings in its own
+# bundler, which is used to build it and is never run in the image after.
+RUN --mount=type=cache,id=coworker-platform-pnpm,target=/root/.local/share/pnpm/store     pnpm install --frozen-lockfile --filter @coworker/platform-server... --filter @coworker/platform-ui...
 
 COPY . .
-RUN pnpm --filter @coworker/platform-server... run build
+# The platform, and then the client: it is bundled from the interface's own
+# sources and from what the platform was just built into.
+RUN pnpm --filter @coworker/platform-server... run build && pnpm --filter @coworker/platform-ui run build
 
 FROM ${NODE_IMAGE} AS runtime
 
 ENV NODE_ENV=production \
     PLATFORM_LISTEN=0.0.0.0:3000 \
-    PLATFORM_DATA_DIR=/var/lib/coworker-platform
+    PLATFORM_DATA_DIR=/var/lib/coworker-platform \
+    PLATFORM_WEB_DIR=/app/packages/platform-ui/dist/web
 
 # Nothing is added to the image: Node is in it, and so are the names of the
 # time zones that `TZ` may name.

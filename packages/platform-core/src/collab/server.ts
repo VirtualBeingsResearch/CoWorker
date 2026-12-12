@@ -35,6 +35,7 @@ import type {
   onStoreDocumentPayload,
 } from '@hocuspocus/server'
 import { Hocuspocus, IncomingMessage, MessageType } from '@hocuspocus/server'
+import { PlatformError } from '../errors.js'
 import { objectUri, parseObjectUri } from '../uri.js'
 import * as Y from 'yjs'
 import { WebSocketServer } from 'ws'
@@ -156,11 +157,32 @@ export class CollabServer {
     const named = this.named(payload.documentName)
     const record = named ? await this.options.docs.get(named.docId) : undefined
     if (!named || !record || record.space_id !== named.spaceId) return refused()
-    const access = await this.options.docs.accessOf(actor, record)
+    const access = await this.accessOf(actor, record)
     if (access === 'none') return refused()
     // Whoever may only read or comment has the document, and the server itself lets nothing of theirs in.
     payload.connectionConfig.readOnly = access === 'read'
     return { actor, access, docId: named.docId, spaceId: named.spaceId }
+  }
+
+  /**
+   * What the account may do with the document over a connection. A document
+   * whose Space is not asked of — one that has moved away, or is not here
+   * yet — is refused like one the account may not see. Anything else that
+   * went wrong is not hidden behind a refusal.
+   */
+  private async accessOf(
+    actor: ActorContext,
+    record: Parameters<DocService['accessOf']>[1],
+  ): Promise<DocAccess | 'none'> {
+    try {
+      return await this.options.docs.accessOf(actor, record)
+    } catch (error) {
+      if (!(error instanceof PlatformError)) {
+        this.report(error, record.doc_id)
+        throw error
+      }
+      return 'none'
+    }
   }
 
   /** The document as the server has it, for the copy connections are given. */
@@ -268,7 +290,7 @@ export class CollabServer {
         const who = whoOf(connection.context)
         if (!who) continue
         const record = await this.options.docs.get(named.docId)
-        const access = record ? await this.options.docs.accessOf(who.actor, record) : 'none'
+        const access = record ? await this.accessOf(who.actor, record) : 'none'
         if (access === 'none') {
           connection.close(REVOKED)
           continue

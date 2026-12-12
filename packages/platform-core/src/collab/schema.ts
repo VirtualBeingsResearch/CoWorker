@@ -114,6 +114,16 @@ const suggestionAttributes = {
 export const SUGGESTION_INSERT = 'suggestion_insert'
 export const SUGGESTION_DELETE = 'suggestion_delete'
 
+/**
+ * How an editor draws a suggestion: as a span named for what its words are
+ * proposed to do, and styled by the page. It is said as a description and not
+ * as an element, so nothing here needs a DOM: the server, which never draws,
+ * makes the same schema and is asked for none of it.
+ */
+const drawnAs =
+  (mark: string): (() => ['span', { class: string }, 0]) =>
+  () => ['span', { class: `pw-${mark}` }, 0]
+
 /** Text proposed to be added. It never sits on text proposed to go. */
 export const SuggestionInsertMark = Mark.create({
   name: SUGGESTION_INSERT,
@@ -122,6 +132,7 @@ export const SuggestionInsertMark = Mark.create({
   addAttributes() {
     return { ...suggestionAttributes }
   },
+  renderHTML: drawnAs('suggest-insert'),
 })
 
 /** Text proposed to go. It is still in the document until the suggestion is accepted. */
@@ -132,6 +143,7 @@ export const SuggestionDeleteMark = Mark.create({
   addAttributes() {
     return { ...suggestionAttributes }
   },
+  renderHTML: drawnAs('suggest-delete'),
 })
 
 /** The name of the fragment of a Yjs document that holds the document's blocks. */

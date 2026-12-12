@@ -13,12 +13,16 @@
  *
  *  - every event the bus tells of is pushed on `/ws/events`;
  *  - every change to an account's notices is pushed to that account;
- *  - a token is answered by one authenticator for every channel.
+ *  - a token is answered by one authenticator for every channel;
+ *  - what is written down of a move of a Space is told to every check of what
+ *    an account may do in it, so that a Space that is moving out is read and
+ *    not written to, and one that has moved is not here.
  */
 import type { IncomingMessage } from 'node:http'
 import type { Hono } from 'hono'
 import { AccountService } from '../auth/accounts.js'
 import type { SafeOutboundPolicy } from '../auth/addresses.js'
+import { SigningKeyRing } from '../auth/keyRing.js'
 import { LocalJwtAuthority } from '../auth/localJwt.js'
 import { TokenAuthenticator, tokenVerifier, type TokenVerifier } from '../auth/tokenAuth.js'
 import { PlatformError } from '../errors.js'
@@ -27,6 +31,7 @@ import { mountModules, type MountedModules, type MountOptions } from '../modules
 import type { PlatformStore } from '../storage/index.js'
 import type { SpaceSnapshot } from '../permission/index.js'
 import type { SpaceReader, SpaceLifecycleHub } from '../permission/spaceSource.js'
+import { SpaceMigrations, type PlatformMigrationOptions } from './migration/index.js'
 import { WebhookService } from '../work/webhook.js'
 import { platformActions, type ActionCatalog, type ActionScope } from './actions.js'
 import { createPlatformApp, type PlatformEnv } from './app.js'
@@ -72,6 +77,17 @@ export interface OpenPlatformOptions {
   openSpace?: SpaceOpener['open']
   /** Carries out `im-proto`'s `space.*` actions on this host as the account that asked. Without it, none is carried out here. */
   governSpace?: SpaceGovernor['act']
+  /**
+   * Lets a Space move from this host to another, and from another to this
+   * one. Without it no Space moves, and nothing of a move is asked of anything.
+   */
+  migration?: PlatformMigrationOptions
+  /**
+   * The host's own signing key ring, when it has one open already. A move
+   * signs a bundle and a receipt with the host's key; without a ring here, one
+   * is opened for it.
+   */
+  signing?: SigningKeyRing
   now?: () => Date
   /**
    * Told when an account's notices were read or marked unread, beside the
@@ -104,6 +120,8 @@ export interface Platform {
   readonly host: PlatformHost
   /** The scope every action runs in. */
   readonly scope: ActionScope
+  /** Moves of a Space on this host. `null` when the host lets none. */
+  readonly migrations: SpaceMigrations | null
   /** Whether the store answers. */
   ready(): Promise<void>
   /** Looks again at everything open to a Space, as `im-proto` reports that it changed. */
@@ -143,11 +161,26 @@ export async function openPlatform(options: OpenPlatformOptions): Promise<Platfo
   const live: { host: PlatformHost | null } = { host: null }
   // Asked by the health check: whether the store answers, unless the host says it another way.
   const ready = options.ready ?? (async (): Promise<void> => void (await store.db.get('SELECT 1')))
+  const now = options.now ?? ((): Date => new Date())
+
+  // The kernel reads Spaces as the host keeps them, with one thing added: what
+  // is written down of a move. Every check of what an account may do reads it
+  // (see `effectivePermissions`), whichever channel asked. It is made before
+  // the kernel and filled in after, once there is a kernel to read from.
+  let migrations: SpaceMigrations | null = null
+  const read: SpaceReader = {
+    space: async (spaceId) => {
+      const snapshot = await spaces.space(spaceId)
+      if (!snapshot || !migrations) return snapshot
+      const moving = await migrations.moving(spaceId)
+      return moving ? { ...snapshot, moving } : snapshot
+    },
+  }
 
   const kernel = createKernel({
     db: store.db,
     repos: store.repos,
-    spaces,
+    spaces: read,
     now: options.now,
     onListenerError: (failure) => onError(failure.error),
     onEffectError: onError,
@@ -182,11 +215,20 @@ export async function openPlatform(options: OpenPlatformOptions): Promise<Platfo
   ]
   const auth = new TokenAuthenticator({ accounts, verifiers })
   const authenticate = (token: string) => auth.authenticate(`Bearer ${token}`).then((c) => c.actor)
+  const signing =
+    options.signing ??
+    (options.migration
+      ? await SigningKeyRing.open({
+          store: store.repos.signingKeys,
+          sealingKey: options.sealingKey,
+          ...(options.now ? { now: options.now } : {}),
+        })
+      : undefined)
 
   const attached = new PlatformHost({
     docs: modules.doc.docs,
     authenticate,
-    spaces,
+    spaces: read,
     access: kernel.modules,
     unread: (accountId) => kernel.inbox.unreadCount(accountId),
     ...(options.mayUpgrade ? { mayUpgrade: options.mayUpgrade } : {}),
@@ -195,6 +237,23 @@ export async function openPlatform(options: OpenPlatformOptions): Promise<Platfo
   live.host = attached
   kernel.events.on({ name: 'push', listener: (event) => attached.publish(event) })
 
+  if (options.migration && signing)
+    migrations = new SpaceMigrations(
+      {
+        kernel,
+        accounts,
+        signing,
+        hostDomain: options.hostDomain,
+        ...options.migration,
+        // What the platform does itself when a Space moves: writes down what was written to it, and
+        // looks again at whatever has it open — editors first, so that nothing more is written.
+        settle: (spaceId) => modules.doc.docs.settle(spaceId),
+        recheck: (spaceId) => attached.recheck(spaceId),
+        notify: (spaceId, moving) => attached.migrationChanged(spaceId, moving),
+      },
+      now,
+    )
+
   const actions = platformActions()
   const scope: ActionScope = {
     kernel,
@@ -202,6 +261,7 @@ export async function openPlatform(options: OpenPlatformOptions): Promise<Platfo
     webhooks,
     publicWebhooks: capabilities.public_webhooks,
     hostDomain: options.hostDomain,
+    migrations,
   }
   const app = createPlatformApp({
     auth,
@@ -213,6 +273,7 @@ export async function openPlatform(options: OpenPlatformOptions): Promise<Platfo
     capabilities,
     hostDomain: options.hostDomain,
     ready,
+    migrations,
     ...(options.listSpaces ? { listSpaces: options.listSpaces } : {}),
     ...(capabilities.external_login
       ? {
@@ -242,6 +303,7 @@ export async function openPlatform(options: OpenPlatformOptions): Promise<Platfo
     app,
     host: attached,
     scope,
+    migrations,
     ready,
     recheck: (spaceId) => attached.recheck(spaceId),
     close: async () => {

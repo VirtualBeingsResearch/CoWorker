@@ -31,6 +31,8 @@ export interface SurfaceRegistration {
 
 export interface SurfaceLifecycleOptions {
   panelId: string
+  /** Every main panel of the plugin, when it has more than the one: whichever is selected is reset. */
+  panels?: readonly string[]
   slots: SurfaceSlots
   layout?: SurfaceLayout
   effect(setup: () => void | (() => void), label: string): void
@@ -69,10 +71,12 @@ export function createSurfaceLifecycle(options: SurfaceLifecycleOptions): {
   let probing = false
   let offReset: (() => void) | undefined
 
+  // Whichever of the plugin's panels is selected is reset, so that the layout keeps no ghost selection.
+  const panels = new Set(options.panels ?? [options.panelId])
   const resetPanel = (): void => {
     try {
-      if (layout?.panelInfo?.getSnapshot().activePanelId === options.panelId)
-        layout.selectPanel(null)
+      const active = layout?.panelInfo?.getSnapshot().activePanelId
+      if (active && panels.has(active)) layout?.selectPanel(null)
     } catch {
       // The layout may be reloading; never let cleanup fail the plugin.
     }

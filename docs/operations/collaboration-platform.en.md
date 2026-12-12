@@ -164,6 +164,7 @@ The platform shares the console's port and is told apart by the request path:
 | Path                          | Whose                                                                  |
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `/platform`, `/platform/v1/*` | The platform's API, and what tells a client what kind of host this is. |
+| `/platform-ui/*`             | The platform's web interface (its single-page client), served from the directory `PLATFORM__WEB_DIR` names. |
 | `/oauth/*`, `/.well-known/*`  | The sign-in provider, and the pages a browser signs in on.             |
 | `/ws/collab`, `/ws/events`    | The two WebSocket channels: collaborative editing and events.          |
 | `/a2a`                        | Where other `im-proto` nodes post their messages, as before.           |
@@ -182,6 +183,105 @@ always has the one shape:
 }
 ```
 
+## Moving a Space to another host
+
+A Space can be moved whole from one host to another: from a device running DSH to a server of its
+own, from one server to another, between SQLite and PostgreSQL in either direction. The move is
+started by the Space's **owner**, and is made in steps on the two hosts — each of which can be the
+last:
+
+| Step        | On          | What happens                                                                            | Where it is asked                                                            |
+| ----------- | ----------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| 1. Export   | The old host | Freezes the Space (read-only from now on) and writes it out, as it is read, to a signed bundle, `.cwspace.tar.zst`. | `POST /platform/v1/spaces/:id/export`, or `space.export_bundle`.    |
+| 2. Read     | The new host | Checks the bundle as it arrives. Nothing of it is in the platform's tables yet.         | `POST /platform/v1/spaces/imports`.                                          |
+| 3. Commit   | The new host | The owner settles the accounts, and every account and row is written in one transaction. The Space is still not here. | `GET`, `POST /platform/v1/spaces/imports/:id/commit`.               |
+| 4. Activate | The new host | `im-proto` is asked to put the Space back under its own id, and the host signs a receipt. | `POST /platform/v1/spaces/imports/:id/activate`.                            |
+| 5. Complete | The old host | The owner brings the receipt back, and the Space is marked as having moved.             | `POST /platform/v1/spaces/:id/migration/complete`.                          |
+
+On the new host the owner may give the move up at any point after it was read:
+`DELETE /platform/v1/spaces/imports/:id` takes away the rows that were written, the accounts made
+for the bundle, and its file content. The audit trail is the exception — nothing in it is ever
+taken back — and keeps one record that an import was given up. If the process exits between the
+reading and the activation, the staged files and one record that says a Space is on its way stay
+where they are; the account that began the import sends the same `DELETE` to clear them.
+
+**What a bundle holds.** A tar of plain files, compressed with zstd:
+
+- `manifest.json`: what the bundle holds, signed by the exporting host's key, file by file with
+  its bytes and its `sha256`.
+- `im_space_snapshot.json`: the Space as `im-proto` has it — its name, its Tags, its members and
+  their roles, its chats.
+- `accounts.ndjson`: the accounts the Space names, as anybody may read them.
+- `records/<table>.ndjson`: the rows of the platform's tables, one row a line.
+- `blobs/<sha256>`: file content, by the hash of its bytes.
+
+**What it does not hold.** Nothing that lets anybody sign in: identities, devices and their keys,
+refresh tokens, the provider's payloads and its signing keys all stay on the host that issued
+them. A webhook endpoint is left out too (its secret is sealed with the old host's key), as is the
+record of what was delivered to it; the manifest's `not_carried` says so, and the endpoints are
+registered again on the new host.
+
+**Addresses stay.** Every `obj:<module>:<space_id>:<object_id>` reference works as it is, and so
+does every account id. Where an account's spelling (`@<name>@<domain>`) is already somebody's on
+the new host, the owner makes it that account's before anything is written; the Space's owner has
+to be made the account that is taking the Space in.
+
+**While it moves, and after.**
+
+- From the moment the export begins the Space is read-only on the old host. The platform's
+  actions, the object routes, file uploads, the governance route and the editors' channel all
+  refuse to write, and answer `409 space_migration_pending`; a page that was left open stays open,
+  and takes nothing more from that moment on. The owner can give the move up with
+  `POST /platform/v1/spaces/:id/migration/cancel` (or `space.migration_cancel`), and the Space is
+  written to again.
+- Once the receipt is accepted, everything asked of the Space on the old host — to read it or to
+  write in it — is answered `409 space_host_mismatch`, with `details` that say `to` (the new
+  host's domain, its `im-proto` node and its public address), `from`, `moved_at`, `bundle_sha256`,
+  the receipt and the public key. The event channel tells whoever follows the Space, in one frame
+  `{ "type": "migration", "space_ids": […], "state": "gone", "moved": {…} }`; subscribing to it
+  again is answered with the same `details`. The CoWorker is told in one receipt: the Space is
+  hosted by such a host now; ask for it there.
+- Nothing is deleted on the old host. It is kept, behind that answer.
+
+**Whose word is taken.** The signature shows that what arrived is what was signed — and not who
+signed it: the key it is checked against is written in the manifest itself. A host takes a bundle
+**on the word of the account that brings it**. So:
+
+- The import is meant for a host whose accounts you trust — your own device, your own Coworker, or
+  a server whose sign-ups are yours to decide.
+- Every byte of a bundle is read as untrusted input; see below.
+- Making an account of the bundle an account of this host that **already exists** is the owner's
+  word, and the person made a member has not said so. On a server that several people use, this
+  means an account can make an account already there a member of its Space.
+
+**What is done with a bundle written to hurt the host.** Each name is matched whole against the
+few a bundle has, and what it matches says where the file goes; a name is never made into a path,
+so a `../` reaches nowhere. A size is a limit and not a buffer: a bundle past a limit is stopped
+at its header and never held whole, and a 2 GiB bomb is stopped after a few dozen kilobytes of it
+were taken. The manifest's signature is checked before anything else is read, and each file is
+checked against the manifest as its last byte arrives. As rows are written, each has to be a row
+of the Space being taken in — its `space_id`, the rows it names, the `obj:` addresses it holds —
+and may name only accounts the bundle carries; a row whose key is already taken by another
+Space's is neither replaced nor borrowed. An account's handle and domain have to be spelled as the
+platform spells them. A bundle that is refused is answered `400 space_migration_bundle_invalid`,
+`details.reason` says why, and it leaves nothing behind: no file, no row, no content.
+
+**Limits.** By default a file is at most 512 MiB, a bundle 8 GiB and 100,000 files, and a manifest
+8 MiB. Files are staged under `<data directory>/moves/` (in a Coworker,
+`<data directory>/platform/moves/`), and are gone once the Space is activated or given up.
+
+**What is not covered yet.**
+
+- What was said in a chat does not move: the chat is made again under its own id, and empty.
+- Governance asked for on the IM network itself, and not through the platform, is neither frozen
+  after the export nor carried.
+- Notices marked as read on the old host after the export are not carried.
+- There is no `communicate` action for an import — only the HTTP routes and the wizard in the
+  interface; and the record that a Space was exported is written only once its bundle was given
+  whole.
+- With DSH as the host a Space moves to, the accounts the bundle carries become accounts of that
+  device.
+
 ## A server of its own
 
 To run the platform without a Coworker:
@@ -196,10 +296,11 @@ docker run --rm -p 3000:3000 \
 ```
 
 With PostgreSQL — and, for files, an S3-compatible store — use
-[`docker-compose.platform.yaml`](../../docker-compose.platform.yaml). The server listens on
-`127.0.0.1:3000` until `PLATFORM_LISTEN` says otherwise; put a reverse proxy in front of it to
-end HTTPS on the public web, and make `PLATFORM_PUBLIC_URL` agree with it. The whole list of
-variables is in [`packages/platform-server/src/config.ts`](../../packages/platform-server/src/config.ts);
+[`docker-compose.platform.yaml`](../../docker-compose.platform.yaml). The image carries the web interface: once
+it is running, `http://127.0.0.1:3000/` is it. The server listens on `127.0.0.1:3000` until `PLATFORM_LISTEN`
+says otherwise; put a reverse proxy in front of it to end HTTPS on the public web, and make `PLATFORM_PUBLIC_URL`
+agree with it. The whole list of variables is in
+[`packages/platform-server/src/config.ts`](../../packages/platform-server/src/config.ts);
 the usual ones are:
 
 | Variable                                              | What it says                                                              |
@@ -212,6 +313,7 @@ the usual ones are:
 | `PLATFORM_S3_*`                                       | Files in an S3-compatible store; left out, they stay on the local volume. |
 | `PLATFORM_OAUTH_PROVIDERS`, `PLATFORM_SIGNUP`         | Outside logins, and whether one may open an account (not by default).     |
 | `PLATFORM_MAX_FILE_BYTES`, `PLATFORM_MAX_SPACE_BYTES` | Per-file and per-Space limits.                                            |
+| `PLATFORM_WEB_DIR`                                    | Where the web interface is; set in the image. Set it empty to serve the API alone. |
 
 ## On this device, with DSH
 
@@ -223,6 +325,65 @@ The DSH plugin “Partner Spaces” runs the same platform on the device, with n
   (`@<name>@<node id>.local`), and the node signs and checks its tokens itself.
 - The platform's data is in `<profile>/coworker-im/platform.db`; the node's chat state stays in
   `messages.sqlite`. They are apart, so removing the platform's data touches no chat.
+
+## The interface
+
+The platform has one interface (`@coworker/platform-ui`). The three forms use the same pieces, mounted in
+different places:
+
+| Form                     | Where it opens                                             | Where the client comes from                                                                                   |
+| ------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| A server of its own      | The host's root address, `/`                               | In the image; `PLATFORM_WEB_DIR` names it (set it empty and no interface is served).                         |
+| Inside a Coworker        | `/platform-ui/`, on the console's own port                 | The workspace's own build (`packages/platform-ui/dist/web`); `PLATFORM__WEB_DIR` can name another directory.  |
+| On this device, with DSH | “Spaces” in the sidebar of the DSH plugin “Partner Spaces” | Bundled with the plugin.                                                                                      |
+
+To build the web client on its own, `pnpm --filter @coworker/platform-ui run build`: one page, one script and
+one stylesheet, in `packages/platform-ui/dist/web`.
+
+**Layout.** The resource column is at the left — switching Space, and the four groups, chats, documents, projects
+and files — the page is in the middle, and the drawer, which can be closed, is at the right (back-references,
+discussion). On the web that is three columns; in DSH the same three stand beside DSH's own sidebar, which makes
+four. The inbox is not in the resource tree: it is in the **global tools at the foot of the resource column**,
+with the account and node settings and what can be created, with a count of what is unread; a call in progress is
+shown above them, wherever the person goes.
+
+**Signing in.** A server of its own and a Coworker use the browser's own flow: an authorization code and PKCE,
+the page being the provider's public client (`platform-web`; in a Coworker, `coworker-web`). The token is in the
+`Authorization` header and in no address; the refresh token is kept only in that browser's `localStorage`, and is
+replaced each time it is used. On a device running DSH there is no sign-in provider: the host signs a session
+token over its own channel, and hands it to the page in the subprotocol of the WebSocket handshake.
+
+**Words.** Every word a person reads in the interface is in `platform.ui` of
+`packages/i18n/catalogs/{zh-CN,en}/platform.toml`. After changing a catalog, write the copy the page reads again,
+or a test fails:
+
+```bash
+pnpm --filter @coworker/platform-ui run strings
+```
+
+**What a page does, and does not do.**
+
+- Markdown in a document, a comment or a summary is read as text, and the page makes it into elements; there is
+  no HTML on the page. `<script>` and `onerror` are shown as the words they are; a picture shows its words and
+  loads nothing from anywhere; a `mermaid` block is shown as it was written, and is not drawn.
+- A link is followed only to `http:`, `https:`, `mailto:` and the page's own address; anything else
+  (`javascript:`, `data:`, …) is shown as words.
+- A person and the CoWorker look the same: one rule for avatars, one style for comments, and no robot mark, no
+  badge and no border of their own.
+- The top of each page says what its content rests on: `Host: <domain>`.
+- What the account may not read is shown as a lock and “Not yours to see”: no title, and nothing to say which
+  module it is in.
+
+**Tests.** The interface's unit tests run with `pnpm test`. Another set opens a real Chromium and walks the main
+paths against a real host, in `packages/platform-ui/test/browser/`:
+
+```bash
+pnpm run browser:install
+pnpm test packages/platform-ui/test/browser
+```
+
+They start their own host, on a SQLite directory of their own, and need no outside service; without Chromium
+installed, they are skipped. With `PLATFORM_UI_SHOTS=<directory>` set, each of them leaves a screenshot there.
 
 ## What keeps it safe
 
@@ -251,5 +412,17 @@ The DSH plugin “Partner Spaces” runs the same platform on the device, with n
   transport for it is in place).
 - Sprites and bubbles do not reach the platform: what they send to a platform's address goes
   where anything they send to another outside address goes.
-- The web client and the DSH client's pages are provided separately; this page covers the
-  server side and the CoWorker's side.
+- The interface is in the repository (see [The interface](#the-interface)); these parts of it are not
+  done yet, or not verified:
+  - The automated browser tests cover the web's three columns alone. In DSH the same pieces are mounted, but they
+    have not been run automatically inside a real DSH host, and the “DSH four-column stand-in” the plan names was
+    not made.
+  - There is no automated test for a selection-anchored comment, for the inbox of several accounts, for the
+    inbox clearing once a chat was read, or for switching accounts and revoking a device on the settings page.
+  - The call bar only shows a call — its room, how many are in it, and leaving it; it is not connected to a
+    voice engine.
+  - Chat messages are read by the host's own conversation panel; the platform's page only hands a chat over. An
+    `im-proto` room carries no mark of end-to-end encryption, so the page shows no “E2EE 已保护”, and all
+    content is marked `Host: <domain>`.
+  - There is no automated test for the editor's side of a permission taken away mid-session (the interface half
+    of TC-SEC-07), or for editing through 60 seconds offline and reconnecting (TC-PERF-03).

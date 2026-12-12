@@ -234,11 +234,15 @@ jobs:
       - name: Run conformance suite
         run: pnpm run conformance
 
-  # The platform's storage conformance suite and its server, against real
-  # services. The SQLite halves run in `ts_runtime`; the PostgreSQL and S3
-  # halves are skipped there, and are run here where the services exist.
+  # The platform's storage conformance suite, its server, and the halves of
+  # its host's suites that need a database, against real services. The SQLite
+  # halves run in `ts_runtime`; the PostgreSQL and S3 halves are skipped
+  # there, and are run here where the services exist.
   # `PLATFORM_TEST_REQUIRED` turns a skipped suite into a failure: a suite
   # that verified nothing must not pass.
+  # The interface's own tests run in `ts_runtime`, where Chromium is
+  # installed for the ones that open a browser; here they run once more
+  # without it, and those are skipped.
   platform_storage:
     name: Platform Storage & Server (PostgreSQL 17 & S3)
     needs: web_bundle
@@ -289,8 +293,8 @@ jobs:
           done
           echo "::error::The S3 store did not answer."
           exit 1
-      - name: Test the platform stores and server against real services
-        run: pnpm test packages/platform-storage-sqlite packages/platform-storage-pg packages/platform-server
+      - name: Test the platform stores, server and host against real services
+        run: pnpm test packages/platform-storage-sqlite packages/platform-storage-pg packages/platform-server packages/platform-core packages/platform-ui packages/server/test/platformHost.test.ts
 
   # The platform as a server of its own, as it is shipped: the image
   # `Dockerfile.platform` builds, with what `docker-compose.platform.yaml`

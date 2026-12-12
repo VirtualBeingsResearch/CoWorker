@@ -213,6 +213,8 @@ export interface RuntimeConfig {
     bootstrapToken: string
     /** Outside login providers, as a JSON list. */
     providers: string
+    /** Where the platform's single-page client was built, to serve it under `/platform-ui/`. Empty for the workspace's own build, and none outside one. */
+    webDir: string
     /** Providers placed in a private network, by host name. */
     outboundAllowedHosts: string[]
     /** The PEM file of the certificate authority a private provider's certificate is signed with. */
@@ -779,6 +781,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
       signup: env['PLATFORM__SIGNUP']?.trim() === 'open' ? 'open' : 'closed',
       bootstrapToken: env['PLATFORM__BOOTSTRAP_TOKEN']?.trim() || '',
       providers: env['PLATFORM__OAUTH_PROVIDERS']?.trim() || '[]',
+      webDir: env['PLATFORM__WEB_DIR']?.trim() || '',
       outboundAllowedHosts: parseStringList(env['PLATFORM__OUTBOUND_ALLOWED_HOSTS']),
       outboundCaFile: env['PLATFORM__OUTBOUND_CA_FILE']?.trim() || '',
     },

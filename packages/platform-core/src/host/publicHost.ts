@@ -76,6 +76,8 @@ export interface PublicHostOptions {
   /** Carries out `im-proto`'s `space.*` actions on this host as the account that asked. */
   governSpace?: SpaceGovernor['act']
   listSpaces?(): Promise<readonly SpaceSnapshot[]>
+  /** Lets a Space move from this host to another, and from another to this one. Without it, no Space moves. */
+  migration?: OpenPlatformOptions['migration']
   /** Told when an account's notices were read or marked unread, beside the connections of that account. */
   onInboxChange?: OpenPlatformOptions['onInboxChange']
   /** Told of a chain the loop breaker cut, once its notice is in the inbox of whoever governs the Space. */
@@ -139,12 +141,15 @@ export async function openPublicPlatform(options: PublicHostOptions): Promise<Pu
     }),
     hostDomain: options.hostDomain,
     sealingKey,
+    // The provider and a move of a Space sign with the one key ring.
+    signing: keyRing,
     verifiers: [
       tokenVerifier('oidc', (token) =>
         keyRing.verify(token, { issuer: origin, audience: resource }),
       ),
     ],
     ...(options.listSpaces ? { listSpaces: options.listSpaces } : {}),
+    ...(options.migration ? { migration: options.migration } : {}),
     ...(options.outbound ? { outbound: options.outbound } : {}),
     ...(options.openSpace ? { openSpace: options.openSpace } : {}),
     ...(options.governSpace ? { governSpace: options.governSpace } : {}),

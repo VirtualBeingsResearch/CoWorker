@@ -1,0 +1,91 @@
+/*
+ * What the browser tests load: the interface, whole, on a page of its own,
+ * fed by the client the web page is fed by. The token is in the page's
+ * address because the test puts it there; the page of a server signs in
+ * instead (see `src/web/main.tsx`).
+ *
+ * What a host around the page would provide is provided here as a host
+ * provides it: a chat is handed to a function that remembers it, and a call
+ * is on for as long as the address says it is, until it is hung up.
+ */
+import '@coworker/ui/theme/base.css'
+import '@coworker/ui/theme/web.css'
+import '../../src/styles.css'
+import '../../src/web/page.css'
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { PlatformClient } from '../../src/client/client.js'
+import { failureOf } from '../../src/client/protocol.js'
+import { PlatformInterface, type Addressing } from '../../src/index.js'
+import { setLocale } from '../../src/strings.js'
+import type { HostCapabilities, MeView } from '../../src/types.js'
+import { Failure } from '../../src/ui/atoms.js'
+
+const asked = new URLSearchParams(location.search)
+const locale = asked.get('locale') === 'en' ? 'en' : 'zh-CN'
+setLocale(locale)
+document.documentElement.setAttribute('data-cw-theme', 'web')
+document.documentElement.setAttribute('lang', locale)
+
+/** What the page handed to its host, for the test to read back. */
+interface Hands {
+  room?: string
+  leftCall?: boolean
+}
+const hands = window as unknown as Hands
+
+const client = new PlatformClient(
+  { origin: location.origin, kind: 'web', token: async () => asked.get('token') ?? '' },
+  { locale: () => locale },
+)
+const address: Addressing = {
+  read: () => location.hash,
+  write: (hash) => {
+    if (location.hash !== hash) location.hash = hash
+  },
+  listen: (listener) => {
+    window.addEventListener('hashchange', listener)
+    return () => window.removeEventListener('hashchange', listener)
+  },
+}
+
+function Entry() {
+  const [me, setMe] = useState<MeView | null>(null)
+  const [capabilities, setCapabilities] = useState<HostCapabilities | null>(null)
+  const [call, setCall] = useState(
+    asked.has('call') ? { room: asked.get('call') ?? '', participants: 2 } : null,
+  )
+  const [failure, setFailure] = useState<unknown>(null)
+  useEffect(() => {
+    void client.me().then(setMe, setFailure)
+    void client.capabilities().then(setCapabilities, () => setCapabilities(null))
+  }, [])
+  // Not let in: said on the page, as the page of a server says it.
+  if (failure)
+    return (
+      <div className="pw">
+        <Failure failure={failureOf(failure)} />
+      </div>
+    )
+  if (!me) return null
+  return (
+    <PlatformInterface
+      client={client}
+      me={me}
+      capabilities={capabilities}
+      mode="web"
+      locale={locale}
+      address={address}
+      openRoom={(uri) => {
+        hands.room = uri
+      }}
+      call={call}
+      onLeaveCall={() => {
+        hands.leftCall = true
+        setCall(null)
+      }}
+    />
+  )
+}
+
+createRoot(document.getElementById('platform-ui') ?? document.body).render(<Entry />)

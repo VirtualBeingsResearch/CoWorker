@@ -98,6 +98,7 @@ import { extensionLocale } from './extensionLocale.js'
 import { createSurfaceLifecycle } from './lifecycle.js'
 import { HostedRoomsPanel } from './hostedRooms.js'
 import { hostedRoomsLocale } from './hostedRoomsLocale.js'
+import { PlatformIcon, PlatformPanel, PLATFORM_PANEL } from './platformPanel.js'
 import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
 
 const NS = 'coworker.im'
@@ -200,6 +201,7 @@ export function apply(ctx: ClientContext): void {
     'coworker-im: locale',
   )
   const t = ctx.locale.bind(NS)
+  const openConversations = (): void => ctx.layout.selectPanel(PANEL)
   // The bundle detail and Coworker are separate main panels. Carry only the next destination.
   let nextSettings: SettingsDestination | undefined
   function Main({ t: translate }: PageProps) {
@@ -248,12 +250,44 @@ export function apply(ctx: ClientContext): void {
   // the client tab running or aborts its own slot reversion (see lifecycle.ts).
   createSurfaceLifecycle({
     panelId: PANEL,
+    // The platform's panel is the plugin's too: whichever is open is closed with the plugin.
+    panels: [PANEL, PLATFORM_PANEL],
     slots: ctx.slots,
     layout: ctx.layout,
     effect: ctx.effect,
     on: ctx.on,
     call: ctx.connection.rpc.call,
     surfaces: [
+      // The collaboration platform: a Space, its documents, its work and the
+      // inbox, in a main panel of its own. It is registered before the
+      // conversations and listed after them, so that the plugin still opens
+      // on its conversations and nothing of them changes.
+      {
+        name: 'main',
+        register: () =>
+          ctx.slots.register({ name: 'main', key: PLATFORM_PANEL, locale: NS }, () => (
+            <CoworkerUi slot="main">
+              <PlatformPanel
+                api={api}
+                locale={ctx.locale.getLocale().active}
+                openConversations={openConversations}
+              />
+            </CoworkerUi>
+          )),
+      },
+      {
+        name: 'sidebar.panellist',
+        register: () =>
+          ctx.slots.register(
+            {
+              name: 'sidebar.panellist',
+              id: PLATFORM_PANEL,
+              order: 41,
+              label: () => t('platform.title'),
+            },
+            PlatformIcon,
+          ),
+      },
       {
         name: 'main',
         register: () =>

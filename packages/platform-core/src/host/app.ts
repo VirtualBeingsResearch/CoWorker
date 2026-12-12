@@ -19,6 +19,8 @@
  * routes that are not are the few that are about the caller itself — its
  * account, its devices, its inbox — and the two that carry bytes.
  */
+import { Readable } from 'node:stream'
+import type { JWK } from 'jose'
 import type { ActorContext, DeviceKind } from '../account.js'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
@@ -33,8 +35,12 @@ import type { Kernel } from '../kernel/index.js'
 import type { CanonicalProjection } from '../kernel/modules.js'
 import type { InboxCategory, InboxItem } from '../storage/kernel.js'
 import type { MountedModules } from '../modules/index.js'
-import { findSpaceMember } from '../permission/index.js'
-import type { SpaceSnapshot } from '../permission/index.js'
+import {
+  findSpaceMember,
+  movingRefusal,
+  type SpaceMoving,
+  type SpaceSnapshot,
+} from '../permission/index.js'
 import { formatCanonicalUri, parseCanonicalUri, spaceUri, withoutRoutingHint } from '../uri.js'
 import type { PlatformModule } from '../uri.js'
 import type { WebhookService } from '../work/webhook.js'
@@ -53,7 +59,16 @@ import {
 import { objectRoutes, webhookRoutes } from '../kernel/routes.js'
 import type { SpacePlatformConfig } from '../storage/spaceConfigs.js'
 import {
+  BUNDLE_MEDIA_TYPE,
+  BUNDLE_SUFFIX,
+  readableOf,
+  tarOf,
+  zstdOf,
+  type SpaceMigrations,
+} from './migration/index.js'
+import {
   SPACE_ACTION,
+  SPACE_READ_ACTIONS,
   type OpenSpaceInput,
   type SpaceGovernor,
   type SpaceOpener,
@@ -65,6 +80,9 @@ export const JSON_BODY_MAX_BYTES = 1024 * 1024
 const WRITING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const CATEGORIES: readonly InboxCategory[] = ['approval', 'assign_mention', 'invite_system']
 const INBOX_IDS_MAX = 500
+/** How many accounts a bundle may name, which bounds the account mapping a client sends with one. */
+const ACCOUNTS_MAX = 10_000
+const ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 
 export interface PlatformAppDependencies {
   auth: TokenAuthenticator
@@ -86,17 +104,20 @@ export interface PlatformAppDependencies {
   openSpace?: SpaceOpener['open']
   /** Carries out an action of `im-proto`'s on a Space this host has, as the account that asked. */
   governSpace?: SpaceGovernor['act']
+  /** Moves of a Space on this host. Without it, a client is told that none moves here before it sends anything. */
+  migrations?: SpaceMigrations | null
   /** Origins a browser may call this API from, when the interface is served from another address. */
   corsOrigins?: readonly string[]
   onUnexpected?: (error: unknown) => void
 }
 
-/** A Space as its member is told of it: where it is, what it is called, and what is on in it. */
+/** A Space as its member is told of it: where it is, what it is called, what is on in it, and whether it is moving. */
 function describeSpace(
   space: SpaceSnapshot,
   config: SpacePlatformConfig | undefined,
   actor: ActorContext,
   hostDomain: string,
+  moving?: SpaceMoving,
 ) {
   return {
     uri: spaceUri(space.space_id),
@@ -106,6 +127,7 @@ function describeSpace(
     host_domain: config?.host_domain ?? hostDomain,
     role: findSpaceMember(space, actor)?.role ?? null,
     enabled_modules: config ? (JSON.parse(config.enabled_modules_json) as PlatformModule[]) : [],
+    ...(moving ? { moving } : {}),
   }
 }
 
@@ -185,7 +207,7 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
         // Only an origin the host named is answered, and it is answered with its own name.
         origin: (origin) => (allowed.has(origin) ? origin : undefined),
         allowHeaders: ['Authorization', 'Content-Type', X_REQUEST_ID],
-        exposeHeaders: [X_REQUEST_ID, 'ETag'],
+        exposeHeaders: [X_REQUEST_ID, 'ETag', 'X-Space-Bundle-Sha256'],
         // Nothing here is read from a cookie, so a browser is not asked to send one.
         credentials: false,
       }),
@@ -247,6 +269,7 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
     webhooks: deps.webhooks,
     publicWebhooks: deps.capabilities.public_webhooks,
     hostDomain: deps.hostDomain,
+    migrations: deps.migrations ?? null,
   })
 
   app.use('/v1/*', async (c, next) => {
@@ -258,6 +281,8 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
   })
   app.use('/v1/*', async (c, next) => {
     if (c.req.method === 'GET' || CARRYING_BYTES.test(c.req.path)) return next()
+    // A bundle is as large as the limits of a move say, and is checked as it arrives rather than held.
+    if (/\/spaces\/imports$/.test(c.req.path)) return next()
     return bodyLimit({ maxSize: JSON_BODY_MAX_BYTES, onError: cutOff('body') })(c, next)
   })
 
@@ -356,8 +381,17 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
         }),
       ),
       devices,
-      spaces: spaces.map((space) =>
-        describeSpace(space, configs.get(space.space_id), actor, deps.hostDomain),
+      // Of a Space that is moving, or has moved, the member is told it here, to ask nothing more of it.
+      spaces: await Promise.all(
+        spaces.map(async (space) =>
+          describeSpace(
+            space,
+            configs.get(space.space_id),
+            actor,
+            deps.hostDomain,
+            await deps.migrations?.moving(space.space_id),
+          ),
+        ),
       ),
     })
   })
@@ -527,6 +561,9 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
     const action = body['action']
     if (typeof action !== 'string' || !SPACE_ACTION.test(action))
       throw PlatformError.invalid('action', 'not_a_space_action')
+    // A Space that is moving out is still asked what it is, and nothing else; one that has moved is not here.
+    const moving = movingRefusal(space, !SPACE_READ_ACTIONS.has(action))
+    if (moving) throw moving
     const params = present(body['params'])
     if (params !== undefined && !record(params))
       throw PlatformError.invalid('params', 'not_an_object')
@@ -549,6 +586,128 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
     }
     // What `im-proto` gave the account, and the Space as it is now.
     return c.json({ result: done.result, space: done.space })
+  })
+
+  // ---- Moves of a Space --------------------------------------------------------------------
+
+  /** Says that this host moves no Space, as a client is told before it sends anything. */
+  const needMoves = (): SpaceMigrations => {
+    if (!deps.migrations)
+      throw new PlatformError('host_capability_unavailable', {
+        details: { capability: 'space_migration' },
+      })
+    return deps.migrations
+  }
+  const spaceOfMove = (c: Context): string => c.req.param('spaceId') ?? ''
+
+  /**
+   * The bundle of a Space, sent as it is read. From the moment the reading
+   * begins nothing more is written in the Space on this host, until the move
+   * is given up or is completed.
+   */
+  app.post('/v1/spaces/:spaceId/export', async (c) => {
+    const caller = await callerOf(c)
+    const spaceId = spaceOfMove(c)
+    const exported = await needMoves().exportSpace(caller.actor, spaceId)
+    c.header('Content-Type', BUNDLE_MEDIA_TYPE)
+    c.header('Content-Disposition', `attachment; filename="${spaceId}${BUNDLE_SUFFIX}"`)
+    c.header('X-Space-Bundle-Sha256', exported.bundle_sha256)
+    return c.body(Readable.toWeb(Readable.from(zstdOf(tarOf(exported.files())))) as ReadableStream)
+  })
+
+  /** What is going on with a move of a Space, for whoever owns it. */
+  app.get('/v1/spaces/:spaceId/migration', async (c) => {
+    const caller = await callerOf(c)
+    return c.json(await needMoves().status(caller.actor, spaceOfMove(c)))
+  })
+
+  /** Gives a move up before it happened: the Space is written to again. */
+  app.post('/v1/spaces/:spaceId/migration/cancel', async (c) => {
+    const caller = await callerOf(c)
+    const moves = needMoves()
+    await moves.cancelExport(caller.actor, spaceOfMove(c))
+    return c.json(await moves.status(caller.actor, spaceOfMove(c)))
+  })
+
+  /**
+   * Marks the Space as having moved, on the word — a signed receipt, with the
+   * key it was signed with — of the host that has it. From then on whoever
+   * asks for the Space here is told where it went.
+   */
+  app.post('/v1/spaces/:spaceId/migration/complete', async (c) => {
+    const caller = await callerOf(c)
+    const body = await readJsonBody(c)
+    const signature = body['signature']
+    const kid = body['kid']
+    if (typeof signature !== 'string' || !signature || signature.length > 16_384)
+      throw PlatformError.invalid('signature', 'not_a_token')
+    if (typeof kid !== 'string' || !kid || kid.length > 128)
+      throw PlatformError.invalid('kid', 'required')
+    // Only a public key is taken here: a key with a private half in it is refused, not kept.
+    const key = body['key']
+    if (!record(key) || 'd' in key) throw PlatformError.invalid('key', 'not_a_signing_key')
+    const note = await needMoves().completeExport(caller.actor, spaceOfMove(c), {
+      signature,
+      key: key as unknown as JWK,
+      kid,
+    })
+    return c.json({
+      space_id: note.space_id,
+      state: 'gone',
+      to: note.to,
+      from: note.from,
+      moved_at: note.issued_at,
+    })
+  })
+
+  /** Reads a bundle into this host as it arrives. Nothing of it is in the platform's tables until it is committed. */
+  app.post('/v1/spaces/imports', async (c) => {
+    const caller = await callerOf(c)
+    const body = c.req.raw.body
+    if (!body)
+      throw new PlatformError('space_migration_bundle_invalid', {
+        details: { reason: 'not_an_archive' },
+      })
+    return c.json(await needMoves().importSpace(caller.actor, readableOf(body)), 201)
+  })
+
+  /** How the taking in of a Space stands, for the account that is taking it in. */
+  app.get('/v1/spaces/imports/:spaceId', async (c) =>
+    c.json(await needMoves().importStatus((await callerOf(c)).actor, spaceOfMove(c))),
+  )
+
+  /**
+   * Puts the Space's accounts and rows on this host. `accounts` says, for an
+   * account of the bundle, which account of this host it is here; one it says
+   * nothing of keeps its id.
+   */
+  app.post('/v1/spaces/imports/:spaceId/commit', async (c) => {
+    const caller = await callerOf(c)
+    const body = await optionalJson(c)
+    const mapping: Record<string, string> = {}
+    const asked = present(body['accounts'])
+    if (asked !== undefined) {
+      if (!record(asked) || Object.keys(asked).length > ACCOUNTS_MAX)
+        throw PlatformError.invalid('accounts', 'not_a_mapping')
+      for (const [from, to] of Object.entries(asked)) {
+        if (typeof to !== 'string' || !ACCOUNT_ID.test(from) || !ACCOUNT_ID.test(to))
+          throw PlatformError.invalid('accounts', 'not_a_mapping')
+        mapping[from] = to
+      }
+    }
+    return c.json(await needMoves().commitImport(caller.actor, spaceOfMove(c), mapping))
+  })
+
+  /** Makes the Space this host's, and gives the receipt to bring to the host it left. */
+  app.post('/v1/spaces/imports/:spaceId/activate', async (c) =>
+    c.json(await needMoves().activateImport((await callerOf(c)).actor, spaceOfMove(c))),
+  )
+
+  /** Gives up a Space that was taken in and not activated. Every row, every account made for it and every file goes. */
+  app.delete('/v1/spaces/imports/:spaceId', async (c) => {
+    const caller = await callerOf(c)
+    await needMoves().discardImport(caller.actor, spaceOfMove(c))
+    return c.body(null, 204)
   })
 
   app.post('/v1/spaces/:spaceId/enable-platform', async (c) => {

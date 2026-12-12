@@ -11,6 +11,7 @@ oauth_identity_conflict = "这个登录身份已绑定到另一个账号，请�
 space_host_mismatch = "这个空间已由其他宿主托管，请按返回的迁移证明重新访问。"
 invalid_params = "请求参数无效。"
 space_migration_bundle_invalid = "迁移包未通过校验，已中止导入。"
+space_migration_pending = "这个空间正在迁移到其他宿主，迁移完成或取消前只能读取。"
 not_found = "对象不存在。"
 space_route_unknown = "尚未加入这个空间，无法确定它的宿主。"
 payload_too_large = "请求内容超出大小限制。"
@@ -110,6 +111,8 @@ proposal = "提案 {{proposal_uri}} 已{{status_label}}（影响对象：{{affec
 denied = "操作被拒绝 [error=permission_denied]：当前账号对 {{uri}} 缺少 {{action}} 权限。"
 not_found = "操作未生效 [error=not_found]：{{uri}} 不存在，或当前账号不在它所属的 Space 中。"
 conflicted = "操作未生效 [error={{error}}]：目标已被他人修改，请先重新读取最新版本后重试。"
+moved = "操作未生效 [error=space_host_mismatch]：{{uri}} 现由宿主 {{host}} 托管，请改向该宿主访问。"
+moving = "操作未生效 [error=space_migration_pending]：{{uri}} 正在迁移到其他宿主，迁移完成或取消前只能读取。"
 refused = "操作未生效 [error={{error}}]：{{detail}}"
 unreachable = "等待 {{timeout}} 宿主 {{host}} 未响应 [error=upstream_unreachable]；这次请求没有送达，也没有入队，请稍后重试。"
 not_enabled = "操作未生效：{{uri}} 所在的 Space 还没有开启平台模块，目前只是一个聊天空间。若当前账号是该 Space 的 owner/admin，可先发送 extra={\"action\":\"space.enable_platform\"} 开启；否则需由它的 owner/admin 开启。"
@@ -130,3 +133,433 @@ label_named = "{{name}} · 平台待办"
 
 [platform.space]
 summary = "{{name}}（{{role}} · 模块：{{modules}}）"
+
+[platform.ui]
+title = "搭档协作空间"
+markdown = "可以写 Markdown。"
+
+[platform.ui.call]
+in = "通话中"
+count = "{{n}} 人"
+mic = "麦克风"
+leave = "挂断"
+
+[platform.ui.card]
+forbidden = "无权查看"
+missing = "不存在或已删除"
+
+[platform.ui.common]
+add = "新建{{what}}"
+addSimple = "添加"
+breadcrumb = "所在位置"
+cancel = "取消"
+close = "关闭"
+copied = "已复制"
+create = "创建"
+emptyGroup = "这里还没有内容"
+hidden = "未公开"
+loading = "正在读取"
+name = "名称"
+none = "无"
+notDone = "没有完成。"
+openDrawer = "在侧栏中打开"
+save = "保存"
+title = "标题"
+untitled = "未命名"
+working = "正在处理"
+
+[platform.ui.create]
+doc = "新建文档"
+project = "新建项目"
+folder = "新建文件夹"
+
+[platform.ui.discussion]
+empty = "还没有人评论。"
+placeholder = "添加评论，用 @ 提及、用 #编号 引用工作项…"
+send = "发送"
+resolve = "标记为已解决"
+
+[platform.ui.doc]
+linked = "关联内容"
+noBackrefs = "还没有别的内容引用它。"
+openSuggestions = "{{n}} 条修订建议待处理"
+suggest = "提交为修订建议"
+suggestPlaceholder = "写下你建议新增的内容（Markdown）。它不会直接改正文，会作为一条修订建议等待采纳。"
+suggestWhere = "建议加在哪里"
+
+[platform.ui.doc.suggestAt]
+end = "文末"
+start = "文首"
+
+[platform.ui.drawer]
+title = "侧栏"
+backrefs = "反向引用 ({{n}})"
+discussion = "评论与建议 ({{n}})"
+
+[platform.ui.drive]
+name = "名称"
+size = "大小"
+version = "版本"
+updated = "更新"
+actions = "操作"
+download = "下载"
+upload = "上传文件"
+newFolder = "新建文件夹"
+folderName = "文件夹名称"
+empty = "这个文件夹里还没有文件。"
+
+[platform.ui.editor]
+tools = "排版"
+bold = "粗体"
+italic = "斜体"
+strike = "删除线"
+code = "行内代码"
+paragraph = "正文"
+h1 = "标题 1"
+h2 = "标题 2"
+h3 = "标题 3"
+bullet = "无序列表"
+ordered = "有序列表"
+quote = "引用"
+codeBlock = "代码块"
+undo = "撤销"
+redo = "重做"
+connecting = "正在连接文档"
+unsaved = "宿主没有保存刚才的改动：空间正在迁移，或者你在这里只能读。"
+refused = "宿主拒绝了这个文档的连接。"
+
+[platform.ui.group]
+im = "沟通"
+doc = "文档"
+work = "项目"
+drive = "文件"
+
+[platform.ui.host]
+standalone = "独立托管服务器"
+coworker = "CoWorker 服务器"
+desktop = "本机 DSH 桌面端"
+this = "本宿主 · {{kind}} · {{storage}}"
+
+[platform.ui.inbox]
+filters = "筛选"
+unreadOnly = "只看未读"
+readAll = "全部标为已读"
+empty = "没有这样的通知。未读 {{unread}} 条。"
+approve = "批准"
+approveClose = "批准并关闭"
+returnForChanges = "退回修改"
+reject = "拒绝"
+detail = "查看详情"
+previewTab = "快捷预览与安全审计"
+pickOne = "打开一条通知，在这里预览。"
+noSpace = "不属于任何空间"
+from = "{{who}}"
+viaHost = "✓ Host: {{domain}} · 经宿主的认证通道送达"
+openObject = "打开相关内容"
+hostLeaving = "宿主卸任托管通知：{{name}} 即将迁往另一台宿主。"
+
+[platform.ui.inbox.filter]
+all = "全部"
+approval = "待我批"
+assign_mention = "指派与提及"
+invite_system = "邀请与系统"
+
+[platform.ui.link]
+refused = "这个链接不是可以打开的地址，已按文字显示。"
+
+[platform.ui.migration]
+title = "Space 跨宿主无损迁移向导"
+open = "迁移向导"
+what = "一个空间可以整体搬到另一台宿主，地址保持不变。搬出先冻结成只读，再导出签过名的包；搬入先校验包，再写入并签发回执。"
+none = "只有空间的所有者可以发起迁移。"
+notOwner = "迁移由空间的所有者发起。你在这里可以查看状态。"
+steps = "迁移步骤"
+way = "方向"
+wayOut = "把这个 Space 搬到另一台宿主"
+wayIn = "把一个 Space 搬进来"
+source = "源"
+target = "目标"
+anotherHost = "另一台宿主（独立服务器 / CoWorker / DSH）"
+outExplain = "导出会从第一个字节起把「{{name}}」冻结为只读，并下载一个签过名的包。带到新宿主导入后，把那边签发的回执带回来完成迁移。"
+export = "导出并冻结"
+frozen = "空间已冻结：这里只能读。新宿主导入并启用后，把回执粘贴到下面。"
+receipt = "回执"
+receiptPlaceholder = "粘贴新宿主给出的回执（JSON）"
+notAReceipt = "这不是一份回执：需要新宿主给出的完整 JSON。"
+complete = "完成迁移"
+cancel = "放弃迁移"
+hasMoved = "这个空间现在由 {{host}} 托管（{{when}}）。"
+keptHere = "旧宿主上的数据没有删除，只是不再对外回答；此后对它的访问都会被指向新宿主。"
+inExplain = "选择在另一台宿主导出的包（.cwspace.tar.zst）。宿主会边收边校验每个文件的 sha256，这一步不会写入任何数据。"
+pick = "选择迁移包"
+cameFrom = "来自 {{host}}"
+exportedAt = "导出于 {{when}}"
+verified = "✓ 已校验：{{docs}} 篇 Yjs 文档快照 · {{items}} 条工作项 · {{blobs}} 个 Blob 的 sha256"
+mapping = "账号重映射（防止迁入的账号成为孤儿）"
+mappingWhy = "包里的每个账号在新宿主上要么保持原样，要么对应到这台宿主上已有的账号。拼写相同的已自动对应；空间的所有者只能对应到你。"
+matched = "已匹配 {{who}}"
+you = "你自己"
+keepNew = "保留为迁入的账号"
+mapTo = "{{who}} 对应到"
+commit = "写入"
+discard = "放弃导入"
+activated = "空间已在这台宿主上启用。把下面的回执带回旧宿主，完成迁移。"
+openSpace = "打开空间"
+bringBack = "回执证明这个空间已在这里启用。旧宿主验签后，会把它标为「已迁走」，并告诉所有人改到这里来。"
+notCarried = "只搬业务数据与签名快照：不包含 Refresh Token、登录会话、设备密钥和 Webhook 端点。"
+
+[platform.ui.migration.count]
+documents = "{{n}} 篇文档"
+workItems = "{{n}} 条工作项"
+blobs = "{{n}} 个文件内容"
+projects = "{{n}} 个项目"
+comments = "{{n}} 条评论"
+other = "{{table}} · {{n}}"
+
+[platform.ui.migration.state]
+here = "在这里"
+leaving = "迁出中"
+gone = "已迁走"
+
+[platform.ui.migration.step]
+1 = "暂存 Blob 与 sha256 校验"
+2 = "账号映射与写入"
+3 = "签发切换与旧宿主重定向"
+
+[platform.ui.nav]
+resources = "资源"
+overview = "空间概览"
+inbox = "统一收件箱"
+settings = "账号与节点设置"
+create = "创建"
+
+[platform.ui.overview]
+space = "空间 Space"
+banner = "{{name}} 的沟通、文档、项目与文件都在这里，按 Tag 与角色决定谁能看到什么。"
+previewAs = "按 Tag 预览"
+previewAll = "全部"
+myTags = "我的 Tags（Space 标签）"
+noTags = "你在这个空间里还没有持有 Tag。"
+reachable = "我可访问的空间资源 ({{n}})"
+nothing = "按这个视角看不到任何资源。"
+admins = "空间管理员"
+members = "成员列表"
+membersVisible = "对普通成员可见"
+membersHidden = "默认对普通成员隐藏"
+owner = "属主"
+host = "校准宿主"
+modules = "模块"
+sovereignty = "主权与隐私状态"
+tagsTab = "Tag 管理"
+aboutTab = "空间资料"
+tagDictionary = "Tag 字典（跨模块生效）"
+noTagsYet = "还没有 Tag。"
+newTag = "新建 Tag"
+membersTitle = "成员、角色与 Tag"
+roleOf = "{{who}} 的角色"
+tagsOf = "{{who}} 持有的 Tag"
+
+[platform.ui.project]
+key = "项目前缀"
+keyHint = "工作项编号前面的几个字母，例如 CORE。"
+
+[platform.ui.proposal]
+title = "变更审批"
+new = "发起变更审批提案"
+ask = "提交"
+summary = "说明"
+moveTo = "批准后把工作项移到"
+reviewers = "请谁批准"
+noReviewers = "这个空间里还没有可以请批的其他成员。"
+state = "状态"
+waiting = "有一条变更等你批准：{{title}}"
+
+[platform.ui.proposal.status]
+pending = "等待决定"
+approved = "已批准"
+rejected = "已拒绝"
+changes_requested = "已退回修改"
+withdrawn = "已撤回"
+
+[platform.ui.role]
+owner = "所有者"
+admin = "管理员"
+member = "成员"
+
+[platform.ui.room]
+elsewhere = "「{{name}}」的聊天在会话面板里"
+elsewhereWhy = "聊天消息由会话面板端到端加密收发，这一页不读取它们。"
+
+[platform.ui.settings]
+language = "界面语言"
+groupAccount = "账号与安全"
+groupNode = "本机节点运维 · {{node}}"
+nodeOperations = "中继、Outbox 与治理策略"
+back = "返回协作空间"
+active = "在线 · 已验证"
+identities = "已绑定登录身份源（OAuth / OIDC）"
+noIdentities = "这个账号还没有绑定外部身份源。"
+verified = "已验证"
+unverified = "未验证"
+host = "这台宿主"
+hostKind = "类型"
+storage = "存储"
+limits = "限额"
+maxFile = "单个文件至多 {{size}} MB"
+signIn = "登录方式"
+publicClient = "内置登录 provider（OAuth 公开客户端 + PKCE）"
+sessionToken = "本机会话令牌（无公网 provider）"
+devices = "已挂载的物理通信设备与节点"
+devicesWhy = "每一台设备各有一把自己的密钥。撤回某台设备后，它无法再以这个账号登录；本机节点的运维不受影响。"
+noDevices = "没有已挂载的设备。"
+deviceName = "设备名称"
+deviceId = "节点 ID"
+deviceSeen = "最近使用"
+deviceState = "状态"
+mounted = "已挂载"
+revoke = "撤回"
+security = "安全与令牌状态"
+securityWeb = "你通过这台宿主的内置 provider 登录。访问令牌短时有效，刷新令牌每用一次就换一个，只保存在这个浏览器里。"
+securityDesktop = "你在这台设备上。页面用本机会话令牌访问环回地址上的平台，令牌由宿主签发，不经过网络。"
+signOut = "退出登录"
+signInAgain = "重新登录 / 切换账号"
+
+[platform.ui.settings.tab]
+profile = "个人资料与登录源"
+devices = "已挂载设备与节点"
+security = "安全与令牌状态"
+moves = "托管房间与空间迁移"
+
+[platform.ui.share]
+title = "分享与单对象权限"
+link = "这个页面的地址。能打开它的人，仍要在宿主上有权限。"
+copy = "复制链接"
+who = "谁"
+inherits = "还没有单独的授权。每个人在这里能做什么，由空间和 TA 持有的 Tag 决定。"
+add = "添加授权"
+pick = "选择成员或 Tag"
+permission = "权限"
+anyoneWithLink = "拿到链接的任何人"
+restricted = "已限制"
+legend = "由低到高：查看 < 评论 < 建议 < 编辑 < 批准 < 管理"
+
+[platform.ui.share.level]
+view = "查看"
+comment = "评论"
+suggest = "建议"
+edit = "编辑"
+approve = "批准"
+admin = "管理"
+
+[platform.ui.space]
+switch = "切换空间"
+pick = "选择一个空间"
+list = "本账号所在的空间"
+none = "还没有空间"
+create = "创建协作空间"
+name = "空间名称"
+moving = "正在迁往另一台宿主"
+addAccount = "添加其他平台账号（登录）"
+hostHere = "空间创建在这台宿主上（{{kind}}），由它托管。"
+modules = "模块"
+membersVisible = "成员列表对普通成员可见"
+
+[platform.ui.space.account]
+current = "当前账号"
+
+[platform.ui.start]
+opening = "正在打开搭档协作空间…"
+failed = "没有打开："
+unavailable = "这台设备上的协作平台现在不可用。"
+
+[platform.ui.state]
+offline = "连不上宿主。已打开的内容仍在，写不进去。"
+again = "重试"
+signedOut = "登录已过期，正在重新登录。"
+forbidden = "你没有查看这里的权限。"
+missing = "它不在这里，或者已经被删除。"
+moving = "这个空间正在迁往另一台宿主，现在只能读。{{who}}"
+movingDocument = "空间迁移期间这篇文档只能读：你改动的部分不会被保存。"
+gone = "这个空间已由 {{host}} 托管，请到那边访问。"
+conflict = "它在你读取之后被别人改过了，已经换成最新的内容。"
+invalid = "发出去的内容有误，宿主没有接受。"
+failed = "没有读出来。"
+
+[platform.ui.suggestion]
+title = "修订建议"
+by = "{{who}} 建议修改"
+accept = "采纳"
+reject = "驳回"
+open = "待处理的修订建议 ({{n}})"
+none = "没有待处理的修订建议。"
+
+[platform.ui.time]
+justNow = "刚刚"
+minutesAgo = "{{n}} 分钟前"
+hoursAgo = "{{n}} 小时前"
+daysAgo = "{{n}} 天前"
+on = "于"
+
+[platform.ui.trust]
+title = "这里显示内容所倚靠的安全级别：空间自己的端到端加密，或保管它的宿主。"
+encrypted = "E2EE 已保护"
+host = "Host: {{domain}}"
+
+[platform.ui.work]
+new = "新建工作项"
+typeLabel = "类型"
+priorityLabel = "优先级"
+statusLabel = "状态"
+body = "正文"
+bodyPlaceholder = "问题现象、复现步骤…"
+assignees = "经办人"
+reporter = "报告人"
+cycle = "迭代"
+tags = "标签"
+properties = "基本属性"
+key = "编号"
+anyStatus = "全部状态"
+mine = "只看指派给我的"
+empty = "这个项目里还没有工作项。"
+noBody = "这个工作项还没有正文。"
+noProgress = "还没有进展记录。"
+progress = "工作进展与关联记录"
+linksTab = "关联与进展 ({{n}})"
+discussionTab = "协作讨论"
+layout = "视图"
+saveView = "保存为视图"
+viewName = "视图名称"
+
+[platform.ui.work.category]
+backlog = "待处理"
+todo = "待办"
+in_progress = "进行中"
+in_review = "待验收"
+done = "已完成"
+canceled = "已取消"
+
+[platform.ui.work.layoutName]
+list = "列表"
+board = "看板"
+table = "表格"
+timeline = "时间线"
+
+[platform.ui.work.priority]
+p0 = "P0"
+p1 = "P1"
+p2 = "P2"
+p3 = "P3"
+
+[platform.ui.work.status]
+backlog = "待处理"
+todo = "待办"
+in_progress = "进行中"
+in_review = "待验收"
+done = "已完成"
+canceled = "已取消"
+
+[platform.ui.work.type]
+task = "任务"
+bug = "缺陷"
+story = "需求"
+test_case = "测试用例"

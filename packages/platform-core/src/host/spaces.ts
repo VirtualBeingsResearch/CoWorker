@@ -16,12 +16,23 @@ import { RoomError, type RoomService } from '@virtualbeings/im-proto/node'
 import type { ActorContext } from '../account.js'
 import { PlatformError } from '../errors.js'
 import { spaceSnapshotOf, type SpaceNaming, type SpaceSnapshot } from '../permission/model.js'
+import type { SpaceAccess } from './actors.js'
+import { snapshotOf, spaceRebuilderOf } from './migration/snapshot.js'
+import type { PlatformMigrationOptions } from './migration/service.js'
 
 /** How long a Space's name is, as `im-proto` keeps it. */
 export const SPACE_NAME_MAX_LENGTH = 120
 
 /** An action of `im-proto`'s on a Space, as it names it: `space.tag.create`, `space.member.set_tags`. */
 export const SPACE_ACTION = /^space\.[a-z_]{1,12}(?:\.[a-z_]{1,16}){0,2}$/
+
+/** The actions of `im-proto`'s on a Space that read it and change nothing. A Space that is moving out is still asked these. */
+export const SPACE_READ_ACTIONS: ReadonlySet<string> = new Set([
+  'space.info',
+  'space.members.list',
+  'space.tag.list',
+  'space.list_rooms',
+])
 
 /**
  * What `im-proto` answered an action with, as the platform says it.
@@ -111,6 +122,31 @@ export function spaceOpenerOf(host: SpaceHost): SpaceOpener {
  * its own state — documents, items, files — moves or goes with the Space.
  */
 const PLATFORM_OWN = new Set(['space.migrate'])
+
+/**
+ * What a host that keeps a `RoomService` gives to moves of a Space: the node
+ * its accounts are actors of, the Space as `im-proto` keeps it, and the way a
+ * Space is put back as `im-proto`'s own. A host spreads this into the
+ * platform's `migration` options, beside where bundles are kept. The node's
+ * accounts are given too, when it has tied them to itself: an account made
+ * for a bundle has to be an actor of the node before it is made a member.
+ */
+export function migrationHostOf(
+  host: SpaceHost,
+  /** The node's accounts, to be read again before a Space is put back. Given by a host that ties its node to its accounts (see `spaceAccessOf`). */
+  access?: Pick<SpaceAccess, 'refresh'>,
+): Pick<PlatformMigrationOptions, 'imNodeId' | 'snapshot' | 'hasRoom' | 'rebuild' | 'refresh'> {
+  return {
+    imNodeId: host.node_id,
+    ...(access ? { refresh: () => access.refresh() } : {}),
+    snapshot: async (spaceId) => {
+      const record = host.rooms.hostedRoom(spaceId)
+      return record?.kind === 'space' ? snapshotOf(record, host.naming) : undefined
+    },
+    hasRoom: async (spaceId) => host.rooms.hostedRoom(spaceId) !== undefined,
+    rebuild: spaceRebuilderOf(host),
+  }
+}
 
 export function spaceGovernorOf(host: SpaceHost): SpaceGovernor {
   return {

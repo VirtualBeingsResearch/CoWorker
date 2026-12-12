@@ -1,0 +1,23 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "resolveJsonModule": true,
+    "paths": {
+      "@coworker/platform-core": ["../platform-core/src/index.ts"],
+      "@coworker/platform-core/collab": ["../platform-core/src/collab/index.ts"],
+      "@coworker/platform-core/modules": ["../platform-core/src/modules/index.ts"],
+      "@coworker/platform-core/host": ["../platform-core/src/host/index.ts"],
+      "@coworker/platform-core/local": ["../platform-core/src/host/local.ts"],
+      "@coworker/platform-core/oidc": ["../platform-core/src/auth/oidc/index.ts"],
+      "@coworker/platform-core/doc-schema": ["../platform-core/src/collab/schema.ts"],
+      "@coworker/platform-core/oauth-client": ["../platform-core/src/auth/oauth-client.ts"],
+      "@coworker/platform-storage-pg": ["../platform-storage-pg/src/index.ts"],
+      "@coworker/platform-storage-sqlite": ["../platform-storage-sqlite/src/index.ts"]
+    },
+    "types": ["react", "react-dom", "node"]
+  },
+  "include": ["src", "test"]
+}

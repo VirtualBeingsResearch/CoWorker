@@ -5,6 +5,7 @@
  * beside them, by path:
  *
  *   `/platform`, `/platform/v1/*`   the API, and what tells a client what kind of host this is
+ *   `/platform-ui/*`               the platform's single-page client, when one was built
  *   `/oauth/*`, `/.well-known/*`    the provider, and the pages a browser signs in on
  *   `/ws/collab`, `/ws/events`      the two channels, beside the console's own `/ws/*`
  *   `/a2a`                         where other `im-proto` nodes post their frames, as before
@@ -39,11 +40,13 @@ import path from 'node:path'
 import {
   getLogger,
   raisedRefusal,
+  tr,
   type ImRuntime,
   type PlatformInboxPort,
   type PlatformSpaceSummary,
   type PlatformTransport,
   type RuntimeConfig,
+  withLocale,
 } from '@coworker/core'
 import {
   AccountService,
@@ -59,13 +62,17 @@ import {
   BOOTSTRAP_TOKEN_MIN_LENGTH,
   followSpaceLifecycle,
   LocalActors,
+  migrationHostOf,
   nodeSpaces,
+  isUnderWebPrefix,
+  localeAskedBy,
   openPublicPlatform,
   parseOutsideProviders,
   recordProviders,
   type NodeSpaces,
   type OutsideProvider,
   type PublicPlatform,
+  webClientOf,
 } from '@coworker/platform-core/host'
 import { openPostgresStore } from '@coworker/platform-storage-pg'
 import { openSqliteStore } from '@coworker/platform-storage-sqlite'
@@ -81,7 +88,34 @@ export const COWORKER_ACTOR = 'main'
 const log = getLogger('server.platform')
 
 /** What a request to the platform looks like, by path. Everything else is the console's. */
-const PLATFORM_PATHS = ['/platform', '/oauth', '/.well-known']
+const PLATFORM_PATHS = ['/platform', '/oauth', '/.well-known', '/platform-ui']
+
+/** Where the platform's client is looked for when no directory was named: the workspace's own build. */
+const BUILT_CLIENT = ['packages/platform-ui/dist/web', 'platform-ui/dist/web']
+
+/** The client this server was told about, or `null`: nothing was named, or nothing was built there. */
+function webClientOfTold(
+  said: Pick<RuntimeConfig['platform'], 'webDir'>,
+  cwd: string,
+  origin: string,
+) {
+  const dir =
+    said.webDir ||
+    BUILT_CLIENT.map((at) => path.join(cwd, at)).find((at) =>
+      existsSync(path.join(at, 'index.html')),
+    )
+  if (!dir) return null
+  return webClientOf(
+    { dir, origin, clientId: COWORKER_WEB_CLIENT },
+    {
+      notFound: (accept) =>
+        withLocale(localeAskedBy(accept), () => tr('platform.server.not_found')),
+    },
+  )
+}
+
+/** The client this server tells its provider about: the platform's pages, under the console's. */
+export const COWORKER_WEB_CLIENT = 'coworker-web'
 
 /**
  * Whether a request is the platform's, read off its request-target alone: no
@@ -334,7 +368,7 @@ export async function openCoworkerPlatform(
       homePlatformNodeId: nodeId,
       sealingKey,
       hostDomain: said.hostDomain || new URL(origin).hostname,
-      webClient: { client_id: 'coworker-web', redirect_uris: [`${origin}/platform-ui/`] },
+      webClient: { client_id: COWORKER_WEB_CLIENT, redirect_uris: [`${origin}/platform-ui/`] },
       signup: said.signup,
       // Told no public address, nothing on the public web posts reports here; told no provider, no outside login is offered.
       publicWebhooks: said.publicUrl !== '',
@@ -344,6 +378,13 @@ export async function openCoworkerPlatform(
       openSpace: spaces.openSpace,
       governSpace: spaces.governSpace,
       listSpaces: spaces.listSpaces,
+      // A Space moves from this host, and to it. A bundle is kept under the platform's directory while it is read or
+      // written; the receipt carries the public address when the host has one.
+      migration: {
+        stageDir: path.join(options.dataDir, 'platform', 'moves'),
+        ...(said.publicUrl ? { publicUrl: said.publicUrl } : {}),
+        ...migrationHostOf({ rooms: im.rooms, node_id: nodeId, naming }, spaces),
+      },
       // Beside the platform's own connections: whoever else keeps a tray of an account's notices is told.
       onInboxChange: () => tellNotices(),
       // A chain the loop breaker cut leaves a notice that no event tells of.
@@ -358,6 +399,7 @@ export async function openCoworkerPlatform(
     platform = opened
     unfollow = followSpaceLifecycle(opened, opening.lifecycle)
     const thePlatform = opened
+    const web = webClientOfTold(said, process.cwd(), origin)
     const account = own
     return {
       platform: thePlatform,
@@ -371,7 +413,13 @@ export async function openCoworkerPlatform(
         }
       },
       answer: (request, response) => {
-        if (!isPlatformRequest(request.url ?? '/')) return false
+        const url = request.url ?? '/'
+        if (!isPlatformRequest(url)) return false
+        // The client's files are the server's to send; everything else under `/platform` is the platform's.
+        if (isUnderWebPrefix(url) && web) {
+          void web.answer(request, response).catch(() => response.destroy())
+          return true
+        }
         thePlatform.handle(request, response)
         return true
       },

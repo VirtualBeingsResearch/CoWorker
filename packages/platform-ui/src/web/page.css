@@ -1,0 +1,27 @@
+/*
+ * The page of a server: the interface is the whole of the page.
+ *
+ * This is the only place anything outside `.pw` is drawn. Beside the sidebar
+ * of DeepSeek Harness the host's own page says how much room there is, and
+ * nothing here is loaded.
+ */
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+/* On a phone the page is as tall as what is showing, toolbars and all. */
+@supports (height: 100dvh) {
+  body {
+    height: 100dvh;
+  }
+}
+body {
+  background: var(--cw-alias-bg);
+  color: var(--cw-alias-text);
+}
+#platform-ui {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}

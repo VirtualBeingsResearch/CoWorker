@@ -1,0 +1,813 @@
+/*
+ * The interface in a real browser, against a real host: TC-UI-01, 02, 03,
+ * 05, 06, 07, 08, 10, 11 and 12, and the page's side of TC-SEC-01. Chromium
+ * opens the page the web client is, the host answers on a real port, and what
+ * is checked is what a person would see.
+ *
+ * Every test makes what it changes, so that no test stands on another.
+ *
+ * Skipped, and said to be, where Chromium was not installed
+ * (`pnpm browser:install`).
+ */
+import type { Browser, Page } from 'playwright'
+import { expect as watching } from 'playwright/test'
+import { actorOf, type AccountRecord } from '../../../platform-core/src/account.js'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { browser, hashOf, idOf, pageFor, picture, ready, show, type Shown } from './page.js'
+
+type Locale = 'zh-CN' | 'en'
+/** An action's answer, before anything is read out of it. */
+type Word = Record<string, unknown>
+
+const DESK = { width: 1440, height: 900 }
+const LAPTOP = { width: 1280, height: 720 }
+const PHONE = { width: 390, height: 844 }
+/** Long enough for a page to have read what it reads; short enough to be told it did not. */
+const IN_A_MOMENT = { timeout: 15_000 }
+
+let shown: Shown
+let running: Browser
+/** What the pages said that no page should: an exception, a failed request. */
+const problems: string[] = []
+
+/** What a test's page keeps for the test, in the window of the page. */
+interface Kept {
+  /** What the page has asked of the host and is still waiting for. */
+  pending: string[]
+}
+
+/** What the page handed to its host, as the test's page was asked to keep it. */
+interface Handed {
+  room?: string
+  leftCall?: boolean
+}
+
+const keptOf = (page: Page): Promise<Kept> =>
+  page.evaluate(() => (window as unknown as { __pw: Kept }).__pw)
+
+const handed = (page: Page): Promise<Handed> =>
+  page.evaluate(() => {
+    const own = window as unknown as Handed
+    return { room: own.room, leftCall: own.leftCall }
+  })
+
+/** How much of the page is still waiting to be shown. */
+const waitingOn = async (page: Page): Promise<number> =>
+  (await keptOf(page)).pending.length +
+  (await page.evaluate(() => document.querySelectorAll('.pw-skeleton, .pw-spinner').length))
+
+const space = (): string => shown.filled.spaceId
+const docId = (): string => idOf(shown.filled.pageUri)
+const projectId = (): string => idOf(shown.filled.projectUri)
+const itemId = (): string => idOf(shown.filled.itemUri)
+
+/** What an action answered under a name, when it is a string — which is all these tests read. */
+function said(word: Word, key: string): string {
+  const value = word[key]
+  if (typeof value !== 'string') throw new Error(`"${key}" was not written in the answer`)
+  return value
+}
+
+/** Asks the host for an action, as the page asks it. */
+const run = (
+  who: AccountRecord,
+  target: string,
+  action: string,
+  input: unknown = {},
+): Promise<Word> => shown.host.run(who, target, action, input)
+
+/** Where a piece of work stands, as the host says of it. */
+const statusOf = async (uri: string): Promise<string> =>
+  said((await run(shown.owner, uri, 'work.read'))['frontmatter'] as Word, 'status')
+
+/** Makes a piece of work in the Space's project, as its owner. */
+async function freshWork(title: string): Promise<{ uri: string; item_id: string; key: string }> {
+  const made = await run(shown.owner, shown.filled.projectUri, 'work.create', {
+    title,
+    type: 'task',
+    priority: 'p2',
+  })
+  return {
+    uri: said(made, 'uri'),
+    item_id: said(made, 'item_id'),
+    key: said(made, 'item_key'),
+  }
+}
+
+/** Makes a page in the Space, as its owner. */
+async function freshDoc(title: string, markdown: string): Promise<string> {
+  const made = await shown.host.platform.modules.doc.docs.create(actorOf(shown.owner), {
+    space_id: space(),
+    title,
+    markdown,
+  })
+  return `obj:doc:${space()}:${made.doc_id}`
+}
+
+/** Links one thing to another, as a member links them. */
+function link(from: string, to: string, snippet: string): Promise<unknown> {
+  return shown.host.platform.kernel.graph.link({
+    space_id: space(),
+    source_uri: from,
+    target_uri: to,
+    relation: 'relates_to',
+    context_snippet: snippet,
+    created_by: shown.owner.account_id,
+  })
+}
+
+/** Puts an account in the Space as any member is put in it: asked, and the account says yes. */
+async function join(who: AccountRecord): Promise<void> {
+  const { host } = shown.host
+  const node = host.node_id
+  const invited = await host.rooms.issueInvite({
+    room_id: space(),
+    host_node_id: node,
+    actor: shown.owner.account_id,
+    target_node_id: node,
+    target_actor: who.account_id,
+  })
+  if (!('invite_id' in invited)) throw new Error('the invitation was refused')
+  // As on a host whose store takes a moment: the invitation is out before it is answered.
+  await new Promise((done) => setTimeout(done, 5))
+  const answered = await host.rooms.respondInvite(
+    said(invited as Word, 'invite_id'),
+    who.account_id,
+    'accept',
+  )
+  if (!('status' in answered) || answered.status !== 'joined')
+    throw new Error('the invitation was not taken')
+}
+
+/** Opens the page for an account, counting what it asks of the host while it is open. */
+async function open(
+  who: AccountRecord,
+  hash: string,
+  locale: Locale = 'zh-CN',
+  size: { width: number; height: number } = DESK,
+  more: Record<string, string> = {},
+): Promise<Page> {
+  const context = await running.newContext({ viewport: size })
+  await context.addInitScript(() => {
+    const kept: { pending: string[] } = { pending: [] }
+    ;(window as unknown as { __pw: unknown }).__pw = kept
+    const send = window.fetch.bind(window)
+    window.fetch = async (input, init) => {
+      const where =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      kept.pending.push(where)
+      try {
+        return await send(input, init)
+      } finally {
+        kept.pending = kept.pending.filter((one) => one !== where)
+      }
+    }
+  })
+  const page = await context.newPage()
+  const where = `${who.handle} at ${hash}`
+  page.on('pageerror', (error) => problems.push(`${where}: ${error.message}`))
+  page.on('console', (message) => {
+    if (message.type() === 'error') problems.push(`${where}: ${message.text()}`)
+  })
+  page.on('response', (response) => {
+    if (response.status() >= 400) problems.push(`${where}: ${response.status()} ${response.url()}`)
+  })
+  await page.goto(await pageFor(shown, who, hash, locale, more))
+  return page
+}
+
+/** Waits until the page asked for is shown and has read what it reads before it shows anything. */
+async function settle(page: Page, kind: string): Promise<void> {
+  await page.locator(`[data-pw-page="${kind}"]`).waitFor(IN_A_MOMENT)
+  const until = Date.now() + 15_000
+  for (let calm = 0; calm < 3;) {
+    if (Date.now() > until) {
+      // Said, and kept, so that what was still being waited for can be seen.
+      const seen = {
+        asked: (await keptOf(page)).pending.map((one) => one.replace(shown.url, '')),
+        waiting: await page.evaluate(() =>
+          [...document.querySelectorAll('.pw-skeleton, .pw-spinner')].map(
+            (one) => one.parentElement?.className ?? one.className,
+          ),
+        ),
+      }
+      await picture(page, `unsettled-${kind}`)
+      throw new Error(`the ${kind} page did not settle: ${JSON.stringify(seen)}`)
+    }
+    calm = (await waitingOn(page)) === 0 ? calm + 1 : 0
+    await page.waitForTimeout(80)
+  }
+}
+
+/** Waits until an editor on the page is writing with the host. */
+const live = (page: Page): Promise<void> =>
+  page.locator('[data-pw-editor-state="live"]').first().waitFor(IN_A_MOMENT)
+
+const read = (page: Page): Promise<string> => page.evaluate(() => document.body.innerText)
+
+/** Whether anything is drawn beyond the right edge of the page. */
+const fits = (page: Page): Promise<boolean> =>
+  page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+
+/** Goes to a row of the resource column — opening the column first where it is drawn over the page. */
+async function byRow(page: Page, kind: string, row: string): Promise<void> {
+  if (await page.locator('.pw-menu').isVisible())
+    await page.locator('[data-pw-menu-toggle]').click()
+  await page.locator('.pw-tree-row', { hasText: row }).click()
+  await settle(page, kind)
+}
+
+/** Writes in the open editor, at the end of the document. */
+async function writeAtEnd(page: Page, text: string): Promise<void> {
+  await page.locator('.ProseMirror').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText(text)
+}
+
+/** The block the host wrote just before these words, in a document as a page reads it. */
+async function blockBefore(uri: string, words: string): Promise<{ id: string; version: number }> {
+  // What was typed is kept a moment after it was typed: read until the host's version stands still.
+  let answer = await run(shown.owner, uri, 'doc.read')
+  for (let still = 0; still < 2;) {
+    await new Promise((done) => setTimeout(done, 250))
+    const again = await run(shown.owner, uri, 'doc.read')
+    still = again['version'] === answer['version'] ? still + 1 : 0
+    answer = again
+  }
+  const body = said(answer, 'body_markdown')
+  // The nearest mark the host wrote before these words is the block they are in.
+  const at = body.indexOf(words)
+  const marks = at === -1 ? [] : [...body.slice(0, at).matchAll(/<!-- blk:([^ >]+) -->/g)]
+  const id = marks.at(-1)?.[1]
+  if (!id) throw new Error(`no block was written before "${words}"`)
+  return { id, version: answer['version'] as number }
+}
+
+/** The card of an address, wherever cards are shown on the page. */
+const cardOf = (page: Page, uri: string): ReturnType<Page['locator']> =>
+  page.locator('li.pw-card').filter({ has: page.locator(`[data-pw-uri="${uri}"]`) })
+
+beforeAll(async () => {
+  if (!ready()) return
+  shown = await show()
+  running = await browser().launch()
+}, 60_000)
+
+afterAll(async () => {
+  if (running) await running.close()
+  if (shown) await shown.close()
+  // Said at the end, once for every page: a page that threw, or asked for what
+  // was refused, is a defect wherever it happened.
+  expect(problems, 'what the pages said').toEqual([])
+})
+
+describe.skipIf(!ready())('the interface in a browser', () => {
+  it('keeps its column, and its call, wherever the person goes (TC-UI-01)', async () => {
+    const page = await open(shown.owner, hashOf.doc(space(), docId()), 'zh-CN', DESK, {
+      call: '设计评审',
+    })
+    await settle(page, 'doc')
+    // A page of its own: three columns filling the page, and nothing of the desktop's about it.
+    await watching(page.locator('.pw')).toHaveAttribute('data-pw-mode', 'web')
+    await watching(page.locator('.pw-menu')).toBeHidden()
+    expect((await page.locator('.pw').boundingBox())?.height).toBe(DESK.height)
+
+    const column = page.locator('.pw-column')
+    await column.evaluate((node) => node.setAttribute('data-pw-kept', 'yes'))
+    const before = await column.boundingBox()
+    const call = page.locator('.pw-call')
+    await watching(call).toContainText('设计评审')
+    const callBefore = await call.boundingBox()
+    // The inbox and the rest are at the foot of the column, on the page's last row.
+    const tools = await page.locator('.pw-tools').boundingBox()
+    expect(tools ? tools.y + tools.height : 0).toBeCloseTo(DESK.height, 0)
+
+    // 文档 → 看板 → 收件箱 → 账号设置 → 群聊 → 文档. The column is the same
+    // element, where it was, and so is the call. (A chat is handed to the
+    // panel that shows chats, so the page stays where it was.)
+    const steps: [string, () => Promise<void>][] = [
+      ['board', () => byRow(page, 'board', 'Core')],
+      [
+        'inbox',
+        async () => {
+          await page.locator('[data-pw-tool="inbox"]').click()
+          await settle(page, 'inbox')
+        },
+      ],
+      [
+        'settings',
+        async () => {
+          await page.locator('[data-pw-tool="settings"]').click()
+          await settle(page, 'settings')
+        },
+      ],
+      ['settings', () => byRow(page, 'settings', '设计评审')],
+      ['doc', () => byRow(page, 'doc', 'im-proto 网络规范')],
+    ]
+    for (const [kind, step] of steps) {
+      await step()
+      expect(await column.getAttribute('data-pw-kept'), kind).toBe('yes')
+      expect(await column.boundingBox(), kind).toEqual(before)
+      expect(await call.boundingBox(), kind).toEqual(callBefore)
+    }
+    // The chat went to the panel that shows chats, as the host was handed it.
+    expect((await handed(page)).room).toBe(`obj:im:${space()}:design`)
+    await picture(page, '01-shell')
+
+    // Hanging up takes the call down, and moves nothing.
+    await page.locator('.pw-call-hang').click()
+    await watching(page.locator('.pw-call')).toHaveCount(0)
+    expect((await handed(page)).leftCall).toBe(true)
+    expect(await column.boundingBox()).toEqual(before)
+  }, 60_000)
+
+  it('is three columns on a desk and one on a phone (TC-UI-02)', async () => {
+    const see: [string, (page: Page) => Promise<void>][] = [
+      ['doc', async () => undefined],
+      [
+        'board',
+        async (page) => {
+          await byRow(page, 'board', 'Core')
+          // The board's columns are side by side, and none is over another.
+          const edges = await page.locator('[data-pw-column]').evaluateAll((nodes) =>
+            nodes.map((node) => {
+              const box = node.getBoundingClientRect()
+              return [box.left, box.right] as const
+            }),
+          )
+          expect(edges.length).toBeGreaterThan(3)
+          for (let at = 1; at < edges.length; at++)
+            expect(edges[at - 1]![1], 'a column over another').toBeLessThanOrEqual(
+              edges[at]![0] + 0.5,
+            )
+        },
+      ],
+      [
+        'work',
+        async (page) => {
+          await page.locator('.pw-work-card', { hasText: '修复多跳' }).click()
+          await settle(page, 'work')
+        },
+      ],
+    ]
+    for (const size of [DESK, LAPTOP, PHONE]) {
+      const page = await open(shown.owner, hashOf.doc(space(), docId()), 'zh-CN', size)
+      for (const [kind, look] of see) {
+        await look(page)
+        await settle(page, kind)
+        // The drawer is not there until it is asked for.
+        expect(await page.locator('.pw-drawer').count()).toBe(0)
+        expect(await fits(page), `${kind} at ${size.width}`).toBe(true)
+      }
+      if (size === PHONE) {
+        // One column. The resource column is drawn over the page when asked
+        // for, and goes away when the person goes somewhere.
+        await watching(page.locator('.pw-menu')).toBeVisible()
+        await watching(page.locator('.pw-column')).toBeHidden()
+        await page.locator('[data-pw-menu-toggle]').click()
+        await watching(page.locator('.pw-column')).toBeVisible()
+        await page.locator('[data-pw-tool="inbox"]').click()
+        await settle(page, 'inbox')
+        await watching(page.locator('.pw-column')).toBeHidden()
+      } else {
+        // The drawer opens beside the page, and shuts again.
+        await page.locator('[data-pw-open-drawer]').click()
+        await watching(page.locator('.pw-drawer')).toBeVisible()
+        await watching(page.locator('.pw-drawer-body')).toBeVisible()
+        await page.locator('.pw-drawer-head button').click()
+        await watching(page.locator('.pw-drawer')).toHaveCount(0)
+      }
+      await picture(page, `02-${size.width}`)
+      await page.close()
+    }
+  }, 120_000)
+
+  it('lets two people write one document at once, and decides suggestions (TC-UI-03)', async () => {
+    const uri = await freshDoc('一起写的页面', '第一段。\n\n第二段。\n\n第三段。')
+    const hash = `#/space/${space()}/doc/${idOf(uri)}`
+    const nick = await open(shown.owner, hash)
+    const alex = await open(shown.peer, hash)
+    await Promise.all([live(nick), live(alex)])
+
+    // What one writes, the other reads, with nobody asking.
+    await writeAtEnd(alex, 'Alex 补的一句。')
+    await watching(nick.locator('.ProseMirror')).toContainText('Alex 补的一句。', IN_A_MOMENT)
+    await writeAtEnd(nick, 'Nick 补的一句。')
+    await watching(alex.locator('.ProseMirror')).toContainText('Nick 补的一句。', IN_A_MOMENT)
+    // The host keeps what was typed a moment after it is typed, and numbers it.
+    const kept = (): Promise<string> =>
+      run(shown.owner, uri, 'doc.read').then((answer) => said(answer, 'body_markdown'))
+    await expect.poll(kept, IN_A_MOMENT).toContain('Alex 补的一句。')
+    await expect.poll(kept, IN_A_MOMENT).toContain('Nick 补的一句。')
+
+    // A suggestion the host pushes into the document: what is there in red,
+    // what would be there in green.
+    const third = await blockBefore(uri, '第三段。')
+    await run(shown.peer, uri, 'doc.patch_blocks', {
+      mode: 'suggestion',
+      ops: [{ op: 'replace', block_id: third.id, markdown: '改写后的第三段。' }],
+      expected_version: third.version,
+    })
+    const card = nick.locator('[data-pw-suggestion]').first()
+    await card.waitFor(IN_A_MOMENT)
+    await watching(card.locator('[data-pw-diff="del"]')).toContainText('第三段。')
+    await watching(card.locator('[data-pw-diff="add"]')).toContainText('改写后的第三段。')
+    await picture(nick, '03-suggestion')
+    // Nick takes it: the text is fixed on both sides at once.
+    await card.locator('[data-pw-decide="accept"]').click()
+    for (const page of [nick, alex])
+      await watching(page.locator('.ProseMirror')).toContainText('改写后的第三段。', IN_A_MOMENT)
+    await watching(nick.locator('[data-pw-suggestion]')).toHaveCount(0, IN_A_MOMENT)
+
+    // Alex is asked about a second one, and turns it down: the text stays as it was.
+    const again = await blockBefore(uri, '改写后的第三段。')
+    await run(shown.peer, uri, 'doc.patch_blocks', {
+      mode: 'suggestion',
+      ops: [{ op: 'replace', block_id: again.id, markdown: '不该出现的一句。' }],
+      expected_version: again.version,
+    })
+    const refused = alex.locator('[data-pw-suggestion]').first()
+    await refused.waitFor(IN_A_MOMENT)
+    await refused.locator('[data-pw-decide="reject"]').click()
+    for (const page of [nick, alex])
+      await watching(page.locator('[data-pw-suggestion]')).toHaveCount(0, IN_A_MOMENT)
+    for (const page of [nick, alex]) {
+      const text = await page.locator('.ProseMirror').innerText()
+      expect(text).toContain('改写后的第三段。')
+      expect(text).not.toContain('不该出现的一句。')
+    }
+  }, 90_000)
+
+  it("writes a piece of work's body where it is shown, and closes it by a decision (TC-UI-05)", async () => {
+    const made = await freshWork('发布前检查')
+    await run(shown.owner, made.uri, 'work.progress.upsert', {
+      title: '检查清单',
+      status: 'in_progress',
+      step: { label: '核对依赖', status: 'completed' },
+    })
+    await link(made.uri, shown.filled.pageUri, '按这份规范检查')
+    await run(shown.peer, made.uri, 'proposal.create', {
+      title: '关闭发布前检查',
+      summary: '都核对过了。',
+      actions: [{ type: 'work.transition', item_uri: made.uri, status: 'done' }],
+      reviewer_ids: [shown.owner.account_id],
+    })
+
+    const page = await open(shown.owner, hashOf.work(space(), made.item_id))
+    await settle(page, 'work')
+    // The body is written on this page, and is no page of the Space's own.
+    const body = said(
+      (await run(shown.owner, made.uri, 'work.read'))['frontmatter'] as Word,
+      'body_doc',
+    )
+    const tree = await run(shown.owner, `space:${space()}`, 'space.tree')
+    expect((tree['pages'] as Word[]).map((one) => one['uri'])).not.toContain(body)
+    await live(page)
+    await writeAtEnd(page, '\n\n发布之前要先核对依赖。')
+    await expect
+      .poll(
+        () => run(shown.owner, body, 'doc.read').then((answer) => said(answer, 'body_markdown')),
+        IN_A_MOMENT,
+      )
+      .toContain('发布之前要先核对依赖。')
+
+    // The decision is asked at the top of the page. Taken there, the work is done.
+    const asking = page.locator('[data-pw-approval]').first()
+    await asking.waitFor(IN_A_MOMENT)
+    await watching(asking).toContainText('关闭发布前检查')
+    await asking.locator('[data-pw-decision="approve"]').click()
+    await expect.poll(() => statusOf(made.uri), IN_A_MOMENT).toBe('done')
+    await watching(page.locator('[data-pw-approval]')).toHaveCount(0, IN_A_MOMENT)
+    const done = await page
+      .locator('.pw-item-props select[data-pw-change="status"] option[value="done"]')
+      .innerText()
+    await watching(page.locator('.pw-item-head .pw-chip').first()).toHaveText(done, IN_A_MOMENT)
+    await picture(page, '05-work-done')
+
+    // The document it is linked to is a card on the page, and the card goes to it.
+    await cardOf(page, shown.filled.pageUri).locator('.pw-card-body').click()
+    await settle(page, 'doc')
+    expect(await page.locator('[data-pw-page="doc"]').getAttribute('data-pw-uri')).toBe(
+      shown.filled.pageUri,
+    )
+
+    // The progress is in the drawer, and is told of a further step while it is open.
+    await page.goBack()
+    await settle(page, 'work')
+    await page.locator('[data-pw-open-drawer]').click()
+    await watching(page.locator('[data-pw-progress]')).toContainText('核对依赖')
+    await run(shown.owner, made.uri, 'work.progress.upsert', {
+      title: '检查清单',
+      status: 'completed',
+      step: { label: '签字确认', status: 'completed' },
+    })
+    await watching(page.locator('[data-pw-progress]')).toContainText('签字确认', IN_A_MOMENT)
+  }, 90_000)
+
+  it('moves work by dropping it, seen at once on another page (TC-UI-06)', async () => {
+    const made = await freshWork('拖到另一列')
+    const hash = hashOf.board(space(), projectId())
+    const nick = await open(shown.owner, hash)
+    const alex = await open(shown.peer, hash)
+    await Promise.all([settle(nick, 'board'), settle(alex, 'board')])
+    await nick.locator('.pw-work-card').first().waitFor()
+
+    // The same work in four layouts.
+    expect((await nick.locator('.pw-work-card-top').allInnerTexts()).join(' ')).toContain('CORE-1')
+    for (const layout of ['list', 'table', 'timeline', 'board']) {
+      await nick.locator(`[data-pw-layout-pick="${layout}"]`).click()
+      await watching(nick.locator(`[data-pw-layout="${layout}"]`)).toBeVisible()
+    }
+
+    // Dropped on another column, as a person drops it.
+    const inColumn = (page: Page, column: string): ReturnType<Page['locator']> =>
+      page.locator(`[data-pw-column="${column}"] .pw-work-card[data-pw-uri="${made.uri}"]`)
+    await watching(inColumn(nick, 'backlog')).toBeVisible()
+    const transfer = await nick.evaluateHandle(() => new DataTransfer())
+    await inColumn(nick, 'backlog').dispatchEvent('dragstart', { dataTransfer: transfer })
+    const column = nick.locator('[data-pw-column="todo"]')
+    await column.dispatchEvent('dragover', { dataTransfer: transfer })
+    const dropped = Date.now()
+    await column.dispatchEvent('drop', { dataTransfer: transfer })
+    // The other page sees it without being asked.
+    await inColumn(alex, 'todo').waitFor(IN_A_MOMENT)
+    expect(Date.now() - dropped, 'the other page saw it after').toBeLessThan(1500)
+    expect(await statusOf(made.uri)).toBe('todo')
+    await picture(alex, '06-dropped')
+
+    // It is where it was put when the page is opened again, and in the same order.
+    const order = async (): Promise<string[]> => {
+      await alex.locator('[data-pw-layout-pick="list"]').click()
+      return alex.locator('.pw-row-key').allInnerTexts()
+    }
+    await alex.reload()
+    await settle(alex, 'board')
+    await watching(inColumn(alex, 'todo')).toBeVisible()
+    const before = await order()
+    expect(before).toContain(made.key)
+    await alex.reload()
+    await settle(alex, 'board')
+    expect(await order()).toEqual(before)
+
+    // A view is saved with what it shows, and shows it again on a page opened anew.
+    await alex.locator('.pw-toolbar input[type="checkbox"]').check()
+    await alex.locator('[data-pw-save-view]').click()
+    await alex.locator('.pw-toolbar input:not([type="checkbox"])').fill('我的')
+    await alex.locator('.pw-toolbar form button[type="submit"]').click()
+    await watching(alex.locator('[data-pw-view]', { hasText: '我的' })).toBeVisible()
+    await alex.reload()
+    await settle(alex, 'board')
+    await alex.locator('[data-pw-view]', { hasText: '我的' }).click()
+    await watching(alex.locator('.pw-toolbar input[type="checkbox"]')).toBeChecked()
+  }, 90_000)
+
+  it('shows a card to whoever may open it, and says only that there is one to whoever may not (TC-UI-07)', async () => {
+    const sam = await shown.host.account('sam')
+    await join(sam)
+    // A page only the owner may read, linked from a piece of work.
+    const kept = await freshDoc('只有主人能看', '不外传。\n')
+    await run(shown.owner, `space:${space()}`, 'space.grant.set', {
+      object_uri: kept,
+      principal_type: 'account',
+      principal_id: shown.owner.account_id,
+      permission: 'admin',
+      override_mode: 'restrict',
+    })
+    const made = await freshWork('带着一张受限卡片')
+    await link(made.uri, kept, '')
+
+    const nick = await open(shown.owner, hashOf.work(space(), made.item_id))
+    await settle(nick, 'work')
+    await watching(cardOf(nick, kept)).toHaveAttribute('data-pw-card', 'ok')
+    await watching(cardOf(nick, kept).locator('.pw-card-title')).toHaveText('只有主人能看')
+
+    // The member who may not read it is not told of the link at all: the host
+    // leaves such a link out, and no card that would name it ever comes.
+    const theirs = await open(sam, hashOf.work(space(), made.item_id))
+    await settle(theirs, 'work')
+    await watching(cardOf(theirs, kept)).toHaveCount(0)
+    expect(await theirs.locator('.pw-main').innerText()).not.toContain('只有主人能看')
+    await watching(theirs.locator('.pw-tree-row', { hasText: '只有主人能看' })).toHaveCount(0)
+    // Asked about the page itself, the host says only that it may not be seen.
+    const asked = await shown.host.call('POST', '/platform/v1/objects/resolve-cards', {
+      token: await shown.host.token(sam),
+      json: { uris: [kept] },
+    })
+    expect(asked.body).toMatchObject({ cards: [{ object_uri: kept, state: 'forbidden' }] })
+    expect(JSON.stringify(asked.body)).not.toContain('只有主人能看')
+
+    // The drawer's two tabs are one panel at a time.
+    await theirs.locator('[data-pw-open-drawer]').click()
+    await watching(theirs.locator('[data-pw-drawer-tab]')).toHaveCount(2)
+    for (const tab of ['discussion', 'backrefs']) {
+      await theirs.locator(`[data-pw-drawer-tab="${tab}"]`).click()
+      await watching(theirs.locator('[data-pw-drawer-panel]')).toHaveCount(1)
+      await watching(theirs.locator('[data-pw-drawer-panel]')).toHaveAttribute(
+        'data-pw-drawer-panel',
+        tab,
+      )
+      expect(
+        await theirs.locator(`[data-pw-drawer-tab="${tab}"]`).getAttribute('aria-selected'),
+      ).toBe('true')
+    }
+    await picture(theirs, '07-locked')
+  }, 90_000)
+
+  it('brings the notices together, reads them as read, and decides one (TC-UI-08)', async () => {
+    const made = await freshWork('等一个人点头')
+    const proposal = await run(shown.peer, made.uri, 'proposal.create', {
+      title: '把这件事挪到待办',
+      summary: '可以先排进去。',
+      actions: [{ type: 'work.transition', item_uri: made.uri, status: 'todo' }],
+      reviewer_ids: [shown.owner.account_id],
+    })
+    const proposalUri = `proposal:${space()}:${said(proposal, 'proposal_id')}`
+    const token = await shown.host.token(shown.owner)
+    const inbox = async (): Promise<Word> =>
+      (await shown.host.call('GET', '/platform/v1/inbox?limit=200', { token })).body as Word
+    const unread = async (): Promise<number> => Number(((await inbox())['unread'] as Word)['total'])
+
+    const page = await open(shown.owner, hashOf.overview(space()))
+    await settle(page, 'overview')
+    const badge = page.locator('[data-pw-tool="inbox"] .pw-badge')
+    const before = await unread()
+    expect(before).toBeGreaterThan(0)
+    await watching(badge).toHaveText(String(before), IN_A_MOMENT)
+
+    await page.locator('[data-pw-tool="inbox"]').click()
+    await settle(page, 'inbox')
+    // Each filter shows the notices of its category, as many as the host has.
+    const all = (await inbox())['items'] as Word[]
+    for (const category of ['approval', 'assign_mention', 'invite_system']) {
+      await page.locator(`[data-pw-inbox-filter="${category}"]`).click()
+      expect(await page.locator('[data-pw-inbox-id]').count(), category).toBe(
+        all.filter((one) => one['category'] === category).length,
+      )
+    }
+    // The notice of the decision is under the filter that waits for one.
+    await page.locator('[data-pw-inbox-filter="approval"]').click()
+    const noticeId = said(
+      all.find((one) => (one['payload'] as Word | undefined)?.['proposal_uri'] === proposalUri) ??
+        {},
+      'inbox_id',
+    )
+    const notice = page.locator(`[data-pw-inbox-id="${noticeId}"]`)
+    await watching(notice).toHaveAttribute('data-pw-read', 'false')
+    // Opened, it is read: here, and the count beside it says so.
+    await notice.locator('.pw-notice-body').click()
+    await watching(notice).toHaveAttribute('data-pw-read', 'true', IN_A_MOMENT)
+    await watching(badge).toHaveText(String(before - 1), IN_A_MOMENT)
+    expect(await unread()).toBe(before - 1)
+    // Decided from the preview: the proposal is closed, and the work has moved.
+    await page.locator('[data-pw-decision="approve"]').click()
+    await expect.poll(() => statusOf(made.uri), IN_A_MOMENT).toBe('todo')
+    await watching(page.locator('[data-pw-preview]')).toHaveCount(0, IN_A_MOMENT)
+    await picture(page, '08-inbox')
+  }, 90_000)
+
+  it('shows the Space as a Tag sees it, and hides what only an administrator has (TC-UI-10)', async () => {
+    // A second chat, for a second Tag, as a Space's governance makes them.
+    const { host } = shown.host
+    const node = host.node_id
+    const govern = (action: string, params: Record<string, unknown>): Promise<unknown> =>
+      host.rooms.action({
+        room_id: space(),
+        host_node_id: node,
+        actor: shown.owner.account_id,
+        action,
+        params,
+      })
+    await govern('space.tag.create', { tag_id: 'backend', name: '后端', color: '#33AA66' })
+    await govern('space.room.create', {
+      room_id: 'backend-sync',
+      host_node_id: node,
+      kind: 'group',
+      name: '后端同步',
+      access_tags: ['backend'],
+      tag_match_mode: 'any',
+    })
+    await host.rooms.create({
+      kind: 'group',
+      room_id: 'backend-sync',
+      name: '后端同步',
+      actor: shown.owner.account_id,
+      parent_space: { room_id: space(), host_node_id: node },
+    })
+
+    const nick = await open(shown.owner, hashOf.overview(space()))
+    await settle(nick, 'overview')
+    const tile = (page: Page, name: string): ReturnType<Page['locator']> =>
+      page.locator('.pw-tile .pw-tile-title', { hasText: name })
+    for (const name of ['设计评审', '后端同步', 'im-proto 网络规范', '多跳中继', 'Core', 'specs'])
+      await watching(tile(nick, name), name).toHaveCount(1)
+    // As the 前端 Tag sees it: its chat is there and the other Tag's is not;
+    // the other three modules still are.
+    await nick.locator('.pw-head select').selectOption('frontend')
+    await watching(tile(nick, '后端同步')).toHaveCount(0)
+    for (const name of ['设计评审', 'im-proto 网络规范', 'Core', 'specs'])
+      await watching(tile(nick, name), name).toHaveCount(1)
+    await watching(nick.locator('[data-pw-open-tags]')).toHaveCount(1)
+    await picture(nick, '10-preview')
+
+    // A member who is not an administrator has no Tag management at all.
+    const sam = await shown.host.account('sam')
+    await join(sam)
+    const member = await open(sam, hashOf.overview(space()))
+    await settle(member, 'overview')
+    await watching(member.locator('[data-pw-open-tags]')).toHaveCount(0)
+    expect(await read(member)).not.toContain('Tag 管理')
+  }, 90_000)
+
+  it('says whose it is in the open, and shows a person and a partner the same way (TC-UI-11)', async () => {
+    const domain = shown.host.domain
+    // On every page of the Space: kept by a host, and said to be — and never
+    // said to be what it is not.
+    const page = await open(shown.owner, hashOf.overview(space()))
+    for (const [kind, hash] of [
+      ['overview', hashOf.overview(space())],
+      ['doc', hashOf.doc(space(), docId())],
+      ['board', hashOf.board(space(), projectId())],
+      ['work', hashOf.work(space(), itemId())],
+      ['drive', hashOf.drive(space())],
+    ] as const) {
+      await page.goto(await pageFor(shown, shown.owner, hash))
+      await settle(page, kind)
+      await watching(page.locator('.pw-head .pw-trust')).toContainText(`Host: ${domain}`)
+      expect(await read(page)).not.toContain('E2EE')
+    }
+
+    // The partner is in the Space, and says something under a piece of work;
+    // so does the person.
+    await join(shown.partner)
+    const made = await freshWork('人和搭档一起看')
+    await run(shown.partner, made.uri, 'work.comment', { text: '这一步我来。' })
+    await run(shown.owner, made.uri, 'work.comment', { text: '好，我来核对。' })
+    await page.goto(await pageFor(shown, shown.owner, hashOf.work(space(), made.item_id)))
+    await settle(page, 'work')
+    await page.locator('[data-pw-open-discussion]').click()
+    await watching(page.locator('[data-pw-comment]')).toHaveCount(2, IN_A_MOMENT)
+    // The same shape for both — every element, its class, its line, its
+    // corner, its shadow — ...
+    const shape = (): Promise<string[]> =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('[data-pw-comment]')].map((comment) =>
+          [...comment.querySelectorAll('*')]
+            .map((one) => {
+              const style = getComputedStyle(one)
+              return [
+                one.tagName,
+                one.className,
+                style.border,
+                style.outline,
+                style.boxShadow,
+                style.borderRadius,
+                style.fontWeight,
+                style.textDecoration,
+              ].join('~')
+            })
+            .join('|'),
+        ),
+      )
+    const [person, partner] = await shape()
+    expect(person).toBe(partner)
+    expect(
+      (await page.locator('[data-pw-comment] .pw-comment-who').allInnerTexts()).sort(),
+    ).toEqual(['coworker', 'nick'])
+    // ... and no mark anywhere in the page that would tell the two apart.
+    const html = await page.content()
+    expect(html).not.toMatch(/robot|android|🤖|\bAI\b|机器人/i)
+    expect(html).not.toMatch(/data-pw-kind|data-pw-account-kind|pw-is-agent|pw-kind-agent/)
+    await picture(page, '11-equal')
+  }, 90_000)
+
+  it('reads in both languages, and leaves no word as a key (TC-UI-12)', async () => {
+    const pages: [string, string][] = [
+      ['overview', hashOf.overview(space())],
+      ['doc', hashOf.doc(space(), docId())],
+      ['board', hashOf.board(space(), projectId())],
+      ['work', hashOf.work(space(), itemId())],
+      ['drive', hashOf.drive(space())],
+      ['inbox', hashOf.inbox()],
+      ['settings', hashOf.settings()],
+    ]
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const page = await open(shown.owner, pages[0]![1], locale)
+      for (const [kind, hash] of pages) {
+        await page.evaluate((to) => {
+          location.hash = to
+        }, hash)
+        await settle(page, kind)
+        const read = await page.evaluate(() => document.body.innerText)
+        // No word left as a key, and no placeholder left unfilled.
+        expect(read, `${locale} at ${kind}`).not.toMatch(/platform\.ui\.|\{\{/)
+        // The language is the one asked for, on every page.
+        expect(read.includes('统一收件箱'), `${locale} at ${kind}`).toBe(locale === 'zh-CN')
+        expect(read.includes('Inbox'), `${locale} at ${kind}`).toBe(locale === 'en')
+        expect(await fits(page), `${kind} in ${locale}`).toBe(true)
+      }
+      // Handles keep what they are, in both.
+      expect(await read(page)).toContain(`${shown.owner.handle}@${shown.owner.home_domain}`)
+      await picture(page, `12-${locale}`)
+    }
+  }, 120_000)
+})

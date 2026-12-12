@@ -21,6 +21,7 @@
 import { mkdir } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import path from 'node:path'
 import { getLogger } from '@coworker/core'
 import { createImRuntime, type ImRuntime } from '@coworker/core'
 import {
@@ -33,6 +34,7 @@ import type { SafeOutboundPolicy } from '@coworker/platform-core/oauth-client'
 import {
   followSpaceLifecycle,
   LocalActors,
+  migrationHostOf,
   nodeSpaces,
   openPublicPlatform,
   recordProviders,
@@ -151,6 +153,12 @@ async function openHost(config: ServerConfig): Promise<Opened> {
       openSpace: node.openSpace,
       governSpace: node.governSpace,
       listSpaces: node.listSpaces,
+      // A Space moves from this host, and to it. A bundle is kept under the data directory while it is read or written.
+      migration: {
+        stageDir: path.join(config.dataDir, 'moves'),
+        publicUrl: config.publicUrl,
+        ...migrationHostOf({ rooms: runtime.rooms, node_id: runtime.identity.node_id }, node),
+      },
       // Ready is the store answering, and `im-proto` able to say how it is.
       ready: async () => {
         await store.db.get('SELECT 1')
@@ -161,7 +169,12 @@ async function openHost(config: ServerConfig): Promise<Opened> {
       beside: (app: Hono) => {
         app.use('*', requestIdMiddleware())
         mountFederation(app, runtime)
-        if (config.webDir) mountWebClient(app, { dir: config.webDir, origin: config.publicUrl })
+        if (config.webDir)
+          mountWebClient(app, {
+            dir: config.webDir,
+            origin: config.publicUrl,
+            clientId: config.webClient.client_id,
+          })
         else mountLanding(app)
       },
     })

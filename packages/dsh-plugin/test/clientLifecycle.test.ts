@@ -21,9 +21,15 @@ interface HarnessOptions {
   results?: (WireResult | Error)[]
   activePanelId?: string | null
   throwingDisposer?: string
+  panels?: readonly string[]
 }
 
-function harness({ results = [ok], activePanelId = null, throwingDisposer }: HarnessOptions = {}) {
+function harness({
+  results = [ok],
+  activePanelId = null,
+  throwingDisposer,
+  panels,
+}: HarnessOptions = {}) {
   const entries = new Map<string, string>()
   const panelCalls: (string | null)[] = []
   const resetListeners: (() => void)[] = []
@@ -39,6 +45,7 @@ function harness({ results = [ok], activePanelId = null, throwingDisposer }: Har
   }
   const lifecycle = createSurfaceLifecycle({
     panelId: PANEL,
+    panels,
     slots: {
       inject(_name, setup) {
         const remove = setup()
@@ -79,6 +86,26 @@ it('registers the main, sidebar and bundle config slots on creation', async () =
   const state = harness()
   await state.flush(1)
   expect([...state.entries.keys()].sort()).toEqual([CONFIG, ...SURFACES].sort())
+})
+
+it('resets whichever of its panels is selected when it is torn down, and nobody else’s', async () => {
+  const SPACES = 'coworker-platform'
+  for (const activePanelId of [PANEL, SPACES]) {
+    const state = harness({ activePanelId, panels: [PANEL, SPACES] })
+    await state.flush(1)
+    state.teardowns[0]!()
+    expect(state.panelCalls, activePanelId).toEqual([null])
+  }
+  // A panel that is not the plugin's is left selected.
+  const other = harness({ activePanelId: 'somebody-else', panels: [PANEL, SPACES] })
+  await other.flush(1)
+  other.teardowns[0]!()
+  expect(other.panelCalls).toEqual([])
+  // Named only one panel, it resets only that one.
+  const single = harness({ activePanelId: SPACES })
+  await single.flush(1)
+  single.teardowns[0]!()
+  expect(single.panelCalls).toEqual([])
 })
 
 it('the effect teardown unregisters every slot, resets the panel and stops probing', async () => {

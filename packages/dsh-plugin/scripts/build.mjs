@@ -121,6 +121,11 @@ try {
       path.join(workspace, 'packages/ui/THIRD_PARTY_NOTICES.md'),
       path.join(bundle, 'THIRD_PARTY_NOTICES.md'),
     ),
+    // What the platform's panel is built of, under its own licence note, beside the interface's.
+    copyFile(
+      path.join(workspace, 'packages/platform-ui/THIRD_PARTY_NOTICES.md'),
+      path.join(bundle, 'THIRD_PARTY_NOTICES.platform-ui.md'),
+    ),
     ...['cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'README.md'].map((file) =>
       copyFile(path.join(root, file), path.join(bundle, file)),
     ),

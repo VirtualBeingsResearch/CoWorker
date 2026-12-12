@@ -1,0 +1,125 @@
+/*
+ * What a page shows of other things: a card for each address it names, as
+ * the host answers it for this account — in full for what the account may
+ * read, and a lock and nothing else for what it may not.
+ */
+import type { ReactNode } from 'react'
+import { parseUri } from '../client/uri.js'
+import { tr } from '../strings.js'
+import type { ObjectCardView } from '../types.js'
+import { Chip, Failure, Skeleton } from './atoms.js'
+import { Board, Chat, Doc, Folder, Lock } from './icons.js'
+import { stateName } from './labels.js'
+import { useFollow } from './shell.js'
+import { useLoad, useSurface } from './surface.js'
+
+const markOf = (uri: string): ReactNode => {
+  const address = parseUri(uri)
+  if (!address) return <Doc />
+  switch (address.kind === 'object' ? address.module : address.kind) {
+    case 'doc':
+      return <Doc />
+    case 'work':
+    case 'project':
+      return <Board />
+    case 'drive':
+      return <Folder />
+    case 'im':
+      return <Chat />
+    case 'proposal':
+      return <Lock />
+    default:
+      return <Doc />
+  }
+}
+
+const toneOf = (tone: string | undefined): 'success' | 'warn' | 'neutral' =>
+  tone === 'success' ? 'success' : tone === 'warn' ? 'warn' : 'neutral'
+
+/**
+ * The card of one address, as the host answered it for this account. For
+ * what the account may read, everything the host said; for what it may not,
+ * that there is something and not one word of what — not its title, not its
+ * kind, not what would be done with it.
+ */
+export function ObjectCard({
+  uri,
+  card,
+  go,
+}: {
+  uri: string
+  /** `undefined` when the host said nothing of the address. */
+  card?: ObjectCardView
+  /** Opens what the card names. Absent where the card is only shown. */
+  go?: (uri: string) => void
+}) {
+  const readable = card?.state === 'ok'
+  return (
+    <li className="pw-card" data-pw-card={card?.state ?? 'missing'}>
+      <span className="pw-card-mark">{readable ? markOf(uri) : <Lock />}</span>
+      {readable ? (
+        <button type="button" className="pw-card-body" onClick={() => go?.(uri)} data-pw-uri={uri}>
+          <span className="pw-card-title">{card.title || tr('platform.ui.common.untitled')}</span>
+          {card.subtitle && (
+            <span className="pw-muted pw-card-subtitle">{plain(card.subtitle)}</span>
+          )}
+          {(card.badges?.length || card.status) && (
+            <span className="pw-card-chips">
+              {card.status && (
+                <Chip tone={toneOf(card.status.tone)}>{stateName(card.status.label)}</Chip>
+              )}
+              {card.badges?.map((badge) => (
+                <Chip key={badge}>{stateName(badge)}</Chip>
+              ))}
+            </span>
+          )}
+        </button>
+      ) : (
+        <span className="pw-card-body pw-card-locked" data-pw-uri={uri}>
+          <span className="pw-card-title">
+            {card?.state === 'forbidden'
+              ? tr('platform.ui.card.forbidden')
+              : tr('platform.ui.card.missing')}
+          </span>
+        </span>
+      )}
+    </li>
+  )
+}
+
+/** Cards for addresses, asked of the host for this account. */
+export function ObjectCards({ uris, compact }: { uris: string[]; compact?: boolean }) {
+  const { client } = useSurface()
+  const follow = useFollow()
+  const spaceId = parseUri(uris[0] ?? '')?.space_id ?? ''
+  const unique = [...new Set(uris)]
+  const cards = useLoad(spaceId, `cards:${unique.join(',')}`, () => client.cards(unique))
+  if (unique.length === 0) return null
+  return (
+    <ul className={`pw-cards${compact ? ' pw-cards-compact' : ''}`} data-pw-cards>
+      {cards.status === 'loading' && <Skeleton rows={Math.min(3, unique.length)} />}
+      {cards.status === 'failed' && <Failure failure={cards.failure} again={cards.again} />}
+      {cards.status === 'ready' &&
+        unique.map((uri) => (
+          <ObjectCard
+            key={uri}
+            uri={uri}
+            card={cards.data.find((one) => one.object_uri === uri)}
+            go={follow}
+          />
+        ))}
+    </ul>
+  )
+}
+
+/** The first line of a piece of markdown, as words: for a card's subtitle, and nowhere else. */
+const plain = (markdown: string): string =>
+  markdown
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^#+\s*/, '')
+        .replace(/[*_`>]/g, '')
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1'),
+    )
+    .find((line) => line.trim() && !line.startsWith('<!--')) ?? ''

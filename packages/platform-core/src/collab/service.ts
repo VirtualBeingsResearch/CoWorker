@@ -305,9 +305,14 @@ export class DocService {
 
   /** What an account may do with a document over a live connection. */
   async accessOf(actor: ActorContext, record: RecordOf): Promise<DocAccess> {
+    // Asked of `view` first: it is what every connection needs, and a Space that has moved, or is not
+    // here yet, refuses even that (see `effectivePermissions`).
+    if (!(await this.may(actor, record, 'view'))) return 'none'
+    // A Space that is moving out is read here by everyone, until the move is given up or is over.
+    if ((await this.ctx.spaces.space(record.space_id))?.moving?.state === 'leaving') return 'read'
     if (await this.may(actor, record, 'edit')) return 'edit'
     if (await this.may(actor, record, 'suggest')) return 'suggest'
-    return (await this.may(actor, record, 'view')) ? 'read' : 'none'
+    return 'read'
   }
 
   private async require(docId: string): Promise<DocumentRecord> {
@@ -837,6 +842,19 @@ export class DocService {
       this.settings.debounceMs,
     )
     frame.timer.unref?.()
+  }
+
+  /**
+   * Keeps everything an editor wrote to the documents of a Space, now. It is
+   * asked before the Space is read for a move, so that nothing written to it
+   * is left out of what moves; a document that cannot be kept refuses.
+   */
+  async settle(spaceId: string): Promise<void> {
+    for (const docId of [...this.frames.keys()]) {
+      const found = await this.ctx.repos.docs.getDocument(docId)
+      if (found?.space_id !== spaceId) continue
+      await this.withDoc(docId, (frame) => this.keep(frame))
+    }
   }
 
   /** Keeps what an editor wrote to a document, now. */

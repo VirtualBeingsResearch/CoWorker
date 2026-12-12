@@ -1,0 +1,413 @@
+/*
+ * What is asked for in front of everything else: who else may see or change a
+ * thing, a new piece of work, and a change asked of somebody else to approve.
+ */
+import { useMemo, useState } from 'react'
+import type { PlatformFailure } from '../client/protocol.js'
+import { spaceUri } from '../client/uri.js'
+import { tr } from '../strings.js'
+import type { GrantView, MemberView, ProposalView, SpaceInfoView } from '../types.js'
+import { Avatar, Button, Chip, Dialog, Failure, Field, Spinner } from './atoms.js'
+import { Copy } from './icons.js'
+import { useLoad, useNames, useSurface } from './surface.js'
+
+const LEVELS = ['view', 'comment', 'suggest', 'edit', 'approve', 'admin'] as const
+type Level = (typeof LEVELS)[number]
+
+const levelName = (level: string): string => {
+  const known = LEVELS.find((one) => one === level)
+  return known ? tr(`platform.ui.share.level.${known}`) : level
+}
+
+/** Says why something was not done, in the host's words when it has some. */
+export const NotDone = ({ failure }: { failure: PlatformFailure | Error | null }) =>
+  failure ? (
+    <p className="pw-error" role="alert">
+      {failure instanceof Error ? failure.message : String(failure)}
+    </p>
+  ) : null
+
+/**
+ * Who may do what with one thing. A Space's members have, between them, what
+ * the Space and their Tags give them; a grant says more or less for one of
+ * them, on one thing.
+ */
+export function ShareDialog({ uri, close }: { uri: string; close: () => void }) {
+  const { client, space, nameOf } = useSurface()
+  const spaceId = space?.space_id ?? ''
+  const target = spaceUri(spaceId)
+  const grants = useLoad(spaceId, `grants:${uri}`, async () => ({
+    all: (await client.run<{ grants: GrantView[] }>(target, 'space.grant.list')).grants,
+    info: await client.run<SpaceInfoView>(target, 'space.info'),
+    members: await client
+      .run<{ members: (MemberView & { display_name?: string; handle?: string })[] }>(
+        target,
+        'space.members.list',
+      )
+      .then(
+        (answer) => answer.members,
+        () => [],
+      ),
+  }))
+  const mine =
+    grants.status === 'ready' ? grants.data.all.filter((grant) => grant.object_uri === uri) : []
+  const name = useNames(
+    spaceId,
+    mine.map((grant) => (grant.principal_type === 'account' ? grant.principal_id : null)),
+  )
+  const [who, setWho] = useState('')
+  const [level, setLevel] = useState<Level>('view')
+  const [failure, setFailure] = useState<PlatformFailure | Error | null>(null)
+  const [copied, setCopied] = useState(false)
+  const options = useMemo(() => {
+    if (grants.status !== 'ready') return []
+    const { info, members } = grants.data
+    return [
+      ...info.tags.map((tag) => ({
+        id: `tag:${tag.tag_id}`,
+        type: 'tag' as const,
+        label: `#${tag.name}`,
+      })),
+      ...members.map((member) => ({
+        id: `account:${member.account_id}`,
+        type: 'account' as const,
+        label: nameOf(member.account_id),
+      })),
+    ]
+  }, [grants, nameOf])
+
+  const give = (): void => {
+    const chosen = options.find((one) => one.id === who)
+    if (!chosen) return
+    client
+      .run(target, 'space.grant.set', {
+        object_uri: uri,
+        principal_type: chosen.type,
+        principal_id: chosen.id.slice(chosen.id.indexOf(':') + 1),
+        permission: level,
+        override_mode: 'grant',
+      })
+      .then(() => setWho(''))
+      .catch((error: unknown) =>
+        setFailure(error instanceof Error ? error : new Error(tr('platform.ui.common.notDone'))),
+      )
+  }
+
+  return (
+    <Dialog
+      title={tr('platform.ui.share.title')}
+      close={close}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            {tr('platform.ui.common.close')}
+          </Button>
+        </>
+      }
+    >
+      <section className="pw-share-link">
+        <p className="pw-muted">{tr('platform.ui.share.link')}</p>
+        <div className="pw-share-row">
+          <code className="pw-share-address">
+            {typeof location !== 'undefined' ? location.href : uri}
+          </code>
+          <Button
+            small
+            variant="default"
+            onClick={() => {
+              void navigator.clipboard?.writeText(location.href).catch(() => undefined)
+              setCopied(true)
+            }}
+          >
+            <Copy /> {copied ? tr('platform.ui.common.copied') : tr('platform.ui.share.copy')}
+          </Button>
+        </div>
+      </section>
+      <section className="pw-share-list">
+        <h3>{tr('platform.ui.share.who')}</h3>
+        {grants.status === 'loading' && <Spinner label={tr('platform.ui.common.loading')} />}
+        {grants.status === 'failed' && <Failure failure={grants.failure} again={grants.again} />}
+        {grants.status === 'ready' && mine.length === 0 && (
+          <p className="pw-muted">{tr('platform.ui.share.inherits')}</p>
+        )}
+        {mine.map((grant) => (
+          <div key={grant.grant_id} className="pw-share-grant">
+            <span className="pw-share-principal">
+              {grant.principal_type === 'account' ? (
+                <>
+                  <Avatar name={name(grant.principal_id)} id={grant.principal_id} size={20} />
+                  {name(grant.principal_id)}
+                </>
+              ) : grant.principal_type === 'tag' ? (
+                <>#{grant.principal_id}</>
+              ) : (
+                tr('platform.ui.share.anyoneWithLink')
+              )}
+            </span>
+            <Chip tone={grant.permission === 'admin' ? 'accent' : 'neutral'}>
+              {grant.override_mode === 'restrict'
+                ? tr('platform.ui.share.restricted')
+                : levelName(grant.permission)}
+            </Chip>
+          </div>
+        ))}
+        <h3>{tr('platform.ui.share.add')}</h3>
+        <div className="pw-share-row">
+          <select
+            value={who}
+            onChange={(event) => setWho(event.target.value)}
+            aria-label={tr('platform.ui.share.who')}
+          >
+            <option value="">{tr('platform.ui.share.pick')}</option>
+            {options.map((one) => (
+              <option key={one.id} value={one.id}>
+                {one.label}
+              </option>
+            ))}
+          </select>
+          <select
+            value={level}
+            onChange={(event) => setLevel(event.target.value as Level)}
+            aria-label={tr('platform.ui.share.permission')}
+          >
+            {LEVELS.map((one) => (
+              <option key={one} value={one}>
+                {levelName(one)}
+              </option>
+            ))}
+          </select>
+          <Button variant="primary" small disabled={!who} onClick={give}>
+            {tr('platform.ui.common.addSimple')}
+          </Button>
+        </div>
+        <p className="pw-muted pw-small">{tr('platform.ui.share.legend')}</p>
+      </section>
+      <NotDone failure={failure} />
+    </Dialog>
+  )
+}
+
+const WORK_TYPES = ['task', 'bug', 'story', 'test_case'] as const
+const PRIORITIES = ['p0', 'p1', 'p2', 'p3'] as const
+
+export const typeName = (type: string): string =>
+  (WORK_TYPES as readonly string[]).includes(type) ? tr(`platform.ui.work.type.${type}`) : type
+export const priorityName = (priority: string): string =>
+  (PRIORITIES as readonly string[]).includes(priority)
+    ? tr(`platform.ui.work.priority.${priority}`)
+    : priority
+
+/** A piece of work in a project. */
+export function NewWorkItem({ project, close }: { project: string; close: () => void }) {
+  const { client, go } = useSurface()
+  const [title, setTitle] = useState('')
+  const [type, setType] = useState<(typeof WORK_TYPES)[number]>('task')
+  const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>('p2')
+  const [body, setBody] = useState('')
+  const [failure, setFailure] = useState<Error | null>(null)
+  const make = (): void => {
+    client
+      .run<{ uri: string }>(project, 'work.create', {
+        title: title.trim(),
+        type,
+        priority,
+        ...(body.trim() ? { markdown: body } : {}),
+      })
+      .then((answer) => {
+        go({ view: 'work', space_id: project.split(':')[1], uri: answer.uri })
+        close()
+      })
+      .catch((error: unknown) =>
+        setFailure(error instanceof Error ? error : new Error(String(error))),
+      )
+  }
+  return (
+    <Dialog
+      title={tr('platform.ui.work.new')}
+      close={close}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            {tr('platform.ui.common.cancel')}
+          </Button>
+          <Button variant="primary" disabled={!title.trim()} onClick={make}>
+            {tr('platform.ui.common.create')}
+          </Button>
+        </>
+      }
+    >
+      <Field label={tr('platform.ui.common.title')}>
+        {(props) => (
+          <input
+            {...props}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            maxLength={300}
+            autoFocus
+          />
+        )}
+      </Field>
+      <div className="pw-form-row">
+        <Field label={tr('platform.ui.work.typeLabel')}>
+          {(props) => (
+            <select
+              {...props}
+              value={type}
+              onChange={(event) => setType(event.target.value as typeof type)}
+            >
+              {WORK_TYPES.map((one) => (
+                <option key={one} value={one}>
+                  {typeName(one)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label={tr('platform.ui.work.priorityLabel')}>
+          {(props) => (
+            <select
+              {...props}
+              value={priority}
+              onChange={(event) => setPriority(event.target.value as typeof priority)}
+            >
+              {PRIORITIES.map((one) => (
+                <option key={one} value={one}>
+                  {priorityName(one)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      </div>
+      <Field label={tr('platform.ui.work.body')} hint={tr('platform.ui.markdown')}>
+        {(props) => (
+          <textarea
+            {...props}
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+            rows={6}
+            placeholder={tr('platform.ui.work.bodyPlaceholder')}
+          />
+        )}
+      </Field>
+      <NotDone failure={failure} />
+    </Dialog>
+  )
+}
+
+/** A change for somebody else to approve, on one thing. */
+export function NewProposal({ uri, close }: { uri: string; close: () => void }) {
+  const { client, space, me } = useSurface()
+  const spaceId = space?.space_id ?? ''
+  const target = spaceUri(spaceId)
+  const item = uri.split(':')[3] ?? ''
+  const [title, setTitle] = useState('')
+  const [summary, setSummary] = useState('')
+  const [status, setStatus] = useState('done')
+  const [reviewers, setReviewers] = useState<string[]>([])
+  const members = useLoad(spaceId, 'members', () =>
+    client.run<{ members: MemberView[] }>(target, 'space.members.list').then(
+      (answer) => answer.members,
+      () => [] as MemberView[],
+    ),
+  )
+  const name = useNames(
+    spaceId,
+    (members.status === 'ready' ? members.data : []).map((member) => member.account_id),
+  )
+  const allowed = (members.status === 'ready' ? members.data : []).filter(
+    (member) => member.account_id !== me.account.account_id,
+  )
+  const [failure, setFailure] = useState<Error | null>(null)
+  const ask = (): void => {
+    client
+      .run<ProposalView>(uri, 'proposal.create', {
+        title: title.trim(),
+        ...(summary.trim() ? { summary: summary.trim() } : {}),
+        actions: [{ type: 'work.transition', item_id: item, status }],
+        reviewer_ids: reviewers,
+      })
+      .then(() => close())
+      .catch((error: unknown) =>
+        setFailure(error instanceof Error ? error : new Error(String(error))),
+      )
+  }
+  return (
+    <Dialog
+      title={tr('platform.ui.proposal.new')}
+      close={close}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            {tr('platform.ui.common.cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!title.trim() || reviewers.length === 0}
+            onClick={ask}
+          >
+            {tr('platform.ui.proposal.ask')}
+          </Button>
+        </>
+      }
+    >
+      <Field label={tr('platform.ui.common.title')}>
+        {(props) => (
+          <input
+            {...props}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            maxLength={200}
+            autoFocus
+          />
+        )}
+      </Field>
+      <Field label={tr('platform.ui.proposal.summary')}>
+        {(props) => (
+          <textarea
+            {...props}
+            value={summary}
+            onChange={(event) => setSummary(event.target.value)}
+            rows={3}
+          />
+        )}
+      </Field>
+      <Field label={tr('platform.ui.proposal.moveTo')}>
+        {(props) => (
+          <select {...props} value={status} onChange={(event) => setStatus(event.target.value)}>
+            {['in_review', 'done', 'todo', 'canceled'].map((one) => (
+              <option key={one} value={one}>
+                {tr(`platform.ui.work.status.${one}`)}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <fieldset className="pw-field">
+        <legend>{tr('platform.ui.proposal.reviewers')}</legend>
+        {members.status === 'loading' && <Spinner label={tr('platform.ui.common.loading')} />}
+        {allowed.length === 0 && members.status === 'ready' && (
+          <p className="pw-muted">{tr('platform.ui.proposal.noReviewers')}</p>
+        )}
+        {allowed.map((member) => (
+          <label key={member.account_id} className="pw-check">
+            <input
+              type="checkbox"
+              checked={reviewers.includes(member.account_id)}
+              onChange={(event) =>
+                setReviewers((before) =>
+                  event.target.checked
+                    ? [...before, member.account_id]
+                    : before.filter((id) => id !== member.account_id),
+                )
+              }
+            />
+            <Avatar name={name(member.account_id)} id={member.account_id} size={18} />{' '}
+            {name(member.account_id)}
+          </label>
+        ))}
+      </fieldset>
+      <NotDone failure={failure} />
+    </Dialog>
+  )
+}

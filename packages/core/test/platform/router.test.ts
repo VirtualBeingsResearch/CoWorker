@@ -410,6 +410,47 @@ describe('a refusal', () => {
     )
   })
 
+  it('a Space that has moved says where to ask for it, and one that is moving says why nothing was written', async () => {
+    // The host that has it now is said by its domain, which is what a person recognizes.
+    expect(
+      await refused(
+        new PlatformRefused('space_host_mismatch', 409, {
+          space_id: 'spc_1',
+          to: {
+            host_domain: 'team-b.com',
+            im_node_id: 'im_0teamb00000',
+            public_url: 'https://team-b.com',
+          },
+          from: { host_domain: 'team-a.com', im_node_id: 'im_0teama00000' },
+          moved_at: '2026-12-12T09:00:00.000Z',
+          bundle_sha256: 'a'.repeat(64),
+          receipt: 'ey.jws',
+          key: { kty: 'OKP', crv: 'Ed25519', x: '…' },
+        }),
+      ),
+    ).toBe(
+      'Not applied [error=space_host_mismatch]: obj:doc:spc_1:doc_1 is hosted by team-b.com now. Ask for it there.',
+    )
+    // Nothing else the host said — the receipt, the key, the node — is repeated to the model.
+    const said = await say(
+      routerOf(() => {
+        throw new PlatformRefused('space_host_mismatch', 409, {
+          to: { host_domain: 'team-b.com', im_node_id: 'im_0teamb00000' },
+          receipt: 'ey.jws',
+        })
+      }).router,
+      ask(TARGET, { action: 'doc.patch_blocks' }),
+    )
+    expect(said).not.toContain('ey.jws')
+    expect(said).not.toContain('im_0teamb00000')
+    // A Space that is moving is said to be readable, and not written to, until the move is over.
+    expect(
+      await refused(new PlatformRefused('space_migration_pending', 409, { space_id: 'spc_1' })),
+    ).toBe(
+      'Not applied [error=space_migration_pending]: obj:doc:spc_1:doc_1 is moving to another host, and can only be read until the move is completed or given up.',
+    )
+  })
+
   it('a Space that is only a chat says what turns it on', async () => {
     const said = await refused(
       new PlatformRefused('host_capability_unavailable', 501, {

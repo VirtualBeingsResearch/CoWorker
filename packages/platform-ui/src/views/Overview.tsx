@@ -1,0 +1,438 @@
+/*
+ * The overview of a Space: what it is, what its Tags are, what the account may
+ * reach in it across its four modules, and — for whoever administers it — its
+ * Tags and who holds them.
+ *
+ * A Tag is the one way a Space says who may reach what, so the overview can
+ * be read as a Tag would read it. What that shows is what the host says that
+ * Tag may see; nothing is worked out here.
+ */
+import { useMemo, useState } from 'react'
+import { PlatformFailure } from '../client/protocol.js'
+import { agoOf } from '../models.js'
+import { tr } from '../strings.js'
+import type { MemberView, SpaceInfoView, SpaceTreeView } from '../types.js'
+import { Avatar, Button, Chip, Empty, Failure, Skeleton, Spinner, isAState } from '../ui/atoms.js'
+import { Board, Chat, Doc, Folder, Plus } from '../ui/icons.js'
+import { HostMark, PageHead, useFollow } from '../ui/shell.js'
+import { NONE, useDrawerPanels, useLoad, useNames, useSurface } from '../ui/surface.js'
+
+const ROLES = ['owner', 'admin', 'member'] as const
+type Tag = SpaceInfoView['tags'][number]
+const role = (said: string | undefined): string =>
+  ROLES.find((one) => one === said) ? tr(`platform.ui.role.${said}`) : (said ?? '')
+
+/** What a Tag would see of a Space: for each thing, whether it is there at all and what may be done with it. */
+interface Seen {
+  uri: string
+  visible: boolean
+  permissions: string[]
+}
+
+interface Tile {
+  uri: string
+  title: string
+  kind: 'im' | 'doc' | 'work' | 'drive'
+  note?: string
+  permissions?: string[]
+}
+
+export function Overview({ spaceId }: { spaceId: string }) {
+  const { client, space, showDrawer, me } = useSurface()
+  const target = `space:${spaceId}`
+  const info = useLoad(spaceId, 'info', () => client.run<SpaceInfoView>(target, 'space.info'))
+  const tree = useLoad(spaceId, 'tree', () => client.tree(spaceId))
+  const members = useLoad(spaceId, 'members', () =>
+    client.run<{ members: MemberView[] }>(target, 'space.members.list'),
+  )
+  const [asTag, setAsTag] = useState('')
+  const preview = useLoad(spaceId, `preview:${asTag}`, () =>
+    asTag
+      ? client.run<{ entries: Seen[] }>(target, 'space.preview_by_tags', { tag_ids: [asTag] })
+      : Promise.resolve(null),
+  )
+  const follow = useFollow()
+  const isAdmin = info.status === 'ready' && ['owner', 'admin'].includes(info.data.role)
+  const tags: readonly Tag[] = info.status === 'ready' ? info.data.tags : NONE
+  const said = info.status === 'ready' ? info.data : null
+
+  const cards = useMemo(() => {
+    const held: SpaceTreeView = tree.status === 'ready' ? tree.data : emptyTree
+    const seen = new Map(
+      (preview.status === 'ready' ? (preview.data?.entries ?? []) : []).map((one) => [
+        one.uri,
+        one,
+      ]),
+    )
+    const of = (kind: 'im' | 'doc' | 'work' | 'drive') =>
+      space?.enabled_modules.includes(kind) ?? true
+    const mark = (kind: 'im' | 'doc' | 'work' | 'drive', uri: string): string[] => {
+      const entry = seen.get(uri)
+      if (!entry) return []
+      return entry.visible ? entry.permissions : ['hidden']
+    }
+    const all: Tile[] = [
+      ...(of('im')
+        ? held.rooms.map((row) => ({ uri: row.uri, title: row.name, kind: 'im' as const }))
+        : []),
+      ...(of('doc')
+        ? held.pages.map((row) => ({
+            uri: row.uri,
+            title: row.title,
+            kind: 'doc' as const,
+            note: `v${row.version} · ${agoOf(row.updated_at, Date.now(), agoWords())}`,
+          }))
+        : []),
+      ...(of('work')
+        ? held.projects.map((row) => ({
+            uri: row.uri,
+            title: row.name,
+            kind: 'work' as const,
+            note: row.project_key,
+          }))
+        : []),
+      ...(of('drive')
+        ? held.drive.map((row) => ({
+            uri: row.uri,
+            title: row.name,
+            kind: 'drive' as const,
+            note: row.kind === 'file' ? `${row.mime_type ?? ''} · ${row.version}` : '',
+          }))
+        : []),
+    ]
+    return asTag
+      ? all
+          .map((row) => ({ ...row, permissions: mark(row.kind, row.uri) }))
+          .filter((row) => seen.get(row.uri)?.visible)
+      : all.map((row) => ({ ...row, permissions: mark(row.kind, row.uri) }))
+  }, [tree, preview, asTag, space])
+
+  const own: readonly MemberView[] = members.status === 'ready' ? members.data.members : NONE
+  const name = useNames(
+    spaceId,
+    own.map((member) => member.account_id),
+  )
+  const admins = own.filter((member) => member.role === 'owner' || member.role === 'admin')
+  const mine = own.find((member) => member.account_id === me.account.account_id)
+  const shown = cards.length
+
+  useDrawerPanels(
+    useMemo(
+      () => ({
+        ...(isAdmin
+          ? {
+              backrefs: {
+                label: tr('platform.ui.overview.tagsTab'),
+                body: <TagAdmin spaceId={spaceId} tags={tags} members={own} nameOf={name} />,
+              },
+            }
+          : {}),
+        discussion: {
+          label: tr('platform.ui.overview.aboutTab'),
+          body: (
+            <div className="pw-stack">
+              <dl className="pw-facts">
+                <dt>{tr('platform.ui.overview.host')}</dt>
+                <dd>{space?.host_domain}</dd>
+                <dt>{tr('platform.ui.overview.modules')}</dt>
+                <dd>{(space?.enabled_modules ?? []).join(' · ')}</dd>
+              </dl>
+              <section>
+                <h3>{tr('platform.ui.overview.sovereignty')}</h3>
+                <dl className="pw-facts">
+                  <dt>{tr('platform.ui.overview.owner')}</dt>
+                  <dd>
+                    {own
+                      .filter((member) => member.role === 'owner')
+                      .map((member) => name(member.account_id))
+                      .join(', ') || tr('platform.ui.common.hidden')}
+                  </dd>
+                  <dt>{tr('platform.ui.overview.host')}</dt>
+                  <dd>{space?.host_domain}</dd>
+                  <dt>{tr('platform.ui.overview.members')}</dt>
+                  <dd>
+                    {said?.members_visible
+                      ? tr('platform.ui.overview.membersVisible')
+                      : tr('platform.ui.overview.membersHidden')}
+                  </dd>
+                </dl>
+              </section>
+            </div>
+          ),
+        },
+      }),
+      [isAdmin, spaceId, tags, own, name, space, info.status],
+    ),
+  )
+
+  if (info.status === 'failed' && isAState(info.failure)) return <Failure failure={info.failure} />
+  if (info.status === 'failed') return <Failure failure={info.failure} again={info.again} />
+
+  return (
+    <div className="pw-page" data-pw-page="overview">
+      <PageHead
+        crumbs={[{ label: said?.name ?? tr('platform.ui.common.loading') }]}
+        right={
+          <>
+            <Chip tone="accent">{tr('platform.ui.overview.space')}</Chip>
+            <span className="pw-head-host">
+              <HostMark domain={space?.host_domain ?? ''} />
+            </span>
+            {said && (
+              <select
+                className="pw-select"
+                aria-label={tr('platform.ui.overview.previewAs')}
+                value={asTag}
+                onChange={(event) => setAsTag(event.target.value)}
+              >
+                <option value="">{tr('platform.ui.overview.previewAll')}</option>
+                {tags.map((tag) => (
+                  <option key={tag.tag_id} value={tag.tag_id}>
+                    #{tag.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {isAdmin && (
+              <Button
+                small
+                variant="default"
+                data-pw-open-tags
+                onClick={() => showDrawer('backrefs')}
+              >
+                {tr('platform.ui.overview.tagsTab')}
+              </Button>
+            )}
+          </>
+        }
+      />
+      {info.status === 'loading' && <Skeleton rows={4} />}
+      {said && (
+        <>
+          <div className="pw-banner" role="note">
+            {tr('platform.ui.overview.banner', { name: said.name })}
+          </div>
+          <section className="pw-section" aria-label={tr('platform.ui.overview.myTags')}>
+            <h2 className="pw-section-title">{tr('platform.ui.overview.myTags')}</h2>
+            <div className="pw-pills">
+              {mine?.tag_ids.length ? (
+                mine.tag_ids.map((id) => (
+                  <span key={id} className="pw-pill" data-pw-tag={id}>
+                    #{tags.find((tag) => tag.tag_id === id)?.name ?? id}
+                  </span>
+                ))
+              ) : (
+                <span className="pw-muted">{tr('platform.ui.overview.noTags')}</span>
+              )}
+            </div>
+          </section>
+          <section className="pw-section" aria-label={tr('platform.ui.overview.reachable')}>
+            <h2 className="pw-section-title">
+              {tr('platform.ui.overview.reachable', { n: shown })}
+            </h2>
+            {preview.status === 'loading' && <Spinner label={tr('platform.ui.common.loading')} />}
+            {shown === 0 ? (
+              <Empty title={tr('platform.ui.overview.nothing')} />
+            ) : (
+              <ul className="pw-grid">
+                {cards.map((row) => (
+                  <li key={row.uri}>
+                    <button
+                      type="button"
+                      className="pw-tile"
+                      data-pw-uri={row.uri}
+                      onClick={() => follow(row.uri)}
+                    >
+                      <span className="pw-tile-mark" aria-hidden="true">
+                        {row.kind === 'im' ? (
+                          <Chat />
+                        ) : row.kind === 'doc' ? (
+                          <Doc />
+                        ) : row.kind === 'work' ? (
+                          <Board />
+                        ) : (
+                          <Folder />
+                        )}
+                      </span>
+                      <span className="pw-tile-body">
+                        <span className="pw-tile-title">
+                          {row.title || tr('platform.ui.common.untitled')}
+                        </span>
+                        <span className="pw-muted pw-tile-note">{row.note ?? ''}</span>
+                        {asTag && (
+                          <span className="pw-card-chips">
+                            {row.permissions.map((permission) => (
+                              <Chip
+                                key={permission}
+                                tone={permission === 'hidden' ? 'neutral' : 'accent'}
+                              >
+                                {permission === 'hidden'
+                                  ? tr('platform.ui.card.forbidden')
+                                  : tr(`platform.ui.share.level.${permission}`)}
+                              </Chip>
+                            ))}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          {said?.members_visible && (
+            <section className="pw-section" aria-label={tr('platform.ui.overview.admins')}>
+              <h2 className="pw-section-title">{tr('platform.ui.overview.admins')}</h2>
+              <ul className="pw-people">
+                {admins.map((member) => (
+                  <li
+                    key={member.account_id}
+                    className="pw-person"
+                    data-pw-person={member.account_id}
+                  >
+                    <Avatar name={name(member.account_id)} id={member.account_id} size={32} />
+                    <span>{name(member.account_id)}</span>
+                    <Chip tone={member.role === 'owner' ? 'accent' : 'neutral'}>
+                      {role(member.role)}
+                    </Chip>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+const emptyTree: SpaceTreeView = {
+  space_id: '',
+  name: '',
+  rooms: [],
+  collections: [],
+  pages: [],
+  projects: [],
+  drive: [],
+}
+
+const agoWords = () => ({
+  justNow: tr('platform.ui.time.justNow'),
+  minutesAgo: tr('platform.ui.time.minutesAgo'),
+  hoursAgo: tr('platform.ui.time.hoursAgo'),
+  daysAgo: tr('platform.ui.time.daysAgo'),
+  on: tr('platform.ui.time.on'),
+})
+
+/** The Tags of a Space and who holds them. Only an admin is offered this; a member's page never makes it. */
+function TagAdmin({
+  spaceId,
+  tags,
+  members,
+  nameOf,
+}: {
+  spaceId: string
+  tags: readonly Tag[]
+  members: readonly MemberView[]
+  nameOf: (id: string) => string
+}) {
+  const { client } = useSurface()
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<PlatformFailure | null>(null)
+  const govern = (action: string, params: Record<string, unknown>): void => {
+    setBusy(true)
+    client
+      .govern(spaceId, action, params)
+      .then(() => setFailure(null))
+      .catch((error: unknown) => setFailure(error instanceof PlatformFailure ? error : null))
+      .finally(() => setBusy(false))
+  }
+  const make = (): void => {
+    const tag_id = name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .slice(0, 32)
+    if (!tag_id) return
+    govern('space.tag.create', { tag_id, name: name.trim() })
+    setName('')
+  }
+  return (
+    <div className="pw-stack" data-pw-tags-admin>
+      <h3>{tr('platform.ui.overview.tagDictionary')}</h3>
+      {tags.length === 0 && <p className="pw-muted">{tr('platform.ui.overview.noTagsYet')}</p>}
+      <ul className="pw-pills">
+        {tags.map((tag) => (
+          <li key={tag.tag_id} className="pw-pill" data-pw-tag={tag.tag_id}>
+            #{tag.name}
+          </li>
+        ))}
+      </ul>
+      <form
+        className="pw-form-row"
+        onSubmit={(event) => {
+          event.preventDefault()
+          make()
+        }}
+      >
+        <input
+          value={name}
+          maxLength={40}
+          placeholder={tr('platform.ui.overview.newTag')}
+          aria-label={tr('platform.ui.overview.newTag')}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Button variant="primary" small type="submit" disabled={busy || !name.trim()}>
+          <Plus /> {tr('platform.ui.overview.newTag')}
+        </Button>
+      </form>
+      <h3>{tr('platform.ui.overview.membersTitle')}</h3>
+      <ul className="pw-people pw-people-tall">
+        {members.map((member) => (
+          <li key={member.account_id} className="pw-person" data-pw-person={member.account_id}>
+            <Avatar name={nameOf(member.account_id)} id={member.account_id} size={28} />
+            <span className="pw-person-name">{nameOf(member.account_id)}</span>
+            <select
+              aria-label={tr('platform.ui.overview.roleOf', { who: nameOf(member.account_id) })}
+              value={member.role}
+              disabled={busy || member.role === 'owner'}
+              onChange={(event) =>
+                govern('space.members.set_role', {
+                  member_id: `${member.account_id}@${member.node_id}`,
+                  role: event.target.value,
+                })
+              }
+            >
+              {ROLES.map((one) => (
+                <option key={one} value={one}>
+                  {role(one)}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label={tr('platform.ui.overview.tagsOf', { who: nameOf(member.account_id) })}
+              multiple
+              value={member.tag_ids}
+              disabled={busy}
+              onChange={(event) =>
+                govern('space.member.set_tags', {
+                  member_id: `${member.account_id}@${member.node_id}`,
+                  tag_ids: [...event.target.selectedOptions].map((option) => option.value),
+                })
+              }
+            >
+              {tags.map((tag) => (
+                <option key={tag.tag_id} value={tag.tag_id}>
+                  #{tag.name}
+                </option>
+              ))}
+            </select>
+          </li>
+        ))}
+      </ul>
+      {failure && <Failure failure={failure} />}
+      {busy && <Spinner label={tr('platform.ui.common.working')} />}
+    </div>
+  )
+}

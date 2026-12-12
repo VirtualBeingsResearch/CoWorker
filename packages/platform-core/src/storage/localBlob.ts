@@ -8,6 +8,8 @@
 import { randomBytes } from 'node:crypto'
 import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { createWriteStream } from 'node:fs'
+import { once } from 'node:events'
 import type { BlobBytes } from './blob.js'
 
 /** `<space_id>/<sha256>`: both parts are fixed alphabets, so a key cannot climb out of its folder. */
@@ -22,6 +24,30 @@ export class LocalBlobBytes implements BlobBytes {
     const partial = `${file}.${randomBytes(6).toString('hex')}.partial`
     await writeFile(partial, data)
     await rename(partial, file)
+  }
+
+  async writeStream(key: string, chunks: AsyncIterable<Uint8Array>, size: number): Promise<void> {
+    const file = this.file(key)
+    await mkdir(path.dirname(file), { recursive: true })
+    const partial = `${file}.${randomBytes(6).toString('hex')}.partial`
+    try {
+      const sink = createWriteStream(partial)
+      let written = 0
+      for await (const chunk of chunks) {
+        written += chunk.byteLength
+        // What was not said to be there is not written, and what was said to be there is all of it.
+        if (written > size) throw new RangeError('More bytes than the blob was said to have')
+        if (!sink.write(chunk)) await once(sink, 'drain')
+      }
+      if (written !== size) throw new RangeError('Fewer bytes than the blob was said to have')
+      sink.end()
+      // `once` is told of an error on the way to the end as well.
+      await once(sink, 'finish')
+      await rename(partial, file)
+    } catch (thrown) {
+      await rm(partial, { force: true }).catch(() => undefined)
+      throw thrown
+    }
   }
 
   async read(key: string, range?: { start: number; end: number }): Promise<Uint8Array | undefined> {

@@ -1,0 +1,305 @@
+/*
+ * Everything the interface asks of a host, in one place: the REST surface
+ * under `/platform/v1`, the action catalog asked through it, and the two
+ * channels' addresses.
+ *
+ * What comes back is data. It is put on a page as text, and never as markup.
+ */
+import type { Bearer } from './signIn.js'
+import { API, COLLAB_PATH, EVENTS_PATH, PlatformFailure } from './protocol.js'
+import type {
+  ActionHelpView,
+  EdgeView,
+  HostCapabilities,
+  ImportStatusView,
+  InboxPageView,
+  MeView,
+  MigrationView,
+  ObjectCardView,
+  ProjectionView,
+  SpaceTreeView,
+  SpaceView,
+} from '../types.js'
+
+export interface Ask {
+  query?: Record<string, string | number | boolean | undefined>
+  /** Sent as JSON. */
+  json?: unknown
+  /** Sent as it is, with `headers` saying what it is. */
+  body?: BodyInit | null
+  headers?: Record<string, string>
+}
+
+export interface InboxQuery {
+  category?: string
+  unread?: boolean
+  archived?: boolean
+  limit?: number
+}
+
+export interface ClientOptions {
+  fetchImpl?: typeof fetch
+  /** The language the person reads in, for the words the host answers with. */
+  locale?: () => string
+}
+
+const newRequestId = (): string =>
+  `ui_${Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')}`
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** What went wrong, as the host said it. */
+export const refusalOf = (
+  status: number,
+  body: unknown,
+  requestId: string | null,
+): PlatformFailure => {
+  const error = isRecord(body) && isRecord(body['error']) ? body['error'] : undefined
+  return new PlatformFailure(
+    status,
+    typeof error?.['code'] === 'string' ? error['code'] : 'not_answered',
+    typeof error?.['message'] === 'string' ? error['message'] : 'not_answered',
+    isRecord(error?.['details']) ? (error['details'] as Record<string, unknown>) : {},
+    requestId,
+  )
+}
+
+export class PlatformClient {
+  private readonly fetchImpl: typeof fetch
+
+  constructor(
+    readonly bearer: Bearer,
+    private readonly options: ClientOptions = {},
+  ) {
+    // Sent as the page's own and not as a method of this client: a browser's
+    // `fetch` is refused ("Illegal invocation") when it is asked by anything
+    // but the page itself, and every request would then read as offline.
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
+  }
+
+  /** Where the platform answers, with nothing after the host. Read each time: a desktop host tells where it is with the first session. */
+  get origin(): string {
+    return this.bearer.origin
+  }
+
+  /** The API of this host, as a page reaches it. */
+  readonly api = (path: string): string => `${this.origin}${API}${path}`
+  readonly socketOrigin = (): string => this.origin.replace(/^http/, 'ws')
+  readonly eventsUrl = (): string => `${this.socketOrigin()}${EVENTS_PATH}`
+  readonly collabUrl = (): string => `${this.socketOrigin()}${COLLAB_PATH}`
+
+  /** Sends a request as the account, and gives the answer as it came. */
+  async fetch(method: string, path: string, ask: Ask = {}): Promise<Response> {
+    const url = new URL(this.api(path))
+    for (const [name, value] of Object.entries(ask.query ?? {}))
+      if (value !== undefined) url.searchParams.set(name, String(value))
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${await this.bearer.token()}`,
+      'x-request-id': newRequestId(),
+      accept: 'application/json',
+    }
+    if (this.options.locale) headers['accept-language'] = this.options.locale()
+    if (ask.json !== undefined) headers['content-type'] = 'application/json'
+    Object.assign(headers, ask.headers)
+    try {
+      return await this.fetchImpl(url, {
+        method,
+        headers,
+        body: ask.json !== undefined ? JSON.stringify(ask.json) : (ask.body ?? null),
+      })
+    } catch {
+      // Nothing answered. Whether the network is down or the host is, the page can only say that.
+      throw new PlatformFailure(0, 'offline', 'offline')
+    }
+  }
+
+  /** Asks, and reads the answer as JSON; a refusal is thrown, as the host said it. */
+  async call<T>(method: string, path: string, ask: Ask = {}): Promise<T> {
+    const response = await this.fetch(method, path, ask)
+    if (response.status === 204) return undefined as T
+    const text = await response.text()
+    const body: unknown = text ? safeParse(text) : undefined
+    if (!response.ok) throw refusalOf(response.status, body, response.headers.get('x-request-id'))
+    return body as T
+  }
+
+  me(): Promise<MeView> {
+    return this.call('GET', '/me')
+  }
+
+  /** Withdraws one of the account's devices. Whatever signed in with it stops signing in from here on. */
+  revokeDevice(deviceId: string): Promise<void> {
+    return this.call('POST', `/me/devices/${encodeURIComponent(deviceId)}/revoke`)
+  }
+
+  capabilities(): Promise<HostCapabilities> {
+    return this.call('GET', '/host/capabilities').then(
+      (answer) => (answer as { capabilities: HostCapabilities }).capabilities,
+    )
+  }
+
+  inbox(query: InboxQuery = {}): Promise<InboxPageView> {
+    return this.call('GET', '/inbox', { query: { ...query } })
+  }
+
+  /** Marks notices read, unread or put away. With no ids, every notice of the account is. */
+  inboxMark(mark: 'read' | 'unread' | 'archive', ids?: string[]): Promise<void> {
+    return this.call('POST', `/inbox/${mark}`, { json: ids ? { inbox_ids: ids } : {} })
+  }
+
+  help(target: string): Promise<ActionHelpView> {
+    return this.call('GET', '/actions/help', { query: { target } })
+  }
+
+  /** Carries out one action of the catalog. */
+  run<T = Record<string, unknown>>(
+    target: string,
+    action: string,
+    input?: Record<string, unknown>,
+  ): Promise<T> {
+    return this.call('POST', '/actions', {
+      json: { target, action, ...(input === undefined ? {} : { input }) },
+    }).then((answer) => (answer as { result: T }).result)
+  }
+
+  /** Carries out one of `im-proto`'s own `space.*` actions in the Space, as the account. */
+  govern(
+    spaceId: string,
+    action: string,
+    params: Record<string, unknown> = {},
+  ): Promise<{ result: unknown; space: unknown }> {
+    return this.call('POST', `/spaces/${encodeURIComponent(spaceId)}/governance`, {
+      json: { action, params },
+    })
+  }
+
+  tree(spaceId: string): Promise<SpaceTreeView> {
+    return this.call('GET', `/spaces/${encodeURIComponent(spaceId)}/tree`)
+  }
+
+  projection(uri: string, include?: string[]): Promise<ProjectionView> {
+    return this.call('GET', '/objects/projection', {
+      query: { uri, include: include?.join(',') },
+    })
+  }
+
+  links(uri: string): Promise<{ uri: string; edges: EdgeView[] }> {
+    return this.call('GET', '/objects/graph', { query: { uri } })
+  }
+
+  /** What a list of addresses names, as cards; one the account may not read says so and nothing more. */
+  cards(uris: string[]): Promise<ObjectCardView[]> {
+    return uris.length
+      ? this.call('POST', '/objects/resolve-cards', { json: { uris } }).then(
+          (answer) => (answer as { cards: ObjectCardView[] }).cards,
+        )
+      : Promise.resolve([])
+  }
+
+  createSpace(input: {
+    name: string
+    members_visible?: boolean
+    modules?: string[]
+  }): Promise<{ space: SpaceView }> {
+    return this.call('POST', '/spaces', { json: input })
+  }
+
+  /** Puts a file into a Space's drive, as its bytes and nothing else. */
+  async upload(
+    spaceId: string,
+    file: { name: string; parent_id?: string | null; type: string },
+    bytes: Blob | ArrayBuffer,
+  ): Promise<{ node: { node_id: string; uri: string } }> {
+    return this.call('POST', `/spaces/${encodeURIComponent(spaceId)}/drive/files`, {
+      query: { name: file.name, parent_id: file.parent_id ?? undefined },
+      body: bytes,
+      headers: { 'content-type': file.type || 'application/octet-stream' },
+    })
+  }
+
+  /** Where a file's content is; to fetch as the account, and not to open, as a page would need the token in its address. */
+  fileUrl(spaceId: string, nodeId: string): string {
+    return this.api(`/drive/${encodeURIComponent(spaceId)}/${encodeURIComponent(nodeId)}/content`)
+  }
+
+  async fetchFile(spaceId: string, nodeId: string): Promise<Response> {
+    return this.fetch(
+      'GET',
+      `/drive/${encodeURIComponent(spaceId)}/${encodeURIComponent(nodeId)}/content`,
+      {
+        headers: { accept: '*/*' },
+      },
+    )
+  }
+
+  /** Reads a Space into a bundle, to carry to another host. From the first byte the Space is read-only here. */
+  async exportBundle(spaceId: string): Promise<{ bytes: Blob; sha256: string | null }> {
+    const response = await this.fetch('POST', `/spaces/${encodeURIComponent(spaceId)}/export`, {
+      headers: { accept: 'application/x-tar+zstd' },
+    })
+    if (!response.ok)
+      throw refusalOf(
+        response.status,
+        await safeRead(response),
+        response.headers.get('x-request-id'),
+      )
+    return { bytes: await response.blob(), sha256: response.headers.get('x-space-bundle-sha256') }
+  }
+
+  importBundle(bytes: Blob | ArrayBuffer): Promise<ImportStatusView> {
+    return this.call('POST', '/spaces/imports', {
+      body: bytes,
+      headers: { 'content-type': 'application/x-tar+zstd' },
+    })
+  }
+
+  importStatus(spaceId: string): Promise<ImportStatusView> {
+    return this.call('GET', `/spaces/imports/${encodeURIComponent(spaceId)}`)
+  }
+
+  /** `accounts` says, for an account of the bundle, which account of this host it is here. */
+  importCommit(spaceId: string, accounts: Record<string, string>): Promise<ImportStatusView> {
+    return this.call('POST', `/spaces/imports/${encodeURIComponent(spaceId)}/commit`, {
+      json: { accounts },
+    })
+  }
+
+  /** Makes the Space this host's, and gives the receipt to bring to the host it left. */
+  importActivate(spaceId: string): Promise<Record<string, unknown>> {
+    return this.call('POST', `/spaces/imports/${encodeURIComponent(spaceId)}/activate`)
+  }
+
+  importDiscard(spaceId: string): Promise<void> {
+    return this.call('DELETE', `/spaces/imports/${encodeURIComponent(spaceId)}`)
+  }
+
+  migration(spaceId: string): Promise<MigrationView> {
+    return this.call('GET', `/spaces/${encodeURIComponent(spaceId)}/migration`)
+  }
+
+  /** Brings the receipt back: from then on this host answers of the Space with where it went. */
+  migrationComplete(spaceId: string, receipt: Record<string, unknown>): Promise<MigrationView> {
+    return this.call('POST', `/spaces/${encodeURIComponent(spaceId)}/migration/complete`, {
+      json: receipt,
+    })
+  }
+
+  migrationCancel(spaceId: string): Promise<MigrationView> {
+    return this.call('POST', `/spaces/${encodeURIComponent(spaceId)}/migration/cancel`)
+  }
+}
+
+async function safeRead(response: Response): Promise<unknown> {
+  return safeParse(await response.text())
+}
+
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}

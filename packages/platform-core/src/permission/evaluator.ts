@@ -5,6 +5,7 @@
  * a human and an agent with the same role and Tags get the same answer.
  */
 import type { ActorContext } from '../account.js'
+import { PlatformError } from '../errors.js'
 import {
   PERMISSION_LEVELS,
   findSpaceMember,
@@ -12,6 +13,8 @@ import {
   isGrantActive,
   matchesContainerAccessTags,
   permissionImplies,
+  spaceLeaving,
+  spaceMoved,
   type ObjectGrant,
   type PermissionContainer,
   type PermissionLevel,
@@ -80,6 +83,15 @@ export function matchGrantsForActor(
  * `suggest`, `comment` and `view`. An empty set means the object is invisible.
  */
 export function effectivePermissions(input: EvaluationInput): Set<PermissionLevel> {
+  // A Space that is moving, or has moved, is asked of no level. Whoever asks
+  // is told why — even the owner — because nothing written here would move
+  // with the Space, and what has moved is not here to be read.
+  const { moving } = input.space
+  if (moving?.state === 'gone') throw spaceMoved(input.space.space_id, moving)
+  if (moving?.state === 'coming') throw new PlatformError('not_found')
+  if (moving?.state === 'leaving' && input.required !== 'view')
+    throw spaceLeaving(input.space.space_id)
+
   const member = input.member ?? findSpaceMember(input.space, input.actor)
   const held = new Set<PermissionLevel>()
 

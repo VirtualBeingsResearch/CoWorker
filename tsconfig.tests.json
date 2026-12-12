@@ -23,6 +23,8 @@
       "@coworker/platform-core/local": ["./packages/platform-core/src/host/local.ts"],
       "@coworker/platform-core/oidc": ["./packages/platform-core/src/auth/oidc/index.ts"],
       "@coworker/platform-core/oauth-client": ["./packages/platform-core/src/auth/oauth-client.ts"],
+      "@coworker/platform-core/doc-schema": ["./packages/platform-core/src/collab/schema.ts"],
+      "@coworker/platform-ui": ["./packages/platform-ui/src/index.ts"],
       "@coworker/platform-storage-pg": ["./packages/platform-storage-pg/src/index.ts"],
       "@coworker/platform-server": ["./packages/platform-server/src/index.ts"],
       "@coworker/platform-storage-sqlite": ["./packages/platform-storage-sqlite/src/index.ts"],
@@ -41,5 +43,9 @@
     "scripts/**/*.ts",
     "vitest.config.ts"
   ],
-  "exclude": ["packages/ui/test/**/*.ts", "packages/dsh-plugin/test/*.browser.test.ts"]
+  "exclude": [
+    "packages/ui/test/**/*.ts",
+    "packages/dsh-plugin/test/*.browser.test.ts",
+    "packages/platform-ui/test/**/*.ts"
+  ]
 }

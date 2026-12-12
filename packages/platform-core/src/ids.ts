@@ -1,4 +1,10 @@
-import { randomBytes } from 'node:crypto'
+/**
+ * Bytes nobody could have guessed, from the one source every runtime the
+ * platform runs on has: a server, and the page of its interface — which
+ * reads the editor's schema, and makes block ids with this.
+ */
+const randomBytes = (length: number): Uint8Array =>
+  globalThis.crypto.getRandomValues(new Uint8Array(length))
 
 /**
  * ULIDs sort by creation time as text on both stores, which all use a binary

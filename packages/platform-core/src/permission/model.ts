@@ -9,7 +9,9 @@
  */
 import { memberId } from '@virtualbeings/im-proto/node'
 import type { MemberRole, RoomRecord } from '@virtualbeings/im-proto/node'
+import type { JWK } from 'jose'
 import type { ActorContext } from '../account.js'
+import { PlatformError } from '../errors.js'
 
 export const PERMISSION_LEVELS = ['view', 'comment', 'suggest', 'edit', 'approve', 'admin'] as const
 export type PermissionLevel = (typeof PERMISSION_LEVELS)[number]
@@ -53,6 +55,35 @@ export function highestPermission(held: Iterable<PermissionLevel>): PermissionLe
   return best
 }
 
+/** A host as a move of a Space names it: by its domain and by its `im-proto` node. */
+export interface SpaceHostSaid {
+  readonly host_domain: string
+  readonly im_node_id: string
+}
+
+/**
+ * What is going on with a move of the Space to another host, as the host it
+ * is on has it written down. Nothing of it is `im-proto`'s: the record does
+ * not know of a move until the host it left is told that the Space is
+ * elsewhere.
+ */
+export type SpaceMoving =
+  /** The Space was read into a bundle. Nothing more is written in it here, unless the move is given up. */
+  | { readonly state: 'leaving' }
+  /** A bundle of the Space is being taken in here, and the Space is not here yet. */
+  | { readonly state: 'coming' }
+  | {
+      readonly state: 'gone'
+      /** Where the Space went and where it is reached, when the host that has it said so in a receipt this host checked. */
+      readonly to?: SpaceHostSaid & { readonly public_url: string | null }
+      readonly from?: SpaceHostSaid
+      readonly moved_at?: string
+      readonly bundle_sha256?: string
+      /** What the host that has the Space signed, and the key it is checked with. */
+      readonly receipt?: string
+      readonly key?: JWK
+    }
+
 /** A read-only copy of the parts of an `im-proto` Space record the model reads. */
 export interface SpaceSnapshot {
   space_id: string
@@ -65,6 +96,52 @@ export interface SpaceSnapshot {
   tags: ReadonlyArray<{ tag_id: string; name: string }>
   members: ReadonlyArray<SpaceMemberSnapshot>
   children: ReadonlyArray<SpaceChildSnapshot>
+  /** That the Space is moving to another host, or has moved. Left out when nothing of the kind is going on. */
+  readonly moving?: SpaceMoving
+}
+
+/**
+ * The refusal of what asks for a Space that has moved. It says where the
+ * Space went, on the word of the host that has it.
+ */
+export function spaceMoved(
+  spaceId: string,
+  moving: Extract<SpaceMoving, { state: 'gone' }> | null,
+): PlatformError {
+  return new PlatformError('space_host_mismatch', {
+    details: {
+      space_id: spaceId,
+      ...(moving
+        ? {
+            ...(moving.to ? { to: moving.to } : {}),
+            ...(moving.from ? { from: moving.from } : {}),
+            ...(moving.moved_at ? { moved_at: moving.moved_at } : {}),
+            ...(moving.bundle_sha256 ? { bundle_sha256: moving.bundle_sha256 } : {}),
+            ...(moving.receipt ? { receipt: moving.receipt } : {}),
+            ...(moving.key ? { key: moving.key } : {}),
+          }
+        : {}),
+    },
+  })
+}
+
+/** The refusal of a write to a Space that is moving out: nothing written from here on would move with it. */
+export function spaceLeaving(spaceId: string): PlatformError {
+  return new PlatformError('space_migration_pending', { details: { space_id: spaceId } })
+}
+
+/**
+ * What is refused in a Space that is moving, or `null` when nothing is: a
+ * Space that has moved is asked of nothing, one that is moving out is written
+ * to by nobody, and one that is not here yet is not here. Whoever is not in
+ * the Space is not told of it, here or anywhere: the caller answers them first.
+ */
+export function movingRefusal(space: SpaceSnapshot, writes: boolean): PlatformError | null {
+  const { moving } = space
+  if (!moving) return null
+  if (moving.state === 'gone') return spaceMoved(space.space_id, moving)
+  if (moving.state === 'coming') return new PlatformError('not_found')
+  return writes ? spaceLeaving(space.space_id) : null
 }
 
 export interface SpaceMemberSnapshot {

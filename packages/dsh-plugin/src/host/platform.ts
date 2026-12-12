@@ -54,6 +54,7 @@ import {
   headOf,
   isOrigin,
   LocalActors,
+  migrationHostOf,
   nodeSpaces,
   openPlatform,
   PLATFORM_PROTOCOL,
@@ -295,6 +296,12 @@ export class LocalPlatformHost {
         openSpace: spaces.openSpace,
         governSpace: spaces.governSpace,
         listSpaces: spaces.listSpaces,
+        // A Space moves from this device, and to it. A bundle is kept under the platform's directory while it is read
+        // or written; the device has no public address, so a receipt names it by its node alone.
+        migration: {
+          stageDir: path.join(options.directory, 'moves'),
+          ...migrationHostOf({ rooms: node.rooms(), node_id: nodeId, naming }, spaces),
+        },
         ready: async () => {
           await store.db.get('SELECT 1')
           node.rooms()

@@ -24,12 +24,21 @@ export interface BlobMeta {
 /** Stores bytes under a key of `<space_id>/<sha256>`. */
 export interface BlobBytes {
   write(key: string, data: Uint8Array): Promise<void>
+  /**
+   * Writes content that has not arrived whole — a file being carried into a
+   * Space — under the name it will have. `size` is how many bytes there are,
+   * and no more and no fewer are written. Left out, the content is gathered
+   * first and written whole.
+   */
+  writeStream?(key: string, chunks: AsyncIterable<Uint8Array>, size: number): Promise<void>
   /** The bytes under a key, or the part from `start` up to `end` (exclusive). */
   read(key: string, range?: { start: number; end: number }): Promise<Uint8Array | undefined>
   remove(key: string): Promise<boolean>
 }
 
 export interface BlobStore {
+  /** Where the content is, for what writes or reads it in pieces. */
+  readonly bytes: BlobBytes
   /** Stores content under its hash. Storing it again changes nothing. */
   put(spaceId: string, data: Uint8Array, mediaType?: string | null): Promise<BlobMeta>
   stat(spaceId: string, sha256: string): Promise<BlobMeta | undefined>
@@ -71,10 +80,42 @@ export const SHA256_PATTERN = /^[0-9a-f]{64}$/
 /** A Space id is an `im-proto` room id; a key built of these two cannot leave its directory. */
 const SPACE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/
 
-const keyOf = (spaceId: string, sha256: string): string => {
+/** `<space_id>/<sha256>`: the key a blob is kept under, which is the same on every host. */
+export const blobKey = (spaceId: string, sha256: string): string => {
   if (!SPACE_ID_PATTERN.test(spaceId)) throw new TypeError('Not a Space id')
   if (!SHA256_PATTERN.test(sha256)) throw new TypeError('Not a SHA-256 digest')
   return `${spaceId}/${sha256}`
+}
+
+/** How much of a blob is read at a time when one is carried out of a Space. */
+export const BLOB_PIECE_BYTES = 1024 * 1024
+
+/**
+ * Writes content that arrives in pieces, as the store can take it. The
+ * pieces are read once, and none of them is kept longer than the store keeps it.
+ */
+export async function writeInPieces(
+  bytes: BlobBytes,
+  key: string,
+  chunks: AsyncIterable<Uint8Array>,
+  size: number,
+): Promise<void> {
+  if (bytes.writeStream) return bytes.writeStream(key, chunks, size)
+  const parts: Uint8Array[] = []
+  let total = 0
+  for await (const chunk of chunks) {
+    total += chunk.byteLength
+    if (total > size) throw new RangeError('More bytes than the blob was said to have')
+    parts.push(chunk)
+  }
+  if (total !== size) throw new RangeError('Fewer bytes than the blob was said to have')
+  const whole = new Uint8Array(total)
+  let at = 0
+  for (const part of parts) {
+    whole.set(part, at)
+    at += part.byteLength
+  }
+  await bytes.write(key, whole)
 }
 
 export const sha256Hex = (data: Uint8Array): string =>
@@ -91,14 +132,14 @@ const metaOf = (row: SqlRow): BlobMeta => ({
 export class SqlBlobStore implements BlobStore {
   constructor(
     private readonly db: SqlDatabase,
-    private readonly bytes: BlobBytes,
+    readonly bytes: BlobBytes,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
   async put(spaceId: string, data: Uint8Array, mediaType: string | null = null): Promise<BlobMeta> {
     const sha256 = sha256Hex(data)
     // The bytes are written first: a row that names content is never ahead of the content.
-    await this.bytes.write(keyOf(spaceId, sha256), data)
+    await this.bytes.write(blobKey(spaceId, sha256), data)
     const meta: BlobMeta = {
       space_id: spaceId,
       sha256,
@@ -128,7 +169,7 @@ export class SqlBlobStore implements BlobStore {
     sha256: string,
     range?: { start: number; end: number },
   ): Promise<Uint8Array | undefined> {
-    return this.bytes.read(keyOf(spaceId, sha256), range)
+    return this.bytes.read(blobKey(spaceId, sha256), range)
   }
 
   async list(spaceId: string): Promise<BlobMeta[]> {
@@ -137,7 +178,7 @@ export class SqlBlobStore implements BlobStore {
   }
 
   async retain(spaceId: string, sha256: string, objectUri: string): Promise<void> {
-    keyOf(spaceId, sha256)
+    blobKey(spaceId, sha256)
     if (objectUri.length === 0)
       throw new TypeError('A blob is retained by an object, which has a URI')
     const statement = BLOB_REFS.insertOrIgnore({ space_id: spaceId, sha256, object_uri: objectUri })
@@ -145,13 +186,13 @@ export class SqlBlobStore implements BlobStore {
   }
 
   async release(spaceId: string, sha256: string, objectUri: string): Promise<boolean> {
-    keyOf(spaceId, sha256)
+    blobKey(spaceId, sha256)
     const statement = BLOB_REFS.deleteByKey({ space_id: spaceId, sha256, object_uri: objectUri })
     return (await this.db.run(statement.sql, statement.params)) > 0
   }
 
   async delete(spaceId: string, sha256: string): Promise<boolean> {
-    const key = keyOf(spaceId, sha256)
+    const key = blobKey(spaceId, sha256)
     const held = BLOB_REFS.select({ space_id: spaceId, sha256 }, { limit: 1 })
     if ((await this.db.all(held.sql, held.params)).length > 0) return false
     const removed = await this.db.transaction(async (tx) => {

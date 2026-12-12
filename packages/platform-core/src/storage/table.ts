@@ -125,6 +125,14 @@ export class Table {
     }
   }
 
+  /**
+   * Inserts the row, and lets the database refuse it when a row with the
+   * same key is already there: that row is not replaced, and not borrowed.
+   */
+  insertNew(row: Row): Statement {
+    return this.insert(row)
+  }
+
   /** Inserts the row, and leaves the row with the same key as it is. */
   insertOrIgnore(row: Row): Statement {
     return this.insertOrIgnoreOn(row, this.key)

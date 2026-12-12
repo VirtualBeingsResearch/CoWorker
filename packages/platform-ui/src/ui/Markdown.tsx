@@ -1,0 +1,215 @@
+/*
+ * Markdown on a page: every piece the reader made is made into an element
+ * here, and nothing else is. There is no HTML on this path — a tag in the
+ * text is text, an attribute is text — and a link is an anchor only when a
+ * page may follow it.
+ */
+import { useMemo, type ReactNode } from 'react'
+import { blocksOf, type Block, type Inline } from '../markdownBlocks.js'
+import { diffLines, safeHref, withoutBlockMarks } from '../models.js'
+import { tr } from '../strings.js'
+import { Button } from './atoms.js'
+
+/** What a page lets the person do with a revision suggestion it shows. Absent where the page only reads. */
+export interface Deciding {
+  canDecide: boolean
+  busy: ReadonlySet<string>
+  decide(id: string, decision: 'accept' | 'reject'): void
+}
+
+export function Markdown({
+  text,
+  bare = false,
+  deciding,
+}: {
+  text: string
+  bare?: boolean
+  deciding?: Deciding
+}) {
+  const blocks = useMemo(() => blocksOf(bare ? text : withoutBlockMarks(text)), [text, bare])
+  return (
+    <div className="pw-md">
+      {blocks.map((block, at) => (
+        <BlockView key={at} block={block} deciding={deciding} />
+      ))}
+    </div>
+  )
+}
+
+/** A revision suggestion: what the text is in red, what it would be in green, and — for whoever may — to take it or to turn it down. */
+function SuggestionBlock({
+  block,
+  deciding,
+}: {
+  block: Extract<Block, { t: 'suggestion' }>
+  deciding?: Deciding
+}): ReactNode {
+  const lines = useMemo(() => diffLines(block.before, block.after), [block.before, block.after])
+  return (
+    <aside
+      className="pw-suggestion"
+      data-pw-suggestion={block.id}
+      aria-label={tr('platform.ui.suggestion.title')}
+    >
+      <header className="pw-suggestion-head">
+        <strong>{tr('platform.ui.suggestion.title')}</strong>
+        <span className="pw-muted">
+          {tr('platform.ui.suggestion.by', { who: block.author.split('@')[1] ?? block.author })}
+        </span>
+      </header>
+      <div className="pw-suggestion-diff">
+        {lines.map((line, at) => (
+          <div key={at} className={`pw-diff-line pw-diff-${line.op}`} data-pw-diff={line.op}>
+            <span className="pw-diff-mark" aria-hidden="true">
+              {line.op === 'add' ? '+' : line.op === 'del' ? '−' : ' '}
+            </span>
+            {line.text || ' '}
+          </div>
+        ))}
+      </div>
+      {deciding?.canDecide && (
+        <footer className="pw-suggestion-foot">
+          <Button
+            variant="primary"
+            small
+            disabled={deciding.busy.has(block.id)}
+            data-pw-decide="accept"
+            onClick={() => deciding.decide(block.id, 'accept')}
+          >
+            {tr('platform.ui.suggestion.accept')}
+          </Button>
+          <Button
+            small
+            disabled={deciding.busy.has(block.id)}
+            data-pw-decide="reject"
+            onClick={() => deciding.decide(block.id, 'reject')}
+          >
+            {tr('platform.ui.suggestion.reject')}
+          </Button>
+        </footer>
+      )}
+    </aside>
+  )
+}
+
+function BlockView({ block, deciding }: { block: Block; deciding?: Deciding }): ReactNode {
+  switch (block.t) {
+    case 'heading': {
+      const Tag = `h${Math.min(6, block.level)}` as 'h1'
+      return <Tag>{prose(block.in)}</Tag>
+    }
+    case 'paragraph':
+      return <p>{prose(block.in)}</p>
+    case 'code':
+      return block.lang === 'mermaid' ? (
+        // Drawn nowhere: a diagram's source is shown as the words it is, and never handed to anything that would draw it.
+        <pre className="pw-md-code" data-pw-lang="text">
+          <code>{block.text}</code>
+        </pre>
+      ) : (
+        <pre className="pw-md-code" data-pw-lang={block.lang.slice(0, 24)}>
+          <code>{block.text}</code>
+        </pre>
+      )
+    case 'suggestion':
+      return <SuggestionBlock block={block} deciding={deciding} />
+    case 'quote':
+      return (
+        <blockquote className="pw-md-quote">
+          {block.blocks.map((inner, at) => (
+            <BlockView key={at} block={inner} deciding={deciding} />
+          ))}
+        </blockquote>
+      )
+    case 'hr':
+      return <hr className="pw-md-rule" />
+    case 'table':
+      return (
+        <table className="pw-md-table">
+          <thead>
+            <tr>
+              {block.head.map((cell, at) => (
+                <th key={at}>{cell}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {block.rows.map((row, at) => (
+              <tr key={at}>
+                {block.head.map((_, cell) => (
+                  <td key={cell}>{row[cell] ?? ''}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )
+    case 'list': {
+      const Tag = block.ordered ? 'ol' : 'ul'
+      return (
+        <Tag className="pw-md-list" start={block.ordered ? block.start : undefined}>
+          {block.items.map((item, at) => (
+            <li key={at} className={item.done === null ? undefined : 'pw-md-task'}>
+              {item.done !== null && (
+                <span className="pw-md-box" aria-hidden="true">
+                  {item.done ? '✓' : ''}
+                </span>
+              )}
+              {item.blocks.map((inner, atInner) =>
+                inner.t === 'paragraph' ? (
+                  <p key={atInner}>{prose(inner.in)}</p>
+                ) : (
+                  <BlockView key={atInner} block={inner} deciding={deciding} />
+                ),
+              )}
+            </li>
+          ))}
+        </Tag>
+      )
+    }
+  }
+}
+
+/** A run of prose. */
+export function prose(inl: Inline[]): ReactNode {
+  return inl.map((piece, at) => <InlineView key={at} piece={piece} />)
+}
+
+function InlineView({ piece }: { piece: Inline }): ReactNode {
+  switch (piece.t) {
+    case 'text':
+      return piece.text
+    case 'break':
+      return <br />
+    case 'code':
+      return <code className="pw-md-inline-code">{piece.text}</code>
+    case 'strong':
+      return <strong>{prose(piece.in)}</strong>
+    case 'em':
+      return <em>{prose(piece.in)}</em>
+    case 'del':
+      return <del>{prose(piece.in)}</del>
+    case 'link': {
+      const href = safeHref(piece.href)
+      // Not a link a page may follow: shown as its words, and marked so that a test can find it.
+      if (!href)
+        return (
+          <span
+            className="pw-md-not-a-link"
+            data-pw-refused-link
+            title={tr('platform.ui.link.refused')}
+          >
+            {prose(piece.in)}
+          </span>
+        )
+      const away = /^[a-z]+:/i.test(href)
+      return away ? (
+        <a href={href} target="_blank" rel="noopener noreferrer nofollow">
+          {prose(piece.in)}
+        </a>
+      ) : (
+        <a href={href}>{prose(piece.in)}</a>
+      )
+    }
+  }
+}

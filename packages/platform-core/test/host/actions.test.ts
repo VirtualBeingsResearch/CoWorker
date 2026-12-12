@@ -179,6 +179,28 @@ describe('a Space', () => {
     )
   })
 
+  it('names the accounts a member reads in it, whether or not the Space shows who is in it', async () => {
+    h.space.members_visible = false
+    const said = await run(OTHER, `space:${SPACE}`, 'space.members.describe', {
+      account_ids: [NICK.account_id, ADMIN.account_id, NICK.account_id, 'acc_nobody_here'],
+    })
+    const accounts = listOf(said['accounts'])
+    expect(accounts.map(({ handle }) => handle).sort()).toEqual([ADMIN.handle, NICK.handle].sort())
+    // What anybody may read of an account, and nothing else: no kind, no status, no credential.
+    expect(Object.keys(accounts[0]!).sort()).toEqual([
+      'account_id',
+      'avatar_url',
+      'display_name',
+      'handle',
+      'home_domain',
+    ])
+    expect(
+      await codeOf(() =>
+        run(OTHER, `space:${SPACE}`, 'space.members.describe', { account_ids: 'nick' }),
+      ),
+    ).toBe('invalid_params')
+  })
+
   it('shows each account the tree as that account may see it', async () => {
     const page = await run(NICK, `space:${SPACE}`, 'space.doc.create', { title: 'Onboarding' })
     const project = await run(ADMIN, `space:${SPACE}`, 'space.project.create', {
@@ -285,6 +307,25 @@ describe('a Space', () => {
         run(ADMIN, `space:${SPACE}`, 'space.preview_by_tags', { tag_ids: ['tag_nope'] }),
       ),
     ).toBe('invalid_params')
+  })
+
+  it('is previewed by Tags down to its pages', async () => {
+    // A page outside every collection is under the Space's own rule, which no
+    // Tag narrows: what the overview shows is what every Tag sees.
+    const made = await run(NICK, `space:${SPACE}`, 'space.doc.create', {
+      title: 'Release notes',
+      markdown: 'Notes.',
+    })
+    const page =
+      typeof made['uri'] === 'string' ? made['uri'] : `obj:doc:${SPACE}:${made['doc_id']}`
+    for (const tagIds of [['tag_core'], []]) {
+      const preview = await run(ADMIN, `space:${SPACE}`, 'space.preview_by_tags', {
+        tag_ids: tagIds,
+      })
+      expect(listOf(preview['entries']).find((entry) => entry['uri'] === page)).toMatchObject({
+        visible: true,
+      })
+    }
   })
 
   it('has projects made by whoever administers it', async () => {

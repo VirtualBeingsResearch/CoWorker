@@ -13,6 +13,7 @@ export const PLATFORM_ERROR_STATUS = {
   block_or_version_conflict: 409,
   oauth_identity_conflict: 409,
   space_host_mismatch: 409,
+  space_migration_pending: 409,
   invalid_params: 400,
   space_migration_bundle_invalid: 400,
   not_found: 404,

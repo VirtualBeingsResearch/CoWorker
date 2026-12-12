@@ -49,15 +49,17 @@ On Debian or Ubuntu, use `pnpm run browser:install --with-deps chromium` if the 
 ### Collaboration platform
 
 The platform is in `packages/platform-core` (the kernel and its four modules, `im | doc | work | drive`),
-`packages/platform-storage-sqlite` and `packages/platform-storage-pg` (the two storage adapters), and
-`packages/platform-server` (the server of its own); all of it is inside `pnpm test`. The cases that need a
-real service (PostgreSQL, an S3-compatible store) are skipped on a machine that has none. To run them:
+`packages/platform-storage-sqlite` and `packages/platform-storage-pg` (the two storage adapters),
+`packages/platform-server` (the server of its own), and `packages/platform-ui` (the interface); all of it is
+inside `pnpm test`. The cases that need a real service — PostgreSQL, an S3-compatible store, and the PostgreSQL
+half of the host's Space migration suite — are skipped on a machine that has none. To run them:
 
 ```bash
 docker compose -f docker-compose.storage-test.yaml up -d --wait
 PLATFORM_TEST_DATABASE_URL=postgres://platform:platform_test_only@127.0.0.1:55432/coworker_platform \
 PLATFORM_TEST_S3_ENDPOINT=http://127.0.0.1:59000 \
-pnpm test packages/platform-storage-sqlite packages/platform-storage-pg packages/platform-server
+pnpm test packages/platform-storage-sqlite packages/platform-storage-pg packages/platform-server \
+  packages/platform-core packages/platform-ui packages/server/test/platformHost.test.ts
 docker compose -f docker-compose.storage-test.yaml down --volumes
 ```
 
@@ -73,6 +75,10 @@ PLATFORM_TEST_SERVER_URL=http://127.0.0.1:3000 PLATFORM_TEST_BOOTSTRAP_TOKEN=<th
 pnpm test packages/platform-server/test/container.test.ts
 docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3 down --volumes
 ```
+
+The interface's unit tests need no outside service. Another set opens a real Chromium and walks the main paths
+against a real host; run `pnpm run browser:install` first, and without Chromium they are skipped. How to run
+them, and what they show, is in [the operations page](../operations/collaboration-platform.en.md).
 
 ### Dev Container
 

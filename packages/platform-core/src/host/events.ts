@@ -30,7 +30,7 @@ import {
 import type { DomainEventEnvelope } from '../kernel/events.js'
 import type { InboxChange, UnreadCounts } from '../kernel/inbox.js'
 import type { ObjectAccess } from '../kernel/modules.js'
-import { findSpaceMember } from '../permission/index.js'
+import { findSpaceMember, spaceMoved, type SpaceMoving } from '../permission/index.js'
 import type { SpaceReader } from '../permission/spaceSource.js'
 import { WebSocket, WebSocketServer } from 'ws'
 
@@ -69,9 +69,20 @@ interface Client {
   authTimer?: NodeJS.Timeout
 }
 
-/** What a client is told of the channel itself, beside the events. */
+/**
+ * What a client is told of the channel itself, beside the events. The last
+ * says that a Space it follows stopped or started being written to here, or
+ * is here no longer — and then where it went, when that is known.
+ */
 export type EventsNotice =
-  { type: 'ready'; account_id: string } | { type: 'revoked'; space_ids: string[] }
+  | { type: 'ready'; account_id: string }
+  | { type: 'revoked'; space_ids: string[] }
+  | {
+      type: 'migration'
+      space_ids: string[]
+      state: 'here' | 'leaving' | 'gone'
+      moved?: Pick<Extract<SpaceMoving, { state: 'gone' }>, 'to' | 'from' | 'moved_at'>
+    }
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -133,12 +144,19 @@ export class EventSocket {
       if (!client.actor) this.shut(client, CLOSED.unauthorized)
     }, EVENTS_AUTH_TIMEOUT_MS)
     client.authTimer.unref?.()
+    // Frames are read one at a time, in the order they came. A client may say
+    // who it is and what it follows in one breath — a page's does — and the
+    // second must not be read as though it were the first, before the first
+    // has been answered.
+    let reading: Promise<void> = Promise.resolve()
     socket.on('message', (raw: Buffer, isBinary: boolean) => {
       if (isBinary) return this.shut(client, CLOSED.malformed)
-      void this.received(client, raw).catch((error: unknown) => {
-        this.options.onError?.(error)
-        this.shut(client, CLOSED.malformed)
-      })
+      reading = reading
+        .then(() => this.received(client, raw))
+        .catch((error: unknown) => {
+          this.options.onError?.(error)
+          this.shut(client, CLOSED.malformed)
+        })
     })
     socket.on('close', () => {
       clearTimeout(client.authTimer)
@@ -179,8 +197,17 @@ export class EventSocket {
     // An account may follow only the Spaces it is in. One it may not is refused like one that is not here.
     const accepted: string[] = []
     const refused: string[] = []
+    const moved: string[] = []
+    let where: Extract<SpaceMoving, { state: 'gone' }> | undefined
     for (const spaceId of command.space_ids) {
-      if (await this.isIn(client.actor, spaceId)) accepted.push(spaceId)
+      const space = await this.options.spaces.space(spaceId)
+      const moving = space?.moving
+      const gone = moving?.state === 'gone' ? moving : undefined
+      if (gone && (await this.isIn(client.actor, spaceId))) {
+        // A Space that has moved is not followed here any more: whoever is in it is told where it went.
+        moved.push(spaceId)
+        where = gone
+      } else if (await this.isIn(client.actor, spaceId)) accepted.push(spaceId)
       else refused.push(spaceId)
     }
     for (const id of accepted) client.subscribed.add(id)
@@ -191,6 +218,14 @@ export class EventSocket {
         error: { code: 'permission_denied', message: 'permission_denied' },
         space_ids: refused,
       })
+    if (moved.length && where) {
+      const { details } = spaceMoved(moved[0]!, where)
+      this.reply(client, {
+        type: 'error',
+        error: { code: 'space_host_mismatch', message: 'space_host_mismatch', details },
+        space_ids: moved,
+      })
+    }
   }
 
   private async isIn(actor: ActorContext, spaceId: string): Promise<boolean> {
@@ -296,6 +331,28 @@ export class EventSocket {
       client.subscribed.delete(spaceId)
       this.reply(client, { type: 'revoked', space_ids: [spaceId] })
     }
+  }
+
+  /**
+   * Tells whoever follows a Space that it stopped or started being written to
+   * here — or that it is here no longer, when they stop following it.
+   */
+  migrationChanged(spaceId: string, moving: SpaceMoving | undefined): Promise<void> {
+    return this.enqueue(async () => {
+      for (const client of [...this.clients]) {
+        if (!client.subscribed.has(spaceId)) continue
+        const gone = moving?.state === 'gone' ? moving : undefined
+        if (gone) client.subscribed.delete(spaceId)
+        this.reply(client, {
+          type: 'migration',
+          space_ids: [spaceId],
+          state: moving?.state === 'leaving' ? 'leaving' : gone ? 'gone' : 'here',
+          ...(gone?.to && gone.from && gone.moved_at
+            ? { moved: { to: gone.to, from: gone.from, moved_at: gone.moved_at } }
+            : {}),
+        })
+      }
+    })
   }
 
   connectionCount(): number {

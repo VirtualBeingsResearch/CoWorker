@@ -26,7 +26,7 @@ import { COLLAB_PATH } from '../collab/server.js'
 import type { UnreadCounts } from '../kernel/inbox.js'
 import type { ObjectAccess } from '../kernel/modules.js'
 import type { DomainEventEnvelope } from '../kernel/events.js'
-import type { SpaceReader } from '../permission/spaceSource.js'
+import type { SpaceMoving, SpaceReader } from '../permission/index.js'
 import type { Platform } from './platform.js'
 
 export interface PlatformHostOptions {
@@ -94,6 +94,14 @@ export class PlatformHost {
    */
   async recheck(spaceId: string): Promise<void> {
     await Promise.all([this.collab.recheck(spaceId), this.events.recheck(spaceId)])
+  }
+
+  /**
+   * Tells whoever follows a Space, over the push channel, that it stopped or
+   * started being written to here — or that it is here no longer.
+   */
+  migrationChanged(spaceId: string, moving: SpaceMoving | undefined): Promise<void> {
+    return this.events.migrationChanged(spaceId, moving)
   }
 
   connectionCount(): number {

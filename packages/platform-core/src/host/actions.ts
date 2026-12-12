@@ -29,7 +29,9 @@ import {
   effectivePermissions,
   findSpaceMember,
   impliedLevels,
+  movingRefusal,
   previewByTags,
+  spaceMoved,
   type ObjectGrant,
   type PermissionContainer,
   type PermissionLevel,
@@ -53,6 +55,7 @@ import type {
   WorkItemRecord,
 } from '../storage/index.js'
 import { ENABLE_PLATFORM, enablePlatformFor, platformIsOn, platformOff } from './enablePlatform.js'
+import type { SpaceMigrations } from './migration/index.js'
 import { formatCanonicalUri, parseCanonicalUri, spaceUri } from '../uri.js'
 import { PLATFORM_MODULES } from '../uri.js'
 import type { CanonicalUri, ObjectUri, PlatformModule } from '../uri.js'
@@ -62,6 +65,8 @@ import type { WebhookService } from '../work/webhook.js'
 export const HELP = 'help'
 /** How many members `space.members.list` answers with at most. */
 const MEMBERS_MAX = 500
+/** An account's id, as every table writes it. */
+const ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 
 /** What a parameter of an action is, as `help` tells it: data, and no prose. */
 export interface ActionParam {
@@ -81,6 +86,8 @@ export interface ActionScope {
   readonly publicWebhooks: boolean
   /** The domain this host is the authority under, as every Space it turns the platform on for records it. */
   readonly hostDomain: string
+  /** Moves of a Space on this host. `null` when the host lets none. */
+  readonly migrations: SpaceMigrations | null
 }
 
 type May = (scope: ActionScope, actor: ActorContext, target: CanonicalUri) => Promise<boolean>
@@ -292,8 +299,49 @@ async function spaceOf(
   const space = await scope.kernel.spaces.space(target.space_id)
   if (!space || space.deleted || !findSpaceMember(space, actor))
     throw new PlatformError('not_found')
+  // A member asking for a Space that has moved is told where it went.
+  if (space.moving?.state === 'gone') throw spaceMoved(space.space_id, space.moving)
   return space
 }
+
+/** Whether the account owns the Space of an address. A Space moves by its owner, and by nobody else. */
+const owns: May = async (scope, actor, target) => {
+  const space = await spaceIn(scope, actor, target)
+  return !!space && findSpaceMember(space, actor)?.role === 'owner'
+}
+
+/** The actions that are of a move itself. Beside what only reads, they are all a Space that is moving out is offered. */
+const OF_A_MOVE: ReadonlySet<string> = new Set([
+  'space.export_bundle',
+  'space.migration_status',
+  'space.migration_cancel',
+  'space.migration_complete',
+])
+
+/**
+ * What a move of the Space refuses an account that is in it, or `null`:
+ * nothing is asked of a Space that has moved, and nothing is written in one
+ * that is moving out. Whoever is not in the Space is told nothing of it here —
+ * the action's own question answers them, as it would have.
+ */
+async function refusedIfMoving(
+  scope: ActionScope,
+  actor: ActorContext,
+  target: CanonicalUri,
+  name: string,
+  writes: boolean,
+): Promise<PlatformError | null> {
+  if (OF_A_MOVE.has(name)) return null
+  const space = await scope.kernel.spaces.space(target.space_id)
+  if (!space || space.deleted || !findSpaceMember(space, actor)) return null
+  return movingRefusal(space, writes)
+}
+
+/** What a host that moves no Space is asked for one. */
+const noMoves = (step: string): PlatformError =>
+  new PlatformError('host_capability_unavailable', {
+    details: { capability: 'space_migration', step },
+  })
 
 /** The Space of an address, when this host has it and the account is in it. */
 async function spaceIn(
@@ -432,8 +480,17 @@ export class ActionCatalog {
     const usable: PlatformAction[] = []
     // A Space that is only a chat has nothing of the platform written in it: what would write there is not offered.
     const on = await platformIsOn(scope.kernel, target.space_id)
+    // Of a Space that has moved only where it went is asked; of one that is moving out, only what reads it and what is
+    // of the move.
+    const moving = (await scope.kernel.spaces.space(target.space_id))?.moving
+    const offered = (action: PlatformAction): boolean => {
+      if (!moving) return true
+      if (moving.state === 'gone') return action.name === 'space.migration_status'
+      return moving.state === 'leaving' && (OF_A_MOVE.has(action.name) || !action.writes)
+    }
     for (const action of this.actions) {
       if (!this.askedOf(action, target)) continue
+      if (!offered(action)) continue
       if (!on && action.writes && action.name !== ENABLE_PLATFORM) continue
       if (await (action.listed ?? action.may)(scope, actor, target).catch(() => false))
         usable.push(action)
@@ -475,6 +532,10 @@ export class ActionCatalog {
     // An action there is not is refused as such, and says nothing about the address.
     if (!action) throw PlatformError.invalid('action', 'unknown_action')
     if (!this.askedOf(action, target)) throw PlatformError.invalid('action', 'not_for_this_target')
+    // A Space that is moving out is read and not written to, and one that has moved is not here. Whoever is in it is
+    // told so, and not merely refused.
+    const moving = await refusedIfMoving(scope, actor, target, action.name, action.writes)
+    if (moving) throw moving
     // The answer `help` gives is the answer here. Whoever is not in the Space is told the
     // address is not here, as `help` tells them; whoever is in it and may not, is refused.
     if (!(await action.may(scope, actor, target).catch(() => false)))
@@ -738,6 +799,26 @@ async function resourcesOf(scope: ActionScope, space: SpaceSnapshot) {
       uri: `collection:${collection.collection_id}`,
       container: containerOf(space.space_id, 'doc', collection.collection_id, collection),
     })
+  // A page outside every collection is under the Space's own rule, which no
+  // Tag narrows: every Tag sees it, as the tree shows it beside the rest.
+  for (const page of await kernel.repos.docs.listDocuments(space.space_id, null, [
+    'page',
+    'template',
+  ]))
+    resources.push({
+      uri: formatCanonicalUri({
+        kind: 'object',
+        module: 'doc',
+        space_id: space.space_id,
+        object_id: page.doc_id,
+      }),
+      container: containerOf(space.space_id, 'doc', page.doc_id, {
+        access_tags: [],
+        tag_match_mode: 'any',
+        default_member_permission: 'edit',
+        tag_permissions: {},
+      }),
+    })
   for (const project of await kernel.repos.projects.listProjects(space.space_id))
     resources.push({
       uri: formatCanonicalUri({
@@ -907,6 +988,65 @@ export function platformActions(): ActionCatalog {
         }
       },
     }),
+    // ---- Moves of a Space, by whoever owns it ----------------------------------------------
+
+    space('export_bundle', {
+      writes: true,
+      params: [],
+      may: owns,
+      run: async (scope, actor, target) => {
+        if (!scope.migrations) throw noMoves('export')
+        return scope.migrations.exportSpaceToFile(actor, target.space_id)
+      },
+    }),
+    space('migration_status', {
+      writes: false,
+      params: [],
+      may: owns,
+      run: async (scope, actor, target) => ({
+        space_id: target.space_id,
+        state: 'here',
+        ...(scope.migrations ? await scope.migrations.status(actor, target.space_id) : {}),
+      }),
+    }),
+    space('migration_cancel', {
+      writes: true,
+      params: [],
+      may: owns,
+      run: async (scope, actor, target) => {
+        if (!scope.migrations) throw noMoves('cancel')
+        await scope.migrations.cancelExport(actor, target.space_id)
+        return scope.migrations.status(actor, target.space_id)
+      },
+    }),
+    space('migration_complete', {
+      writes: true,
+      may: owns,
+      params: [
+        string('signature', true),
+        param('key', 'object', { required: true }),
+        string('kid', true),
+      ],
+      run: async (scope, actor, target, input) => {
+        if (!scope.migrations) throw noMoves('complete')
+        const key = input['key']
+        if (!isRecord(key)) throw PlatformError.invalid('key', 'not_a_signing_key')
+        const note = await scope.migrations.completeExport(actor, target.space_id, {
+          signature: text(input, 'signature', 16_384),
+          key: key as unknown as Parameters<SpaceMigrations['completeExport']>[2]['key'],
+          kid: text(input, 'kid', 128),
+        })
+        // Where the Space went, for whoever asks. The receipt itself stays with the host, and is shown by its refusals.
+        return {
+          space_id: target.space_id,
+          state: 'gone',
+          to: note.to,
+          from: note.from,
+          moved_at: note.issued_at,
+        }
+      },
+    }),
+
     space('info', {
       writes: false,
       params: [],
@@ -946,6 +1086,39 @@ export function platformActions(): ActionCatalog {
             node_id: member.node_id,
           })),
         }
+      },
+    }),
+    space('members.describe', {
+      writes: false,
+      params: [param('account_ids', 'array', { required: true })],
+      may: inSpace,
+      // Names the accounts the caller already reads in a Space — the author of a comment, of a suggestion, of a
+      // notice — and nobody else: who is in a Space stays the Space's to say (`members.list`). Only what anybody
+      // may read of an account is said.
+      run: async (scope, actor, target, input) => {
+        const space = await spaceOf(scope, actor, target)
+        const ids = input['account_ids']
+        if (
+          !Array.isArray(ids) ||
+          ids.length > MEMBERS_MAX ||
+          !ids.every((id) => typeof id === 'string' && ACCOUNT_ID.test(id))
+        )
+          throw PlatformError.invalid('account_ids', 'not_a_list_of_account_ids')
+        const inIt = new Set(space.members.map((member) => member.actor))
+        const accounts: unknown[] = []
+        for (const account_id of new Set(ids as string[])) {
+          if (!inIt.has(account_id)) continue
+          const found = await scope.kernel.repos.accounts.getAccount(account_id)
+          if (!found) continue
+          accounts.push({
+            account_id: found.account_id,
+            handle: found.handle,
+            home_domain: found.home_domain,
+            display_name: found.display_name,
+            avatar_url: found.avatar_url,
+          })
+        }
+        return { accounts }
       },
     }),
     space('tree', {

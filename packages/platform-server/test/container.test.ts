@@ -41,6 +41,40 @@ describe.skipIf(!SERVER || !TOKEN)('a server that is already running', () => {
     })
   })
 
+  it('serves the single-page client it was built with, and nothing from outside it', async () => {
+    const origin = SERVER!
+    const page = await fetch(`${origin}/`, { headers: { accept: 'text/html' } })
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    expect(page.headers.get('content-security-policy')).toContain("default-src 'self'")
+    expect(page.headers.get('x-content-type-options')).toBe('nosniff')
+    const html = await page.text()
+    expect(html).toContain('<div id="platform-ui"></div>')
+    expect(html).toContain('<script type="module" src="./app.js">')
+    // An address the client routes itself is the one page, so that a link to it opens it.
+    const routed = await fetch(`${origin}/space/spc_1/inbox`, { headers: { accept: 'text/html' } })
+    expect([routed.status, await routed.text()]).toEqual([200, html])
+    // Its script and its stylesheet are answered as what they are, and its script asks of this host.
+    const script = await fetch(`${origin}/app.js`)
+    expect([
+      script.status,
+      script.headers.get('content-type'),
+      script.headers.get('cache-control'),
+    ]).toEqual([200, 'text/javascript; charset=utf-8', 'no-cache'])
+    expect(await script.text()).toContain('/platform/v1')
+    const style = await fetch(`${origin}/app.css`)
+    expect([style.status, style.headers.get('content-type')]).toEqual([
+      200,
+      'text/css; charset=utf-8',
+    ])
+    // A path is never a way out of the client's directory, and an address of
+    // the host's own is never answered with the page.
+    for (const escape of ['/..%2f..%2fpackage.json', '/%2e%2e/package.json', '/..%5cpackage.json'])
+      expect([escape, (await fetch(`${origin}${escape}`)).status]).toEqual([escape, 404])
+    const own = await fetch(`${origin}/platform/v1/nothing`, { headers: { accept: 'text/html' } })
+    expect([own.status, (await own.text()).includes(html)]).toEqual([401, false])
+  })
+
   it('signs a browser in, and the account opens a Space, keeps a file in it and governs it', async () => {
     const origin = SERVER!
     const nick = await openAccount(origin, {

@@ -33,6 +33,10 @@
     "./oauth-client": {
       "types": "./dist/auth/oauth-client.d.ts",
       "import": "./dist/auth/oauth-client.js"
+    },
+    "./doc-schema": {
+      "types": "./dist/collab/schema.d.ts",
+      "import": "./dist/collab/schema.js"
     }
   },
   "scripts": {
