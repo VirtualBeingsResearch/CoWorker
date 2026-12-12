@@ -209,35 +209,35 @@ describe('the platform’s notices in the unread tray', () => {
     expect(unread(own)).toBe(1)
   })
 
-  it('waits in the tray, though everything that wakes the main line for a channel’s message is asked of its channel', async () => {
+  it('honors attention policies, keyword rules and L0 locks, and clears the platform red dot on immediate delivery', async () => {
     const inbox = inboxOf([notice()])
     const own = tray()
-    // The policy, a rule and a human's lock each say: wake the main line at once.
+    // The policy, a rule and a human's lock ask to wake the main line at once.
     own.control.updatePolicy(OWNER, { channel_key: CHANNEL, mode: 'immediate' })
     own.control.updatePolicy(OWNER, {
       rule: { kind: 'keyword', pattern: 'CORE-7', route: 'immediate' },
     })
     own.control.setL0Lock(OWNER, CHANNEL, 'immediate', 'a human asked to be told at once')
     await open(inbox.port, own)
-    expect(own.inbox.size).toBe(0)
-    expect(unread(own)).toBe(1)
-    expect(
-      own.shortTerm
-        .listPinned()
-        .map((pin) => pin.content)
-        .join('\n'),
-    ).toContain(CHANNEL)
-    // They do wake it for a message of that channel that is not a platform notice.
-    await own.router.routeInbound(OWNER, {
-      channel_key: CHANNEL,
-      channel_label: 'A Space',
-      speaker_kind: 'peer',
-      speaker_id: 'someone',
-      speaker_name: 'Someone',
-      content: 'CORE-7, said by hand',
-      recipient_owner_ids: [OWNER],
-    })
     expect(own.inbox.size).toBe(1)
+    expect(unread(own)).toBe(0)
+    // Immediate delivery also clears the platform-side inbox badge so both sides stay in sync.
+    expect(inbox.read).toEqual([['inb_1']])
+    expect(await inbox.port.list(ACCOUNT, { unreadOnly: true, limit: 10 })).toEqual([])
+  })
+
+  it('clears the platform red dot when a digest-routed platform channel flushes', async () => {
+    const inbox = inboxOf([notice(), second()])
+    const own = tray()
+    own.control.setL0Lock(OWNER, CHANNEL, 'digest', 'batch updates for this space')
+    await open(inbox.port, own)
+    expect(own.inbox.size).toBe(0)
+    expect(inbox.read).toEqual([])
+    expect(own.router.flushDigest(OWNER, CHANNEL)).toBe(true)
+    await lookDone()
+    expect(own.inbox.size).toBe(1)
+    expect(unread(own)).toBe(0)
+    expect(inbox.read).toEqual([['inb_1', 'inb_2']])
   })
 
   it('keeps a notice that belongs to no Space under its own channel', async () => {

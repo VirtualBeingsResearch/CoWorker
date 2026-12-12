@@ -1,4 +1,5 @@
 import { tr } from '@coworker/i18n'
+import { getLogger } from '../logger.js'
 import type { InboxWatcher } from '../inboxWatcher.js'
 import type { ShortTermMemory } from '../shortTerm.js'
 import type { TaskStore } from '../taskStore.js'
@@ -37,11 +38,7 @@ export interface RouteInboundContext {
   is_system_alert?: boolean
   /** Room/member policy decided by the caller. L0 human locks still win. */
   attention_mode?: AttentionMode | 'mention_only'
-  /**
-   * Keeps a message to a silent badge, whatever the policy, the rules and
-   * the locks would do: the room auto-hop breaker asks it of a room's reply,
-   * and the platform of every notice it leaves in the tray.
-   */
+  /** The room auto-hop breaker force-demotes a message to a silent badge. */
   force_badge?: boolean
   /** Model-facing text when the raw mailbox content needs room/speaker framing. */
   render_content?: string
@@ -141,6 +138,14 @@ export function getPublicUnreadSummaries(
   )
 }
 
+export type AttentionDeliveredReadListener = (
+  ownerId: string,
+  channel: string,
+  messages: readonly MailboxMessage[],
+) => Promise<void> | void
+
+const log = getLogger('core.attention.router')
+
 /**
  * Four-mode attention delivery hub for the main line and every sprite.
  *
@@ -162,6 +167,33 @@ export class AttentionRouter {
   private renderImMessage?: (owner: string, message: MailboxMessage) => string | undefined
   private readonly announcements = new Map<string, Map<string, number>>()
   private readonly resetSubscriptions = new Map<string, () => void>()
+  private readonly deliveredReadListeners = new Set<AttentionDeliveredReadListener>()
+
+  /**
+   * Subscribes to mailbox reads triggered automatically when `immediate` or
+   * `digest` delivery pushes messages straight into an owner's inbox.
+   */
+  onDeliveredRead(listener: AttentionDeliveredReadListener): () => void {
+    this.deliveredReadListeners.add(listener)
+    return () => {
+      this.deliveredReadListeners.delete(listener)
+    }
+  }
+
+  private async notifyDeliveredRead(
+    ownerId: string,
+    channel: string,
+    messages: readonly MailboxMessage[],
+  ): Promise<void> {
+    if (messages.length === 0 || this.deliveredReadListeners.size === 0) return
+    for (const listener of [...this.deliveredReadListeners]) {
+      try {
+        await listener(ownerId, channel, messages)
+      } catch (error) {
+        log.warn(`Delivered read sync failed for ${channel}`, error)
+      }
+    }
+  }
 
   bindIm(
     access: AttentionChannelAccess,
@@ -433,6 +465,7 @@ export class AttentionRouter {
         { wake: true },
       )
       this.mailbox.markRead(target.ownerId, message.channel_key, message.seq)
+      await this.notifyDeliveredRead(target.ownerId, message.channel_key, [message])
       this.refreshTray(target.ownerId)
       this.feedbackScheduler?.schedule({
         event_id: message.message_id,
@@ -559,6 +592,11 @@ export class AttentionRouter {
       { wake: true },
     )
     this.mailbox.markRead(owner, channel, last.seq)
+    void this.notifyDeliveredRead(
+      owner,
+      channel,
+      entries.map((entry) => entry.message),
+    )
     this.refreshTray(owner)
     for (const entry of entries) {
       this.feedbackScheduler?.schedule({

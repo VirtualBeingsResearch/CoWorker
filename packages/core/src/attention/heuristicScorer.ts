@@ -444,7 +444,7 @@ export class HeuristicAttentionScorer implements AttentionScorer {
       const length = pattern.replaceAll('*', '').length
       if (!best || length > best.length) best = { mode, length }
     }
-    return best?.mode ?? 'immediate'
+    return best?.mode ?? (channelKey.startsWith('platform:') ? 'badge' : 'immediate')
   }
 
   score(input: AttentionInput): AttentionDecision {

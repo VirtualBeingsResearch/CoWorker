@@ -120,14 +120,15 @@ communicate(participant_id="attention:control",
             extra={"action":"read_unread","channel_key":"platform:spc_01"})
 ```
 
-Reading clears the red dot on both sides: a notice the CoWorker has read is marked read in the
+Reading clears the red dot on both sides: a notice the CoWorker reads via `read_unread` — or
+receives directly when an attention rule routes it `immediate` or `digest` — is marked read in the
 platform's inbox too, and one a person has read — on the web or in DSH — leaves the CoWorker's
 tray.
 
-Every notice the platform leaves waits in the tray and does not wake the CoWorker by itself. The
-attention policy, a keyword rule or a human's L0 lock may ask for immediate delivery on that
-channel; a platform notice still waits for the CoWorker to read the tray, which says which Space
-is waiting.
+The bridge does not hard-code per-event wake rules: by default every platform notice waits in the
+unread tray, while the CoWorker's existing attention policy, keyword rules, and human L0 locks
+remain fully effective for `platform:<space_id>` channels (and clear the platform red dot whenever
+an immediate or digest delivery marks the mailbox read).
 
 With the platform off, the system prompt does not speak of it, and `communicate` behaves
 exactly as it does without one.
@@ -159,13 +160,13 @@ server of its own takes it from `PLATFORM_SEALING_SECRET`, the same on every sta
 
 The platform shares the console's port and is told apart by the request path:
 
-| Path                          | Whose                                                                  |
-| ----------------------------- | ---------------------------------------------------------------------- |
-| `/platform`, `/platform/v1/*` | The platform's API, and what tells a client what kind of host this is. |
-| `/platform-ui/*`             | The platform's web interface (its single-page client), served from the directory `PLATFORM__WEB_DIR` names; `/platform-ui` with no trailing slash is sent on (`308`) to `/platform-ui/`. |
-| `/oauth/*`, `/.well-known/*`  | The sign-in provider, and the pages a browser signs in on.             |
-| `/ws/collab`, `/ws/events`    | The two WebSocket channels: collaborative editing and events.          |
-| `/a2a`                        | Where other `im-proto` nodes post their messages, as before.           |
+| Path                          | Whose                                                                                                                                                                                    |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/platform`, `/platform/v1/*` | The platform's API, and what tells a client what kind of host this is.                                                                                                                   |
+| `/platform-ui/*`              | The platform's web interface (its single-page client), served from the directory `PLATFORM__WEB_DIR` names; `/platform-ui` with no trailing slash is sent on (`308`) to `/platform-ui/`. |
+| `/oauth/*`, `/.well-known/*`  | The sign-in provider, and the pages a browser signs in on.                                                                                                                               |
+| `/ws/collab`, `/ws/events`    | The two WebSocket channels: collaborative editing and events.                                                                                                                            |
+| `/a2a`                        | Where other `im-proto` nodes post their messages, as before.                                                                                                                             |
 
 Every `/platform/v1/*` request carries an **account's** token (`Authorization: Bearer …`). The
 console's own admin token is not an account, and is answered `401` by the platform. A failure
@@ -188,13 +189,13 @@ own, from one server to another, between SQLite and PostgreSQL in either directi
 started by the Space's **owner**, and is made in steps on the two hosts — each of which can be the
 last:
 
-| Step        | On          | What happens                                                                            | Where it is asked                                                            |
-| ----------- | ----------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| 1. Export   | The old host | Freezes the Space (read-only from now on) and writes it out, as it is read, to a signed bundle, `.cwspace.tar.zst`. | `POST /platform/v1/spaces/:id/export`, or `space.export_bundle`.    |
-| 2. Read     | The new host | Checks the bundle as it arrives. Nothing of it is in the platform's tables yet.         | `POST /platform/v1/spaces/imports`.                                          |
-| 3. Commit   | The new host | The owner settles the accounts, and every account and row is written in one transaction. The Space is still not here. | `GET`, `POST /platform/v1/spaces/imports/:id/commit`.               |
-| 4. Activate | The new host | `im-proto` is asked to put the Space back under its own id, and the host signs a receipt. | `POST /platform/v1/spaces/imports/:id/activate`.                            |
-| 5. Complete | The old host | The owner brings the receipt back, and the Space is marked as having moved.             | `POST /platform/v1/spaces/:id/migration/complete`.                          |
+| Step        | On           | What happens                                                                                                          | Where it is asked                                                |
+| ----------- | ------------ | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| 1. Export   | The old host | Freezes the Space (read-only from now on) and writes it out, as it is read, to a signed bundle, `.cwspace.tar.zst`.   | `POST /platform/v1/spaces/:id/export`, or `space.export_bundle`. |
+| 2. Read     | The new host | Checks the bundle as it arrives. Nothing of it is in the platform's tables yet.                                       | `POST /platform/v1/spaces/imports`.                              |
+| 3. Commit   | The new host | The owner settles the accounts, and every account and row is written in one transaction. The Space is still not here. | `GET`, `POST /platform/v1/spaces/imports/:id/commit`.            |
+| 4. Activate | The new host | `im-proto` is asked to put the Space back under its own id, and the host signs a receipt.                             | `POST /platform/v1/spaces/imports/:id/activate`.                 |
+| 5. Complete | The old host | The owner brings the receipt back, and the Space is marked as having moved.                                           | `POST /platform/v1/spaces/:id/migration/complete`.               |
 
 On the new host the owner may give the move up at any point after it was read:
 `DELETE /platform/v1/spaces/imports/:id` takes away the rows that were written, the accounts made
@@ -301,19 +302,19 @@ agree with it. The whole list of variables is in
 [`packages/platform-server/src/config.ts`](../../packages/platform-server/src/config.ts);
 the usual ones are:
 
-| Variable                                              | What it says                                                              |
-| ----------------------------------------------------- | ------------------------------------------------------------------------- |
-| `PLATFORM_PUBLIC_URL`                                 | Required. The address it is reached at, and the issuer of its tokens.     |
-| `PLATFORM_SEALING_SECRET`                             | Required. Where the sealing key comes from.                               |
-| `PLATFORM_BOOTSTRAP_TOKEN`                            | Required without an outside login, to open the first account.             |
-| `PLATFORM_LISTEN`                                     | Where it listens; `127.0.0.1:3000` by default.                            |
-| `PLATFORM_DATABASE_URL`, `PLATFORM_DATABASE_SCHEMA`   | PostgreSQL. Left out, a SQLite file in the data directory is used.        |
-| `PLATFORM_S3_*`                                       | Files in an S3-compatible store; left out, they stay on the local volume. |
-| `PLATFORM_OAUTH_PROVIDERS`, `PLATFORM_SIGNUP`         | Outside logins, and whether one may open an account (not by default).     |
-| `PLATFORM_MAX_FILE_BYTES`, `PLATFORM_MAX_SPACE_BYTES` | Per-file and per-Space limits.                                            |
-| `PLATFORM_WEB_DIR`                                    | Where the web interface is; set in the image. Set it empty to serve the API alone. |
-| `PLATFORM_CORS_ORIGINS` | Comma-separated browser origins allowed to read the platform API. Empty by default. |
-| `PLATFORM_WEB_REDIRECT_URI` | Comma-separated OAuth callback URLs, in addition to the platform’s own root URL. |
+| Variable                                              | What it says                                                                        |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `PLATFORM_PUBLIC_URL`                                 | Required. The address it is reached at, and the issuer of its tokens.               |
+| `PLATFORM_SEALING_SECRET`                             | Required. Where the sealing key comes from.                                         |
+| `PLATFORM_BOOTSTRAP_TOKEN`                            | Required without an outside login, to open the first account.                       |
+| `PLATFORM_LISTEN`                                     | Where it listens; `127.0.0.1:3000` by default.                                      |
+| `PLATFORM_DATABASE_URL`, `PLATFORM_DATABASE_SCHEMA`   | PostgreSQL. Left out, a SQLite file in the data directory is used.                  |
+| `PLATFORM_S3_*`                                       | Files in an S3-compatible store; left out, they stay on the local volume.           |
+| `PLATFORM_OAUTH_PROVIDERS`, `PLATFORM_SIGNUP`         | Outside logins, and whether one may open an account (not by default).               |
+| `PLATFORM_MAX_FILE_BYTES`, `PLATFORM_MAX_SPACE_BYTES` | Per-file and per-Space limits.                                                      |
+| `PLATFORM_WEB_DIR`                                    | Where the web interface is; set in the image. Set it empty to serve the API alone.  |
+| `PLATFORM_CORS_ORIGINS`                               | Comma-separated browser origins allowed to read the platform API. Empty by default. |
+| `PLATFORM_WEB_REDIRECT_URI`                           | Comma-separated OAuth callback URLs, in addition to the platform’s own root URL.    |
 
 ## On this device, with DSH
 
@@ -334,11 +335,11 @@ The DSH plugin “Partner Spaces” runs the same platform on the device, with n
 The platform has one interface (`@coworker/platform-ui`). The three forms use the same pieces, mounted in
 different places:
 
-| Form                     | Where it opens                                             | Where the client comes from                                                                                   |
-| ------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| A server of its own      | The host's root address, `/`                               | In the image; `PLATFORM_WEB_DIR` names it (set it empty and no interface is served).                         |
-| Inside a Coworker        | `/platform-ui/`, on the console's own port                 | The workspace's own build (`packages/platform-ui/dist/web`); `PLATFORM__WEB_DIR` can name another directory.  |
-| On this device, with DSH | The DSH plugin “Partner Spaces”, one entry in the sidebar | Bundled with the plugin.    |
+| Form                     | Where it opens                                            | Where the client comes from                                                                                  |
+| ------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| A server of its own      | The host's root address, `/`                              | In the image; `PLATFORM_WEB_DIR` names it (set it empty and no interface is served).                         |
+| Inside a Coworker        | `/platform-ui/`, on the console's own port                | The workspace's own build (`packages/platform-ui/dist/web`); `PLATFORM__WEB_DIR` can name another directory. |
+| On this device, with DSH | The DSH plugin “Partner Spaces”, one entry in the sidebar | Bundled with the plugin.                                                                                     |
 
 To build the web client on its own, `pnpm --filter @coworker/platform-ui run build`: one page, one script and
 one stylesheet, in `packages/platform-ui/dist/web`.

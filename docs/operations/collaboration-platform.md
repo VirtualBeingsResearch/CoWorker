@@ -104,11 +104,9 @@ communicate(participant_id="attention:control",
             extra={"action":"read_unread","channel_key":"platform:spc_01"})
 ```
 
-读完即双向消红点：CoWorker 读过的通知，在平台收件箱里同时标为已读；人在网页或 DSH 里读过的，
-也会从 CoWorker 的托盘里消失。
+读完即双向消红点：CoWorker 通过 `read_unread` 读过、或经注意力策略即时/摘要投递的通知，在平台收件箱里都会同时标为已读；人在网页或 DSH 里读过的，也会从 CoWorker 的托盘里消失。
 
-每一条平台通知都只进托盘，不会直接唤醒 CoWorker：即使注意力策略、关键词规则或人工 L0 锁对该频道
-要求即时投递，平台通知仍然等待 CoWorker 自己读托盘。托盘会写明哪个 Space 在等待。
+平台桥接层不对事件类型硬编码默认唤醒特权，默认统一落入未读托盘等待查阅；同时完整遵循 CoWorker 既有的注意力策略、关键词规则与人工 L0 锁——若用户为某个 `platform:<space_id>` 频道配置了 `immediate`、`digest` 或 L0 锁，注意力路由器会照常生效并同步消除平台红点。
 
 平台关着时，系统提示词不会提到平台，`communicate` 的行为与没有平台时完全一致。
 
@@ -134,13 +132,13 @@ communicate(participant_id="attention:control",
 
 平台与控制台共用端口，按请求路径区分：
 
-| 路径                          | 归属                                               |
-| ----------------------------- | -------------------------------------------------- |
-| `/platform`、`/platform/v1/*` | 平台 API，以及告诉客户端「这是什么宿主」的元信息。 |
-| `/platform-ui/*`             | 平台的网页界面（单页客户端），从 `PLATFORM__WEB_DIR` 指向的目录提供；不带尾斜杠的 `/platform-ui` 以 `308` 转到 `/platform-ui/`。 |
-| `/oauth/*`、`/.well-known/*`  | 内置的登录提供商，以及浏览器登录用的页面。         |
-| `/ws/collab`、`/ws/events`    | 协同编辑与事件推送两个 WebSocket 通道。            |
-| `/a2a`                        | 其他 `im-proto` 节点投递消息的入口，与以前一样。   |
+| 路径                          | 归属                                                                                                                             |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `/platform`、`/platform/v1/*` | 平台 API，以及告诉客户端「这是什么宿主」的元信息。                                                                               |
+| `/platform-ui/*`              | 平台的网页界面（单页客户端），从 `PLATFORM__WEB_DIR` 指向的目录提供；不带尾斜杠的 `/platform-ui` 以 `308` 转到 `/platform-ui/`。 |
+| `/oauth/*`、`/.well-known/*`  | 内置的登录提供商，以及浏览器登录用的页面。                                                                                       |
+| `/ws/collab`、`/ws/events`    | 协同编辑与事件推送两个 WebSocket 通道。                                                                                          |
+| `/a2a`                        | 其他 `im-proto` 节点投递消息的入口，与以前一样。                                                                                 |
 
 所有 `/platform/v1/*` 请求都要带**账号**的令牌（`Authorization: Bearer …`）。控制台自己的管理令牌
 不是账号，调用平台接口会得到 `401`。出错时的响应统一为：
@@ -161,13 +159,13 @@ communicate(participant_id="attention:control",
 SQLite 与 PostgreSQL 之间任意方向。搬动由 Space 的**所有者**发起，在两台宿主上分步完成，每一步
 都可以是最后一步：
 
-| 步骤        | 在哪台宿主 | 做什么                                                                   | 接口                                                                 |
-| ----------- | ---------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| 1. 导出     | 旧宿主     | 冻结 Space（从此只读），边读边写出一个签过名的包 `.cwspace.tar.zst`。   | `POST /platform/v1/spaces/:id/export`，或 `space.export_bundle`。    |
-| 2. 暂存     | 新宿主     | 边收边校验包；此时平台表里还没有任何东西。                               | `POST /platform/v1/spaces/imports`。                                 |
-| 3. 写入     | 新宿主     | 所有者定下账号映射后，在一个事务里写入账号与全部行。Space 此时仍不可见。 | `GET`、`POST /platform/v1/spaces/imports/:id/commit`。               |
-| 4. 启用     | 新宿主     | 请 `im-proto` 以原来的 Space ID 重建治理记录，然后签发一张回执。        | `POST /platform/v1/spaces/imports/:id/activate`。                    |
-| 5. 完成     | 旧宿主     | 所有者把回执带回来，旧宿主把 Space 标为「已迁走」。                      | `POST /platform/v1/spaces/:id/migration/complete`。                  |
+| 步骤    | 在哪台宿主 | 做什么                                                                   | 接口                                                              |
+| ------- | ---------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| 1. 导出 | 旧宿主     | 冻结 Space（从此只读），边读边写出一个签过名的包 `.cwspace.tar.zst`。    | `POST /platform/v1/spaces/:id/export`，或 `space.export_bundle`。 |
+| 2. 暂存 | 新宿主     | 边收边校验包；此时平台表里还没有任何东西。                               | `POST /platform/v1/spaces/imports`。                              |
+| 3. 写入 | 新宿主     | 所有者定下账号映射后，在一个事务里写入账号与全部行。Space 此时仍不可见。 | `GET`、`POST /platform/v1/spaces/imports/:id/commit`。            |
+| 4. 启用 | 新宿主     | 请 `im-proto` 以原来的 Space ID 重建治理记录，然后签发一张回执。         | `POST /platform/v1/spaces/imports/:id/activate`。                 |
+| 5. 完成 | 旧宿主     | 所有者把回执带回来，旧宿主把 Space 标为「已迁走」。                      | `POST /platform/v1/spaces/:id/migration/complete`。               |
 
 新宿主上，所有者在暂存之后随时可以放弃：`DELETE /platform/v1/spaces/imports/:id` 会带走写入的
 行、为这个包建的账号和文件内容。审计日志除外——它只增不删，会留下「放弃过一次导入」的记录。
@@ -250,19 +248,19 @@ docker run --rm -p 3000:3000 \
 完整变量列表见
 [`packages/platform-server/src/config.ts`](../../packages/platform-server/src/config.ts)，常用的有：
 
-| 变量                                                  | 说明                                                 |
-| ----------------------------------------------------- | ---------------------------------------------------- |
-| `PLATFORM_PUBLIC_URL`                                 | 必填。对外的地址，令牌的签发者。                     |
-| `PLATFORM_SEALING_SECRET`                             | 必填。密封密钥的来源。                               |
-| `PLATFORM_BOOTSTRAP_TOKEN`                            | 没有外部登录时必填，用来打开第一个账号。             |
-| `PLATFORM_LISTEN`                                     | 监听地址，默认 `127.0.0.1:3000`。                    |
-| `PLATFORM_DATABASE_URL`、`PLATFORM_DATABASE_SCHEMA`   | PostgreSQL。不填则用 `<数据目录>` 里的 SQLite 文件。 |
-| `PLATFORM_S3_*`                                       | 把文件放进 S3 兼容存储；不填则放在本地卷上。         |
-| `PLATFORM_OAUTH_PROVIDERS`、`PLATFORM_SIGNUP`         | 外部登录，以及是否允许它新开账号（默认不允许）。     |
-| `PLATFORM_MAX_FILE_BYTES`、`PLATFORM_MAX_SPACE_BYTES` | 单个文件与单个 Space 的容量上限。                    |
+| 变量                                                  | 说明                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------ |
+| `PLATFORM_PUBLIC_URL`                                 | 必填。对外的地址，令牌的签发者。                       |
+| `PLATFORM_SEALING_SECRET`                             | 必填。密封密钥的来源。                                 |
+| `PLATFORM_BOOTSTRAP_TOKEN`                            | 没有外部登录时必填，用来打开第一个账号。               |
+| `PLATFORM_LISTEN`                                     | 监听地址，默认 `127.0.0.1:3000`。                      |
+| `PLATFORM_DATABASE_URL`、`PLATFORM_DATABASE_SCHEMA`   | PostgreSQL。不填则用 `<数据目录>` 里的 SQLite 文件。   |
+| `PLATFORM_S3_*`                                       | 把文件放进 S3 兼容存储；不填则放在本地卷上。           |
+| `PLATFORM_OAUTH_PROVIDERS`、`PLATFORM_SIGNUP`         | 外部登录，以及是否允许它新开账号（默认不允许）。       |
+| `PLATFORM_MAX_FILE_BYTES`、`PLATFORM_MAX_SPACE_BYTES` | 单个文件与单个 Space 的容量上限。                      |
 | `PLATFORM_WEB_DIR`                                    | 网页界面所在的目录，镜像里已设好；设为空则只提供 API。 |
-| `PLATFORM_CORS_ORIGINS` | 可跨源读取平台 API 的浏览器来源，逗号分隔，默认为空。 |
-| `PLATFORM_WEB_REDIRECT_URI` | OAuth 回调地址，逗号分隔；平台自身的根地址始终保留。 |
+| `PLATFORM_CORS_ORIGINS`                               | 可跨源读取平台 API 的浏览器来源，逗号分隔，默认为空。  |
+| `PLATFORM_WEB_REDIRECT_URI`                           | OAuth 回调地址，逗号分隔；平台自身的根地址始终保留。   |
 
 ## DSH 本机宿主
 
@@ -281,11 +279,11 @@ DSH 插件「搭档协作空间」在本机运行同一个平台，不需要公�
 
 平台只有一套界面（`@coworker/platform-ui`）。三种形态用的是同一批组件，只是挂载的位置不同：
 
-| 形态             | 在哪里打开                                   | 客户端从哪来                                                                                |
-| ---------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| 独立服务器        | 宿主的根地址 `/`                             | 镜像自带，`PLATFORM_WEB_DIR` 指向它（设为空则不提供界面）。                                 |
-| Coworker 内嵌宿主 | 控制台同一端口的 `/platform-ui/`             | 工作区自己的构建（`packages/platform-ui/dist/web`）；`PLATFORM__WEB_DIR` 可以另指一个目录。 |
-| DSH 本机宿主 | DSH 插件「搭档协作空间」，侧栏里的一个入口 | 随插件一起打包。 |
+| 形态              | 在哪里打开                                 | 客户端从哪来                                                                                |
+| ----------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| 独立服务器        | 宿主的根地址 `/`                           | 镜像自带，`PLATFORM_WEB_DIR` 指向它（设为空则不提供界面）。                                 |
+| Coworker 内嵌宿主 | 控制台同一端口的 `/platform-ui/`           | 工作区自己的构建（`packages/platform-ui/dist/web`）；`PLATFORM__WEB_DIR` 可以另指一个目录。 |
+| DSH 本机宿主      | DSH 插件「搭档协作空间」，侧栏里的一个入口 | 随插件一起打包。                                                                            |
 
 单独构建网页客户端用 `pnpm --filter @coworker/platform-ui run build`：产物是一个页面、一个脚本和一张
 样式表，在 `packages/platform-ui/dist/web`。

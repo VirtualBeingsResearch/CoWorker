@@ -4,16 +4,17 @@
  * Every notice the platform leaves for the CoWorker's account is written
  * into the mailbox beside every other channel's messages, under
  * `platform:<space_id>` — `platform:federated` for one that belongs to no
- * Space — and told of through the same attention router as a room's
- * message. Every one of them waits in the tray: a notice never wakes the
- * CoWorker, whatever the attention policy, its rules and its L0 locks would
- * do with a channel's message, and is read only when the CoWorker reads the
- * tray. The tray says which Space is waiting, and reading it is one call.
+ * Space — and routed through the same attention router as a room's message.
+ * Nothing here hard-codes per-event wake privileges: by default notices wait
+ * in the unread tray, while the owner's own attention policy, keyword rules,
+ * active focus, and human L0 locks remain fully authoritative for `platform:*`
+ * channels.
  *
  * The tray and the platform's inbox are one tray read from two sides. A
- * notice the CoWorker reads with `read_unread` is marked read on the
- * platform, and one read on the platform leaves the CoWorker's tray — so
- * that neither side keeps a red dot for what the other has already seen.
+ * notice read via `read_unread` — or delivered directly when an attention
+ * policy/L0 lock routes it `immediate` or `digest` — is marked read on the
+ * platform too, and one read on the platform leaves the CoWorker's tray — so
+ * that neither side keeps a stale red dot.
  */
 import { tr } from '@coworker/i18n'
 import { getLogger } from '../logger.js'
@@ -206,6 +207,7 @@ export class PlatformInboxBridge {
   private readonly ownerId: string
   private readonly limit: number
   private stopListening: (() => void) | undefined
+  private stopDeliveredSync: (() => void) | undefined
   private looking: Promise<void> | undefined
   private toldAgain = false
   private closed = false
@@ -221,6 +223,10 @@ export class PlatformInboxBridge {
    */
   static async open(options: PlatformInboxBridgeOptions): Promise<PlatformInboxBridge> {
     const bridge = new PlatformInboxBridge(options)
+    bridge.stopDeliveredSync = options.router.onDeliveredRead((ownerId, channel, messages) => {
+      if (ownerId !== bridge.ownerId) return
+      return bridge.noteRead(channel, messages)
+    })
     await bridge.sync()
     bridge.stopListening = options.port.subscribe(() => bridge.poke())
     return bridge
@@ -308,9 +314,7 @@ export class PlatformInboxBridge {
         space_id: notice.space_id,
       },
     })
-    // Every platform notice waits in the tray, as an assignment or a request for approval should:
-    // it is the CoWorker's to look at when it looks, and not a reason to open a turn.
-    await router.routeInbound(owner, message, { source: 'platform', force_badge: true })
+    await router.routeInbound(owner, message, { source: 'platform' })
     return true
   }
 
@@ -372,5 +376,7 @@ export class PlatformInboxBridge {
     this.closed = true
     this.stopListening?.()
     this.stopListening = undefined
+    this.stopDeliveredSync?.()
+    this.stopDeliveredSync = undefined
   }
 }
