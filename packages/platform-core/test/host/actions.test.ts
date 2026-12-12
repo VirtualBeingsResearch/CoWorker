@@ -307,6 +307,25 @@ describe('a Space', () => {
         run(ADMIN, `space:${SPACE}`, 'space.preview_by_tags', { tag_ids: ['tag_nope'] }),
       ),
     ).toBe('invalid_params')
+    // Each chat is said once, and as a request to read it would be answered.
+    const chats = async (tagIds: string[]): Promise<Json[]> =>
+      listOf(
+        (await run(ADMIN, `space:${SPACE}`, 'space.preview_by_tags', { tag_ids: tagIds }))[
+          'entries'
+        ],
+      ).filter((entry) => String(entry['uri']).startsWith('obj:im:'))
+    const said = await chats(['tag_core'])
+    expect(new Set(said.map((entry) => entry['uri'])).size).toBe(said.length)
+    await run(ADMIN, `space:${SPACE}`, 'space.grant.set', {
+      object_uri: GENERAL,
+      principal_type: 'tag',
+      principal_id: 'tag_core',
+      permission: 'view',
+      override_mode: 'restrict',
+    })
+    const general = (entries: Json[]): Json[] => entries.filter((entry) => entry['uri'] === GENERAL)
+    expect(general(await chats(['tag_core']))).toMatchObject([{ visible: true }])
+    expect(general(await chats([]))).toMatchObject([{ visible: false }])
   })
 
   it('is previewed by Tags down to its pages', async () => {

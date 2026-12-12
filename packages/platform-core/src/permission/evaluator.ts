@@ -11,7 +11,6 @@ import {
   findSpaceMember,
   inheritFromContainer,
   isGrantActive,
-  matchesContainerAccessTags,
   permissionImplies,
   spaceLeaving,
   spaceMoved,
@@ -155,12 +154,16 @@ export function previewByTags(
   grants: readonly ObjectGrant[] = [],
   now = Date.now(),
 ): PreviewEntry[] {
-  const entries = resources.map((resource) => {
-    const held = effectivePermissions({
+  /** What a member holding exactly `tagIds` holds in one thing of the Space. */
+  const holds = (
+    container: PermissionContainer,
+    chain: readonly string[] | undefined,
+  ): Set<PermissionLevel> =>
+    effectivePermissions({
       actor: { account_id: 'preview', home_platform_node_id: 'preview', kind: 'human' },
       space,
-      container: resource.container,
-      object_chain: resource.uri === resource.container.uri ? undefined : [resource.uri],
+      container,
+      object_chain: chain,
       grants,
       required: 'view',
       member: {
@@ -172,22 +175,39 @@ export function previewByTags(
       },
       now,
     })
+  const seen = (held: Set<PermissionLevel>): boolean =>
     // A held level covers those below it: holding `edit` means the object can be seen.
-    const visible = [...held].some((level) => permissionImplies(level, 'view'))
+    [...held].some((level) => permissionImplies(level, 'view'))
+  const entries: PreviewEntry[] = resources.map((resource) => {
+    const held = holds(
+      resource.container,
+      resource.uri === resource.container.uri ? undefined : [resource.uri],
+    )
     return {
       uri: resource.uri,
-      visible,
+      visible: seen(held),
       permissions: PERMISSION_LEVELS.filter((level) => held.has(level)),
     }
   })
-  // The `im-proto` child rooms follow the visibility rule the Space states for them.
+  // A chat follows the rule the Space states for it, read as the IM module
+  // reads it for an account — a grant on the chat included — and nothing more
+  // is done to it from here: whoever passes its Tags sees it and speaks in it.
+  // It is said once, here, and is not among the resources.
   for (const child of space.children) {
-    const visible = matchesContainerAccessTags(child.access_tags, child.tag_match_mode, tagIds)
-    entries.push({
-      uri: `obj:im:${space.space_id}:${child.room_id}`,
-      visible,
-      permissions: visible ? ['view'] : [],
-    })
+    const uri = `obj:im:${space.space_id}:${child.room_id}`
+    const visible = seen(
+      holds(
+        {
+          uri,
+          access_tags: child.access_tags,
+          tag_match_mode: child.tag_match_mode,
+          default_member_permission: 'comment',
+          tag_permissions: {},
+        },
+        [uri],
+      ),
+    )
+    entries.push({ uri, visible, permissions: visible ? ['view'] : [] })
   }
   return entries
 }

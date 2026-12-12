@@ -11,7 +11,15 @@
  * the one-time carry of the node's state to it is tried on a schema made for
  * the run, and dropped with it.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
@@ -446,6 +454,37 @@ describe('the platform on a CoWorker server', () => {
       expect((await api(url, 'GET', '/me')).status).toBe(401)
       expect(running.asked).not.toContain('/platform/v1/me')
     })
+
+    it('sends the client on to the address its files are found from', async () => {
+      // A host told where a client was built, as the server is told of the workspace's own.
+      const dir = tmp()
+      const client = path.join(dir, 'client')
+      mkdirSync(client, { recursive: true })
+      writeFileSync(path.join(client, 'index.html'), '<!doctype html><div id="platform-ui"></div>')
+      const own = await start(path.join(dir, 'data'), await freePort(), 'Atlas', {
+        PLATFORM__WEB_DIR: client,
+      })
+      try {
+        // The page finds its files relative to its own address. Asked for
+        // without the slash, it is sent on to the address with it, keeping
+        // what it was asked — and by the platform, not by the console.
+        const sent = await fetch(`${own.url}/platform-ui?from=link`, { redirect: 'manual' })
+        expect([sent.status, sent.headers.get('location'), await sent.text()]).toEqual([
+          308,
+          '/platform-ui/?from=link',
+          '',
+        ])
+        expect(own.asked).toEqual([])
+        const page = await fetch(`${own.url}/platform-ui/?from=link`, {
+          headers: { accept: 'text/html' },
+        })
+        expect(page.status).toBe(200)
+        expect(await page.text()).toContain('<div id="platform-ui"></div>')
+      } finally {
+        await own.close()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }, 60_000)
 
     it('is an account of its own — an agent, found under a handle that never changes — and its node’s actor as it always was', () => {
       const { host, im } = running

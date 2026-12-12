@@ -90,6 +90,20 @@ describe('the client under its prefix', () => {
     }
   })
 
+  it('is sent on to the address its files are found from, when asked for without the slash', async () => {
+    // The page finds `./app.js` relative to its own address: at `/platform-ui`
+    // a browser would ask the host's root for it, where it is not.
+    const answer = await ask(`${WEB_PREFIX}?from=link`, { accept: 'text/html' })
+    expect(answer.status).toBe(308)
+    expect(answer.headers.get('location')).toBe(`${WEB_PREFIX}/?from=link`)
+    expect(await answer.text()).toBe('')
+    const head = await ask(WEB_PREFIX, {}, 'HEAD')
+    expect(head.status).toBe(308)
+    expect(head.headers.get('location')).toBe(`${WEB_PREFIX}/`)
+    // A redirect answers a read, and nothing is written to.
+    expect((await ask(WEB_PREFIX, {}, 'POST')).status).toBe(405)
+  })
+
   it('is a file of the client as it was built, and as nothing else', async () => {
     const answer = await ask(`${WEB_PREFIX}/app.js`)
     expect(answer.status).toBe(200)

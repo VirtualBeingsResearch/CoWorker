@@ -130,7 +130,47 @@ describe('a project', () => {
   })
 })
 
+/** Keeps an item from everybody but the one account a grant on it names. */
+const keepFromOthers = async (uri: string): Promise<Json> =>
+  run(ADMIN, `space:${SPACE}`, 'space.grant.set', {
+    object_uri: uri,
+    principal_type: 'account',
+    principal_id: AGENT.account_id,
+    permission: 'view',
+    override_mode: 'restrict',
+  })
+const urisOf = (items: unknown): string[] => listOf(items).map((at) => String(at['uri']))
+
 describe('a work item', () => {
+  it('is left out of a list for an account that a grant on it alone keeps from it', async () => {
+    const shown = await item('Everybody in the project')
+    const kept = await item('Only whoever the grant names')
+    await keepFromOthers(kept.uri)
+    // Refused on its own, and not among what a list answers.
+    expect(await codeOf(() => run(OTHER, kept.uri, 'work.read'))).toBe('permission_denied')
+    expect(urisOf((await run(OTHER, project, 'work.list'))['items'])).toEqual([shown.uri])
+    // The restriction keeps an administrator out as well, when it does not name them.
+    expect(urisOf((await run(ADMIN, project, 'work.list'))['items'])).toEqual([shown.uri])
+    // Whoever it names sees the item, in a list as on its own.
+    expect(urisOf((await run(AGENT, project, 'work.list'))['items'])).toEqual([shown.uri, kept.uri])
+    expect((await run(AGENT, kept.uri, 'work.read'))['object_uri']).toBe(kept.uri)
+  })
+
+  it('does not shorten a page by what was left out of it', async () => {
+    const first = await item('First')
+    const kept = await item('Second')
+    const third = await item('Third')
+    await keepFromOthers(kept.uri)
+    // Two were asked for. The one that may not be shown is not counted as one of the two.
+    expect(urisOf((await run(OTHER, project, 'work.list', { limit: 2 }))['items'])).toEqual([
+      first.uri,
+      third.uri,
+    ])
+    // Nothing of the filter is lost when the rest of the project is read.
+    expect(urisOf((await run(OTHER, project, 'work.list', { limit: 1 }))['items'])).toEqual([
+      first.uri,
+    ])
+  })
   it('is made in a project, read with its body, and changed field by field', async () => {
     const { uri, made } = await item('Write the spec', {
       markdown: 'It says what the thing does.',

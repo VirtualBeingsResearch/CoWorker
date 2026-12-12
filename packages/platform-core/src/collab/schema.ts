@@ -67,6 +67,23 @@ const ownBlockIds = (schema: Schema, doc: PMNode): Transaction | null => {
 export const withOwnBlockIds = (schema: Schema, doc: PMNode): PMNode | null =>
   ownBlockIds(schema, doc)?.doc ?? null
 
+/**
+ * Gives every block its id as soon as the block is made, in any editor that
+ * mounts it — a browser's, which builds its view by hand and not through an
+ * extension's list of plugins. Without it a block typed in a browser has no
+ * id until a patch is made to the document, and nothing can name it: not a
+ * comment, not a reference, not the anchor a projection writes above it.
+ */
+export const blockIdPlugin = new Plugin({
+  key: new PluginKey('blockId'),
+  // Runs after every change an editor made, so that a block pasted with
+  // another's id, or split off one, never shares an id.
+  appendTransaction(transactions, _oldState, newState) {
+    if (!transactions.some((tr) => tr.docChanged)) return null
+    return ownBlockIds(newState.schema, newState.doc)
+  },
+})
+
 export const BlockIdExtension = Extension.create({
   name: 'blockId',
 
@@ -86,17 +103,7 @@ export const BlockIdExtension = Extension.create({
   },
 
   addProseMirrorPlugins() {
-    return [
-      new Plugin({
-        key: new PluginKey('blockId'),
-        // Runs after every change an editor made, so that a block pasted with
-        // another's id, or split off one, never shares an id.
-        appendTransaction(transactions, _oldState, newState) {
-          if (!transactions.some((tr) => tr.docChanged)) return null
-          return ownBlockIds(newState.schema, newState.doc)
-        },
-      }),
-    ]
+    return [blockIdPlugin]
   },
 })
 

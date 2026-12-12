@@ -11,7 +11,12 @@ import { actorOf, type ActorContext } from '../account.js'
 import { PlatformError } from '../errors.js'
 import type { PlatformModuleContext } from '../kernel/modules.js'
 import { effectivePermissions, type EvaluationInput } from '../permission/evaluator.js'
-import { permissionImplies, type PermissionLevel, type SpaceSnapshot } from '../permission/model.js'
+import {
+  permissionImplies,
+  type PermissionContainer,
+  type PermissionLevel,
+  type SpaceSnapshot,
+} from '../permission/model.js'
 import { findSpaceMember } from '../permission/model.js'
 import type { ContainerPermission } from '../storage/documents.js'
 import {
@@ -160,6 +165,17 @@ export class WorkAccess {
     }).has('admin')
   }
 
+  /** The project, as the permission model reads its rule. */
+  private containerOf(project: ProjectRecord): PermissionContainer {
+    return {
+      uri: projectUri(project.space_id, project.project_id),
+      access_tags: project.access_tags,
+      tag_match_mode: project.tag_match_mode,
+      default_member_permission: project.default_member_permission,
+      tag_permissions: project.tag_permissions,
+    }
+  }
+
   /** The question the permission model answers about a project, or about an item in it. */
   private async question(
     actor: ActorContext,
@@ -173,17 +189,40 @@ export class WorkAccess {
     return {
       actor,
       space,
-      container: {
-        uri: projectUri(project.space_id, project.project_id),
-        access_tags: project.access_tags,
-        tag_match_mode: project.tag_match_mode,
-        default_member_permission: project.default_member_permission,
-        tag_permissions: project.tag_permissions,
-      },
+      container: this.containerOf(project),
       object_chain: [...within],
       grants: await this.ctx.repos.grants.list(project.space_id),
       required,
     }
+  }
+
+  /**
+   * Which of a project's items the account may see, each decided as a request
+   * to read it would be. Whoever may see the project sees its items, except
+   * where a grant on one item says otherwise: that item is left out of a list
+   * as it is refused on its own, and is not counted. The Space and its grants
+   * are read once for them all.
+   */
+  async seen(
+    actor: ActorContext,
+    project: ProjectRecord,
+    items: readonly WorkItemRecord[],
+  ): Promise<boolean[]> {
+    const space = await this.ctx.spaces.space(project.space_id)
+    if (!space) return items.map(() => false)
+    const grants = await this.ctx.repos.grants.list(project.space_id)
+    return items.map((item) =>
+      [
+        ...effectivePermissions({
+          actor,
+          space,
+          container: this.containerOf(project),
+          object_chain: [itemUri(item)],
+          grants,
+          required: 'view',
+        }),
+      ].some((level) => permissionImplies(level, 'view')),
+    )
   }
 
   /** What the account holds in a project, or on one item of it. An empty set means the project is not there to see. */

@@ -4,6 +4,7 @@
  * listener — under one prefix, beside everything else the host answers.
  *
  *   GET  /platform-ui/            the page
+ *   GET  /platform-ui             sent on to the address above, where the page's files are found from
  *   GET  /platform-ui/app.js      a file of the client, as it was built
  *   GET  /platform-ui/anything    the page again: the client routes itself
  *
@@ -106,9 +107,21 @@ export function webClientOf(
         response.end()
         return
       }
-      const { pathname } = new URL(url, 'http://placeholder.invalid')
+      const { pathname, search } = new URL(url, 'http://placeholder.invalid')
       if (!pathname.startsWith(`${WEB_PREFIX}/`) && pathname !== WEB_PREFIX)
         return refused(request, response)
+      // The page finds its files relative to its own address. Asked for
+      // without the slash, a browser would look for `./app.js` at the host's
+      // root, where it is not; it is sent on to the address the page lives at.
+      if (pathname === WEB_PREFIX) {
+        response.writeHead(308, {
+          location: `${WEB_PREFIX}/${search}`,
+          'content-length': '0',
+          'cache-control': 'no-store',
+        })
+        response.end()
+        return
+      }
       const under = pathname.slice(WEB_PREFIX.length)
       const file = under ? fileUnder(root, under) : null
       if (file && (await webFileOf(file))) return send(file, request, response)

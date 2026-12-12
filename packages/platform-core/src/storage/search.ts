@@ -137,7 +137,10 @@ export class SearchIndex {
             `${source.updated_at} AS updated_at FROM ${source.table}` +
             ` WHERE ${source.space} = ? AND ${searchPredicate(this.db.dialect, source.table)}` +
             (source.archived_at ? ` AND ${source.table}.${source.archived_at} IS NULL` : '') +
-            ' LIMIT ?'
+            // The newest matches are the ones a limit keeps. Which rows a
+            // database hands over when asked for none in particular is its own
+            // affair, and is not the same from one to the next.
+            ` ORDER BY ${source.updated_at} DESC, ${source.uri} LIMIT ?`
           const rows = await this.db.all(sql, [input.space_id, param, limit])
           return rows.map((row): SearchHit => ({
             module: source.module,

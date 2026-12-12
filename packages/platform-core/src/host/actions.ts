@@ -777,23 +777,10 @@ async function roomsOf(scope: ActionScope, actor: ActorContext, space: SpaceSnap
 
 /** Everything of a Space a Tag can be matched against, with the rule each thing is seen by. */
 async function resourcesOf(scope: ActionScope, space: SpaceSnapshot) {
+  // The Space's chats are not among these: a chat is said by the preview
+  // itself, once, by the rule the Space states for it (see `previewByTags`).
   const { kernel } = scope
   const resources: { uri: string; container: PermissionContainer }[] = []
-  for (const child of space.children)
-    resources.push({
-      uri: formatCanonicalUri({
-        kind: 'object',
-        module: 'im',
-        space_id: space.space_id,
-        object_id: child.room_id,
-      }),
-      // A chat is spoken in by whoever passes its Tags, and is never rewritten.
-      container: containerOf(space.space_id, 'drive', child.room_id, {
-        ...child,
-        default_member_permission: 'comment',
-        tag_permissions: {},
-      }),
-    })
   for (const collection of await kernel.repos.docs.listCollections(space.space_id))
     resources.push({
       uri: `collection:${collection.collection_id}`,

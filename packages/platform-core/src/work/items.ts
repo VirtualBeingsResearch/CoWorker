@@ -659,7 +659,11 @@ export class WorkItems {
     return item
   }
 
-  /** The items of a project, as a board has them. Whoever may see the project sees them all. */
+  /**
+   * The items of a project the account may see, as a board has them. Whoever
+   * may see the project sees its items, except one a grant on the item alone
+   * keeps from this account: it is left out here as it is refused on its own.
+   */
   async list(
     actor: ActorContext,
     input: {
@@ -677,10 +681,18 @@ export class WorkItems {
   ): Promise<WorkItemRecord[]> {
     const project = await this.projectOf(input.project_id)
     await this.access.need(actor, project, 'view')
-    return this.ctx.repos.works.listItems(project.space_id, {
-      ...input,
-      limit: Math.min(input.limit ?? LIST_MAX, LIST_MAX),
-    })
+    const { limit: asked, ...rest } = input
+    const limit = Math.min(asked ?? LIST_MAX, LIST_MAX)
+    const items = await this.ctx.repos.works.listItems(project.space_id, { ...rest, limit })
+    const seen = await this.access.seen(actor, project, items)
+    if (seen.every(Boolean)) return items
+    // A full page with something left out is not the page the account asked
+    // for: the rest of the project is read, so that as much is shown as would
+    // be without the restriction.
+    const whole =
+      items.length < limit ? items : await this.ctx.repos.works.listItems(project.space_id, rest)
+    const seenWhole = whole === items ? seen : await this.access.seen(actor, project, whole)
+    return whole.filter((_, at) => seenWhole[at]).slice(0, limit)
   }
 
   /** What refers to the item, what it refers to, and what it has to do with other systems. */
