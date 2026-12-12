@@ -49,6 +49,7 @@ import {
 } from '@coworker/platform-core'
 import {
   bearerOf,
+  chatOf,
   desktopHost,
   firstHeader,
   fromOwnClient,
@@ -298,6 +299,9 @@ export class LocalPlatformHost {
         openSpace: spaces.openSpace,
         governSpace: spaces.governSpace,
         listSpaces: spaces.listSpaces,
+        // What was said in the node's chats is the node's own: read from its rooms as the account
+        // asking sees a chat, and said to them as that account.
+        mount: { im: chatOf({ rooms: node.rooms, node_id: nodeId, naming, accounts }) },
         // A Space moves from this device, and to it. A bundle is kept under the platform's directory while it is read
         // or written; the device has no public address, so a receipt names it by its node alone.
         migration: {

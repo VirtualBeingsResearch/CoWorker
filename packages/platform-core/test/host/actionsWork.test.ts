@@ -13,6 +13,7 @@ import {
   CORE_ROOM,
   GENERAL,
   NICK,
+  NODE,
   OTHER,
   OUTSIDER,
   SPACE,
@@ -61,6 +62,17 @@ const codeOf = async (work: () => Promise<unknown>): Promise<unknown> => {
   const thrown = await outcome(work)
   return isPlatformError(thrown) ? thrown.code : thrown
 }
+/** What another host answered an action with: its refusal, or `passed`. */
+const askedOf = async (
+  host: HostHarness,
+  who: AccountRecord,
+  target: string,
+  action: string,
+  input?: unknown,
+): Promise<unknown> =>
+  outcome(() =>
+    host.platform.actions.run(host.platform.scope, actor(who), { target, action, input }),
+  )
 const help = (who: AccountRecord, target: string): Promise<ActionHelp> =>
   run(who, target, 'help') as unknown as Promise<ActionHelp>
 const names = (asked: ActionHelp) => asked.actions.map(({ name }) => name)
@@ -458,8 +470,10 @@ describe('a chat', () => {
     expect(read).toMatchObject({ object_uri: GENERAL, module: 'im', version: 2, etag: 's2' })
     expect(String(read['body_markdown'])).toContain('Morning.')
     expect(field(recordOf(read['frontmatter']), 'security_tier')).toBe('tier1_workspace')
-    // The platform never rewrites a chat: nothing asked of one writes.
-    expect((await help(OTHER, CORE_ROOM)).actions.every(({ writes }) => !writes)).toBe(true)
+    // The platform never rewrites a chat: the one thing asked of a chat that writes is saying something in it.
+    expect(
+      (await help(OTHER, CORE_ROOM)).actions.filter(({ writes }) => writes).map(({ name }) => name),
+    ).toEqual(['im.send'])
     expect(await codeOf(() => run(AGENT2, CORE_ROOM, 'im.read'))).toBe('permission_denied')
 
     const sealed = await openHost({ chatHistory: false })
@@ -475,8 +489,148 @@ describe('a chat', () => {
         code: 'host_capability_unavailable',
         details: { capability: 'im.history' },
       })
+      // Nor is it shown as data.
+      expect(await askedOf(sealed, OTHER, GENERAL, 'im.messages')).toMatchObject({
+        code: 'host_capability_unavailable',
+        details: { capability: 'im.history' },
+      })
     } finally {
       await sealed.close()
+    }
+  })
+
+  it('is shown as what was said in it, each message with who said it, for a client that shows the chat', async () => {
+    const at = '2026-12-12T09:00:00.000Z'
+    h.chat.set('room_general', [
+      { seq: 1, at, actor_id: OTHER.account_id, text: 'Morning.' },
+      { seq: 2, at, actor_id: AGENT.account_id, text: 'On it.' },
+      // Taken back: told of by no read.
+      { seq: 3, at, actor_id: OTHER.account_id, text: 'Never mind.', recalled_at: at },
+    ])
+    const page = recordOf(await run(OTHER, GENERAL, 'im.messages'))
+    expect(page).toEqual({
+      uri: GENERAL,
+      room: {
+        kind: 'group',
+        name: 'general',
+        host_node_id: NODE,
+        security_tier: 'tier1_workspace',
+      },
+      latest_seq: 3,
+      messages: [
+        {
+          seq: 1,
+          at,
+          actor_id: OTHER.account_id,
+          actor_name: OTHER.display_name,
+          text: 'Morning.',
+        },
+        { seq: 2, at, actor_id: AGENT.account_id, actor_name: AGENT.display_name, text: 'On it.' },
+      ],
+    })
+    // Only what was said after what the client already has, and only as much of it as it asks for.
+    expect(
+      listOf((await run(OTHER, GENERAL, 'im.messages', { since_seq: 1 }))['messages']).map(
+        ({ seq }) => seq,
+      ),
+    ).toEqual([2])
+    expect(
+      listOf((await run(OTHER, GENERAL, 'im.messages', { since_seq: 2 }))['messages']),
+    ).toEqual([])
+    expect(
+      listOf((await run(OTHER, GENERAL, 'im.messages', { limit: 1 }))['messages']),
+    ).toHaveLength(1)
+    expect(await codeOf(() => run(OTHER, GENERAL, 'im.messages', { since_seq: -1 }))).toBe(
+      'invalid_params',
+    )
+    expect(await codeOf(() => run(OTHER, GENERAL, 'im.messages', { limit: 0 }))).toBe(
+      'invalid_params',
+    )
+    // Whoever does not pass a chat's Tags is told nothing of it.
+    expect(await codeOf(() => run(AGENT2, CORE_ROOM, 'im.messages'))).toBe('permission_denied')
+  })
+
+  it('is said in by whoever may speak there, as that account — and by nobody else, and not through a host that says nothing', async () => {
+    // A host with no way to say something in a chat offers none.
+    expect(await codeOf(() => run(OTHER, GENERAL, 'im.send', { text: 'Hello.' }))).toBe(
+      'host_capability_unavailable',
+    )
+    const asked: Array<{ room: string; account: string; host: string; text: string }> = []
+    const host = await openHost({
+      mount: {
+        im: {
+          send: async (_space, roomId, who, said) => {
+            asked.push({
+              room: roomId,
+              account: who.account_id,
+              host: said.host_node_id,
+              text: said.text,
+            })
+            const kept = [
+              ...(host.chat.get(roomId) ?? []),
+              {
+                seq: (host.chat.get(roomId) ?? []).length + 1,
+                at: '2026-12-12T09:30:00.000Z',
+                actor_id: who.account_id,
+                text: said.text,
+              },
+            ]
+            host.chat.set(roomId, kept)
+            return kept.at(-1)!
+          },
+        },
+      },
+    })
+    try {
+      const told: string[] = []
+      host.platform.kernel.events.on({
+        name: 'test',
+        listener: (event) => void told.push(event.event_type),
+      })
+      const sent = recordOf(
+        await host.platform.actions.run(host.platform.scope, actor(OTHER), {
+          target: GENERAL,
+          action: 'im.send',
+          input: { text: 'Hello.' },
+        }),
+      )
+      expect(sent['message']).toMatchObject({
+        seq: 1,
+        actor_id: OTHER.account_id,
+        actor_name: OTHER.display_name,
+        text: 'Hello.',
+      })
+      // Said as the account, in that chat and on the node that hosts it.
+      expect(asked).toEqual([
+        { room: 'room_general', account: OTHER.account_id, host: NODE, text: 'Hello.' },
+      ])
+      // It stands in the chat, and whoever shows the chat is told that something was said in it.
+      expect(
+        listOf(
+          recordOf(
+            await host.platform.actions.run(host.platform.scope, actor(OTHER), {
+              target: GENERAL,
+              action: 'im.messages',
+            }),
+          )['messages'],
+        ).map(({ text }) => text),
+      ).toEqual(['Hello.'])
+      expect(told).toEqual(['im.message'])
+      // Whoever does not pass a chat's Tags says nothing in it; nothing empty is said anywhere.
+      expect(
+        await askedOf(host, AGENT2, CORE_ROOM, 'im.send', { text: 'Let me in.' }),
+      ).toMatchObject({ code: 'permission_denied' })
+      for (const input of [{ text: '   ' }, { text: '' }, {}, { text: 7 }]) {
+        expect(
+          await askedOf(host, OTHER, GENERAL, 'im.send', input),
+          JSON.stringify(input),
+        ).toMatchObject({
+          code: 'invalid_params',
+        })
+      }
+      expect(asked).toHaveLength(1)
+    } finally {
+      await host.close()
     }
   })
 })

@@ -535,6 +535,106 @@ describe('the platform on a CoWorker server', () => {
       )
     })
 
+    it('shows a chat of a Space as the node keeps it, and whoever is in the Space says in it as the node knows them', async () => {
+      const { url, host, im } = running
+      const nodeId = im.identity.node_id
+      const made = await api(url, 'POST', '/spaces', {
+        token: nick.access_token,
+        body: { name: 'Chats' },
+      })
+      const spaceId = String((made.body['space'] as Record<string, unknown>)['space_id'])
+      // The CoWorker is in it, as any other member.
+      const asked = await im.rooms.issueInvite({
+        room_id: spaceId,
+        host_node_id: nodeId,
+        actor: nick.account_id,
+        target_node_id: nodeId,
+        target_actor: 'main',
+      })
+      await im.rooms.respondInvite(String(asked.invite_id), 'main', 'accept')
+      // A chat of the Space, as a node's own client opens one: named among the Space's children, then hosted.
+      const child = await im.rooms.action({
+        room_id: spaceId,
+        host_node_id: nodeId,
+        actor: nick.account_id,
+        action: 'space.room.create',
+        params: { kind: 'group', name: 'general', room_id: 'general', host_node_id: nodeId },
+      })
+      expect(child.status).toBe('accepted')
+      const general = await im.rooms.create({
+        kind: 'group',
+        name: 'general',
+        room_id: 'general',
+        actor: nick.account_id,
+        parent_space: { room_id: spaceId, host_node_id: nodeId },
+      })
+      const roomId = general.room_id
+      const uri = `obj:im:${spaceId}:${roomId}`
+      // Said in the chat as any message of the node is, before anybody asks the platform.
+      await im.rooms.post({
+        host_node_id: nodeId,
+        room_id: roomId,
+        speaker_actor: nick.account_id,
+        speaker_name: 'Nick',
+        content: 'Morning.',
+      })
+
+      const shown = await api(url, 'POST', '/actions', {
+        token: nick.access_token,
+        body: { action: 'im.messages', target: uri },
+      })
+      expect(shown.status).toBe(200)
+      expect(shown.body['result']).toMatchObject({
+        uri,
+        room: { kind: 'group', name: 'general', host_node_id: nodeId },
+        latest_seq: 1,
+        messages: [{ seq: 1, text: 'Morning.', actor_id: nick.account_id }],
+      })
+
+      // The person says something through the platform, as the node knows them.
+      const said = await api(url, 'POST', '/actions', {
+        token: nick.access_token,
+        body: { action: 'im.send', target: uri, input: { text: 'Afternoon.' } },
+      })
+      expect(said.status).toBe(200)
+      expect((said.body['result'] as Record<string, unknown>)['message']).toMatchObject({
+        seq: 2,
+        text: 'Afternoon.',
+      })
+
+      // …and the CoWorker as well, from inside this process: as `main`, which is how the node names it.
+      const mine = await host.platform.actions.run(host.platform.scope, actorOf(host.account), {
+        target: uri,
+        action: 'im.send',
+        input: { text: 'Here.' },
+      })
+      expect(mine).toMatchObject({ message: { seq: 3, text: 'Here.' } })
+      const kept = im.rooms.peek(roomId, nodeId, nick.account_id)?.messages
+      expect(kept?.map(({ seq, speaker_actor, content }) => [seq, speaker_actor, content])).toEqual(
+        [
+          [1, nick.account_id, 'Morning.'],
+          [2, nick.account_id, 'Afternoon.'],
+          [3, 'main', 'Here.'],
+        ],
+      )
+      // Read again, each message is the account's that said it; `main` is the CoWorker's own.
+      const again = await api(url, 'POST', '/actions', {
+        token: nick.access_token,
+        body: { action: 'im.messages', target: uri, input: { since_seq: 1 } },
+      })
+      expect(
+        (
+          (again.body['result'] as Record<string, unknown>)['messages'] as {
+            seq: number
+            actor_id: string
+          }[]
+        ).map(({ seq, actor_id }) => [seq, actor_id]),
+      ).toEqual([
+        [2, nick.account_id],
+        [3, host.account.account_id],
+      ])
+    })
+
     it('takes the two channels under /ws for itself, and leaves the console the rest', async () => {
       const { url, hub } = running
       // Both handshakes are answered — by the platform's channels, which ask for an account's token on their own.

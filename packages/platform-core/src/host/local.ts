@@ -8,6 +8,7 @@
  */
 export * from './actors.js'
 export * from './capabilities.js'
+export * from './chat.js'
 export * from './guard.js'
 export * from './host.js'
 export * from './migration/index.js'

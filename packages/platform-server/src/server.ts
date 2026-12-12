@@ -32,6 +32,7 @@ import {
 import type { PlatformStore } from '@coworker/platform-core'
 import type { SafeOutboundPolicy } from '@coworker/platform-core/oauth-client'
 import {
+  chatOf,
   followSpaceLifecycle,
   LocalActors,
   migrationHostOf,
@@ -125,9 +126,10 @@ async function openHost(config: ServerConfig): Promise<Opened> {
     })
     const runtime = im
     // Every account of this host is an actor of its node, and opens and governs Spaces on it.
+    const accounts = new AccountService(store.repos.accounts)
     node = nodeSpaces(
       { rooms: runtime.rooms, node_id: runtime.identity.node_id },
-      new AccountService(store.repos.accounts),
+      accounts,
       lifecycle,
       { actors, onError: (error) => log.error('The accounts could not be read again', error) },
     )
@@ -153,6 +155,11 @@ async function openHost(config: ServerConfig): Promise<Opened> {
       openSpace: node.openSpace,
       governSpace: node.governSpace,
       listSpaces: node.listSpaces,
+      // What was said in the node's chats is the node's own: read from its rooms as the account
+      // asking sees a chat, and said to them as that account.
+      mount: {
+        im: chatOf({ rooms: () => runtime.rooms, node_id: runtime.identity.node_id, accounts }),
+      },
       // A Space moves from this host, and to it. A bundle is kept under the data directory while it is read or written.
       migration: {
         stageDir: path.join(config.dataDir, 'moves'),

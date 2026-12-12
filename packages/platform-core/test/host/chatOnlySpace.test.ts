@@ -121,6 +121,50 @@ describe('a Space that is only a chat', () => {
     expect(writes(await help(OTHER))).toContain('space.doc.create')
   })
 
+  it('is chatted in all the same: something is said in one of its chats, and that is the only write', async () => {
+    const said: string[] = []
+    const chatting = await openHost({
+      mount: {
+        im: {
+          send: async (_space, _roomId, who, { text }) => {
+            said.push(`${who.account_id}: ${text}`)
+            return { seq: 1, at: '2026-12-12T09:00:00.000Z', actor_id: who.account_id, text }
+          },
+        },
+      },
+    })
+    try {
+      const askedOf = (who: Parameters<typeof actor>[0], action: string, input?: unknown) =>
+        chatting.platform.actions.run(chatting.platform.scope, actor(who), {
+          target: `obj:im:${SPACE}:room_general`,
+          action,
+          input,
+        })
+      // The platform is still off there, and still nothing else is written.
+      expect(writes(await help(NICK))).toEqual(['space.enable_platform'])
+      expect(
+        await outcome(() =>
+          chatting.platform.actions.run(chatting.platform.scope, actor(NICK), {
+            target: `space:${SPACE}`,
+            action: 'space.doc.create',
+            input: { title: 'Not yet' },
+          }),
+        ),
+      ).toMatchObject({ code: 'host_capability_unavailable' })
+      // …but it is a chat.
+      const chat = await askedOf(OTHER, 'help')
+      expect(
+        (chat as ActionHelp).actions.filter(({ writes }) => writes).map(({ name }) => name),
+      ).toEqual(['im.send'])
+      expect(
+        recordOf(await askedOf(OTHER, 'im.send', { text: 'Still here.' }))['message'],
+      ).toMatchObject({ seq: 1, text: 'Still here.' })
+      expect(said).toEqual([`${OTHER.account_id}: Still here.`])
+    } finally {
+      await chatting.close()
+    }
+  })
+
   it('is turned on for the modules asked for, and the chat is always among them', async () => {
     expect(
       await run(NICK, `space:${SPACE}`, 'space.enable_platform', { modules: ['doc'] }),

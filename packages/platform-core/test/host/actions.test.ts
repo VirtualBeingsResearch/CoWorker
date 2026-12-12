@@ -135,13 +135,13 @@ describe('help', () => {
     expect(person.permissions).toEqual(['view', 'comment'])
     expect(agent.permissions).toEqual(person.permissions)
     expect(names(agent)).toEqual(names(person))
-    // Neither may rewrite a chat through the platform.
-    expect(names(person)).toEqual(['im.read', 'im.links'])
+    // Neither rewrites a chat through the platform: the one thing asked of a chat that writes is saying something in it.
+    expect(names(person)).toEqual(['im.read', 'im.messages', 'im.send', 'im.links'])
   })
 
   it('lists on an object only what the account holds there', async () => {
     const member = await help(OTHER, GENERAL)
-    expect(names(member)).toEqual(['im.read', 'im.links'])
+    expect(names(member)).toEqual(['im.read', 'im.messages', 'im.send', 'im.links'])
     // A member who does not pass a chat's Tags holds nothing in it.
     const outside = await help(AGENT2, CORE_ROOM)
     expect(outside.permissions).toEqual([])

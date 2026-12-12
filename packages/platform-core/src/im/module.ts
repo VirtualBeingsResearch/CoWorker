@@ -10,7 +10,8 @@
  * What was said in a chat is the host's to tell. A host that keeps the history
  * of a room hands it in; one that keeps no plain words of it — because the
  * chat is sealed end to end — answers `host_capability_unavailable`, and says
- * so rather than less than everything.
+ * so rather than less than everything. Saying something in a chat is the
+ * host's as well: the platform keeps no words of a chat of its own.
  */
 import { accountHandle, type ActorContext } from '../account.js'
 import { PlatformError } from '../errors.js'
@@ -37,9 +38,17 @@ export interface ImMessage {
   seq: number
   /** When it was said, ISO-8601 in UTC. */
   at: string
-  /** The account that said it. */
+  /**
+   * The account that said it. A speaker of another node is no account of this
+   * host, and is named as that node names it: `<actor>@<node>`.
+   */
   actor_id: string
   text: string
+  /** What the speaker is called, when the host keeps a name for it. */
+  actor_name?: string
+  message_id?: string
+  /** When it was taken back. A message that was taken back is told of by no read. */
+  recalled_at?: string | null
 }
 
 export interface ImHistoryPage {
@@ -57,19 +66,45 @@ export interface ImModuleOptions {
    */
   tierOf?: (room: SpaceChildSnapshot) => ImSecurityTier
   /**
-   * What was said in a chat: the messages after `since_seq`, at most `limit`
-   * of them, in the order they were said. A host that keeps no plain words of
-   * a chat gives none, and the chat is then not read through the platform.
+   * What was said in a chat, as the account asking may see it, at most `limit`
+   * of them, in the order they were said: the first of those after `since_seq`
+   * — or, asked of a chat from the start, with `since_seq` null, the newest. A
+   * host that keeps no plain words of a chat gives none, and the chat is then
+   * not read through the platform.
    */
   history?: (
     spaceId: string,
     roomId: string,
-    options: { since_seq: number | null; limit: number },
+    options: { since_seq: number | null; limit: number; host_node_id: string },
+    actor: ActorContext,
   ) => Promise<ImHistoryPage>
+  /**
+   * Says something in a chat, as the account that asked. Without it nothing
+   * is said in a chat through the platform.
+   */
+  send?: (
+    spaceId: string,
+    roomId: string,
+    actor: ActorContext,
+    said: { host_node_id: string; text: string },
+  ) => Promise<ImMessage>
 }
 
 /** How many messages of a chat are read at a time. */
 export const IM_HISTORY_MESSAGES = 200
+
+/** A page of what was said in a chat, as a client reads it. */
+export interface ImChatPage {
+  uri: string
+  room: {
+    kind: SpaceChildSnapshot['kind']
+    name: string
+    host_node_id: string
+    security_tier: ImSecurityTier
+  }
+  latest_seq: number | null
+  messages: ImMessage[]
+}
 
 /** A chat a URI names, in the Space the URI names. */
 interface Found {
@@ -139,18 +174,11 @@ export class ImModule implements SpaceModule {
     // there are told of the same way, and which is which is not said.
     if (!(await this.may(actor, uri, 'view'))) throw PlatformError.denied('view')
     const found = await this.found(uri)
-    if (!this.options.history)
-      throw new PlatformError('host_capability_unavailable', {
-        details: { capability: 'im.history' },
-      })
     const since = options.since_version
     if (since !== undefined && (!Number.isSafeInteger(since) || since < 0))
       throw PlatformError.invalid('since_version', 'not_a_sequence_number')
     const canonical = objectUri('im', found.space_id, found.room.room_id)
-    const page = await this.options.history(found.space_id, found.room.room_id, {
-      since_seq: since ?? null,
-      limit: IM_HISTORY_MESSAGES,
-    })
+    const page = await this.page(actor, found, since ?? null, IM_HISTORY_MESSAGES)
     const who = await this.handles(page.messages.map(({ actor_id }) => actor_id))
     const parts: string[] = []
     page.messages.forEach((message, at) => {
@@ -177,6 +205,96 @@ export class ImModule implements SpaceModule {
       },
       mode: 'full',
       ...paginate(parts.join('\n'), options),
+    }
+  }
+
+  /**
+   * What was said in a chat, in data, for a client that shows the chat: the
+   * messages after `since_seq`, at most `limit` of them, each with who said it
+   * as they are called. Whoever may not see the chat is told nothing of it.
+   */
+  async messages(
+    actor: ActorContext,
+    uri: string,
+    options: { since_seq?: number; limit?: number } = {},
+  ): Promise<ImChatPage> {
+    if (!(await this.may(actor, uri, 'view'))) throw PlatformError.denied('view')
+    const found = await this.found(uri)
+    const since = options.since_seq
+    if (since !== undefined && (!Number.isSafeInteger(since) || since < 0))
+      throw PlatformError.invalid('since_seq', 'not_a_sequence_number')
+    const limit = options.limit ?? IM_HISTORY_MESSAGES
+    if (!Number.isSafeInteger(limit) || limit < 1)
+      throw PlatformError.invalid('limit', 'not_a_positive_whole_number')
+    const page = await this.page(actor, found, since ?? null, Math.min(limit, IM_HISTORY_MESSAGES))
+    return {
+      uri: objectUri('im', found.space_id, found.room.room_id),
+      room: {
+        kind: found.room.kind,
+        name: found.room.name,
+        host_node_id: found.room.host_node_id,
+        security_tier: this.tierOf(found.room),
+      },
+      latest_seq: page.latest_seq,
+      messages: await this.named(page.messages),
+    }
+  }
+
+  /**
+   * Says something in a chat, as the account that asked, and answers it as it
+   * stands in the chat. Whoever may not speak in the chat is told nothing of it.
+   */
+  async say(actor: ActorContext, uri: string, text: string): Promise<ImMessage> {
+    if (!(await this.may(actor, uri, 'comment'))) throw PlatformError.denied('comment')
+    if (!this.options.send)
+      throw new PlatformError('host_capability_unavailable', {
+        details: { capability: 'im.send' },
+      })
+    const found = await this.found(uri)
+    const said = await this.options.send(found.space_id, found.room.room_id, actor, {
+      host_node_id: found.room.host_node_id,
+      text,
+    })
+    return (await this.named([said]))[0]!
+  }
+
+  /**
+   * Each message with who said it as they are called. The host may name a
+   * speaker itself; an account of this host that it did not name is named as
+   * the account is.
+   */
+  private async named(messages: readonly ImMessage[]): Promise<ImMessage[]> {
+    return Promise.all(
+      messages.map(async (message) => {
+        if (message.actor_name) return message
+        const account = await this.ctx.repos.accounts
+          .getAccount(message.actor_id)
+          .catch(() => undefined)
+        return account ? { ...message, actor_name: account.display_name } : message
+      }),
+    )
+  }
+
+  /** What the host keeps of a chat, after `sinceSeq`, as the account asking may see it. What was taken back is not kept. */
+  private async page(
+    actor: ActorContext,
+    found: Found,
+    sinceSeq: number | null,
+    limit: number,
+  ): Promise<ImHistoryPage> {
+    if (!this.options.history)
+      throw new PlatformError('host_capability_unavailable', {
+        details: { capability: 'im.history' },
+      })
+    const page = await this.options.history(
+      found.space_id,
+      found.room.room_id,
+      { since_seq: sinceSeq, limit, host_node_id: found.room.host_node_id },
+      actor,
+    )
+    return {
+      latest_seq: page.latest_seq,
+      messages: page.messages.filter((message) => !message.recalled_at),
     }
   }
 

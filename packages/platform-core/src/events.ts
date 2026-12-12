@@ -25,6 +25,7 @@ export const PLATFORM_EVENT = {
   FEDERATED_NOTICE: 'federated.notice',
   IM_INVITE_RECEIVED: 'im.invite.received',
   IM_HOST_EVICTION: 'im.host.eviction',
+  IM_MESSAGE: 'im.message',
   LOOP_BREAKER: 'platform.loop_breaker',
 } as const
 export type PlatformEventType = (typeof PLATFORM_EVENT)[keyof typeof PLATFORM_EVENT]

@@ -60,6 +60,7 @@ import type { PlatformStore, SpaceLifecycleHub, SpaceNaming } from '@coworker/pl
 import type { SafeOutboundPolicy } from '@coworker/platform-core/oauth-client'
 import {
   BOOTSTRAP_TOKEN_MIN_LENGTH,
+  chatOf,
   followSpaceLifecycle,
   LocalActors,
   migrationHostOf,
@@ -378,6 +379,9 @@ export async function openCoworkerPlatform(
       openSpace: spaces.openSpace,
       governSpace: spaces.governSpace,
       listSpaces: spaces.listSpaces,
+      // What was said in the node's chats is the node's own: read from its rooms as the account
+      // asking sees a chat, and said to them as that account.
+      mount: { im: chatOf({ rooms: () => im.rooms, node_id: nodeId, naming, accounts }) },
       // A Space moves from this host, and to it. A bundle is kept under the platform's directory while it is read or
       // written; the receipt carries the public address when the host has one.
       migration: {

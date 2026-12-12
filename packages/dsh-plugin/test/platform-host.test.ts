@@ -355,6 +355,92 @@ describe('the collaboration platform inside the DSH Host', () => {
     expect(JSON.parse(wrong.text)['error']['code']).not.toBe('internal_error')
   })
 
+  it('shows a chat of a Space as the node keeps it, and says something in it as the person at the device (TC-HOST-03)', async () => {
+    const nodeId = im.identity().nodeId
+    const space = await im.createRoom({ kind: 'space', name: 'Chats on this device' })
+    const spaceId = String(space.room_id)
+    const made = await im.roomAction(spaceId, nodeId, 'space.room.create', {
+      kind: 'group',
+      name: 'general',
+    })
+    expect(made).toMatchObject({ status: 'accepted', result: { child: { kind: 'group' } } })
+    const roomId = String(
+      im.listRooms().find((room) => room.kind === 'group' && room.name === 'general')!.room_id,
+    )
+    const uri = `obj:im:${spaceId}:${roomId}`
+    expect((await im.postRoom(roomId, nodeId, 'Morning.', {}))['status']).toBe('accepted')
+
+    // A client that shows the chat reads what the node keeps, as the person at the device sees it.
+    const read = await api('POST', '/actions', { action: 'im.messages', target: uri })
+    expect(read.status).toBe(200)
+    const page = JSON.parse(read.text)['result']
+    expect(page['room']).toMatchObject({ kind: 'group', name: 'general', host_node_id: nodeId })
+    expect(page['messages']).toEqual([
+      expect.objectContaining({
+        seq: 1,
+        text: 'Morning.',
+        actor_id: session.account.account_id,
+      }),
+    ])
+    expect(page['latest_seq']).toBe(1)
+    // Asked of what came after a message, that is all it is told.
+    const since = await api('POST', '/actions', {
+      action: 'im.messages',
+      target: uri,
+      input: { since_seq: 1 },
+    })
+    expect(JSON.parse(since.text)['result']['messages']).toEqual([])
+
+    // The page follows the Space, and is told when something is said in the chat.
+    const told = new Promise<Record<string, unknown>>((resolve, reject) => {
+      const socket = new WebSocket(
+        `ws://${LOOPBACK}:${port}/ws/events`,
+        [PLATFORM_PROTOCOL, `bearer.${session.session_token}`],
+        { headers: { origin: CLIENT }, handshakeTimeout: 5_000 },
+      )
+      socket.on('error', reject)
+      // As a page says who it is: not in the handshake, where a browser cannot put it.
+      socket.on('open', () =>
+        socket.send(JSON.stringify({ type: 'auth', token: session.session_token })),
+      )
+      socket.on('message', (raw: Buffer) => {
+        const frame = JSON.parse(raw.toString('utf8')) as Record<string, unknown>
+        if (frame['type'] === 'ready') {
+          socket.send(JSON.stringify({ type: 'subscribe', space_ids: [spaceId] }))
+          return
+        }
+        if (frame['type'] === 'subscribed') {
+          // Said by the platform, as the person — in a Space where the platform is off.
+          void api('POST', '/actions', {
+            action: 'im.send',
+            target: uri,
+            input: { text: 'Afternoon.' },
+          }).catch(reject)
+          return
+        }
+        if (frame['event_type'] === 'im.message') {
+          socket.close()
+          resolve(frame)
+        }
+      })
+    })
+    const frame = await told
+    expect(frame).toMatchObject({ space_id: spaceId, object_uri: uri, payload: { seq: 2 } })
+
+    // …and it is the node's own chat that keeps it, read by the node as any other message.
+    const kept = im.listRooms().find((room) => room.room_id === roomId)
+    expect(kept?.messages.map(({ content }) => content)).toEqual(['Morning.', 'Afternoon.'])
+    const again = JSON.parse(
+      (await api('POST', '/actions', { action: 'im.messages', target: uri })).text,
+    )['result']['messages'] as { seq: number; text: string; actor_id: string }[]
+    expect(again.map(({ seq, text }) => [seq, text])).toEqual([
+      [1, 'Morning.'],
+      [2, 'Afternoon.'],
+    ])
+    // Said by the person's account, as the node names them.
+    expect(again[1]!.actor_id).toBe(session.account.account_id)
+  })
+
   it('lets the client in over both channels, with the token named in the handshake', async () => {
     for (const path of ['/ws/collab', '/ws/events']) {
       expect(await handshake(port, path, { token: session.session_token, origin: CLIENT })).toBe(
@@ -444,10 +530,14 @@ describe('the collaboration platform inside the DSH Host', () => {
 
   it('is the same person, with the same Spaces and the same document, after a restart', async () => {
     const accountId = session.account.account_id
-    const spaces = im
-      .listRooms()
-      .map((room) => room.room_id)
-      .sort()
+    // The Spaces the node keeps; a chat inside one of them is a room of that Space and no Space.
+    const spacesOf = () =>
+      im
+        .listRooms()
+        .filter((room) => room.kind === 'space')
+        .map((room) => room.room_id)
+        .sort()
+    const spaces = spacesOf()
     await host.close()
     await im.close()
     await start()
@@ -455,12 +545,7 @@ describe('the collaboration platform inside the DSH Host', () => {
       account_id: accountId,
       address: `@nick@${im.identity().nodeId}.local`,
     })
-    expect(
-      im
-        .listRooms()
-        .map((room) => room.room_id)
-        .sort(),
-    ).toEqual(spaces)
+    expect(spacesOf()).toEqual(spaces)
     const me = await api('GET', '/me')
     expect(JSON.parse(me.text)['spaces']).toHaveLength(spaces.length)
   }, 60_000)

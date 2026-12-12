@@ -20,6 +20,7 @@
  */
 import type { ActorContext } from '../account.js'
 import { readBlockOps, readPatchMode } from '../collab/module.js'
+import { PLATFORM_EVENT } from '../events.js'
 import { PlatformError } from '../errors.js'
 import type { ProjectionOptions } from '../kernel/modules.js'
 import type { Kernel } from '../kernel/index.js'
@@ -67,6 +68,10 @@ export const HELP = 'help'
 const MEMBERS_MAX = 500
 /** An account's id, as every table writes it. */
 const ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+/** The one write a Space that is only a chat still takes: something said in one of its chats, which `im-proto` keeps and not the platform. */
+const CHAT_WRITE = 'im.send'
+/** How long something said in a chat through the platform may be, in characters. */
+const CHAT_TEXT_MAX = 8_000
 
 /** What a parameter of an action is, as `help` tells it: data, and no prose. */
 export interface ActionParam {
@@ -491,7 +496,8 @@ export class ActionCatalog {
     for (const action of this.actions) {
       if (!this.askedOf(action, target)) continue
       if (!offered(action)) continue
-      if (!on && action.writes && action.name !== ENABLE_PLATFORM) continue
+      if (!on && action.writes && action.name !== ENABLE_PLATFORM && action.name !== CHAT_WRITE)
+        continue
       if (await (action.listed ?? action.may)(scope, actor, target).catch(() => false))
         usable.push(action)
     }
@@ -542,10 +548,11 @@ export class ActionCatalog {
       throw (await inSpace(scope, actor, target))
         ? PlatformError.denied(action.name)
         : new PlatformError('not_found')
-    // Nothing is written where the platform is off: a Space that is only a chat has nothing to write to.
+    // Nothing is written where the platform is off: a Space that is only a chat has nothing to write to — but it is a chat.
     if (
       action.writes &&
       action.name !== ENABLE_PLATFORM &&
+      action.name !== CHAT_WRITE &&
       !(await platformIsOn(scope.kernel, target.space_id))
     )
       throw platformOff(target.space_id)
@@ -1912,6 +1919,39 @@ export function platformActions(): ActionCatalog {
     // ---- Chats -------------------------------------------------------------
     read(['im'], 'im.read', PROJECTION, (scope, actor, target, input) =>
       scope.modules.im.projectObject(actor, formatCanonicalUri(target), projectionOf(input)),
+    ),
+    read(
+      ['im'],
+      'im.messages',
+      [param('since_seq', 'number'), param('limit', 'number')],
+      (scope, actor, target, input) =>
+        scope.modules.im.messages(actor, formatCanonicalUri(target), {
+          ...(whole(input, 'since_seq') !== undefined
+            ? { since_seq: whole(input, 'since_seq')! }
+            : {}),
+          ...(whole(input, 'limit') !== undefined ? { limit: whole(input, 'limit')! } : {}),
+        }),
+    ),
+    write(
+      ['im'],
+      CHAT_WRITE,
+      ['comment'],
+      [string('text', true)],
+      async (scope, actor, target, input) => {
+        const uri = formatCanonicalUri(target)
+        const said = text(input, 'text', CHAT_TEXT_MAX)
+        if (!said.trim()) throw PlatformError.invalid('text', 'empty')
+        const message = await scope.modules.im.say(actor, uri, said)
+        // Told of as every write is, so that the chat open elsewhere reads again. The words stay in the chat.
+        await scope.kernel.events.emit({
+          event_type: PLATFORM_EVENT.IM_MESSAGE,
+          actor,
+          space_id: target.space_id,
+          object_uri: uri,
+          payload: { seq: message.seq },
+        })
+        return { message }
+      },
     ),
     read(['im'], 'im.links', [], async (scope, actor, target) => {
       const uri = formatCanonicalUri(target)
