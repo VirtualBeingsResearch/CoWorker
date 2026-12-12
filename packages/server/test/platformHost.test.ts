@@ -581,8 +581,12 @@ describe('the platform on a CoWorker server', () => {
           const { im, runtime, mailbox, attentionControl } = booted
           const nodeId = im.identity.node_id
           const own = platform.account.account_id
-          // The static prompt speaks of the platform, because this CoWorker has one.
-          expect(runtime.systemPromptBuilder?.build()).toContain(tr('prompt.channel.platform'))
+          // The static prompt speaks of the platform, because this CoWorker has one. It is
+          // looked for by what it says and not by its key alone: a missing entry is
+          // answered with the key, which would then be found wherever it was looked for.
+          const platformChannel = tr('prompt.channel.platform')
+          expect(platformChannel).toContain('obj:doc:')
+          expect(runtime.systemPromptBuilder?.build()).toContain(platformChannel)
           // A tray that waits for the CoWorker to look, so that reading it is what marks it read.
           attentionControl.updatePolicy('main', { channel_key: 'platform:*', mode: 'badge' })
 
@@ -787,17 +791,16 @@ describe('the platform on a CoWorker server', () => {
           expect(booted.platform).toBeUndefined()
           expect(existsSync(path.join(dataDir, 'platform'))).toBe(false)
           expect(existsSync(path.join(dataDir, 'im', 'im.sqlite'))).toBe(true)
-          // Nothing speaks of a platform the CoWorker does not have.
-          expect(booted.runtime.systemPromptBuilder?.build()).not.toContain(
-            tr('prompt.channel.platform'),
-          )
+          // Nothing speaks of a platform the CoWorker does not have — not of any address of one,
+          // and not in a refusal, which says the address it was asked for and nothing more.
+          expect(booted.runtime.systemPromptBuilder?.build()).not.toContain('obj:drive:')
           // A platform object is nobody's address here: `communicate` refuses it as it refuses any other.
           const nowhere = await booted.runtime.tools.invoke('call', 'communicate', {
             participant_id: 'obj:doc:spc_1:doc_1',
             message: 'hello',
           })
           expect(nowhere.is_error).toBe(true)
-          expect(nowhere.content).not.toContain(tr('prompt.channel.platform'))
+          expect(nowhere.content).not.toContain('obj:drive:')
         } finally {
           await booted.close()
         }

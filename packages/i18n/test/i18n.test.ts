@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,10 +8,36 @@ import { catalogKeys, configureLocale, tr, withLocale } from '../src/index.js'
 
 const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const catalogsDir = path.join(pkgDir, 'catalogs')
+const packagesDir = path.resolve(pkgDir, '..')
 
 function extractPlaceholders(template: string): string[] {
   const matches = [...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]!)
   return [...new Set(matches)].sort()
+}
+
+/** Every key that a package's `src` asks `tr` for by name, and the files that ask. A key assembled at run time is not among them. */
+function literalKeys(): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>()
+  const visit = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const at = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && entry.name !== 'dist') visit(at)
+      } else if (/\.(ts|tsx)$/.test(entry.name)) {
+        const where = path.relative(packagesDir, at).split(path.sep).join('/')
+        for (const match of readFileSync(at, 'utf8').matchAll(/\btr\(\s*['"`]([\w.-]+)['"`]/g)) {
+          const files = found.get(match[1]!) ?? new Set<string>()
+          files.add(where)
+          found.set(match[1]!, files)
+        }
+      }
+    }
+  }
+  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
+    const src = path.join(packagesDir, entry.name, 'src')
+    if (entry.isDirectory() && existsSync(src)) visit(src)
+  }
+  return found
 }
 
 describe('@coworker/i18n (packages/i18n/catalogs)', () => {
@@ -42,6 +68,36 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
       }
     }
     expect(mismatches).toEqual([])
+  })
+
+  it('answers every key the code asks for by name, in both languages', () => {
+    configureLocale('zh-CN', catalogsDir)
+    // A missing key is answered with its own name, so nothing downstream notices that a line is gone.
+    const entries = new Map<string, Set<string>>([
+      ['zh-CN', new Set(catalogKeys('zh-CN'))],
+      ['en', new Set(catalogKeys('en'))],
+    ])
+    const gone: string[] = []
+    for (const [key, files] of literalKeys()) {
+      for (const [locale, known] of entries) {
+        if (!known.has(key)) gone.push(`${locale}: ${key} <- ${[...files].join(', ')}`)
+      }
+    }
+    expect(gone).toEqual([])
+    expect(literalKeys().size).toBeGreaterThan(1000)
+  })
+
+  it('tells the CoWorker how to reach the collaboration platform, as a channel', () => {
+    configureLocale('zh-CN', catalogsDir)
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const said = withLocale(locale, () => tr('prompt.channel.platform'))
+      expect(said).not.toBe('prompt.channel.platform')
+      expect(said).toContain('obj:doc:')
+      expect(said).toContain('space.search')
+      expect(said).toContain('read_unread(channel_key="platform:')
+    }
+    // An entry written under another table is not this channel's, and is said nowhere.
+    expect(withLocale('en', () => tr('sprite.prompt.platform'))).toBe('sprite.prompt.platform')
   })
 
   it('keeps the bundled catalogs in sync with source TOMLs', () => {
