@@ -781,6 +781,38 @@ describe('AttentionControl for a channel kept somewhere else as well', () => {
     return { mailbox, router }
   }
 
+  it('lists the tray for `read_unread` with no channel, reads nothing by it, and knows no second action', async () => {
+    const { mailbox, router } = setup()
+    const control = new AttentionControl({ mailbox, router })
+    const ask = (action: string) =>
+      withLocale('en', () =>
+        control.handle('main', {
+          participant_id: 'attention:control',
+          message: '',
+          extra: { action },
+        }),
+      )
+    const listed = await ask('read_unread')
+    const lines = listed.split('\n')
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toBe('Unread channels (1):')
+    expect(lines[1]).toContain(`- ${CHANNEL} (A Space): 3 unread`)
+    expect(lines[2]).toBe(
+      withLocale('en', () =>
+        tr('attention.control.list_read_hint', { participant: 'attention:control' }),
+      ),
+    )
+    // Listing is not reading: the channel waits as it did.
+    expect(mailbox.getCursor('main', CHANNEL).last_read_seq).toBe(0)
+    // The tray has one way in; the action there used to be for listing it is nobody's now.
+    await expect(ask('list_unread')).rejects.toThrow('Unknown attention action: list_unread')
+    // …and a channel read is out of the tray, which then has nothing to list.
+    await read(control)
+    expect(await ask('read_unread')).toBe(
+      withLocale('en', () => tr('attention.control.list_empty')),
+    )
+  })
+
   it('tells, after `read_unread` read a channel, what was read — the one way in, and the only one', async () => {
     const { mailbox, router } = setup()
     const told: Array<{ owner: string; channel: string; messages: string[] }> = []
@@ -795,7 +827,7 @@ describe('AttentionControl for a channel kept somewhere else as well', () => {
       await control.handle('main', {
         participant_id: 'attention:control',
         message: '',
-        extra: { action: 'list_unread' },
+        extra: { action: 'read_unread' },
       }),
     ).toContain('3')
     expect(told).toEqual([])

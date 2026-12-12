@@ -4,10 +4,11 @@
  * Every notice the platform leaves for the CoWorker's account is written
  * into the mailbox beside every other channel's messages, under
  * `platform:<space_id>` — `platform:federated` for one that belongs to no
- * Space — and is told of through the same attention router as a room's
- * message. Nothing here decides whether one wakes the CoWorker: the owner's
- * own attention policy, its rules and its L0 locks do, for a Space's notices
- * as for any other channel's.
+ * Space — and told of through the same attention router as a room's
+ * message. Every one of them waits in the tray: a notice never wakes the
+ * CoWorker, whatever the attention policy, its rules and its L0 locks would
+ * do with a channel's message, and is read only when the CoWorker reads the
+ * tray. The tray says which Space is waiting, and reading it is one call.
  *
  * The tray and the platform's inbox are one tray read from two sides. A
  * notice the CoWorker reads with `read_unread` is marked read on the
@@ -307,7 +308,9 @@ export class PlatformInboxBridge {
         space_id: notice.space_id,
       },
     })
-    await router.routeInbound(owner, message, { source: 'platform' })
+    // Every platform notice waits in the tray, as an assignment or a request for approval should:
+    // it is the CoWorker's to look at when it looks, and not a reason to open a turn.
+    await router.routeInbound(owner, message, { source: 'platform', force_badge: true })
     return true
   }
 

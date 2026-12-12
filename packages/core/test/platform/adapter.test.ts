@@ -227,7 +227,7 @@ describe('what else `communicate` reaches', () => {
       await main.send({
         participant_id: 'attention:control',
         message: '',
-        extra: { action: 'list_unread' },
+        extra: { action: 'read_unread' },
       }),
     ).toBe('the tray')
     expect(handled).toHaveBeenCalledWith(

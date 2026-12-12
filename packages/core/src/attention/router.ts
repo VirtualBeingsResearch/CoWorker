@@ -37,7 +37,11 @@ export interface RouteInboundContext {
   is_system_alert?: boolean
   /** Room/member policy decided by the caller. L0 human locks still win. */
   attention_mode?: AttentionMode | 'mention_only'
-  /** The room auto-hop breaker force-demotes a message to a silent badge. */
+  /**
+   * Keeps a message to a silent badge, whatever the policy, the rules and
+   * the locks would do: the room auto-hop breaker asks it of a room's reply,
+   * and the platform of every notice it leaves in the tray.
+   */
   force_badge?: boolean
   /** Model-facing text when the raw mailbox content needs room/speaker framing. */
   render_content?: string

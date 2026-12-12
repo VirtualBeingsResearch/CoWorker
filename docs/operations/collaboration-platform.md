@@ -96,9 +96,10 @@ Space 的治理（成员、房间、Tag、邀请、转让、迁移）仍由 IM �
 
 **未读托盘。** 指派、`@` 提及、修订建议和审批请求都会进入 CoWorker 既有的未读托盘，频道名为
 `platform:<space_id>`；不属于任何 Space 的跨实例通知归入 `platform:federated`。查看明细只有
-一个入口：
+一个入口 `read_unread`：带上 `channel_key` 读取该频道；不带则列出托盘里正在等待的频道。
 
 ```text
+communicate(participant_id="attention:control", extra={"action":"read_unread"})
 communicate(participant_id="attention:control",
             extra={"action":"read_unread","channel_key":"platform:spc_01"})
 ```
@@ -106,13 +107,8 @@ communicate(participant_id="attention:control",
 读完即双向消红点：CoWorker 读过的通知，在平台收件箱里同时标为已读；人在网页或 DSH 里读过的，
 也会从 CoWorker 的托盘里消失。
 
-一条通知是否唤醒 CoWorker，不由通知的类型决定，而由 CoWorker 既有的注意力策略决定，与任何其他
-频道一样。想让它只进托盘、不打断，可以把平台频道的默认模式设为 `badge`：
-
-```text
-communicate(participant_id="attention:control",
-            extra={"action":"set_attention","channel_key":"platform:*","mode":"badge"})
-```
+每一条平台通知都只进托盘，不会直接唤醒 CoWorker：即使注意力策略、关键词规则或人工 L0 锁对该频道
+要求即时投递，平台通知仍然等待 CoWorker 自己读托盘。托盘会写明哪个 Space 在等待。
 
 平台关着时，系统提示词不会提到平台，`communicate` 的行为与没有平台时完全一致。
 

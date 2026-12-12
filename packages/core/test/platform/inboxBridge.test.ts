@@ -131,11 +131,6 @@ const second = (over: Partial<PlatformNotice> = {}): PlatformNotice =>
     ...over,
   })
 
-/** Lets every platform channel wait in the tray, as an owner may ask. */
-const waiting = (own: Tray): void => {
-  own.control.updatePolicy(OWNER, { channel_key: 'platform:*', mode: 'badge' })
-}
-
 const open = async (port: PlatformInboxPort, own: Tray): Promise<PlatformInboxBridge> => {
   const bridge = await withLocale('en', () =>
     PlatformInboxBridge.open({
@@ -180,7 +175,6 @@ describe('the platform’s notices in the unread tray', () => {
   it('writes each new notice into its Space’s channel, as one line with the time it happened', async () => {
     const inbox = inboxOf([notice()])
     const own = tray()
-    waiting(own)
     await open(inbox.port, own)
     const [row] = own.mailbox.listMessages(CHANNEL, { ownerId: OWNER })
     expect(row).toMatchObject({
@@ -206,19 +200,24 @@ describe('the platform’s notices in the unread tray', () => {
     expect(own.mailbox.listMessages(CHANNEL, { ownerId: 'sprite:other' })).toEqual([])
   })
 
-  it('is told of through the attention router, under the owner’s policy for a channel it has not named', async () => {
+  it('is told of through the attention router, and waits in the tray though no policy was set for its channel', async () => {
     const inbox = inboxOf([notice()])
     const own = tray()
     await open(inbox.port, own)
-    // That policy is to be woken, and so to have read it.
-    expect(own.inbox.getPending()[0]).toMatchObject({ participant_id: ALEX, source: 'platform' })
-    expect(unread(own)).toBe(0)
+    // Nothing is put before the main line, and so nothing is marked read by its arrival.
+    expect(own.inbox.size).toBe(0)
+    expect(unread(own)).toBe(1)
   })
 
-  it('leaves whether a notice wakes the owner to its policy and its locks, as for any other channel', async () => {
+  it('waits in the tray, though everything that wakes the main line for a channel’s message is asked of its channel', async () => {
     const inbox = inboxOf([notice()])
     const own = tray()
-    waiting(own)
+    // The policy, a rule and a human's lock each say: wake the main line at once.
+    own.control.updatePolicy(OWNER, { channel_key: CHANNEL, mode: 'immediate' })
+    own.control.updatePolicy(OWNER, {
+      rule: { kind: 'keyword', pattern: 'CORE-7', route: 'immediate' },
+    })
+    own.control.setL0Lock(OWNER, CHANNEL, 'immediate', 'a human asked to be told at once')
     await open(inbox.port, own)
     expect(own.inbox.size).toBe(0)
     expect(unread(own)).toBe(1)
@@ -228,6 +227,17 @@ describe('the platform’s notices in the unread tray', () => {
         .map((pin) => pin.content)
         .join('\n'),
     ).toContain(CHANNEL)
+    // They do wake it for a message of that channel that is not a platform notice.
+    await own.router.routeInbound(OWNER, {
+      channel_key: CHANNEL,
+      channel_label: 'A Space',
+      speaker_kind: 'peer',
+      speaker_id: 'someone',
+      speaker_name: 'Someone',
+      content: 'CORE-7, said by hand',
+      recipient_owner_ids: [OWNER],
+    })
+    expect(own.inbox.size).toBe(1)
   })
 
   it('keeps a notice that belongs to no Space under its own channel', async () => {
@@ -243,7 +253,6 @@ describe('the platform’s notices in the unread tray', () => {
       }),
     ])
     const own = tray()
-    waiting(own)
     await open(inbox.port, own)
     expect(platformChannelOf(null)).toBe('platform:federated')
     expect(own.mailbox.listMessages('platform:federated', { ownerId: OWNER })).toMatchObject([
@@ -261,7 +270,10 @@ describe('the platform’s notices in the unread tray', () => {
     await lookDone()
     const second = await open(inbox.port, own)
     expect(await second.sync()).toBe(0)
-    expect(own.inbox.size).toBe(1)
+    // …and waits in the tray once: one line of it, and nothing before the main line.
+    expect(lines(own)).toHaveLength(1)
+    expect(unread(own)).toBe(1)
+    expect(own.inbox.size).toBe(0)
   })
 
   it('says nothing of a notice that was read on the platform before anyone here saw it', async () => {
@@ -277,7 +289,6 @@ describe('the platform’s notices in the unread tray', () => {
   it('writes a notice that arrives later, oldest first, as it happened', async () => {
     const inbox = inboxOf([notice()])
     const own = tray()
-    waiting(own)
     const bridge = await open(inbox.port, own)
     inbox.notices.set('inb_3', notice({ inbox_id: 'inb_3', created_at: READ_AT }))
     inbox.notices.set('inb_2', second())
@@ -297,7 +308,6 @@ describe('one tray, read from two sides', () => {
   it('what the owner reads with `read_unread` is marked read on the platform', async () => {
     const inbox = inboxOf([notice(), second()])
     const own = tray()
-    waiting(own)
     const bridge = await open(inbox.port, own)
     expect(unread(own)).toBe(2)
     expect(inbox.read).toEqual([])
@@ -317,7 +327,6 @@ describe('one tray, read from two sides', () => {
   it('reads only the page it was asked for, and marks only that read', async () => {
     const inbox = inboxOf([notice(), second()])
     const own = tray()
-    waiting(own)
     const bridge = await open(inbox.port, own)
     const control = new AttentionControl({
       mailbox: own.mailbox,
@@ -337,7 +346,6 @@ describe('one tray, read from two sides', () => {
   it('what is read on the platform leaves the owner’s tray', async () => {
     const inbox = inboxOf([notice(), second()])
     const own = tray()
-    waiting(own)
     const bridge = await open(inbox.port, own)
     expect(unread(own)).toBe(2)
 
@@ -357,7 +365,6 @@ describe('one tray, read from two sides', () => {
   it('takes a notice read on the platform out of the count, and leaves a later one that waits', async () => {
     const inbox = inboxOf([notice(), second()])
     const own = tray()
-    waiting(own)
     const bridge = await open(inbox.port, own)
     inbox.notices.set('inb_1', notice({ read_at: READ_AT }))
     await bridge.sync()
@@ -368,7 +375,6 @@ describe('one tray, read from two sides', () => {
   it('looks when the platform says a notice may be waiting', async () => {
     const inbox = inboxOf()
     const own = tray()
-    waiting(own)
     await open(inbox.port, own)
     expect(unread(own)).toBe(0)
     inbox.notices.set('inb_1', notice())
@@ -380,7 +386,6 @@ describe('one tray, read from two sides', () => {
   it('says when the platform could not be told of a read, and the read stands', async () => {
     const inbox = inboxOf([notice()])
     const own = tray()
-    waiting(own)
     const bridge = await open(
       {
         ...inbox.port,

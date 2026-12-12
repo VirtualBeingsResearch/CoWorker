@@ -124,11 +124,10 @@ export class AttentionControl {
     const action = actionOf(request)
     const extra = request.extra ?? {}
     switch (action) {
-      case 'list_unread':
-        return this.handleListUnread(owner)
       case 'read_unread': {
+        // With a channel, its unread messages are read, and so leave the tray. With none, the tray is listed.
         const channel = typeof extra['channel_key'] === 'string' ? extra['channel_key'].trim() : ''
-        if (!channel) throw new Error(tr('attention.control.read_missing_channel'))
+        if (!channel) return this.handleListUnread(owner)
         const rawLimit = Number(extra['limit'])
         const limit = Number.isFinite(rawLimit)
           ? Math.max(1, Math.min(200, Math.trunc(rawLimit)))
@@ -148,6 +147,7 @@ export class AttentionControl {
     }
   }
 
+  /** The tray, as `read_unread` lists it when no channel is named: every channel that waits, and how one is read. */
   private handleListUnread(ownerId: string): string {
     const summaries = this.listUnread(ownerId).filter((summary) => summary.unread_count > 0)
     if (summaries.length === 0) return tr('attention.control.list_empty')
@@ -155,6 +155,7 @@ export class AttentionControl {
     for (const summary of summaries) {
       lines.push(this.summaryLine(summary))
     }
+    lines.push(tr('attention.control.list_read_hint', { participant: 'attention:control' }))
     return lines.join('\n')
   }
 

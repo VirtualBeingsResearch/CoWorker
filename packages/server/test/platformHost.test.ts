@@ -587,8 +587,7 @@ describe('the platform on a CoWorker server', () => {
           const platformChannel = tr('prompt.channel.platform')
           expect(platformChannel).toContain('obj:doc:')
           expect(runtime.systemPromptBuilder?.build()).toContain(platformChannel)
-          // A tray that waits for the CoWorker to look, so that reading it is what marks it read.
-          attentionControl.updatePolicy('main', { channel_key: 'platform:*', mode: 'badge' })
+          // No policy is set for the platform's channels: its notices wait in the tray by themselves.
 
           let call = 0
           const tool = (name: string, args: Record<string, unknown>) =>
@@ -684,7 +683,8 @@ describe('the platform on a CoWorker server', () => {
             { title: 'Write the release notes', assignee_ids: [own] },
           )) as { item_id: string; item_key: string; uri: string }
 
-          // The notice reaches the tray, told of as any channel's message is.
+          // The notice reaches the tray and waits there, though nothing asked that its channel be quiet:
+          // it is not put before the main line, and is read only when the main line reads it.
           const channel = `platform:${space.space_id}`
           await until(() => mailbox.listMessages(channel).length === 1)
           expect(mailbox.listMessages(channel)[0]?.content).toContain(item.item_key)

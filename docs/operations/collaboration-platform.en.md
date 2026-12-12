@@ -111,9 +111,11 @@ never reach the platform.
 **The unread tray.** Assignments, `@` mentions, revision suggestions and requests for approval
 all arrive in the tray the CoWorker already has, on the channel `platform:<space_id>`; a notice
 that belongs to no Space — one from another instance — arrives on `platform:federated`. There
-is one way to read them:
+is one way to read them, `read_unread`: with a `channel_key` it reads that channel; with none it
+lists the channels waiting in the tray.
 
 ```text
+communicate(participant_id="attention:control", extra={"action":"read_unread"})
 communicate(participant_id="attention:control",
             extra={"action":"read_unread","channel_key":"platform:spc_01"})
 ```
@@ -122,14 +124,10 @@ Reading clears the red dot on both sides: a notice the CoWorker has read is mark
 platform's inbox too, and one a person has read — on the web or in DSH — leaves the CoWorker's
 tray.
 
-Whether a notice wakes the CoWorker is not decided by what kind of notice it is. It is decided
-by the CoWorker's own attention policy, as for any other channel. To have them wait in the
-tray without interrupting, set the default for the platform's channels to `badge`:
-
-```text
-communicate(participant_id="attention:control",
-            extra={"action":"set_attention","channel_key":"platform:*","mode":"badge"})
-```
+Every notice the platform leaves waits in the tray and does not wake the CoWorker by itself. The
+attention policy, a keyword rule or a human's L0 lock may ask for immediate delivery on that
+channel; a platform notice still waits for the CoWorker to read the tray, which says which Space
+is waiting.
 
 With the platform off, the system prompt does not speak of it, and `communicate` behaves
 exactly as it does without one.
