@@ -70,8 +70,19 @@ function fakeChroma(
   }
   const items: Record<string, Record<string, Stored>> = structuredClone(initial)
   const indexed: Record<string, Set<string>> = {}
-  for (const [name, records] of Object.entries(items)) {
-    indexed[name] = new Set(Object.keys(records).filter((id) => !(lost[name] ?? []).includes(id)))
+  // The fake server should slice a page without enumerating the entire table
+  // on every request. Membership changes invalidate the cached insertion order.
+  const keys = new Map<string, string[]>()
+  const idsOf = (name: string): string[] => {
+    const existing = keys.get(name)
+    if (existing) return existing
+    const ids = Object.keys(items[name] ?? {})
+    keys.set(name, ids)
+    return ids
+  }
+  for (const name of Object.keys(items)) {
+    const missing = new Set(lost[name])
+    indexed[name] = new Set(idsOf(name).filter((id) => !missing.has(id)))
   }
   const calls: Array<{ action: string; collection: string; body: Record<string, unknown> }> = []
   const failures: Failure[] = []
@@ -96,8 +107,14 @@ function fakeChroma(
   } = {
     beforeRequest: null,
   }
+  const put = (collection: string, id: string, value: Stored): void => {
+    const records = (items[collection] ??= {})
+    if (!Object.hasOwn(records, id)) keys.delete(collection)
+    records[id] = value
+  }
   const forget = (collection: string, id: string): void => {
     delete items[collection]?.[id]
+    keys.delete(collection)
     indexed[collection]?.delete(id)
   }
 
@@ -126,7 +143,7 @@ function fakeChroma(
     if (url.endsWith('/heartbeat')) return json({})
     if (url.endsWith('/collections')) {
       const name = String(body['name'])
-      const first = Object.values(items[name] ?? {})[0]
+      const first = items[name]?.[idsOf(name)[0] ?? '']
       return json({
         id: collectionIds[name],
         name,
@@ -143,7 +160,7 @@ function fakeChroma(
     const [collection] = entry
     const records = (): Record<string, Stored> => (items[collection] ??= {})
     const resolved = (): Set<string> => (indexed[collection] ??= new Set())
-    if (count) return json(state.count ?? Object.keys(records()).length)
+    if (count) return json(state.count ?? idsOf(collection).length)
 
     const action = match![2]!
     calls.push({ action, collection, body })
@@ -163,11 +180,11 @@ function fakeChroma(
       const documents = body['documents'] as Array<string | null>
       const metadatas = body['metadatas'] as Array<Record<string, unknown>>
       ids.forEach((id, idx) => {
-        records()[id] = {
+        put(collection, id, {
           document: documents[idx] ?? null,
           metadata: metadatas[idx]!,
           embedding: embeddings[idx]!,
-        }
+        })
         if (state.ignoreWrites) return
         if (state.settleAfterChecks === null) resolved().add(id)
         else settling.push(id)
@@ -187,10 +204,7 @@ function fakeChroma(
       return json({})
     }
     if (action === 'delete') {
-      for (const id of body['ids'] as string[]) {
-        delete records()[id]
-        resolved().delete(id)
-      }
+      for (const id of body['ids'] as string[]) forget(collection, id)
       return json({ deleted: 1 })
     }
 
@@ -198,9 +212,9 @@ function fakeChroma(
     const bare = (body['include'] as string[] | undefined)?.length === 0
     const ids = requested
       ? requested.filter((id) => id in records())
-      : Object.entries(records())
-          .filter(([, stored]) => matches(stored, body['where']))
-          .map(([id]) => id)
+      : body['where']
+        ? idsOf(collection).filter((id) => matches(records()[id]!, body['where']))
+        : idsOf(collection)
     if (action === 'query') {
       // As Chroma does: an id the filter names that is not stored, or that the
       // vector index cannot resolve, fails the whole request.
@@ -272,6 +286,7 @@ function fakeChroma(
     state,
     hooks,
     forget,
+    put,
     items,
     upserts: (collection: string) =>
       calls.filter((c) => c.action === 'upsert' && c.collection === collection),
@@ -575,7 +590,7 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
 
     attempts = 0
     chroma.failures.push({ action: 'upsert', status: 503, body: 'busy', times: 1 })
-    chroma.items['memories']!['lost-2'] = stored('Two')
+    chroma.put('memories', 'lost-2', stored('Two'))
     expect(await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))).toEqual([
       { collection: 'memories_lexical', orphans: 0, repaired: 0 },
       { collection: 'memories', orphans: 1, repaired: 1 },
@@ -730,34 +745,31 @@ describe('ChromaHttpMemoryStore.repairIndex', () => {
     await store.close()
   })
 
-  it(
-    'lists a collection of any size in pages and checks each page in blocks',
-    async () => {
-      const many: Record<string, Stored> = {}
-      for (let i = 0; i < 150_000; i += 1) many[`m${i}`] = stored(`memory ${i}`)
-      const lostIds = ['m10', 'm149999']
-      const chroma = fakeChroma({ memories: many }, { memories: lostIds })
-      const store = openStore(chroma)
-      await store.init()
+  it('lists a collection of any size in pages and checks each page in blocks', async () => {
+    const many: Record<string, Stored> = {}
+    for (let i = 0; i < 250_001; i += 1) many[`m${i}`] = stored(`memory ${i}`)
+    const lostIds = ['m10', 'm250000']
+    const chroma = fakeChroma({ memories: many }, { memories: lostIds })
+    const store = openStore(chroma)
+    await store.init()
 
-      const outcome = await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))
-      expect(outcome[1]).toEqual({ collection: 'memories', orphans: 2, repaired: 2 })
-      const listings = chroma.calls.filter(
-        (call) =>
-          call.action === 'get' && call.body['ids'] === undefined && call.body['limit'] === 250_000,
-      )
-      expect(listings.map((call) => [call.body['offset'] ?? 0, call.body['limit']])).toEqual([
-        [0, 250_000],
-      ])
-      // Whatever a block holds, healthy or not, it is first asked about as a whole.
-      expect(
-        chroma.checks('search').filter((body) => (body['ids'] as string[]).length === 50_000),
-      ).toHaveLength(3)
-      await store.close()
-    },
-    // The metadata backfill reads 150k records 200 at a time after the lost-id check.
-    120_000,
-  )
+    const outcome = await store.repairIndex(repairOptions(async (texts) => texts.map(fresh)))
+    expect(outcome[1]).toEqual({ collection: 'memories', orphans: 2, repaired: 2 })
+    const listings = chroma.calls.filter(
+      (call) =>
+        call.action === 'get' && call.body['ids'] === undefined && call.body['limit'] === 250_000,
+    )
+    expect(listings.map((call) => [call.body['offset'] ?? 0, call.body['limit']])).toEqual([
+      [0, 250_000],
+      [250_000, 250_000],
+    ])
+    // Whatever a block holds, healthy or not, it is first asked about as a whole.
+    expect(
+      chroma.checks('search').filter((body) => (body['ids'] as string[]).length === 50_000),
+    ).toHaveLength(5)
+    expect(chroma.upserts('memories').flatMap((call) => call.body['ids'])).toEqual(lostIds)
+    await store.close()
+  })
 
   it('does not take a record deleted by someone else during the check for a lost one', async () => {
     const chroma = fakeChroma({
