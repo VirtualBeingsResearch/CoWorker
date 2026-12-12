@@ -15,7 +15,7 @@ import path from 'node:path'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { getRequestListener } from '@hono/node-server'
 import { openSqliteStore } from '../../../platform-storage-sqlite/src/index.js'
-import type { AccountRecord } from '../../src/account.js'
+import type { AccountRecord, ActorContext } from '../../src/account.js'
 import type { SafeOutboundPolicy } from '../../src/auth/oauth-client.js'
 import { deriveSealingKey } from '../../src/auth/keyRing.js'
 import {
@@ -111,6 +111,8 @@ export interface HostHarnessOptions {
   mayUpgrade?: (head: RequestHead) => boolean
   /** `false` for a host that keeps no plain words of its chats. */
   chatHistory?: boolean
+  /** `false` for a host that lets nothing be said in a chat through it. */
+  chatWrite?: boolean
   /** The modules, as a host mounts them. */
   mount?: MountOptions
   /** What the host answers when asked for its Spaces. */
@@ -188,7 +190,7 @@ export async function openHost(options: HostHarnessOptions = {}): Promise<HostHa
     listSpaces: options.listSpaces ?? (async () => [space, ...opened.values()]),
     ...(options.openSpace ? { openSpace: options.openSpace } : {}),
     ...(options.governSpace ? { governSpace: options.governSpace } : {}),
-    // The host keeps the history of a chat, and tells it as it is kept.
+    // The host keeps the history of a chat, and tells it as it is kept; what is said through the platform it keeps too.
     mount:
       options.chatHistory === false
         ? options.mount
@@ -197,13 +199,39 @@ export async function openHost(options: HostHarnessOptions = {}): Promise<HostHa
             im: {
               ...options.mount?.im,
               history: async (_spaceId, roomId, { since_seq, limit }) => {
-                const all = chat.get(roomId) ?? []
-                const after = since_seq === null ? all : all.filter(({ seq }) => seq > since_seq)
+                // What was taken back is not kept, and still stands in the chat.
+                const kept = chat.get(roomId) ?? []
+                const all = kept.filter(({ recalled_at }) => !recalled_at)
+                // As a host that keeps rooms answers: the newest of a chat asked of from the start, and
+                // the first of what came after a message.
+                const after =
+                  since_seq === null ? all.slice(-limit) : all.filter(({ seq }) => seq > since_seq)
                 return {
                   messages: structuredClone(after.slice(0, limit)),
-                  latest_seq: all.at(-1)?.seq ?? null,
+                  latest_seq: kept.at(-1)?.seq ?? null,
                 }
               },
+              ...(options.mount?.im?.send || options.chatWrite === false
+                ? {}
+                : {
+                    send: async (
+                      _spaceId: string,
+                      roomId: string,
+                      who: ActorContext,
+                      { text }: { text: string },
+                    ): Promise<ImMessage> => {
+                      const all = chat.get(roomId) ?? []
+                      const message: ImMessage = {
+                        seq: (all.at(-1)?.seq ?? 0) + 1,
+                        at: new Date().toISOString(),
+                        actor_id: who.account_id,
+                        text,
+                      }
+                      all.push(message)
+                      chat.set(roomId, all)
+                      return message
+                    },
+                  }),
             },
           },
     ...(options.corsOrigins ? { corsOrigins: options.corsOrigins } : {}),

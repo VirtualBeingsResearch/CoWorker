@@ -11,6 +11,10 @@ import {
   agoOf,
   badgeOf,
   boardOf,
+  chatAskedAfter,
+  chatFollowed,
+  chatOpened,
+  chatSaid,
   CATEGORIES,
   diffLines,
   formatBytes,
@@ -26,7 +30,13 @@ import {
   withoutBlockMarks,
   type Place,
 } from '../src/models.js'
-import type { InboxItemView, ProjectInfoView, WorkItemView } from '../src/types.js'
+import type {
+  ChatMessageView,
+  ChatPageView,
+  InboxItemView,
+  ProjectInfoView,
+  WorkItemView,
+} from '../src/types.js'
 import { placeOfUri } from '../src/ui/shell.js'
 
 describe('an address', () => {
@@ -526,5 +536,71 @@ describe('the inbox', () => {
     expect(groupInbox(items, 'assign_mention').map(ids)).toEqual([['assign_mention', ['in_c']]])
     expect(groupInbox(items, 'invite_system').map(ids)).toEqual([['invite_system', ['in_d']]])
     expect(groupInbox([], 'all')).toEqual([])
+  })
+})
+
+describe('what a page holds of a chat', () => {
+  const said = (seq: number, actor_id: string, text: string): ChatMessageView => ({
+    seq,
+    at: `2026-01-10T12:${String(seq % 60).padStart(2, '0')}:00.000Z`,
+    actor_id,
+    text,
+  })
+  const room: ChatPageView['room'] = {
+    kind: 'group',
+    name: 'general',
+    host_node_id: 'node_a',
+    security_tier: 'tier1_workspace',
+  }
+  const page = (messages: ChatMessageView[], latest_seq: number | null = null): ChatPageView => ({
+    uri: 'obj:im:spc_1:room_1',
+    room,
+    latest_seq: latest_seq ?? messages.at(-1)?.seq ?? null,
+    messages,
+  })
+  const seqs = (stream: { messages: ChatMessageView[] }): unknown =>
+    stream.messages.map((one) => one.seq)
+
+  it('is opened at the end of what the host keeps', () => {
+    const stream = chatOpened(page([said(4, 'acc_1', 'Four.'), said(5, 'acc_2', 'Five.')], 5))
+    expect(seqs(stream)).toEqual([4, 5])
+    expect([stream.read, stream.latest]).toEqual([5, 5])
+    // A chat nothing was said in stands nowhere yet.
+    expect(chatOpened(page([], null))).toEqual({ room, messages: [], read: 0, latest: null })
+  })
+
+  it('takes what came after it, in the order it was said, and holds what it held', () => {
+    const first = chatOpened(page([said(3, 'acc_1', 'Three.'), said(4, 'acc_2', 'Four.')]))
+    const next = chatFollowed(first, page([said(5, 'acc_1', 'Five.'), said(6, 'acc_3', 'Six.')], 6))
+    expect(seqs(next)).toEqual([3, 4, 5, 6])
+    expect([next.read, next.latest]).toEqual([6, 6])
+    // What was held is the same thing it was.
+    expect(next.messages.slice(0, 2)).toEqual(first.messages)
+    expect(first.messages).toHaveLength(2)
+  })
+
+  it('is not another thing when nothing came', () => {
+    const first = chatOpened(page([said(3, 'acc_1', 'Three.')]))
+    expect(chatFollowed(first, page([], 3))).toBe(first)
+    expect(chatFollowed(first, page([said(3, 'acc_1', 'Three.')]))).toBe(first)
+  })
+
+  it('is asked of after where the host says the chat stands, and not only after what was read', () => {
+    // Messages 4 and 5 stand in the chat and are told of by no read: taken back, or not this account's to see.
+    const stream = chatFollowed(chatOpened(page([said(3, 'acc_1', 'Three.')])), page([], 5))
+    expect([stream.read, stream.latest]).toEqual([3, 5])
+    expect(chatAskedAfter(stream)).toBe(5)
+    expect(chatAskedAfter(chatOpened(page([], null)))).toBe(0)
+  })
+
+  it('takes something the page itself said, as the host answered it', () => {
+    const stream = chatSaid(
+      chatOpened(page([said(3, 'acc_1', 'Three.')])),
+      said(4, 'acc_1', 'Four.'),
+    )
+    expect(seqs(stream)).toEqual([3, 4])
+    expect(stream.latest).toBe(4)
+    // …unless it was told of already.
+    expect(chatSaid(stream, said(4, 'acc_1', 'Four.'))).toBe(stream)
   })
 })

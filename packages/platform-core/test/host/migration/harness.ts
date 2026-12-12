@@ -28,6 +28,7 @@ import { deriveSealingKey } from '../../../src/auth/keyRing.js'
 import { newAccountId } from '../../../src/ids.js'
 import { createSpaceLifecycleHub, type SpaceSnapshot } from '../../../src/permission/index.js'
 import {
+  chatOf,
   desktopHost,
   LocalActors,
   migrationHostOf,
@@ -112,6 +113,8 @@ export interface MoveHostOptions {
   publicUrl?: string
   /** `false` for a host that is asked to move no Space. */
   moves?: boolean
+  /** `false` for a host that keeps no plain words of its chats, as one whose chats are sealed is. */
+  chats?: boolean
 }
 
 /** The host answering on a real port, as the channels need one. */
@@ -212,6 +215,10 @@ export async function openMoveHost(options: MoveHostOptions = {}): Promise<MoveH
       openSpace: node.openSpace,
       governSpace: node.governSpace,
       listSpaces: node.listSpaces,
+      // What was said in the node's chats is the node's own, as on a host that keeps rooms.
+      ...(options.chats === false
+        ? {}
+        : { mount: { im: chatOf({ rooms: () => rooms, node_id: identity.node_id, accounts }) } }),
       ...(options.moves === false
         ? {}
         : {

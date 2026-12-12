@@ -29,6 +29,8 @@ const root = path.resolve(here, '..', '..')
 
 export interface Shown {
   readonly host: MoveHost
+  /** The node whose rooms the host keeps. */
+  readonly node: string
   readonly owner: AccountRecord
   readonly peer: AccountRecord
   /** An account that is a partner, not a person. Shown exactly as the others are. */
@@ -51,8 +53,8 @@ export const ready = (): boolean => {
 export const browser = (): BrowserType => chromium
 
 /** Opens a Space filled as a team would leave it, on a host a page can reach. */
-export async function show(): Promise<Shown> {
-  const host = await openMoveHost()
+export async function show(options: { chats?: boolean } = {}): Promise<Shown> {
+  const host = await openMoveHost(options)
   const owner = await host.account('nick')
   const peer = await host.account('alex')
   const partner = await host.account('coworker', 'agent')
@@ -99,6 +101,7 @@ export async function show(): Promise<Shown> {
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
   return {
     host,
+    node: host.host.node_id,
     owner,
     peer,
     partner,
@@ -135,6 +138,7 @@ export const hashOf = {
   inbox: (): string => '#/inbox',
   settings: (): string => '#/settings',
   migration: (spaceId: string): string => `#/space/${spaceId}/migration`,
+  room: (spaceId: string, roomId: string): string => `#/space/${spaceId}/room/${roomId}`,
 }
 
 /** The id at the end of an address, as its kind writes it: the object's own, or the project's. */

@@ -148,6 +148,9 @@ async function open(
   locale: Locale = 'zh-CN',
   size: { width: number; height: number } = DESK,
   more: Record<string, string> = {},
+  host: Shown = shown,
+  /** A refusal this page is meant to be answered with, and that is no defect. */
+  expected?: (status: number, where: string) => boolean,
 ): Promise<Page> {
   const context = await running.newContext({ viewport: size })
   await context.addInitScript(() => {
@@ -169,12 +172,18 @@ async function open(
   const where = `${who.handle} at ${hash}`
   page.on('pageerror', (error) => problems.push(`${where}: ${error.message}`))
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(`${where}: ${message.text()}`)
+    // A resource that failed is the browser's own report of a response, which is read above.
+    if (
+      message.type() === 'error' &&
+      !(expected && message.text().startsWith('Failed to load resource'))
+    )
+      problems.push(`${where}: ${message.text()}`)
   })
   page.on('response', (response) => {
-    if (response.status() >= 400) problems.push(`${where}: ${response.status()} ${response.url()}`)
+    if (response.status() >= 400 && !expected?.(response.status(), response.url()))
+      problems.push(`${where}: ${response.status()} ${response.url()}`)
   })
-  await page.goto(await pageFor(shown, who, hash, locale, more))
+  await page.goto(await pageFor(host, who, hash, locale, more))
   return page
 }
 
@@ -285,8 +294,8 @@ describe.skipIf(!ready())('the interface in a browser', () => {
     expect(tools ? tools.y + tools.height : 0).toBeCloseTo(DESK.height, 0)
 
     // 文档 → 看板 → 收件箱 → 账号设置 → 群聊 → 文档. The column is the same
-    // element, where it was, and so is the call. (A chat is handed to the
-    // panel that shows chats, so the page stays where it was.)
+    // element, where it was, and so is the call. A chat is a page of the
+    // shell like every other thing in the Space, and is not handed away.
     const steps: [string, () => Promise<void>][] = [
       ['board', () => byRow(page, 'board', 'Core')],
       [
@@ -303,7 +312,7 @@ describe.skipIf(!ready())('the interface in a browser', () => {
           await settle(page, 'settings')
         },
       ],
-      ['settings', () => byRow(page, 'settings', '设计评审')],
+      ['room', () => byRow(page, 'room', '设计评审')],
       ['doc', () => byRow(page, 'doc', 'im-proto 网络规范')],
     ]
     for (const [kind, step] of steps) {
@@ -312,8 +321,7 @@ describe.skipIf(!ready())('the interface in a browser', () => {
       expect(await column.boundingBox(), kind).toEqual(before)
       expect(await call.boundingBox(), kind).toEqual(callBefore)
     }
-    // The chat went to the panel that shows chats, as the host was handed it.
-    expect((await handed(page)).room).toBe(`obj:im:${space()}:design`)
+    expect((await handed(page)).room).toBeUndefined()
     await picture(page, '01-shell')
 
     // Hanging up takes the call down, and moves nothing.
@@ -321,6 +329,80 @@ describe.skipIf(!ready())('the interface in a browser', () => {
     await watching(page.locator('.pw-call')).toHaveCount(0)
     expect((await handed(page)).leftCall).toBe(true)
     expect(await column.boundingBox()).toEqual(before)
+  }, 60_000)
+
+  it('shows a chat of the Space on its own page, and says something in it as the person (TC-UI-01)', async () => {
+    const rooms = shown.host.host.rooms
+    const saidIn = (by: AccountRecord, content: string): Promise<unknown> =>
+      rooms.post({
+        host_node_id: shown.node,
+        room_id: 'design',
+        speaker_actor: by.account_id,
+        speaker_name: by.handle,
+        content,
+      })
+    // Said in the room as anybody on another device is, before the chat is opened.
+    await saidIn(shown.peer, 'Is the review still on at three?')
+    const page = await open(shown.owner, hashOf.overview(space()))
+    await byRow(page, 'room', '设计评审')
+    const timeline = page.locator('.pw-chat-timeline')
+    await watching(timeline).toContainText('Is the review still on at three?')
+    // Who said it, as the host calls them.
+    await watching(timeline).toContainText(shown.peer.handle)
+    expect(new URL(page.url()).hash).toBe(hashOf.room(space(), 'design'))
+
+    // Enter says it, as in a chat; Shift+Enter starts a line inside what is said.
+    const box = page.locator('[data-pw-chat-text]')
+    await box.fill('Yes.')
+    await box.press('Shift+Enter')
+    await box.pressSequentially('Bring the notes.')
+    await box.press('Enter')
+    await watching(timeline).toContainText('Yes. Bring the notes.')
+    await watching(box).toHaveValue('')
+    // …and it is the room itself that keeps it, said by the person, after what was said before.
+    const kept = rooms.peek('design', shown.node, shown.owner.account_id)?.messages ?? []
+    expect(kept.map(({ speaker_actor, content }) => [speaker_actor, content])).toEqual([
+      [shown.peer.account_id, 'Is the review still on at three?'],
+      // On the two lines the person wrote.
+      [shown.owner.account_id, 'Yes.\nBring the notes.'],
+    ])
+    // What the person said is theirs, and what anybody else said is not shown as theirs.
+    expect(await page.locator('[data-pw-chat-message][data-pw-mine="true"]').count()).toBe(1)
+    await picture(page, '01-room')
+
+    // What somebody else says afterwards is found without the page being read again by hand.
+    await saidIn(shown.peer, 'Good — see you there.')
+    await watching(timeline).toContainText('Good — see you there.', IN_A_MOMENT)
+
+    // The panel that shows chats has everything a chat has: the person may go there, to this chat.
+    await page.locator('[data-pw-room-elsewhere]').click()
+    expect((await handed(page)).room).toBe(`obj:im:${space()}:design`)
+  }, 60_000)
+
+  it('gives a chat it cannot read to the panel that shows chats, by its address', async () => {
+    // A host that keeps no plain words of its chats, as one whose chats are sealed end to end is: the page has nothing to show.
+    const sealed = await show({ chats: false })
+    try {
+      const page = await open(
+        sealed.owner,
+        hashOf.room(sealed.filled.spaceId, 'design'),
+        'zh-CN',
+        DESK,
+        {},
+        sealed,
+        (status, where) => status === 501 && where.endsWith('/platform/v1/actions'),
+      )
+      await settle(page, 'room')
+      expect((await handed(page)).room).toBe(`obj:im:${sealed.filled.spaceId}:design`)
+      // …and the page under it says where the chat went, and offers no box to say nothing into.
+      const shown = page.locator('[data-pw-page="room"]')
+      await watching(shown).toContainText('会话面板里')
+      await watching(page.locator('[data-pw-chat-text]')).toHaveCount(0)
+      // The page goes before its host does, so that it is not left asking a closed port.
+      await page.context().close()
+    } finally {
+      await sealed.close()
+    }
   }, 60_000)
 
   it('is three columns on a desk and one on a phone (TC-UI-02)', async () => {

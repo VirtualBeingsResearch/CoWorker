@@ -85,13 +85,11 @@ export const placeOfUri = (uri: string, fallback: string): Place => {
   }
 }
 
-/** Follows an address: into the page for it, or — for a chat, where there is a panel for chats — into that panel. */
+/** Follows an address into the page for it. A chat is a page too: one that gives itself to the panel that shows chats when it cannot be read here. */
 export function useFollow(): (uri: string) => void {
-  const { go, openRoom, space, menu } = useSurface()
+  const { go, space, menu } = useSurface()
   return (uri) => {
     menu.close()
-    const address = parseUri(uri)
-    if (address?.kind === 'object' && address.module === 'im' && openRoom) return openRoom(uri)
     go(placeOfUri(uri, space?.space_id ?? ''))
   }
 }
@@ -726,9 +724,10 @@ export function CreateKind({
 export function ChatElsewhere({ name }: { name: string }) {
   return (
     <Empty title={tr('platform.ui.room.elsewhere', { name })}>
-      <p className="pw-muted pw-read">
+      {/* A block, and not a paragraph: what it holds is written as Markdown, in blocks of its own. */}
+      <div className="pw-muted pw-read">
         <Markdown text={tr('platform.ui.room.elsewhereWhy')} />
-      </p>
+      </div>
     </Empty>
   )
 }

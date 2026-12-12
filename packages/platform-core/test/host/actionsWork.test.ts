@@ -537,9 +537,12 @@ describe('a chat', () => {
     expect(
       listOf((await run(OTHER, GENERAL, 'im.messages', { since_seq: 2 }))['messages']),
     ).toEqual([])
+    // Asked of from the start, the newest is answered — and the newest that still stands.
     expect(
-      listOf((await run(OTHER, GENERAL, 'im.messages', { limit: 1 }))['messages']),
-    ).toHaveLength(1)
+      listOf((await run(OTHER, GENERAL, 'im.messages', { limit: 1 }))['messages']).map(
+        ({ seq }) => seq,
+      ),
+    ).toEqual([2])
     expect(await codeOf(() => run(OTHER, GENERAL, 'im.messages', { since_seq: -1 }))).toBe(
       'invalid_params',
     )
@@ -552,9 +555,14 @@ describe('a chat', () => {
 
   it('is said in by whoever may speak there, as that account — and by nobody else, and not through a host that says nothing', async () => {
     // A host with no way to say something in a chat offers none.
-    expect(await codeOf(() => run(OTHER, GENERAL, 'im.send', { text: 'Hello.' }))).toBe(
-      'host_capability_unavailable',
-    )
+    const silent = await openHost({ chatWrite: false })
+    try {
+      expect(await askedOf(silent, OTHER, GENERAL, 'im.send', { text: 'Hello.' })).toMatchObject({
+        code: 'host_capability_unavailable',
+      })
+    } finally {
+      await silent.close()
+    }
     const asked: Array<{ room: string; account: string; host: string; text: string }> = []
     const host = await openHost({
       mount: {

@@ -106,6 +106,34 @@ export interface RoomView {
   permissions?: string[]
 }
 
+/** One message of a chat, as the host that keeps it tells it. */
+export interface ChatMessageView {
+  seq: number
+  /** When it was said, ISO-8601 in UTC. */
+  at: string
+  /** The account that said it; a speaker of another node is `<actor>@<node>`. */
+  actor_id: string
+  /** What the speaker is called, when the host keeps a name for it. */
+  actor_name?: string
+  text: string
+  message_id?: string
+}
+
+/** A page of what was said in a chat. */
+export interface ChatPageView {
+  uri: string
+  room: {
+    kind: string
+    name: string
+    host_node_id: string
+    security_tier: 'tier1_workspace' | 'tier2_e2ee'
+  }
+  /** The seq of the newest message the host keeps of the chat. */
+  latest_seq: number | null
+  /** In the order they were said: the newest of the chat, or the first of those after the seq asked of. */
+  messages: ChatMessageView[]
+}
+
 export interface DocSummaryView {
   uri: string
   doc_id: string

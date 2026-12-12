@@ -31,7 +31,6 @@ export interface ChatHost {
   accounts?: Pick<AccountService, 'resolve'>
 }
 
-/** The node an account speaks as, or nobody: an account is an actor of the node that is its platform alone. */
 /** The name im-proto knows the account by on this node. */
 const actorName = (host: ChatHost, actor: ActorContext): string =>
   host.naming?.actorOf(actor.account_id) ?? actor.account_id
@@ -41,20 +40,20 @@ const speakerOf = (host: ChatHost, actor: ActorContext): string | undefined =>
   actor.home_platform_node_id === host.node_id ? actorName(host, actor) : undefined
 
 /**
- * One message of a room as the platform tells it. An actor of this node that
- * is an account is that account; anybody else is named as the network names
- * them, `<actor>@<node>`, which is an address and nobody's account here.
+ * One message of a room as the platform tells it. A speaker of this node that
+ * is an account is that account — called by the id unless the node names its
+ * accounts otherwise — and anybody else is named as the network names them,
+ * `<actor>@<node>`, which is an address and nobody's account here.
  */
 const messageOf = (message: RoomMessage, host: ChatHost): ImMessage => {
-  const elsewhere = `${message.speaker_actor}@${message.speaker_node_id}`
   const account =
     message.speaker_node_id === host.node_id
-      ? host.naming?.accountOf(message.speaker_actor)
+      ? (host.naming?.accountOf(message.speaker_actor) ?? message.speaker_actor)
       : undefined
   return {
     seq: message.seq,
     at: message.created_at,
-    actor_id: account ?? elsewhere,
+    actor_id: account ?? `${message.speaker_actor}@${message.speaker_node_id}`,
     text: message.content,
     actor_name: message.speaker_name || message.speaker_actor,
     message_id: message.message_id,
@@ -98,8 +97,9 @@ export function chatOf(host: ChatHost): ImModuleOptions {
       if (!view) return { messages: [], latest_seq: null }
       // From where it is asked of, forward, at most `limit` of them; asked of a chat from
       // the start, it is the newest that are wanted, and the oldest a chat has to scroll back to.
-      const after =
-        since_seq === null ? view.messages : view.messages.filter(({ seq }) => seq > since_seq)
+      // What was taken back is not kept, and takes no place among the newest.
+      const standing = view.messages.filter(({ recalled_at }) => !recalled_at)
+      const after = since_seq === null ? standing : standing.filter(({ seq }) => seq > since_seq)
       const shown = since_seq === null ? after.slice(-limit) : after.slice(0, limit)
       return {
         messages: shown.map((message) => messageOf(message, host)),

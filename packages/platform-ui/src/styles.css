@@ -673,6 +673,9 @@
   .pw-page {
     padding: 8px 12px 32px;
   }
+  .pw-page-chat {
+    padding: 0 12px;
+  }
   .pw-head {
     margin: 0 -12px 12px;
     padding: 8px 12px;
@@ -1188,6 +1191,84 @@
 }
 .pw-say textarea {
   flex: 1;
+}
+
+/* ---- A chat --------------------------------------------------------------- */
+
+/* The page of a chat is as tall as the column it is in: what was said scrolls
+   inside it, and the box to say something with stays at the foot. */
+.pw-page-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  padding: 0 24px;
+}
+.pw-page-chat .pw-head {
+  position: relative;
+  margin-bottom: 0;
+}
+.pw-chat-scroll {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.pw-chat-timeline {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0 12px;
+  /* Where the page is kept is the page's own doing, and not the browser's
+     guessing at it when what is above the visible part changes. */
+  overflow-anchor: none;
+}
+.pw-chat-day,
+.pw-chat-note {
+  margin: 10px 0;
+  font-size: var(--cw-text-sm);
+  text-align: center;
+}
+.pw-chat-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.pw-chat-name {
+  font-weight: 500;
+}
+.pw-chat-text {
+  margin: 2px 0 0 32px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pw-chat-new {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: var(--cw-elevation-overlay);
+}
+.pw-chat-say {
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 8px 0 12px;
+  border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+.pw-chat-say textarea {
+  min-height: 34px;
+  max-height: 160px;
+  resize: none;
+}
+/* That the account may only read here, said where the box would be. */
+.pw-chat-note:last-child {
+  margin: 0;
+  padding: 10px 0 12px;
+  border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
+  text-align: left;
 }
 .pw-externals {
   display: grid;

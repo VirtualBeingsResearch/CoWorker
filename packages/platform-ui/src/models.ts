@@ -4,7 +4,13 @@
  * answered, worked out in a way a test can read.
  */
 import { parseUri } from './client/uri.js'
-import type { InboxItemView, ProjectInfoView, WorkItemView } from './types.js'
+import type {
+  ChatMessageView,
+  ChatPageView,
+  InboxItemView,
+  ProjectInfoView,
+  WorkItemView,
+} from './types.js'
 
 /** The order the workflow's categories are shown in, wherever a project puts them. */
 export const CATEGORIES = [
@@ -215,6 +221,61 @@ export function groupInbox(
 
 /** `99+` is the most a badge says. */
 export const badgeOf = (count: number): string => (count > 99 ? '99+' : String(count))
+
+/** How many messages of a chat are read at a time, which is the most a host answers. */
+export const CHAT_PAGE = 200
+
+/** A chat as the page holds it: what it has read, and where the host says the chat stands. */
+export interface ChatStream {
+  room: ChatPageView['room']
+  messages: ChatMessageView[]
+  /** The seq of the newest message read. */
+  read: number
+  /**
+   * The seq of the newest message the host keeps of the chat, when it keeps
+   * any. It can be past what was read: a message taken back, or one this
+   * account may not read, stands in the chat and is told of by no read.
+   */
+  latest: number | null
+}
+
+const bySeq = (a: ChatMessageView, b: ChatMessageView): number => a.seq - b.seq
+
+/** A chat as it is opened: the newest of what the host keeps. */
+export const chatOpened = (page: ChatPageView): ChatStream => ({
+  room: page.room,
+  messages: [...page.messages],
+  read: page.messages.at(-1)?.seq ?? 0,
+  latest: page.latest_seq,
+})
+
+/** A chat with what came after what it had read. What it held already is held as it was. */
+export const chatFollowed = (stream: ChatStream, page: ChatPageView): ChatStream => {
+  const known = new Set(stream.messages.map(({ seq }) => seq))
+  const arrived = page.messages.filter(({ seq }) => !known.has(seq)).sort(bySeq)
+  const latest = Math.max(stream.latest ?? 0, page.latest_seq ?? 0) || null
+  // Nothing came, and the chat stands where it stood: what the page holds is what it holds.
+  if (!arrived.length && latest === stream.latest) return stream
+  return {
+    room: page.room,
+    messages: [...stream.messages, ...arrived].sort(bySeq),
+    read: Math.max(stream.read, arrived.at(-1)?.seq ?? 0),
+    latest,
+  }
+}
+
+/** Where a chat is asked of next: after what was read, or after where the host says it stands. */
+export const chatAskedAfter = (stream: ChatStream): number =>
+  Math.max(stream.read, stream.latest ?? 0)
+
+/** A chat with something the page itself said, as the host answered it stands in the chat. */
+export const chatSaid = (stream: ChatStream, message: ChatMessageView): ChatStream =>
+  chatFollowed(stream, {
+    uri: '',
+    room: stream.room,
+    latest_seq: Math.max(stream.latest ?? 0, message.seq),
+    messages: [message],
+  })
 
 /** Where a place in the interface is written in a page's address, so that it can be come back to. */
 export interface Place {

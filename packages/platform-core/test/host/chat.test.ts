@@ -162,6 +162,16 @@ describe('the chats of a host that keeps rooms', () => {
     expect(await read(full(0), nick, null)).toEqual({ messages: [], latest_seq: 0 })
   })
 
+  it('keeps no message that was taken back, and counts it still where the chat stands', async () => {
+    const kept = full(3)
+    kept.messages[2]!.recalled_at = '2026-12-12T10:00:00.000Z'
+    const page = await read(kept, nick, null, 2)
+    // The newest two are asked of; the newest of all was taken back, and takes no place among them.
+    expect(page.latest_seq).toBe(3)
+    expect(page.messages.map(({ seq }) => seq)).toEqual([1, 2])
+    expect((await read(kept, nick, 2)).messages).toEqual([])
+  })
+
   it('gives, asked of what came after a message, the first of it up to the limit', async () => {
     const kept = full(250)
     expect((await read(kept, nick, 245, 2)).messages.map(({ seq }) => seq)).toEqual([246, 247])
@@ -186,6 +196,29 @@ describe('the chats of a host that keeps rooms', () => {
       [NICK, 'Nick'],
       [`bob@${ELSEWHERE}`, 'Bob'],
       ['acc_coworker', 'CoWorker'],
+    ])
+  })
+
+  it('tells a speaker of this node as the account it is, on a host that names accounts by their own ids', async () => {
+    const kept: Kept = {
+      messages: [
+        said(1, { actor: 'acc_coworker', node: NODE, name: 'CoWorker' }, 'By the CoWorker.'),
+        said(2, { actor: 'bob', node: ELSEWHERE, name: 'Bob' }, 'From elsewhere.'),
+      ],
+      members: [NICK, 'acc_coworker'],
+      posted: [],
+    }
+    const history = chatOf({ rooms: () => roomsOf(kept), node_id: NODE }).history!
+    const { messages } = await history(
+      SPACE,
+      ROOM,
+      { since_seq: null, limit: 200, host_node_id: NODE },
+      agent,
+    )
+    // …so that whoever reads knows their own words from anybody else's.
+    expect(messages.map(({ actor_id, actor_name }) => [actor_id, actor_name])).toEqual([
+      ['acc_coworker', 'CoWorker'],
+      [`bob@${ELSEWHERE}`, 'Bob'],
     ])
   })
 

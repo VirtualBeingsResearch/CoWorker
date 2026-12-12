@@ -392,6 +392,15 @@ member = "成员"
 [platform.ui.room]
 elsewhere = "「{{name}}」的聊天在会话面板里"
 elsewhereWhy = "聊天消息由会话面板端到端加密收发，这一页不读取它们。"
+empty = "还没有人说过话。"
+earlier = "更早的消息没有显示在这里。"
+messages = "聊天消息"
+newMessages = "有新消息"
+openElsewhere = "在会话面板中打开"
+placeholder = "说点什么…"
+readOnly = "你在这个聊天里只能查看。"
+send = "发送"
+you = "你"
 
 [platform.ui.settings]
 language = "界面语言"

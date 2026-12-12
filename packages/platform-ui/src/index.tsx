@@ -6,17 +6,15 @@
  *
  * It is the same on a page of its own and beside the sidebar of DeepSeek
  * Harness. What differs is only what the host around it provides: where the
- * page is written to and read from, the panel that shows chats, and whether
- * the account's session is this page's to end.
+ * page is written to and read from, the panel that shows the chats this page
+ * cannot read itself, and whether the account's session is this page's to end.
  */
-import { useEffect, type ReactNode } from 'react'
 import type { PlatformClient } from './client/client.js'
 import type { HostCapabilities, MeView } from './types.js'
 import type { Locale } from './strings.js'
-import { ChatElsewhere, PlatformShell } from './ui/shell.js'
-import { Empty, Failure, Skeleton } from './ui/atoms.js'
+import { PlatformShell } from './ui/shell.js'
+import { Empty } from './ui/atoms.js'
 import {
-  useLoad,
   SurfaceProvider,
   useSurface,
   type Addressing,
@@ -29,6 +27,7 @@ import { Drive } from './views/Drive.js'
 import { Inbox } from './views/Inbox.js'
 import { Migration } from './views/Migration.js'
 import { Overview } from './views/Overview.js'
+import { Room } from './views/Room.js'
 import { ProjectBoard } from './views/Board.js'
 import { Settings } from './views/Settings.js'
 import { WorkItem } from './views/WorkItem.js'
@@ -44,7 +43,10 @@ export interface PlatformInterfaceProps {
   locale: Locale
   onLocale?: (locale: Locale) => void
   address?: Addressing
-  /** Gives a chat to the panel that shows chats. Absent where the page has none. */
+  /**
+   * Gives a chat to the panel that shows chats, by its address. Only a chat
+   * this page cannot read itself is given. Absent where there is no panel.
+   */
   openRoom?: (uri: string) => void
   session?: SessionActions | null
   openNodeSettings?: () => void
@@ -89,26 +91,4 @@ export function AtPlace() {
 
 function Missing() {
   return <Empty title={tr('platform.ui.state.missing')} />
-}
-
-/** A chat. Its messages are read by the panel that shows chats, never by this page; here it is named, and handed over. */
-function Room({ uri }: { uri: string }) {
-  const { client, openRoom, space } = useSurface()
-  const spaceId = space?.space_id ?? ''
-  const tree = useLoad(spaceId, 'tree', () => client.tree(spaceId))
-  const room = tree.status === 'ready' ? tree.data.rooms.find((one) => one.uri === uri) : undefined
-  // Handed to the panel that shows chats, once it is found; the page under it only says where the chat went.
-  useEffect(() => {
-    if (room) openRoom?.(uri)
-  }, [openRoom, uri, room])
-  // The page says which page it is from the moment it is shown, and not only once it has read what it shows.
-  const page = (inside: ReactNode) => (
-    <div className="pw-page" data-pw-page="room" data-pw-uri={uri}>
-      {inside}
-    </div>
-  )
-  if (tree.status === 'failed') return page(<Failure failure={tree.failure} again={tree.again} />)
-  if (tree.status === 'loading') return page(<Skeleton rows={4} />)
-  if (!room) return page(<Missing />)
-  return page(<ChatElsewhere name={room.name} />)
 }

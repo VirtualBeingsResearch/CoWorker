@@ -9,6 +9,8 @@ import type { Bearer } from './signIn.js'
 import { API, COLLAB_PATH, EVENTS_PATH, PlatformFailure } from './protocol.js'
 import type {
   ActionHelpView,
+  ChatMessageView,
+  ChatPageView,
   EdgeView,
   HostCapabilities,
   ImportStatusView,
@@ -188,6 +190,24 @@ export class PlatformClient {
 
   links(uri: string): Promise<{ uri: string; edges: EdgeView[] }> {
     return this.call('GET', '/objects/graph', { query: { uri } })
+  }
+
+  /**
+   * What was said in a chat, as the host keeps it: the newest of it, or the
+   * first of what came after `sinceSeq`.
+   */
+  chat(uri: string, sinceSeq?: number, limit?: number): Promise<ChatPageView> {
+    return this.run<ChatPageView>(uri, 'im.messages', {
+      ...(sinceSeq === undefined ? {} : { since_seq: sinceSeq }),
+      ...(limit === undefined ? {} : { limit }),
+    })
+  }
+
+  /** Says something in a chat, as the account, and answers it as it stands in the chat. */
+  say(uri: string, text: string): Promise<ChatMessageView> {
+    return this.run<{ message: ChatMessageView }>(uri, 'im.send', { text }).then(
+      (answer) => answer.message,
+    )
   }
 
   /** What a list of addresses names, as cards; one the account may not read says so and nothing more. */

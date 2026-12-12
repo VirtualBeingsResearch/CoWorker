@@ -392,6 +392,15 @@ member = "Member"
 [platform.ui.room]
 elsewhere = "The chat “{{name}}” is in the conversation panel"
 elsewhereWhy = "Chat messages are sent end-to-end encrypted by the conversation panel; this page does not read them."
+empty = "Nobody has said anything yet."
+earlier = "Earlier messages are not shown here."
+messages = "Chat messages"
+newMessages = "New messages"
+openElsewhere = "Open in the conversation panel"
+placeholder = "Say something…"
+readOnly = "You can only read this chat."
+send = "Send"
+you = "You"
 
 [platform.ui.settings]
 language = "Language"
