@@ -24,7 +24,7 @@
  * shown. Pages come and go inside the middle; what is at the left — a call
  * in progress above all — is never taken down and put up again.
  */
-import { useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PlatformFailure } from '../client/protocol.js'
 import { parseUri } from '../client/uri.js'
 import { badgeOf, type Place } from '../models.js'
@@ -64,11 +64,35 @@ import {
   Move,
   Plus,
   Screen,
+  Search,
   Settings as SettingsMark,
   Signal,
 } from './icons.js'
 import { Markdown } from './Markdown.js'
+import { Palette } from './palette.js'
 import { useLoad, useSurface, type CallControls } from './surface.js'
+
+/** How the search's keys are written, as the keyboard in front of the person has them. */
+const SEARCH_KEYS = /Mac|iPhone|iPad/.test(
+  typeof navigator === 'undefined' ? '' : (navigator.platform ?? ''),
+)
+  ? '⌘K'
+  : 'Ctrl K'
+
+/** Whether a key event is the search's own: ⌘K, or Ctrl+K where there is no ⌘ — with nothing else held. */
+export const asksForSearch = (event: {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  defaultPrevented: boolean
+}): boolean =>
+  !event.defaultPrevented &&
+  !event.altKey &&
+  !event.shiftKey &&
+  (event.metaKey || event.ctrlKey) &&
+  event.key.toLowerCase() === 'k'
 
 /** The call's own controls, in the order the column shows them. */
 const CALL_MEDIA = ['microphone', 'camera', 'screen'] as const
@@ -136,11 +160,34 @@ export function PlatformShell({ page }: { page: ReactNode }) {
   const [switching, setSwitching] = useState(false)
   const [creating, setCreating] = useState<'space' | 'doc' | 'project' | 'folder' | null>(null)
   const [notDone, setNotDone] = useState<string | null>(null)
+  const [searching, setSearching] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const closeSearch = useCallback(() => setSearching(false), [])
+  // ⌘K or Ctrl+K opens the search from anywhere in the interface — a document, a box to write in, nothing focused.
+  // From anywhere else in the page the keys are not the interface's: the host around it keeps them.
+  useEffect(() => {
+    const pressed = (event: KeyboardEvent): void => {
+      if (!asksForSearch(event)) return
+      const target = event.target as Node | null
+      const outside =
+        root.current &&
+        target &&
+        target !== document.body &&
+        target !== document.documentElement &&
+        !root.current.contains(target)
+      if (outside) return
+      event.preventDefault()
+      setSearching(true)
+    }
+    window.addEventListener('keydown', pressed)
+    return () => window.removeEventListener('keydown', pressed)
+  }, [])
   const here = (at: Place): boolean =>
     at.view === place.view && (at.space_id === undefined || at.space_id === place.space_id)
 
   return (
     <div
+      ref={root}
       className="pw"
       data-pw-mode={mode}
       data-pw-drawer={drawer.open ? 'open' : 'closed'}
@@ -235,6 +282,19 @@ export function PlatformShell({ page }: { page: ReactNode }) {
               </div>
             )}
             <ToolsBadge here={here({ view: 'inbox' })} go={go} />
+            {/* For whoever does not know the keys: the same search, a row away, wherever the person is. */}
+            <button
+              type="button"
+              className="pw-tool"
+              data-pw-tool="search"
+              aria-keyshortcuts="Meta+K Control+K"
+              onClick={() => setSearching(true)}
+            >
+              <Search /> {tr('platform.ui.search.tool')}
+              <kbd className="pw-kbd" aria-hidden="true">
+                {SEARCH_KEYS}
+              </kbd>
+            </button>
             {/* Beside the inbox, and whatever Space is shown: every conversation the host has that is no chat of a
                 Space is in the host's own panel, where the host has one. */}
             {openConversations && (
@@ -317,6 +377,9 @@ export function PlatformShell({ page }: { page: ReactNode }) {
       {creating === 'space' && <CreateSpace close={() => setCreating(null)} />}
       {creating && creating !== 'space' && space && (
         <CreateKind kind={creating} close={() => setCreating(null)} />
+      )}
+      {searching && (
+        <Palette close={closeSearch} open={(uri, spaceId) => go(placeOfUri(uri, spaceId))} />
       )}
     </div>
   )

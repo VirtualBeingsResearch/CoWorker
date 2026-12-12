@@ -19,6 +19,7 @@ import type {
   MigrationView,
   ObjectCardView,
   ProjectionView,
+  SearchAnswerView,
   SpaceTreeView,
   SpaceView,
 } from '../types.js'
@@ -180,6 +181,16 @@ export class PlatformClient {
 
   tree(spaceId: string): Promise<SpaceTreeView> {
     return this.call('GET', `/spaces/${encodeURIComponent(spaceId)}/tree`)
+  }
+
+  /**
+   * What a Space holds that matches `q`, across its modules, as the account
+   * may see it. A word still being typed counts as the start of one.
+   */
+  search(spaceId: string, q: string, limit: number): Promise<SearchAnswerView> {
+    return this.call('GET', '/search', {
+      query: { space_id: spaceId, q, limit, prefix_last: 'true' },
+    })
   }
 
   projection(uri: string, include?: string[]): Promise<ProjectionView> {

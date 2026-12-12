@@ -405,6 +405,20 @@ readOnly = "You can only read this chat."
 send = "Send"
 you = "You"
 
+[platform.ui.search]
+title = "Search"
+tool = "Search"
+placeholder = "Search work items, documents, messages…"
+hint = "Type what you are looking for: every module of every Space is looked through."
+none = "Nothing found for “{{q}}”"
+found = "{{n}} results"
+
+[platform.ui.search.module]
+work = "Work item"
+doc = "Document"
+im = "Chat message"
+drive = "File"
+
 [platform.ui.settings]
 language = "Language"
 groupAccount = "Account and security"

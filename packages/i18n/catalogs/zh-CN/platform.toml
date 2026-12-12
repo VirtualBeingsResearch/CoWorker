@@ -405,6 +405,20 @@ readOnly = "你在这个聊天里只能查看。"
 send = "发送"
 you = "你"
 
+[platform.ui.search]
+title = "搜索"
+tool = "搜索"
+placeholder = "搜索工作项、文档、消息…"
+hint = "输入要找的内容：每个 Space 的所有模块都会找一遍。"
+none = "没有找到「{{q}}」"
+found = "{{n}} 条结果"
+
+[platform.ui.search.module]
+work = "工作项"
+doc = "协同文档"
+im = "群聊消息"
+drive = "文件"
+
 [platform.ui.settings]
 language = "界面语言"
 groupAccount = "账号与安全"

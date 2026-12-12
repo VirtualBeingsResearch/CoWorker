@@ -345,11 +345,15 @@ one stylesheet, in `packages/platform-ui/dist/web`.
 and files — the page is in the middle, and the drawer, which can be closed, is at the right (back-references,
 discussion). On the web that is three columns; in DSH the same three stand beside DSH's own sidebar, which makes
 four. The inbox is not in the resource tree: it is in the **global tools at the foot of the resource column**,
-with the account and node settings and what can be created, with a count of what is unread; in DSH, **All conversations**
-is there too, and opens the plugin's own conversation panel; a call in progress is shown above them, wherever the
-person goes. In DSH the microphone, camera, screen and leaving on that bar are the
-plugin's own call; the call is held by the plugin, and goes on while the person moves between the collaboration
-space and the conversation panel.
+with search, the account and node settings and what can be created, with a count of what is unread; in DSH, **All
+conversations** is there too, and opens the plugin's own conversation panel. A call in progress is shown above
+them, wherever the person goes; in DSH the microphone, camera, screen and leaving on that bar are the plugin's own
+call, which the plugin holds while the person moves between the collaboration space and the conversation panel.
+
+**Search.** ⌘K or Ctrl+K — or **Search** at the foot of the column — opens a palette that searches across modules:
+type once, and every module of every Space the account is in is looked through; what is found is put by Space (the
+one being shown first) and by time, with the words marked and the module named; the arrow keys choose, Enter opens
+and Escape closes. A piece of work is listed once: its body is a document of the same title, and opens with it.
 
 **Chats.** The groups and channels of a Space are read and written on the page itself: what is new arrives with
 the host's push, and the page looks again every few seconds. On a host that does not offer the chat-reading action
@@ -436,5 +440,7 @@ installed, they are skipped. With `PLATFORM_UI_SHOTS=<directory>` set, each of t
   - A chat the page cannot read is handed to the host's own conversation panel: the host does not offer
     `im.messages`, or the room is under end-to-end encryption. An `im-proto` room carries no mark of end-to-end
     encryption, so the page shows no “E2EE 已保护”, and all content is marked `Host: <domain>`.
+  - The search finds documents, work items and files; chat messages are not in the platform's index yet, so the
+    palette does not list them.
   - There is no automated test for the editor's side of a permission taken away mid-session (the interface half
     of TC-SEC-07), or for editing through 60 seconds offline and reconnecting (TC-PERF-03).

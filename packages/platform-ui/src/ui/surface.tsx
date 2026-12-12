@@ -25,6 +25,7 @@ import { EventsChannel, type ChannelState } from '../client/events.js'
 import { failureOf, type PlatformFailure } from '../client/protocol.js'
 import { spaceUri } from '../client/uri.js'
 import { hashOfPlace, placeOfHash, type Place } from '../models.js'
+import { SEARCH_EACH, type Found } from '../search.js'
 import {
   getLocale,
   setLocale as readIn,
@@ -130,6 +131,8 @@ export interface SurfaceValue {
   readonly hideDrawer: () => void
   readonly offer: DrawerOffer | null
   readonly setOffer: (offer: DrawerOffer | null) => void
+  /** Looks for what is typed in every Space of the account's, all at once, and answers what was found. */
+  readonly look: (q: string) => Promise<Found[]>
   readonly call: VoiceCall | null
   readonly leaveCall: (() => void) | null
   /** Opens every conversation the host shows beside the chats of a Space. Absent where the host has none. */
@@ -274,6 +277,30 @@ export function SurfaceProvider({
     [onLocale],
   )
 
+  const look = useCallback(
+    (q: string): Promise<Found[]> => {
+      // Every Space is asked at once, and each answers for itself: one that could not be asked is passed over
+      // while another answered, and is the answer only where not one of them did.
+      type Answer = { found: Found[] } | { refused: unknown }
+      return Promise.all(
+        me.spaces.map((space) =>
+          client.search(space.space_id, q, SEARCH_EACH).then<Answer, Answer>(
+            (answer) => ({ found: answer.hits.map((hit) => ({ space, hit })) }),
+            (refused: unknown) => ({ refused }),
+          ),
+        ),
+      ).then((answers) => {
+        const found = answers.flatMap((answer) => ('found' in answer ? answer.found : []))
+        const refused = answers.filter(
+          (answer): answer is { refused: unknown } => 'refused' in answer,
+        )
+        if (refused.length && refused.length === answers.length) throw refused[0]!.refused
+        return found
+      })
+    },
+    [client, me.spaces],
+  )
+
   const learn = useCallback(
     (inSpace: string, accountIds: string[]) => {
       const unknown = [...new Set(accountIds)].filter(
@@ -330,6 +357,7 @@ export function SurfaceProvider({
     hideDrawer: () => setDrawer((before) => ({ ...before, open: false })),
     offer,
     setOffer,
+    look,
     call,
     leaveCall: onLeaveCall ?? null,
     openConversations,

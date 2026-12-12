@@ -134,6 +134,21 @@ export interface ChatPageView {
   messages: ChatMessageView[]
 }
 
+/** Something in a Space that matches what was looked for. The host has already left out what the account may not see. */
+export interface SearchHitView {
+  module: 'im' | 'doc' | 'work' | 'drive'
+  object_uri: string
+  title: string
+  /** When it last changed; `null` when the host keeps no such time. */
+  updated_at: string | null
+}
+
+/** What one Space answers to a search: the newest first. */
+export interface SearchAnswerView {
+  hits: SearchHitView[]
+  total: number
+}
+
 export interface DocSummaryView {
   uri: string
   doc_id: string

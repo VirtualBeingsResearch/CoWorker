@@ -443,6 +443,70 @@ describe.skipIf(!ready())('the interface in a browser', () => {
     expect((await handed(page)).conversations).toBe(true)
   }, 60_000)
 
+  it('finds something in any module of the Space from wherever the person is, and opens it (TC-UI-01)', async () => {
+    // Something to find, in more than one module, that nothing else made before is called.
+    const made = await freshDoc('星图巡检手册', '巡检的步骤。')
+    await freshWork('星图巡检：校准透镜')
+    const page = await open(shown.owner, hashOf.doc(space(), docId()), 'zh-CN', DESK)
+    await settle(page, 'doc')
+    const palette = page.locator('[data-pw-search]')
+    const found = palette.locator('[data-pw-search-hit]')
+    // The keys open it from inside a document, and the question is what is being written the moment after.
+    await page.keyboard.press('ControlOrMeta+K')
+    await palette.waitFor()
+    await watching(palette.locator('[data-pw-search-text]')).toBeFocused()
+    await page.keyboard.type('星图')
+    await watching(found).toHaveCount(2)
+    // …across more than one module, each said by its own name, and the words looked for marked where they are.
+    const modules = await found.evaluateAll((ones) =>
+      ones.map((one) => one.getAttribute('data-pw-search-hit')),
+    )
+    expect([...modules].sort()).toEqual(['doc', 'work'])
+    const titles = modules.map((module) =>
+      module === 'doc' ? '星图巡检手册' : '星图巡检：校准透镜',
+    )
+    await watching(found).toContainText(titles)
+    expect(await palette.locator('mark.pw-palette-word').allTextContents()).toEqual([
+      '星图',
+      '星图',
+    ])
+    expect(await palette.locator('.pw-chip').allTextContents()).toEqual(
+      modules.map((module) => (module === 'doc' ? '协同文档' : '工作项')),
+    )
+    // The first is what Enter opens; a key down marks the next, until the document is the one marked…
+    const document = modules.indexOf('doc')
+    await watching(found.nth(0)).toHaveAttribute('aria-selected', 'true')
+    for (let step = 0; step < document; step++) await page.keyboard.press('ArrowDown')
+    await watching(found.nth(document)).toHaveAttribute('aria-selected', 'true')
+    if (document > 0) await watching(found.nth(0)).toHaveAttribute('aria-selected', 'false')
+    await picture(page, '01-search')
+    // …and Enter opens it: the page of that document.
+    await page.keyboard.press('Enter')
+    await palette.waitFor({ state: 'detached' })
+    await settle(page, 'doc')
+    const opened = hashOf.doc(space(), idOf(made))
+    expect(page.url()).toContain(opened)
+    await watching(page.locator('[data-pw-page="doc"]')).toContainText('星图巡检手册')
+
+    // Escape puts it away without going anywhere.
+    await page.keyboard.press('ControlOrMeta+K')
+    await palette.waitFor()
+    await page.keyboard.press('Escape')
+    await palette.waitFor({ state: 'detached' })
+    expect(page.url()).toContain(opened)
+
+    // The row opens it for whoever does not know the keys. A question nothing answers says so…
+    await page.locator('[data-pw-tool="search"]').click()
+    await palette.waitFor()
+    await page.keyboard.type('没有这个词组')
+    await watching(palette).toContainText('没有找到「没有这个词组」')
+    expect(await found.count()).toBe(0)
+    // …and the shade puts it away.
+    await page.mouse.click(4, 4)
+    await palette.waitFor({ state: 'detached' })
+    expect(page.url()).toContain(opened)
+  }, 60_000)
+
   it('is three columns on a desk and one on a phone (TC-UI-02)', async () => {
     const see: [string, (page: Page) => Promise<void>][] = [
       ['doc', async () => undefined],

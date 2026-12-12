@@ -971,6 +971,111 @@
   gap: 8px;
   padding: 12px 18px 16px;
 }
+
+/* ---- Search: one question, answered from every Space --------------------------- */
+
+/* Near the top of the page, as a palette is, and not over the middle of what is being read. */
+.pw-palette-overlay {
+  align-items: flex-start;
+  padding-top: 12vh;
+}
+.pw-palette {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: 68vh;
+  overflow: hidden;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-lg);
+  background: var(--cw-alias-overlay);
+  box-shadow: var(--cw-elevation-overlay);
+}
+.pw-palette-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+.pw-palette-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--cw-alias-muted);
+}
+/* The question is written bare: the box around it is the palette's own. */
+.pw .pw-palette .pw-palette-ask input {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  outline: none;
+}
+.pw-kbd {
+  flex: none;
+  padding: 1px 6px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  color: var(--cw-alias-muted);
+  font-family: inherit;
+  font-size: var(--cw-text-sm);
+  line-height: 1.5;
+}
+.pw-tool .pw-kbd {
+  margin-left: auto;
+}
+.pw-palette-body {
+  padding: 6px;
+  overflow-y: auto;
+}
+.pw-palette-note {
+  padding: 18px 12px;
+  font-size: var(--cw-text-sm);
+}
+.pw-palette-hit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--cw-radius-sm);
+  cursor: pointer;
+}
+.pw-palette-hit.is-marked {
+  background: var(--cw-alias-selected);
+}
+.pw-palette-hit-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.pw-palette-hit-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The words looked for, in the title where they are. */
+.pw-palette-word {
+  background: none;
+  color: var(--cw-alias-accent);
+  font-weight: 600;
+}
+.pw-palette-hit-sub {
+  font-size: var(--cw-text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .pw-palette-overlay {
+    padding-top: 8px;
+  }
+}
 .pw-modules {
   display: flex;
   flex-wrap: wrap;
