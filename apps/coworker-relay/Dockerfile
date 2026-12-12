@@ -16,7 +16,7 @@ RUN ldflags="-s -w \
 # build time because the image can ship an older (vulnerable) OpenSSL than the
 # branch's package index, and the scan must see the fixed libcrypto3/libssl3
 # (e.g. CVE-2026-14456).
-FROM alpine:3.24.4
+FROM alpine:3.25.0
 RUN apk upgrade --no-cache --available \
     && apk add --no-cache ca-certificates \
     && addgroup -S relay \
