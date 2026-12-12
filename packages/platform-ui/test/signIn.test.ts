@@ -218,7 +218,7 @@ describe('signing in with a code', () => {
     expect(asked).toEqual([])
   })
 
-  it('asks to sign in again without asking for a consent it was already given', async () => {
+  it('forces a fresh sign-in and asks for the consent needed for a refresh token', async () => {
     const at = pageAt('')
     const signIn = new WebSignIn({
       where: at,
@@ -228,7 +228,7 @@ describe('signing in with a code', () => {
       random: rolled(3),
     })
     await signIn.begin('login')
-    expect(new URL(at.went[0]!).searchParams.get('prompt')).toBe('login')
+    expect(new URL(at.went[0]!).searchParams.get('prompt')).toBe('login consent')
   })
 
   it('is signed in by the code, which is asked for with the verifier and with no secret', async () => {

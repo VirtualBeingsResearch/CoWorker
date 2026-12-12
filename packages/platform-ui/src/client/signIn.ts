@@ -262,7 +262,7 @@ export class WebSignIn implements Bearer {
       code_challenge: toBase64Url(await this.digest(verifier)),
       code_challenge_method: 'S256',
       resource: resourceOf(this.origin),
-      prompt,
+      prompt: prompt === 'login' ? 'login consent' : prompt,
     }).toString()
     where.assign(url.toString())
   }

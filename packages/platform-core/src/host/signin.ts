@@ -117,7 +117,9 @@ const PAGE_HEADERS = {
   'cache-control': 'no-store',
   'content-security-policy':
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-  'referrer-policy': 'no-referrer',
+  // Keep the interaction URL private across origins, but allow Chromium to
+  // send the Origin of our own form POST rather than an opaque Origin: null.
+  'referrer-policy': 'same-origin',
   'x-content-type-options': 'nosniff',
 }
 
@@ -138,8 +140,21 @@ const send = (
   status: number,
   type: 'text/html' | 'text/plain',
   body: string,
+  returnTo?: string,
 ): void => {
-  res.writeHead(status, { ...PAGE_HEADERS, 'content-type': `${type}; charset=utf-8` })
+  const headers = { ...PAGE_HEADERS }
+  if (returnTo) {
+    // Chromium also checks redirects from a form POST against form-action.
+    // Only admit the origin of the provider-validated client redirect URI.
+    const callback = new URL(returnTo)
+    if (/^https?:\/\/(?:[a-z0-9._-]+|\[[a-f0-9:]+\])(?::[0-9]+)?$/i.test(callback.origin)) {
+      headers['content-security-policy'] = headers['content-security-policy'].replace(
+        "form-action 'self'",
+        `form-action 'self' ${callback.origin}`,
+      )
+    }
+  }
+  res.writeHead(status, { ...headers, 'content-type': `${type}; charset=utf-8` })
   res.end(body)
 }
 
@@ -367,7 +382,7 @@ export class SignInPages {
       const form = bootstrap
         ? `<hr><p>${escapeHtml(tr('platform.signin.open_first'))}</p>
 <form method="post" action="${escapeHtml(base)}/bootstrap">
-<label>${escapeHtml(tr('platform.signin.handle'))}<input name="handle" autocomplete="username" required maxlength="31" pattern="[A-Za-z0-9][A-Za-z0-9_-]*"></label>
+<label>${escapeHtml(tr('platform.signin.handle'))}<input name="handle" autocomplete="username" required maxlength="31" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]*"></label>
 <label>${escapeHtml(tr('platform.signin.display_name'))}<input name="display_name" autocomplete="nickname" required maxlength="64"></label>
 <label>${escapeHtml(tr('platform.signin.account_kind_label'))}<select name="kind"><option value="human">${escapeHtml(
             tr('platform.signin.account_kind.human'),
@@ -384,6 +399,9 @@ export class SignInPages {
     })
     this.page(res, 200, locale, {
       body,
+      ...(bootstrap && typeof details.params.redirect_uri === 'string'
+        ? { returnTo: details.params.redirect_uri }
+        : {}),
       ...(refusalIn(req, this.options.origin)
         ? { error: refusalIn(req, this.options.origin) }
         : {}),
@@ -429,7 +447,13 @@ export class SignInPages {
         tr('platform.signin.consent.deny'),
       )}</button></form>`
     })
-    this.page(res, 200, locale, { titleKey: 'platform.signin.consent.title', body })
+    this.page(res, 200, locale, {
+      titleKey: 'platform.signin.consent.title',
+      body,
+      ...(typeof details.params.redirect_uri === 'string'
+        ? { returnTo: details.params.redirect_uri }
+        : {}),
+    })
   }
 
   /** The one page every answer here is a variant of. */
@@ -446,7 +470,7 @@ export class SignInPages {
     res: ServerResponse,
     status: number,
     locale: Locale,
-    content: { titleKey?: string; body?: string; error?: string; said?: string },
+    content: { titleKey?: string; body?: string; error?: string; said?: string; returnTo?: string },
   ): void {
     const html = withLocale(locale, () => {
       const title = tr(content.titleKey ?? 'platform.signin.title')
@@ -461,7 +485,7 @@ export class SignInPages {
 <style>${STYLE}</style></head>
 <body><main><h1>${escapeHtml(title)}</h1>${error}${content.body ?? ''}</main></body></html>`
     })
-    send(res, status, 'text/html', html)
+    send(res, status, 'text/html', html, content.returnTo)
   }
 
   /** Opens the first account with the host's bootstrap secret, and signs it in. */

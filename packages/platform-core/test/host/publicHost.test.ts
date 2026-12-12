@@ -481,7 +481,7 @@ describe('a host with a public address', () => {
         expect(headers.get('cache-control')).toBe('no-store')
         expect(headers.get('content-security-policy')).toContain("default-src 'none'")
         expect(headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
-        expect(headers.get('referrer-policy')).toBe('no-referrer')
+        expect(headers.get('referrer-policy')).toBe('same-origin')
 
         const chinese = await begin(bare, { 'accept-language': 'zh-CN' })
         expect(await chinese.page.text()).toContain('登录')
@@ -494,6 +494,9 @@ describe('a host with a public address', () => {
       const signIn = await begin(h, { 'accept-language': 'en' })
       const page = signIn.page.url.pathname
       expect(await signIn.page.text()).toContain('bootstrap token')
+      expect(signIn.page.response.headers.get('content-security-policy')).toContain(
+        `form-action 'self' ${new URL(REDIRECT).origin};`,
+      )
 
       // A token that is not the host's opens nothing.
       const wrong = await signIn.session.post(

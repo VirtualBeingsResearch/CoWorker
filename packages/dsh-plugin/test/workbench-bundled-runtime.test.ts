@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -72,7 +72,13 @@ it.each(['../outside', 'node_modules/../../outside', 'node_modules/dep:alt', 'no
 it('rejects unexpected filesystem links in a packed runtime', async () => {
   const directory = path.join(fixture, 'outside')
   await mkdir(directory)
-  await symlink(directory, path.join(root, 'escape'), 'junction')
+  const escape = path.join(root, 'escape')
+  await symlink(directory, escape, 'junction')
   await manifest([])
   await expect(runtime.prepare(entry)).rejects.toMatchObject({ code: 'local_start_failed' })
+  const staging = path.join(profile, 'coworker-workbench')
+  expect(await readdir(staging)).toEqual([])
+  await rm(escape)
+  await expect(runtime.prepare(entry)).resolves.not.toBe(entry)
+  expect(await readdir(staging)).toHaveLength(1)
 })

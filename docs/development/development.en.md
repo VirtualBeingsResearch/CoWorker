@@ -97,14 +97,31 @@ Each case uses fresh browser contexts, closes them afterward, and reports unexpe
 Local test hosts provide HTTP, WebSocket and persistence. Callback tests use the actual Web entry and Chromium navigation, with a test double issuing the authorization code and tokens.
 Set `PLATFORM_UI_SHOTS` to a local directory to save failure screenshots and screenshots explicitly taken by cases.
 
-| v2 acceptance area | Automated evidence and remaining live checks |
-| --- | --- |
-| Web accounts and collaboration | Chromium checks switching Spaces and routing messages and approvals to the correct host across two local hosts, plus documents, boards, permissions, lost acknowledgements and recovery after disconnection. |
-| Web sign-in callback | A valid callback exchanges its code, a mismatched state does not, and separate sessions survive reload. Verify external OAuth configuration and redirects in a real deployment using dedicated test accounts. |
-| Standalone DSH package | Run the [two-instance standalone package regression](desktop.en.md#standalone-bundle-test-with-two-local-instances) under DSH's bundled Node. This is not UI acceptance in the installed client. |
-| DSH client, channels and voice/E2EE | In isolated test profiles verify the plugin entry, channel posts and comments, and call controls across panels. In an encrypted test room verify both authorized ends can read and an unauthorized account cannot. Check media, device permissions and network behavior in the [two-device voice-room acceptance](desktop.en.md#two-device-voice-room-acceptance). |
+### v2 single-machine acceptance
 
-Record the commit, client/plugin versions, the hosts or devices actually exercised, and the result. Mark unrun cases as not accepted; a simulated result is not a substitute.
+Install Chromium and build the workspace as described above. To test workspace source and the local browser only:
+
+```bash
+pnpm run acceptance:single-machine --software-only
+```
+
+To include the standalone package, first run `pnpm --dir packages/dsh-plugin run build:standalone`. Pass the Node executable bundled with your local DSH installation and the **unpacked directory** for the current build (containing `dist/` and `runtime/`, not the `.tgz` itself). Use only a trusted executable and package:
+
+```bash
+pnpm run acceptance:single-machine --dsh-node "/path/to/DSH/node" --dsh-bundle "/path/to/unpacked-bundle"
+```
+
+The command runs stages in order and reports passes, failures, unrun stages, and timings. It exits nonzero if a required test is missing, skipped, or fails. `--software-only` explicitly marks the standalone stage as not run. The added real OIDC and WebRTC loopback cases are opt-in through this command and do not run in routine tests. Tests use local ports, temporary databases, and isolated browser contexts, not your usual DSH profile.
+
+| v2 acceptance area | What one machine can verify |
+| --- | --- |
+| Web accounts and collaboration | Chromium checks switching Spaces and routing messages and approvals to the correct host across two local hosts, plus documents, boards, permissions, lost acknowledgements and reconnection. |
+| Web sign-in | The real local OIDC provider handles account bootstrap, PKCE exchange, and token renewal and rotation. A separate callback case rejects mismatched `state`. |
+| DSH / CoWorker interoperability | Real nodes cover pairing, channels and membership permissions, sealed private chat, attachments, room state sync, and migration. |
+| DSH calls | Chromium exercises call controls across panels. Two real nodes carry signaling and WebRTC delivers media; the receiver checks audio energy, decoded camera frames, and a recognizable shared image. Media sources are synthetic. |
+| DSH standalone package | DSH's bundled Node runs two instances from the same standalone package to check isolated identities and credentials, and pairing recovery after plugin disposal. This uses a plugin host fixture, not the installed DSH UI. |
+
+The installed DSH UI and its system permissions, physical microphones/cameras and the native screen picker, external IdP configuration, and public NAT/TURN are outside the pass scope. Check media and networking using the [two-device voice-room acceptance](desktop.en.md#two-device-voice-room-acceptance). Record the commit, client/plugin versions, the actual hosts or devices, and the result. Mark unrun cases as not accepted.
 
 ### Dev Container
 

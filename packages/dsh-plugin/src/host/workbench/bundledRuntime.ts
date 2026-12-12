@@ -1,5 +1,16 @@
 import { constants } from 'node:fs'
-import { cp, link, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink } from 'node:fs/promises'
+import {
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+} from 'node:fs/promises'
 import path from 'node:path'
 import { record, WorkbenchError } from './contracts.js'
 
@@ -59,6 +70,40 @@ async function readManifest(directory: string) {
   return { id: data.id, links }
 }
 
+/** Copies only regular files and directories into the new staging tree. */
+async function copyRuntimeTree(source: string, directory: string): Promise<void> {
+  type Entry = { from: string; to: string }
+  async function children(from: string, to: string): Promise<Entry[]> {
+    return (await readdir(from)).map((name) => ({
+      from: path.join(from, name),
+      to: path.join(to, name),
+    }))
+  }
+  const pending = await children(source, directory)
+  const parallelism = 32
+  while (pending.length) {
+    const batch = pending.splice(-parallelism)
+    // Node's recursive cp copies entries one at a time. Bound concurrency for the
+    // large dependency tree, and drain the batch before any failure cleanup.
+    const copied = await Promise.allSettled(
+      batch.map(async ({ from, to }) => {
+        const info = await lstat(from)
+        if (info.isDirectory()) {
+          await mkdir(to, { mode: info.mode })
+          return children(from, to)
+        }
+        if (!info.isFile()) throw new Error('Unexpected runtime file')
+        await copyFile(from, to, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+        return []
+      }),
+    )
+    for (const result of copied) {
+      if (result.status === 'rejected') throw result.reason
+      for (const entry of result.value) pending.push(entry)
+    }
+  }
+}
+
 /** The prepared tree is shared by local children until the Workbench closes. */
 export class BundledRuntime {
   private current?: Promise<string>
@@ -99,15 +144,7 @@ export class BundledRuntime {
     const directory = await mkdtemp(path.join(parent, `runtime-${manifest.id.slice(0, 12)}-`))
     this.directory = directory
     try {
-      await cp(source, directory, {
-        recursive: true,
-        mode: constants.COPYFILE_FICLONE,
-        filter: async (file) => {
-          const info = await lstat(file)
-          if (!info.isFile() && !info.isDirectory()) throw new Error('Unexpected runtime file')
-          return true
-        },
-      })
+      await copyRuntimeTree(source, directory)
       // Check the whole graph while the copied tree still has no links.
       for (const { name, target, directory: isDirectory } of manifest.links) {
         await mkdir(path.dirname(path.join(directory, name)), { recursive: true })

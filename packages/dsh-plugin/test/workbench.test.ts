@@ -852,8 +852,25 @@ it.skipIf(!testBundle && !existsSync(cli))(
       })
       return envelope.result.value
     }
+    async function phase<T>(name: string, run: () => Promise<T>): Promise<T> {
+      if (!testBundle) return run()
+      const began = performance.now()
+      console.info(`[standalone] ${name}: started`)
+      try {
+        const result = await run()
+        console.info(
+          `[standalone] ${name}: completed in ${Math.round(performance.now() - began)} ms`,
+        )
+        return result
+      } catch (error) {
+        console.info(
+          `[standalone] ${name}: failed after ${Math.round(performance.now() - began)} ms`,
+        )
+        throw error
+      }
+    }
     try {
-      await attach()
+      await phase('load plugin host', attach)
       expect([...routes.keys()].sort()).toEqual(
         [IM_ROUTE, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH].sort(),
       )
@@ -897,7 +914,7 @@ it.skipIf(!testBundle && !existsSync(cli))(
           ),
         )
       const pairedPeers = () => call<{ nodeId: string; endpoint: string }[]>('listPeers')
-      const childUrls = await startBoth()
+      const childUrls = await phase('prepare runtime, start and pair two children', startBoth)
       const tokens = await tokensFor(childUrls)
       expect(new Set(tokens).size).toBe(2)
       expect(tokens).toEqual(instanceIds.map(() => expect.stringMatching(/^[A-Za-z0-9_-]{43}$/)))
@@ -909,12 +926,12 @@ it.skipIf(!testBundle && !existsSync(cli))(
       if (testBundle)
         expect((await readdir(root)).filter((name) => name.startsWith('runtime-'))).toHaveLength(1)
       expect(dispose).toBeTypeOf('function')
-      await dispose!()
+      await phase('dispose host and stop both children', dispose!)
       dispose = undefined
       expect(routes.size).toBe(0)
       for (const url of childUrls) await expect(fetch(url)).rejects.toThrow()
       expect((await readdir(root)).filter((name) => name.startsWith('runtime-'))).toEqual([])
-      await attach()
+      await phase('reload plugin host', attach)
       expect(await call('identity')).toEqual(identity)
       const reopened: WorkbenchStatus = await call('workbench.status')
       expect(
@@ -923,7 +940,10 @@ it.skipIf(!testBundle && !existsSync(cli))(
           .map(({ id, local }) => ({ id, state: local.state })),
       ).toEqual(instanceIds.map((id) => ({ id, state: 'stopped' })))
       expect(await pairedPeers()).toEqual(before)
-      const restartedUrls = await startBoth()
+      const restartedUrls = await phase(
+        'prepare runtime again, restart and re-pair children',
+        startBoth,
+      )
       expect(await tokensFor(restartedUrls)).toEqual(tokens)
       const after = await pairedPeers()
       expect(after.map(({ nodeId }) => nodeId).sort()).toEqual(

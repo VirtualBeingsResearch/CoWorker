@@ -16,6 +16,7 @@
     "format:check": "prettier --check \"packages/**/*.ts\" \"packages/**/*.json\" \"scripts/**/*.ts\" \"*.{json,js,ts}\"",
     "test": "vitest run",
     "test:watch": "vitest",
+    "acceptance:single-machine": "tsx scripts/acceptance-single-machine.ts",
     "conformance": "vitest run --config packages/conformance/vitest.config.ts",
     "conformance:ts": "vitest run --config packages/conformance/vitest.config.ts",
     "start": "node --enable-source-maps packages/server/dist/cli.js",
