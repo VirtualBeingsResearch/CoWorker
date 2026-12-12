@@ -6,16 +6,39 @@
  * and every control. The space's column shows that it is going on, and offers
  * the controls a person at a document wants without going back: the
  * microphone, the camera, the screen, and the way out.
+ *
+ * Nothing of the page or of the call engine is imported here: a call is taken
+ * by its shape, so that this is read where no browser's types are.
  */
-import type { VoiceCall } from '@coworker/platform-ui/dsh'
-import type { VoiceSessionSnapshot } from './sessions.js'
 
-/**
- * A call as the column shows it: named after its room, counting who is in
- * it, and with its own controls — each saying whether it is on, and each
- * asking the call itself.
- */
-export function callShownAs(snapshot: VoiceSessionSnapshot, name?: string): VoiceCall {
+/** The person's own media that a call sends. */
+export type CallKind = 'microphone' | 'camera' | 'screen'
+
+/** A call as it stands, as far as the column is concerned: where it is, what it sends, and how it is asked. */
+export interface CallStanding {
+  session: { call: { roomId: string; toggle(kind: CallKind): unknown } }
+  call: {
+    peers: readonly unknown[]
+    preview: { microphone?: unknown; camera?: unknown; screen?: unknown }
+    canSpeak: boolean
+  }
+}
+
+/** A call as the column shows it: the shape the interface's own `VoiceCall` has. */
+export interface CallShown {
+  room: string
+  participants: number
+  controls: {
+    /** Which of the person's own media are being sent. */
+    on: { microphone: boolean; camera: boolean; screen: boolean }
+    /** Whether the person may send anything at all in this call. */
+    mayShare: boolean
+    /** Starts or stops one of them. */
+    toggle(kind: CallKind): void
+  }
+}
+
+export function callShownAs(snapshot: CallStanding, name?: string): CallShown {
   const { session, call } = snapshot
   return {
     room: name || session.call.roomId,
