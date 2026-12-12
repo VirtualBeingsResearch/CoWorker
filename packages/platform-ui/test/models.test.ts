@@ -22,6 +22,7 @@ import {
   momentOf,
   placeOfHash,
   safeHref,
+  tagIdOf,
   withoutBlockMarks,
   type Place,
 } from '../src/models.js'
@@ -306,6 +307,20 @@ describe('what a page works out', () => {
     expect(badgeOf(99)).toBe('99')
     expect(badgeOf(100)).toBe('99+')
     expect(badgeOf(12_345)).toBe('99+')
+  })
+
+  it('is the id a Tag is given from its name, and none for a name without a letter or a digit in it', () => {
+    expect(tagIdOf('Dev Team')).toBe('dev-team')
+    expect(tagIdOf('  R&D  ')).toBe('r-d')
+    expect(tagIdOf('研发 Team')).toBe('team')
+    expect(tagIdOf('Team 研发')).toBe('team')
+    // Two names in a language that writes none of those letters are not made the same Tag.
+    expect(tagIdOf('核心研发')).toBe('')
+    expect(tagIdOf('前端')).toBe('')
+    expect(tagIdOf('')).toBe('')
+    expect(tagIdOf('---')).toBe('')
+    // And never longer than a host keeps.
+    expect(tagIdOf(`${'a'.repeat(31)}-end`)).toBe('a'.repeat(31))
   })
 
   it('is the document without what the host writes in front of a block', () => {

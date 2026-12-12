@@ -6,6 +6,7 @@
  * its own, and is not translated into something it is not.
  */
 import { hasWord, tr } from '../strings.js'
+import type { WorkflowView } from '../types.js'
 
 const GROUPS = ['status', 'priority', 'type', 'category'] as const
 
@@ -17,3 +18,37 @@ export function stateName(word: string): string {
   }
   return word
 }
+
+/** A state of a project's workflow: its id, the kind of state it is, and what the page calls it. */
+export interface StateSaid {
+  id: string
+  category: string
+  label: string
+}
+
+/** The page's own word for a state of that id, among its words for states — and for nothing else, such as a priority a state's id may happen to spell. */
+function stateWord(id: string): string {
+  for (const group of ['status', 'category'] as const) {
+    const key = `platform.ui.work.${group}.${id}`
+    if (hasWord(key)) return tr(key)
+  }
+  return id
+}
+
+/**
+ * The states of a project's workflow, in the order the project keeps them. A
+ * state is called what the project calls it; one the project calls nothing is
+ * called by the page's own word for a state of that id, when the page has
+ * one, and by its id otherwise — never by the name of a word.
+ */
+export function statesOf(workflow: WorkflowView | undefined): StateSaid[] {
+  return (workflow?.states ?? []).map((state) => ({
+    id: state.id,
+    category: state.category,
+    label: state.name?.trim() || stateWord(state.id),
+  }))
+}
+
+/** What the page calls the state an item is in, among those of its project. */
+export const stateCalled = (states: readonly StateSaid[], id: string): string =>
+  states.find((one) => one.id === id)?.label ?? stateWord(id)

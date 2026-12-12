@@ -20,6 +20,21 @@ export const CATEGORIES = [
 export const addressOf = (account: { handle: string; home_domain: string }): string =>
   `@${account.handle}@${account.home_domain}`
 
+/**
+ * The id a Tag is given from its name when the name has one in it: its
+ * letters and digits, in small letters, with a dash where anything else
+ * stood. A name with none in it gives no id at all — and then the host makes
+ * one, rather than every such name in a Space being given the same one.
+ */
+export function tagIdOf(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32)
+    .replace(/-+$/, '')
+}
+
 /** The first letter of a name, as an avatar shows it when there is no picture. */
 export const initialsOf = (name: string): string => {
   const word = name.trim()

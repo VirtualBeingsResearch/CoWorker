@@ -25,6 +25,7 @@
  * in progress above all — is never taken down and put up again.
  */
 import { useMemo, useState, type ReactNode } from 'react'
+import { PlatformFailure } from '../client/protocol.js'
 import { parseUri } from '../client/uri.js'
 import { badgeOf, type Place } from '../models.js'
 import { tr } from '../strings.js'
@@ -110,12 +111,14 @@ export function PlatformShell({ page }: { page: ReactNode }) {
     call,
     leaveCall,
     menu,
+    session,
   } = useSurface()
   // Only the panels the page put there are tabs; the first of them is the one shown first.
   const tabs = (['backrefs', 'discussion'] as const).filter((tab) => offer?.[tab])
   const shown = tabs.includes(drawer.tab) ? drawer.tab : tabs[0]
   const [switching, setSwitching] = useState(false)
   const [creating, setCreating] = useState<'space' | 'doc' | 'project' | 'folder' | null>(null)
+  const [notDone, setNotDone] = useState<string | null>(null)
   const here = (at: Place): boolean =>
     at.view === place.view && (at.space_id === undefined || at.space_id === place.space_id)
 
@@ -143,9 +146,21 @@ export function PlatformShell({ page }: { page: ReactNode }) {
         )}
         <nav className="pw-column" aria-label={tr('platform.ui.nav.resources')}>
           <div className="pw-column-scroll">
+            {notDone && <Failure failure={new PlatformFailure(0, 'not_done', notDone)} />}
             <SpaceSwitcher open={switching} toggle={() => setSwitching((before) => !before)} />
             {switching ? (
-              <SpaceList onAddAccount={() => setSwitching(false)} />
+              // Signing in as another account is the page's own to start, where there is a
+              // sign-in to start: on a desktop the host's client owns the session.
+              <SpaceList
+                onAddAccount={
+                  session
+                    ? () =>
+                        void session
+                          .signInAgain()
+                          .catch((error: unknown) => setNotDone(String(error)))
+                    : undefined
+                }
+              />
             ) : space ? (
               <ResourceTree
                 spaceId={space.space_id}
@@ -330,8 +345,12 @@ function SpaceSwitcher({ open, toggle }: { open: boolean; toggle: () => void }) 
   )
 }
 
-/** Every Space this account is in on this host, by the account — which is one, here. */
-function SpaceList({ onAddAccount }: { onAddAccount: () => void }) {
+/**
+ * Every Space this account is in on this host, by the account — which is one,
+ * here. Another account is signed in where the page can start a sign-in, and
+ * nowhere else.
+ */
+function SpaceList({ onAddAccount }: { onAddAccount?: () => void }) {
   const { me, go, space, client } = useSurface()
   const loaded = useLoad('me', 'me', () => client.me())
   const spaces = loaded.status === 'ready' ? loaded.data.spaces : me.spaces
@@ -373,9 +392,11 @@ function SpaceList({ onAddAccount }: { onAddAccount: () => void }) {
           {one.space_id === space?.space_id && <CheckMark />}
         </button>
       ))}
-      <button type="button" className="pw-tool" onClick={onAddAccount}>
-        <Plus /> {tr('platform.ui.space.addAccount')}
-      </button>
+      {onAddAccount && (
+        <button type="button" className="pw-tool" data-pw-switch-account onClick={onAddAccount}>
+          <Plus /> {tr('platform.ui.space.addAccount')}
+        </button>
+      )}
     </div>
   )
 }

@@ -6,7 +6,10 @@
  *
  * What a host around the page would provide is provided here as a host
  * provides it: a chat is handed to a function that remembers it, and a call
- * is on for as long as the address says it is, until it is hung up.
+ * is on for as long as the address says it is, until it is hung up. The
+ * account's session is the page's to start again for as long as the address
+ * says it is (`session`), as it is on the page of a server and is not on a
+ * desktop's.
  */
 import '@coworker/ui/theme/base.css'
 import '@coworker/ui/theme/web.css'
@@ -31,6 +34,8 @@ document.documentElement.setAttribute('lang', locale)
 interface Hands {
   room?: string
   leftCall?: boolean
+  /** How many times a sign-in was started again from the page. */
+  signedInAgain?: number
 }
 const hands = window as unknown as Hands
 
@@ -84,6 +89,17 @@ function Entry() {
         hands.leftCall = true
         setCall(null)
       }}
+      session={
+        asked.has('session')
+          ? {
+              signOut: () => Promise.resolve(),
+              signInAgain: () => {
+                hands.signedInAgain = (hands.signedInAgain ?? 0) + 1
+                return Promise.resolve()
+              },
+            }
+          : undefined
+      }
     />
   )
 }

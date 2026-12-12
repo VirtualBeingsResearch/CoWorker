@@ -40,6 +40,8 @@ interface Kept {
 interface Handed {
   room?: string
   leftCall?: boolean
+  /** How many times a sign-in was started again from the page, where the address lets it be. */
+  signedInAgain?: number
 }
 
 const keptOf = (page: Page): Promise<Kept> =>
@@ -48,7 +50,7 @@ const keptOf = (page: Page): Promise<Kept> =>
 const handed = (page: Page): Promise<Handed> =>
   page.evaluate(() => {
     const own = window as unknown as Handed
-    return { room: own.room, leftCall: own.leftCall }
+    return { room: own.room, leftCall: own.leftCall, signedInAgain: own.signedInAgain }
   })
 
 /** How much of the page is still waiting to be shown. */
@@ -400,6 +402,16 @@ describe.skipIf(!ready())('the interface in a browser', () => {
     await expect.poll(kept, IN_A_MOMENT).toContain('Alex 补的一句。')
     await expect.poll(kept, IN_A_MOMENT).toContain('Nick 补的一句。')
 
+    // A block the page makes is named from the moment it is made — by the page
+    // itself, and not by the next change made to the document — so that the
+    // host reads it under an id at once, and never as one that has none.
+    await alex.locator('.ProseMirror').click()
+    await alex.keyboard.press('Control+End')
+    await alex.keyboard.press('Enter')
+    await alex.keyboard.insertText('Alex 新起的一段。')
+    await expect.poll(kept, IN_A_MOMENT).toMatch(/<!-- blk:blk_[A-Za-z0-9]+ -->\nAlex 新起的一段。/)
+    expect(await kept()).not.toContain('blk:null')
+
     // A suggestion the host pushes into the document: what is there in red,
     // what would be there in green.
     const third = await blockBefore(uri, '第三段。')
@@ -446,12 +458,21 @@ describe.skipIf(!ready())('the interface in a browser', () => {
       step: { label: '核对依赖', status: 'completed' },
     })
     await link(made.uri, shown.filled.pageUri, '按这份规范检查')
-    await run(shown.peer, made.uri, 'proposal.create', {
-      title: '关闭发布前检查',
-      summary: '都核对过了。',
-      actions: [{ type: 'work.transition', item_uri: made.uri, status: 'done' }],
-      reviewer_ids: [shown.owner.account_id],
-    })
+    // The change is asked from the item's own page, and what it moves the item
+    // to is read by the host: the item is named as the host reads an action of
+    // a proposal, and "完成" is where an item goes unless another state is chosen.
+    const alex = await open(shown.peer, hashOf.work(space(), made.item_id))
+    await settle(alex, 'work')
+    await alex.locator('[data-pw-ask]').click()
+    const dialog = alex.locator('[role="dialog"]')
+    await dialog.waitFor(IN_A_MOMENT)
+    await dialog.locator('[data-pw-proposal-title]').fill('关闭发布前检查')
+    await dialog.locator('textarea').fill('都核对过了。')
+    await watching(dialog.locator('[data-pw-proposal-status]')).toHaveValue('done')
+    await dialog.locator('label.pw-check', { hasText: shown.owner.handle }).locator('input').check()
+    await dialog.locator('[data-pw-proposal-ask]').click()
+    await watching(dialog).toHaveCount(0, IN_A_MOMENT)
+    await alex.close()
 
     const page = await open(shown.owner, hashOf.work(space(), made.item_id))
     await settle(page, 'work')
@@ -534,6 +555,21 @@ describe.skipIf(!ready())('the interface in a browser', () => {
     expect(Date.now() - dropped, 'the other page saw it after').toBeLessThan(1500)
     expect(await statusOf(made.uri)).toBe('todo')
     await picture(alex, '06-dropped')
+
+    // A state chosen does not take the others away with it: every state of the
+    // project's workflow stays one to choose, and not only those on the page.
+    const filter = alex.locator('[data-pw-status-filter]')
+    const offered = (): Promise<string[]> =>
+      filter
+        .locator('option')
+        .evaluateAll((ones) => ones.map((one) => (one as HTMLOptionElement).value))
+    const every = ['', 'backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled']
+    expect(await offered()).toEqual(every)
+    await filter.selectOption('in_review')
+    await watching(inColumn(alex, 'todo')).toHaveCount(0)
+    expect(await offered()).toEqual(every)
+    await filter.selectOption('')
+    await watching(inColumn(alex, 'todo')).toBeVisible()
 
     // It is where it was put when the page is opened again, and in the same order.
     const order = async (): Promise<string[]> => {
@@ -810,4 +846,134 @@ describe.skipIf(!ready())('the interface in a browser', () => {
       await picture(page, `12-${locale}`)
     }
   }, 120_000)
+
+  it("says a project's states as the project says them, and asks for none but them", async () => {
+    // A project with a workflow of its own: states that are not the page's
+    // six, two of them called something by the project and one called nothing.
+    const made = await run(shown.owner, `space:${space()}`, 'space.project.create', {
+      project_key: 'qa',
+      name: '质检',
+      workflow: {
+        initial: 'intake',
+        states: [
+          { id: 'intake', category: 'todo' },
+          { id: 'in_qa', category: 'in_progress', name: '质检中' },
+          { id: 'shipped', category: 'done', name: '已上线' },
+        ],
+        transitions: { intake: ['in_qa'], in_qa: ['shipped'], shipped: [] },
+      },
+    })
+    const project = said(made, 'uri')
+    const work = await run(shown.owner, project, 'work.create', {
+      title: '检查镜头',
+      type: 'task',
+      priority: 'p2',
+    })
+    const uri = said(work, 'uri')
+
+    // On the board, every state is one to filter by — and not only those with
+    // work in them — called as the project calls it: one the project calls
+    // nothing by its id, and never by the name of a word or by a key.
+    const alex = await open(shown.peer, hashOf.board(space(), idOf(project)))
+    await settle(alex, 'board')
+    const filter = alex.locator('[data-pw-status-filter]')
+    const words = ['全部状态', 'intake', '质检中', '已上线']
+    await watching(filter.locator('option')).toHaveText(words)
+    await alex.locator('[data-pw-layout-pick="table"]').click()
+    const table = alex.locator('[data-pw-layout="table"]')
+    await watching(table).toContainText('检查镜头')
+    await watching(table).toContainText('intake')
+    expect(await table.innerText()).not.toMatch(/platform\.ui\.|待办/)
+    // Chosen, a state leaves the others to be chosen — with no work in it, as
+    // the page says of a list that has nothing.
+    await filter.selectOption('in_qa')
+    await watching(alex.locator('[data-pw-page="board"]')).not.toContainText('检查镜头')
+    await watching(filter.locator('option')).toHaveText(words)
+    await filter.selectOption('')
+    await watching(table).toContainText('检查镜头')
+    await picture(alex, '13-own-states')
+
+    // On the item, where it may be moved to is the workflow's own; and a
+    // change for somebody else to approve moves it to a state of that workflow
+    // too — one the workflow does not have is a state the host refuses.
+    const nick = await open(shown.owner, hashOf.work(space(), idOf(uri)))
+    await settle(nick, 'work')
+    const own = ['intake', '质检中', '已上线']
+    await watching(nick.locator('select[data-pw-change="status"] option')).toHaveText(own)
+    await nick.locator('[data-pw-ask]').click()
+    const dialog = nick.locator('[role="dialog"]')
+    await watching(dialog.locator('[data-pw-proposal-status] option')).toHaveText(own)
+    // Where the item goes unless another is chosen: the state that ends it.
+    await watching(dialog.locator('[data-pw-proposal-status]')).toHaveValue('shipped')
+    await dialog.locator('[data-pw-proposal-title]').fill('镜头都检查过了')
+    await dialog.locator('label.pw-check', { hasText: shown.peer.handle }).locator('input').check()
+    await dialog.locator('[data-pw-proposal-ask]').click()
+    await watching(dialog).toHaveCount(0, IN_A_MOMENT)
+    const waiting = (
+      await run(shown.peer, `space:${space()}`, 'space.proposal.list', {
+        status: 'pending',
+      })
+    )['proposals'] as Word[]
+    expect(waiting.find((one) => one['primary_uri'] === uri)?.['actions']).toMatchObject([
+      { type: 'work.transition', item_uri: uri, status: 'shipped' },
+    ])
+  }, 90_000)
+
+  it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {
+    const uri = await freshDoc('只能建议的页面', '原来的那一句。')
+    // Whatever the member may do in the Space at large, here they may no more than suggest.
+    await run(shown.owner, `space:${space()}`, 'space.grant.set', {
+      object_uri: uri,
+      principal_type: 'account',
+      principal_id: shown.peer.account_id,
+      permission: 'suggest',
+      override_mode: 'restrict',
+    })
+    const alex = await open(shown.peer, hashOf.doc(space(), idOf(uri)))
+    await settle(alex, 'doc')
+    const kept = (): Promise<string> =>
+      run(shown.owner, uri, 'doc.read').then((answer) => said(answer, 'body_markdown'))
+
+    // The page is one that is read, with nothing to write it with: what the
+    // keyboard sends it changes nothing, and costs no connection — a change of
+    // theirs that is not a suggestion is one the host shuts a connection for.
+    const editor = alex.locator('.pw-editor')
+    await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
+    await watching(alex.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false')
+    await watching(alex.locator('.pw-editor-tools')).toHaveCount(0)
+    await alex.locator('.ProseMirror').click()
+    await alex.keyboard.insertText('这一句不该进去。')
+    await alex.waitForTimeout(500)
+    await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
+    expect(await kept()).not.toContain('这一句不该进去。')
+
+    // The box under it takes what they would have written, as a suggestion.
+    const box = alex.locator('[data-pw-suggest-box]')
+    await box.locator('textarea').fill('建议加上的一句。')
+    await box.locator('button[type="submit"]').click()
+    await expect.poll(kept, IN_A_MOMENT).toContain('建议加上的一句。')
+    expect(await kept()).toContain('~~~suggestion')
+    await watching(alex.locator('[data-pw-suggestion]')).toHaveCount(1, IN_A_MOMENT)
+    // The page reads on as it did, and was never refused.
+    await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
+    await watching(alex.locator('[data-pw-suggest-box] textarea')).toHaveValue('')
+    await picture(alex, '14-suggest-only')
+  }, 60_000)
+
+  it('starts another sign-in where the page can, and offers none where it cannot', async () => {
+    const hash = hashOf.overview(space())
+    // The page of a server, which signs its account in: the way to another
+    // account is there, and starts a sign-in.
+    const nick = await open(shown.owner, hash, 'zh-CN', DESK, { session: 'yes' })
+    await settle(nick, 'overview')
+    await nick.locator('.pw-switch').click()
+    await nick.locator('[data-pw-switch-account]').click()
+    await watching.poll(async () => (await handed(nick)).signedInAgain, IN_A_MOMENT).toBe(1)
+    // A page whose host owns the session — a desktop's — offers no such way.
+    const alex = await open(shown.peer, hash)
+    await settle(alex, 'overview')
+    await alex.locator('.pw-switch').click()
+    await watching(alex.locator('[data-pw-switch-account]')).toHaveCount(0)
+    await watching(alex.locator('.pw-switch[aria-expanded="true"]')).toHaveCount(1)
+  }, 60_000)
 })

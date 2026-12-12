@@ -141,7 +141,7 @@ communicate(participant_id="attention:control",
 | 路径                          | 归属                                               |
 | ----------------------------- | -------------------------------------------------- |
 | `/platform`、`/platform/v1/*` | 平台 API，以及告诉客户端「这是什么宿主」的元信息。 |
-| `/platform-ui/*`             | 平台的网页界面（单页客户端），从 `PLATFORM__WEB_DIR` 指向的目录提供。 |
+| `/platform-ui/*`             | 平台的网页界面（单页客户端），从 `PLATFORM__WEB_DIR` 指向的目录提供；不带尾斜杠的 `/platform-ui` 以 `308` 转到 `/platform-ui/`。 |
 | `/oauth/*`、`/.well-known/*`  | 内置的登录提供商，以及浏览器登录用的页面。         |
 | `/ws/collab`、`/ws/events`    | 协同编辑与事件推送两个 WebSocket 通道。            |
 | `/a2a`                        | 其他 `im-proto` 节点投递消息的入口，与以前一样。   |
@@ -297,7 +297,8 @@ DSH 插件「搭档协作空间」在本机运行同一个平台，不需要公�
 
 **登录。** 独立服务器和 Coworker 内嵌宿主走浏览器自己的流程：授权码加 PKCE，页面是提供商的公开
 客户端（`platform-web`，Coworker 宿主里是 `coworker-web`）。令牌放在 `Authorization` 头里，不出现在
-地址中；刷新令牌只存在这个浏览器的 `localStorage` 里，每用一次换一个。DSH 本机没有登录提供商：宿主
+地址中；刷新令牌只存在这个浏览器的 `localStorage` 里，每用一次换一个，同一浏览器的多个标签页同时要用
+令牌时也只续期一次，其余等它的结果。DSH 本机没有登录提供商：宿主
 经自己的通道签发会话令牌，在 WebSocket 握手的子协议里交给页面。
 
 **文字。** 界面上所有给人看的文字都在 `packages/i18n/catalogs/{zh-CN,en}/platform.toml` 的

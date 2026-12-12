@@ -7,7 +7,12 @@
 import { webcrypto as crypto } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { OAUTH, resourceOf } from '../src/client/protocol.js'
-import { redirectUriOf, WebSignIn, type Where } from '../src/client/signIn.js'
+import {
+  redirectUriOf,
+  WebSignIn,
+  type WebSignInOptions,
+  type Where,
+} from '../src/client/signIn.js'
 
 const ORIGIN = 'https://team.example'
 const NOW = 1_760_000_000_000
@@ -131,6 +136,25 @@ const backFrom = (
     fetchImpl: places.fetchImpl,
     now: () => NOW,
   })
+
+/** A lock as a browser's own is to its pages: one holder at a time, the others waiting in turn. */
+function turns(): { lock: NonNullable<WebSignInOptions['lock']>; held: { count: number } } {
+  const waiting: (() => void)[] = []
+  const held = { count: 0 }
+  let busy = false
+  const lock = async <T>(_name: string, run: () => Promise<T>): Promise<T> => {
+    while (busy) await new Promise<void>((done) => waiting.push(done))
+    busy = true
+    held.count += 1
+    try {
+      return await run()
+    } finally {
+      busy = false
+      waiting.shift()?.()
+    }
+  }
+  return { lock, held }
+}
 
 describe('where the provider sends the page back', () => {
   it.each([
@@ -313,6 +337,82 @@ describe('signing in with a code', () => {
 })
 
 describe('a kept session', () => {
+  /** A provider that turns its refresh token over, as the platform's does: one spent is no good a second time. */
+  const turning = (): ReturnType<typeof provider> =>
+    provider(async (form) => {
+      await new Promise((done) => setTimeout(done, 5))
+      return form.get('refresh_token') === 'refresh_1'
+        ? json({ access_token: 'tok_2', refresh_token: 'refresh_2', expires_in: 3600 })
+        : json({ error: 'invalid_grant', error_description: 'refresh token was turned over' }, 400)
+    })
+
+  it('is renewed once for every ask that comes together', async () => {
+    const { asked, fetchImpl } = turning()
+    const keep = new Keep()
+    const at = pageAt('')
+    kept(keep, 30)
+    const signIn = backFrom('', { keep, pending: new Keep(), where: at, fetchImpl })
+    // A page asks for several things at once, at the moment the token is close to running out.
+    expect(await Promise.all([signIn.token(), signIn.token(), signIn.token()])).toEqual([
+      'tok_2',
+      'tok_2',
+      'tok_2',
+    ])
+    // The refresh token was spent once, and nobody was sent to sign in again.
+    expect(asked).toHaveLength(1)
+    expect(at.went).toEqual([])
+    expect(keptIn(keep)).toMatchObject({ access_token: 'tok_2', refresh_token: 'refresh_2' })
+  })
+
+  it('is renewed once among the pages of a browser, each of which had read the same session', async () => {
+    const { asked, fetchImpl } = turning()
+    const keep = new Keep()
+    kept(keep, 30)
+    const { lock, held } = turns()
+    const pages = [pageAt(''), pageAt(''), pageAt('')]
+    const signs = pages.map(
+      (where) =>
+        new WebSignIn({
+          where,
+          keep,
+          pending: new Keep(),
+          clientId: 'platform-web',
+          fetchImpl,
+          now: () => NOW,
+          lock,
+        }),
+    )
+    expect(await Promise.all(signs.map((one) => one.token()))).toEqual(['tok_2', 'tok_2', 'tok_2'])
+    // Each page waited for its turn and read again what was kept, so the one
+    // the first page was given was taken by the others, and nothing was spent twice.
+    expect(held.count).toBe(3)
+    expect(asked).toHaveLength(1)
+    for (const where of pages) expect(where.went).toEqual([])
+  })
+
+  it('leaves to sign in once, for every ask that finds nothing to renew with', async () => {
+    const { asked, fetchImpl } = provider(() =>
+      json({ error: 'invalid_grant', error_description: 'withdrawn' }, 400),
+    )
+    const keep = new Keep()
+    const at = pageAt('')
+    kept(keep, 0)
+    const signIn = backFrom('', { keep, pending: new Keep(), where: at, fetchImpl })
+    const refused = {
+      status: 'rejected',
+      reason: expect.objectContaining({ code: 'sign_in_begun' }),
+    }
+    // Each ask is answered the same way: the page is leaving to sign in, once.
+    expect(await Promise.allSettled([signIn.token(), signIn.token(), signIn.token()])).toEqual([
+      refused,
+      refused,
+      refused,
+    ])
+    expect(asked).toHaveLength(1)
+    expect(at.went).toHaveLength(1)
+    expect(keep.getItem(KEPT)).toBeNull()
+  })
+
   it('is presented as it is until it is close to running out', async () => {
     const { asked, fetchImpl } = provider(() => json({ access_token: 'tok_new', expires_in: 3600 }))
     const keep = new Keep()

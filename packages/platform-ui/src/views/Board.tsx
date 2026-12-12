@@ -13,7 +13,7 @@ import { tr } from '../strings.js'
 import type { ProjectInfoView, WorkItemView } from '../types.js'
 import { Avatar, Button, Chip, Empty, Failure, Skeleton } from '../ui/atoms.js'
 import { priorityName, NewWorkItem } from '../ui/dialogs.js'
-import { stateName } from '../ui/labels.js'
+import { stateCalled, stateName, statesOf } from '../ui/labels.js'
 import { Columns, List as ListMark, Clock, Plus, Table } from '../ui/icons.js'
 import { HostMark, PageHead, useFollow } from '../ui/shell.js'
 import { useLoad, useNames, useSurface } from '../ui/surface.js'
@@ -65,6 +65,10 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
   const can = (action: string): boolean =>
     help.status === 'ready' && help.data.actions.some((one) => one.name === action)
   const said = info.status === 'ready' ? info.data : null
+  // The states come from the project's workflow and not from what is listed:
+  // a list is already filtered by the state chosen, and its other states would
+  // be gone from it the moment one was.
+  const states = useMemo(() => statesOf(said?.project.workflow), [said])
   const cycle = said?.project
     ? (said.cycles ?? []).find((one) => one.status === 'active')
     : undefined
@@ -211,7 +215,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                     {item.title}
                   </button>
                 </td>
-                <td>{tr(`platform.ui.work.status.${item.status}`)}</td>
+                <td>{stateCalled(states, item.status)}</td>
                 <td>{priorityName(item.priority)}</td>
                 <td>{item.assignee_ids.map(name).join(', ')}</td>
               </tr>
@@ -232,7 +236,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
               <span className={`pw-priority pw-priority-${item.priority}`} aria-hidden="true" />
               <span className="pw-muted pw-row-key">{item.item_key}</span>
               <span className="pw-row-title">{item.title}</span>
-              <Chip tone="neutral">{tr(`platform.ui.work.status.${item.status}`)}</Chip>
+              <Chip tone="neutral">{stateCalled(states, item.status)}</Chip>
               <span className="pw-faces">
                 {item.assignee_ids.map((id) => (
                   <Avatar key={id} name={name(id)} id={id} size={20} />
@@ -248,7 +252,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
         ))}
       </ul>
     )
-  }, [items, layout, held, columns, can, dragging, name, follow, client, projectUri])
+  }, [items, layout, held, columns, can, dragging, name, follow, client, projectUri, states])
 
   if (info.status === 'failed')
     return info.failure.kind === 'missing' ? (
@@ -314,13 +318,18 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
         <select
           className="pw-select"
           aria-label={tr('platform.ui.work.statusLabel')}
+          data-pw-status-filter
           value={status}
           onChange={(event) => setStatus(event.target.value)}
         >
           <option value="">{tr('platform.ui.work.anyStatus')}</option>
-          {[...new Set(held.map((item) => item.status))].map((one) => (
-            <option key={one} value={one}>
-              {tr(`platform.ui.work.status.${one}`)}
+          {/* A state a saved view names that the workflow no longer has stays selectable until another is chosen. */}
+          {(status && !states.some((one) => one.id === status)
+            ? [...states, { id: status, label: stateCalled(states, status) }]
+            : states
+          ).map((one) => (
+            <option key={one.id} value={one.id} data-pw-status-option={one.id}>
+              {one.label}
             </option>
           ))}
         </select>

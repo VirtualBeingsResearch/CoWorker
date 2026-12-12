@@ -13,6 +13,7 @@ import { tr } from '../strings.js'
 import type {
   EdgeView,
   ExternalLinkView,
+  ProjectInfoView,
   ProposalView,
   ThreadView,
   WorkItemDetailView,
@@ -22,6 +23,7 @@ import { ObjectCards } from '../ui/cards.js'
 import { NewProposal, priorityName, typeName } from '../ui/dialogs.js'
 import { Discussion } from '../ui/discussion.js'
 import { Proposal as ProposalMark } from '../ui/icons.js'
+import { stateCalled, statesOf } from '../ui/labels.js'
 import { safeHref } from '../models.js'
 import { CollabEditor } from '../editor/CollabEditor.js'
 import { HostMark, PageHead, useFollow } from '../ui/shell.js'
@@ -313,29 +315,12 @@ export function WorkItem({ uri }: { uri: string }) {
           </dl>
           {can('work.update') && (
             <div className="pw-stack">
-              <label className="pw-field">
-                <span>{tr('platform.ui.work.statusLabel')}</span>
-                <select
-                  value={said.status}
-                  data-pw-change="status"
-                  onChange={(event) => change({ status: event.target.value })}
-                >
-                  {[
-                    ...new Set([
-                      said.status,
-                      'backlog',
-                      'todo',
-                      'in_progress',
-                      'in_review',
-                      'done',
-                    ]),
-                  ].map((one) => (
-                    <option key={one} value={one}>
-                      {tr(`platform.ui.work.status.${one}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <StatusPicker
+                spaceId={spaceId}
+                project={project}
+                status={said.status}
+                change={change}
+              />
               <label className="pw-field">
                 <span>{tr('platform.ui.work.priorityLabel')}</span>
                 <select
@@ -378,8 +363,56 @@ export function WorkItem({ uri }: { uri: string }) {
           }
         />
       )}
-      {asking && <NewProposal uri={uri} close={() => setAsking(false)} />}
+      {asking && <NewProposal uri={uri} project={project} close={() => setAsking(false)} />}
     </div>
+  )
+}
+
+/**
+ * Where in its project's workflow the item stands, and where it may be moved
+ * to: the states are the project's own, called as the project calls them.
+ * Until the workflow has been read, the state the item is in is the only one
+ * named.
+ */
+function StatusPicker({
+  spaceId,
+  project,
+  status,
+  change,
+}: {
+  spaceId: string
+  /** The project's address. */
+  project: string
+  status: string
+  change(input: Record<string, unknown>): void
+}) {
+  const { client } = useSurface()
+  const info = useLoad(spaceId, `project:${project}`, () =>
+    client.run<ProjectInfoView>(project, 'project.info'),
+  )
+  const states = useMemo(
+    () => statesOf(info.status === 'ready' ? info.data.project.workflow : undefined),
+    [info],
+  )
+  // The state the item is in stays among them even when the workflow no longer has it.
+  const options = states.some((one) => one.id === status)
+    ? states
+    : [{ id: status, label: stateCalled(states, status) }, ...states]
+  return (
+    <label className="pw-field">
+      <span>{tr('platform.ui.work.statusLabel')}</span>
+      <select
+        value={status}
+        data-pw-change="status"
+        onChange={(event) => change({ status: event.target.value })}
+      >
+        {options.map((one) => (
+          <option key={one.id} value={one.id} data-pw-status-option={one.id}>
+            {one.label}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }
 

@@ -9,7 +9,7 @@
  */
 import { useMemo, useState } from 'react'
 import { PlatformFailure } from '../client/protocol.js'
-import { agoOf } from '../models.js'
+import { agoOf, tagIdOf } from '../models.js'
 import { tr } from '../strings.js'
 import type { MemberView, SpaceInfoView, SpaceTreeView } from '../types.js'
 import { Avatar, Button, Chip, Empty, Failure, Skeleton, Spinner, isAState } from '../ui/atoms.js'
@@ -349,13 +349,10 @@ function TagAdmin({
       .finally(() => setBusy(false))
   }
   const make = (): void => {
-    const tag_id = name
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '-')
-      .slice(0, 32)
-    if (!tag_id) return
-    govern('space.tag.create', { tag_id, name: name.trim() })
+    const tag_id = tagIdOf(name)
+    // A name with no letters or digits in it gives no id of its own, and the
+    // host makes one: not every such name in a Space is the same Tag.
+    govern('space.tag.create', { name: name.trim(), ...(tag_id ? { tag_id } : {}) })
     setName('')
   }
   return (

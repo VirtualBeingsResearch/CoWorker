@@ -164,7 +164,7 @@ The platform shares the console's port and is told apart by the request path:
 | Path                          | Whose                                                                  |
 | ----------------------------- | ---------------------------------------------------------------------- |
 | `/platform`, `/platform/v1/*` | The platform's API, and what tells a client what kind of host this is. |
-| `/platform-ui/*`             | The platform's web interface (its single-page client), served from the directory `PLATFORM__WEB_DIR` names. |
+| `/platform-ui/*`             | The platform's web interface (its single-page client), served from the directory `PLATFORM__WEB_DIR` names; `/platform-ui` with no trailing slash is sent on (`308`) to `/platform-ui/`. |
 | `/oauth/*`, `/.well-known/*`  | The sign-in provider, and the pages a browser signs in on.             |
 | `/ws/collab`, `/ws/events`    | The two WebSocket channels: collaborative editing and events.          |
 | `/a2a`                        | Where other `im-proto` nodes post their messages, as before.           |
@@ -350,7 +350,8 @@ shown above them, wherever the person goes.
 **Signing in.** A server of its own and a Coworker use the browser's own flow: an authorization code and PKCE,
 the page being the provider's public client (`platform-web`; in a Coworker, `coworker-web`). The token is in the
 `Authorization` header and in no address; the refresh token is kept only in that browser's `localStorage`, and is
-replaced each time it is used. On a device running DSH there is no sign-in provider: the host signs a session
+replaced each time it is used. When several tabs of that browser need a token at once, it is renewed once and the
+others wait for that. On a device running DSH there is no sign-in provider: the host signs a session
 token over its own channel, and hands it to the page in the subprotocol of the WebSocket handshake.
 
 **Words.** Every word a person reads in the interface is in `platform.ui` of

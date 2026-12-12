@@ -6,9 +6,16 @@ import { useMemo, useState } from 'react'
 import type { PlatformFailure } from '../client/protocol.js'
 import { spaceUri } from '../client/uri.js'
 import { tr } from '../strings.js'
-import type { GrantView, MemberView, ProposalView, SpaceInfoView } from '../types.js'
+import type {
+  GrantView,
+  MemberView,
+  ProjectInfoView,
+  ProposalView,
+  SpaceInfoView,
+} from '../types.js'
 import { Avatar, Button, Chip, Dialog, Failure, Field, Spinner } from './atoms.js'
 import { Copy } from './icons.js'
+import { statesOf } from './labels.js'
 import { useLoad, useNames, useSurface } from './surface.js'
 
 const LEVELS = ['view', 'comment', 'suggest', 'edit', 'approve', 'admin'] as const
@@ -295,16 +302,41 @@ export function NewWorkItem({ project, close }: { project: string; close: () => 
   )
 }
 
-/** A change for somebody else to approve, on one thing. */
-export function NewProposal({ uri, close }: { uri: string; close: () => void }) {
+/**
+ * A change for somebody else to approve: the item at `uri` moved to a state
+ * of its project's workflow. The item is named by its address, as the host
+ * reads an action of a proposal, and the states are the project's own — a
+ * state its workflow does not have is one the host refuses.
+ */
+export function NewProposal({
+  uri,
+  project,
+  close,
+}: {
+  uri: string
+  /** The address of the project the item is in. */
+  project: string
+  close: () => void
+}) {
   const { client, space, me } = useSurface()
   const spaceId = space?.space_id ?? ''
   const target = spaceUri(spaceId)
-  const item = uri.split(':')[3] ?? ''
   const [title, setTitle] = useState('')
   const [summary, setSummary] = useState('')
-  const [status, setStatus] = useState('done')
+  const [picked, setPicked] = useState('')
   const [reviewers, setReviewers] = useState<string[]>([])
+  const info = useLoad(spaceId, `project:${project}`, () =>
+    client.run<ProjectInfoView>(project, 'project.info'),
+  )
+  const states = useMemo(
+    () => statesOf(info.status === 'ready' ? info.data.project.workflow : undefined),
+    [info],
+  )
+  // Where the item is moved to unless another state is chosen: the one that
+  // ends it, when the workflow has one, and otherwise the last of them.
+  const status = states.some((one) => one.id === picked)
+    ? picked
+    : (states.find((one) => one.category === 'done')?.id ?? states.at(-1)?.id ?? '')
   const members = useLoad(spaceId, 'members', () =>
     client.run<{ members: MemberView[] }>(target, 'space.members.list').then(
       (answer) => answer.members,
@@ -324,7 +356,7 @@ export function NewProposal({ uri, close }: { uri: string; close: () => void }) 
       .run<ProposalView>(uri, 'proposal.create', {
         title: title.trim(),
         ...(summary.trim() ? { summary: summary.trim() } : {}),
-        actions: [{ type: 'work.transition', item_id: item, status }],
+        actions: [{ type: 'work.transition', item_uri: uri, status }],
         reviewer_ids: reviewers,
       })
       .then(() => close())
@@ -343,7 +375,8 @@ export function NewProposal({ uri, close }: { uri: string; close: () => void }) 
           </Button>
           <Button
             variant="primary"
-            disabled={!title.trim() || reviewers.length === 0}
+            data-pw-proposal-ask
+            disabled={!title.trim() || reviewers.length === 0 || !status}
             onClick={ask}
           >
             {tr('platform.ui.proposal.ask')}
@@ -356,6 +389,7 @@ export function NewProposal({ uri, close }: { uri: string; close: () => void }) 
           <input
             {...props}
             value={title}
+            data-pw-proposal-title
             onChange={(event) => setTitle(event.target.value)}
             maxLength={200}
             autoFocus
@@ -374,10 +408,15 @@ export function NewProposal({ uri, close }: { uri: string; close: () => void }) 
       </Field>
       <Field label={tr('platform.ui.proposal.moveTo')}>
         {(props) => (
-          <select {...props} value={status} onChange={(event) => setStatus(event.target.value)}>
-            {['in_review', 'done', 'todo', 'canceled'].map((one) => (
-              <option key={one} value={one}>
-                {tr(`platform.ui.work.status.${one}`)}
+          <select
+            {...props}
+            value={status}
+            data-pw-proposal-status
+            onChange={(event) => setPicked(event.target.value)}
+          >
+            {states.map((one) => (
+              <option key={one.id} value={one.id} data-pw-status-option={one.id}>
+                {one.label}
               </option>
             ))}
           </select>

@@ -123,12 +123,37 @@ export interface WebSignInOptions {
   now?: () => number
   random?: (bytes: number) => Uint8Array
   digest?: (text: string) => Promise<Uint8Array>
+  /**
+   * Lets the pages of this browser take turns: `run` is started only when no
+   * page holds `name`. The browser's own lock where it has one, and nothing
+   * held where it has none.
+   */
+  lock?: <T>(name: string, run: () => Promise<T>) => Promise<T>
+}
+
+/** What the pages of a browser take turns at: spending a refresh token. */
+const RENEW_LOCK = 'coworker.platform.renew'
+
+/** The browser's own lock, which every page of this browser shares. */
+async function browserLock<T>(name: string, run: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
+  if (!locks) return run()
+  // Held for as long as what was started under it has not ended: the browser
+  // waits on what `run` returns before it lets the next page in.
+  let held: Promise<T> | undefined
+  await locks.request(name, () => (held = run()))
+  return held ?? run()
 }
 
 /**
  * The page of a server, signing in as the provider's own client. The flow is
  * the browser's: the page leaves for the provider and comes back with a code
  * in its address, which is read once and forgotten.
+ *
+ * A session that runs out is renewed, and is renewed once however many asks
+ * arrive together and however many pages of the browser ask: a refresh token
+ * turns over when it is spent, and one spent twice takes the whole session
+ * back.
  */
 export class WebSignIn implements Bearer {
   readonly origin: string
@@ -138,14 +163,14 @@ export class WebSignIn implements Bearer {
   private readonly now: () => number
   private readonly random: (bytes: number) => Uint8Array
   private readonly digest: (text: string) => Promise<Uint8Array>
+  private readonly lock: NonNullable<WebSignInOptions['lock']>
   private kept?: Kept
+  /** The renewal that is going on, for every ask that comes while it does. */
+  private renewing?: Promise<string>
 
   constructor(private readonly options: WebSignInOptions) {
     this.origin = options.where.origin
     this.redirectUri = redirectUriOf(options.where)
-    // Sent as the page's own and not as a method of this sign-in: a browser's
-    // `fetch` is refused ("Illegal invocation") when it is asked by anything
-    // but the page itself, and no token would ever be asked for.
     // Sent as the page's own and not as a method of this sign-in: a browser's
     // `fetch` is refused ("Illegal invocation") when it is asked by anything
     // but the page itself, and no token would ever be asked for.
@@ -156,6 +181,7 @@ export class WebSignIn implements Bearer {
       options.digest ??
       (async (text) =>
         new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))))
+    this.lock = options.lock ?? browserLock
   }
 
   /**
@@ -227,17 +253,39 @@ export class WebSignIn implements Bearer {
   async token(): Promise<string> {
     const kept = (this.kept ??= read<Kept>(this.options.keep, KEPT))
     if (kept && kept.expires_at > this.now() + SOON_MS) return kept.access_token
-    if (kept?.refresh_token) {
+    // Every ask that comes while the session is being renewed waits on that
+    // one renewal: a refresh token spent a second time ends the session.
+    this.renewing ??= this.renew().finally(() => {
+      this.renewing = undefined
+    })
+    return this.renewing
+  }
+
+  /**
+   * Renews the session — once for this page, and once among the pages of this
+   * browser. What is kept is read again first: another page may have turned
+   * the token over while this one waited for its turn, and what this page
+   * read before is then spent already. Where there is nothing to renew with,
+   * the page leaves to sign in.
+   */
+  private async renew(): Promise<string> {
+    const kept = await this.lock(RENEW_LOCK, async (): Promise<Kept | null> => {
+      const stored = read<Kept>(this.options.keep, KEPT) ?? this.kept
+      if (stored && stored.expires_at > this.now() + SOON_MS) {
+        this.kept = stored
+        return stored
+      }
+      if (!stored?.refresh_token) return null
       try {
         const answer = await this.tokens({
           grant_type: 'refresh_token',
-          refresh_token: kept.refresh_token,
+          refresh_token: stored.refresh_token,
           client_id: this.options.clientId,
           resource: resourceOf(this.origin),
         })
         // A refresh token turns over; when none came back, the one spent still stands until it does not.
-        this.kept = this.keptOf(answer, answer.refresh_token ?? kept.refresh_token)
-        return this.kept.access_token
+        this.kept = this.keptOf(answer, answer.refresh_token ?? stored.refresh_token)
+        return this.kept
       } catch (error) {
         // A token that was turned over, or withdrawn, is not tried again; anything else may pass in a moment.
         if (
@@ -247,8 +295,10 @@ export class WebSignIn implements Bearer {
           throw error
         this.kept = undefined
         this.options.keep.removeItem(KEPT)
+        return null
       }
-    }
+    })
+    if (kept) return kept.access_token
     await this.begin()
     // The page is leaving to sign in; what it shows meanwhile is not an error.
     throw new PlatformFailure(401, 'sign_in_begun', 'sign_in_begun')

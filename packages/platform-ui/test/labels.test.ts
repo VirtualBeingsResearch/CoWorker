@@ -5,12 +5,44 @@
  * something it is not.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { stateName } from '../src/ui/labels.js'
+import { stateCalled, stateName, statesOf } from '../src/ui/labels.js'
 import { setLocale } from '../src/strings.js'
 
 describe('the name of what the host calls something', () => {
   afterEach(() => {
     setLocale('zh-CN')
+  })
+
+  it('is what a project calls a state it made up, and the page’s word for one it calls nothing', () => {
+    setLocale('zh-CN')
+    const states = statesOf({
+      initial: 'triage',
+      states: [
+        { id: 'triage', category: 'todo' },
+        { id: 'qa', category: 'in_progress', name: '  质检  ' },
+        { id: 'done', category: 'done', name: '已上线' },
+        { id: 'ship', category: 'done', name: '   ' },
+        // A state whose id spells a priority is still a state, and is not called by the priority's word.
+        { id: 'p2', category: 'todo' },
+      ],
+      transitions: {},
+    })
+    expect(states).toEqual([
+      { id: 'triage', category: 'todo', label: 'triage' },
+      { id: 'qa', category: 'in_progress', label: '质检' },
+      { id: 'done', category: 'done', label: '已上线' },
+      { id: 'ship', category: 'done', label: 'ship' },
+      { id: 'p2', category: 'todo', label: 'p2' },
+    ])
+    // An item's state is said as its project says it, and as the page does when it is not among them.
+    expect(stateCalled(states, 'qa')).toBe('质检')
+    expect(stateCalled(states, 'backlog')).toBe('待处理')
+    expect(stateCalled(states, 'elsewhere')).toBe('elsewhere')
+    // The page's own states, for a project that says nothing more of them.
+    expect(statesOf(undefined)).toEqual([])
+    expect(
+      statesOf({ initial: 'todo', states: [{ id: 'todo', category: 'todo' }], transitions: {} }),
+    ).toEqual([{ id: 'todo', category: 'todo', label: '待办' }])
   })
 
   it('is the page’s own word, in the language being read', () => {

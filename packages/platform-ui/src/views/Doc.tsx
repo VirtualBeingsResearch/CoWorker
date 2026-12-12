@@ -192,10 +192,12 @@ export function Doc({ uri }: { uri: string }) {
               {tr('platform.ui.state.movingDocument')}
             </div>
           )}
+          {/* Who may only suggest writes in the box below and not in the page: a change of theirs
+              that is not a suggestion is one the host refuses the connection for. */}
           <CollabEditor
             client={client}
             uri={uri}
-            editable={editable}
+            editable={editable && !suggestOnly}
             name={me.account.display_name}
           />
           {suggestOnly && (

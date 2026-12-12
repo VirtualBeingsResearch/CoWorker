@@ -275,6 +275,21 @@ export interface RunView {
   steps?: { step_id: string; seq: number; label: string; status: string; detail: string | null }[]
 }
 
+/** A state of a project's workflow. A project may call a state something other than its id. */
+export interface WorkflowStateView {
+  id: string
+  category: string
+  name?: string | null
+}
+
+/** The states a project's items go through, and which of them lead to which. */
+export interface WorkflowView {
+  /** The state an item starts in. */
+  initial: string
+  states: WorkflowStateView[]
+  transitions: Json
+}
+
 export interface ProjectInfoView {
   uri: string
   project: {
@@ -282,7 +297,7 @@ export interface ProjectInfoView {
     project_key: string
     name: string
     description: string
-    workflow: { initial: string; states: { id: string; category: string }[]; transitions: Json }
+    workflow: WorkflowView
     [field: string]: unknown
   }
   cycles: {

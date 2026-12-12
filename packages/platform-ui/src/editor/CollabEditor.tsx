@@ -18,6 +18,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { HocuspocusProvider } from '@hocuspocus/provider'
 import {
+  blockIdPlugin,
   createPlatformDocSchema,
   DOCUMENT_FRAGMENT,
   SUGGESTION_DELETE,
@@ -164,6 +165,9 @@ export async function openEditor(
       doc,
       plugins: [
         ySyncPlugin(fragment, { mapping }),
+        // A block made here is given its id as it is made, so that it can be named
+        // by a comment, a patch or a reference from the moment it exists.
+        blockIdPlugin,
         yCursorPlugin(provider.awareness as Parameters<typeof yCursorPlugin>[0]),
         yUndoPlugin(),
         keymap(baseKeymap),
