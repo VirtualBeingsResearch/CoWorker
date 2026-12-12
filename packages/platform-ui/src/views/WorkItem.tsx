@@ -7,9 +7,10 @@
  * it waits, the page says so at the top, and whoever was asked may decide it
  * there.
  */
-import { useMemo, useState } from 'react'
+import { Decisions } from '../ui/Decisions.js'
+import { useCallback, useMemo, useState } from 'react'
 import { PlatformFailure } from '../client/protocol.js'
-import { tr } from '../strings.js'
+import { hasWord, tr } from '../strings.js'
 import type {
   EdgeView,
   ExternalLinkView,
@@ -87,33 +88,101 @@ export function WorkItem({ uri }: { uri: string }) {
     () => (item.status === 'ready' ? sectionOf(item.data.body_markdown, 'runs') : ''),
     [item],
   )
-  const decide = (proposal: ProposalView, decision: 'approve' | 'request_changes'): void => {
-    client
-      .run(`proposal:${spaceId}:${proposal.proposal_id}`, `proposal.${decision}`, {})
-      .catch((error: unknown) =>
-        setFailure(error instanceof Error ? error : new Error(String(error))),
-      )
-  }
   // A state is moved to; anything else about the item is changed. Both are asked of the version the page read.
-  const change = (input: Record<string, unknown>): void => {
-    client
-      .run(uri, 'status' in input ? 'work.transition' : 'work.update', {
-        expected_version: item.status === 'ready' ? item.data.version : undefined,
-        ...input,
-      })
-      .catch((error: unknown) =>
-        setFailure(error instanceof Error ? error : new Error(String(error))),
-      )
-  }
+  const version = item.status === 'ready' ? item.data.version : undefined
+  const canUpdate = can('work.update') && !space?.moving
+  const change = useCallback(
+    (input: Record<string, unknown>): void => {
+      client
+        .run(uri, 'status' in input ? 'work.transition' : 'work.update', {
+          expected_version: version,
+          ...input,
+        })
+        .catch((error: unknown) =>
+          setFailure(error instanceof Error ? error : new Error(String(error))),
+        )
+    },
+    [uri, client, version],
+  )
 
   useDrawerPanels(
     useMemo(
       () => ({
         backrefs: {
-          label: tr('platform.ui.work.linksTab', { n: held.edges.length + held.external.length }),
+          label: tr('platform.ui.work.properties'),
           body: (
             <div className="pw-stack">
-              <ObjectCards uris={held.edges.map((edge) => edge.other_uri)} compact />
+              {said && (
+                <aside className="pw-item-props" aria-label={tr('platform.ui.work.properties')}>
+                  <h2 className="pw-section-title">{tr('platform.ui.work.properties')}</h2>
+                  <dl className="pw-facts">
+                    <dt>{tr('platform.ui.work.assignees')}</dt>
+                    <dd>
+                      <span className="pw-faces pw-faces-names">
+                        {(said.assignees ?? []).length === 0 && (
+                          <span className="pw-muted">{tr('platform.ui.common.none')}</span>
+                        )}
+                        {(said.assignees ?? []).map((who) => (
+                          <span key={who} className="pw-face" data-pw-assignee={who}>
+                            <Avatar name={nameOfAddress(who)} id={who} size={20} />{' '}
+                            {nameOfAddress(who)}
+                          </span>
+                        ))}
+                      </span>
+                    </dd>
+                    <dt>{tr('platform.ui.work.reporter')}</dt>
+                    <dd>
+                      {said.reporter ? nameOfAddress(said.reporter) : tr('platform.ui.common.none')}
+                    </dd>
+                    <dt>{tr('platform.ui.work.cycle')}</dt>
+                    <dd>{said.cycle ?? tr('platform.ui.common.none')}</dd>
+                    <dt>{tr('platform.ui.work.tags')}</dt>
+                    <dd>
+                      {(said.tags ?? []).length
+                        ? said.tags.join(', ')
+                        : tr('platform.ui.common.none')}
+                    </dd>
+                  </dl>
+                  {canUpdate && (
+                    <div className="pw-stack">
+                      <StatusPicker
+                        spaceId={spaceId}
+                        project={project}
+                        status={said.status}
+                        change={change}
+                      />
+                      <label className="pw-field">
+                        <span>{tr('platform.ui.work.priorityLabel')}</span>
+                        <select
+                          value={said.priority}
+                          data-pw-change="priority"
+                          onChange={(event) => change({ priority: event.target.value })}
+                        >
+                          {PRIORITIES.map((one) => (
+                            <option key={one} value={one}>
+                              {priorityName(one)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="pw-field">
+                        <span>{tr('platform.ui.work.typeLabel')}</span>
+                        <select
+                          value={said.type}
+                          data-pw-change="type"
+                          onChange={(event) => change({ type: event.target.value })}
+                        >
+                          {TYPES.map((one) => (
+                            <option key={one} value={one}>
+                              {typeName(one)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                </aside>
+              )}
               {held.external.length > 0 && (
                 <ul className="pw-externals">
                   {held.external.map((link) => {
@@ -145,9 +214,7 @@ export function WorkItem({ uri }: { uri: string }) {
               )}
               <h3>{tr('platform.ui.work.progress')}</h3>
               {progress ? (
-                <pre className="pw-progress" data-pw-progress>
-                  {progress}
-                </pre>
+                <Progress text={progress} />
               ) : (
                 <p className="pw-muted">{tr('platform.ui.work.noProgress')}</p>
               )}
@@ -171,7 +238,20 @@ export function WorkItem({ uri }: { uri: string }) {
           ) : null,
         },
       }),
-      [uri, held, progress, client, canRead, canComment, canResolve],
+      [
+        uri,
+        held,
+        progress,
+        client,
+        canRead,
+        canComment,
+        canResolve,
+        said,
+        change,
+        spaceId,
+        project,
+        canUpdate,
+      ],
     ),
   )
 
@@ -213,7 +293,7 @@ export function WorkItem({ uri }: { uri: string }) {
               data-pw-open-drawer
               onClick={() => showDrawer('backrefs')}
             >
-              {tr('platform.ui.work.linksTab', { n: held.edges.length + held.external.length })}
+              {tr('platform.ui.context.properties')}
             </Button>
             <Button
               small
@@ -226,34 +306,10 @@ export function WorkItem({ uri }: { uri: string }) {
           </>
         }
       />
-      {mineToDecide.map((proposal) => (
-        <div
-          key={proposal.proposal_id}
-          className="pw-banner pw-banner-approval"
-          role="region"
-          aria-label={tr('platform.ui.proposal.title')}
-          data-pw-approval={proposal.proposal_id}
-        >
-          <span>{tr('platform.ui.proposal.waiting', { title: proposal.title })}</span>
-          <Button
-            variant="primary"
-            small
-            data-pw-decision="approve"
-            onClick={() => decide(proposal, 'approve')}
-          >
-            {tr('platform.ui.inbox.approveClose')}
-          </Button>
-          <Button
-            small
-            data-pw-decision="request_changes"
-            onClick={() => decide(proposal, 'request_changes')}
-          >
-            {tr('platform.ui.inbox.returnForChanges')}
-          </Button>
-        </div>
-      ))}
       <div className="pw-item-head">
-        <h1 className="pw-title">{said.title}</h1>
+        <h1 className="pw-title">
+          {said.key} {said.title}
+        </h1>
         <div className="pw-pills">
           <Chip
             tone={
@@ -264,7 +320,7 @@ export function WorkItem({ uri }: { uri: string }) {
                   : 'neutral'
             }
           >
-            {tr(`platform.ui.work.status.${said.status}`)}
+            {stateCalled([], said.status)}
           </Chip>
           <Chip tone={said.type === 'bug' ? 'warn' : 'neutral'}>{typeName(said.type)}</Chip>
           <Chip
@@ -275,84 +331,38 @@ export function WorkItem({ uri }: { uri: string }) {
           <span className="pw-muted">v{item.data.version}</span>
         </div>
       </div>
+      {mineToDecide.map((proposal) => (
+        <div
+          key={proposal.proposal_id}
+          className="pw-banner pw-banner-approval"
+          role="region"
+          aria-label={tr('platform.ui.proposal.title')}
+          data-pw-approval={proposal.proposal_id}
+        >
+          <span>{tr('platform.ui.proposal.waiting', { title: proposal.title })}</span>
+          <Decisions
+            client={client}
+            spaceId={spaceId}
+            uri={`proposal:${spaceId}:${proposal.proposal_id}`}
+            proposal={proposal}
+            readOnly={!!space?.moving}
+          />
+        </div>
+      ))}
       <div className="pw-item-body">
         <section className="pw-item-main">
           {said.body_doc ? (
             <CollabEditor
               client={client}
               uri={said.body_doc}
-              editable={can('work.update')}
+              editable={canUpdate}
               name={me.account.display_name}
             />
           ) : (
             <p className="pw-muted">{tr('platform.ui.work.noBody')}</p>
           )}
         </section>
-        <aside className="pw-item-props" aria-label={tr('platform.ui.work.properties')}>
-          <h2 className="pw-section-title">{tr('platform.ui.work.properties')}</h2>
-          <dl className="pw-facts">
-            <dt>{tr('platform.ui.work.assignees')}</dt>
-            <dd>
-              <span className="pw-faces pw-faces-names">
-                {(said.assignees ?? []).length === 0 && (
-                  <span className="pw-muted">{tr('platform.ui.common.none')}</span>
-                )}
-                {(said.assignees ?? []).map((who) => (
-                  <span key={who} className="pw-face" data-pw-assignee={who}>
-                    <Avatar name={nameOfAddress(who)} id={who} size={20} /> {nameOfAddress(who)}
-                  </span>
-                ))}
-              </span>
-            </dd>
-            <dt>{tr('platform.ui.work.reporter')}</dt>
-            <dd>{said.reporter ? nameOfAddress(said.reporter) : tr('platform.ui.common.none')}</dd>
-            <dt>{tr('platform.ui.work.cycle')}</dt>
-            <dd>{said.cycle ?? tr('platform.ui.common.none')}</dd>
-            <dt>{tr('platform.ui.work.tags')}</dt>
-            <dd>
-              {(said.tags ?? []).length ? said.tags.join(', ') : tr('platform.ui.common.none')}
-            </dd>
-          </dl>
-          {can('work.update') && (
-            <div className="pw-stack">
-              <StatusPicker
-                spaceId={spaceId}
-                project={project}
-                status={said.status}
-                change={change}
-              />
-              <label className="pw-field">
-                <span>{tr('platform.ui.work.priorityLabel')}</span>
-                <select
-                  value={said.priority}
-                  data-pw-change="priority"
-                  onChange={(event) => change({ priority: event.target.value })}
-                >
-                  {PRIORITIES.map((one) => (
-                    <option key={one} value={one}>
-                      {priorityName(one)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="pw-field">
-                <span>{tr('platform.ui.work.typeLabel')}</span>
-                <select
-                  value={said.type}
-                  data-pw-change="type"
-                  onChange={(event) => change({ type: event.target.value })}
-                >
-                  {TYPES.map((one) => (
-                    <option key={one} value={one}>
-                      {typeName(one)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          )}
-          <ObjectCards uris={held.edges.map((edge) => edge.other_uri)} compact />
-        </aside>
+        <ObjectCards uris={held.edges.map((edge) => edge.other_uri)} compact />
       </div>
       {failure && (
         <Failure
@@ -418,3 +428,33 @@ function StatusPicker({
 
 /** A reporter or an assignee as the host writes them: an address, `@<handle>@<domain>`. */
 const nameOfAddress = (said: string): string => said.split('@')[1] ?? said
+
+/** Runs and steps in the host's work.read projection. Unknown formats stay readable as text. */
+function Progress({ text }: { text: string }) {
+  return (
+    <div className="pw-progress" data-pw-progress>
+      {text.split(/\n/).map((line, i) => {
+        if (/^<!-- run:[^ ]+ -->$/.test(line)) return null
+        if (line.startsWith('- title: ')) return <strong key={i}>{line.slice(9)}</strong>
+        const run = /^- status=(\w+) phase=(.*?) actor=(.*?) started=(.+)$/.exec(line)
+        const step = /^- \[\d+\] (\w+) (.+)$/.exec(line)
+        const status = run?.[1] ?? step?.[1]
+        const key = `platform.ui.run.${status}`
+        const label = status && hasWord(key) ? tr(key) : status
+        if (run)
+          return (
+            <div key={i} className="pw-muted pw-small">
+              {[label, run[2] === '-' ? null : run[2], run[3], run[4]].filter(Boolean).join(' · ')}
+            </div>
+          )
+        return step ? (
+          <div key={i} className="pw-step" data-pw-step={status}>
+            <span>{label}</span> {step[2]}
+          </div>
+        ) : (
+          <p key={i}>{line.replace(/^- summary: /, '')}</p>
+        )
+      })}
+    </div>
+  )
+}

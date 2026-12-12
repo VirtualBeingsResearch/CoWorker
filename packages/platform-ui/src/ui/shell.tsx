@@ -31,7 +31,7 @@ import { redirectUriOf } from '../client/signIn.js'
 import { parseUri } from '../client/uri.js'
 import { badgeOf, type Place } from '../models.js'
 import { tr } from '../strings.js'
-import type { SpaceTreeView, SpaceView } from '../types.js'
+import type { InboxPageView, SpaceTreeView, SpaceView } from '../types.js'
 import {
   Avatar,
   Button,
@@ -54,6 +54,7 @@ import {
   Chevron,
   ChevronDown,
   Close,
+  Columns,
   Comment,
   Doc,
   File,
@@ -142,6 +143,7 @@ export function PlatformShell({ page }: { page: ReactNode }) {
   const {
     mode,
     offline,
+    accounts,
     place,
     go,
     me,
@@ -160,10 +162,55 @@ export function PlatformShell({ page }: { page: ReactNode }) {
   const tabs = (['backrefs', 'discussion'] as const).filter((tab) => offer?.[tab])
   const shown = tabs.includes(drawer.tab) ? drawer.tab : tabs[0]
   const [switching, setSwitching] = useState(false)
-  const [creating, setCreating] = useState<'space' | 'doc' | 'project' | 'folder' | null>(null)
+  const [creating, setCreating] = useState<
+    'choose' | 'space' | 'doc' | 'project' | 'folder' | null
+  >(null)
   const [notDone, setNotDone] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const [wide, setWide] = useState(false)
+  useEffect(() => {
+    const node = root.current
+    if (!node) return
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) =>
+      setWide((entry?.contentRect.width ?? 0) >= 1180),
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  const [dismissed, setDismissed] = useState(false)
+  const pageKey = place.space_id
+    ? JSON.stringify([
+        place,
+        accounts?.inSpace(place.space_id)?.id,
+        me.account.account_id,
+        space?.host_node_id,
+      ])
+    : JSON.stringify(place)
+  useEffect(() => {
+    setDismissed(false)
+    setSwitching(false)
+    setCreating(null)
+  }, [pageKey])
+  const drawerVisible = !!shown && (drawer.open || (wide && !dismissed && place.view !== 'inbox'))
+  const dismiss = () => {
+    setDismissed(true)
+    hideDrawer()
+  }
+  const title = tr(
+    (
+      {
+        doc: 'platform.ui.context.document',
+        work: 'platform.ui.context.properties',
+        room: 'platform.ui.context.room',
+        overview: offer?.backrefs
+          ? 'platform.ui.context.governance'
+          : 'platform.ui.overview.aboutTab',
+        inbox: 'platform.ui.inbox.previewTab',
+      } as Record<string, string>
+    )[place.view] ?? 'platform.ui.drawer.title',
+  )
   const closeSearch = useCallback(() => setSearching(false), [])
   // ⌘K or Ctrl+K opens the search from anywhere in the interface — a document, a box to write in, nothing focused.
   // From anywhere else in the page the keys are not the interface's: the host around it keeps them.
@@ -192,7 +239,13 @@ export function PlatformShell({ page }: { page: ReactNode }) {
       ref={root}
       className="pw"
       data-pw-mode={mode}
-      data-pw-drawer={drawer.open ? 'open' : 'closed'}
+      data-pw-drawer={drawerVisible ? 'open' : 'closed'}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || searching || creating) return
+        if (switching) setSwitching(false)
+        else if (menu.open) menu.close()
+        else if (drawerVisible) dismiss()
+      }}
       data-pw-menu={menu.open ? 'open' : 'closed'}
     >
       {offline && (
@@ -213,35 +266,47 @@ export function PlatformShell({ page }: { page: ReactNode }) {
         <nav className="pw-column" aria-label={tr('platform.ui.nav.resources')}>
           <div className="pw-column-scroll">
             {notDone && <Failure failure={new PlatformFailure(0, 'not_done', notDone)} />}
-            <SpaceSwitcher open={switching} toggle={() => setSwitching((before) => !before)} />
-            {switching ? (
-              // Another platform is connected from here wherever the page can
-              // begin a sign-in to it; the page's own host is signed in to
-              // again from here only where the page's session is its own, and
-              // not a desktop host's client's.
-              <SpaceList
-                close={() => setSwitching(false)}
-                onAddAccount={
-                  session
-                    ? () =>
-                        void session
-                          .signInAgain()
-                          .catch((error: unknown) => setNotDone(String(error)))
-                    : undefined
-                }
-              />
-            ) : space ? (
-              <ResourceTree
-                spaceId={space.space_id}
-                here={here}
-                create={(what) => setCreating(what)}
-              />
+            {place.view === 'settings' && !switching ? (
+              <SettingsNav />
             ) : (
-              <Empty title={tr('platform.ui.space.none')}>
-                <Button variant="primary" small onClick={() => setCreating('space')}>
-                  <Plus /> {tr('platform.ui.space.create')}
-                </Button>
-              </Empty>
+              <>
+                <SpaceSwitcher open={switching} toggle={() => setSwitching((before) => !before)} />
+                {switching ? (
+                  // Another platform is connected from here wherever the page can
+                  // begin a sign-in to it; the page's own host is signed in to
+                  // again from here only where the page's session is its own, and
+                  // not a desktop host's client's.
+                  <SpaceList
+                    close={() => setSwitching(false)}
+                    onAddAccount={
+                      session
+                        ? () =>
+                            void session
+                              .signInAgain()
+                              .catch((error: unknown) => setNotDone(String(error)))
+                        : undefined
+                    }
+                  />
+                ) : space ? (
+                  <ResourceTree
+                    key={JSON.stringify([
+                      space.space_id,
+                      me.account.account_id,
+                      space.host_node_id,
+                      accounts?.inSpace(space.space_id)?.id,
+                    ])}
+                    spaceId={space.space_id}
+                    here={here}
+                    create={(what) => setCreating(what)}
+                  />
+                ) : (
+                  <Empty title={tr('platform.ui.space.none')}>
+                    <Button variant="primary" small onClick={() => setCreating('space')}>
+                      <Plus /> {tr('platform.ui.space.create')}
+                    </Button>
+                  </Empty>
+                )}
+              </>
             )}
           </div>
           <div className="pw-tools">
@@ -326,7 +391,7 @@ export function PlatformShell({ page }: { page: ReactNode }) {
               type="button"
               className="pw-tool"
               data-pw-tool="create"
-              onClick={() => (space ? setCreating('doc') : setCreating('space'))}
+              onClick={() => setCreating(space ? 'choose' : 'space')}
             >
               <Plus /> {tr('platform.ui.nav.create')}
             </button>
@@ -347,32 +412,48 @@ export function PlatformShell({ page }: { page: ReactNode }) {
           </div>
         </nav>
         <main className="pw-main" id="pw-main">
-          {page}
+          {place.space_id &&
+          accounts &&
+          (!space || accounts.inSpace(place.space_id)?.state === 'expired') ? (
+            <RouteNotice
+              spaceId={place.space_id}
+              choose={() => {
+                setSwitching(true)
+                if (!menu.open) menu.toggle()
+              }}
+            />
+          ) : (
+            <div className="pw-route" key={pageKey}>
+              {page}
+            </div>
+          )}
         </main>
-        {drawer.open && (
-          <aside className="pw-drawer" aria-label={tr('platform.ui.drawer.title')}>
+        {drawerVisible && (
+          <aside className="pw-drawer" aria-label={title}>
             <header className="pw-drawer-head">
-              <h2>{tr('platform.ui.drawer.title')}</h2>
-              <Icon label={tr('platform.ui.common.close')} onClick={hideDrawer}>
+              <h2>{title}</h2>
+              <Icon label={tr('platform.ui.common.close')} onClick={dismiss}>
                 <Close />
               </Icon>
             </header>
-            <div className="pw-drawer-tabs" role="tablist">
-              {tabs.map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={shown === tab}
-                  data-pw-drawer-tab={tab}
-                  className={`pw-drawer-tab${shown === tab ? ' is-on' : ''}`}
-                  onClick={() => showDrawer(tab)}
-                >
-                  {tab === 'backrefs' ? <BackrefMark /> : <Comment />}
-                  {offer?.[tab]?.label}
-                </button>
-              ))}
-            </div>
+            {tabs.length > 1 && (
+              <div className="pw-drawer-tabs" role="tablist">
+                {tabs.map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={shown === tab}
+                    data-pw-drawer-tab={tab}
+                    className={`pw-drawer-tab${shown === tab ? ' is-on' : ''}`}
+                    onClick={() => showDrawer(tab)}
+                  >
+                    {tab === 'backrefs' ? <BackrefMark /> : <Comment />}
+                    {offer?.[tab]?.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="pw-drawer-body" role="tabpanel" data-pw-drawer-panel={shown}>
               {shown ? offer?.[shown]?.body : null}
             </div>
@@ -380,7 +461,31 @@ export function PlatformShell({ page }: { page: ReactNode }) {
         )}
       </div>
       {creating === 'space' && <CreateSpace close={() => setCreating(null)} />}
-      {creating && creating !== 'space' && space && (
+      {creating === 'choose' && space && (
+        <Dialog title={tr('platform.ui.nav.create')} close={() => setCreating(null)}>
+          <button type="button" className="pw-tool" onClick={() => setCreating('space')}>
+            <Plus />
+            {tr('platform.ui.space.create')}
+          </button>
+          {(['doc', 'project', 'folder'] as const).map(
+            (kind) =>
+              space.enabled_modules.includes(
+                { doc: 'doc', project: 'work', folder: 'drive' }[kind],
+              ) && (
+                <button
+                  key={kind}
+                  className="pw-tool"
+                  type="button"
+                  onClick={() => setCreating(kind)}
+                >
+                  <Plus />
+                  {tr(`platform.ui.create.${kind}`)}
+                </button>
+              ),
+          )}
+        </Dialog>
+      )}
+      {creating && creating !== 'space' && creating !== 'choose' && space && (
         <CreateKind kind={creating} close={() => setCreating(null)} />
       )}
       {searching && (
@@ -398,7 +503,7 @@ export function PageHead({
   crumbs: { label: string; go?: () => void }[]
   right?: ReactNode
 }) {
-  const { menu } = useSurface()
+  const { menu, space, me, place, offer, showDrawer } = useSurface()
   return (
     <header className="pw-head">
       <button
@@ -425,7 +530,27 @@ export function PageHead({
           </span>
         ))}
       </nav>
-      <div className="pw-head-right">{right}</div>
+      <div className="pw-head-right">
+        {space && place.space_id && (
+          <span
+            className="pw-context"
+            data-pw-actor={me.account.account_id}
+            title={`${me.account.handle}@${me.account.home_domain}`}
+          >
+            {me.account.handle}@{me.account.home_domain}
+          </span>
+        )}
+        {right}
+        {offer && (place.view === 'doc' || place.view === 'room' || place.view === 'overview') && (
+          <Icon
+            label={tr('platform.ui.common.openDrawer')}
+            data-pw-open-drawer
+            onClick={() => showDrawer(place.view === 'doc' ? 'discussion' : 'backrefs')}
+          >
+            <Columns />
+          </Icon>
+        )}
+      </div>
     </header>
   )
 }
@@ -446,14 +571,14 @@ function SpaceSwitcher({ open, toggle }: { open: boolean; toggle: () => void }) 
       aria-expanded={open}
       aria-label={tr('platform.ui.space.switch')}
     >
-      <Avatar name={name} id={space?.space_id ?? 'none'} size={28} />
+      <Avatar name={name} id={space?.space_id ?? 'none'} size={40} />
       <span className="pw-switch-text">
         <span className="pw-switch-name">{name}</span>
         <span className="pw-muted pw-switch-host">
           {space ? space.host_domain : me.account.home_domain}
         </span>
       </span>
-      {open ? <ChevronDown /> : <Chevron />}
+      <ChevronDown />
     </button>
   )
 }
@@ -568,14 +693,23 @@ function SpaceList({
                 key={one.space_id}
                 type="button"
                 role="option"
-                aria-selected={one.space_id === space?.space_id}
+                aria-selected={
+                  one.space_id === space?.space_id &&
+                  (!account || account === accounts?.inSpace(one.space_id))
+                }
                 className={`pw-space${away ? ' is-away' : ''}${
-                  one.space_id === space?.space_id ? ' is-on' : ''
+                  one.space_id === space?.space_id &&
+                  (!account || account === accounts?.inSpace(one.space_id))
+                    ? ' is-on'
+                    : ''
                 }${one.moving ? ' is-moving' : ''}`}
                 {...(away
                   ? { 'aria-disabled': 'true', 'data-pw-space-away': one.space_id }
                   : {
-                      onClick: () => {
+                      onClick: async () => {
+                        if (account?.state === 'failed') await accounts?.refresh()
+                        if (account && account.state !== 'live') return
+                        if (account) accounts?.select(one.space_id, account)
                         go(
                           one.moving?.state === 'gone'
                             ? { view: 'migration', space_id: one.space_id }
@@ -594,7 +728,8 @@ function SpaceList({
                   </span>
                 </span>
                 {one.moving && <Move />}
-                {one.space_id === space?.space_id && <CheckMark />}
+                {one.space_id === space?.space_id &&
+                  (!account || account === accounts?.inSpace(one.space_id)) && <CheckMark />}
               </button>
             ))}
           </section>
@@ -619,7 +754,7 @@ function SpaceList({
 }
 
 /** Asks where another platform is, and leaves to sign in to it. */
-function AddAccount({ close }: { close: () => void }) {
+export function AddAccount({ close }: { close: () => void }) {
   const { accounts } = useSurface()
   const [address, setAddress] = useState('')
   const [clientId, setClientId] = useState('')
@@ -718,7 +853,8 @@ function ResourceTree({
   here: (at: Place) => boolean
   create: (what: 'doc' | 'project' | 'folder') => void
 }) {
-  const { client, space } = useSurface()
+  const { client, space, place } = useSurface()
+  const [folded, setFolded] = useState<Set<string>>(new Set())
   const loaded = useLoad(spaceId, 'tree', () => client.tree(spaceId))
   const follow = useFollow()
   const groups = useMemo(() => {
@@ -784,41 +920,60 @@ function ResourceTree({
           <Failure failure={loaded.failure} again={loaded.again} />
         </div>
       )}
-      {groups.map((group) => (
-        <section key={group.id} className="pw-tree-group" aria-label={group.label}>
-          <header className="pw-tree-head">
-            <span>{group.label}</span>
-            {group.add && loaded.status === 'ready' && (
-              <Icon
-                label={tr('platform.ui.common.add', { what: group.label })}
-                onClick={() => create(group.add ?? 'doc')}
-              >
-                <Plus />
-              </Icon>
-            )}
-          </header>
-          {group.rows.map((row) => {
-            const at = placeOfUri(row.uri, spaceId)
-            const on = here(at) && (at.uri === undefined || at.uri === row.uri)
-            return (
+      {groups
+        .filter((group) => space?.enabled_modules.includes(group.id))
+        .map((group) => (
+          <section key={group.id} className="pw-tree-group" aria-label={group.label}>
+            <header className="pw-tree-head">
               <button
-                key={row.key}
                 type="button"
-                className={`pw-tree-row${on ? ' is-on' : ''}`}
-                aria-current={on ? 'page' : undefined}
-                onClick={() => follow(row.uri)}
+                className="pw-fold"
+                aria-expanded={!folded.has(group.id)}
+                data-pw-group={group.id}
+                onClick={() =>
+                  setFolded((before) => {
+                    const next = new Set(before)
+                    if (next.has(group.id)) next.delete(group.id)
+                    else next.add(group.id)
+                    return next
+                  })
+                }
               >
-                <span className="pw-tree-mark">{row.mark}</span>
-                <span className="pw-tree-text">{row.label}</span>
-                {row.note && <span className="pw-muted">{row.note}</span>}
+                {folded.has(group.id) ? <Chevron /> : <ChevronDown />}
+                {group.label}
               </button>
-            )
-          })}
-          {loaded.status === 'ready' && group.rows.length === 0 && (
-            <p className="pw-tree-none pw-muted">{tr('platform.ui.common.emptyGroup')}</p>
-          )}
-        </section>
-      ))}
+              {group.add && loaded.status === 'ready' && (
+                <Icon
+                  label={tr('platform.ui.common.add', { what: group.label })}
+                  onClick={() => create(group.add ?? 'doc')}
+                >
+                  <Plus />
+                </Icon>
+              )}
+            </header>
+            {!folded.has(group.id) &&
+              group.rows.map((row) => {
+                const at = placeOfUri(row.uri, spaceId)
+                const on = here(at) && at.uri === place.uri && at.node_id === place.node_id
+                return (
+                  <button
+                    key={row.key}
+                    type="button"
+                    className={`pw-tree-row${on ? ' is-on' : ''}`}
+                    aria-current={on ? 'page' : undefined}
+                    onClick={() => follow(row.uri)}
+                  >
+                    <span className="pw-tree-mark">{row.mark}</span>
+                    <span className="pw-tree-text">{row.label}</span>
+                    {row.note && <span className="pw-muted">{row.note}</span>}
+                  </button>
+                )
+              })}
+            {!folded.has(group.id) && loaded.status === 'ready' && group.rows.length === 0 && (
+              <p className="pw-tree-none pw-muted">{tr('platform.ui.common.emptyGroup')}</p>
+            )}
+          </section>
+        ))}
     </div>
   )
 }
@@ -835,8 +990,10 @@ const emptyTree = (spaceId: string): SpaceTreeView => ({
 
 /** The inbox, with how many notices are unread in it. */
 function ToolsBadge({ here, go }: { here: boolean; go: (place: Place) => void }) {
-  const { client } = useSurface()
-  const inbox = useLoad('inbox', 'unread', () => client.inbox({ limit: 1 }))
+  const { client, accounts } = useSurface()
+  const inbox = useLoad<InboxPageView>('inbox', 'unread', (progress) =>
+    accounts ? accounts.inbox({ limit: 1 }, progress) : client.inbox({ limit: 1 }),
+  )
   const unread = inbox.status === 'ready' ? inbox.data.unread.total : 0
   return (
     <button
@@ -854,16 +1011,25 @@ function ToolsBadge({ here, go }: { here: boolean; go: (place: Place) => void })
 
 /** Opens a Space on this host, named by the person, with every module in it. */
 export function CreateSpace({ close }: { close: () => void }) {
-  const { client, go, capabilities } = useSurface()
+  const { client, go, capabilities, accounts, space } = useSurface()
+  const [destination, setDestination] = useState(
+    () => accounts?.inSpace(space?.space_id)?.id ?? accounts?.home().id,
+  )
+  const host = accounts?.find(destination ?? '')
   const [name, setName] = useState('')
   const [visible, setVisible] = useState(true)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<Error | null>(null)
   const make = (): void => {
+    if (busy || (accounts && host?.state !== 'live')) return
     setBusy(true)
-    client
+    ;(host?.client ?? client)
       .createSpace({ name: name.trim(), members_visible: visible })
-      .then((answer) => {
+      .then(async (answer) => {
+        if (host && accounts) {
+          await accounts.refresh()
+          accounts.select(answer.space.space_id, host)
+        }
         go({ view: 'overview', space_id: answer.space.space_id })
         close()
       })
@@ -881,7 +1047,11 @@ export function CreateSpace({ close }: { close: () => void }) {
           <Button variant="ghost" onClick={close}>
             {tr('platform.ui.common.cancel')}
           </Button>
-          <Button variant="primary" disabled={busy || !name.trim()} onClick={make}>
+          <Button
+            variant="primary"
+            disabled={busy || !name.trim() || (!!accounts && host?.state !== 'live')}
+            onClick={make}
+          >
             {tr('platform.ui.common.create')}
           </Button>
         </>
@@ -898,11 +1068,30 @@ export function CreateSpace({ close }: { close: () => void }) {
           />
         )}
       </Field>
-      <p className="pw-muted">
-        {tr('platform.ui.space.hostHere', {
-          kind: capabilities ? tr(`platform.ui.host.${capabilities.kind}`) : '',
-        })}
-      </p>
+      {accounts ? (
+        <fieldset className="pw-destinations" disabled={busy}>
+          <legend>{tr('platform.ui.context.destination')}</legend>
+          {accounts.all().map((one) => (
+            <label key={one.id} className="pw-check">
+              <input
+                type="radio"
+                name="destination"
+                value={one.id}
+                checked={destination === one.id}
+                onChange={() => setDestination(one.id)}
+                disabled={one.state !== 'live'}
+              />
+              {named(one)} · {one.origin}
+            </label>
+          ))}
+        </fieldset>
+      ) : (
+        <p className="pw-muted">
+          {tr('platform.ui.space.hostHere', {
+            kind: capabilities ? tr(`platform.ui.host.${capabilities.kind}`) : '',
+          })}
+        </p>
+      )}
       <ul className="pw-modules" aria-label={tr('platform.ui.space.modules')}>
         {['im', 'doc', 'work', 'drive'].map((module) => (
           <li key={module}>
@@ -1030,5 +1219,105 @@ export function ChatElsewhere({ name }: { name: string }) {
         <Markdown text={tr('platform.ui.room.elsewhereWhy')} />
       </div>
     </Empty>
+  )
+}
+
+function SettingsNav() {
+  const {
+    settingsTab: tab,
+    setSettingsTab,
+    menu,
+    go,
+    openNodeSettings,
+    space,
+    accounts,
+    me,
+  } = useSurface()
+  const node = accounts?.home().me?.account ?? me.account
+  const setTab = (next: typeof tab) => {
+    setSettingsTab(next)
+    menu.close()
+  }
+  return (
+    <>
+      <h2 className="pw-section-title">{tr('platform.ui.nav.settings')}</h2>{' '}
+      <nav className="pw-settings-nav" aria-label={tr('platform.ui.nav.settings')}>
+        <p className="pw-group-label">{tr('platform.ui.settings.groupAccount')}</p>
+        {(['profile', 'devices', 'security'] as const).map((one) => (
+          <button
+            key={one}
+            type="button"
+            className={`pw-tree-row${tab === one ? ' is-on' : ''}`}
+            aria-current={tab === one ? 'page' : undefined}
+            data-pw-settings-tab={one}
+            onClick={() => setTab(one)}
+          >
+            {tr(`platform.ui.settings.tab.${one}`)}
+          </button>
+        ))}
+        <p className="pw-group-label">
+          {tr('platform.ui.settings.groupNode', {
+            node: node.home_platform_node_id ?? node.home_domain,
+          })}
+        </p>
+        <button
+          type="button"
+          className={`pw-tree-row${tab === 'moves' ? ' is-on' : ''}`}
+          aria-current={tab === 'moves' ? 'page' : undefined}
+          data-pw-settings-tab="moves"
+          onClick={() => setTab('moves')}
+        >
+          {tr('platform.ui.settings.tab.moves')}
+        </button>
+        {openNodeSettings && (
+          <button
+            type="button"
+            className="pw-tree-row"
+            data-pw-node-settings
+            onClick={openNodeSettings}
+          >
+            {tr('platform.ui.settings.nodeOperations')}
+          </button>
+        )}
+        <button
+          type="button"
+          className="pw-tree-row"
+          data-pw-back
+          onClick={() =>
+            go(space ? { view: 'overview', space_id: space.space_id } : { view: 'inbox' })
+          }
+        >
+          ← {tr('platform.ui.settings.back')}
+        </button>
+      </nav>
+    </>
+  )
+}
+
+function RouteNotice({ spaceId, choose }: { spaceId: string; choose: () => void }) {
+  const { accounts, ready } = useSurface()
+  const [waiting, setWaiting] = useState(true)
+  useEffect(() => {
+    void ready?.then(() => setWaiting(false))
+  }, [ready])
+  if (waiting) return <Skeleton rows={3} />
+  const account = accounts?.inSpace(spaceId)
+  return (
+    <div className="pw-page">
+      <PageHead crumbs={[{ label: tr('platform.ui.space.pick') }]} />
+      <Empty
+        title={tr(
+          account?.state === 'expired'
+            ? 'platform.ui.account.expired'
+            : accounts?.candidates(spaceId).length
+              ? 'platform.ui.context.ambiguous'
+              : 'platform.ui.context.unresolved',
+        )}
+      >
+        <Button variant="primary" onClick={choose}>
+          {tr('platform.ui.space.switch')}
+        </Button>
+      </Empty>
+    </div>
   )
 }

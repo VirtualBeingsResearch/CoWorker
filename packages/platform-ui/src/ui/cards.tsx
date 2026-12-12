@@ -3,6 +3,7 @@
  * the host answers it for this account — in full for what the account may
  * read, and a lock and nothing else for what it may not.
  */
+import type { Platform } from '../client/accounts.js'
 import type { ReactNode } from 'react'
 import { parseUri } from '../client/uri.js'
 import { tr } from '../strings.js'
@@ -60,7 +61,7 @@ export function ObjectCard({
       {readable ? (
         <button type="button" className="pw-card-body" onClick={() => go?.(uri)} data-pw-uri={uri}>
           <span className="pw-card-title">{card.title || tr('platform.ui.common.untitled')}</span>
-          {card.subtitle && (
+          {card.subtitle && plain(card.subtitle).trim() !== card.title && (
             <span className="pw-muted pw-card-subtitle">{plain(card.subtitle)}</span>
           )}
           {(card.badges?.length || card.status) && (
@@ -88,12 +89,24 @@ export function ObjectCard({
 }
 
 /** Cards for addresses, asked of the host for this account. */
-export function ObjectCards({ uris, compact }: { uris: string[]; compact?: boolean }) {
+export function ObjectCards({
+  uris,
+  compact,
+  session,
+  open,
+}: {
+  uris: string[]
+  compact?: boolean
+  session?: Platform
+  open?: (uri: string) => void
+}) {
   const { client } = useSurface()
   const follow = useFollow()
   const spaceId = parseUri(uris[0] ?? '')?.space_id ?? ''
   const unique = [...new Set(uris)]
-  const cards = useLoad(spaceId, `cards:${unique.join(',')}`, () => client.cards(unique))
+  const cards = useLoad(spaceId, `cards:${unique.join(',')}`, () =>
+    (session ?? client).cards(unique),
+  )
   if (unique.length === 0) return null
   return (
     <ul className={`pw-cards${compact ? ' pw-cards-compact' : ''}`} data-pw-cards>
@@ -105,7 +118,7 @@ export function ObjectCards({ uris, compact }: { uris: string[]; compact?: boole
             key={uri}
             uri={uri}
             card={cards.data.find((one) => one.object_uri === uri)}
-            go={follow}
+            go={open ?? follow}
           />
         ))}
     </ul>

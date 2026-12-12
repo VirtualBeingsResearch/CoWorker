@@ -46,6 +46,30 @@ export interface ClientOptions {
   locale?: () => string
 }
 
+// A lost acknowledgement is different from a failed read, even though both use POST /actions.
+const tracksWriteReceipt = (method: string, path: string, ask: Ask): boolean => {
+  const action = isRecord(ask.json) ? ask.json['action'] : null
+  return (
+    method === 'POST' &&
+    path === '/actions' &&
+    typeof action === 'string' &&
+    [
+      'im.send',
+      'proposal.approve',
+      'proposal.request_changes',
+      'proposal.reject',
+      'work.create',
+      'doc.patch_blocks',
+    ].includes(action)
+  )
+}
+const noReply = (method: string, path: string, ask: Ask) =>
+  new PlatformFailure(
+    0,
+    tracksWriteReceipt(method, path, ask) ? 'response_lost' : 'offline',
+    'offline',
+  )
+
 const newRequestId = (): string =>
   `ui_${Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
     byte.toString(16).padStart(2, '0'),
@@ -107,15 +131,17 @@ export class PlatformClient {
     if (this.options.locale) headers['accept-language'] = this.options.locale()
     if (ask.json !== undefined) headers['content-type'] = 'application/json'
     Object.assign(headers, ask.headers)
+    const body = ask.json !== undefined ? JSON.stringify(ask.json) : (ask.body ?? null)
     try {
       return await this.fetchImpl(url, {
         method,
         headers,
-        body: ask.json !== undefined ? JSON.stringify(ask.json) : (ask.body ?? null),
+        body,
+        ...(tracksWriteReceipt(method, path, ask) ? { signal: AbortSignal.timeout(20_000) } : {}),
       })
     } catch {
       // Nothing answered. Whether the network is down or the host is, the page can only say that.
-      throw new PlatformFailure(0, 'offline', 'offline')
+      throw noReply(method, path, ask)
     }
   }
 
@@ -123,8 +149,18 @@ export class PlatformClient {
   async call<T>(method: string, path: string, ask: Ask = {}): Promise<T> {
     const response = await this.fetch(method, path, ask)
     if (response.status === 204) return undefined as T
-    const text = await response.text()
+    const text = await response.text().catch(() => {
+      if (!response.ok)
+        throw refusalOf(response.status, undefined, response.headers.get('x-request-id'))
+      throw noReply(method, path, ask)
+    })
     const body: unknown = text ? safeParse(text) : undefined
+    if (
+      response.ok &&
+      tracksWriteReceipt(method, path, ask) &&
+      (!isRecord(body) || !('result' in body))
+    )
+      throw noReply(method, path, ask)
     if (!response.ok) throw refusalOf(response.status, body, response.headers.get('x-request-id'))
     return body as T
   }

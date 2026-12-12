@@ -16,6 +16,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -37,7 +38,10 @@ import { tr } from '../strings.js'
 import type { ChatMessageView } from '../types.js'
 import { Avatar, Button, Empty, Failure, Skeleton } from '../ui/atoms.js'
 import { ChatElsewhere, HostMark, PageHead } from '../ui/shell.js'
-import { useLoad, useSurface } from '../ui/surface.js'
+import { Dialog } from '../ui/atoms.js'
+import { NewWorkItem } from '../ui/dialogs.js'
+import { RoomPicker, RoomLinks, roomReferences } from './RoomLinks.js'
+import { useDrawerPanels, useLoad, useSurface } from '../ui/surface.js'
 
 /** How often a chat is asked of what came after what it has read. */
 const POLL_MS = 5_000
@@ -175,8 +179,8 @@ export function useChat(uri: string): ChatReading {
     failed.details['capability'] === 'im.history'
   )
     return { status: 'sealed' }
-  if (opened?.uri !== uri || !opened.stream) return { status: 'loading' }
   if (failed) return { status: 'failed', failure: failed, again: () => setAttempt((by) => by + 1) }
+  if (opened?.uri !== uri || !opened.stream) return { status: 'loading' }
   if (opened.stream.room.security_tier === 'tier2_e2ee') return { status: 'sealed' }
   return { status: 'ready', stream: opened.stream, say }
 }
@@ -206,10 +210,12 @@ export function Timeline({
   stream,
   nameOf,
   mine,
+  actions,
   locale,
 }: {
   stream: ChatStream
   nameOf: (accountId: string) => string
+  actions?: (message: ChatMessageView) => ReactNode
   mine: string
   locale: string
 }) {
@@ -234,7 +240,12 @@ export function Timeline({
     }
     if (atEnd.current) toEnd()
   }, [stream.messages])
-  if (stream.messages.length === 0) return <Empty title={tr('platform.ui.room.empty')} />
+  if (stream.messages.length === 0)
+    return (
+      <div className="pw-chat-scroll">
+        <Empty title={tr('platform.ui.room.empty')} />
+      </div>
+    )
   // Whether anything was said before what is shown: the host answers the newest, and a chat may stand further back.
   const earlier = stream.messages[0]!.seq > 1
   return (
@@ -254,6 +265,7 @@ export function Timeline({
           const named = message.actor_name || nameOf(message.actor_id)
           return (
             <div key={message.seq} data-pw-chat-seq={message.seq}>
+              {actions?.(message)}
               {day && day !== (before ? dayOf(before.at, locale) : '') && (
                 <p className="pw-chat-day pw-muted">{day}</p>
               )}
@@ -294,18 +306,26 @@ export function Timeline({
 
 /** A box to say something with. Enter says it, as in a chat; Shift+Enter starts a new line. */
 function Composer({ say }: { say: (text: string) => Promise<void> }) {
+  const { space, accounts, offline, me, versions } = useSurface()
   const [text, setText] = useState('')
+  const [picking, setPicking] = useState(false)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const unavailable = offline || (accounts && accounts.inSpace(space?.space_id)?.state !== 'live')
   const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<Error | null>(null)
+  const [failure, setFailure] = useState<PlatformFailure | null>(null)
+  const uncertain = failure?.code === 'response_lost'
+  const checkHistory = () => {
+    if (space) versions.bump(space.space_id)
+    void accounts?.refresh()
+  }
   const send = (): void => {
     const words = text.trim()
-    if (!words || busy) return
+    if (!words || busy || unavailable || uncertain) return
+    setFailure(null)
     setBusy(true)
     say(words)
-      .then(() => setText(''))
-      .catch((error: unknown) =>
-        setFailure(error instanceof Error ? error : new Error(String(error))),
-      )
+      .then(() => setText((before) => (before === text ? '' : before)))
+      .catch((error: unknown) => setFailure(failureOf(error)))
       .finally(() => setBusy(false))
   }
   const pressed = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
@@ -315,38 +335,80 @@ function Composer({ say }: { say: (text: string) => Promise<void> }) {
     send()
   }
   return (
-    <form
-      className="pw-say pw-chat-say"
-      onSubmit={(event) => {
-        event.preventDefault()
-        send()
-      }}
-    >
-      <textarea
-        value={text}
-        rows={1}
-        maxLength={SAID_MAX}
-        placeholder={tr('platform.ui.room.placeholder')}
-        aria-label={tr('platform.ui.room.placeholder')}
-        data-pw-chat-text
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={pressed}
-      />
-      <Button
-        variant="primary"
-        small
-        type="submit"
-        disabled={busy || !text.trim()}
-        data-pw-chat-send
-      >
-        {tr('platform.ui.room.send')}
-      </Button>
-      {failure && (
-        <p className="pw-error" role="alert">
-          {failure.message}
-        </p>
+    <>
+      {picking && space && (
+        <RoomPicker
+          spaceId={space.space_id}
+          close={() => setPicking(false)}
+          insert={(uri) => {
+            const draft = text.trimEnd()
+            setText(`${draft}${draft ? '\n' : ''}${uri}`)
+            setPicking(false)
+            requestAnimationFrame(() => field.current?.focus())
+          }}
+          remaining={SAID_MAX - text.trimEnd().length - (text.trim() ? 1 : 0)}
+        />
       )}
-    </form>
+      <form
+        className="pw-say pw-chat-say"
+        onSubmit={(event) => {
+          event.preventDefault()
+          send()
+        }}
+      >
+        <textarea
+          ref={field}
+          value={text}
+          rows={2}
+          maxLength={SAID_MAX}
+          placeholder={tr('platform.ui.room.placeholder')}
+          aria-label={tr('platform.ui.room.placeholder')}
+          data-pw-chat-text
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={pressed}
+        />
+        <Button
+          small
+          variant="ghost"
+          data-pw-insert
+          onClick={() => setPicking(true)}
+          disabled={busy || !!unavailable || uncertain}
+        >
+          ＋ {tr('platform.ui.context.insert')}
+        </Button>
+        <span className="pw-muted pw-small pw-sender">
+          {me.account.handle}@{me.account.home_domain} · {space?.host_domain}
+        </span>
+        <Button
+          variant="primary"
+          small
+          type="submit"
+          disabled={busy || !!unavailable || uncertain || !text.trim()}
+          data-pw-chat-send
+        >
+          {tr('platform.ui.room.send')}
+        </Button>
+        {failure && (
+          <p className="pw-error" role="alert">
+            {uncertain
+              ? tr('platform.ui.context.unknown')
+              : failure.kind === 'offline'
+                ? tr('platform.ui.state.offline')
+                : failure.message}
+            {uncertain && (
+              <>
+                <Button small disabled={offline} onClick={checkHistory}>
+                  {tr('platform.ui.context.refresh')}
+                </Button>
+                <Button small onClick={() => setFailure(null)}>
+                  {tr('platform.ui.context.checked')}
+                </Button>
+              </>
+            )}
+          </p>
+        )}
+      </form>
+    </>
   )
 }
 
@@ -355,16 +417,78 @@ function Composer({ say }: { say: (text: string) => Promise<void> }) {
  * address, to the panel that shows chats where there is one.
  */
 export function Room({ uri }: { uri: string }) {
-  const { client, space, go, nameOf, me, locale, openRoom } = useSurface()
+  const { client, space, go, nameOf, me, locale, openRoom, offline, accounts } = useSurface()
   const spaceId = space?.space_id ?? ''
   const chat = useChat(uri)
   // The chat's name and what the account holds in it, as the resource column reads them.
   const tree = useLoad(spaceId, 'tree', () => client.tree(spaceId))
   const room = tree.status === 'ready' ? tree.data.rooms.find((one) => one.uri === uri) : undefined
+  const [picked, setPicked] = useState<ChatMessageView | null>(null)
+  const [project, setProject] = useState('')
+  const [excerpt, setExcerpt] = useState(false)
+  const projects =
+    tree.status === 'ready'
+      ? tree.data.projects.filter((one) => one.permissions?.includes('edit'))
+      : []
+  const links = useLoad(spaceId, `room-links:${uri}`, () => client.links(uri))
+  const live = !offline && (!accounts || accounts.inSpace(spaceId)?.state === 'live')
+  const graph = links.status === 'ready' ? links.data : null
+  const linkError = links.status === 'failed' ? links.failure : null
+  const messages = chat.status === 'ready' ? chat.stream.messages : null
+  const related = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...(graph?.edges.map((one) => one.other_uri) ?? []),
+          ...roomReferences(spaceId, messages ?? []),
+        ]),
+      ].slice(0, 60),
+    [graph, spaceId, messages],
+  )
+  const details = chat.status === 'ready' ? chat.stream.room : null
+  useDrawerPanels(
+    useMemo(
+      () =>
+        details && room
+          ? {
+              backrefs: {
+                label: tr('platform.ui.context.related', { n: related.length }),
+                body: (
+                  <div className="pw-stack">
+                    <RoomLinks uris={related} loading={!graph && !linkError} />
+                    {linkError && <Failure failure={linkError} again={links.again} />}
+                  </div>
+                ),
+              },
+              discussion: {
+                label: tr('platform.ui.context.roomInfo'),
+                body: (
+                  <dl className="pw-facts">
+                    <dt>{tr('platform.ui.group.im')}</dt>
+                    <dd>{details.name}</dd>
+                    <dt>{tr('platform.ui.overview.host')}</dt>
+                    <dd>{details.host_node_id}</dd>
+                    <dt>{tr('platform.ui.context.access')}</dt>
+                    <dd>
+                      {tr(
+                        !space?.moving && room.permissions?.includes('comment')
+                          ? 'platform.ui.context.canSend'
+                          : 'platform.ui.room.readOnly',
+                      )}
+                    </dd>
+                  </dl>
+                ),
+              },
+            }
+          : {},
+      [details, graph, room, linkError, links.again, space?.moving, related],
+    ),
+  )
   const sealed = chat.status === 'sealed'
+  const known = !!room
   useEffect(() => {
-    if (sealed) openRoom?.(uri)
-  }, [sealed, openRoom, uri])
+    if (sealed && known) openRoom?.(uri)
+  }, [sealed, openRoom, uri, known])
   const page = (inside: ReactNode) => (
     <div className="pw-page pw-page-chat" data-pw-page="room" data-pw-uri={uri}>
       {inside}
@@ -402,7 +526,13 @@ export function Room({ uri }: { uri: string }) {
     />
   )
   // Said only where no panel has the chat: where one has, the chat was given to it above.
-  if (sealed) return page(<ChatElsewhere name={shown?.name ?? tr('platform.ui.group.im')} />)
+  if (sealed)
+    return page(
+      <>
+        {head}
+        <ChatElsewhere name={shown?.name ?? tr('platform.ui.group.im')} />
+      </>,
+    )
   if (chat.status === 'failed')
     return page(
       <>
@@ -420,14 +550,106 @@ export function Room({ uri }: { uri: string }) {
   return page(
     <>
       {head}
-      <Timeline stream={chat.stream} nameOf={nameOf} mine={me.account.account_id} locale={locale} />
+      {picked &&
+        (project ? (
+          <NewWorkItem
+            project={project}
+            source={{ uri, text: picked.text }}
+            close={() => {
+              setPicked(null)
+              setProject('')
+            }}
+          />
+        ) : excerpt ? (
+          <Excerpt
+            uri={uri}
+            text={picked.text}
+            close={() => {
+              setPicked(null)
+              setExcerpt(false)
+            }}
+          />
+        ) : (
+          <Dialog title={tr('platform.ui.context.convert')} close={() => setPicked(null)}>
+            {projects.map((one) => (
+              <Button key={one.uri} onClick={() => setProject(one.uri)}>
+                {one.name}
+              </Button>
+            ))}
+          </Dialog>
+        ))}
+      <Timeline
+        actions={(message) =>
+          live &&
+          !space?.moving && (
+            <div className="pw-message-actions">
+              {projects.length > 0 && (
+                <Button small onClick={() => setPicked(message)}>
+                  {tr('platform.ui.context.convert')}
+                </Button>
+              )}
+              {tree.status === 'ready' && tree.data.pages.length > 0 && (
+                <Button
+                  small
+                  onClick={() => {
+                    setPicked(message)
+                    setExcerpt(true)
+                  }}
+                >
+                  {tr('platform.ui.context.excerpt')}
+                </Button>
+              )}
+            </div>
+          )
+        }
+        stream={chat.stream}
+        nameOf={nameOf}
+        mine={me.account.account_id}
+        locale={locale}
+      />
       {/* What the account holds in the chat is read with the Space; until then neither box nor refusal is shown. */}
+      {tree.status === 'failed' && <Failure failure={tree.failure} again={tree.again} />}
       {tree.status === 'ready' &&
-        (room?.permissions?.includes('comment') ? (
+        (!space?.moving && room?.permissions?.includes('comment') ? (
           <Composer say={chat.say} />
         ) : (
           <p className="pw-chat-note pw-muted">{tr('platform.ui.room.readOnly')}</p>
         ))}
     </>,
+  )
+}
+
+function Excerpt({ uri, text, close }: { uri: string; text: string; close: () => void }) {
+  const { client, space, versions, offline } = useSurface()
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<PlatformFailure | null>(null)
+  const submit = async (doc: string) => {
+    if (!space || offline || busy || failure?.code === 'response_lost') return
+    setBusy(true)
+    try {
+      await client.run(doc, 'doc.patch_blocks', {
+        mode: 'suggestion',
+        linked_uri: uri,
+        ops: [{ op: 'insert', where: 'end', markdown: text }],
+      })
+      versions.bump(space.space_id)
+      close()
+    } catch (error) {
+      setFailure(failureOf(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!space) return null
+  return (
+    <RoomPicker
+      spaceId={space.space_id}
+      close={close}
+      insert={(doc) => void submit(doc)}
+      documentsOnly
+      disabled={busy || offline || failure?.code === 'response_lost'}
+    >
+      {failure && <Failure failure={failure} />}
+    </RoomPicker>
   )
 }

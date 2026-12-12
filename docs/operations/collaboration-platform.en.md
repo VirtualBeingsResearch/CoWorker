@@ -357,10 +357,21 @@ type once, and every module of every Space the account is in is looked through; 
 one being shown first) and by time, with the words marked and the module named; the arrow keys choose, Enter opens
 and Escape closes. A piece of work is listed once: its body is a document of the same title, and opens with it.
 
-**Chats.** The groups and channels of a Space are read and written on the page itself: what is new arrives with
-the host's push, and the page looks again every few seconds. On a host that does not offer the chat-reading action
-(`im.messages`) the page hands just that chat, by its address, to the host's own conversation panel; a chat under
-end-to-end encryption is handed over the same way.
+**Spaces and accounts.** Collapse each resource group independently. On wide screens, documents, work items,
+chats and the Space overview open their own drawer by default. On narrow screens, open it from the header.
+Choose the host when creating a Space. For an existing Space, the client uses the connected accounts' membership
+lists. If more than one account belongs to the Space, select one in the Space list. Unresolved requests do not
+fall back to the local host.
+
+**Inbox.** Filter by account to limit **Mark all as read** to that account, or select all accounts to act across
+platforms. Opening a notice marks it read on its source account. The preview reads the proposal, changes and
+available decisions through that same account. If a send or decision has no acknowledgement, check the chat
+history or refresh the proposal before submitting again.
+
+**Chats.** Insert a document or work item address from the same Space, turn a message into a work item or
+suggest appending it to a document. Chats refresh on host events and periodically. If `im.messages` is unavailable
+or a room is end-to-end encrypted, only a local room with a matching native conversation panel is handed off.
+A remote room never opens through the local account.
 
 **Signing in.** A server of its own and a Coworker use the browser's own flow: an authorization code and PKCE,
 the page being the provider's public client (`platform-web`; in a Coworker, `coworker-web`). The token is in the

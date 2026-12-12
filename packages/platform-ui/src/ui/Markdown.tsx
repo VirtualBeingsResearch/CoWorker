@@ -37,7 +37,7 @@ export function Markdown({
 }
 
 /** A revision suggestion: what the text is in red, what it would be in green, and — for whoever may — to take it or to turn it down. */
-function SuggestionBlock({
+export function SuggestionBlock({
   block,
   deciding,
 }: {

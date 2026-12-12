@@ -16,35 +16,38 @@ import type {
   SpaceView,
 } from '../types.js'
 import { agoOf } from '../models.js'
-import { Avatar, Button, Chip, Empty, Skeleton } from '../ui/atoms.js'
+import { Avatar, Button, Chip, Empty, Failure, Skeleton } from '../ui/atoms.js'
 import { Out as OutMark } from '../ui/icons.js'
 import { Markdown } from '../ui/Markdown.js'
-import { PageHead } from '../ui/shell.js'
+import { AddAccount, PageHead } from '../ui/shell.js'
 import { useLoad, useSurface } from '../ui/surface.js'
 import type { Locale } from '../strings.js'
 
-type Tab = 'profile' | 'devices' | 'security' | 'moves'
-
 export function Settings() {
   const {
-    client,
+    client: defaultClient,
     me,
+    space,
     capabilities,
     mode,
-    go,
     locale,
     setLocale,
     session,
     accounts,
-    openNodeSettings,
-    tr: say,
+    settingsTab: tab,
   } = useSurface()
-  const [tab, setTab] = useState<Tab>('profile')
+  const [adding, setAdding] = useState(false)
+  const [selected, setSelected] = useState('')
+  const current = accounts?.find(selected) ?? accounts?.inSpace(space?.space_id) ?? accounts?.home()
+  const client = current?.client ?? defaultClient
+  const key = current?.id ?? 'page'
+  const local = !current || current === accounts?.home()
   const [failure, setFailure] = useState<string | null>(null)
-  const again = useLoad('me', 'me', () => client.me())
-  const host = useLoad('me', 'capabilities', () => client.capabilities())
-  const view = again.status === 'ready' ? again.data : me
-  const kind = host.status === 'ready' ? (host.data as HostCapabilities) : capabilities
+  const again = useLoad('me', `me:${key}`, () => client.me())
+  const host = useLoad('me', `capabilities:${key}`, () => client.capabilities())
+  const view = again.status === 'ready' ? again.data : (current?.me ?? me)
+  const kind =
+    host.status === 'ready' ? (host.data as HostCapabilities) : local ? capabilities : null
 
   const signOut = (): void => {
     if (!session) return
@@ -56,15 +59,34 @@ export function Settings() {
   }
 
   return (
-    <div className="pw-page" data-pw-page="settings">
+    <div className="pw-page pw-page-wide" data-pw-page="settings">
       <PageHead
         crumbs={[{ label: tr('platform.ui.nav.settings') }]}
         right={
           <>
-            <span className="pw-account-chip" data-pw-account={view.account.account_id}>
-              <Avatar name={view.account.display_name} id={view.account.account_id} size={20} />
-              {view.account.handle}@{view.account.home_domain}
-            </span>
+            {accounts && accounts.all().length > 1 ? (
+              <select
+                className="pw-select"
+                data-pw-settings-account
+                aria-label={tr('platform.ui.context.account')}
+                value={key}
+                onChange={(event) => {
+                  setSelected(event.target.value)
+                  setFailure(null)
+                }}
+              >
+                {accounts.all().map((one) => (
+                  <option key={one.id} value={one.id} disabled={!one.me || one.state !== 'live'}>
+                    {one.me ? `${one.me.account.handle}@${one.me.account.home_domain}` : one.origin}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="pw-account-chip" data-pw-account={view.account.account_id}>
+                <Avatar name={view.account.display_name} id={view.account.account_id} size={20} />
+                {view.account.handle}@{view.account.home_domain}
+              </span>
+            )}
             {/* Where several accounts can be held, another platform is added from the list of Spaces; this is the same host, signed in to again. */}
             {session && !accounts && (
               <Button small variant="default" data-pw-add-account onClick={signInAgain}>
@@ -84,55 +106,11 @@ export function Settings() {
           </>
         }
       />
+      {adding && <AddAccount close={() => setAdding(false)} />}
       <div className="pw-settings">
-        <nav className="pw-settings-nav" aria-label={tr('platform.ui.nav.settings')}>
-          <p className="pw-group-label">{tr('platform.ui.settings.groupAccount')}</p>
-          {(['profile', 'devices', 'security'] as const).map((one) => (
-            <button
-              key={one}
-              type="button"
-              className={`pw-tree-row${tab === one ? ' is-on' : ''}`}
-              aria-current={tab === one ? 'page' : undefined}
-              data-pw-settings-tab={one}
-              onClick={() => setTab(one)}
-            >
-              {say(`platform.ui.settings.tab.${one}`)}
-            </button>
-          ))}
-          <p className="pw-group-label">
-            {tr('platform.ui.settings.groupNode', {
-              node: view.account.home_platform_node_id ?? view.account.home_domain,
-            })}
-          </p>
-          <button
-            type="button"
-            className={`pw-tree-row${tab === 'moves' ? ' is-on' : ''}`}
-            aria-current={tab === 'moves' ? 'page' : undefined}
-            data-pw-settings-tab="moves"
-            onClick={() => setTab('moves')}
-          >
-            {tr('platform.ui.settings.tab.moves')}
-          </button>
-          {openNodeSettings && (
-            <button
-              type="button"
-              className="pw-tree-row"
-              data-pw-node-settings
-              onClick={openNodeSettings}
-            >
-              {tr('platform.ui.settings.nodeOperations')}
-            </button>
-          )}
-          <button
-            type="button"
-            className="pw-tree-row"
-            data-pw-back
-            onClick={() => go({ view: 'overview' })}
-          >
-            ← {tr('platform.ui.settings.back')}
-          </button>
-        </nav>
-        <div className="pw-settings-body">
+        <div className="pw-settings-body" key={key}>
+          {host.status === 'failed' && <Failure failure={host.failure} again={host.again} />}
+          {again.status === 'failed' && <Failure failure={again.failure} again={again.again} />}
           {tab === 'profile' && (
             <>
               <section className="pw-card-block" data-pw-settings="profile">
@@ -155,7 +133,12 @@ export function Settings() {
               {/* Every platform the page is connected on. One whose session ran out is signed in to again by itself; another platform is forgotten by itself. */}
               {accounts && (
                 <section className="pw-card-block" data-pw-settings="platforms">
-                  <h3>{tr('platform.ui.account.platforms')}</h3>
+                  <div className="pw-form-row">
+                    <h3>{tr('platform.ui.account.platforms')}</h3>
+                    <Button small onClick={() => setAdding(true)}>
+                      {tr('platform.ui.space.addAccount')}
+                    </Button>
+                  </div>
                   <ul className="pw-people">
                     {accounts.all().map((one) => (
                       <li key={one.id} className="pw-person" data-pw-connected={one.id}>
@@ -313,13 +296,13 @@ export function Settings() {
               <h3>{tr('platform.ui.settings.security')}</h3>
               <Markdown
                 text={tr(
-                  mode === 'desktop'
+                  local && mode === 'desktop'
                     ? 'platform.ui.settings.securityDesktop'
                     : 'platform.ui.settings.securityWeb',
                 )}
                 bare
               />
-              {session && (
+              {session && local && (
                 <div className="pw-form-row">
                   <Button variant="danger" small data-pw-sign-out onClick={signOut}>
                     <OutMark /> {tr('platform.ui.settings.signOut')}
@@ -331,7 +314,7 @@ export function Settings() {
               )}
             </section>
           )}
-          {tab === 'moves' && <Moves spaces={view.spaces} />}
+          {tab === 'moves' && <Moves spaces={view.spaces} account={current} />}
           {failure && (
             <p className="pw-error" role="alert">
               {failure}
@@ -344,8 +327,15 @@ export function Settings() {
 }
 
 /** Every Space of the account on this host, and how each one stands as far as a move goes. */
-function Moves({ spaces }: { spaces: SpaceView[] }) {
-  const { client, go } = useSurface()
+function Moves({
+  spaces,
+  account,
+}: {
+  spaces: SpaceView[]
+  account?: import('../client/accounts.js').ConnectedAccount
+}) {
+  const { client: platform, go, accounts } = useSurface()
+  const client = account?.client ?? platform
   const states = useLoad('me', 'moves', async () => {
     const out: Record<string, MigrationView | null> = {}
     await Promise.all(
@@ -405,7 +395,10 @@ function Moves({ spaces }: { spaces: SpaceView[] }) {
                     small
                     variant="primary"
                     data-pw-migrate={space.space_id}
-                    onClick={() => go({ view: 'migration', space_id: space.space_id })}
+                    onClick={() => {
+                      if (account) accounts?.select(space.space_id, account)
+                      go({ view: 'migration', space_id: space.space_id })
+                    }}
                   >
                     {tr('platform.ui.migration.open')}
                   </Button>

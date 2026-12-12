@@ -3,7 +3,7 @@
  * thing, a new piece of work, and a change asked of somebody else to approve.
  */
 import { useMemo, useState } from 'react'
-import type { PlatformFailure } from '../client/protocol.js'
+import { PlatformFailure } from '../client/protocol.js'
 import { spaceUri } from '../client/uri.js'
 import { tr } from '../strings.js'
 import type {
@@ -28,7 +28,9 @@ const levelName = (level: string): string => {
 
 /** Says why something was not done, in the host's words when it has some. */
 export const NotDone = ({ failure }: { failure: PlatformFailure | Error | null }) =>
-  failure ? (
+  failure instanceof PlatformFailure && failure.code === 'response_lost' ? (
+    <Failure failure={failure} />
+  ) : failure ? (
     <p className="pw-error" role="alert">
       {failure instanceof Error ? failure.message : String(failure)}
     </p>
@@ -205,19 +207,30 @@ export const priorityName = (priority: string): string =>
     : priority
 
 /** A piece of work in a project. */
-export function NewWorkItem({ project, close }: { project: string; close: () => void }) {
+export function NewWorkItem({
+  project,
+  close,
+  source,
+}: {
+  project: string
+  close: () => void
+  source?: { uri: string; text: string }
+}) {
   const { client, go } = useSurface()
-  const [title, setTitle] = useState('')
+  const [title, setTitle] = useState(source?.text.split('\n')[0]?.slice(0, 300) ?? '')
   const [type, setType] = useState<(typeof WORK_TYPES)[number]>('task')
   const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>('p2')
-  const [body, setBody] = useState('')
+  const [body, setBody] = useState(source?.text ?? '')
+  const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<Error | null>(null)
   const make = (): void => {
+    setBusy(true)
     client
       .run<{ uri: string }>(project, 'work.create', {
         title: title.trim(),
         type,
         priority,
+        ...(source ? { source_uri: source.uri } : {}),
         ...(body.trim() ? { markdown: body } : {}),
       })
       .then((answer) => {
@@ -227,6 +240,7 @@ export function NewWorkItem({ project, close }: { project: string; close: () => 
       .catch((error: unknown) =>
         setFailure(error instanceof Error ? error : new Error(String(error))),
       )
+      .finally(() => setBusy(false))
   }
   return (
     <Dialog
@@ -237,7 +251,15 @@ export function NewWorkItem({ project, close }: { project: string; close: () => 
           <Button variant="ghost" onClick={close}>
             {tr('platform.ui.common.cancel')}
           </Button>
-          <Button variant="primary" disabled={!title.trim()} onClick={make}>
+          <Button
+            variant="primary"
+            disabled={
+              busy ||
+              (failure instanceof PlatformFailure && failure.code === 'response_lost') ||
+              !title.trim()
+            }
+            onClick={make}
+          >
             {tr('platform.ui.common.create')}
           </Button>
         </>

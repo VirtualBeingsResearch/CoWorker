@@ -7,7 +7,10 @@
  * is: the mark is the host's, and every tray of the account is told of it.
  */
 import { useMemo, useState } from 'react'
-import type { InboxItemView, InboxPageView, SpaceView } from '../types.js'
+import { Decisions } from '../ui/Decisions.js'
+import { parseUri } from '../client/uri.js'
+import { failureOf, type PlatformFailure } from '../client/protocol.js'
+import type { InboxItemView, InboxPageView, SpaceView, ProposalView } from '../types.js'
 import { agoOf } from '../models.js'
 import { groupInbox, INBOX_FILTERS, type InboxFilter } from '../models.js'
 import { tr } from '../strings.js'
@@ -15,7 +18,7 @@ import { Avatar, Button, Chip, Empty, Failure, Skeleton } from '../ui/atoms.js'
 import { ObjectCards } from '../ui/cards.js'
 import { Markdown } from '../ui/Markdown.js'
 import { PageHead, useFollow } from '../ui/shell.js'
-import { useDrawerPanels, useLoad, useNames, useSurface } from '../ui/surface.js'
+import { useDrawerPanels, useLoad, useSurface } from '../ui/surface.js'
 
 /**
  * The proposal a notice is about, when it is about one. The host names the
@@ -23,46 +26,61 @@ import { useDrawerPanels, useLoad, useNames, useSurface } from '../ui/surface.js
  * itself in what it says of the notice.
  */
 const proposalOf = (item: InboxItemView): string | null => {
-  const named = item.payload['proposal_uri']
-  if (typeof named === 'string') return named
-  return item.object_uri.startsWith('proposal:') ? item.object_uri : null
+  const value = item.payload['proposal_uri']
+  const uri = typeof value === 'string' ? value : item.object_uri
+  const address = parseUri(uri)
+  return address?.kind === 'proposal' && address.space_id === item.space_id ? uri : null
 }
 
 const spaceOfView = (item: InboxItemView, me: { spaces: SpaceView[] }): SpaceView | undefined =>
   item.space_id === null ? undefined : me.spaces.find((one) => one.space_id === item.space_id)
 
 export function Inbox() {
-  const { client, me, go, versions, showDrawer, accounts } = useSurface()
+  const { client, me, go, versions, showDrawer, hideDrawer, accounts } = useSurface()
   const [filter, setFilter] = useState<InboxFilter>('all')
   const [unreadOnly, setUnreadOnly] = useState(false)
   const [picked, setPicked] = useState<InboxItemView | null>(null)
-  const inbox = useLoad('inbox', `list:${unreadOnly}`, () =>
-    client.inbox({ limit: 200, ...(unreadOnly ? { unread: true } : {}) }),
+  const [accountId, setAccountId] = useState('')
+  const [markError, setMarkError] = useState<PlatformFailure | null>(null)
+  const selected = accounts?.find(accountId)
+  const directoryKey =
+    accounts
+      ?.all()
+      .map((one) => `${one.id}:${one.me?.account.account_id ?? ''}`)
+      .join(' ') ?? ''
+  const inbox = useLoad<InboxPageView>(
+    'inbox',
+    `list:${unreadOnly}:${directoryKey}`,
+    (progress) => {
+      const query = { limit: 200, ...(unreadOnly ? { unread: true } : {}) }
+      return accounts ? accounts.inbox(query, progress) : client.inbox(query)
+    },
   )
-  const page: InboxPageView | null = inbox.status === 'ready' ? inbox.data : null
-  const groups = useMemo(() => groupInbox(page?.items ?? [], filter), [page, filter])
-  const inSpace = page?.items.find((item) => item.space_id)?.space_id
-  const name = useNames(
-    inSpace ?? undefined,
-    (page?.items ?? []).map((item) => item.actor_id),
+  const page = inbox.status === 'ready' ? inbox.data : null
+  const items = (page?.items ?? []).filter(
+    (item) =>
+      !accounts || (selected ? accounts.source(item) === selected : !!accounts.source(item)),
   )
-
-  const read = (item: InboxItemView): void => {
-    if (item.read_at) return
-    client
-      .inboxMark('read', [item.inbox_id])
+  const groups = groupInbox(items, filter)
+  const mark = (item?: InboxItemView): void => {
+    if (item?.read_at) return
+    const account = item ? accounts?.source(item) : selected
+    if (accounts && (item || accountId) && (!account || account.state !== 'live')) return
+    setMarkError(null)
+    void (account?.client ?? client)
+      .inboxMark('read', item ? [item.inbox_id] : undefined)
       .then(() => versions.bump('inbox'))
-      .catch(() => undefined)
+      .catch((error: unknown) => setMarkError(failureOf(error)))
   }
   const open = (item: InboxItemView): void => {
-    read(item)
+    mark(item)
     setPicked(item)
     showDrawer('backrefs')
   }
-  const moving = me.spaces.find((one) => one.moving?.state === 'leaving')
-  const spaceOf = (item: InboxItemView): SpaceView | undefined =>
-    item.space_id === null ? undefined : me.spaces.find((one) => one.space_id === item.space_id)
-
+  const moving = (selected?.me ?? me).spaces.find((one) => one.moving?.state === 'leaving')
+  const sourceKey = (item: InboxItemView) =>
+    JSON.stringify([accounts?.source(item)?.id, item.inbox_id])
+  const pickedKey = picked && sourceKey(picked)
   useDrawerPanels(
     useMemo(
       () => ({
@@ -70,17 +88,19 @@ export function Inbox() {
           label: tr('platform.ui.inbox.previewTab'),
           body: picked ? (
             <Preview
+              key={pickedKey}
               item={picked}
-              nameOf={name}
-              again={() => versions.bump('inbox')}
-              close={() => setPicked(null)}
+              close={() => {
+                setPicked(null)
+                hideDrawer()
+              }}
             />
           ) : (
             <Empty title={tr('platform.ui.inbox.pickOne')} />
           ),
         },
       }),
-      [picked, name],
+      [picked, pickedKey, versions],
     ),
   )
 
@@ -89,28 +109,46 @@ export function Inbox() {
       <PageHead
         crumbs={[{ label: tr('platform.ui.nav.inbox') }]}
         right={
-          <button
-            type="button"
-            className="pw-link-button"
-            data-pw-inbox-read-all
-            onClick={() =>
-              client
-                .inboxMark('read')
-                .then(() => versions.bump('inbox'))
-                .catch(() => undefined)
-            }
-          >
-            {tr('platform.ui.inbox.readAll')}
-          </button>
+          <>
+            {accounts && (
+              <select
+                className="pw-select"
+                data-pw-inbox-account
+                aria-label={tr('platform.ui.context.account')}
+                value={selected?.id ?? ''}
+                onChange={(event) => {
+                  setAccountId(event.target.value)
+                  setPicked(null)
+                  hideDrawer()
+                }}
+              >
+                <option value="">
+                  {tr('platform.ui.context.allAccounts', { n: accounts.all().length })}
+                </option>
+                {accounts.all().map((one) => (
+                  <option key={one.id} value={one.id}>
+                    {one.me ? `${one.me.account.handle}@${one.me.account.home_domain}` : one.origin}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Button small data-pw-inbox-read-all onClick={() => mark()}>
+              {tr('platform.ui.inbox.readAll')}
+            </Button>
+          </>
         }
       />
+      {markError && <Failure failure={markError} />}
       {moving && (
         <div className="pw-banner pw-banner-warn" role="status" data-pw-banner="host-leaving">
           <span>{tr('platform.ui.inbox.hostLeaving', { name: moving.name })}</span>
           <Button
             small
             variant="primary"
-            onClick={() => go({ view: 'migration', space_id: moving.space_id })}
+            onClick={() => {
+              if (selected) accounts?.select(moving.space_id, selected)
+              go({ view: 'migration', space_id: moving.space_id })
+            }}
           >
             {tr('platform.ui.migration.open')}
           </Button>
@@ -139,12 +177,18 @@ export function Inbox() {
             aria-selected={filter === one}
             data-pw-inbox-filter={one}
             className={`pw-tab${filter === one ? ' is-on' : ''}`}
-            onClick={() => setFilter(one)}
+            onClick={() => {
+              setFilter(one)
+              setPicked(null)
+              hideDrawer()
+            }}
           >
             {tr(`platform.ui.inbox.filter.${one}`)}
-            {page && one !== 'all' && page.unread[one] > 0 ? (
-              <span className="pw-tab-count">{page.unread[one]}</span>
-            ) : null}
+            {one !== 'all' && (
+              <span className="pw-tab-count">
+                {items.filter((item) => item.category === one).length}
+              </span>
+            )}
           </button>
         ))}
         <label className="pw-check pw-tabs-right">
@@ -159,7 +203,13 @@ export function Inbox() {
       {inbox.status === 'loading' && <Skeleton rows={4} />}
       {inbox.status === 'failed' && <Failure failure={inbox.failure} again={inbox.again} />}
       {page && groups.length === 0 && (
-        <Empty title={tr('platform.ui.inbox.empty', { unread: String(page.unread.total) })} />
+        <Empty
+          title={tr('platform.ui.inbox.empty', {
+            unread: String(
+              selected ? items.filter((one) => !one.read_at).length : page.unread.total,
+            ),
+          })}
+        />
       )}
       {groups.map((group) => (
         <section
@@ -172,20 +222,25 @@ export function Inbox() {
           </h2>
           <ul className="pw-notices">
             {group.items.map((item) => {
+              const owner = accounts?.source(item)
+              const space = spaceOfView(item, owner?.me ?? me)
               const proposal = proposalOf(item) !== null
               return (
                 <li
-                  key={item.inbox_id}
+                  key={sourceKey(item)}
+                  data-pw-source={owner?.id}
+                  aria-current={pickedKey === sourceKey(item) || undefined}
                   className={`pw-notice${item.read_at ? '' : ' is-unread'}`}
                   data-pw-inbox-id={item.inbox_id}
                   data-pw-read={item.read_at ? 'true' : 'false'}
                 >
-                  <Avatar name={name(item.actor_id)} id={item.actor_id ?? 'none'} />
+                  <Avatar name={item.actor_id ?? item.event_type} id={item.actor_id ?? 'none'} />
                   <button type="button" className="pw-notice-body" onClick={() => open(item)}>
                     <span className="pw-notice-title">{item.title || item.event_type}</span>
                     <span className="pw-muted pw-notice-meta">
-                      {spaceOf(item)?.name ?? tr('platform.ui.inbox.noSpace')}
-                      {spaceOf(item)?.host_domain ? ` · ${spaceOf(item)?.host_domain}` : ''}
+                      {space?.name ?? tr('platform.ui.inbox.noSpace')}
+                      {space?.host_domain ? ` · ${space.host_domain}` : ''}
+                      {owner?.me && ` · ${owner.me.account.handle}@${owner.me.account.home_domain}`}
                       {' · '}
                       <time dateTime={item.created_at}>
                         {agoOf(item.created_at, Date.now(), agoWords())}
@@ -201,7 +256,7 @@ export function Inbox() {
                         data-pw-inbox-approve
                         onClick={() => open(item)}
                       >
-                        {tr('platform.ui.inbox.approve')}
+                        {tr('platform.ui.context.review')}
                       </Button>
                     )}
                     <Button small variant="ghost" onClick={() => open(item)}>
@@ -227,73 +282,84 @@ const agoWords = () => ({
 })
 
 /** One notice, opened in the drawer: what it is about, as the host answers it for this account, and what can be done. */
-function Preview({
-  item,
-  nameOf,
-  again,
-  close,
-}: {
-  item: InboxItemView
-  nameOf: (id: string | null | undefined) => string
-  again: () => void
-  close: () => void
-}) {
-  const { client, me } = useSurface()
+function Preview({ item, close }: { item: InboxItemView; close: () => void }) {
+  const { client: routed, me, accounts } = useSurface()
+  const source = accounts?.source(item)
+  const client = source?.client ?? routed
+  const identity = source?.me ?? me
+  const space = spaceOfView(item, identity)
+  const available = !!space && (!accounts || (!!source?.me && source.state === 'live'))
+  const author = useLoad(
+    item.space_id ?? 'inbox',
+    `author:${source?.id}:${item.actor_id}:${available}`,
+    async () => {
+      if (!item.actor_id || !available) return null
+      const answer = await client.run<{ accounts: { display_name: string; handle: string }[] }>(
+        `space:${item.space_id}`,
+        'space.members.describe',
+        { account_ids: [item.actor_id] },
+      )
+      return answer.accounts[0]?.display_name || answer.accounts[0]?.handle
+    },
+  )
   const follow = useFollow()
   const proposalUri = proposalOf(item) ?? item.object_uri
   const ofProposal = proposalOf(item) !== null
   const proposal = useLoad(
     item.space_id ?? 'inbox',
-    `proposal:${proposalUri}:${item.inbox_id}`,
+    `proposal:${proposalUri}:${item.inbox_id}:${available}`,
     () =>
-      ofProposal
-        ? client.run<{
-            status: string
-            title: string
-            summary: string
-            primary_uri: string
-            actions: Record<string, unknown>[]
-            reviewer_ids: string[]
-          }>(proposalUri, 'proposal.read')
+      available && ofProposal
+        ? client.run<ProposalView>(proposalUri, 'proposal.read')
         : Promise.resolve(null),
   )
-  const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<Error | null>(null)
-  const decide = (verb: 'approve' | 'request_changes' | 'reject'): void => {
-    setBusy(true)
-    client
-      .run(proposalUri, `proposal.${verb}`, {})
-      .then(() => {
-        close()
-        again()
-      })
-      .catch((error: unknown) =>
-        setFailure(error instanceof Error ? error : new Error(String(error))),
-      )
-      .finally(() => setBusy(false))
-  }
-  const space = spaceOfView(item, me)
   const pending = proposal.status === 'ready' && proposal.data?.status === 'pending'
-  const reviewer =
-    proposal.status === 'ready' && proposal.data && Array.isArray(proposal.data.reviewer_ids)
-      ? proposal.data.reviewer_ids.includes(me.account.account_id)
-      : false
-
+  if (!available && ofProposal)
+    return (
+      <Empty
+        title={tr(
+          source?.state === 'failed'
+            ? 'platform.ui.account.unreachable'
+            : source?.state === 'expired'
+              ? 'platform.ui.account.expired'
+              : 'platform.ui.context.unresolved',
+        )}
+      />
+    )
+  if (proposal.status === 'failed')
+    return <Failure failure={proposal.failure} again={proposal.again} />
+  const target = proposal.status === 'ready' ? (proposal.data?.primary_uri ?? item.object_uri) : ''
+  const mayOpen = available && parseUri(target)?.space_id === item.space_id
+  const openObject = () => {
+    if (!mayOpen || !space) return
+    if (source) accounts?.select(space.space_id, source)
+    close()
+    follow(target)
+  }
   return (
     <div className="pw-stack" data-pw-preview={item.inbox_id}>
-      <p className="pw-trust-line" data-pw-trust="host">
-        <span aria-hidden="true">✓</span>{' '}
-        {tr('platform.ui.inbox.viaHost', { domain: space?.host_domain ?? '' })}
-      </p>
+      {available && (
+        <>
+          <p className="pw-trust-line" data-pw-trust="host">
+            {tr('platform.ui.inbox.viaHost', { domain: space.host_domain })}
+          </p>
+          <span className="pw-context" data-pw-reviewer={identity.account.account_id}>
+            {identity.account.handle}@{identity.account.home_domain}
+          </span>
+        </>
+      )}
+      {proposal.status === 'loading' && <Skeleton rows={2} />}
       <h3>{item.title || item.event_type}</h3>
       {item.actor_id && (
         <p className="pw-muted">
-          {tr('platform.ui.inbox.from', { who: nameOf(item.actor_id) })} ·{' '}
-          <time dateTime={item.created_at}>{agoOf(item.created_at, Date.now(), agoWords())}</time>
+          {tr('platform.ui.inbox.from', {
+            who: (author.status === 'ready' && author.data) || `…${item.actor_id.slice(-6)}`,
+          })}{' '}
+          · <time dateTime={item.created_at}>{agoOf(item.created_at, Date.now(), agoWords())}</time>
         </p>
       )}
       {item.summary && <Markdown text={item.summary} bare />}
-      {!ofProposal && item.object_uri && <ObjectCards uris={[item.object_uri]} />}
+
       {proposal.status === 'ready' && proposal.data && (
         <>
           <dl className="pw-facts">
@@ -310,58 +376,27 @@ function Preview({
             <dt>{tr('platform.ui.proposal.summary')}</dt>
             <dd>{proposal.data.summary || tr('platform.ui.common.none')}</dd>
           </dl>
-          <ObjectCards uris={[proposal.data.primary_uri]} compact />
         </>
       )}
+      {mayOpen && <ObjectCards uris={[target]} compact session={client} open={openObject} />}
       <div className="pw-preview-actions">
-        {pending && reviewer && (
-          <>
-            <Button
-              variant="primary"
-              small
-              disabled={busy}
-              data-pw-decision="approve"
-              onClick={() => decide('approve')}
-            >
-              {tr('platform.ui.inbox.approveClose')}
-            </Button>
-            <Button
-              small
-              disabled={busy}
-              data-pw-decision="request_changes"
-              onClick={() => decide('request_changes')}
-            >
-              {tr('platform.ui.inbox.returnForChanges')}
-            </Button>
-            <Button
-              small
-              variant="ghost"
-              disabled={busy}
-              data-pw-decision="reject"
-              onClick={() => decide('reject')}
-            >
-              {tr('platform.ui.inbox.reject')}
-            </Button>
-          </>
+        {pending && proposal.data && available && mayOpen && (
+          <Decisions
+            client={client}
+            spaceId={space.space_id}
+            uri={proposalUri}
+            proposal={proposal.data}
+            done={close}
+            readOnly={!!space.moving}
+          />
         )}
-        {proposal.status === 'ready' && proposal.data && (
-          <Button
-            small
-            variant="ghost"
-            onClick={() => {
-              close()
-              follow(proposal.data!.primary_uri)
-            }}
-          >
+        {mayOpen && (
+          <Button small variant="ghost" onClick={openObject}>
             {tr('platform.ui.inbox.openObject')}
           </Button>
         )}
       </div>
-      {failure && (
-        <p className="pw-error" role="alert">
-          {failure.message}
-        </p>
-      )}
+      {space?.moving && <p className="pw-muted">{tr('platform.ui.room.readOnly')}</p>}
     </div>
   )
 }

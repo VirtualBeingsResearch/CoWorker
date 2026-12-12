@@ -207,6 +207,21 @@ export function Overview({ spaceId }: { spaceId: string }) {
         }
       />
       {info.status === 'loading' && <Skeleton rows={4} />}
+      {asTag && (
+        <div className="pw-banner pw-preview-banner" data-pw-preview-tag={asTag} role="status">
+          <span>
+            {tr('platform.ui.context.preview', {
+              tag: tags.find((one) => one.tag_id === asTag)?.name ?? asTag,
+              n: shown,
+            })}
+          </span>
+          <Button small onClick={() => setAsTag('')}>
+            {tr('platform.ui.context.exit')}
+          </Button>
+        </div>
+      )}
+      {preview.status === 'failed' && <Failure failure={preview.failure} again={preview.again} />}
+      {tree.status === 'failed' && <Failure failure={tree.failure} again={tree.again} />}
       {said && (
         <>
           <div className="pw-banner" role="note">
@@ -231,7 +246,9 @@ export function Overview({ spaceId }: { spaceId: string }) {
               {tr('platform.ui.overview.reachable', { n: shown })}
             </h2>
             {preview.status === 'loading' && <Spinner label={tr('platform.ui.common.loading')} />}
-            {shown === 0 ? (
+            {tree.status === 'loading' ? (
+              <Skeleton rows={3} />
+            ) : shown === 0 && preview.status === 'ready' && tree.status === 'ready' ? (
               <Empty title={tr('platform.ui.overview.nothing')} />
             ) : (
               <ul className="pw-grid">
@@ -362,7 +379,10 @@ function TagAdmin({
       <ul className="pw-pills">
         {tags.map((tag) => (
           <li key={tag.tag_id} className="pw-pill" data-pw-tag={tag.tag_id}>
-            #{tag.name}
+            #{tag.name} ·{' '}
+            {tr('platform.ui.context.members', {
+              n: members.filter((member) => member.tag_ids.includes(tag.tag_id)).length,
+            })}
           </li>
         ))}
       </ul>

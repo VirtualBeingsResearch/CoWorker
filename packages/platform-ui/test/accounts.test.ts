@@ -387,16 +387,15 @@ describe('the accounts a page is connected as', () => {
     expect(asked.filter((one) => one.path === '/me')).toHaveLength(2)
   })
 
-  it('leaves for a Space by the account that is in it, and by the page’s own where none is', async () => {
+  it('only routes a Space through a known membership', async () => {
     const { registry } = await openedOn([{ origin: OSS }])
-    // Not read yet: nothing is known to be anyone's, and it is the page's own that is asked.
-    expect(registry.forSpace(spaceOn(OSS))).toBe(registry.home())
+    expect(() => registry.forSpace(spaceOn(OSS))).toThrow('unresolved_space')
     await registry.refresh()
     expect(registry.inSpace(spaceOn(OSS))?.origin).toBe(OSS)
     expect(registry.inSpace(spaceOn(TEAM))?.origin).toBe(TEAM)
     expect(registry.inSpace('sp_other')).toBeUndefined()
     expect(registry.inSpace(null)).toBeUndefined()
-    expect(registry.forSpace('sp_other')).toBe(registry.home())
+    expect(() => registry.forSpace('sp_other')).toThrow('unresolved_space')
     expect(registry.forSpace(null)).toBe(registry.home())
     // An address is read by the Space it names, of whichever kind.
     for (const uri of [
@@ -407,12 +406,7 @@ describe('the accounts a page is connected as', () => {
       expect(registry.forUri(uri).origin, uri).toBe(OSS)
       expect(registry.ownerOfUri(uri)?.origin, uri).toBe(OSS)
     }
-    for (const uri of [
-      `space:${spaceOn(TEAM)}`,
-      `obj:im:${spaceOn(TEAM)}:r_1`,
-      'not an address',
-      '',
-    ]) {
+    for (const uri of [`space:${spaceOn(TEAM)}`, `obj:im:${spaceOn(TEAM)}:r_1`]) {
       expect(registry.forUri(uri).origin, uri).toBe(TEAM)
     }
     expect(registry.ownerOfUri('not an address')).toBeUndefined()
@@ -489,9 +483,8 @@ describe('connecting another platform', () => {
     expect(JSON.parse(keep.getItem(KEPT) ?? 'null')).toEqual([{ origin: THIRD }])
     // A notice it brought is marked nowhere it is not connected any more.
     const fromOss = page.items.find((one) => one.title === '于 oss.org')!
-    await registry.inboxMark('read', [fromOss.inbox_id])
-    expect(askedOn(asked, OSS, 'POST /inbox/read')).toHaveLength(0)
-    expect(askedOn(asked, TEAM, 'POST /inbox/read')).toHaveLength(1)
+    await expect(registry.inboxMark('read', [fromOss.inbox_id])).rejects.toThrow('unknown_notice')
+    expect(asked.filter((one) => one.path === '/inbox/read')).toHaveLength(0)
   })
 
   it('keeps the page’s own account, asked to or not', async () => {
@@ -568,13 +561,13 @@ describe('the inbox of every account', () => {
     const page = await registry.inbox()
     const fromOss = page.items.find((one) => one.title === '于 oss.org')!
     const fromTeam = page.items.find((one) => one.title === '于 team-a.com')!
-    await registry.inboxMark('read', [fromOss.inbox_id, fromTeam.inbox_id, 'in_nowhere_1'])
+    await expect(registry.inboxMark('read', ['in_nowhere_1'])).rejects.toThrow('unknown_notice')
+    await registry.inboxMark('read', [fromOss.inbox_id, fromTeam.inbox_id])
     expect(askedOn(asked, OSS, 'POST /inbox/read').map((one) => [one.token, one.body])).toEqual([
       [`tok@${OSS}`, { inbox_ids: [fromOss.inbox_id] }],
     ])
-    // A notice the page does not know where it came from is the page's own account's.
     expect(askedOn(asked, TEAM, 'POST /inbox/read').map((one) => one.body)).toEqual([
-      { inbox_ids: [fromTeam.inbox_id, 'in_nowhere_1'] },
+      { inbox_ids: [fromTeam.inbox_id] },
     ])
   })
 
@@ -629,6 +622,70 @@ describe('what is asked of the platform', () => {
     asked.filter((one) => `${one.method} ${one.path}` === what).map((one) => one.token)
   const on = (asked: Asked[], origin: string): Asked[] =>
     asked.filter((one) => one.origin === origin)
+
+  it('requires an explicit member session for ambiguous sends and decisions and never substitutes another after disconnect', async () => {
+    const id = spaceOn(TEAM)
+    const { registry, asked } = await openedOn([{ origin: OSS }], (one) =>
+      one.origin === OSS && one.path === '/me'
+        ? json({ ...meOn(OSS), spaces: meOn(TEAM).spaces })
+        : undefined,
+    )
+    await registry.refresh()
+    const client = new RoutedClient(registry)
+    const send = () => client.say(`obj:im:${id}:design`, 'hello')
+    const approve = () => client.run(`proposal:${id}:p1`, 'proposal.approve')
+    await expect(send()).rejects.toMatchObject({ code: 'choose_account' })
+    await expect(approve()).rejects.toMatchObject({ code: 'choose_account' })
+    await expect(client.say('obj:im:unknown:r', 'hello')).rejects.toMatchObject({
+      code: 'unresolved_space',
+    })
+    expect(went(asked, 'POST /actions')).toEqual([])
+    registry.select(id, registry.find(OSS)!)
+    await send()
+    await approve()
+    await registry.disconnect(OSS)
+    await expect(send()).rejects.toMatchObject({ code: 'choose_account' })
+    await expect(approve()).rejects.toMatchObject({ code: 'choose_account' })
+    expect(went(asked, 'POST /actions')).toEqual([`tok@${OSS}`, `tok@${OSS}`])
+  })
+
+  it('shows the first inbox before a slow host answers, and keeps colliding notice IDs separate', async () => {
+    let finish!: () => void
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const { registry, asked } = await openedOn([{ origin: OSS }], async (one) => {
+      if (one.path !== '/inbox') return
+      if (one.origin === OSS) await slow
+      const page = inboxOn(one.origin, 1)
+      page.items[0]!.inbox_id = 'shared'
+      return json(page)
+    })
+    await registry.refresh()
+    const pages: InboxPageView[] = []
+    const pending = registry.inbox({}, (page) => pages.push(page))
+    await vi.waitFor(() => expect(pages).toHaveLength(1))
+    expect(registry.source(pages[0]!.items[0]!)?.origin).toBe(TEAM)
+    finish()
+    const all = await pending
+    expect(all.items.map((item) => registry.source(item)?.origin)).toEqual([TEAM, OSS])
+    await expect(registry.inboxMark('read', ['shared'])).rejects.toThrow('unknown_notice')
+    expect(went(asked, 'POST /inbox/read')).toEqual([])
+  })
+
+  it('distinguishes a missing write acknowledgement from an unreadable history', async () => {
+    const { registry, asked } = await openedOn([], (one) => {
+      if (one.path === '/actions') throw new TypeError('connection lost')
+      return undefined
+    })
+    await registry.refresh()
+    const client = new RoutedClient(registry)
+    const room = `obj:im:${spaceOn(TEAM)}:design`
+    await expect(client.say(room, 'hello')).rejects.toMatchObject({ code: 'response_lost' })
+    await registry.refresh()
+    await expect(client.chat(room)).rejects.toMatchObject({ code: 'offline' })
+    expect(went(asked, 'POST /actions')).toHaveLength(2)
+  })
 
   it('is every account’s Spaces that the page says it is in, and the page’s own account', async () => {
     const { routed } = await connected()
@@ -701,14 +758,13 @@ describe('what is asked of the platform', () => {
   })
 
   it('gives the editor the session of the account that owns the document', async () => {
-    const { registry, routed } = await connected()
+    const { routed } = await connected()
     const own = routed.sessionOf(`obj:doc:${spaceOn(OSS)}:d_1`)
     expect(own.origin).toBe(OSS)
     expect(own.collabUrl()).toBe(`wss://${hostOf(OSS)}/ws/collab`)
     expect(await own.bearer.token()).toBe(`tok@${OSS}`)
-    // An address that names nothing is the page's own account's.
-    expect(routed.sessionOf('')).toBe(registry.home().client)
-    expect(routed.sessionOf('nonsense')).toBe(registry.home().client)
+    expect(() => routed.sessionOf('')).toThrow('unresolved_space')
+    expect(() => routed.sessionOf('nonsense')).toThrow('unresolved_space')
   })
 
   it('asks for cards on each platform, and answers them in the order they were given', async () => {

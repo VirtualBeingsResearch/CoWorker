@@ -250,7 +250,9 @@ function MoveOut({
 }
 
 function MoveIn() {
-  const { client, go, me } = useSurface()
+  const { client: platform, go, me, space, accounts } = useSurface()
+  // The destination that staged the bundle owns all following import steps, even before membership exists.
+  const [client] = useState(() => accounts?.inSpace(space?.space_id)?.client ?? platform)
   const [stage, setStage] = useState<'pick' | 'map' | 'done'>('pick')
   const [status, setStatus] = useState<ImportStatusView | null>(null)
   const [mapping, setMapping] = useState<Record<string, string>>({})

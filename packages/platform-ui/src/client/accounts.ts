@@ -186,7 +186,16 @@ export class ConnectedAccountRegistry {
   private readonly accounts: ConnectedAccount[] = []
   private readonly listeners = new Set<() => void>()
   /** The account each notice was brought from, so that a mark on it goes back there. */
-  private readonly ownerOf = new Map<string, ConnectedAccount>()
+  private readonly ownerOf = new Map<string, Set<ConnectedAccount>>()
+  // Only a membership read from this session can be selected. Never route by a notice's host hint.
+  private readonly choices = new Map<
+    string,
+    { account: ConnectedAccount; subject: string; node: string; explicit: boolean }
+  >()
+  private readonly sources = new WeakMap<
+    InboxItemView,
+    { account: ConnectedAccount; subject: string }
+  >()
   /** The accounts whose inbox could not be read the last time it was asked for. */
   unreadable: readonly Unreadable[] = []
   private list: readonly ConnectedAccount[] = []
@@ -234,6 +243,9 @@ export class ConnectedAccountRegistry {
   ): { bearer: Bearer; fetchImpl: typeof fetch } {
     const bearer: Bearer = {
       ...session.bearer,
+      get origin() {
+        return session.bearer.origin
+      },
       token: async () => {
         try {
           return await session.bearer.token()
@@ -335,7 +347,17 @@ export class ConnectedAccountRegistry {
     return this.reading
   }
 
-  private async read(account: ConnectedAccount): Promise<void> {
+  private readonly pending = new Map<ConnectedAccount, Promise<void>>()
+
+  private read(account: ConnectedAccount): Promise<void> {
+    const active = this.pending.get(account)
+    if (active) return active
+    const request = this.readIdentity(account).finally(() => this.pending.delete(account))
+    this.pending.set(account, request)
+    return request
+  }
+
+  private async readIdentity(account: ConnectedAccount): Promise<void> {
     try {
       account.me = await inTime(account.client.me(), READ_MS)
       account.state = 'live'
@@ -348,25 +370,72 @@ export class ConnectedAccountRegistry {
     this.tell()
   }
 
-  /** The account that is in a Space: the one that has read that it is. */
+  candidates(spaceId: string): ConnectedAccount[] {
+    return this.accounts.filter((account) => inSpace(account, spaceId))
+  }
+
+  select(spaceId: string, account: ConnectedAccount): void {
+    this.bind(spaceId, account, true)
+    this.tell()
+  }
+
+  private bind(spaceId: string, account: ConnectedAccount, explicit: boolean): void {
+    const membership = account.me?.spaces.find((one) => one.space_id === spaceId)
+    if (!this.accounts.includes(account) || !membership || !account.me || account.state !== 'live')
+      return
+    this.choices.set(spaceId, {
+      account,
+      subject: account.me.account.account_id,
+      node: membership.host_node_id,
+      explicit,
+    })
+  }
+
   inSpace(spaceId: string | null | undefined): ConnectedAccount | undefined {
-    return spaceId ? this.accounts.find((account) => inSpace(account, spaceId)) : undefined
+    if (!spaceId) return undefined
+    const choice = this.choices.get(spaceId)
+    const matches = this.candidates(spaceId)
+    if (!choice) return matches.length === 1 ? matches[0] : undefined
+    if (!choice.explicit && matches.length !== 1) return undefined
+    // A stale selection must not silently become the next account in the list.
+    return matches.find(
+      (one) =>
+        one === choice.account &&
+        one.me?.account.account_id === choice.subject &&
+        one.me.spaces.some(
+          (space) => space.space_id === spaceId && space.host_node_id === choice.node,
+        ),
+    )
   }
 
-  /** The account that owns an address, read off the Space the address names. */
   ownerOfUri(uri: string): ConnectedAccount | undefined {
-    const address = parseUri(uri)
-    return address ? this.inSpace(address.space_id) : undefined
+    return this.inSpace(parseUri(uri)?.space_id)
   }
 
-  /** The account to ask of a Space: the one in it, and otherwise the page's own. */
   forSpace(spaceId: string | null | undefined): ConnectedAccount {
-    return this.inSpace(spaceId) ?? this.home()
+    if (spaceId == null) return this.home()
+    const account = this.inSpace(spaceId)
+    if (!account) {
+      const code = this.candidates(spaceId).length ? 'choose_account' : 'unresolved_space'
+      throw new PlatformFailure(422, code, code)
+    }
+    if (account.state !== 'live')
+      throw account.failure ?? new PlatformFailure(0, 'offline', 'offline')
+    if (!this.choices.has(spaceId)) this.bind(spaceId, account, false)
+    return account
   }
 
-  /** The account to ask of an address. */
   forUri(uri: string): ConnectedAccount {
-    return this.ownerOfUri(uri) ?? this.home()
+    return this.forSpace(parseUri(uri)?.space_id ?? '')
+  }
+
+  source(item: InboxItemView): ConnectedAccount | undefined {
+    const source = this.sources.get(item)
+    return source &&
+      this.accounts.includes(source.account) &&
+      source.subject === source.account.me?.account.account_id
+      ? source.account
+      : undefined
   }
 
   /** Every account's Spaces, as one list; the page's own account's other things as they are. */
@@ -422,7 +491,7 @@ export class ConnectedAccountRegistry {
     if (!account || account === this.home()) return
     await account.session.signOut().catch(() => undefined)
     this.accounts.splice(this.accounts.indexOf(account), 1)
-    for (const [inbox, of] of this.ownerOf) if (of === account) this.ownerOf.delete(inbox)
+    for (const owners of this.ownerOf.values()) owners.delete(account)
     this.keep()
     this.tell()
   }
@@ -456,41 +525,43 @@ export class ConnectedAccountRegistry {
    * Every account's inbox at once, newest first. An account that could not be
    * read — or did not answer in time — is said of, and the rest are shown.
    */
-  async inbox(query: InboxQuery = {}): Promise<InboxPageView> {
-    const answers = await Promise.all(
-      this.accounts.map(
-        async (
-          account,
-        ): Promise<{ account: ConnectedAccount; page: InboxPageView } | Unreadable> => {
-          try {
-            // Who the account is on a platform it was not read on is read first, where it stands:
-            // what its notices name is asked of the account that owns it, and that is read off this.
-            if (!account.me && account.state !== 'expired') await this.read(account)
-            return { account, page: await inTime(account.client.inbox(query), INBOX_MS) }
-          } catch (error) {
-            return { account, failure: failureOf(error) }
-          }
-        },
-      ),
-    )
+  async inbox(
+    query: InboxQuery = {},
+    progress?: (page: InboxPageView) => void,
+  ): Promise<InboxPageView> {
     const unreadable: Unreadable[] = []
     const items: InboxItemView[] = []
     const unread = { total: 0, approval: 0, assign_mention: 0, invite_system: 0 }
-    for (const answer of answers) {
-      if ('failure' in answer) {
-        unreadable.push({ account: answer.account, failure: answer.failure })
-        continue
-      }
-      for (const item of answer.page.items) {
-        this.ownerOf.set(item.inbox_id, answer.account)
-        items.push(item)
-      }
-      for (const key of Object.keys(unread) as (keyof typeof unread)[])
-        unread[key] += answer.page.unread[key]
-    }
-    this.unreadable = unreadable
-    items.sort((a, b) => b.created_at.localeCompare(a.created_at))
-    return { items, unread }
+    const snapshot = () => ({
+      items: [...items].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+      unread: { ...unread },
+    })
+    await Promise.all(
+      this.accounts.map(async (account) => {
+        try {
+          if (!account.me && account.state !== 'expired') await this.read(account)
+          if (account.state === 'expired' || !account.me)
+            throw account.failure ?? new PlatformFailure(0, 'not_read', 'not_read')
+          const subject = account.me.account.account_id
+          const page = await inTime(account.client.inbox(query), INBOX_MS)
+          if (!this.accounts.includes(account) || account.me?.account.account_id !== subject) return
+          for (const item of page.items) {
+            this.sources.set(item, { account, subject })
+            const owners = this.ownerOf.get(item.inbox_id) ?? new Set<ConnectedAccount>()
+            owners.add(account)
+            this.ownerOf.set(item.inbox_id, owners)
+            items.push(item)
+          }
+          for (const key of Object.keys(unread) as (keyof typeof unread)[])
+            unread[key] += page.unread[key]
+          progress?.(snapshot())
+        } catch (error) {
+          unreadable.push({ account, failure: failureOf(error) })
+        }
+      }),
+    )
+    if (query.limit !== 1) this.unreadable = unreadable
+    return snapshot()
   }
 
   /**
@@ -499,9 +570,11 @@ export class ConnectedAccountRegistry {
    */
   async inboxMark(mark: 'read' | 'unread' | 'archive', ids?: string[]): Promise<void> {
     const asked = new Map<ConnectedAccount, string[]>()
-    if (ids?.length) {
+    if (ids) {
       for (const id of ids) {
-        const account = this.ownerOf.get(id) ?? this.home()
+        const owners = this.ownerOf.get(id)
+        if (owners?.size !== 1) throw new PlatformFailure(422, 'unknown_notice', 'unknown_notice')
+        const account = [...owners][0]!
         asked.set(account, [...(asked.get(account) ?? []), id])
       }
     } else for (const account of this.accounts) if (this.stands(account)) asked.set(account, [])
@@ -549,7 +622,7 @@ export class RoutedClient implements Platform {
     return this.current()
   }
 
-  me(): Promise<MeView> {
+  async me(): Promise<MeView> {
     return Promise.resolve(this.registry.me())
   }
 
@@ -557,27 +630,27 @@ export class RoutedClient implements Platform {
     return this.registry.forUri(uri).client
   }
 
-  revokeDevice(deviceId: string): Promise<void> {
+  async revokeDevice(deviceId: string): Promise<void> {
     return this.current().revokeDevice(deviceId)
   }
 
-  capabilities(): ReturnType<PlatformClient['capabilities']> {
+  async capabilities(): ReturnType<PlatformClient['capabilities']> {
     return this.current().capabilities()
   }
 
-  inbox(query: InboxQuery = {}): Promise<InboxPageView> {
+  async inbox(query: InboxQuery = {}): Promise<InboxPageView> {
     return this.registry.inbox(query)
   }
 
-  inboxMark(mark: 'read' | 'unread' | 'archive', ids?: string[]): Promise<void> {
+  async inboxMark(mark: 'read' | 'unread' | 'archive', ids?: string[]): Promise<void> {
     return this.registry.inboxMark(mark, ids)
   }
 
-  help(target: string): ReturnType<PlatformClient['help']> {
+  async help(target: string): ReturnType<PlatformClient['help']> {
     return this.registry.forUri(target).client.help(target)
   }
 
-  run<T = Record<string, unknown>>(
+  async run<T = Record<string, unknown>>(
     target: string,
     action: string,
     input?: Record<string, unknown>,
@@ -585,7 +658,7 @@ export class RoutedClient implements Platform {
     return this.registry.forUri(target).client.run<T>(target, action, input)
   }
 
-  govern(
+  async govern(
     spaceId: string,
     action: string,
     params: Record<string, unknown> = {},
@@ -593,27 +666,27 @@ export class RoutedClient implements Platform {
     return this.registry.forSpace(spaceId).client.govern(spaceId, action, params)
   }
 
-  tree(spaceId: string): ReturnType<PlatformClient['tree']> {
+  async tree(spaceId: string): ReturnType<PlatformClient['tree']> {
     return this.registry.forSpace(spaceId).client.tree(spaceId)
   }
 
-  search(spaceId: string, q: string, limit: number): ReturnType<PlatformClient['search']> {
+  async search(spaceId: string, q: string, limit: number): ReturnType<PlatformClient['search']> {
     return this.registry.forSpace(spaceId).client.search(spaceId, q, limit)
   }
 
-  projection(uri: string, include?: string[]): ReturnType<PlatformClient['projection']> {
+  async projection(uri: string, include?: string[]): ReturnType<PlatformClient['projection']> {
     return this.registry.forUri(uri).client.projection(uri, include)
   }
 
-  links(uri: string): ReturnType<PlatformClient['links']> {
+  async links(uri: string): ReturnType<PlatformClient['links']> {
     return this.registry.forUri(uri).client.links(uri)
   }
 
-  chat(uri: string, sinceSeq?: number, limit?: number): ReturnType<PlatformClient['chat']> {
+  async chat(uri: string, sinceSeq?: number, limit?: number): ReturnType<PlatformClient['chat']> {
     return this.registry.forUri(uri).client.chat(uri, sinceSeq, limit)
   }
 
-  say(uri: string, text: string): ReturnType<PlatformClient['say']> {
+  async say(uri: string, text: string): ReturnType<PlatformClient['say']> {
     return this.registry.forUri(uri).client.say(uri, text)
   }
 
@@ -636,13 +709,13 @@ export class RoutedClient implements Platform {
     return cards
   }
 
-  createSpace(
+  async createSpace(
     input: Parameters<PlatformClient['createSpace']>[0],
   ): ReturnType<PlatformClient['createSpace']> {
     return this.current().createSpace(input)
   }
 
-  upload(
+  async upload(
     spaceId: string,
     file: Parameters<PlatformClient['upload']>[1],
     bytes: Blob | ArrayBuffer,
@@ -654,57 +727,57 @@ export class RoutedClient implements Platform {
     return this.registry.forSpace(spaceId).client.fileUrl(spaceId, nodeId)
   }
 
-  fetchFile(spaceId: string, nodeId: string): ReturnType<PlatformClient['fetchFile']> {
+  async fetchFile(spaceId: string, nodeId: string): ReturnType<PlatformClient['fetchFile']> {
     return this.registry.forSpace(spaceId).client.fetchFile(spaceId, nodeId)
   }
 
-  exportBundle(spaceId: string): ReturnType<PlatformClient['exportBundle']> {
+  async exportBundle(spaceId: string): ReturnType<PlatformClient['exportBundle']> {
     return this.registry.forSpace(spaceId).client.exportBundle(spaceId)
   }
 
-  importBundle(bytes: Blob | ArrayBuffer): ReturnType<PlatformClient['importBundle']> {
+  async importBundle(bytes: Blob | ArrayBuffer): ReturnType<PlatformClient['importBundle']> {
     return this.current().importBundle(bytes)
   }
 
-  importStatus(spaceId: string): ReturnType<PlatformClient['importStatus']> {
+  async importStatus(spaceId: string): ReturnType<PlatformClient['importStatus']> {
     return this.registry.forSpace(spaceId).client.importStatus(spaceId)
   }
 
-  importCommit(
+  async importCommit(
     spaceId: string,
     accounts: Record<string, string>,
   ): ReturnType<PlatformClient['importCommit']> {
     return this.registry.forSpace(spaceId).client.importCommit(spaceId, accounts)
   }
 
-  importActivate(spaceId: string): ReturnType<PlatformClient['importActivate']> {
+  async importActivate(spaceId: string): ReturnType<PlatformClient['importActivate']> {
     return this.registry.forSpace(spaceId).client.importActivate(spaceId)
   }
 
-  importDiscard(spaceId: string): ReturnType<PlatformClient['importDiscard']> {
+  async importDiscard(spaceId: string): ReturnType<PlatformClient['importDiscard']> {
     return this.registry.forSpace(spaceId).client.importDiscard(spaceId)
   }
 
-  migration(spaceId: string): ReturnType<PlatformClient['migration']> {
+  async migration(spaceId: string): ReturnType<PlatformClient['migration']> {
     return this.registry.forSpace(spaceId).client.migration(spaceId)
   }
 
-  migrationComplete(
+  async migrationComplete(
     spaceId: string,
     receipt: Record<string, unknown>,
   ): ReturnType<PlatformClient['migrationComplete']> {
     return this.registry.forSpace(spaceId).client.migrationComplete(spaceId, receipt)
   }
 
-  migrationCancel(spaceId: string): ReturnType<PlatformClient['migrationCancel']> {
+  async migrationCancel(spaceId: string): ReturnType<PlatformClient['migrationCancel']> {
     return this.registry.forSpace(spaceId).client.migrationCancel(spaceId)
   }
 
-  fetch(method: string, path: string, ask: Ask = {}): Promise<Response> {
+  async fetch(method: string, path: string, ask: Ask = {}): Promise<Response> {
     return this.of(path, ask).fetch(method, path, ask)
   }
 
-  call<T>(method: string, path: string, ask: Ask = {}): Promise<T> {
+  async call<T>(method: string, path: string, ask: Ask = {}): Promise<T> {
     return this.of(path, ask).call<T>(method, path, ask)
   }
 }

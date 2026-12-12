@@ -35,7 +35,7 @@ const cardsText = (blocks: ReturnType<typeof blocksOf>): string =>
     .join('\n\n')
 
 export function Doc({ uri }: { uri: string }) {
-  const { client, space, me, showDrawer, go } = useSurface()
+  const { client, space, me, go } = useSurface()
   const spaceId = space?.space_id ?? ''
   const doc = useLoad(spaceId, `doc:${uri}`, () => client.run<ProjectionView>(uri, 'doc.read'))
   const help = useLoad(spaceId, `help:${uri}`, () => client.help(uri))
@@ -112,6 +112,8 @@ export function Doc({ uri }: { uri: string }) {
   // Read again when the account's rights have been read: what it may say is not known before then.
   const canComment = can('doc.comment')
   const canResolve = can('doc.comment.resolve')
+  const incoming = useMemo(() => edges.filter((edge) => edge.direction === 'in'), [edges])
+  const outgoing = edges.filter((edge) => edge.direction === 'out')
   const discussion = useMemo(
     () => (
       <Discussion
@@ -132,25 +134,20 @@ export function Doc({ uri }: { uri: string }) {
     useMemo(
       () => ({
         backrefs: {
-          label: tr('platform.ui.drawer.backrefs', { n: edges.length }),
+          label: tr('platform.ui.drawer.backrefs', { n: incoming.length }),
           body: (
             <div className="pw-stack">
-              <ObjectCards uris={edges.map((edge) => edge.other_uri)} compact />
-              {edges.length === 0 && <Empty title={tr('platform.ui.doc.noBackrefs')} />}
+              <ObjectCards uris={incoming.map((edge) => edge.other_uri)} compact />
+              {incoming.length === 0 && <Empty title={tr('platform.ui.doc.noBackrefs')} />}
             </div>
           ),
         },
         discussion: {
-          label: tr('platform.ui.drawer.discussion', { n: waiting.length }),
-          body: (
-            <div className="pw-stack">
-              {waiting.length > 0 && <Markdown text={cardsText(cards)} deciding={deciding} />}
-              {discussion}
-            </div>
-          ),
+          label: tr('platform.ui.work.discussionTab'),
+          body: discussion,
         },
       }),
-      [edges, waiting.length, cards, deciding, discussion],
+      [incoming, discussion],
     ),
   )
 
@@ -242,29 +239,12 @@ export function Doc({ uri }: { uri: string }) {
               <Markdown text={cardsText(cards)} deciding={deciding} />
             )}
           </section>
-          {edges.length > 0 && (
+          {outgoing.length > 0 && (
             <section className="pw-section" aria-label={tr('platform.ui.doc.linked')}>
               <h2 className="pw-section-title">{tr('platform.ui.doc.linked')}</h2>
-              <ObjectCards uris={edges.map((edge) => edge.other_uri)} />
+              <ObjectCards uris={outgoing.map((edge) => edge.other_uri)} />
             </section>
           )}
-          <section
-            className="pw-section"
-            aria-label={tr('platform.ui.drawer.discussion', { n: '' }).trim()}
-          >
-            <h2 className="pw-section-title">
-              {tr('platform.ui.drawer.discussion', { n: '' }).trimEnd()}
-              <button
-                type="button"
-                className="pw-link-button"
-                data-pw-open-drawer
-                onClick={() => showDrawer('discussion')}
-              >
-                {tr('platform.ui.common.openDrawer')}
-              </button>
-            </h2>
-            {discussion}
-          </section>
         </>
       )}
       {failure && (

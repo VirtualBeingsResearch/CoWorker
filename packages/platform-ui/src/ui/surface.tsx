@@ -116,7 +116,11 @@ export interface DrawerOffer {
   discussion?: DrawerPanel
 }
 
+export type SettingsTab = 'profile' | 'devices' | 'security' | 'moves'
+
 export interface SurfaceValue {
+  settingsTab: SettingsTab
+  setSettingsTab: (tab: SettingsTab) => void
   readonly mode: 'web' | 'desktop'
   /** What is asked of the platform. Where the page is connected as several accounts, the one that owns what is asked answers. */
   readonly client: Platform
@@ -232,6 +236,7 @@ export function SurfaceProvider({
     open: false,
   })
   const [dismissed, setDismissed] = useState(0)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('profile')
   const [menuOpen, setMenuOpen] = useState(false)
   // The third says what is read when the page is first drawn as markup, before anything is subscribed.
   const reading = useSyncExternalStore(subscribeLocale, getLocale, getLocale)
@@ -244,11 +249,19 @@ export function SurfaceProvider({
   // What is asked of "the platform" is answered by the account that owns it, where there are several.
   const routed = useMemo(() => (accounts ? new RoutedClient(accounts) : null), [accounts])
   const client: Platform = routed ?? given
-  const me = useMemo(
-    () => (accounts && accounts.home().me ? accounts.me() : givenMe),
+  const directory = useMemo(
+    () =>
+      accounts
+        ? {
+            ...(accounts.home().me ?? givenMe),
+            spaces: connected.flatMap(
+              (one) => one.me?.spaces ?? (one === accounts.home() ? givenMe.spaces : []),
+            ),
+          }
+        : givenMe,
     [accounts, connected, givenMe],
   )
-  const first = me.spaces.find((space) => !space.moving)?.space_id
+  const first = directory.spaces.find((space) => !space.moving)?.space_id
   const [place, setPlace] = useState<Place>(() =>
     address
       ? placeOfHash(address.read())
@@ -333,20 +346,29 @@ export function SurfaceProvider({
   const lastSpace = useRef<string | undefined>(first)
   if (place.space_id) lastSpace.current = place.space_id
   const spaceId = place.space_id ?? lastSpace.current
-  const space = useMemo(
-    () => me.spaces.find((one) => one.space_id === spaceId) ?? null,
-    [me.spaces, spaceId],
+  const owner = accounts?.inSpace(spaceId)
+  const space =
+    (accounts ? owner?.me : directory)?.spaces.find((one) => one.space_id === spaceId) ?? null
+  const me = useMemo(
+    () => (owner?.me ? { ...owner.me, spaces: directory.spaces } : directory),
+    [owner, directory],
   )
+  const contextKey = JSON.stringify([
+    owner?.id,
+    me.account.account_id,
+    spaceId,
+    space?.host_node_id,
+  ])
   // What names no Space is asked of the account that is in the one being shown.
   if (routed) routed.show(place.space_id)
 
   // The page is told of the Space it is in, and of nothing else — by the account that is in it.
   useEffect(() => {
     // With one account it is that one's channel, wherever the person is.
-    const owner = accounts ? accounts.inSpace(place.space_id)?.id : 'page'
+    const subscribed = accounts ? accounts.inSpace(place.space_id)?.id : 'page'
     for (const [id, { channel }] of channels)
-      channel.setSpaces(id === owner ? [place.space_id ?? ''] : [])
-  }, [accounts, channels, place.space_id])
+      channel.setSpaces(id === subscribed ? [place.space_id ?? ''] : [])
+  }, [accounts, channels, place.space_id, owner])
 
   const go = useCallback(
     (next: Place) => {
@@ -372,12 +394,14 @@ export function SurfaceProvider({
       // while another answered, and is the answer only where not one of them did.
       type Answer = { found: Found[] } | { refused: unknown }
       return Promise.all(
-        me.spaces.map((space) =>
-          client.search(space.space_id, q, SEARCH_EACH).then<Answer, Answer>(
-            (answer) => ({ found: answer.hits.map((hit) => ({ space, hit })) }),
-            (refused: unknown) => ({ refused }),
+        me.spaces
+          .filter((one) => !accounts || accounts.inSpace(one.space_id)?.me?.spaces.includes(one))
+          .map((space) =>
+            client.search(space.space_id, q, SEARCH_EACH).then<Answer, Answer>(
+              (answer) => ({ found: answer.hits.map((hit) => ({ space, hit })) }),
+              (refused: unknown) => ({ refused }),
+            ),
           ),
-        ),
       ).then((answers) => {
         const found = answers.flatMap((answer) => ('found' in answer ? answer.found : []))
         const refused = answers.filter(
@@ -387,13 +411,13 @@ export function SurfaceProvider({
         return found
       })
     },
-    [client, me.spaces],
+    [client, me.spaces, accounts],
   )
 
   const learn = useCallback(
     (inSpace: string, accountIds: string[]) => {
       const unknown = [...new Set(accountIds)].filter(
-        (id) => id && !names.has(id) && id !== me.account.account_id,
+        (id) => id && !names.has(contextKey + id) && id !== me.account.account_id,
       )
       if (!unknown.length) return
       void (ready ?? Promise.resolve())
@@ -405,28 +429,37 @@ export function SurfaceProvider({
         .then((answer) =>
           setNames((before) => {
             const next = new Map(before)
-            for (const account of answer.accounts) next.set(account.account_id, account)
+            for (const account of answer.accounts)
+              next.set(contextKey + account.account_id, account)
             return next
           }),
         )
         .catch(() => undefined)
     },
-    [client, me.account.account_id, names, ready],
+    [client, me.account.account_id, names, ready, contextKey],
   )
 
   const nameOf = useCallback(
     (accountId: string | null | undefined): string => {
       if (!accountId) return ''
       if (accountId === me.account.account_id) return me.account.display_name
-      const said = names.get(accountId)
+      const said = names.get(contextKey + accountId)
       if (said) return said.display_name || said.handle
       // Not named yet: the id's last letters, which tell two apart and nothing else.
       return `…${accountId.slice(-6)}`
     },
-    [me.account, names],
+    [me.account, names, contextKey],
   )
 
+  const route = JSON.stringify([place.view, place.uri, place.node_id, contextKey])
+  useEffect(() => {
+    setDrawer({ tab: place.view === 'doc' ? 'discussion' : 'backrefs', open: false })
+    setMenuOpen(false)
+  }, [route])
+
   const value: SurfaceValue = {
+    settingsTab,
+    setSettingsTab,
     mode,
     client,
     accounts,
@@ -454,7 +487,7 @@ export function SurfaceProvider({
     call,
     leaveCall: onLeaveCall ?? null,
     openConversations,
-    openRoom,
+    openRoom: owner?.source === 'remote' ? undefined : openRoom,
     session,
     openNodeSettings,
     dismiss: () => setDismissed((count) => count + 1),
@@ -482,7 +515,7 @@ export type Loaded<T> =
 export function useLoad<T>(
   scope: string,
   key: string,
-  load: () => Promise<T>,
+  load: (progress: (data: T) => void) => Promise<T>,
 ): Loaded<T> & { again: () => void } {
   const { versions, ready } = useSurface()
   const count = (): number => versions.get(scope)
@@ -491,6 +524,7 @@ export function useLoad<T>(
   latest.current = load
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<{ key: string; loaded: Loaded<T> } | null>(null)
+  key = `${scope}\u0000${key}`
   const at = `${key}\u0000${version}\u0000${attempt}`
   // What was read before stays on the page until what is read now has come: to
   // be told that something changed is never to have the page go blank.
@@ -498,12 +532,14 @@ export function useLoad<T>(
 
   useEffect(() => {
     let live = true
-    // Nothing is asked before every account is read once, where there are
-    // several: what is asked is answered by the account that owns it.
-    void (ready ?? Promise.resolve()).then(() => {
+    // Space routes need the full directory. Inbox reads are already scoped to each session.
+    void (scope === 'inbox' ? Promise.resolve() : (ready ?? Promise.resolve())).then(() => {
       if (!live) return
-      latest
-        .current()
+      const progress = (data: T) => {
+        if (live) setState({ key, loaded: { status: 'ready', data } })
+      }
+      Promise.resolve()
+        .then(() => latest.current(progress))
         .then(
           (data): Loaded<T> => ({ status: 'ready', data }),
           (error: unknown): Loaded<T> => ({ status: 'failed', failure: failureOf(error) }),
@@ -517,7 +553,8 @@ export function useLoad<T>(
     }
   }, [at, ready])
 
-  return { ...shown, again: () => setAttempt((count) => count + 1) }
+  const again = useCallback(() => setAttempt((count) => count + 1), [])
+  return { ...shown, again }
 }
 
 /** Asks for the names of the accounts a page shows, and says them as they come. */

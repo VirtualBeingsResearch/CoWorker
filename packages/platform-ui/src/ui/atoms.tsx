@@ -122,6 +122,22 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 
 /** What could not be shown, and why — in the one way the page has for each reason. */
 export function Failure({ failure, again }: { failure: PlatformFailure; again?: () => void }) {
+  if (failure.code === 'response_lost')
+    return (
+      <p className="pw-error" role="alert">
+        {tr('platform.ui.context.unknown')}
+      </p>
+    )
+  if (failure.code === 'unresolved_space' || failure.code === 'choose_account')
+    return (
+      <Empty
+        title={tr(
+          failure.code === 'choose_account'
+            ? 'platform.ui.context.ambiguous'
+            : 'platform.ui.context.unresolved',
+        )}
+      />
+    )
   switch (failure.kind) {
     case 'offline':
       return (
@@ -230,15 +246,17 @@ export function Dialog({
   footer?: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const onClose = useRef(close)
+  onClose.current = close
   const label = useId()
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     const box = ref.current
-    box?.focus()
+    if (!box?.contains(document.activeElement)) box?.focus()
     const kept = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation()
-        close()
+        onClose.current()
       }
       if (event.key !== 'Tab' || !box) return
       const focusable = box.querySelectorAll<HTMLElement>(
@@ -260,7 +278,7 @@ export function Dialog({
       document.removeEventListener('keydown', kept, true)
       before?.focus?.()
     }
-  }, [close])
+  }, [])
   return (
     <div
       className="pw-overlay"

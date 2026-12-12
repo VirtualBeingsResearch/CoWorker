@@ -394,6 +394,8 @@ describe.skipIf(!ready())('the interface in a browser', () => {
         async () => {
           await page.locator('[data-pw-tool="settings"]').click()
           await settle(page, 'settings')
+          await page.locator('[data-pw-back]').click()
+          await settle(page, 'overview')
         },
       ],
       ['room', () => byRow(page, 'room', '设计评审')],
@@ -462,6 +464,60 @@ describe.skipIf(!ready())('the interface in a browser', () => {
     await page.locator('[data-pw-room-elsewhere]').click()
     expect((await handed(page)).room).toBe(`obj:im:${space()}:design`)
   }, 60_000)
+
+  it('creates work and a document suggestion from chat, and keeps a draft when acknowledgement is lost', async () => {
+    const title = '从聊天摘录到规范'
+    const doc = await freshDoc(title, '原始段落。')
+    const page = await open(
+      shown.owner,
+      hashOf.room(space(), 'design'),
+      'zh-CN',
+      DESK,
+      {},
+      shown,
+      (status) => status === 0,
+    )
+    const box = page.locator('[data-pw-chat-text]')
+    const words = '核对引用归属，再向协作者确认。'
+    await box.fill(words)
+    await box.press('Enter')
+    await watching(box).toHaveValue('')
+    const row = page.locator('[data-pw-chat-seq]').filter({ hasText: words })
+    await row.hover()
+    await row.getByRole('button', { name: '摘录到文档' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: title, exact: true }).click()
+    await watching(page.getByRole('dialog')).toHaveCount(0)
+    const suggestions = await run(shown.owner, doc, 'doc.suggestion.list', { status: 'open' })
+    expect(suggestions['suggestions']).toMatchObject([{ linked_uri: `obj:im:${space()}:design` }])
+    await row.hover()
+    await row.getByRole('button', { name: '转为工作项' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Core', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '创建', exact: true }).click()
+    await settle(page, 'work')
+    await watching(page.locator('.pw-item-head')).toContainText(words)
+    await watching(cardOf(page, `obj:im:${space()}:design`)).toHaveCount(1)
+
+    await byRow(page, 'room', '设计评审')
+    await page.route('**/platform/v1/actions', async (route) => {
+      const request = route.request()
+      if (request.method() === 'POST' && (request.postDataJSON() as Word)['action'] === 'im.send') {
+        const accepted = await route.fetch()
+        expect(accepted.ok()).toBe(true)
+        await route.abort('connectionreset')
+      } else await route.continue()
+    })
+    await box.fill('先核对结果，不重发。')
+    await box.press('Enter')
+    await watching(page.locator('.pw-chat-say [role="alert"]')).toContainText('结果未知')
+    await watching(box).toHaveValue('先核对结果，不重发。')
+    await watching(page.locator('[data-pw-chat-send]')).toBeDisabled()
+    expect(
+      shown.host.host.rooms
+        .peek('design', shown.node, shown.owner.account_id)
+        ?.messages.filter((message) => message.content === '先核对结果，不重发。'),
+    ).toHaveLength(1)
+    await page.context().close()
+  }, 60000)
 
   it('gives a chat it cannot read to the panel that shows chats, by its address', async () => {
     // A host that keeps no plain words of its chats, as one whose chats are sealed end to end is: the page has nothing to show.
@@ -615,8 +671,10 @@ describe.skipIf(!ready())('the interface in a browser', () => {
       for (const [kind, look] of see) {
         await look(page)
         await settle(page, kind)
-        // The drawer is not there until it is asked for.
-        expect(await page.locator('.pw-drawer').count()).toBe(0)
+        // A wide reading surface opens the context panel; the board keeps every lane available.
+        await watching(page.locator('.pw-drawer')).toHaveCount(
+          size !== PHONE && kind !== 'board' ? 1 : 0,
+        )
         expect(await fits(page), `${kind} at ${size.width}`).toBe(true)
       }
       if (size === PHONE) {
@@ -944,10 +1002,21 @@ describe.skipIf(!ready())('the interface in a browser', () => {
 
   it('brings the notices together, reads them as read, and decides one (TC-UI-08)', async () => {
     const made = await freshWork('等一个人点头')
+    const doc = await freshDoc('发布核对清单', '先核对构建产物。')
+    const block = await blockBefore(doc, '先核对构建产物。')
+    await run(shown.peer, doc, 'doc.patch_blocks', {
+      mode: 'suggestion',
+      ops: [{ op: 'replace', block_id: block.id, markdown: '先核对构建产物和签名。' }],
+    })
+    const suggestions = await run(shown.peer, doc, 'doc.suggestion.list', { status: 'open' })
+    const suggestionId = said((suggestions['suggestions'] as Word[])[0]!, 'suggestion_id')
     const proposal = await run(shown.peer, made.uri, 'proposal.create', {
       title: '把这件事挪到待办',
       summary: '可以先排进去。',
-      actions: [{ type: 'work.transition', item_uri: made.uri, status: 'todo' }],
+      actions: [
+        { type: 'work.transition', item_uri: made.uri, status: 'todo' },
+        { type: 'doc.accept_suggestion', suggestion_id: suggestionId },
+      ],
       reviewer_ids: [shown.owner.account_id],
     })
     const proposalUri = `proposal:${space()}:${said(proposal, 'proposal_id')}`
@@ -987,10 +1056,15 @@ describe.skipIf(!ready())('the interface in a browser', () => {
     await watching(notice).toHaveAttribute('data-pw-read', 'true', IN_A_MOMENT)
     await watching(badge).toHaveText(String(before - 1), IN_A_MOMENT)
     expect(await unread()).toBe(before - 1)
+    await watching(page.locator('[data-pw-preview] [data-pw-diff="add"]')).toContainText(
+      '先核对构建产物和签名。',
+    )
     // Decided from the preview: the proposal is closed, and the work has moved.
     await page.locator('[data-pw-decision="approve"]').click()
     await expect.poll(() => statusOf(made.uri), IN_A_MOMENT).toBe('todo')
     await watching(page.locator('[data-pw-preview]')).toHaveCount(0, IN_A_MOMENT)
+    const result = await run(shown.owner, doc, 'doc.suggestion.list', { status: 'accepted' })
+    expect(result['suggestions']).toMatchObject([{ suggestion_id: suggestionId }])
     await picture(page, '08-inbox')
   }, 90_000)
 
@@ -1337,7 +1411,12 @@ describe.skipIf(!ready())('the interface in a browser', () => {
         IN_A_MOMENT,
       )
       // A page of that Space is written with that platform's session.
+      const fold = page.locator('[data-pw-group="doc"]')
+      await fold.click()
+      await watching(page.locator('.pw-tree-row', { hasText: '发布清单' })).toHaveCount(0)
+      await fold.click()
       await byRow(page, 'doc', '发布清单')
+      await watching(page.locator('.pw-tree-row[aria-current="page"]')).toHaveCount(1)
       await live(page)
       // …and the page's own host's Space is where it was.
       await page.locator('.pw-switch').click()
@@ -1388,6 +1467,101 @@ describe.skipIf(!ready())('the interface in a browser', () => {
       expect(await unreadHere()).toBe(here)
       await picture(page, '14-two-inboxes')
     }, 90_000)
+
+    it('sends and reviews on the selected remote host, not through the page account', async () => {
+      const on = there()
+      const node = on.host.node_id
+      const room = 'release-chat'
+      await on.node.governSpace(actorOf(otherOwner), otherSpaceId, 'space.room.create', {
+        room_id: room,
+        host_node_id: node,
+        kind: 'group',
+        name: '发布讨论',
+        access_tags: [],
+        tag_match_mode: 'any',
+      })
+      await on.host.rooms.create({
+        kind: 'group',
+        room_id: room,
+        name: '发布讨论',
+        actor: otherOwner.account_id,
+        parent_space: { room_id: otherSpaceId, host_node_id: node },
+      })
+      const project = await on.run(otherOwner, `space:${otherSpaceId}`, 'space.project.create', {
+        project_key: 'ship',
+        name: 'Ship',
+      })
+      const made = await on.run(otherPeer, said(project, 'uri'), 'work.create', {
+        title: '审核发布流程',
+        type: 'task',
+        priority: 'p2',
+      })
+      const uri = said(made, 'uri')
+      const proposal = await on.run(otherPeer, uri, 'proposal.create', {
+        title: '批准发布排期',
+        actions: [{ type: 'work.transition', item_uri: uri, status: 'todo' }],
+        reviewer_ids: [otherOwner.account_id],
+      })
+      const page = await connected(hashOf.room(otherSpaceId, room), await keptOn())
+      const writes: string[] = []
+      page.on('request', (req) => {
+        if (req.method() !== 'POST' || !req.url().endsWith('/platform/v1/actions')) return
+        const action = (req.postDataJSON() as Word)['action']
+        if (action === 'im.send' || action === 'proposal.approve')
+          writes.push(`${new URL(req.url()).origin}:${action}`)
+      })
+      await settle(page, 'room')
+      await watching(page.locator('[data-pw-actor]')).toHaveAttribute(
+        'data-pw-actor',
+        otherOwner.account_id,
+      )
+      await watching(page.locator('[data-pw-room-elsewhere]')).toHaveCount(0)
+      await page.locator('[data-pw-insert]').click()
+      await page.getByRole('dialog').getByText('发布清单').click()
+      const box = page.locator('[data-pw-chat-text]')
+      const draft = await box.inputValue()
+      expect(draft).toContain(`obj:doc:${otherSpaceId}:`)
+      await box.press('Enter')
+      await watching(
+        page.locator('.pw-drawer [data-pw-uri]').filter({ hasText: '发布清单' }),
+      ).toHaveCount(1)
+      await watching(box).toHaveValue('')
+      expect(on.host.rooms.peek(room, node, otherOwner.account_id)?.messages.at(-1)).toMatchObject({
+        speaker_actor: otherOwner.account_id,
+        content: draft,
+      })
+      await page.locator('[data-pw-tool="inbox"]').click()
+      await page.locator('[data-pw-inbox-account]').selectOption(thereAt())
+      const list = (
+        await on.call('GET', '/platform/v1/inbox?limit=200', { token: await on.token(otherOwner) })
+      ).body as Word
+      const notice = (list['items'] as Word[]).find(
+        (one) =>
+          (one['payload'] as Word)?.['proposal_uri'] ===
+          `proposal:${otherSpaceId}:${said(proposal, 'proposal_id')}`,
+      )
+      await page
+        .locator(`[data-pw-inbox-id="${said(notice ?? {}, 'inbox_id')}"] .pw-notice-body`)
+        .click()
+      await watching(page.locator('[data-pw-reviewer]')).toHaveAttribute(
+        'data-pw-reviewer',
+        otherOwner.account_id,
+      )
+      await watching(page.locator('[data-pw-change-preview]')).toContainText('待办')
+      await page.locator('[data-pw-decision="approve"]').click()
+      await expect
+        .poll(
+          async () =>
+            said((await on.run(otherOwner, uri, 'work.read'))['frontmatter'] as Word, 'status'),
+          IN_A_MOMENT,
+        )
+        .toBe('todo')
+      expect(writes).toEqual([`${thereAt()}:im.send`, `${thereAt()}:proposal.approve`])
+      await page.locator('[data-pw-tool="settings"]').click()
+      await page.locator('[data-pw-settings-account]').selectOption(thereAt())
+      await watching(page.locator('.pw-profile')).toContainText(otherOwner.home_domain)
+      await picture(page, '16-remote-account')
+    }, 90000)
 
     it('says of an account whose session runs out while the page is open, keeps its Spaces from being gone to, and signs it in again from its own platform', async () => {
       // A token with three seconds to stand, and nothing to renew it with.

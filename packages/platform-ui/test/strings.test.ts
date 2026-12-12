@@ -74,10 +74,14 @@ describe('saying a word', () => {
     setLocale('zh-CN')
     expect(getLocale()).toBe('zh-CN')
     expect(tr('platform.ui.nav.inbox')).toBe('统一收件箱')
+    expect(tr('platform.ui.context.allAccounts', { n: 2 })).toBe('全部账号（2）')
+    expect(tr('platform.ui.context.unknown')).toContain('结果未知')
     expect(tr('platform.ui.title')).toBe('搭档协作空间')
     setLocale('en')
     expect(getLocale()).toBe('en')
     expect(tr('platform.ui.nav.inbox')).toBe('Inbox')
+    expect(tr('platform.ui.context.allAccounts', { n: 2 })).toBe('All accounts (2)')
+    expect(tr('platform.ui.context.unknown')).toContain('Check the result')
   })
 
   it('falls back to the interface’s own language for a word the language being read has not', () => {
