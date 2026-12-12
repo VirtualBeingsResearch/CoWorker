@@ -387,18 +387,8 @@ export function SidebarIcon(props: IconProps) {
 export function ReadIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <path
-        d="M1.5 8.5L4.3 11.2L9.5 5.2"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        {...round}
-      />
-      <path
-        d="M7.3 9.3L8.8 11.2L14.5 5.2"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        {...round}
-      />
+      <path d="M1.5 8.5L4.3 11.2L9.5 5.2" stroke="currentColor" strokeWidth="1.4" {...round} />
+      <path d="M7.3 9.3L8.8 11.2L14.5 5.2" stroke="currentColor" strokeWidth="1.4" {...round} />
     </Icon>
   )
 }
@@ -460,12 +450,7 @@ export function ClockIcon(props: IconProps) {
   return (
     <Icon {...props}>
       <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1" />
-      <path
-        d="M8 4L8 8.5L11 10"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
+      <path d="M8 4L8 8.5L11 10" stroke="currentColor" strokeWidth="1" {...round} />
     </Icon>
   )
 }
@@ -517,12 +502,7 @@ export function BoxIcon(props: IconProps) {
         strokeWidth="1.4"
         {...round}
       />
-      <path
-        d="M3 6L7.83095 8.5145"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
+      <path d="M3 6L7.83095 8.5145" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
       <path
         d="M13.5 6L7.23502 9.97885"
         stroke="currentColor"

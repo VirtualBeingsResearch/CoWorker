@@ -144,32 +144,32 @@ export function DshPlatform({
     )
   return (
     <div className="pw-slot">
-    <div className="pw pw-opening" data-pw-mode="desktop">
-      {failure ? (
-        <Failure
-          failure={failure}
-          again={() => {
-            setFailure(null)
-            setAttempt((count) => count + 1)
-          }}
-        />
-      ) : unavailable ? (
-        <Failure
-          failure={
-            new PlatformFailure(503, 'platform_unavailable', tr('platform.ui.start.unavailable'))
-          }
-          again={() => {
-            setUnavailable(false)
-            setAttempt((count) => count + 1)
-          }}
-        />
-      ) : (
-        <Skeleton rows={5} />
-      )}
-      <span className="pw-visually-hidden" role="status">
-        {tr('platform.ui.start.opening')}
-      </span>
-    </div>
+      <div className="pw pw-opening" data-pw-mode="desktop">
+        {failure ? (
+          <Failure
+            failure={failure}
+            again={() => {
+              setFailure(null)
+              setAttempt((count) => count + 1)
+            }}
+          />
+        ) : unavailable ? (
+          <Failure
+            failure={
+              new PlatformFailure(503, 'platform_unavailable', tr('platform.ui.start.unavailable'))
+            }
+            again={() => {
+              setUnavailable(false)
+              setAttempt((count) => count + 1)
+            }}
+          />
+        ) : (
+          <Skeleton rows={5} />
+        )}
+        <span className="pw-visually-hidden" role="status">
+          {tr('platform.ui.start.opening')}
+        </span>
+      </div>
     </div>
   )
 }

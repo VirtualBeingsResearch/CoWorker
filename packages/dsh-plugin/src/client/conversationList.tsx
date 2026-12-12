@@ -61,7 +61,10 @@ export function ConversationAvatar({ kind, title }: Pick<ConversationRow, 'kind'
     ? (Array.from(title.trim())[0]?.toUpperCase() ?? '•')
     : kindSymbols.space
   return (
-    <span className={`cwi-avatar cwi-avatar-${privateChat ? 'direct' : 'space'}`} aria-hidden="true">
+    <span
+      className={`cwi-avatar cwi-avatar-${privateChat ? 'direct' : 'space'}`}
+      aria-hidden="true"
+    >
       {symbol}
     </span>
   )
@@ -239,7 +242,9 @@ export function ConversationList({
                   return (
                     <li key={key} className="cwi-space-section">
                       <div className="cwi-section-head" id={sectionId}>
-                        <span className="cwi-section-title">{t(`conversations.sections.${key}`)}</span>
+                        <span className="cwi-section-title">
+                          {t(`conversations.sections.${key}`)}
+                        </span>
                         <button
                           type="button"
                           className="cwi-section-add"

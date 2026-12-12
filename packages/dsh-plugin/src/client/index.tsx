@@ -53,12 +53,7 @@ import {
   type RoomsPanelProps,
 } from './rooms/index.js'
 import { RoomInfoPanel } from './rooms/infoPanel.js'
-import {
-  keyOf,
-  type MigrationAttempt,
-  type RoomAction,
-  type RoomOutcome,
-} from './rooms/types.js'
+import { keyOf, type MigrationAttempt, type RoomAction, type RoomOutcome } from './rooms/types.js'
 import { projectInbox } from './inboxProjection.js'
 import { SpaceAccessBanner } from './rooms/inbox.js'
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
@@ -931,12 +926,12 @@ function ImWorkspace({
     const target = { host_node_id: infoRoom.host_node_id, room_id: infoRoom.room_id }
     const signal = new AbortController().signal
     infoAction = (name, params = {}) =>
-      api.invoke<RoomOutcome>('roomAction', { ...target, action: name, params }, signal).then(
-        (result) => {
+      api
+        .invoke<RoomOutcome>('roomAction', { ...target, action: name, params }, signal)
+        .then((result) => {
           directory.refresh()
           return result
-        },
-      )
+        })
   }
   return (
     <MasterDetailLayout
@@ -1209,7 +1204,8 @@ function ImWorkspace({
                       api={api}
                       t={t}
                       onOpenChat={(peer) => {
-                        if (peer.actors[0]) openConversation(dmKey(peer.nodeId, peer.actors[0]), true)
+                        if (peer.actors[0])
+                          openConversation(dmKey(peer.nodeId, peer.actors[0]), true)
                       }}
                       onPaired={(peer) => {
                         snapshot.setData(
@@ -1236,7 +1232,9 @@ function ImWorkspace({
                       <PeerRoutes api={api} local={identity} peers={peers} t={t} />
                     </>
                   }
-                  security={<IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />}
+                  security={
+                    <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
+                  }
                 />
               </div>
             ) : pane === 'workbench' ? (
@@ -1302,7 +1300,6 @@ function ImWorkspace({
     </MasterDetailLayout>
   )
 }
-
 
 function Conversation({
   api,
