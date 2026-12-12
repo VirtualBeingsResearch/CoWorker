@@ -5,7 +5,7 @@
   },
   "ui": {
     "title": "Partner Spaces",
-    "platform.title": "Spaces",
+    "nav.space": "Spaces",
     "settings.description": "Pair nodes, manage IM connections, or configure local and remote CoWorker instances.",
     "settings.navigationFailed": "Could not open Partner Spaces. Try opening it from the sidebar.",
     "settings.tools": "Coworker settings",

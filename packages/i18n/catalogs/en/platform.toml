@@ -145,6 +145,8 @@ markdown = "Markdown is read here."
 in = "In a call"
 count = "{{n}} in"
 mic = "Microphone"
+camera = "Camera"
+screen = "Share screen"
 leave = "Leave the call"
 
 [platform.ui.card]
@@ -335,6 +337,7 @@ overview = "Space overview"
 inbox = "Inbox"
 settings = "Account and node settings"
 create = "Create"
+conversations = "All conversations"
 
 [platform.ui.overview]
 space = "Space"

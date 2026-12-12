@@ -83,7 +83,7 @@ import {
 import { useMessageExposure } from './messageExposure.js'
 import { useStickyMessageScroll } from './useStickyMessageScroll.js'
 import { VoiceCallBar, VoiceRoomRoster, type VoiceApi } from './voice/index.js'
-import { VoiceSessions } from './voice/sessions.js'
+import { callRoomOf, maySpeakIn, VoiceSessions } from './voice/sessions.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
 import { WorkbenchPanel, createWorkbenchApi } from './workbench/index.js'
 import { RelayPanel } from './relay.js'
@@ -95,6 +95,7 @@ import { HostedRoomsPanel } from './hostedRooms.js'
 import { hostedRoomsLocale } from './hostedRoomsLocale.js'
 import { PlatformIcon, PlatformPanel, PLATFORM_PANEL } from './platformPanel.js'
 import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
+import { answeredRoom, askedRoom, roomOpener, subscribeToRoom } from './roomRequest.js'
 
 const NS = 'coworker.im'
 const PANEL = 'coworker-im'
@@ -196,10 +197,29 @@ export function apply(ctx: ClientContext): void {
     'coworker-im: locale',
   )
   const t = ctx.locale.bind(NS)
+  // The calls are the plugin's and not one panel's: a call goes on while the person reads a document in the
+  // collaboration space, and ends when the plugin does, or the page is left.
+  const voiceSessions = new VoiceSessions()
+  ctx.effect(() => {
+    const leave = (): void => voiceSessions.leave()
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.removeEventListener('pagehide', leave)
+      leave()
+    }
+  }, 'coworker-im: voice')
   const openConversations = (): void => ctx.layout.selectPanel(PANEL)
+  // And back: the conversations are the collaboration space's own panel, with no row on the sidebar while they are open.
+  const openSpace = (): void => ctx.layout.selectPanel(PLATFORM_PANEL)
+  // A chat the collaboration space's page cannot show itself is shown in the conversation panel, by its address.
+  const openRoom = roomOpener(openConversations)
   // The bundle detail and Coworker are separate main panels. Carry only the next destination.
   let nextSettings: SettingsDestination | undefined
-  function Main({ t: translate }: PageProps) {
+  function Main({
+    t: translate,
+    sessions,
+    openSpace,
+  }: PageProps & { sessions: VoiceSessions; openSpace: () => void }) {
     const [initialPane] = useState(() => nextSettings)
     useEffect(() => {
       nextSettings = undefined
@@ -211,6 +231,8 @@ export function apply(ctx: ClientContext): void {
         t={translate}
         locale={ctx.locale.getLocale().active}
         initialPane={initialPane}
+        sessions={sessions}
+        openSpace={openSpace}
       />
     )
   }
@@ -253,10 +275,11 @@ export function apply(ctx: ClientContext): void {
     on: ctx.on,
     call: ctx.connection.rpc.call,
     surfaces: [
-      // The collaboration platform: a Space, its documents, its work and the
-      // inbox, in a main panel of its own. It is registered before the
-      // conversations and listed after them, so that the plugin still opens
-      // on its conversations and nothing of them changes.
+      // The collaboration space is the plugin's one entry on the sidebar —
+      // called what the plugin is — in a main panel of its own: a Space, its
+      // documents, its work, its chats and the inbox, in four columns beside
+      // the sidebar. The conversation panel is one row away from its foot, for
+      // all that a page of text cannot show.
       {
         name: 'main',
         register: () =>
@@ -265,6 +288,8 @@ export function apply(ctx: ClientContext): void {
               <PlatformPanel
                 api={api}
                 locale={ctx.locale.getLocale().active}
+                sessions={voiceSessions}
+                openRoom={openRoom}
                 openConversations={openConversations}
               />
             </CoworkerUi>
@@ -277,28 +302,23 @@ export function apply(ctx: ClientContext): void {
             {
               name: 'sidebar.panellist',
               id: PLATFORM_PANEL,
-              order: 41,
-              label: () => t('platform.title'),
+              order: 40,
+              label: () => t('title'),
             },
             PlatformIcon,
           ),
       },
+      // The conversations have no entry of their own. They are a main panel
+      // still, opened from the collaboration space: for the chats that are no
+      // Space's, and for the node's own pages.
       {
         name: 'main',
         register: () =>
           ctx.slots.register({ name: 'main', key: PANEL, locale: NS }, (props) => (
             <CoworkerUi slot="main">
-              <Main {...props} />
+              <Main {...props} sessions={voiceSessions} openSpace={openSpace} />
             </CoworkerUi>
           )),
-      },
-      {
-        name: 'sidebar.panellist',
-        register: () =>
-          ctx.slots.register(
-            { name: 'sidebar.panellist', id: PANEL, order: 40, label: () => t('title') },
-            PanelIcon,
-          ),
       },
     ],
     config: {
@@ -313,29 +333,6 @@ export function apply(ctx: ClientContext): void {
         ),
     },
   })
-}
-
-function PanelIcon({ size, active }: IconProps) {
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path
-        fill={active ? 'currentColor' : 'none'}
-        fillOpacity=".15"
-        d="M15 14H9l-4 3v-3a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3Z"
-      />
-      <path d="M13 18h4l4 3v-4a3 3 0 0 0 1-2v-4a3 3 0 0 0-1-2M7 8.5h7" />
-    </svg>
-  )
 }
 
 function useRead<T>(
@@ -397,12 +394,17 @@ function ImPage({
   t,
   locale,
   initialPane,
+  sessions,
+  openSpace,
 }: {
   api: ImApi
   workbenchApi: ReturnType<typeof createWorkbenchApi>
   t: Translate
   locale: string
   initialPane?: SettingsDestination | undefined
+  sessions: VoiceSessions
+  /** Opens the collaboration space, whose conversations these are. */
+  openSpace: () => void
 }) {
   const [refresh, setRefresh] = useState(0)
   const [secondary, setSecondary] = useState<SecondaryPane | 'chat' | undefined>(initialPane)
@@ -429,6 +431,8 @@ function ImPage({
           }}
           identity={snapshot.data.local}
           peers={snapshot.data.peers}
+          sessions={sessions}
+          openSpace={openSpace}
         />
       ) : (
         <section className="cwim" aria-label={t('title')}>
@@ -491,6 +495,8 @@ function ImWorkspace({
   secondary,
   setSecondary,
   pendingReviews,
+  sessions,
+  openSpace,
 }: {
   api: ImApi
   workbenchApi: ReturnType<typeof createWorkbenchApi>
@@ -504,6 +510,10 @@ function ImWorkspace({
   reloadPeers: () => void
   secondary: SecondaryPane | 'chat' | undefined
   setSecondary: (pane: SecondaryPane | 'chat') => void
+  /** The plugin's calls, which go on whichever panel is open. */
+  sessions: VoiceSessions
+  /** Opens the collaboration space, whose conversations these are. */
+  openSpace: () => void
 }) {
   const [query, setQuery] = useState('')
   const notify = useToast()
@@ -608,36 +618,24 @@ function ImWorkspace({
   useEffect(() => {
     if (inbound) receiveDms(inbound)
   }, [inbound, receiveDms])
-  const [voiceSessions] = useState(() => new VoiceSessions())
+  // The call is the plugin's, and goes on after this panel is closed: it is ended by the plugin, and here only
+  // when its room is gone.
+  const voiceSessions = sessions
   const activeVoice = useSyncExternalStore(voiceSessions.subscribe, voiceSessions.getActive)
-  const activeRoom =
-    activeVoice?.memberId === `${identity.actorId}@${identity.nodeId}`
-      ? rooms.find(
-          (room) =>
-            room.kind === 'voice' &&
-            !room.archived &&
-            room.room_id === activeVoice.call.roomId &&
-            room.host_node_id === activeVoice.call.hostNodeId,
-        )
-      : undefined
+  const activeRoom = activeVoice
+    ? callRoomOf(activeVoice, rooms, `${identity.actorId}@${identity.nodeId}`)
+    : undefined
   const voiceKey = activeRoom && roomKey(keyOf(activeRoom))
-  const canSpeakInCall = Boolean(
-    activeRoom && (activeRoom.voice_speak_policy === 'all' || activeRoom.role !== 'member'),
-  )
-  useEffect(() => {
-    const leave = () => voiceSessions.leave()
-    window.addEventListener('pagehide', leave)
-    return () => {
-      window.removeEventListener('pagehide', leave)
-      leave()
-    }
-  }, [voiceSessions])
+  const canSpeakInCall = Boolean(activeRoom && maySpeakIn(activeRoom))
   useEffect(() => {
     if (!activeVoice) return
     // Synchronize room membership with the live media session.
     if (voiceKey) activeVoice.call.setSpeakPermission(canSpeakInCall)
-    else voiceSessions.leave(activeVoice)
-  }, [activeVoice, voiceKey, canSpeakInCall, voiceSessions])
+    // A call whose room is gone from the node is ended — once the node's rooms were read, and not before or
+    // instead of a read that failed: a call may have been started in the other panel, and this one has read
+    // nothing yet.
+    else if (!directory.loading && !directory.failed) voiceSessions.leave(activeVoice)
+  }, [activeVoice, voiceKey, canSpeakInCall, voiceSessions, directory.loading, directory.failed])
   const [sendingRooms, setSendingRooms] = useState<ReadonlyMap<string, number>>(() => new Map())
   const [infoOpen, setInfoOpen] = useState(false)
   const toggleInfo = useCallback(() => setInfoOpen((open) => !open), [])
@@ -751,6 +749,18 @@ function ImWorkspace({
   useEffect(() => {
     if (selected && selected.key !== selection) setSelection(selected.key)
   }, [selected, selection])
+
+  // A chat the collaboration space's page asked for is opened as soon as this panel is up and has read the node's
+  // rooms: the panel is opened for the asking, and so is mounted — or mounted again — only after it.
+  const asked = useSyncExternalStore(subscribeToRoom, askedRoom, askedRoom)
+  useEffect(() => {
+    // Once the node's rooms were read — and not before: a room asked for before the first read is not "not kept".
+    if (!asked || directory.loading || directory.failed) return
+    const room = rooms.find((room) => room.room_id === asked && !room.archived)
+    if (room) openConversation(roomKey(keyOf(room)), true)
+    // …and a room this node does not keep is asked for no longer.
+    answeredRoom()
+  }, [asked, directory.loading, directory.failed, rooms])
 
   function openConversation(key: string, focusHeading = false) {
     setRoomShortcut(undefined)
@@ -957,6 +967,7 @@ function ImWorkspace({
         }}
         selected={selectedKey}
         callRoomKey={activeVoiceRow?.key}
+        openSpace={openSpace}
         callMembers={
           activeVoiceRow?.kind === 'voice' ? (
             <VoiceRoomRoster

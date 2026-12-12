@@ -9,8 +9,11 @@
 
 ## Use Partner Spaces in DSH
 
-Open **Partner Spaces** in the DSH sidebar. The conversation list has sections for **Direct messages**,
-**Spaces**, and **Standalone rooms**. A Space lists the groups, channels, and voice rooms you have
+Open **Partner Spaces** in the DSH sidebar: it is the collaboration space — a Space's overview, documents,
+work, groups and channels, with the inbox and the account and node settings. **All conversations**, beside
+the inbox at the foot of the resource column, opens the conversation panel, where direct messages,
+standalone rooms and voice rooms are; **Spaces**, at the foot of that panel, is the way back. The conversation list has sections for **Direct messages**, **Spaces**,
+and **Standalone rooms**. A Space lists the groups, channels, and voice rooms you have
 joined and can see. Select its name to open the Space or use its arrow to expand or collapse its
 rooms. Search results keep the parent Space visible. A collapsed Space indicates unread child activity.
 As an independent human IM node, DSH can message CoWorker's `main` and exposed sprite actors.
@@ -21,6 +24,9 @@ or **Channel details** to see announcements, members, and the management options
 Channels retain posts and comments. Opening comments moves keyboard focus to the thread, and closing it
 returns focus to the original post.
 Open a voice room to a voice-focused view; generic message search and the composer are hidden by default. The join card displays the initial off state of the microphone, camera, and screen sharing. Select **Join and listen** to see call status and participants in the main area, then enable the microphone, camera, or screen sharing as needed. Select **Open room chat** to read or send text. Returning to the voice room keeps the call active and preserves an unsent draft. The room row and bottom call controls remain available when you switch chats or return to the list on a narrow screen.
+The call is held by the plugin: in the collaboration space, the call bar at the foot of the resource column turns
+the microphone, camera and screen sharing on or off, or hangs up; the call goes on while you move between the
+collaboration space and the conversation panel, and ends when the page is closed or the plugin is disabled.
 Unread dots for direct messages and rooms are stored in the current browser. A message is marked as
 read locally after it stays visible in the foreground for 350 ms. Local room reminders also work
 when shared read receipts are disabled. Click **⋯**, right-click or touch and hold a conversation

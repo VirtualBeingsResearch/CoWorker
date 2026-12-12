@@ -42,6 +42,10 @@ interface Handed {
   leftCall?: boolean
   /** How many times a sign-in was started again from the page, where the address lets it be. */
   signedInAgain?: number
+  /** What the page asked of the call, in order, where the address says the host has it. */
+  toggled?: string[]
+  /** Whether the page asked for every other conversation, where the address says it may. */
+  conversations?: boolean
 }
 
 const keptOf = (page: Page): Promise<Kept> =>
@@ -50,7 +54,13 @@ const keptOf = (page: Page): Promise<Kept> =>
 const handed = (page: Page): Promise<Handed> =>
   page.evaluate(() => {
     const own = window as unknown as Handed
-    return { room: own.room, leftCall: own.leftCall, signedInAgain: own.signedInAgain }
+    return {
+      room: own.room,
+      leftCall: own.leftCall,
+      signedInAgain: own.signedInAgain,
+      toggled: own.toggled,
+      conversations: own.conversations,
+    }
   })
 
 /** How much of the page is still waiting to be shown. */
@@ -403,6 +413,34 @@ describe.skipIf(!ready())('the interface in a browser', () => {
     } finally {
       await sealed.close()
     }
+  }, 60_000)
+
+  it('keeps the call’s own controls at the foot of the column, and the way to every other conversation beside the inbox (TC-UI-01)', async () => {
+    const page = await open(shown.owner, hashOf.overview(space()), 'zh-CN', DESK, {
+      call: '设计评审',
+      controls: '1',
+      conversations: '1',
+    })
+    await settle(page, 'overview')
+    // Nothing is being sent at first.
+    const mic = page.locator('[data-pw-call-toggle="microphone"]')
+    await watching(mic).toHaveAttribute('aria-pressed', 'false')
+    await mic.click()
+    await watching(mic).toHaveAttribute('aria-pressed', 'true')
+    await watching(mic).toHaveClass(/is-on/)
+    await page.locator('[data-pw-call-toggle="camera"]').click()
+    expect((await handed(page)).toggled).toEqual(['microphone', 'camera'])
+    // …and the microphone off again is the same question asked again.
+    await mic.click()
+    expect((await handed(page)).toggled).toEqual(['microphone', 'camera', 'microphone'])
+    await watching(mic).toHaveAttribute('aria-pressed', 'false')
+    // Everything the column holds stays inside it.
+    expect(await fits(page)).toBe(true)
+    await picture(page, '01-call')
+
+    // Every other conversation is one row away, beside the inbox.
+    await page.locator('[data-pw-conversations]').click()
+    expect((await handed(page)).conversations).toBe(true)
   }, 60_000)
 
   it('is three columns on a desk and one on a phone (TC-UI-02)', async () => {

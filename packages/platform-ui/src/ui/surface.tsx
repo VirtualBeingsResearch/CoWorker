@@ -35,11 +35,23 @@ import {
 } from '../strings.js'
 import type { AccountSaidView, HostCapabilities, MeView, SpaceView } from '../types.js'
 
+/** What the person may do, from the resource column, about the call that is going on. Absent where the column can only say that there is one. */
+export interface CallControls {
+  /** Which of the person's own media are being sent. */
+  on: { microphone: boolean; camera: boolean; screen: boolean }
+  /** Whether the person may send anything at all in this call. */
+  mayShare: boolean
+  /** Starts or stops one of them. */
+  toggle(kind: keyof CallControls['on']): void
+}
+
 /** A call that is going on, shown at the foot of the resource column for as long as it does. */
 export interface VoiceCall {
   room: string
   /** How many are in it. */
   participants: number
+  /** The call's own controls, where the host around the page has the call. */
+  controls?: CallControls
 }
 
 /** What the account can do about its own session. Absent on a desktop, where the host's client owns the session. */
@@ -120,6 +132,8 @@ export interface SurfaceValue {
   readonly setOffer: (offer: DrawerOffer | null) => void
   readonly call: VoiceCall | null
   readonly leaveCall: (() => void) | null
+  /** Opens every conversation the host shows beside the chats of a Space. Absent where the host has none. */
+  readonly openConversations?: () => void
   /** Gives a chat to the panel that shows chats. Absent where there is none. */
   readonly openRoom?: (uri: string) => void
   readonly session: SessionActions | null
@@ -153,6 +167,7 @@ export interface SurfaceProps {
   openNodeSettings?: () => void
   call?: VoiceCall | null
   onLeaveCall?: () => void
+  openConversations?: () => void
   children: ReactNode
 }
 
@@ -168,6 +183,7 @@ export function SurfaceProvider({
   openNodeSettings,
   call = null,
   onLeaveCall,
+  openConversations,
   children,
 }: SurfaceProps) {
   const [versions] = useState(() => new Versions())
@@ -316,6 +332,7 @@ export function SurfaceProvider({
     setOffer,
     call,
     leaveCall: onLeaveCall ?? null,
+    openConversations,
     openRoom,
     session,
     openNodeSettings,

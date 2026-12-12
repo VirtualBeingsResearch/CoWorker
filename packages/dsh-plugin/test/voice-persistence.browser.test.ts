@@ -51,6 +51,8 @@ const lounge = { ...voice, room_id: 'lounge', name: 'Lounge', role: 'member',
 const presence = new Map()
 const events = []
 const tracks = []
+// Every panel the plugin asked the host to show, in order.
+const selected = []
 let audio
 let failNextJoin = false
 let failNextCapture = false
@@ -67,6 +69,7 @@ Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () 
 window.voiceFixture = {
   events,
   states: () => tracks.map((track) => track.readyState),
+  selected: () => selected,
   failJoin: () => { failNextJoin = true },
   failCapture: () => { failNextCapture = true },
   setSpeakPermission: (allowed) => {
@@ -118,17 +121,26 @@ window.__ModuleLoader__ = { load({ factory }) {
   const runtime = { react: React, 'react/jsx-runtime': Jsx, 'react-dom': ReactDOM }
   const { apply } = factory((name) => runtime[name])
   const slots = new Map()
-  apply({ connection: { rpc: { call: rpc } }, layout: {},
+  const disposers = []
+  apply({ connection: { rpc: { call: rpc } }, layout: { selectPanel: (id) => selected.push(id) },
     locale: { register: () => () => {}, bind: () => (key) => key, getLocale: () => ({ active: 'en' }) },
-    effect: (install) => install(),
+    // What the plugin asks the host to undo later is kept, as the host keeps it until the plugin is gone.
+    effect: (install) => { const dispose = install(); if (typeof dispose === 'function') disposers.push(dispose) },
     slots: { inject: (_, register) => register(), register({ name }, component) {
       slots.set(name, component)
       return () => slots.delete(name)
     } },
   })
-  const root = createRoot(document.getElementById('main'))
+  let root = createRoot(document.getElementById('main'))
   root.render(React.createElement(slots.get('main'), { t: (key) => key }))
-  document.addEventListener('unmount-main', () => { root.unmount(); void audio?.close() })
+  // Another panel is chosen, and this one again: the main panel is taken down, and put up again.
+  document.addEventListener('unmount-main', () => { root.unmount() })
+  document.addEventListener('mount-main', () => {
+    root = createRoot(document.getElementById('main'))
+    root.render(React.createElement(slots.get('main'), { t: (key) => key }))
+  })
+  // The plugin is disabled, or loaded again: everything it asked of the host is undone.
+  document.addEventListener('dispose-plugin', () => { for (const dispose of disposers.splice(0)) dispose() })
 } }
 `
 
@@ -136,6 +148,7 @@ type FixtureState = Window & {
   voiceFixture: {
     events: Array<{ roomId: string; joined: boolean; sessionId: string; muted: boolean }>
     states: () => MediaStreamTrackState[]
+    selected: () => string[]
     failJoin: () => void
     failCapture: () => void
     setSpeakPermission: (allowed: boolean) => void
@@ -206,6 +219,13 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         page.evaluate(() => (window as unknown as FixtureState).voiceFixture.events)
       const selectRoom = (name: string) =>
         page.locator('.cwi-row-button').filter({ hasText: name }).click()
+
+      // The conversations are the collaboration space's own panel, with no row on the sidebar while they are open:
+      // the way back to the space is a row at the foot of the list.
+      await page.locator('[data-cwim-open-space]').click()
+      expect(
+        await page.evaluate(() => (window as unknown as FixtureState).voiceFixture.selected()),
+      ).toEqual(['coworker-platform'])
 
       await selectRoom('Studio')
       const prejoin = page.locator('.cwim-voice-prejoin-media')
@@ -368,13 +388,42 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await expect.poll(() => mute.getAttribute('aria-disabled')).toBeNull()
       await mute.click()
       await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'ended', 'live'])
+      const keptSession = (await readEvents()).at(-1)!.sessionId
+      const told = (await readEvents()).length
+      // Another panel is chosen — the space's — and this one is taken down. The call is the plugin's, not the panel's:
+      // it goes on while no panel shows it…
       await page.evaluate(() => document.dispatchEvent(new Event('unmount-main')))
       await page.locator('[data-cw-slot="main"]').waitFor({ state: 'detached' })
+      expect(await readTracks()).toEqual(['ended', 'ended', 'ended', 'ended', 'live'])
+      expect(
+        (await readEvents()).slice(told).some((entry: { joined: boolean }) => !entry.joined),
+      ).toBe(false)
+      // …and is shown again, the same call with the microphone still live, when the panel is put up again.
+      await page.evaluate(() => document.dispatchEvent(new Event('mount-main')))
+      await bar.waitFor({ state: 'visible' })
+      await mute.waitFor({ state: 'visible' })
+      await expect.poll(() => mute.getAttribute('aria-pressed')).toBe('true')
+      expect(await readTracks()).toEqual(['ended', 'ended', 'ended', 'ended', 'live'])
+      expect(
+        (await readEvents())
+          .slice(told)
+          .every((entry: { sessionId: string }) => entry.sessionId === keptSession),
+      ).toBe(true)
+      expect(
+        (await readEvents()).slice(told).some((entry: { joined: boolean }) => !entry.joined),
+      ).toBe(false)
+      await sidebarRoster
+        .locator('.cwim-voice-row-chip[title="guest@peer-node"]')
+        .waitFor({ state: 'visible' })
+      // The plugin being disposed of ends it.
+      await page.evaluate(() => document.dispatchEvent(new Event('dispose-plugin')))
+      await bar.waitFor({ state: 'detached' })
       await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'ended', 'ended'])
       await expect
         .poll(async () => (await readEvents()).at(-1))
         .toMatchObject({
           roomId: 'voice',
+          sessionId: keptSession,
           joined: false,
           muted: true,
         })
@@ -383,5 +432,5 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await browser.close()
     }
   },
-  20_000,
+  30_000,
 )

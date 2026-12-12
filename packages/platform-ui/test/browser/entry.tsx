@@ -36,6 +36,10 @@ interface Hands {
   leftCall?: boolean
   /** How many times a sign-in was started again from the page. */
   signedInAgain?: number
+  /** What the page asked of the call, in order. */
+  toggled?: string[]
+  /** Whether the page asked for every other conversation. */
+  conversations?: boolean
 }
 const hands = window as unknown as Hands
 
@@ -60,6 +64,8 @@ function Entry() {
   const [call, setCall] = useState(
     asked.has('call') ? { room: asked.get('call') ?? '', participants: 2 } : null,
   )
+  // What is being sent in the call, where the address says the host has the call's controls.
+  const [sent, setSent] = useState({ microphone: false, camera: false, screen: false })
   const [failure, setFailure] = useState<unknown>(null)
   useEffect(() => {
     void client.me().then(setMe, setFailure)
@@ -84,7 +90,28 @@ function Entry() {
       openRoom={(uri) => {
         hands.room = uri
       }}
-      call={call}
+      {...(asked.has('conversations')
+        ? { openConversations: () => void (hands.conversations = true) }
+        : {})}
+      call={
+        call
+          ? {
+              ...call,
+              ...(asked.has('controls')
+                ? {
+                    controls: {
+                      on: sent,
+                      mayShare: true,
+                      toggle: (kind) => {
+                        hands.toggled = [...(hands.toggled ?? []), kind]
+                        setSent((before) => ({ ...before, [kind]: !before[kind] }))
+                      },
+                    },
+                  }
+                : {}),
+            }
+          : null
+      }
       onLeaveCall={() => {
         hands.leftCall = true
         setCall(null)

@@ -16,6 +16,7 @@ import {
   InboxIcon,
   PlusIcon,
   ShieldIcon,
+  SpaceIcon,
   SpeakerIcon,
   TopicIcon,
 } from './design/icons.js'
@@ -94,6 +95,7 @@ export function ConversationList({
   notices,
   callRoomKey,
   callMembers,
+  openSpace,
   searchRef,
   t,
   locale,
@@ -115,6 +117,8 @@ export function ConversationList({
   notices: ReactNode
   callRoomKey?: string
   callMembers?: ReactNode
+  /** Opens the collaboration space this panel's conversations are beside. Absent where there is none. */
+  openSpace?: () => void
   searchRef: RefObject<HTMLInputElement>
   t: Translate
   locale: string
@@ -480,6 +484,20 @@ export function ConversationList({
       </nav>
       <footer className="cwi-list-footer">
         <nav className="cwi-feature-rows" aria-label={t('settings.tools')}>
+          {/* The way back to the collaboration space, which has no row of its own to be selected while this panel is. */}
+          {openSpace && (
+            <button
+              type="button"
+              className="cwi-feature-row"
+              data-cwim-open-space
+              onClick={openSpace}
+            >
+              <span className="cwi-feature-icon" aria-hidden="true">
+                <SpaceIcon />
+              </span>
+              <span className="cwi-feature-label">{t('nav.space')}</span>
+            </button>
+          )}
           {renderFeatureRow('pairing', <ShieldIcon />)}
           {renderFeatureRow('create', <PlusIcon />)}
           {renderFeatureRow('workbench', <GridIcon />, pendingReviews)}

@@ -493,6 +493,26 @@ export function WaveIcon(props: IconProps) {
   )
 }
 
+/** The collaboration space's own mark: four things side by side, and one more to make. */
+export function SpaceIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect
+        x="2.3"
+        y="2.3"
+        width="4.7"
+        height="4.7"
+        rx="1"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+      <rect x="9" y="2.3" width="4.7" height="4.7" rx="1" stroke="currentColor" strokeWidth="1.3" />
+      <rect x="2.3" y="9" width="4.7" height="4.7" rx="1" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M11.35 9.2v4.3M9.2 11.35h4.3" stroke="currentColor" strokeWidth="1.3" {...round} />
+    </Icon>
+  )
+}
+
 export function BoxIcon(props: IconProps) {
   return (
     <Icon {...props}>

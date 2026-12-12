@@ -5,7 +5,7 @@
   },
   "ui": {
     "title": "搭档协作空间",
-    "platform.title": "协作空间",
+    "nav.space": "协作空间",
     "settings.description": "配对节点、管理即时消息连接，或配置本地和远程 CoWorker 实例。",
     "settings.navigationFailed": "无法打开 搭档协作空间，请从侧栏重试",
     "settings.tools": "Coworker 设置",

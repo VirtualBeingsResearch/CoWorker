@@ -1,11 +1,15 @@
 /*
- * The interface inside DeepSeek Harness: a main panel beside the plugin's
- * own, on the sidebar under it.
+ * The interface inside DeepSeek Harness: a main panel of its own, and the
+ * plugin's one entry on the sidebar.
  *
  * There is no provider here and no page to sign in on. The host's client
  * asks its host for a session over the owner's own channel, and the page is,
  * from there, the person at the device: the platform answers on an address
  * of its own on this machine, which no other page is let into.
+ *
+ * What the plugin has besides the platform is reached from the page's
+ * column: the conversations that are no Space's, and the call that is going
+ * on.
  */
 import { useEffect, useMemo, useState } from 'react'
 import '../styles.css'
@@ -14,8 +18,10 @@ import { isFailure, PlatformFailure } from '../client/protocol.js'
 import type { Bearer } from '../client/signIn.js'
 import { localeOf, setLocale, tr, type Locale } from '../strings.js'
 import type { HostCapabilities, MeView } from '../types.js'
-import { PlatformInterface } from '../index.js'
+import { PlatformInterface, type VoiceCall } from '../index.js'
 import { Failure, Skeleton } from '../ui/atoms.js'
+
+export type { CallControls, VoiceCall } from '../index.js'
 
 /** What the host's client is told when it asks for the platform: where, as whom, and with what. */
 export interface PlatformSession {
@@ -32,11 +38,14 @@ export interface DshPlatformProps {
   /** The language DeepSeek Harness is reading in. */
   locale: string
   onLocale?: (locale: Locale) => void
-  /** Gives a chat to the plugin's own conversation panel. */
+  /** Gives a chat to the plugin's own conversation panel, by its address. */
   openRoom?: (uri: string) => void
+  /** Opens every conversation the plugin shows, beside the chats of a Space. */
+  openConversations?: () => void
   /** Opens the node's own pages: relay, outbox, governance. */
   openNodeSettings?: () => void
-  call?: { room: string; participants: number } | null
+  /** The call that is going on, with what the person may do about it from the column. */
+  call?: VoiceCall | null
   onLeaveCall?: () => void
 }
 
@@ -76,6 +85,7 @@ export function DshPlatform({
   locale,
   onLocale,
   openRoom,
+  openConversations,
   openNodeSettings,
   call = null,
   onLeaveCall,
@@ -136,6 +146,7 @@ export function DshPlatform({
           locale={reading}
           onLocale={onLocale}
           openRoom={openRoom}
+          openConversations={openConversations}
           openNodeSettings={openNodeSettings}
           call={call}
           onLeaveCall={onLeaveCall}

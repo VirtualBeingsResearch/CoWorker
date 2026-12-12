@@ -1,9 +1,11 @@
 {
   "zh-CN": {
+    "platform.ui.call.camera": "摄像头",
     "platform.ui.call.count": "{{n}} 人",
     "platform.ui.call.in": "通话中",
     "platform.ui.call.leave": "挂断",
     "platform.ui.call.mic": "麦克风",
+    "platform.ui.call.screen": "共享屏幕",
     "platform.ui.card.forbidden": "无权查看",
     "platform.ui.card.missing": "不存在或已删除",
     "platform.ui.common.add": "新建{{what}}",
@@ -151,6 +153,7 @@
     "platform.ui.migration.wayOut": "把这个 Space 搬到另一台宿主",
     "platform.ui.migration.what": "一个空间可以整体搬到另一台宿主，地址保持不变。搬出先冻结成只读，再导出签过名的包；搬入先校验包，再写入并签发回执。",
     "platform.ui.migration.you": "你自己",
+    "platform.ui.nav.conversations": "全部会话",
     "platform.ui.nav.create": "创建",
     "platform.ui.nav.inbox": "统一收件箱",
     "platform.ui.nav.overview": "空间概览",
@@ -353,10 +356,12 @@
     "platform.ui.work.viewName": "视图名称"
   },
   "en": {
+    "platform.ui.call.camera": "Camera",
     "platform.ui.call.count": "{{n}} in",
     "platform.ui.call.in": "In a call",
     "platform.ui.call.leave": "Leave the call",
     "platform.ui.call.mic": "Microphone",
+    "platform.ui.call.screen": "Share screen",
     "platform.ui.card.forbidden": "Not yours to see",
     "platform.ui.card.missing": "Not here, or deleted",
     "platform.ui.common.add": "New {{what}}",
@@ -504,6 +509,7 @@
     "platform.ui.migration.wayOut": "Move this Space to another host",
     "platform.ui.migration.what": "A Space moves whole from one host to another, and keeps its addresses. Moving out freezes it and writes a signed bundle; moving in checks the bundle, writes it and signs a receipt.",
     "platform.ui.migration.you": "you",
+    "platform.ui.nav.conversations": "All conversations",
     "platform.ui.nav.create": "Create",
     "platform.ui.nav.inbox": "Inbox",
     "platform.ui.nav.overview": "Space overview",

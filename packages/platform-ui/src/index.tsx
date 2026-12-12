@@ -18,6 +18,7 @@ import {
   SurfaceProvider,
   useSurface,
   type Addressing,
+  type CallControls,
   type SessionActions,
   type VoiceCall,
 } from './ui/surface.js'
@@ -32,7 +33,7 @@ import { ProjectBoard } from './views/Board.js'
 import { Settings } from './views/Settings.js'
 import { WorkItem } from './views/WorkItem.js'
 
-export type { Addressing, Locale, MeView, SessionActions, VoiceCall }
+export type { Addressing, CallControls, Locale, MeView, SessionActions, VoiceCall }
 
 export interface PlatformInterfaceProps {
   client: PlatformClient
@@ -48,6 +49,8 @@ export interface PlatformInterfaceProps {
    * this page cannot read itself is given. Absent where there is no panel.
    */
   openRoom?: (uri: string) => void
+  /** Opens every conversation the host shows, beside the chats of a Space. Absent where the host shows none. */
+  openConversations?: () => void
   session?: SessionActions | null
   openNodeSettings?: () => void
   /** A call that is going on, kept on the foot of the resource column for as long as it does. */

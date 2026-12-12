@@ -155,6 +155,93 @@ describe('the shell of the interface', () => {
     expect(html).toContain('data-pw-page="overview"')
   })
 
+  /** The tools at the foot of the column, of the interface shown beside another sidebar with a call going on. */
+  const toolsOf = (call: NonNullable<PlatformInterfaceProps['call']>): string => {
+    setLocale('zh-CN')
+    const html = shown({ mode: 'desktop', address: undefined, call, onLeaveCall: () => undefined })
+    const column = html.slice(html.indexOf('<nav class="pw-column"'), html.indexOf('</nav>'))
+    return column.slice(column.indexOf('<div class="pw-tools">'))
+  }
+  const toggles = (tools: string): string[] =>
+    [...tools.matchAll(/data-pw-call-toggle="(\w+)"/g)].map((found) => found[1]!)
+  const pressing = (tools: string, kind: string): string | undefined =>
+    tools.match(new RegExp(`aria-pressed="(true|false)"[^>]*data-pw-call-toggle="${kind}"`))?.[1] ??
+    tools.match(new RegExp(`data-pw-call-toggle="${kind}"[^>]*aria-pressed="(true|false)"`))?.[1]
+
+  it('offers the call’s own controls where the host has the call, each saying whether it is on', () => {
+    const tools = toolsOf({
+      room: '设计评审',
+      participants: 2,
+      controls: {
+        on: { microphone: true, camera: false, screen: false },
+        mayShare: true,
+        toggle: () => undefined,
+      },
+    })
+    // The microphone, the camera and the screen, in that order, and the way out after them.
+    expect(toggles(tools)).toEqual(['microphone', 'camera', 'screen'])
+    expect(tools.indexOf('data-pw-call-toggle="screen"')).toBeLessThan(
+      tools.indexOf('pw-call-hang'),
+    )
+    for (const kind of ['microphone', 'camera', 'screen']) {
+      expect(tools, kind).toContain(`data-pw-call-toggle="${kind}"`)
+      expect(tools, kind).toContain('aria-pressed=')
+    }
+    expect(pressing(tools, 'microphone')).toBe('true')
+    expect(pressing(tools, 'camera')).toBe('false')
+    expect(pressing(tools, 'screen')).toBe('false')
+    // …and only the one that is on is drawn as on.
+    expect(tools.match(/class="pw-call-\w+ is-on"/g)).toEqual(['class="pw-call-microphone is-on"'])
+    for (const word of ['麦克风', '摄像头', '共享屏幕']) expect(tools).toContain(word)
+  })
+
+  it('offers no control that would do nothing: where the host has not the call, or the person may send nothing in it', () => {
+    // A host that only says there is a call.
+    const said = toolsOf({ room: '设计评审', participants: 2 })
+    expect(toggles(said)).toEqual([])
+    expect(said).toContain('pw-call-hang')
+    expect(said).not.toContain('麦克风')
+    // …and a call the person may listen to and send nothing in.
+    const listening = toolsOf({
+      room: '设计评审',
+      participants: 2,
+      controls: {
+        on: { microphone: false, camera: false, screen: false },
+        mayShare: false,
+        toggle: () => undefined,
+      },
+    })
+    expect(toggles(listening)).toEqual([])
+    expect(listening).toContain('pw-call-hang')
+  })
+
+  it('shows, beside the inbox and whatever Space is shown, the way to every conversation the host has — and no way where it has none', () => {
+    setLocale('zh-CN')
+    const withThem = shown({
+      mode: 'desktop',
+      address: undefined,
+      openConversations: () => undefined,
+    })
+    const column = withThem.slice(
+      withThem.indexOf('<nav class="pw-column"'),
+      withThem.indexOf('</nav>'),
+    )
+    expect(column).toContain('data-pw-conversations')
+    expect(column).toContain('全部会话')
+    // With the tools at the foot, right after the inbox — not among the rows of one Space, which not everyone has.
+    const tools = column.indexOf('class="pw-tools"')
+    expect(tools).toBeGreaterThan(column.indexOf('pw-tree-row'))
+    expect(column.indexOf('data-pw-conversations')).toBeGreaterThan(
+      column.indexOf('data-pw-tool="inbox"'),
+    )
+    expect(tools).toBeLessThan(column.indexOf('data-pw-conversations'))
+    expect(shown()).not.toContain('data-pw-conversations')
+    setLocale('en')
+    expect(
+      shown({ mode: 'desktop', address: undefined, openConversations: () => undefined }),
+    ).toContain('All conversations')
+  })
+
   it('says whose page it is, on trust: the host that keeps it', () => {
     setLocale('zh-CN')
     expect(shown()).toContain('Host: a.test')
@@ -174,6 +261,14 @@ describe('the shell of the interface', () => {
     expect(html).toContain('创建协作空间')
     expect(html).toContain('data-pw-page="inbox"')
     expect(html).not.toContain('class="pw-tree"')
+    // With no Space to show a tree of, the host's conversations are still one row away.
+    const withThem = shown({
+      me: { ...ME, spaces: [] },
+      address: undefined,
+      openConversations: () => undefined,
+    })
+    expect(withThem).toContain('data-pw-conversations')
+    expect(withThem).toContain('全部会话')
   })
 })
 

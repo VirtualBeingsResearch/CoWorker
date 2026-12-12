@@ -332,6 +332,7 @@
 }
 .pw-call {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-bottom: 6px;
@@ -345,11 +346,20 @@
   color: var(--cw-alias-status-success);
 }
 .pw-call-room {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 96px;
+  min-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The call's own controls. One that is on is filled, to be told from the rest at a glance. */
+.pw-call .pw-icon {
+  width: 24px;
+  height: 24px;
+}
+.pw-call .pw-icon.is-on {
+  background: var(--cw-alias-accent);
+  color: var(--cw-alias-on-accent);
 }
 .pw-call-hang {
   color: var(--cw-alias-danger);

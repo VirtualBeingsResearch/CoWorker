@@ -145,6 +145,8 @@ markdown = "可以写 Markdown。"
 in = "通话中"
 count = "{{n}} 人"
 mic = "麦克风"
+camera = "摄像头"
+screen = "共享屏幕"
 leave = "挂断"
 
 [platform.ui.card]
@@ -335,6 +337,7 @@ overview = "空间概览"
 inbox = "统一收件箱"
 settings = "账号与节点设置"
 create = "创建"
+conversations = "全部会话"
 
 [platform.ui.overview]
 space = "空间 Space"

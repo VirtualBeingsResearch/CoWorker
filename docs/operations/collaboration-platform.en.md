@@ -336,7 +336,7 @@ different places:
 | ------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | A server of its own      | The host's root address, `/`                               | In the image; `PLATFORM_WEB_DIR` names it (set it empty and no interface is served).                         |
 | Inside a Coworker        | `/platform-ui/`, on the console's own port                 | The workspace's own build (`packages/platform-ui/dist/web`); `PLATFORM__WEB_DIR` can name another directory.  |
-| On this device, with DSH | “Spaces” in the sidebar of the DSH plugin “Partner Spaces” | Bundled with the plugin.                                                                                      |
+| On this device, with DSH | The DSH plugin “Partner Spaces”, one entry in the sidebar | Bundled with the plugin.    |
 
 To build the web client on its own, `pnpm --filter @coworker/platform-ui run build`: one page, one script and
 one stylesheet, in `packages/platform-ui/dist/web`.
@@ -345,8 +345,16 @@ one stylesheet, in `packages/platform-ui/dist/web`.
 and files — the page is in the middle, and the drawer, which can be closed, is at the right (back-references,
 discussion). On the web that is three columns; in DSH the same three stand beside DSH's own sidebar, which makes
 four. The inbox is not in the resource tree: it is in the **global tools at the foot of the resource column**,
-with the account and node settings and what can be created, with a count of what is unread; a call in progress is
-shown above them, wherever the person goes.
+with the account and node settings and what can be created, with a count of what is unread; in DSH, **All conversations**
+is there too, and opens the plugin's own conversation panel; a call in progress is shown above them, wherever the
+person goes. In DSH the microphone, camera, screen and leaving on that bar are the
+plugin's own call; the call is held by the plugin, and goes on while the person moves between the collaboration
+space and the conversation panel.
+
+**Chats.** The groups and channels of a Space are read and written on the page itself: what is new arrives with
+the host's push, and the page looks again every few seconds. On a host that does not offer the chat-reading action
+(`im.messages`) the page hands just that chat, by its address, to the host's own conversation panel; a chat under
+end-to-end encryption is handed over the same way.
 
 **Signing in.** A server of its own and a Coworker use the browser's own flow: an authorization code and PKCE,
 the page being the provider's public client (`platform-web`; in a Coworker, `coworker-web`). The token is in the
@@ -416,15 +424,17 @@ installed, they are skipped. With `PLATFORM_UI_SHOTS=<directory>` set, each of t
   where anything they send to another outside address goes.
 - The interface is in the repository (see [The interface](#the-interface)); these parts of it are not
   done yet, or not verified:
-  - The automated browser tests cover the web's three columns alone. In DSH the same pieces are mounted, but they
-    have not been run automatically inside a real DSH host, and the “DSH four-column stand-in” the plan names was
-    not made.
+  - The automated browser tests cover the web's three columns alone. In DSH the same pieces are mounted: against a
+    stand-in host, the plugin's tests check how it mounts them — one entry on the sidebar, a chat handed to the
+    conversation panel by its address, the call held by the plugin and going on across panels — in
+    `packages/dsh-plugin/test/panelEntries.test.tsx` and `voice-persistence.browser.test.ts`; they have not
+    been run automatically inside a real DSH host.
   - There is no automated test for a selection-anchored comment, for the inbox of several accounts, for the
     inbox clearing once a chat was read, or for switching accounts and revoking a device on the settings page.
-  - The call bar only shows a call — its room, how many are in it, and leaving it; it is not connected to a
-    voice engine.
-  - Chat messages are read by the host's own conversation panel; the platform's page only hands a chat over. An
-    `im-proto` room carries no mark of end-to-end encryption, so the page shows no “E2EE 已保护”, and all
-    content is marked `Host: <domain>`.
+  - The call bar has no call engine of its own. In DSH it is the plugin's call (microphone, camera, screen,
+    leaving); on the web and inside a Coworker there is no call to show, so it is not shown.
+  - A chat the page cannot read is handed to the host's own conversation panel: the host does not offer
+    `im.messages`, or the room is under end-to-end encryption. An `im-proto` room carries no mark of end-to-end
+    encryption, so the page shows no “E2EE 已保护”, and all content is marked `Host: <domain>`.
   - There is no automated test for the editor's side of a permission taken away mid-session (the interface half
     of TC-SEC-07), or for editing through 60 seconds offline and reconnecting (TC-PERF-03).

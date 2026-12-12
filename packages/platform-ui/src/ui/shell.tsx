@@ -46,6 +46,7 @@ import {
 import {
   Backref as BackrefMark,
   Board,
+  Camera,
   Chat,
   Check as CheckMark,
   Chevron,
@@ -58,13 +59,30 @@ import {
   HangUp,
   Home,
   Inbox,
+  List,
+  Mic,
   Move,
   Plus,
+  Screen,
   Settings as SettingsMark,
   Signal,
 } from './icons.js'
 import { Markdown } from './Markdown.js'
-import { useLoad, useSurface } from './surface.js'
+import { useLoad, useSurface, type CallControls } from './surface.js'
+
+/** The call's own controls, in the order the column shows them. */
+const CALL_MEDIA = ['microphone', 'camera', 'screen'] as const
+const CALL_MARK = { microphone: Mic, camera: Camera, screen: Screen } as const
+/** What each is called; the microphone was there before the rest, under its own name. */
+const CALL_WORD = {
+  microphone: 'platform.ui.call.mic',
+  camera: 'platform.ui.call.camera',
+  screen: 'platform.ui.call.screen',
+} as const
+
+/** Whether a call's controls are shown: only where the person may send anything in it. */
+const shownControls = (call: { controls?: CallControls }): CallControls | undefined =>
+  call.controls?.mayShare ? call.controls : undefined
 
 /** Where a click on a row of the resource column goes. */
 export const placeOfUri = (uri: string, fallback: string): Place => {
@@ -108,6 +126,7 @@ export function PlatformShell({ page }: { page: ReactNode }) {
     hideDrawer,
     call,
     leaveCall,
+    openConversations,
     menu,
     session,
   } = useSurface()
@@ -188,9 +207,24 @@ export function PlatformShell({ page }: { page: ReactNode }) {
                     </span>
                   )}
                 </span>
-                <Icon label={tr('platform.ui.call.mic')}>
-                  <span className="pw-call-mic" />
-                </Icon>
+                {/* The call's own controls, where the host has the call: each says whether it is on. Where it has not
+                    them the column says there is a call, and offers nothing that would do nothing. */}
+                {shownControls(call) &&
+                  CALL_MEDIA.map((kind) => {
+                    const Mark = CALL_MARK[kind]
+                    return (
+                      <Icon
+                        key={kind}
+                        label={tr(CALL_WORD[kind])}
+                        className={`pw-call-${kind}${call.controls?.on[kind] ? ' is-on' : ''}`}
+                        aria-pressed={call.controls?.on[kind]}
+                        data-pw-call-toggle={kind}
+                        onClick={() => call.controls?.toggle(kind)}
+                      >
+                        <Mark />
+                      </Icon>
+                    )
+                  })}
                 <Icon
                   label={tr('platform.ui.call.leave')}
                   className="pw-call-hang"
@@ -201,6 +235,19 @@ export function PlatformShell({ page }: { page: ReactNode }) {
               </div>
             )}
             <ToolsBadge here={here({ view: 'inbox' })} go={go} />
+            {/* Beside the inbox, and whatever Space is shown: every conversation the host has that is no chat of a
+                Space is in the host's own panel, where the host has one. */}
+            {openConversations && (
+              <button
+                type="button"
+                className="pw-tool"
+                data-pw-tool="conversations"
+                data-pw-conversations
+                onClick={openConversations}
+              >
+                <List /> {tr('platform.ui.nav.conversations')}
+              </button>
+            )}
             <button
               type="button"
               className={`pw-tool${here({ view: 'settings' }) ? ' is-on' : ''}`}
