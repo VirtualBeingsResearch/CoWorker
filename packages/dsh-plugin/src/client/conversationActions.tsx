@@ -175,6 +175,12 @@ export function ConversationRowControls({
         onPointerUp={cancelPress}
         onPointerCancel={cancelPress}
         onPointerLeave={cancelPress}
+        // The mouse press a browser makes of a touch it held is nobody's: left
+        // alone it takes the focus to the row, and a focus that leaves the menu
+        // closes it — the moment the finger is lifted.
+        onMouseDown={(event) => {
+          if (heldPointer.current !== undefined) event.preventDefault()
+        }}
         onClickCapture={(event) => {
           const pointerId = heldPointer.current
           if (pointerId === undefined || event.detail === 0) return
