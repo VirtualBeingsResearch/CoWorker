@@ -20,9 +20,16 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
+import {
+  ConnectedAccountRegistry,
+  RoutedClient,
+  type ConnectedAccount,
+  type Platform,
+} from '../client/accounts.js'
 import type { PlatformClient } from '../client/client.js'
-import { EventsChannel, type ChannelState } from '../client/events.js'
+import { EventsChannel, type ChannelState, type EventFrame, type Notice } from '../client/events.js'
 import { failureOf, type PlatformFailure } from '../client/protocol.js'
+import type { Bearer } from '../client/signIn.js'
 import { spaceUri } from '../client/uri.js'
 import { hashOfPlace, placeOfHash, type Place } from '../models.js'
 import { SEARCH_EACH, type Found } from '../search.js'
@@ -111,7 +118,16 @@ export interface DrawerOffer {
 
 export interface SurfaceValue {
   readonly mode: 'web' | 'desktop'
-  readonly client: PlatformClient
+  /** What is asked of the platform. Where the page is connected as several accounts, the one that owns what is asked answers. */
+  readonly client: Platform
+  /** Every account the page is connected as, where it is connected as several; `null` where it is one. */
+  readonly accounts: ConnectedAccountRegistry | null
+  /**
+   * Resolved once every account has been read once, where there are several;
+   * `null` where there is one. Nothing is asked of the platform before it, so
+   * that what is asked is answered by the account that owns it.
+   */
+  readonly ready: Promise<void> | null
   readonly me: MeView
   readonly capabilities: HostCapabilities | null
   readonly channelState: ChannelState
@@ -159,6 +175,8 @@ export const useSurface = (): SurfaceValue => {
 
 export interface SurfaceProps {
   client: PlatformClient
+  /** The other platforms the person is also connected on. Without it the page is the one account it was given. */
+  accounts?: ConnectedAccountRegistry
   me: MeView
   capabilities: HostCapabilities | null
   mode: 'web' | 'desktop'
@@ -174,9 +192,21 @@ export interface SurfaceProps {
   children: ReactNode
 }
 
+const NOT_CONNECTED: readonly ConnectedAccount[] = []
+const nothingConnected = (): readonly ConnectedAccount[] => NOT_CONNECTED
+const subscribeToNothing = (): (() => void) => () => undefined
+
+/** A session as its channel takes it: which account, whose token lets it in, and where. */
+interface Session_ {
+  id: string
+  bearer: Bearer
+  url: string
+}
+
 export function SurfaceProvider({
-  client,
-  me,
+  client: given,
+  accounts: givenAccounts,
+  me: givenMe,
   capabilities,
   mode,
   onLocale,
@@ -189,6 +219,7 @@ export function SurfaceProvider({
   openConversations,
   children,
 }: SurfaceProps) {
+  const accounts = givenAccounts ?? null
   const [versions] = useState(() => new Versions())
   const [channelState, setChannelState] = useState<ChannelState>('closed')
   const [offline, setOffline] = useState(
@@ -204,6 +235,19 @@ export function SurfaceProvider({
   const [menuOpen, setMenuOpen] = useState(false)
   // The third says what is read when the page is first drawn as markup, before anything is subscribed.
   const reading = useSyncExternalStore(subscribeLocale, getLocale, getLocale)
+  // Who the page is connected as, read again whenever it changes.
+  const connected = useSyncExternalStore(
+    accounts ? accounts.subscribe : subscribeToNothing,
+    accounts ? accounts.getSnapshot : nothingConnected,
+    accounts ? accounts.getSnapshot : nothingConnected,
+  )
+  // What is asked of "the platform" is answered by the account that owns it, where there are several.
+  const routed = useMemo(() => (accounts ? new RoutedClient(accounts) : null), [accounts])
+  const client: Platform = routed ?? given
+  const me = useMemo(
+    () => (accounts && accounts.home().me ? accounts.me() : givenMe),
+    [accounts, connected, givenMe],
+  )
   const first = me.spaces.find((space) => !space.moving)?.space_id
   const [place, setPlace] = useState<Place>(() =>
     address
@@ -213,33 +257,73 @@ export function SurfaceProvider({
         : { view: 'inbox' },
   )
 
-  const channel = useMemo(
-    () =>
-      new EventsChannel({
-        bearer: client.bearer,
-        url: client.eventsUrl(),
-        onState: setChannelState,
-        onFrame: (frame) => versions.bump(frame.space_id === '' ? 'inbox' : frame.space_id),
-        onNotice: (notice) => {
-          // A Space that changed where it is, or that this account was shut out of, is not what any page shows of it.
-          if (notice.type === 'migration' || notice.type === 'revoked')
-            for (const id of notice.space_ids) versions.bump(id)
-        },
-      }),
-    [client, versions],
+  // Who the account is on every platform is read as soon as the page is shown; nothing is asked before it.
+  const ready = useMemo(() => accounts?.readOnce() ?? null, [accounts])
+
+  const told = useCallback(
+    (frame: EventFrame) => versions.bump(frame.space_id === '' ? 'inbox' : frame.space_id),
+    [versions],
   )
+  const noticed = useCallback(
+    (notice: Notice) => {
+      // A Space that changed where it is, or that this account was shut out of, is not what any page shows of it.
+      if (notice.type === 'migration' || notice.type === 'revoked')
+        for (const id of notice.space_ids) versions.bump(id)
+    },
+    [versions],
+  )
+  // One channel for each account whose session stands — or is not read yet:
+  // each is let in with its own token, on its own host. They are made once and
+  // kept, so that a change in what is known of the accounts opens nothing again.
+  const held = useRef(new Map<string, Session_ & { channel: EventsChannel }>())
+  const channels = useMemo(() => {
+    const live: Session_[] = accounts
+      ? accounts
+          .all()
+          .flatMap((account) =>
+            account.state === 'live' || account.state === 'unread'
+              ? [{ id: account.id, bearer: account.client.bearer, url: account.client.eventsUrl() }]
+              : [],
+          )
+      : [{ id: 'page', bearer: given.bearer, url: given.eventsUrl() }]
+    const next = new Map<string, Session_ & { channel: EventsChannel }>()
+    for (const one of live) {
+      let made = held.current.get(one.id)
+      if (!made) {
+        made = {
+          ...one,
+          channel: new EventsChannel({
+            bearer: one.bearer,
+            url: one.url,
+            onState: setChannelState,
+            onFrame: told,
+            onNotice: noticed,
+          }),
+        }
+        held.current.set(one.id, made)
+      }
+      next.set(one.id, made)
+    }
+    // An account gone, or one whose session no longer stands, is told nothing more.
+    for (const [id, made] of held.current)
+      if (!next.has(id)) {
+        made.channel.close()
+        held.current.delete(id)
+      }
+    return next
+  }, [accounts, connected, given, told, noticed])
 
   useEffect(() => {
-    channel.open()
-    const told = (): void => setOffline(navigator.onLine === false)
-    window.addEventListener('online', told)
-    window.addEventListener('offline', told)
+    for (const { channel } of channels.values()) channel.open()
+    const changed = (): void => setOffline(navigator.onLine === false)
+    window.addEventListener('online', changed)
+    window.addEventListener('offline', changed)
     return () => {
-      window.removeEventListener('online', told)
-      window.removeEventListener('offline', told)
-      channel.close()
+      window.removeEventListener('online', changed)
+      window.removeEventListener('offline', changed)
+      for (const { channel } of channels.values()) channel.close()
     }
-  }, [channel])
+  }, [channels])
 
   useEffect(() => {
     if (!address) return
@@ -253,11 +337,16 @@ export function SurfaceProvider({
     () => me.spaces.find((one) => one.space_id === spaceId) ?? null,
     [me.spaces, spaceId],
   )
+  // What names no Space is asked of the account that is in the one being shown.
+  if (routed) routed.show(place.space_id)
 
-  // The page is told of the Space it is in, and of nothing else.
+  // The page is told of the Space it is in, and of nothing else — by the account that is in it.
   useEffect(() => {
-    channel.setSpaces(place.space_id ? [place.space_id] : [])
-  }, [channel, place.space_id])
+    // With one account it is that one's channel, wherever the person is.
+    const owner = accounts ? accounts.inSpace(place.space_id)?.id : 'page'
+    for (const [id, { channel }] of channels)
+      channel.setSpaces(id === owner ? [place.space_id ?? ''] : [])
+  }, [accounts, channels, place.space_id])
 
   const go = useCallback(
     (next: Place) => {
@@ -307,10 +396,12 @@ export function SurfaceProvider({
         (id) => id && !names.has(id) && id !== me.account.account_id,
       )
       if (!unknown.length) return
-      void client
-        .run<{ accounts: AccountSaidView[] }>(spaceUri(inSpace), 'space.members.describe', {
-          account_ids: unknown,
-        })
+      void (ready ?? Promise.resolve())
+        .then(() =>
+          client.run<{ accounts: AccountSaidView[] }>(spaceUri(inSpace), 'space.members.describe', {
+            account_ids: unknown,
+          }),
+        )
         .then((answer) =>
           setNames((before) => {
             const next = new Map(before)
@@ -320,7 +411,7 @@ export function SurfaceProvider({
         )
         .catch(() => undefined)
     },
-    [client, me.account.account_id, names],
+    [client, me.account.account_id, names, ready],
   )
 
   const nameOf = useCallback(
@@ -338,6 +429,8 @@ export function SurfaceProvider({
   const value: SurfaceValue = {
     mode,
     client,
+    accounts,
+    ready,
     me,
     capabilities,
     channelState,
@@ -391,7 +484,7 @@ export function useLoad<T>(
   key: string,
   load: () => Promise<T>,
 ): Loaded<T> & { again: () => void } {
-  const { versions } = useSurface()
+  const { versions, ready } = useSurface()
   const count = (): number => versions.get(scope)
   const version = useSyncExternalStore(versions.subscribe, count, count)
   const latest = useRef(load)
@@ -405,19 +498,24 @@ export function useLoad<T>(
 
   useEffect(() => {
     let live = true
-    latest
-      .current()
-      .then(
-        (data): Loaded<T> => ({ status: 'ready', data }),
-        (error: unknown): Loaded<T> => ({ status: 'failed', failure: failureOf(error) }),
-      )
-      .then((loaded) => {
-        if (live) setState({ key, loaded })
-      })
+    // Nothing is asked before every account is read once, where there are
+    // several: what is asked is answered by the account that owns it.
+    void (ready ?? Promise.resolve()).then(() => {
+      if (!live) return
+      latest
+        .current()
+        .then(
+          (data): Loaded<T> => ({ status: 'ready', data }),
+          (error: unknown): Loaded<T> => ({ status: 'failed', failure: failureOf(error) }),
+        )
+        .then((loaded) => {
+          if (live) setState({ key, loaded })
+        })
+    })
     return () => {
       live = false
     }
-  }, [at])
+  }, [at, ready])
 
   return { ...shown, again: () => setAttempt((count) => count + 1) }
 }

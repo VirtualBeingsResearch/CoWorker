@@ -12,6 +12,11 @@
 import type { Browser, Page } from 'playwright'
 import { expect as watching } from 'playwright/test'
 import { actorOf, type AccountRecord } from '../../../platform-core/src/account.js'
+import {
+  openMoveHost,
+  type Listening,
+  type MoveHost,
+} from '../../../platform-core/test/host/migration/harness.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { browser, hashOf, idOf, pageFor, picture, ready, show, type Shown } from './page.js'
 
@@ -27,6 +32,12 @@ const IN_A_MOMENT = { timeout: 15_000 }
 
 let shown: Shown
 let running: Browser
+/** Another platform than the one the page is served by; `null` where Chromium was not installed. */
+let other: MoveHost | null = null
+let otherAt: Listening | null = null
+let otherOwner: AccountRecord
+let otherPeer: AccountRecord
+let otherSpaceId: string
 /** What the pages said that no page should: an exception, a failed request. */
 const problems: string[] = []
 
@@ -46,6 +57,8 @@ interface Handed {
   toggled?: string[]
   /** Whether the page asked for every other conversation, where the address says it may. */
   conversations?: boolean
+  /** Where the browser was told to go to sign in to another platform, with the page it is to come back to. */
+  leftFor?: string
 }
 
 const keptOf = (page: Page): Promise<Kept> =>
@@ -60,6 +73,7 @@ const handed = (page: Page): Promise<Handed> =>
       signedInAgain: own.signedInAgain,
       toggled: own.toggled,
       conversations: own.conversations,
+      leftFor: own.leftFor,
     }
   })
 
@@ -128,14 +142,19 @@ function link(from: string, to: string, snippet: string): Promise<unknown> {
   })
 }
 
-/** Puts an account in the Space as any member is put in it: asked, and the account says yes. */
-async function join(who: AccountRecord): Promise<void> {
-  const { host } = shown.host
+/** Puts an account in a Space as any member is put in it: asked, and the account says yes. */
+async function putIn(
+  on: Pick<MoveHost, 'host'>,
+  spaceId: string,
+  owner: AccountRecord,
+  who: AccountRecord,
+): Promise<void> {
+  const host = on.host
   const node = host.node_id
   const invited = await host.rooms.issueInvite({
-    room_id: space(),
+    room_id: spaceId,
     host_node_id: node,
-    actor: shown.owner.account_id,
+    actor: owner.account_id,
     target_node_id: node,
     target_actor: who.account_id,
   })
@@ -151,6 +170,17 @@ async function join(who: AccountRecord): Promise<void> {
     throw new Error('the invitation was not taken')
 }
 
+/** Puts the second account in the Space the page is shown of. */
+const join = (who: AccountRecord): Promise<void> => putIn(shown.host, space(), shown.owner, who)
+
+/** Another platform's session, as the page's browser kept it before the page was opened. */
+interface Held {
+  origin: string
+  token: string
+  /** How long the token has to live, in seconds. */
+  seconds?: number
+}
+
 /** Opens the page for an account, counting what it asks of the host while it is open. */
 async function open(
   who: AccountRecord,
@@ -161,6 +191,8 @@ async function open(
   host: Shown = shown,
   /** A refusal this page is meant to be answered with, and that is no defect. */
   expected?: (status: number, where: string) => boolean,
+  /** A session on another platform the page's browser kept: the page is connected on it too. */
+  held?: Held,
 ): Promise<Page> {
   const context = await running.newContext({ viewport: size })
   await context.addInitScript(() => {
@@ -178,14 +210,34 @@ async function open(
       }
     }
   })
+  if (held)
+    // What a page of a server keeps where a browser keeps it: the platform, and its session under its own key.
+    await context.addInitScript(
+      ({ origin, token, seconds }) => {
+        localStorage.setItem('coworker.platform.accounts', JSON.stringify([{ origin }]))
+        localStorage.setItem(
+          `coworker.platform.session:${origin}`,
+          JSON.stringify({
+            access_token: token,
+            refresh_token: null,
+            expires_at: Date.now() + seconds * 1000,
+          }),
+        )
+      },
+      { origin: held.origin, token: held.token, seconds: held.seconds ?? 3_600 },
+    )
   const page = await context.newPage()
   const where = `${who.handle} at ${hash}`
   page.on('pageerror', (error) => problems.push(`${where}: ${error.message}`))
   page.on('console', (message) => {
-    // A resource that failed is the browser's own report of a response, which is read above.
+    // A resource that failed is the browser's own report of a response, which is read above — and what a page
+    // was meant to be refused is no defect however the browser reports it.
     if (
       message.type() === 'error' &&
-      !(expected && message.text().startsWith('Failed to load resource'))
+      !(
+        expected &&
+        (message.text().startsWith('Failed to load resource') || expected(0, message.text()))
+      )
     )
       problems.push(`${where}: ${message.text()}`)
   })
@@ -271,11 +323,33 @@ const cardOf = (page: Page, uri: string): ReturnType<Page['locator']> =>
 beforeAll(async () => {
   if (!ready()) return
   shown = await show()
+  // Another platform, answering the page of the first: a page connected on it
+  // holds that account beside its own. A second member is put in its Space, to
+  // give the account something to be told of.
+  other = await openMoveHost({ corsOrigins: [shown.url], domain: 'oss.test' })
+  otherOwner = await other.account('nick')
+  otherPeer = await other.account('alex')
+  otherSpaceId = (await other.openSpace(otherOwner, '开源协作')).space_id
+  await putIn(other, otherSpaceId, otherOwner, otherPeer)
+  // As the second member of a Space is made on a real host: one who administers it.
+  await other.node.governSpace(actorOf(otherOwner), otherSpaceId, 'space.members.set_role', {
+    member_id: `${otherPeer.account_id}@${other.host.node_id}`,
+    role: 'admin',
+  })
+  // A page in that Space, for the page of the other platform to open.
+  await other.platform.modules.doc.docs.create(actorOf(otherOwner), {
+    space_id: otherSpaceId,
+    title: '发布清单',
+    markdown: ['# 发布清单', '', '- 版本号', '- 镜像签名', ''].join('\n'),
+  })
+  otherAt = await other.listen()
   running = await browser().launch()
 }, 60_000)
 
 afterAll(async () => {
   if (running) await running.close()
+  if (otherAt) await otherAt.close()
+  if (other) await other.close()
   if (shown) await shown.close()
   // Said at the end, once for every page: a page that threw, or asked for what
   // was refused, is a defect wherever it happened.
@@ -567,6 +641,41 @@ describe.skipIf(!ready())('the interface in a browser', () => {
       await page.close()
     }
   }, 120_000)
+
+  it('adapts the collaboration area to a narrow desktop host without resizing the window', async () => {
+    const page = await open(shown.owner, hashOf.doc(space(), docId()), 'en', DESK)
+    try {
+      await settle(page, 'doc')
+      const menu = page.locator('[data-pw-menu-toggle]')
+      const column = page.locator('.pw-column')
+      await watching(menu).toBeHidden()
+      await watching(column).toBeVisible()
+      await page.locator('[data-pw-open-drawer]').click()
+      const drawer = page.locator('.pw-drawer')
+      await watching(drawer).toBeVisible()
+      expect((await drawer.boundingBox())?.width).toBeLessThanOrEqual(360)
+      await page.locator('.pw-drawer-head button').click()
+
+      // DSH's own sidebar and other panels can leave a small slot inside a wide window.
+      const shell = page.locator('.pw')
+      await shell.evaluate((node) => {
+        node.setAttribute('data-pw-mode', 'desktop')
+        node.style.width = '680px'
+      })
+      expect(await page.evaluate(() => innerWidth)).toBe(DESK.width)
+      await watching(menu).toBeVisible()
+      await watching(column).toBeHidden()
+      await menu.click()
+      await watching(column).toBeVisible()
+      await shell.evaluate((node) => {
+        node.style.width = ''
+      })
+      await watching(column).toBeVisible()
+      await watching(page.locator('[data-pw-menu-shade]')).toBeHidden()
+    } finally {
+      await page.close()
+    }
+  }, 60_000)
 
   it('lets two people write one document at once, and decides suggestions (TC-UI-03)', async () => {
     const uri = await freshDoc('一起写的页面', '第一段。\n\n第二段。\n\n第三段。')
@@ -1160,4 +1269,226 @@ describe.skipIf(!ready())('the interface in a browser', () => {
     await watching(alex.locator('[data-pw-switch-account]')).toHaveCount(0)
     await watching(alex.locator('.pw-switch[aria-expanded="true"]')).toHaveCount(1)
   }, 60_000)
+
+  describe('connected on another platform at the same time', () => {
+    /** The other platform, which answers this page's origin; the suite is skipped where it was not opened. */
+    const there = (): MoveHost => {
+      if (!other) throw new Error('the other platform was not opened')
+      return other
+    }
+    const thereAt = (): string => {
+      if (!otherAt) throw new Error('the other platform is not answering')
+      return otherAt.url
+    }
+
+    /** The other platform's session for its account, as the page's browser kept it before; `seconds` is how long it has to live. */
+    const keptOn = async (seconds?: number): Promise<Held> => ({
+      origin: thereAt(),
+      token: await there().token(otherOwner),
+      ...(seconds === undefined ? {} : { seconds }),
+    })
+
+    /** How many notices of its account are unread on the other platform. */
+    const unreadThere = async (): Promise<number> => {
+      const token = await there().token(otherOwner)
+      const inbox = (await there().call('GET', '/platform/v1/inbox?limit=200', { token }))
+        .body as Word
+      return Number((inbox['unread'] as Word)['total'])
+    }
+
+    /** The page of its own host's account, connected on the other platform too. */
+    const connected = (
+      hash: string,
+      held?: Held,
+      expected?: (status: number, where: string) => boolean,
+    ) => open(shown.owner, hash, 'zh-CN', DESK, { accounts: 'yes' }, shown, expected, held)
+
+    it('lists the Spaces of the page’s own account and of another platform’s under their own accounts, and goes to either’s', async () => {
+      const page = await connected(hashOf.overview(space()), await keptOn())
+      await settle(page, 'overview')
+      await page.locator('.pw-switch').click()
+      await watching(page.locator('[data-pw-account]')).toHaveCount(2, IN_A_MOMENT)
+      // Who the account is on each: the page's own host's — a node's own, here — and the other platform's.
+      await watching(page.locator('[data-pw-account="page"] [data-pw-account-name]')).toHaveText(
+        `${shown.owner.handle}@${shown.owner.home_domain}`,
+      )
+      await watching(page.locator('[data-pw-account="remote"]')).toHaveAttribute(
+        'data-pw-account-state',
+        'live',
+        IN_A_MOMENT,
+      )
+      await watching(page.locator('[data-pw-account="remote"] [data-pw-account-name]')).toHaveText(
+        `${otherOwner.handle}@${otherOwner.home_domain}`,
+      )
+      await watching(page.locator('[data-pw-account="remote"] .pw-space')).toHaveText(/开源协作/)
+      await watching(page.locator('[data-pw-account="page"] .pw-space')).toHaveText(
+        /Core Engineering Space/,
+      )
+      await watching(page.locator('[data-pw-switch-account]')).toHaveText('连接平台')
+      await picture(page, '13-two-platforms')
+      // The list closes on the Space gone to, which is the other platform's — read with that account.
+      await page.locator('[data-pw-account="remote"] .pw-space').click()
+      await settle(page, 'overview')
+      await watching(page.locator('.pw-switch[aria-expanded="false"]')).toHaveCount(1)
+      await watching(page.locator('.pw-switch-name')).toHaveText('开源协作')
+      await watching(page.locator('.pw-switch-host')).toHaveText('oss.test')
+      await watching(page.locator('.pw-tree-row', { hasText: '发布清单' })).toHaveCount(
+        1,
+        IN_A_MOMENT,
+      )
+      // A page of that Space is written with that platform's session.
+      await byRow(page, 'doc', '发布清单')
+      await live(page)
+      // …and the page's own host's Space is where it was.
+      await page.locator('.pw-switch').click()
+      await page.locator('[data-pw-account="page"] .pw-space').click()
+      await settle(page, 'overview')
+      await watching(page.locator('.pw-switch-host')).toHaveText('a.test')
+    }, 90_000)
+
+    it('brings the notices of both platforms together, and marks one where it came from', async () => {
+      const on = there()
+      const token = await on.token(otherOwner)
+      // Everything the account was told of there is read first: what is unread there is then one notice.
+      await on.call('POST', '/platform/v1/inbox/read', { token })
+      const project = await on.run(otherOwner, `space:${otherSpaceId}`, 'space.project.create', {
+        project_key: 'oss',
+        name: 'OSS',
+      })
+      const made = await on.run(otherPeer, said(project, 'uri'), 'work.create', {
+        title: '核对镜像签名',
+        type: 'task',
+        priority: 'p2',
+        assignee_ids: [otherOwner.account_id],
+      })
+      const unreadHere = async (): Promise<number> => {
+        const mine = await shown.host.call('GET', '/platform/v1/inbox?limit=200', {
+          token: await shown.host.token(shown.owner),
+        })
+        return Number(((mine.body as Word)['unread'] as Word)['total'])
+      }
+      const here = await unreadHere()
+      expect(await unreadThere()).toBe(1)
+      const page = await connected(hashOf.inbox(), await keptOn())
+      await settle(page, 'inbox')
+      // The count beside the inbox is every account's.
+      const badge = page.locator('[data-pw-tool="inbox"] .pw-badge')
+      await watching(badge).toHaveText(String(here + 1), IN_A_MOMENT)
+      const told = ((await on.call('GET', '/platform/v1/inbox?limit=200', { token })).body as Word)[
+        'items'
+      ] as Word[]
+      const noticeOfIt = told.find((one) => one['object_uri'] === said(made, 'uri'))
+      const notice = page.locator(`[data-pw-inbox-id="${said(noticeOfIt ?? {}, 'inbox_id')}"]`)
+      await watching(notice).toHaveAttribute('data-pw-read', 'false')
+      // Opened, it is read where it came from — and nowhere else.
+      await notice.locator('.pw-notice-body').click()
+      await watching(notice).toHaveAttribute('data-pw-read', 'true', IN_A_MOMENT)
+      await watching(badge).toHaveText(String(here), IN_A_MOMENT)
+      expect(await unreadThere()).toBe(0)
+      expect(await unreadHere()).toBe(here)
+      await picture(page, '14-two-inboxes')
+    }, 90_000)
+
+    it('says of an account whose session runs out while the page is open, keeps its Spaces from being gone to, and signs it in again from its own platform', async () => {
+      // A token with three seconds to stand, and nothing to renew it with.
+      const page = await connected(hashOf.overview(space()), await keptOn(63))
+      await settle(page, 'overview')
+      await page.locator('.pw-switch').click()
+      await watching(page.locator('[data-pw-account="remote"]')).toHaveAttribute(
+        'data-pw-account-state',
+        'live',
+        IN_A_MOMENT,
+      )
+      await watching(page.locator('[data-pw-account="remote"] .pw-space')).toHaveCount(1)
+      // The list reads again as it is opened: by then the session has run out, and it is said of where the account is listed.
+      await page.waitForTimeout(4_000)
+      await page.locator('.pw-switch').click()
+      await page.locator('.pw-switch').click()
+      const account = page.locator('[data-pw-account="remote"]')
+      await watching(account).toHaveAttribute('data-pw-account-state', 'expired', IN_A_MOMENT)
+      await watching(account.locator('[data-pw-account-expired]')).toHaveText('会话已失效')
+      // Named, and not gone to until the session stands again.
+      const away = account.locator('[data-pw-space-away]')
+      await watching(away).toHaveAttribute('aria-disabled', 'true')
+      const before = page.url()
+      await away.click({ force: true })
+      expect(page.url()).toBe(before)
+      // The page's own account is not held up: its Spaces are gone to as they were.
+      await watching(page.locator('[data-pw-account="page"]')).toHaveAttribute(
+        'data-pw-account-state',
+        'live',
+      )
+      await picture(page, '15-account-run-out')
+      await account.locator('[data-pw-account-again]').click()
+      // Left for that platform's provider, asked to send the browser back to this page.
+      await watching.poll(async () => (await handed(page)).leftFor, IN_A_MOMENT).toBeTruthy()
+      const left = new URL((await handed(page)).leftFor ?? '')
+      expect(`${left.origin}${left.pathname}`).toBe(`${thereAt()}/oauth/authorize`)
+      expect(Object.fromEntries(left.searchParams)).toMatchObject({
+        client_id: 'platform-web',
+        redirect_uri: `${shown.url}/`,
+        resource: `${thereAt()}/platform/v1`,
+      })
+      // Nothing was left to sign in to on the page's own host.
+      expect(await page.locator('.pw-switch-host').textContent()).toBe('a.test')
+    }, 90_000)
+
+    it('says of a platform that is not reached while the page is open, and reads it again when asked', async () => {
+      // Offline, nothing is reached and the browser says so of every request: no defect of the page's.
+      const page = await connected(hashOf.overview(space()), await keptOn(), () => true)
+      await settle(page, 'overview')
+      await page.context().setOffline(true)
+      await page.locator('.pw-switch').click()
+      const account = page.locator('[data-pw-account="remote"]')
+      await watching(account).toHaveAttribute('data-pw-account-state', 'failed', IN_A_MOMENT)
+      await watching(account.locator('[data-pw-account-failed]')).toHaveText('连不上')
+      // Its Spaces are still within reach: the platform may answer the next ask.
+      await watching(account.locator('[data-pw-space-away]')).toHaveCount(0)
+      await watching(account.locator('[data-pw-account-retry]')).toHaveCount(1)
+      await page.context().setOffline(false)
+      await account.locator('[data-pw-account-retry]').click()
+      await watching(account).toHaveAttribute('data-pw-account-state', 'live', IN_A_MOMENT)
+      await watching(account.locator('[data-pw-account-retry]')).toHaveCount(0)
+      await account.locator('.pw-space').click()
+      await settle(page, 'overview')
+      await watching(page.locator('.pw-switch-host')).toHaveText('oss.test')
+    }, 90_000)
+
+    it('connects another platform from the list of Spaces, sending the browser to that platform to sign in and back to this page', async () => {
+      const page = await connected(hashOf.overview(space()))
+      await settle(page, 'overview')
+      await page.locator('.pw-switch').click()
+      await page.locator('[data-pw-switch-account]').click()
+      // What that platform has to have taken is said in the dialog: this page, to come back to.
+      await watching(page.locator('.pw-account-needs')).toContainText(`${shown.url}/`)
+      // An address a token could be sent elsewhere than to the platform is refused here, and said so.
+      const address = page.locator('[data-pw-account-address]')
+      await address.fill('http://oss.org')
+      await page.locator('[data-pw-account-connect]').click()
+      await watching(page.locator('[data-pw-account-refused="address"]')).toHaveText(
+        '这不是一个平台地址：只接受 https://，或本机的 http://127.0.0.1。',
+      )
+      expect((await handed(page)).leftFor).toBeUndefined()
+      await address.fill('https://oss.org')
+      await page.locator('[data-pw-account-client]').fill('oss-web')
+      await page.locator('[data-pw-account-connect]').click()
+      await watching.poll(async () => (await handed(page)).leftFor, IN_A_MOMENT).toBeTruthy()
+      const left = new URL((await handed(page)).leftFor ?? '')
+      expect(`${left.origin}${left.pathname}`).toBe('https://oss.org/oauth/authorize')
+      expect(Object.fromEntries(left.searchParams)).toMatchObject({
+        client_id: 'oss-web',
+        redirect_uri: `${shown.url}/`,
+        resource: 'https://oss.org/platform/v1',
+      })
+      // Kept by this browser for the page it comes back to, with the sign-in it is waiting on.
+      const kept = await page.evaluate(() => ({
+        hosts: localStorage.getItem('coworker.platform.accounts'),
+        begun: Object.keys(sessionStorage).sort(),
+      }))
+      expect(JSON.parse(kept.hosts ?? 'null')).toEqual([
+        { origin: 'https://oss.org', client_id: 'oss-web' },
+      ])
+      expect(kept.begun).toEqual(['coworker.platform.signin:https://oss.org'])
+    }, 60_000)
+  })
 })

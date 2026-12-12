@@ -71,13 +71,25 @@ export interface SignIn {
 
 export async function begin(origin: string, web: WebClient = WEB_CLIENT): Promise<SignIn> {
   const jar = new CookieJar()
+  const clientAt = new URL(web.redirect_uri, origin)
   const config = await client.discovery(new URL(origin), web.client_id, undefined, client.None(), {
     execute: [client.allowInsecureRequests],
   })
+  if (clientAt.origin !== origin) {
+    config[client.customFetch] = async (url, init) => {
+      const headers = new Headers(init?.headers)
+      headers.set('Origin', clientAt.origin)
+      const response = await fetch(url, { ...init, headers })
+      const allowed = response.headers.get('access-control-allow-origin')
+      if (allowed !== clientAt.origin && allowed !== '*')
+        throw new Error('The provider did not allow the browser origin')
+      return response
+    }
+  }
   const verifier = client.randomPKCECodeVerifier()
   const state = client.randomState()
   const authorize = client.buildAuthorizationUrl(config, {
-    redirect_uri: new URL(web.redirect_uri, origin).href,
+    redirect_uri: clientAt.href,
     scope: SCOPES,
     state,
     code_challenge: await client.calculatePKCECodeChallenge(verifier),
@@ -88,8 +100,7 @@ export async function begin(origin: string, web: WebClient = WEB_CLIENT): Promis
   // Up to the page the provider sends the browser to, and no further on its own.
   const page = (await walk(authorize, jar, { at: atInteraction })).url
 
-  // The client lives on this same host, so what marks its address is not the host: it is the one path the provider sends the browser back to.
-  const clientAt = new URL(web.redirect_uri, origin)
+  // Stop where the provider returns to the client, on this host or another.
   const isClient = (at: URL): boolean =>
     at.origin === clientAt.origin && at.pathname === clientAt.pathname
   /** Follows redirects one by one, and stops where the client's own address begins. */

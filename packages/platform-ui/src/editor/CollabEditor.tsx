@@ -38,6 +38,7 @@ import {
   ySyncPlugin,
   yUndoPlugin,
 } from 'y-prosemirror'
+import type { Platform } from '../client/accounts.js'
 import type { PlatformClient } from '../client/client.js'
 import { bearerProtocol, PLATFORM_PROTOCOL } from '../client/protocol.js'
 import { tr } from '../strings.js'
@@ -90,7 +91,7 @@ export interface EditorHandle {
 export async function openEditor(
   element: HTMLElement,
   options: {
-    client: PlatformClient
+    client: Platform
     uri: string
     editable: boolean
     /** What the others in the document see at this account's cursor. */
@@ -100,9 +101,11 @@ export async function openEditor(
 ): Promise<EditorHandle> {
   const ydoc = new Y.Doc()
   const fragment = ydoc.getXmlFragment(DOCUMENT_FRAGMENT)
-  const desktop = options.client.bearer.kind === 'desktop'
+  // The account that owns the document is the one let in to write in it: a page connected as several asks with that one's session.
+  const own: PlatformClient = options.client.sessionOf(options.uri)
+  const desktop = own.bearer.kind === 'desktop'
   // A desktop host reads who it is from the handshake, so the token is in hand before any socket is made.
-  const token = desktop ? await options.client.bearer.token() : ''
+  const token = desktop ? await own.bearer.token() : ''
   let editable = options.editable
   let state: EditorStateKind = 'connecting'
   // Set as the editor is closed, and before anything of it is taken apart.
@@ -113,15 +116,16 @@ export async function openEditor(
   const say = (next: EditorStateKind): void => {
     state = next
     // A page that may not write is reading, whatever the socket is doing, unless it is refused or gone.
-    const shown: EditorStateKind = !editable && (next === 'live' || next === 'connecting') ? 'read-only' : next
+    const shown: EditorStateKind =
+      !editable && (next === 'live' || next === 'connecting') ? 'read-only' : next
     options.report({ state: shown, unsaved: unkept })
   }
 
   const provider = new HocuspocusProvider({
-    url: options.client.collabUrl(),
+    url: own.collabUrl(),
     name: options.uri,
     document: ydoc,
-    token: () => options.client.bearer.token(),
+    token: () => own.bearer.token(),
     ...(desktop ? { WebSocketPolyfill: desktopSocket(token) } : {}),
     onSynced: () => say('live'),
     onAuthenticationFailed: () => say('refused'),
@@ -263,7 +267,7 @@ export function CollabEditor({
   name,
   onReport,
 }: {
-  client: PlatformClient
+  client: Platform
   uri: string
   editable: boolean
   name: string

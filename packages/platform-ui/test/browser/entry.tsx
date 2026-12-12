@@ -17,8 +17,11 @@ import '../../src/styles.css'
 import '../../src/web/page.css'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { ConnectedAccountRegistry } from '../../src/client/accounts.js'
 import { PlatformClient } from '../../src/client/client.js'
+import { remoteSession, type Page } from '../../src/client/connected.js'
 import { failureOf } from '../../src/client/protocol.js'
+import type { Bearer } from '../../src/client/signIn.js'
 import { PlatformInterface, type Addressing } from '../../src/index.js'
 import { setLocale } from '../../src/strings.js'
 import type { HostCapabilities, MeView } from '../../src/types.js'
@@ -40,13 +43,40 @@ interface Hands {
   toggled?: string[]
   /** Whether the page asked for every other conversation. */
   conversations?: boolean
+  /** Where the browser was told to go to sign in to another platform, with the page it is to come back to. */
+  leftFor?: string
 }
 const hands = window as unknown as Hands
 
-const client = new PlatformClient(
-  { origin: location.origin, kind: 'web', token: async () => asked.get('token') ?? '' },
-  { locale: () => locale },
-)
+const bearer: Bearer = {
+  origin: location.origin,
+  kind: 'web',
+  token: async () => asked.get('token') ?? '',
+}
+const client = new PlatformClient(bearer, { locale: () => locale })
+// Connected on other platforms too, where the address says so (`accounts`):
+// their sessions are this browser's, kept as a page of a server keeps them.
+// The page itself keeps its route, which is after the address's `#`.
+const page: Page = {
+  where: {
+    origin: location.origin,
+    pathname: location.pathname,
+    search: location.search,
+    assign: (url) => void (hands.leftFor = url),
+    forgetQuery: () => history.replaceState(history.state, '', location.pathname + location.hash),
+  },
+  keep: localStorage,
+  pending: sessionStorage,
+  clientId: 'platform-web',
+}
+const accounts = asked.has('accounts')
+  ? new ConnectedAccountRegistry({
+      keep: localStorage,
+      // The token is in the page's address because the test put it there; the host's own client owns the session.
+      home: { bearer, signOut: () => Promise.resolve() },
+      remote: (host) => remoteSession(page, host),
+    })
+  : undefined
 const address: Addressing = {
   read: () => location.hash,
   write: (hash) => {
@@ -82,6 +112,7 @@ function Entry() {
   return (
     <PlatformInterface
       client={client}
+      accounts={accounts}
       me={me}
       capabilities={capabilities}
       mode="web"

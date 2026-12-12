@@ -261,6 +261,8 @@ docker run --rm -p 3000:3000 \
 | `PLATFORM_OAUTH_PROVIDERS`、`PLATFORM_SIGNUP`         | 外部登录，以及是否允许它新开账号（默认不允许）。     |
 | `PLATFORM_MAX_FILE_BYTES`、`PLATFORM_MAX_SPACE_BYTES` | 单个文件与单个 Space 的容量上限。                    |
 | `PLATFORM_WEB_DIR`                                    | 网页界面所在的目录，镜像里已设好；设为空则只提供 API。 |
+| `PLATFORM_CORS_ORIGINS` | 可跨源读取平台 API 的浏览器来源，逗号分隔，默认为空。 |
+| `PLATFORM_WEB_REDIRECT_URI` | OAuth 回调地址，逗号分隔；平台自身的根地址始终保留。 |
 
 ## DSH 本机宿主
 
@@ -308,6 +310,10 @@ DSH 插件「搭档协作空间」在本机运行同一个平台，不需要公�
 地址中；刷新令牌只存在这个浏览器的 `localStorage` 里，每用一次换一个，同一浏览器的多个标签页同时要用
 令牌时也只续期一次，其余等它的结果。DSH 本机没有登录提供商：宿主
 经自己的通道签发会话令牌，在 WebSocket 握手的子协议里交给页面。
+
+在网页的空间列表或账号设置中选择「连接平台」，即可登录另一个平台；登录完成后浏览器会返回原页面。各账号的会话相互独立：空间按账号分组，聚合收件箱标明通知来自哪个账号。某个会话过期后可以单独重新登录，不会退出其他账号。DSH 本机账号仍使用宿主签发的会话，不经过 OAuth；从真实 DSH 宿主连接外部平台的回跳尚未验证。
+
+例如，要让 `https://team-a.example/` 的页面连接独立部署的 `https://team-b.example/`，在 **B 平台**设置 `PLATFORM_CORS_ORIGINS=https://team-a.example` 和 `PLATFORM_WEB_REDIRECT_URI=https://team-a.example/`。如果来源是内嵌页面，回调应精确登记为 `https://team-a.example/platform-ui/`。来源不带路径，回调需带末尾的斜杠；除回环地址外，两项均要求 HTTPS。只登记信任其持有平台会话的页面；API 仍需账号的 Bearer 令牌。若需要反向连接，在 A 平台另行配置。
 
 **文字。** 界面上所有给人看的文字都在 `packages/i18n/catalogs/{zh-CN,en}/platform.toml` 的
 `platform.ui` 一节。改了目录之后要重新生成页面读取的副本，否则测试会失败：
@@ -357,16 +363,14 @@ pnpm test packages/platform-ui/test/browser
 
 ## 当前边界
 
-- CoWorker 只使用与本进程同住的平台宿主。跨宿主的账号绑定、以及经 HTTPS 使用远端宿主的完整路由
-  尚未启用（传输层已就绪）。
+- 网页可以经 HTTPS 连接多个平台账号；这些会话不会共享给 CoWorker 智能体，其平台动作仍使用本进程宿主。
 - 精灵与气泡不接入平台：它们发往平台地址的消息，与发往其他外部地址的消息走同一条路。
 - 界面已随仓库提供（见「界面」），下面这些还没有做到，或者还没有被验证：
   - 自动化的浏览器用例只覆盖网页三栏这一种形态。DSH 里挂的是同一批组件：对着一个替身宿主，插件的用例
     验证了它怎么挂载（侧栏只有一个入口、聊天按地址交给会话面板、通话由插件持有并在两个面板之间不断
     线），见 `packages/dsh-plugin/test/panelEntries.test.tsx` 和 `voice-persistence.browser.test.ts`；还
     没有在真实的 DSH 宿主里自动跑过。
-  - 划词批注的锚点、多账号的收件箱聚合、读完聊天后收件箱消红点、在账号设置页切换账号与吊销设备，
-    没有自动化用例。
+  - 浏览器用例覆盖连接第二个账号、按账号打开空间、聚合收件箱、处理会话过期和平台不可达。划词批注、读完聊天后清除收件箱红点、在设置页吊销设备仍没有自动化用例。
   - 通话条自己没有通话引擎。在 DSH 里它接的是插件的通话（麦克风、摄像头、共享屏幕、挂断）；网页和
     Coworker 内嵌宿主上没有通话可接，所以不显示它。
   - 页面上读不到的聊天交给宿主自己的会话面板：宿主不提供 `im.messages`，或者房间是端到端加密的。

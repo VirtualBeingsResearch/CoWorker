@@ -129,6 +129,29 @@ export interface WebSignInOptions {
    * held where it has none.
    */
   lock?: <T>(name: string, run: () => Promise<T>) => Promise<T>
+  /**
+   * Where the provider sends the browser back to. The page's own address
+   * where nothing is said: a session on another host is signed in to from
+   * this page, and so comes back to it.
+   */
+  redirectUri?: string
+  /**
+   * What the session is kept under, and what a sign-in begun is kept under.
+   * The one key of each where nothing is said — the session of the page's own
+   * host; another host's under its own.
+   */
+  keepKey?: string
+  pendingKey?: string
+  /** What the pages of a browser take turns at for this session. */
+  lockName?: string
+  /**
+   * What becomes of the page when the session has run out and cannot be
+   * renewed. `leave`: the page goes to sign in, there being nothing else to
+   * show — the session of the page's own host. `refuse`: the ask is refused
+   * and the page stays where it is — a session beside others is signed in
+   * again by the person, and the others are not disturbed.
+   */
+  runOut?: 'leave' | 'refuse'
 }
 
 /** What the pages of a browser take turns at: spending a refresh token. */
@@ -164,13 +187,18 @@ export class WebSignIn implements Bearer {
   private readonly random: (bytes: number) => Uint8Array
   private readonly digest: (text: string) => Promise<Uint8Array>
   private readonly lock: NonNullable<WebSignInOptions['lock']>
+  private readonly keptKey: string
+  private readonly pendingKey: string
   private kept?: Kept
   /** The renewal that is going on, for every ask that comes while it does. */
   private renewing?: Promise<string>
 
   constructor(private readonly options: WebSignInOptions) {
     this.origin = options.where.origin
-    this.redirectUri = redirectUriOf(options.where)
+    this.redirectUri = options.redirectUri ?? redirectUriOf(options.where)
+    // Another host's session is kept under its own key, beside the page's own.
+    this.keptKey = options.keepKey ?? KEPT
+    this.pendingKey = options.pendingKey ?? PENDING
     // Sent as the page's own and not as a method of this sign-in: a browser's
     // `fetch` is refused ("Illegal invocation") when it is asked by anything
     // but the page itself, and no token would ever be asked for.
@@ -184,6 +212,11 @@ export class WebSignIn implements Bearer {
     this.lock = options.lock ?? browserLock
   }
 
+  /** Whether a sign-in was begun for this session and not come back from: the page left for the provider, and has not returned. */
+  pending(): boolean {
+    return read<Pending>(this.options.pending, this.pendingKey) !== undefined
+  }
+
   /**
    * Reads the answer the provider left in this page's address. Said true when
    * a session was made; the query is taken off the address either way, so
@@ -195,8 +228,8 @@ export class WebSignIn implements Bearer {
     const code = query.get('code')
     const state = query.get('state')
     if (!code && !query.get('error')) return false
-    const begun = read<Pending>(pending, PENDING)
-    pending.removeItem(PENDING)
+    const begun = read<Pending>(pending, this.pendingKey)
+    pending.removeItem(this.pendingKey)
     where.forgetQuery()
     // A code that is not this page's — not the one it left for — is nobody's.
     if (!code || !begun || !state || state !== begun.state) return false
@@ -217,7 +250,7 @@ export class WebSignIn implements Bearer {
     const { where, pending } = this.options
     const verifier = toBase64Url(this.random(32))
     const state = toBase64Url(this.random(16))
-    write(pending, PENDING, { verifier, state } satisfies Pending)
+    write(pending, this.pendingKey, { verifier, state } satisfies Pending)
     const url = new URL(`${OAUTH}/authorize`, this.origin)
     // A refresh token is given for a consent that was asked for; what this host's own client asks for is granted without a page.
     url.search = new URLSearchParams({
@@ -236,9 +269,9 @@ export class WebSignIn implements Bearer {
 
   /** Signs out: the refresh token is taken back, and what was kept is dropped. */
   async signOut(): Promise<void> {
-    const kept = this.kept ?? read<Kept>(this.options.keep, KEPT)
+    const kept = this.kept ?? read<Kept>(this.options.keep, this.keptKey)
     this.kept = undefined
-    this.options.keep.removeItem(KEPT)
+    this.options.keep.removeItem(this.keptKey)
     if (!kept?.refresh_token) return
     await this.fetchImpl(new URL(`${OAUTH}/revoke`, this.origin), {
       method: 'POST',
@@ -251,7 +284,7 @@ export class WebSignIn implements Bearer {
   }
 
   async token(): Promise<string> {
-    const kept = (this.kept ??= read<Kept>(this.options.keep, KEPT))
+    const kept = (this.kept ??= read<Kept>(this.options.keep, this.keptKey))
     if (kept && kept.expires_at > this.now() + SOON_MS) return kept.access_token
     // Every ask that comes while the session is being renewed waits on that
     // one renewal: a refresh token spent a second time ends the session.
@@ -269,36 +302,42 @@ export class WebSignIn implements Bearer {
    * the page leaves to sign in.
    */
   private async renew(): Promise<string> {
-    const kept = await this.lock(RENEW_LOCK, async (): Promise<Kept | null> => {
-      const stored = read<Kept>(this.options.keep, KEPT) ?? this.kept
-      if (stored && stored.expires_at > this.now() + SOON_MS) {
-        this.kept = stored
-        return stored
-      }
-      if (!stored?.refresh_token) return null
-      try {
-        const answer = await this.tokens({
-          grant_type: 'refresh_token',
-          refresh_token: stored.refresh_token,
-          client_id: this.options.clientId,
-          resource: resourceOf(this.origin),
-        })
-        // A refresh token turns over; when none came back, the one spent still stands until it does not.
-        this.kept = this.keptOf(answer, answer.refresh_token ?? stored.refresh_token)
-        return this.kept
-      } catch (error) {
-        // A token that was turned over, or withdrawn, is not tried again; anything else may pass in a moment.
-        if (
-          !(error instanceof PlatformFailure) ||
-          (error.kind !== 'auth' && error.kind !== 'invalid')
-        )
-          throw error
-        this.kept = undefined
-        this.options.keep.removeItem(KEPT)
-        return null
-      }
-    })
+    const kept = await this.lock(
+      this.options.lockName ?? RENEW_LOCK,
+      async (): Promise<Kept | null> => {
+        const stored = read<Kept>(this.options.keep, this.keptKey) ?? this.kept
+        if (stored && stored.expires_at > this.now() + SOON_MS) {
+          this.kept = stored
+          return stored
+        }
+        if (!stored?.refresh_token) return null
+        try {
+          const answer = await this.tokens({
+            grant_type: 'refresh_token',
+            refresh_token: stored.refresh_token,
+            client_id: this.options.clientId,
+            resource: resourceOf(this.origin),
+          })
+          // A refresh token turns over; when none came back, the one spent still stands until it does not.
+          this.kept = this.keptOf(answer, answer.refresh_token ?? stored.refresh_token)
+          return this.kept
+        } catch (error) {
+          // A token that was turned over, or withdrawn, is not tried again; anything else may pass in a moment.
+          if (
+            !(error instanceof PlatformFailure) ||
+            (error.kind !== 'auth' && error.kind !== 'invalid')
+          )
+            throw error
+          this.kept = undefined
+          this.options.keep.removeItem(this.keptKey)
+          return null
+        }
+      },
+    )
     if (kept) return kept.access_token
+    // A session beside others is not signed in again behind the person's back: the others go on, and this one waits.
+    if (this.options.runOut === 'refuse')
+      throw new PlatformFailure(401, 'session_run_out', 'session_run_out')
     await this.begin()
     // The page is leaving to sign in; what it shows meanwhile is not an error.
     throw new PlatformFailure(401, 'sign_in_begun', 'sign_in_begun')
@@ -314,7 +353,7 @@ export class WebSignIn implements Bearer {
       refresh_token,
       expires_at: this.now() + (answer.expires_in ?? lifeOf(access_token, this.now())) * 1000,
     }
-    write(this.options.keep, KEPT, kept)
+    write(this.options.keep, this.keptKey, kept)
     return kept
   }
 

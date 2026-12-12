@@ -32,7 +32,7 @@ const spaceOfView = (item: InboxItemView, me: { spaces: SpaceView[] }): SpaceVie
   item.space_id === null ? undefined : me.spaces.find((one) => one.space_id === item.space_id)
 
 export function Inbox() {
-  const { client, me, go, versions, showDrawer } = useSurface()
+  const { client, me, go, versions, showDrawer, accounts } = useSurface()
   const [filter, setFilter] = useState<InboxFilter>('all')
   const [unreadOnly, setUnreadOnly] = useState(false)
   const [picked, setPicked] = useState<InboxItemView | null>(null)
@@ -114,6 +114,20 @@ export function Inbox() {
           >
             {tr('platform.ui.migration.open')}
           </Button>
+        </div>
+      )}
+      {/* The inbox is every account's. One that could not be read is said of here; the others are shown. */}
+      {(accounts?.unreadable.length ?? 0) > 0 && (
+        <div className="pw-banner pw-banner-warn" role="status" data-pw-inbox-unread>
+          {accounts?.unreadable.map(({ account }) => (
+            <span key={account.id}>
+              {tr('platform.ui.account.inboxUnread', {
+                who: account.me
+                  ? `${account.me.account.handle}@${account.me.account.home_domain}`
+                  : account.origin,
+              })}
+            </span>
+          ))}
         </div>
       )}
       <div className="pw-tabs" role="tablist" aria-label={tr('platform.ui.inbox.filters')}>

@@ -488,13 +488,30 @@ none = "还没有空间"
 create = "创建协作空间"
 name = "空间名称"
 moving = "正在迁往另一台宿主"
-addAccount = "添加其他平台账号（登录）"
+addAccount = "连接平台"
 hostHere = "空间创建在这台宿主上（{{kind}}），由它托管。"
 modules = "模块"
 membersVisible = "成员列表对普通成员可见"
 
 [platform.ui.space.account]
 current = "当前账号"
+
+[platform.ui.account]
+local = "本机托管"
+platforms = "已连接的平台"
+expired = "会话已失效"
+unreachable = "连不上"
+signInAgain = "重新登录"
+forget = "忘记这个账号"
+addTitle = "添加其他平台账号"
+address = "平台地址"
+addressHint = "自托管协作平台的地址，例如 https://oss.org。它会让你登录，然后回到这里。"
+notAddress = "这不是一个平台地址：只接受 https://，或本机的 http://127.0.0.1。"
+already = "这个平台已经连接。"
+clientId = "客户端 ID（可不填）"
+clientIdHint = "页面在那个平台上自称的客户端。不填时是 platform-web。"
+needs = "那个平台要把本页的地址 {{redirect}} 登记为登录后回到的地址，并允许来自 {{origin}} 的请求；否则登录走不完。"
+inboxUnread = "{{who}} 的收件箱没有读到。"
 
 [platform.ui.start]
 opening = "正在打开搭档协作空间…"

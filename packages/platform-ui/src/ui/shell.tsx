@@ -25,11 +25,13 @@
  * in progress above all — is never taken down and put up again.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { PlatformFailure } from '../client/protocol.js'
+import type { ConnectedAccount } from '../client/accounts.js'
+import { failureOf, PlatformFailure } from '../client/protocol.js'
+import { redirectUriOf } from '../client/signIn.js'
 import { parseUri } from '../client/uri.js'
 import { badgeOf, type Place } from '../models.js'
 import { tr } from '../strings.js'
-import type { SpaceTreeView } from '../types.js'
+import type { SpaceTreeView, SpaceView } from '../types.js'
 import {
   Avatar,
   Button,
@@ -213,9 +215,12 @@ export function PlatformShell({ page }: { page: ReactNode }) {
             {notDone && <Failure failure={new PlatformFailure(0, 'not_done', notDone)} />}
             <SpaceSwitcher open={switching} toggle={() => setSwitching((before) => !before)} />
             {switching ? (
-              // Signing in as another account is the page's own to start, where there is a
-              // sign-in to start: on a desktop the host's client owns the session.
+              // Another platform is connected from here wherever the page can
+              // begin a sign-in to it; the page's own host is signed in to
+              // again from here only where the page's session is its own, and
+              // not a desktop host's client's.
               <SpaceList
+                close={() => setSwitching(false)}
                 onAddAccount={
                   session
                     ? () =>
@@ -453,59 +458,245 @@ function SpaceSwitcher({ open, toggle }: { open: boolean; toggle: () => void }) 
   )
 }
 
+/** What an account is called in the list: who it is where it is read, and where it is until then. */
+const named = (account: ConnectedAccount): string =>
+  `${account.me ? `${account.me.account.handle}@${account.me.account.home_domain}` : account.origin}${
+    account.source === 'desktop' ? ` · ${tr('platform.ui.account.local')}` : ''
+  }`
+
 /**
- * Every Space this account is in on this host, by the account — which is one,
- * here. Another account is signed in where the page can start a sign-in, and
- * nowhere else.
+ * Whether an account's Spaces are gone to from the list. A session that ran
+ * out offers no Space it cannot show; a platform that was not reached may
+ * answer the next ask, and its Spaces stay within reach.
  */
-function SpaceList({ onAddAccount }: { onAddAccount?: () => void }) {
-  const { me, go, space, client } = useSurface()
+const standing = (account: ConnectedAccount | null): boolean =>
+  !account || account.state !== 'expired'
+
+/** The Spaces of one account: the page's own, or of one of the other platforms it is connected on. */
+interface Group {
+  account: ConnectedAccount | null
+  spaces: readonly SpaceView[]
+}
+
+/**
+ * Every Space of every account the page is connected as, grouped by the
+ * account. Where the page was given one session there is one group, the
+ * page's own account; where it holds several, each is read as its own, and a
+ * session that ran out is signed in again from its own group — the others go
+ * on. Another platform is connected where the page can begin a sign-in.
+ */
+function SpaceList({
+  onAddAccount,
+  close,
+}: {
+  onAddAccount?: () => void
+  /** Closes the list, as a Space is gone to from it. */
+  close: () => void
+}) {
+  const { me, go, space, client, accounts } = useSurface()
   const loaded = useLoad('me', 'me', () => client.me())
-  const spaces = loaded.status === 'ready' ? loaded.data.spaces : me.spaces
+  const [adding, setAdding] = useState(false)
+  // Opened, the list reads again who the account is on every platform, and whether each one stands.
+  useEffect(() => {
+    void accounts?.refresh()
+  }, [accounts])
+  const groups: Group[] = accounts
+    ? accounts.all().map((account) => ({ account, spaces: account.me?.spaces ?? [] }))
+    : [
+        {
+          account: null,
+          spaces: loaded.status === 'ready' ? loaded.data.spaces : me.spaces,
+        },
+      ]
   return (
-    <div className="pw-spaces" role="listbox" aria-label={tr('platform.ui.space.list')}>
-      <p className="pw-group-label">
-        {me.account.handle}@{me.account.home_domain} · {tr('platform.ui.space.account.current')}
-      </p>
-      {loaded.status === 'failed' && !isAState(loaded.failure) && (
+    <div className="pw-spaces" data-pw-spaces>
+      {groups.map(({ account, spaces }) => {
+        // A session that ran out says so, and offers no Space it cannot show.
+        const away = account !== null && !standing(account)
+        return (
+          <section
+            key={account?.id ?? 'page'}
+            className="pw-account"
+            data-pw-account={account?.source ?? 'page'}
+            data-pw-account-state={account?.state ?? 'live'}
+          >
+            <p className="pw-group-label pw-account-head">
+              <span className="pw-account-name" data-pw-account-name>
+                {account
+                  ? named(account)
+                  : `${me.account.handle}@${me.account.home_domain} · ${tr('platform.ui.space.account.current')}`}
+              </span>
+              {account?.state === 'expired' && (
+                <>
+                  <span className="pw-account-state" data-pw-account-expired>
+                    {tr('platform.ui.account.expired')}
+                  </span>
+                  {account.session.signInAgain && (
+                    <button
+                      type="button"
+                      className="pw-link-button"
+                      data-pw-account-again
+                      onClick={() => void accounts?.signInAgain(account.id)}
+                    >
+                      {tr('platform.ui.account.signInAgain')}
+                    </button>
+                  )}
+                </>
+              )}
+              {account?.state === 'failed' && (
+                <>
+                  <span className="pw-account-state" data-pw-account-failed>
+                    {tr('platform.ui.account.unreachable')}
+                  </span>
+                  <button
+                    type="button"
+                    className="pw-link-button"
+                    data-pw-account-retry
+                    onClick={() => void accounts?.refresh()}
+                  >
+                    {tr('platform.ui.state.again')}
+                  </button>
+                </>
+              )}
+            </p>
+            {/* Nothing is said of an account until it is read: a list still being read is not an empty one. */}
+            {account?.state === 'live' && spaces.length === 0 && (
+              <Empty title={tr('platform.ui.space.none')} />
+            )}
+            {spaces.map((one) => (
+              <button
+                key={one.space_id}
+                type="button"
+                role="option"
+                aria-selected={one.space_id === space?.space_id}
+                className={`pw-space${away ? ' is-away' : ''}${
+                  one.space_id === space?.space_id ? ' is-on' : ''
+                }${one.moving ? ' is-moving' : ''}`}
+                {...(away
+                  ? { 'aria-disabled': 'true', 'data-pw-space-away': one.space_id }
+                  : {
+                      onClick: () => {
+                        go(
+                          one.moving?.state === 'gone'
+                            ? { view: 'migration', space_id: one.space_id }
+                            : { view: 'overview', space_id: one.space_id },
+                        )
+                        close()
+                      },
+                    })}
+              >
+                <span className="pw-space-text">
+                  <span className="pw-space-name">{one.name}</span>
+                  <span className="pw-muted pw-space-host">
+                    {one.moving
+                      ? tr('platform.ui.space.moving')
+                      : tr('platform.ui.trust.host', { domain: one.host_domain })}
+                  </span>
+                </span>
+                {one.moving && <Move />}
+                {one.space_id === space?.space_id && <CheckMark />}
+              </button>
+            ))}
+          </section>
+        )
+      })}
+      {loaded.status === 'failed' && !accounts && !isAState(loaded.failure) && (
         <Failure failure={loaded.failure} />
       )}
-      {spaces.length === 0 && <Empty title={tr('platform.ui.space.none')} />}
-      {spaces.map((one) => (
+      {(accounts || onAddAccount) && (
         <button
-          key={one.space_id}
           type="button"
-          role="option"
-          aria-selected={one.space_id === space?.space_id}
-          className={`pw-space${one.space_id === space?.space_id ? ' is-on' : ''}${
-            one.moving ? ' is-moving' : ''
-          }`}
-          onClick={() =>
-            go(
-              one.moving?.state === 'gone'
-                ? { view: 'migration', space_id: one.space_id }
-                : { view: 'overview', space_id: one.space_id },
-            )
-          }
+          className="pw-tool"
+          data-pw-switch-account
+          onClick={() => (accounts ? setAdding(true) : onAddAccount?.())}
         >
-          <span className="pw-space-text">
-            <span className="pw-space-name">{one.name}</span>
-            <span className="pw-muted pw-space-host">
-              {one.moving
-                ? tr('platform.ui.space.moving')
-                : tr('platform.ui.trust.host', { domain: one.host_domain })}
-            </span>
-          </span>
-          {one.moving && <Move />}
-          {one.space_id === space?.space_id && <CheckMark />}
-        </button>
-      ))}
-      {onAddAccount && (
-        <button type="button" className="pw-tool" data-pw-switch-account onClick={onAddAccount}>
           <Plus /> {tr('platform.ui.space.addAccount')}
         </button>
       )}
+      {adding && accounts && <AddAccount close={() => setAdding(false)} />}
     </div>
+  )
+}
+
+/** Asks where another platform is, and leaves to sign in to it. */
+function AddAccount({ close }: { close: () => void }) {
+  const { accounts } = useSurface()
+  const [address, setAddress] = useState('')
+  const [clientId, setClientId] = useState('')
+  const [failure, setFailure] = useState<PlatformFailure | null>(null)
+  // What that platform has to have taken: this page, to come back to, and to answer.
+  const here =
+    typeof location === 'undefined'
+      ? { origin: '', back: '' }
+      : {
+          origin: location.origin,
+          back: redirectUriOf({ origin: location.origin, pathname: location.pathname }),
+        }
+  const make = (): void => {
+    setFailure(null)
+    accounts
+      ?.connect(address, clientId.trim() || undefined)
+      .catch((error: unknown) => setFailure(failureOf(error)))
+  }
+  return (
+    <Dialog title={tr('platform.ui.account.addTitle')} close={close}>
+      <Field label={tr('platform.ui.account.address')} hint={tr('platform.ui.account.addressHint')}>
+        {(props) => (
+          <input
+            {...props}
+            type="url"
+            value={address}
+            placeholder="https://"
+            autoComplete="url"
+            autoFocus
+            data-pw-account-address
+            onChange={(event) => setAddress(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                make()
+              }
+            }}
+          />
+        )}
+      </Field>
+      <Field
+        label={tr('platform.ui.account.clientId')}
+        hint={tr('platform.ui.account.clientIdHint')}
+      >
+        {(props) => (
+          <input
+            {...props}
+            value={clientId}
+            spellCheck={false}
+            data-pw-account-client
+            onChange={(event) => setClientId(event.target.value)}
+          />
+        )}
+      </Field>
+      <p className="pw-muted pw-account-needs">
+        {tr('platform.ui.account.needs', { redirect: here.back, origin: here.origin })}
+      </p>
+      {/* What the page itself refused is said here as the page's own words; what a platform refused is said as the platform did. */}
+      {failure && failure.code === 'not_a_platform_address' && (
+        <div className="pw-state pw-state-warn" role="alert" data-pw-account-refused="address">
+          <span>{tr('platform.ui.account.notAddress')}</span>
+        </div>
+      )}
+      {failure && failure.code === 'already_connected' && (
+        <div className="pw-state pw-state-warn" role="alert" data-pw-account-refused="already">
+          <span>{tr('platform.ui.account.already')}</span>
+        </div>
+      )}
+      {failure &&
+        failure.code !== 'not_a_platform_address' &&
+        failure.code !== 'already_connected' && <Failure failure={failure} />}
+      <div className="pw-form-row">
+        <Button variant="primary" data-pw-account-connect onClick={make}>
+          <Plus /> {tr('platform.ui.space.addAccount')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 

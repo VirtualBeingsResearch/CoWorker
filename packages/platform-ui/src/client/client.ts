@@ -133,6 +133,11 @@ export class PlatformClient {
     return this.call('GET', '/me')
   }
 
+  /** The client whose session answers for an address: this one. A page connected as several accounts answers with the one that owns the address. */
+  sessionOf(_uri: string): PlatformClient {
+    return this
+  }
+
   /** Withdraws one of the account's devices. Whatever signed in with it stops signing in from here on. */
   revokeDevice(deviceId: string): Promise<void> {
     return this.call('POST', `/me/devices/${encodeURIComponent(deviceId)}/revoke`)

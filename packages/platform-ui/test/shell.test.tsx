@@ -7,7 +7,13 @@
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
+import {
+  ConnectedAccountRegistry,
+  type ConnectedAccount,
+  type Session,
+} from '../src/client/accounts.js'
 import { PlatformClient } from '../src/client/client.js'
+import { PlatformFailure } from '../src/client/protocol.js'
 import type { Bearer } from '../src/client/signIn.js'
 import { PlatformInterface, type PlatformInterfaceProps } from '../src/index.js'
 import { setLocale } from '../src/strings.js'
@@ -321,6 +327,178 @@ describe('every place a person can be', () => {
     const english = shown({ address: at('#/inbox') })
     expect(english).toContain('Inbox')
     expect(english).not.toContain('统一收件箱')
+  })
+})
+
+const OSS = 'https://oss.org'
+const OLD = 'https://old.example'
+/** A Space on another platform, as the account there is in it. */
+const SPACE_OSS: SpaceView = {
+  ...SPACE,
+  uri: 'space:spc_oss',
+  space_id: 'spc_oss',
+  name: '开源',
+  host_node_id: 'node_oss',
+  host_domain: 'oss.org',
+}
+
+/**
+ * A page connected on two other platforms, as the registry holds it once
+ * every account is read: the page's own, standing; one other, standing; and
+ * one whose session ran out and was never read. Nothing is asked of anything
+ * to show it.
+ */
+function connected(desktop = false): {
+  registry: ConnectedAccountRegistry
+  home: ConnectedAccount
+  oss: ConnectedAccount
+  old: ConnectedAccount
+} {
+  const session = (origin: string, kind: 'web' | 'desktop' = 'web'): Session => ({
+    bearer: { origin, kind, token: async () => `tok@${origin}` },
+    // A desktop's session is its host's to begin again and to end.
+    ...(kind === 'desktop'
+      ? { signOut: () => Promise.resolve() }
+      : { signInAgain: () => Promise.resolve(), signOut: () => Promise.resolve() }),
+  })
+  const registry = new ConnectedAccountRegistry({
+    keep: {
+      getItem: () => JSON.stringify([{ origin: OSS }, { origin: OLD }]),
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    },
+    home: desktop ? session('http://127.0.0.1:51234', 'desktop') : session('https://a.test'),
+    remote: (host) => session(host.origin),
+  })
+  const [home, oss, old] = registry.all()
+  if (!home || !oss || !old) throw new Error('the page was not connected as it was made')
+  home.me = ME
+  home.state = 'live'
+  oss.me = {
+    ...ME,
+    account: { ...ME.account, account_id: 'acc_oss', home_domain: 'oss.org' },
+    spaces: [SPACE_OSS],
+  }
+  oss.state = 'live'
+  old.me = null
+  old.state = 'expired'
+  return { registry, home, oss, old }
+}
+
+describe('connected as several accounts at once', () => {
+  afterEach(() => {
+    setLocale('zh-CN')
+  })
+
+  it('lists every platform the page is connected on in the settings, each with what can be done about it', () => {
+    const { registry } = connected()
+    const html = shown({ accounts: registry, address: at('#/settings') })
+    expect(html).toContain('data-pw-settings="platforms"')
+    expect(html).toContain('已连接的平台')
+    const listed = [...html.matchAll(/data-pw-connected="([^"]+)"/g)].map((found) => found[1])
+    expect(listed).toEqual(['https://a.test', OSS, OLD])
+    // Who the account is where that was read; where it is where it was not.
+    expect(html).toContain('nick@a.test')
+    expect(html).toContain('nick@oss.org')
+    /** What is said of one account, from its own row to the next one's. */
+    const rowOf = (id: string): string => {
+      const from = html.indexOf(`data-pw-connected="${id}"`)
+      const next = html.indexOf('data-pw-connected=', from + 1)
+      return html.slice(from, next > 0 ? next : html.indexOf('</ul>', from))
+    }
+    // An account whose session ran out says so, and is signed in again by itself.
+    expect(rowOf(OLD)).toContain('会话已失效')
+    expect(rowOf(OLD)).toContain('data-pw-account-again')
+    expect(rowOf(OLD)).toContain('重新登录')
+    // Only a platform the page signed in to is forgotten by the page; the page's own host's is not.
+    expect(rowOf('https://a.test')).not.toContain('data-pw-account-forget')
+    expect(rowOf('https://a.test')).not.toContain('data-pw-account-again')
+    expect(rowOf(OSS)).toContain('data-pw-account-forget')
+    expect(html.match(/data-pw-account-forget/g)).toHaveLength(2)
+    expect(html.match(/data-pw-account-again/g)).toHaveLength(1)
+    setLocale('en')
+    const english = shown({ accounts: registry, address: at('#/settings') })
+    expect(english).toContain('Connected platforms')
+    expect(english).toContain('Sign in again')
+    expect(english).toContain('Forget this account')
+    expect(english).not.toContain('重新登录')
+  })
+
+  it('adds another platform from the list of Spaces where several can be held, and not from the settings again', () => {
+    const { registry } = connected()
+    const session = { signOut: () => Promise.resolve(), signInAgain: () => Promise.resolve() }
+    // With one account, the settings offer to sign in to this host again, as the same account or as another.
+    expect(shown({ address: at('#/settings'), session })).toContain('data-pw-add-account')
+    // With several held, another platform is added from the list of Spaces.
+    const html = shown({ address: at('#/settings'), session, accounts: registry })
+    expect(html).not.toContain('data-pw-add-account')
+    expect(html).toContain('data-pw-settings="platforms"')
+  })
+
+  it('calls the account a desktop handed out the device’s own, which nothing here can begin again', () => {
+    const { registry } = connected(true)
+    expect(registry.home().source).toBe('desktop')
+    const html = shown({ accounts: registry, mode: 'desktop', address: at('#/settings') })
+    expect(html).toContain('data-pw-connected="http://127.0.0.1:51234"')
+    expect(html).toContain('本机托管')
+    expect(html).not.toContain('当前账号')
+    setLocale('en')
+    expect(shown({ accounts: registry, mode: 'desktop', address: at('#/settings') })).toContain(
+      'on this device',
+    )
+  })
+
+  it('says in the inbox which account’s could not be read, and says nothing where every one was', () => {
+    const { registry, oss, old } = connected()
+    expect(shown({ accounts: registry, address: at('#/inbox') })).not.toContain(
+      'data-pw-inbox-unread',
+    )
+    // An account that was not read is named by where it is.
+    registry.unreadable = [
+      { account: oss, failure: new PlatformFailure(403, 'forbidden', 'no') },
+      { account: old, failure: new PlatformFailure(0, 'offline', 'offline') },
+    ]
+    const banner = (html: string): string =>
+      html.slice(html.indexOf('data-pw-inbox-unread'), html.indexOf('role="tablist"'))
+    const html = shown({ accounts: registry, address: at('#/inbox') })
+    expect(banner(html)).toContain('nick@oss.org 的收件箱没有读到。')
+    expect(banner(html)).toContain(`${OLD} 的收件箱没有读到。`)
+    setLocale('en')
+    expect(banner(shown({ accounts: registry, address: at('#/inbox') }))).toContain(
+      'The inbox of nick@oss.org could not be read.',
+    )
+  })
+
+  it('shows every place, in both languages and on both kinds of host, saying only what the catalogs say', () => {
+    const { registry, oss } = connected()
+    registry.unreadable = [{ account: oss, failure: new PlatformFailure(0, 'offline', 'offline') }]
+    for (const locale of ['zh-CN', 'en'] as const) {
+      setLocale(locale)
+      for (const mode of ['web', 'desktop'] as const) {
+        for (const hash of [...PLACES, `#/space/${SPACE_OSS.space_id}`]) {
+          const html = shown({ accounts: registry, locale, mode, address: at(hash) })
+          expect(html, `${mode} ${locale} ${hash}`).not.toContain('platform.ui.')
+          expect(html, `${mode} ${locale} ${hash}`).not.toContain('{{')
+          expect(html, `${mode} ${locale} ${hash}`).not.toMatch(
+            /robot|android|🤖|机器人|\bAI\b|data-pw-kind/i,
+          )
+        }
+      }
+    }
+    // The Space of the other platform is a page like any other.
+    setLocale('zh-CN')
+    const html = shown({ accounts: registry, address: at(`#/space/${SPACE_OSS.space_id}`) })
+    expect(html).toContain('data-pw-page="overview"')
+    expect(html).toContain('oss.org')
+  })
+
+  it('is drawn with the design’s own tokens, with several accounts, as with one', () => {
+    const { registry } = connected()
+    for (const hash of PLACES) {
+      const html = shown({ accounts: registry, address: at(hash) })
+      for (const [, style] of html.matchAll(/ style="([^"]*)"/g))
+        expect(style, hash).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i)
+    }
   })
 })
 

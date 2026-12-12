@@ -312,6 +312,8 @@ the usual ones are:
 | `PLATFORM_OAUTH_PROVIDERS`, `PLATFORM_SIGNUP`         | Outside logins, and whether one may open an account (not by default).     |
 | `PLATFORM_MAX_FILE_BYTES`, `PLATFORM_MAX_SPACE_BYTES` | Per-file and per-Space limits.                                            |
 | `PLATFORM_WEB_DIR`                                    | Where the web interface is; set in the image. Set it empty to serve the API alone. |
+| `PLATFORM_CORS_ORIGINS` | Comma-separated browser origins allowed to read the platform API. Empty by default. |
+| `PLATFORM_WEB_REDIRECT_URI` | Comma-separated OAuth callback URLs, in addition to the platform’s own root URL. |
 
 ## On this device, with DSH
 
@@ -367,6 +369,19 @@ replaced each time it is used. When several tabs of that browser need a token at
 others wait for that. On a device running DSH there is no sign-in provider: the host signs a session
 token over its own channel, and hands it to the page in the subprotocol of the WebSocket handshake.
 
+In the web interface, use **Connect platform** in the Space list or account settings to sign in to another
+platform. The browser returns here from that platform's sign-in page. Each session stays separate: Spaces are
+grouped by account, and the combined inbox shows which account each notice came from. An expired session
+can be signed in again without signing out of the other accounts. The local DSH account still uses the host's
+session, not OAuth; the return from an external platform into a real DSH host has not been verified.
+
+For a page at `https://team-a.example/` to connect to a standalone platform at `https://team-b.example/`,
+set `PLATFORM_CORS_ORIGINS=https://team-a.example` and `PLATFORM_WEB_REDIRECT_URI=https://team-a.example/`
+**on team B**. For an embedded page, register the exact callback `https://team-a.example/platform-ui/` instead.
+Origins do not include paths; callbacks include the trailing slash. Both lists require HTTPS except on loopback.
+Only list pages you trust to hold a platform session. The API still requires the account's bearer token.
+Configure team A separately if the connection is also used in the reverse direction.
+
 **Words.** Every word a person reads in the interface is in `platform.ui` of
 `packages/i18n/catalogs/{zh-CN,en}/platform.toml`. After changing a catalog, write the copy the page reads again,
 or a test fails:
@@ -421,9 +436,8 @@ installed, they are skipped. With `PLATFORM_UI_SHOTS=<directory>` set, each of t
 
 ## What is not covered yet
 
-- The CoWorker uses only the platform host that lives in its own process. Accounts held on
-  several hosts, and the full routing to a remote host over HTTPS, are not switched on (the
-  transport for it is in place).
+- A browser can connect accounts on several platforms over HTTPS. This does not give the CoWorker agent
+  those sessions: its platform actions still use the host in its own process.
 - Sprites and bubbles do not reach the platform: what they send to a platform's address goes
   where anything they send to another outside address goes.
 - The interface is in the repository (see [The interface](#the-interface)); these parts of it are not
@@ -433,8 +447,9 @@ installed, they are skipped. With `PLATFORM_UI_SHOTS=<directory>` set, each of t
     conversation panel by its address, the call held by the plugin and going on across panels — in
     `packages/dsh-plugin/test/panelEntries.test.tsx` and `voice-persistence.browser.test.ts`; they have not
     been run automatically inside a real DSH host.
-  - There is no automated test for a selection-anchored comment, for the inbox of several accounts, for the
-    inbox clearing once a chat was read, or for switching accounts and revoking a device on the settings page.
+  - Browser tests cover connecting a second account, routing to its Spaces, aggregating the inbox, and
+    recovering from expiration or an unreachable host. Selection-anchored comments, clearing the inbox
+    after reading a chat, and revoking a device from settings are not covered.
   - The call bar has no call engine of its own. In DSH it is the plugin's call (microphone, camera, screen,
     leaving); on the web and inside a Coworker there is no call to show, so it is not shown.
   - A chat the page cannot read is handed to the host's own conversation panel: the host does not offer

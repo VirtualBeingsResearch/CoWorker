@@ -488,13 +488,30 @@ none = "There is no Space yet"
 create = "Create a Space"
 name = "Space name"
 moving = "Moving to another host"
-addAccount = "Add another account (sign in)"
+addAccount = "Connect platform"
 hostHere = "The Space is opened on this host ({{kind}}), which keeps it."
 modules = "Modules"
 membersVisible = "Members can see who is in the Space"
 
 [platform.ui.space.account]
 current = "this account"
+
+[platform.ui.account]
+local = "on this device"
+platforms = "Connected platforms"
+expired = "session run out"
+unreachable = "not reached"
+signInAgain = "Sign in again"
+forget = "Forget this account"
+addTitle = "Add another platform account"
+address = "Platform address"
+addressHint = "The address of a self-hosted platform, such as https://oss.org. It asks you to sign in, and comes back here."
+notAddress = "That is not a platform address: only https://, or this machine's own http://127.0.0.1."
+already = "That platform is already connected."
+clientId = "Client ID (optional)"
+clientIdHint = "The client the page says it is on that platform. platform-web where nothing is said."
+needs = "That platform has to take this page's address, {{redirect}}, as the one to come back to, and to answer requests from {{origin}}; otherwise the sign-in does not finish."
+inboxUnread = "The inbox of {{who}} could not be read."
 
 [platform.ui.start]
 opening = "Opening Partner Spaces…"

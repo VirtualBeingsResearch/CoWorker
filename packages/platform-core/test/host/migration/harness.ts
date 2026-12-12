@@ -115,6 +115,8 @@ export interface MoveHostOptions {
   moves?: boolean
   /** `false` for a host that keeps no plain words of its chats, as one whose chats are sealed is. */
   chats?: boolean
+  /** Origins a page may ask of this host from, as a page served by another host is. */
+  corsOrigins?: readonly string[]
 }
 
 /** The host answering on a real port, as the channels need one. */
@@ -228,6 +230,8 @@ export async function openMoveHost(options: MoveHostOptions = {}): Promise<MoveH
               ...migrationHostOf(host, node),
             },
           }),
+      // A page served from another address — another host's — may ask of this host.
+      ...(options.corsOrigins?.length ? { corsOrigins: options.corsOrigins } : {}),
       onError,
     })
     const surface = new Hono().route('/platform', platform.app)

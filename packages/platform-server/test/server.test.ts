@@ -137,6 +137,48 @@ if (process.env['PLATFORM_TEST_REQUIRED'] === '1' && !DATABASE)
 const SCHEMA = `platform_server_test_${process.pid.toString(36)}`
 
 describe('the platform server', () => {
+  it('signs in from another standalone platform and allows only configured API origins', async () => {
+    const page = await start()
+    const remote = await start({
+      PLATFORM_CORS_ORIGINS: page.origin,
+      PLATFORM_WEB_REDIRECT_URI: `${page.origin}/, ${page.origin}/platform-ui/`,
+    })
+    try {
+      const { access_token, account_id } = await openAccount(remote.origin, NICK, {
+        client_id: 'platform-web',
+        redirect_uri: `${page.origin}/platform-ui/`,
+      })
+      const me = `${remote.origin}/platform/v1/me`
+      const preflight = (origin: string) =>
+        fetch(me, {
+          method: 'OPTIONS',
+          headers: {
+            origin,
+            'access-control-request-method': 'GET',
+            'access-control-request-headers': 'authorization',
+          },
+        })
+      const allowed = await preflight(page.origin)
+      expect(allowed.status).toBe(204)
+      expect(allowed.headers.get('access-control-allow-origin')).toBe(page.origin)
+      expect(allowed.headers.get('access-control-allow-headers')).toMatch(/authorization/i)
+      expect(allowed.headers.has('access-control-allow-credentials')).toBe(false)
+      expect(
+        (await preflight('https://unlisted.example')).headers.has('access-control-allow-origin'),
+      ).toBe(false)
+
+      const answer = await fetch(me, {
+        headers: { origin: page.origin, authorization: `Bearer ${access_token}` },
+      })
+      expect(answer.status).toBe(200)
+      expect(answer.headers.get('access-control-allow-origin')).toBe(page.origin)
+      expect(await answer.json()).toMatchObject({ account: { account_id } })
+      expect((await fetch(me, { headers: { origin: page.origin } })).status).toBe(401)
+    } finally {
+      await Promise.all([page.close(), remote.close()])
+    }
+  })
+
   let running: Running
   let origin: string
   let nick: SignedIn

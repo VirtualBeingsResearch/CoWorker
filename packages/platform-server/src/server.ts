@@ -149,6 +149,7 @@ async function openHost(config: ServerConfig): Promise<Opened> {
       homePlatformNodeId: runtime.identity.node_id,
       sealingKey: config.sealingKey,
       webClient: config.webClient,
+      corsOrigins: config.corsOrigins,
       signup: config.signup,
       ...(config.bootstrapToken === undefined ? {} : { bootstrapToken: config.bootstrapToken }),
       ...(Object.keys(outbound).length ? { outbound } : {}),

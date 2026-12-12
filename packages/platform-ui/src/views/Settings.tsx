@@ -35,6 +35,7 @@ export function Settings() {
     locale,
     setLocale,
     session,
+    accounts,
     openNodeSettings,
     tr: say,
   } = useSurface()
@@ -64,7 +65,8 @@ export function Settings() {
               <Avatar name={view.account.display_name} id={view.account.account_id} size={20} />
               {view.account.handle}@{view.account.home_domain}
             </span>
-            {session && (
+            {/* Where several accounts can be held, another platform is added from the list of Spaces; this is the same host, signed in to again. */}
+            {session && !accounts && (
               <Button small variant="default" data-pw-add-account onClick={signInAgain}>
                 {tr('platform.ui.space.addAccount')}
               </Button>
@@ -150,6 +152,57 @@ export function Settings() {
                   </div>
                 </div>
               </section>
+              {/* Every platform the page is connected on. One whose session ran out is signed in to again by itself; another platform is forgotten by itself. */}
+              {accounts && (
+                <section className="pw-card-block" data-pw-settings="platforms">
+                  <h3>{tr('platform.ui.account.platforms')}</h3>
+                  <ul className="pw-people">
+                    {accounts.all().map((one) => (
+                      <li key={one.id} className="pw-person" data-pw-connected={one.id}>
+                        <span className="pw-person-name">
+                          {one.me
+                            ? `${one.me.account.handle}@${one.me.account.home_domain}`
+                            : one.origin}
+                        </span>
+                        <span className="pw-muted">
+                          {one.source === 'desktop' ? tr('platform.ui.account.local') : one.origin}
+                        </span>
+                        {one.state === 'expired' && (
+                          <Chip tone="warn">{tr('platform.ui.account.expired')}</Chip>
+                        )}
+                        {one.state === 'failed' && (
+                          <Chip tone="warn">{tr('platform.ui.account.unreachable')}</Chip>
+                        )}
+                        {(one.state === 'expired' || one.state === 'failed') &&
+                          one.session.signInAgain && (
+                            <Button
+                              small
+                              variant="default"
+                              data-pw-account-again
+                              onClick={() => void accounts.signInAgain(one.id)}
+                            >
+                              {tr('platform.ui.account.signInAgain')}
+                            </Button>
+                          )}
+                        {one.source === 'remote' && (
+                          <Button
+                            small
+                            variant="ghost"
+                            data-pw-account-forget
+                            onClick={() =>
+                              void accounts
+                                .disconnect(one.id)
+                                .catch((error: unknown) => setFailure(String(error)))
+                            }
+                          >
+                            {tr('platform.ui.account.forget')}
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               <section className="pw-card-block">
                 <h3>{tr('platform.ui.settings.identities')}</h3>
                 {again.status === 'loading' && <Skeleton rows={2} />}

@@ -49,6 +49,7 @@ describe('readConfig', () => {
       providers: [],
       outbound: { allowedHosts: [] },
       limits: {},
+      corsOrigins: [],
       webClient: {
         client_id: 'platform-web',
         redirect_uris: ['https://team-a.example/'],
@@ -102,6 +103,33 @@ describe('readConfig', () => {
     expect(
       await refused({ ...TOLD, PLATFORM_WEB_REDIRECT_URI: 'https://a.example/cb?x=1' }),
     ).toEqual([expect.stringContaining('PLATFORM_WEB_REDIRECT_URI')])
+  })
+
+  it('registers exact callback URLs in addition to the local page and keeps CORS origins separate', async () => {
+    const config = readConfig({
+      ...TOLD,
+      PLATFORM_CORS_ORIGINS:
+        ' https://team-b.example/, http://localhost:3900, https://team-b.example ',
+      PLATFORM_WEB_REDIRECT_URI: 'https://team-b.example/platform-ui/, http://localhost:3900/',
+    })
+    expect(config.corsOrigins).toEqual(['https://team-b.example', 'http://localhost:3900'])
+    expect(config.webClient.redirect_uris).toEqual([
+      'https://team-a.example/',
+      'https://team-b.example/platform-ui/',
+      'http://localhost:3900/',
+    ])
+    expect(
+      await refused({
+        ...TOLD,
+        PLATFORM_CORS_ORIGINS: '*, https://team-b.example/a',
+        PLATFORM_WEB_REDIRECT_URI: 'https://team-b.example/#fragment, http://team-b.example/',
+      }),
+    ).toEqual([
+      expect.stringContaining('PLATFORM_CORS_ORIGINS'),
+      expect.stringContaining('PLATFORM_CORS_ORIGINS'),
+      expect.stringContaining('PLATFORM_WEB_REDIRECT_URI'),
+      expect.stringContaining('PLATFORM_WEB_REDIRECT_URI'),
+    ])
   })
 
   it('keeps everything in PostgreSQL only when given its address', () => {

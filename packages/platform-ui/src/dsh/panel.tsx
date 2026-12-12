@@ -14,6 +14,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import '../styles.css'
 import { PlatformClient } from '../client/client.js'
+import { ConnectedAccountRegistry } from '../client/accounts.js'
+import { DEFAULT_REMOTE_CLIENT, remoteSession, type Page } from '../client/connected.js'
 import { isFailure, PlatformFailure } from '../client/protocol.js'
 import type { Bearer } from '../client/signIn.js'
 import { localeOf, setLocale, tr, type Locale } from '../strings.js'
@@ -95,6 +97,30 @@ export function DshPlatform({
     () => new PlatformClient(bearer, { locale: () => localeOf(locale) }),
     [bearer, locale],
   )
+  // The device's own account, and one on each other platform the person signs
+  // in to from this page. The device's session is its host's; another
+  // platform's is kept by this browser, as it is on a page of a server.
+  const accounts = useMemo(() => {
+    const page: Page = {
+      where: {
+        origin: location.origin,
+        pathname: location.pathname,
+        search: location.search,
+        assign: (url) => location.assign(url),
+        // The page of DeepSeek Harness keeps its route, which is after the address's #.
+        forgetQuery: () =>
+          history.replaceState(history.state, '', location.pathname + location.hash),
+      },
+      keep: localStorage,
+      pending: sessionStorage,
+      clientId: DEFAULT_REMOTE_CLIENT,
+    }
+    return new ConnectedAccountRegistry({
+      keep: page.keep,
+      home: { bearer, signOut: () => Promise.resolve() },
+      remote: (host) => remoteSession(page, host),
+    })
+  }, [bearer])
   const [opened, setOpened] = useState<{
     me: MeView
     capabilities: HostCapabilities | null
@@ -112,7 +138,11 @@ export function DshPlatform({
 
   useEffect(() => {
     let live = true
-    Promise.all([client.me(), client.capabilities().catch(() => null)])
+    accounts
+      // Back from another platform's provider with a code, before anything is read of the device's own.
+      .resume()
+      .catch(() => false)
+      .then(() => Promise.all([client.me(), client.capabilities().catch(() => null)]))
       .then(([me, capabilities]) => {
         if (live) setOpened({ me, capabilities })
       })
@@ -133,13 +163,14 @@ export function DshPlatform({
     return () => {
       live = false
     }
-  }, [client, attempt])
+  }, [client, accounts, attempt])
 
   if (opened)
     return (
       <div className="pw-slot">
         <PlatformInterface
           client={client}
+          accounts={accounts}
           me={opened.me}
           capabilities={opened.capabilities}
           mode="desktop"

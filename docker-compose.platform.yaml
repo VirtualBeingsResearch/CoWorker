@@ -104,6 +104,8 @@ services:
       # The single-page client the image was built with, served at `/`. It
       # names where the image put it; another directory can be mounted and
       # named here instead.
+      PLATFORM_CORS_ORIGINS: ${PLATFORM_CORS_ORIGINS:-}
+      PLATFORM_WEB_REDIRECT_URI: ${PLATFORM_WEB_REDIRECT_URI:-}
       PLATFORM_WEB_DIR: ${PLATFORM_WEB_DIR:-/app/packages/platform-ui/dist/web}
       PLATFORM_DATA_DIR: /var/lib/coworker-platform
       TZ: ${TZ:-Asia/Shanghai}

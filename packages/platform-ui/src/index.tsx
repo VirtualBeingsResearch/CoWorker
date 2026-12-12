@@ -9,6 +9,7 @@
  * page is written to and read from, the panel that shows the chats this page
  * cannot read itself, and whether the account's session is this page's to end.
  */
+import type { ConnectedAccountRegistry } from './client/accounts.js'
 import type { PlatformClient } from './client/client.js'
 import type { HostCapabilities, MeView } from './types.js'
 import type { Locale } from './strings.js'
@@ -37,6 +38,12 @@ export type { Addressing, CallControls, Locale, MeView, SessionActions, VoiceCal
 
 export interface PlatformInterfaceProps {
   client: PlatformClient
+  /**
+   * The other platforms the person is also connected on. With it the page
+   * holds several accounts at once, and what is asked of the platform is
+   * answered by the one that owns it; without it the page is the one account.
+   */
+  accounts?: ConnectedAccountRegistry
   me: MeView
   /** What kind of host this is, and what it can do. `null` until it is read, or when it says nothing. */
   capabilities: HostCapabilities | null

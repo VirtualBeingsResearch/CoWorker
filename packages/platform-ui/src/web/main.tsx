@@ -14,7 +14,8 @@ import './page.css'
 import { createRoot } from 'react-dom/client'
 import { PlatformClient } from '../client/client.js'
 import { isFailure } from '../client/protocol.js'
-import { WebSignIn, type Where } from '../client/signIn.js'
+import { pageAccounts } from '../client/connected.js'
+import type { Where } from '../client/signIn.js'
 import { PlatformInterface } from '../index.js'
 import { getLocale, localeOf, setLocale, tr, type Locale } from '../strings.js'
 
@@ -35,7 +36,8 @@ setLocale(kept === 'en' || kept === 'zh-CN' ? kept : localeOf(navigator.language
 document.documentElement.setAttribute('data-cw-theme', 'web')
 document.documentElement.setAttribute('lang', getLocale())
 
-const signIn = new WebSignIn({
+// The page's own account, and one on each other platform the person signed in to from here.
+const registry = pageAccounts({
   where,
   keep: localStorage,
   pending: sessionStorage,
@@ -45,7 +47,7 @@ const signIn = new WebSignIn({
       ?.getAttribute('content')
       ?.trim() || DEFAULT_CLIENT,
 })
-const client = new PlatformClient(signIn, { locale: getLocale })
+const client = new PlatformClient(registry.home().session.bearer, { locale: getLocale })
 const root = createRoot(document.getElementById('platform-ui') ?? document.body)
 
 const said = (text: string): void => {
@@ -54,12 +56,14 @@ const said = (text: string): void => {
 
 async function start(): Promise<void> {
   said(tr('platform.ui.start.opening'))
-  await signIn.resume()
+  // Back from a provider with a code: for whichever account the page left to sign in to.
+  await registry.resume()
   const me = await client.me()
   const capabilities = await client.capabilities().catch(() => null)
   root.render(
     <PlatformInterface
       client={client}
+      accounts={registry}
       me={me}
       capabilities={capabilities}
       mode="web"
@@ -79,11 +83,18 @@ async function start(): Promise<void> {
         },
       }}
       session={{
+        // Signing out ends every account the page holds: a browser is left to somebody else.
         signOut: async () => {
-          await signIn.signOut()
+          await registry
+            .home()
+            .session.signOut()
+            .catch(() => undefined)
+          for (const one of registry.all())
+            if (one.source === 'remote') await registry.disconnect(one.id)
+          localStorage.removeItem('coworker.platform.accounts')
           location.reload()
         },
-        signInAgain: () => signIn.begin('login'),
+        signInAgain: () => registry.home().session.signInAgain?.() ?? Promise.resolve(),
       }}
     />,
   )

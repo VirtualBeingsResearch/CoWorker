@@ -9,6 +9,8 @@
  */
 
 .pw {
+  /* The host sidebar is outside this surface, so break on the space we have. */
+  container: platform-surface / inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -99,7 +101,7 @@
   min-height: 0;
 }
 .pw[data-pw-drawer='open'] .pw-shell {
-  grid-template-columns: 264px minmax(0, 1fr) minmax(280px, 34%);
+  grid-template-columns: 264px minmax(0, 1fr) clamp(256px, 24%, 360px);
 }
 .pw-column {
   display: flex;
@@ -149,15 +151,15 @@
   padding: 12px;
 }
 
-@media (max-width: 1100px) {
+@container platform-surface (max-width: 1100px) {
   .pw[data-pw-drawer='open'] .pw-shell {
-    grid-template-columns: 220px minmax(0, 1fr) minmax(240px, 40%);
+    grid-template-columns: 220px minmax(0, 1fr) clamp(240px, 28%, 300px);
   }
   .pw-shell {
     grid-template-columns: 220px minmax(0, 1fr);
   }
 }
-@media (max-width: 760px) {
+@container platform-surface (max-width: 760px) {
   .pw-shell,
   .pw[data-pw-drawer='open'] .pw-shell {
     grid-template-columns: minmax(0, 1fr);
@@ -179,11 +181,6 @@
     inset: 0 0 0 15%;
     border-left: var(--cw-hairline-width) solid var(--cw-alias-border);
     box-shadow: var(--cw-elevation-overlay);
-  }
-  .pw[data-pw-mode='desktop'] .pw-column {
-    position: static;
-    display: flex;
-    box-shadow: none;
   }
 }
 
@@ -666,19 +663,19 @@
   display: none;
 }
 .pw-menu-shade {
+  display: none;
   position: absolute;
   z-index: 18;
   inset: 0;
   border: 0;
   background: color-mix(in srgb, var(--cw-alias-shadow-ink) 35%, transparent);
 }
-.pw[data-pw-mode='desktop'] .pw-menu,
-.pw[data-pw-mode='desktop'] .pw-menu-shade {
-  display: none;
-}
-@media (max-width: 760px) {
+@container platform-surface (max-width: 760px) {
   .pw-menu {
     display: inline-flex;
+  }
+  .pw-menu-shade {
+    display: block;
   }
   .pw-page {
     padding: 8px 12px 32px;
@@ -730,7 +727,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
-@media (max-width: 760px) {
+@container platform-surface (max-width: 760px) {
   .pw-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1071,7 +1068,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (max-width: 760px) {
+@container platform-surface (max-width: 760px) {
   .pw-palette-overlay {
     padding-top: 8px;
   }
@@ -1150,7 +1147,7 @@
 .pw-settings-nav .pw-group-label {
   padding-top: 10px;
 }
-@media (max-width: 760px) {
+@container platform-surface (max-width: 760px) {
   .pw-settings {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1516,7 +1513,7 @@
   gap: 4px;
   font-size: var(--cw-text-sm);
 }
-@media (max-width: 760px) {
+@container platform-surface (max-width: 760px) {
   .pw-row-key,
   .pw-row-time,
   .pw-row .pw-chip {
@@ -1542,7 +1539,7 @@
   border-radius: var(--cw-radius-md);
   background: var(--cw-alias-card-fill);
 }
-@media (max-width: 960px) {
+@container platform-surface (max-width: 960px) {
   .pw-item-body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1883,5 +1880,42 @@
   max-height: 220px;
   overflow: auto;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Accounts: the Spaces of each the page is connected as ---------------------- */
+
+.pw-account + .pw-account {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+.pw-account-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pw-account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* How a session stands, where it does not; and what is offered about it. */
+.pw-account-state {
+  flex: none;
+  color: var(--cw-alias-danger);
+}
+.pw-account-head .pw-link-button {
+  flex: none;
+  font-size: var(--cw-text-sm);
+}
+/* A Space of an account whose session does not stand: named, and gone to once it does. */
+.pw-space.is-away {
+  opacity: 0.55;
+  cursor: default;
+}
+.pw-space.is-away:hover {
+  background: none;
+}
+.pw-account-needs {
   overflow-wrap: anywhere;
 }

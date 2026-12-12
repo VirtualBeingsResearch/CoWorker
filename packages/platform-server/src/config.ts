@@ -66,6 +66,7 @@ export interface ServerConfig {
   limits: { maxFileBytes?: number; maxSpaceBytes?: number }
   /** The built single-page client. Without it, the server answers its API and nothing else. */
   webDir?: string
+  corsOrigins: readonly string[]
   webClient: { client_id: string; redirect_uris: readonly string[] }
 }
 
@@ -283,7 +284,27 @@ export function readConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
   // ---- What a browser is given ----------------------------------------------
 
   const webDir = text('PLATFORM_WEB_DIR')
-  const redirect = address('PLATFORM_WEB_REDIRECT_URI', text('PLATFORM_WEB_REDIRECT_URI'))
+  const corsOrigins = list('PLATFORM_CORS_ORIGINS').flatMap((raw) => {
+    const origin = address('PLATFORM_CORS_ORIGINS', raw, true)
+    return origin ? [origin] : []
+  })
+  const redirectUris = list('PLATFORM_WEB_REDIRECT_URI').flatMap((raw) => {
+    const url = URL.canParse(raw) ? new URL(raw) : undefined
+    if (
+      !url ||
+      (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback(url.hostname))) ||
+      url.username ||
+      url.password ||
+      url.href.includes('?') ||
+      url.href.includes('#')
+    ) {
+      say(
+        `PLATFORM_WEB_REDIRECT_URI requires an HTTPS URL (HTTP only on loopback), without credentials, query or fragment: ${JSON.stringify(raw)}.`,
+      )
+      return []
+    }
+    return [url.href]
+  })
 
   if (problems.length) throw new ConfigError(problems)
 
@@ -302,9 +323,10 @@ export function readConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     outbound,
     limits,
     ...(webDir === undefined ? {} : { webDir: path.resolve(cwd, webDir) }),
+    corsOrigins: [...new Set(corsOrigins)],
     webClient: {
       client_id: text('PLATFORM_WEB_CLIENT_ID') ?? DEFAULT_WEB_CLIENT_ID,
-      redirect_uris: [redirect ?? `${origin}/`],
+      redirect_uris: [...new Set([`${origin}/`, ...redirectUris])],
     },
   }
 }
