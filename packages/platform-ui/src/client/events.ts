@@ -5,7 +5,8 @@
  * The token is the first frame and never the address, so that it is in no
  * log and in no history. A desktop host asks for it one step earlier still —
  * in the handshake's subprotocols — because there the handshake itself is
- * what is let in or refused.
+ * what is let in or refused; and the channel behind it is asked like any
+ * other.
  *
  * The socket is kept by the surface and not by any one page, so that going
  * from one page to another opens nothing and closes nothing.
@@ -217,10 +218,12 @@ export class EventsChannel {
       if (this.socket !== socket) return socket.close(1000, 'replaced')
       this.attempt = 0
       this.setState('open')
-      // A server reads who it is from the first frame, and says so before it
-      // is asked for anything; a desktop host read it from the handshake.
-      if (desktop) this.answered = true
-      else socket.send(JSON.stringify({ type: 'auth', token }))
+      // Every host reads who it is from the first frame, and says so before it
+      // is asked for anything. A desktop host asked a step earlier still — at
+      // its handshake, which is what is let in or refused there — and the
+      // channel behind it asks again like any other: a subscribe sent first
+      // is read as an answer that says nothing, and the socket is closed.
+      socket.send(JSON.stringify({ type: 'auth', token }))
       this.tell()
     }
     socket.onmessage = (event) => {

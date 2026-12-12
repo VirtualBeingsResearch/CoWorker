@@ -180,7 +180,7 @@ describe('saying who this is', () => {
     ])
   })
 
-  it('is in the handshake on a desktop, and nothing is sent for it', async () => {
+  it('is in the handshake on a desktop, and is said again as the first frame: the channel behind the handshake asks like any other', async () => {
     const channel = watched(onA('desktop', ['tok_d']))
     channel.setSpaces(['spc_1'])
     channel.open()
@@ -191,7 +191,16 @@ describe('saying who this is', () => {
     expect(PLATFORM_PROTOCOL).toBe('coworker-platform')
     expect(line.url).not.toContain('tok_d')
     line.open()
-    expect(line.sent).toEqual([said({ type: 'subscribe', space_ids: ['spc_1'] })])
+    // …and the channel still reads who this is from the first frame. Sent a
+    // subscribe first instead, it is closed as having been told nothing, and
+    // the page — making the line again at once — would never be told a thing.
+    expect(line.sent).toEqual([said({ type: 'auth', token: 'tok_d' })])
+    line.say(READY)
+    expect(line.sent).toEqual([
+      said({ type: 'auth', token: 'tok_d' }),
+      said({ type: 'subscribe', space_ids: ['spc_1'] }),
+    ])
+    expect(channel.notices).toEqual([{ type: 'ready', account_id: 'acc_1' }])
     expect(channel.states).toEqual([
       ['opening', undefined],
       ['open', undefined],

@@ -25,6 +25,7 @@ import {
   platformSealingKey,
 } from '../src/host/platform.js'
 import { createImRpc, type RpcPeer } from '../src/host/rpc.js'
+import { EventsChannel, type EventFrame } from '../../platform-ui/src/client/events.js'
 
 const credentialKey = 'coworker/human-identity'
 const LOOPBACK = '127.0.0.1'
@@ -391,41 +392,56 @@ describe('the collaboration platform inside the DSH Host', () => {
     })
     expect(JSON.parse(since.text)['result']['messages']).toEqual([])
 
-    // The page follows the Space, and is told when something is said in the chat.
-    const told = new Promise<Record<string, unknown>>((resolve, reject) => {
-      const socket = new WebSocket(
-        `ws://${LOOPBACK}:${port}/ws/events`,
-        [PLATFORM_PROTOCOL, `bearer.${session.session_token}`],
-        { headers: { origin: CLIENT }, handshakeTimeout: 5_000 },
-      )
-      socket.on('error', reject)
-      // As a page says who it is: not in the handshake, where a browser cannot put it.
-      socket.on('open', () =>
-        socket.send(JSON.stringify({ type: 'auth', token: session.session_token })),
-      )
-      socket.on('message', (raw: Buffer) => {
-        const frame = JSON.parse(raw.toString('utf8')) as Record<string, unknown>
-        if (frame['type'] === 'ready') {
-          socket.send(JSON.stringify({ type: 'subscribe', space_ids: [spaceId] }))
-          return
-        }
-        if (frame['type'] === 'subscribed') {
-          // Said by the platform, as the person — in a Space where the platform is off.
+    // The plugin's page follows the Space on the channel it keeps — its own, as it is written — and is told when
+    // something is said in the chat.
+    const told = await new Promise<{ frame: EventFrame; lines: number }>((resolve, reject) => {
+      // Every line is asked for the token first: one ask is one line.
+      let lines = 0
+      let held: string | undefined
+      // Set once the channel is made, and read by what it is told until then.
+      const waiting: { id?: ReturnType<typeof setTimeout> } = {}
+      const channel = new EventsChannel({
+        // As the plugin's page holds its session: asked of the host once, and held.
+        bearer: {
+          origin: host.url,
+          kind: 'desktop',
+          token: async () => {
+            lines += 1
+            return (held ??= host.session(CLIENT).session_token)
+          },
+        },
+        url: `ws://${LOOPBACK}:${port}/ws/events`,
+        onFrame: (frame) => {
+          if (frame.event_type !== 'im.message') return
+          clearTimeout(waiting.id)
+          channel.close()
+          resolve({ frame, lines })
+        },
+        onNotice: (notice) => {
+          // Following the Space: said by the platform, as the person — in a Space where the platform is off.
+          if (notice.type !== 'subscribed') return
           void api('POST', '/actions', {
             action: 'im.send',
             target: uri,
             input: { text: 'Afternoon.' },
-          }).catch(reject)
-          return
-        }
-        if (frame['event_type'] === 'im.message') {
-          socket.close()
-          resolve(frame)
-        }
+          }).catch((error: unknown) => {
+            clearTimeout(waiting.id)
+            channel.close()
+            reject(error instanceof Error ? error : new Error(String(error)))
+          })
+        },
       })
+      waiting.id = setTimeout(() => {
+        channel.close()
+        reject(new Error('The page was not told of the message'))
+      }, 10_000)
+      channel.setSpaces([spaceId])
+      channel.open()
     })
-    const frame = await told
-    expect(frame).toMatchObject({ space_id: spaceId, object_uri: uri, payload: { seq: 2 } })
+    expect(told.frame).toMatchObject({ space_id: spaceId, object_uri: uri, payload: { seq: 2 } })
+    // …on the one line the page opened. A page that said what it followed before it said who it was had every
+    // line closed at once and made another — hundreds a second — and was never told a thing.
+    expect(told.lines).toBe(1)
 
     // …and it is the node's own chat that keeps it, read by the node as any other message.
     const kept = im.listRooms().find((room) => room.room_id === roomId)
