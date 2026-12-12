@@ -75,12 +75,12 @@ describe('the local JWT authority of a host without a public domain', () => {
     now = new Date('2026-12-11T15:00:00.000Z')
     expect(await codeOf(() => authority.verifyAccessToken(access_token))).toBe('auth_token_expired')
 
-    const [head, body, signature] = access_token.split('.')
-    expect(
-      await codeOf(() =>
-        authority.verifyAccessToken(`${head}.${body}.${signature!.slice(0, -2)}AA`),
-      ),
-    ).toBe('unauthorized')
+    const [head, body, signature] = access_token.split('.') as [string, string, string]
+    // Always change actual signature bits; a constant suffix can match the generated token.
+    const tampered = `${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`
+    expect(await codeOf(() => authority.verifyAccessToken(`${head}.${body}.${tampered}`))).toBe(
+      'unauthorized',
+    )
     expect(await codeOf(() => authority.verifyAccessToken('not a token at all'))).toBe(
       'unauthorized',
     )
