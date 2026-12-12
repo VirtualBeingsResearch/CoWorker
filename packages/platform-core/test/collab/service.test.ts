@@ -880,7 +880,12 @@ describe('accepting a suggestion through a proposal', () => {
     const liveEdit = patchBlocks(
       liveCopy,
       [{ op: 'replace', block_id: b2, markdown: '第二段：实时编辑。' }],
-      { mode: 'direct', authorId: AGENT.account_id },
+      {
+        mode: 'direct',
+        authorId: AGENT.account_id,
+        suggestionId: 'unused-for-direct-edit',
+        createdAt: doc.updated_at,
+      },
     )
     h.docs.changed(doc.doc_id, liveEdit.update!, actor(AGENT))
 

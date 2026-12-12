@@ -277,7 +277,7 @@ describe('following a Space', () => {
       onDropped: prev?.onDropped ?? (() => {}),
       onAccessChanged: (spaceId) => {
         rechecked.push(spaceId)
-        prev?.onAccessChanged(spaceId)
+        prev?.onAccessChanged?.(spaceId)
       },
     }
     await h.call('POST', `/platform/v1/spaces/${SPACE}/enable-platform`, {

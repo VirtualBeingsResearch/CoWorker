@@ -596,8 +596,8 @@ describe('list_connections', () => {
 
 describe('multi-host routing and 409 migration redirect', () => {
   it('follows a verified 409 space_host_mismatch receipt to the new host transport and caches the route', async () => {
-    const callsOld: string[] = []
-    const callsNew: string[] = []
+    const callsOld: Array<string | undefined> = []
+    const callsNew: Array<string | undefined> = []
     const oldTransport: PlatformTransport = {
       where: 'https://team-a.com',
       run: async (call) => {
