@@ -25,8 +25,10 @@
  * asked three things before anything else is read of it (TC-SEC-02), by the
  * platform's own loopback guard: that it is for this address, that it comes
  * from a page the client was served from — or from no page — and that it
- * carries a live session token. A request that fails any of them is answered
- * `403` and nothing else.
+ * carries a token nobody else could have: a session token the host handed its
+ * client, or an access token the node's own authority signed for the account
+ * of a partner paired with it, such as the CoWorker on this machine. A request
+ * that fails any of them is answered `403` and nothing else.
  */
 import { mkdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -322,8 +324,27 @@ export class LocalPlatformHost {
         place === 'http'
           ? bearerOf(request.headers.authorization)
           : tokenOfProtocols(request.headers['sec-websocket-protocol'])
-      const admitted = (request: IncomingMessage, place: 'http' | 'ws'): boolean =>
-        own(request) && sessions.admits(tokenOf(request, place) ?? '')
+      /**
+       * Whether the node's own authority signed a token. It says yes only to
+       * one it signed, for an account of this node, that has not run out; a
+       * token of any other node's authority is refused as a token nobody signed.
+       */
+      const signed = async (token: string): Promise<boolean> =>
+        (await opened.localJwt?.verifyAccessToken(token).then(
+          () => true,
+          () => false,
+        )) ?? false
+      const admitted = async (request: IncomingMessage, place: 'http' | 'ws'): Promise<boolean> => {
+        try {
+          // Where it says it comes from is asked of every request alike, whatever it carries.
+          if (!own(request)) return false
+          const token = tokenOf(request, place)
+          return token !== undefined && (sessions.admits(token) || (await signed(token)))
+        } catch {
+          // A question that could not be answered lets nobody in, and leaves nobody waiting.
+          return false
+        }
+      }
 
       const listener = platformRequestListener(opened.app)
       const upgrades = new AdmittedUpgrades()
@@ -349,13 +370,17 @@ export class LocalPlatformHost {
           response.end()
           return
         }
-        if (!admitted(request, 'http')) return refuse(response)
-        listener(request, response)
+        void admitted(request, 'http').then((letIn) => {
+          if (!letIn) return refuse(response)
+          listener(request, response)
+        })
       })
       // The guard's ear is the only one on the server: a handshake it refuses never reaches a channel.
       server.on('upgrade', (request, socket, head) => {
-        if (!admitted(request, 'ws')) return void refuseUpgrade(socket)
-        upgrades.forward(request, socket, head)
+        void admitted(request, 'ws').then((letIn) => {
+          if (letIn) upgrades.forward(request, socket, head)
+          else refuseUpgrade(socket)
+        })
       })
       detach = opened.host.attach(upgrades.at as unknown as Server)
       host = `${LOOPBACK}:${await listen(server)}`

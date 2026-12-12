@@ -14,10 +14,16 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import WebSocket from 'ws'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { LocalJwtAuthority } from '@coworker/platform-core'
+import { bearerOf, PLATFORM_PROTOCOL, tokenOfProtocols } from '@coworker/platform-core/local'
 import { createImFetch } from '../src/host/fetch.js'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
-import { LocalPlatformHost, platformHooksOf, platformOpening } from '../src/host/platform.js'
-import { PLATFORM_PROTOCOL } from '@coworker/platform-core/local'
+import {
+  LocalPlatformHost,
+  platformHooksOf,
+  platformOpening,
+  platformSealingKey,
+} from '../src/host/platform.js'
 import { createImRpc, type RpcPeer } from '../src/host/rpc.js'
 
 const credentialKey = 'coworker/human-identity'
@@ -368,6 +374,72 @@ describe('the collaboration platform inside the DSH Host', () => {
     )
     const again = await handshake(port, '/ws/events', { token: before, origin: CLIENT })
     expect(again).toBe(101)
+  })
+
+  it('lets in a partner paired with the node by a token its own authority signed, and nobody else by one', async () => {
+    const nodeId = im.identity().nodeId
+    // The CoWorker on this machine is an account of this node, as any partner paired with it is.
+    const partner = await host.platform.accounts.localAccount({
+      im_node_id: nodeId,
+      handle: 'coworker',
+      display_name: 'CoWorker',
+      kind: 'agent',
+    })
+    const { access_token } = await host.platform.localJwt!.issueAccessToken(partner)
+    // It is longer than any session token, and is read as a bearer all the same: from a header, and from a handshake.
+    expect(access_token.length).toBeGreaterThan(512)
+    expect(bearerOf(`Bearer ${access_token}`)).toBe(access_token)
+    expect(tokenOfProtocols(`${PLATFORM_PROTOCOL}, bearer.${access_token}`)).toBe(access_token)
+    const as = (token: string, headers: Record<string, string> = {}) =>
+      ask(port, {
+        method: 'GET',
+        path: '/platform/v1/me',
+        headers: { authorization: `Bearer ${token}`, ...headers },
+      })
+    // From no page at all — a process on this machine — and from the client's own page: as the partner.
+    const mine = await as(access_token)
+    expect(mine.status).toBe(200)
+    expect(JSON.parse(mine.text)['account']).toMatchObject({
+      account_id: partner.account_id,
+      handle: 'coworker',
+    })
+    expect((await as(access_token, { origin: CLIENT })).status).toBe(200)
+    // From a page the client was not served from, or for another address: refused as any token is.
+    const notFrom: Record<string, string>[] = [
+      { origin: 'https://evil.test' },
+      { 'sec-fetch-site': 'cross-site' },
+      { host: 'evil.test' },
+      { host: `localhost:${port}` },
+    ]
+    for (const headers of notFrom) {
+      expect((await as(access_token, headers)).status, JSON.stringify(headers)).toBe(403)
+    }
+    for (const path of ['/ws/collab', '/ws/events']) {
+      expect(await handshake(port, path, { token: access_token })).toBe(101)
+      expect(await handshake(port, path, { token: access_token, origin: CLIENT })).toBe(101)
+      expect(
+        await handshake(port, path, { token: access_token, origin: 'https://evil.test' }),
+      ).toBe(403)
+      expect(await handshake(port, path, { token: access_token, host: 'evil.test' })).toBe(403)
+    }
+    // A token this node did not sign is nobody's, whatever it looks like: another node's, this
+    // node's with its signature changed, and this node's own from a sitting that is over.
+    const elsewhere = await LocalJwtAuthority.open({ im_node_id: 'im_4BmT7cQz2XeA' })
+    const over = await LocalJwtAuthority.open({
+      im_node_id: nodeId,
+      store: host.platform.store.repos.signingKeys,
+      sealingKey: platformSealingKey(im.platformNode()),
+      now: () => new Date(Date.now() - 2 * 3_600_000),
+    })
+    const nobody = [
+      (await elsewhere.issueAccessToken(partner)).access_token,
+      `${access_token.slice(0, -2)}${access_token.endsWith('AA') ? 'BB' : 'AA'}`,
+      (await over.issueAccessToken(partner)).access_token,
+    ]
+    for (const token of nobody) {
+      expect((await as(token)).status).toBe(403)
+      expect(await handshake(port, '/ws/events', { token })).toBe(403)
+    }
   })
 
   it('is the same person, with the same Spaces and the same document, after a restart', async () => {

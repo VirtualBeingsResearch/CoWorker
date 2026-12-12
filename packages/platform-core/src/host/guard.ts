@@ -227,7 +227,12 @@ export const refuseUpgrade = (socket: { end(data: string): unknown }): void => {
   )
 }
 
-const BEARER = /^Bearer ([A-Za-z0-9._~-]{16,512})$/
+/**
+ * A bearer as long as the authenticator reads one. A session token is short;
+ * an access token the node's own authority signed for a paired partner is
+ * longer than any session token, and is a bearer of the same surface.
+ */
+const BEARER = /^Bearer ([A-Za-z0-9._~-]{16,8192})$/
 
 /** Whether a presented token is one of the live ones, compared in a time that does not say which byte was wrong. */
 function presented(shown: string, live: ReadonlySet<string>): boolean {

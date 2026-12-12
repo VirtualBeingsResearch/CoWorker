@@ -319,8 +319,11 @@ the usual ones are:
 
 The DSH plugin “Partner Spaces” runs the same platform on the device, with no public domain:
 
-- It listens on `127.0.0.1` alone, and takes only the requests of the plugin's own pages: a
-  forged `Origin` or `Host`, or a request without its session token, is refused.
+- It listens on `127.0.0.1` alone, and takes only the requests of the plugin's own pages, or of another
+  process on this machine that comes from no page: a forged `Origin` or `Host` is refused. A request must
+  carry a token: the session token of the plugin's page, or an access token that the node's own authority
+  signed for the account of a paired partner, such as the CoWorker on this machine. A token another node
+  signed, one that was changed, and one that ran out are all refused.
 - It starts no sign-in provider. The person at the device has the one local account
   (`@<name>@<node id>.local`), and the node signs and checks its tokens itself.
 - The platform's data is in `<profile>/coworker-im/platform.db`; the node's chat state stays in
