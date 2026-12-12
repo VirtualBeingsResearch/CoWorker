@@ -5,7 +5,7 @@ ARG COWORKER_IMAGE_REVISION=
 # builds with WITH_MEM0=false so it only ships the file memory backend.
 ARG WITH_MEM0=true
 
-FROM python:3.14-bookworm AS repository-bundle
+FROM python:3.15-bookworm AS repository-bundle
 
 ARG COWORKER_BUNDLE_REPOSITORY_URL
 ARG COWORKER_BUNDLE_REPOSITORY_REF
@@ -28,7 +28,7 @@ RUN git clone --bare "$COWORKER_BUNDLE_REPOSITORY_URL" /repository.git \
        fi \
     && git --git-dir=/repository.git bundle create /repository.bundle --all
 
-FROM python:3.14-bookworm AS base
+FROM python:3.15-bookworm AS base
 
 ARG COWORKER_BUNDLE_REPOSITORY_URL
 ARG COWORKER_BUNDLE_REPOSITORY_REF
