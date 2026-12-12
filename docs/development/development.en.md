@@ -76,9 +76,35 @@ pnpm test packages/platform-server/test/container.test.ts
 docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3 down --volumes
 ```
 
-The interface's unit tests need no outside service. Another set opens a real Chromium and walks the main paths
-against a real host; run `pnpm run browser:install` first, and without Chromium they are skipped. How to run
-them, and what they show, is in [the operations page](../operations/collaboration-platform.en.md).
+There are two UI test layers. Run the fast regression cases first; for browser acceptance, use required mode so a missing Chromium fails rather than skips. The CI `ts_runtime` job also enables required mode.
+
+```bash
+pnpm test packages/platform-ui/test --exclude '**/*.browser.test.ts'
+pnpm run browser:install chromium
+PLATFORM_UI_BROWSER_REQUIRED=1 pnpm test packages/platform-ui/test/browser
+```
+
+The equivalent acceptance command in PowerShell is:
+
+```powershell
+$env:PLATFORM_UI_BROWSER_REQUIRED = '1'
+pnpm test packages/platform-ui/test/browser
+Remove-Item Env:PLATFORM_UI_BROWSER_REQUIRED
+```
+
+Browser specs are grouped by shell, chat, collaboration, accounts, and Web sign-in callback. Use Vitest's path filters and `-t` to target one case.
+Each case uses fresh browser contexts, closes them afterward, and reports unexpected browser errors against that case.
+Local test hosts provide HTTP, WebSocket and persistence. Callback tests use the actual Web entry and Chromium navigation, with a test double issuing the authorization code and tokens.
+Set `PLATFORM_UI_SHOTS` to a local directory to save failure screenshots and screenshots explicitly taken by cases.
+
+| v2 acceptance area | Automated evidence and remaining live checks |
+| --- | --- |
+| Web accounts and collaboration | Chromium checks switching Spaces and routing messages and approvals to the correct host across two local hosts, plus documents, boards, permissions, lost acknowledgements and recovery after disconnection. |
+| Web sign-in callback | A valid callback exchanges its code, a mismatched state does not, and separate sessions survive reload. Verify external OAuth configuration and redirects in a real deployment using dedicated test accounts. |
+| Standalone DSH package | Run the [two-instance standalone package regression](desktop.en.md#standalone-bundle-test-with-two-local-instances) under DSH's bundled Node. This is not UI acceptance in the installed client. |
+| DSH client, channels and voice/E2EE | In isolated test profiles verify the plugin entry, channel posts and comments, and call controls across panels. In an encrypted test room verify both authorized ends can read and an unauthorized account cannot. Check media, device permissions and network behavior in the [two-device voice-room acceptance](desktop.en.md#two-device-voice-room-acceptance). |
+
+Record the commit, client/plugin versions, the hosts or devices actually exercised, and the result. Mark unrun cases as not accepted; a simulated result is not a substitute.
 
 ### Dev Container
 

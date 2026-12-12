@@ -52,19 +52,20 @@ export const ready = (): boolean => {
 
 export const browser = (): BrowserType => chromium
 
-/** Opens a Space filled as a team would leave it, on a host a page can reach. */
-export async function show(options: { chats?: boolean } = {}): Promise<Shown> {
-  const host = await openMoveHost(options)
-  const owner = await host.account('nick')
-  const peer = await host.account('alex')
-  const partner = await host.account('coworker', 'agent')
-  const space = await host.openSpace(owner, 'Core Engineering Space')
-  const filled = await fill(host, owner, peer, space.space_id)
+export interface ShowOptions {
+  chats?: boolean
+  entry?: 'web'
+}
 
-  // The page as the web client's build makes it: one script, one stylesheet.
-  const bundled = await build({
+type Asset = [contentType: string, body: string]
+const assets = new Map<ShowOptions['entry'], Promise<Record<string, Asset>>>()
+
+function filesFor(entry: ShowOptions['entry']): Promise<Record<string, Asset>> {
+  const cached = assets.get(entry)
+  if (cached) return cached
+  const bundled = build({
     absWorkingDir: root,
-    entryPoints: ['test/browser/entry.tsx'],
+    entryPoints: [entry === 'web' ? 'src/web/main.tsx' : 'test/browser/entry.tsx'],
     bundle: true,
     write: false,
     format: 'iife',
@@ -72,47 +73,86 @@ export async function show(options: { chats?: boolean } = {}): Promise<Shown> {
     outdir: path.join(here, 'out'),
     define: { 'process.env.NODE_ENV': '"development"' },
     logLevel: 'silent',
+  }).then(({ outputFiles }) => {
+    const script = outputFiles.find((file) => file.path.endsWith('.js'))
+    const style = outputFiles.find((file) => file.path.endsWith('.css'))
+    if (!script || !style)
+      throw new Error('expected both JS and CSS from the browser fixture build')
+    const page =
+      '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/app.css"></head><body><div id="platform-ui"></div><script src="/app.js"></script></body></html>'
+    return {
+      '/': ['text/html; charset=utf-8', page],
+      '/app.js': ['text/javascript; charset=utf-8', script.text],
+      '/app.css': ['text/css; charset=utf-8', style.text],
+    } satisfies Record<string, Asset>
   })
-  const script = bundled.outputFiles.find((file) => file.path.endsWith('.js'))?.text ?? ''
-  const style = bundled.outputFiles.find((file) => file.path.endsWith('.css'))?.text ?? ''
-  const page =
-    '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/app.css"></head><body><div id="platform-ui"></div><script src="/app.js"></script></body></html>'
-  const files: Record<string, [string, string]> = {
-    '/': ['text/html; charset=utf-8', page],
-    '/app.js': ['text/javascript; charset=utf-8', script],
-    '/app.css': ['text/css; charset=utf-8', style],
+  assets.set(entry, bundled)
+  return bundled
+}
+
+/** Opens a seeded Space on a host a page can reach. */
+export async function show(options: ShowOptions = {}): Promise<Shown> {
+  // Build before opening the store so a failed bundle cannot leave a host behind.
+  const files = await filesFor(options.entry)
+  const host = await openMoveHost(options)
+  let server: Server | undefined
+  let detach: (() => void) | undefined
+  async function close(): Promise<void> {
+    try {
+      detach?.()
+      if (server?.listening) {
+        server.closeAllConnections()
+        await new Promise<void>((done, reject) =>
+          server!.close((err) => (err ? reject(err) : done())),
+        )
+      }
+    } finally {
+      await host.close()
+    }
   }
 
-  // The platform where a host puts it, and the two channels on the same port.
-  const listener = getRequestListener(new Hono().route('/platform', host.platform.app).fetch)
-  const server: Server = createServer((request, response) => {
-    const url = request.url ?? '/'
-    if (url === '/platform' || url.startsWith('/platform/')) return listener(request, response)
-    const found = files[url.split('?')[0] ?? '']
-    if (!found) {
-      response.writeHead(404)
-      response.end()
-      return
+  try {
+    const owner = await host.account('nick')
+    const peer = await host.account('alex')
+    const partner = await host.account('coworker', 'agent')
+    const space = await host.openSpace(owner, 'Core Engineering Space')
+    const filled = await fill(host, owner, peer, space.space_id)
+
+    const listener = getRequestListener(new Hono().route('/platform', host.platform.app).fetch)
+    const http = createServer((request, response) => {
+      const url = request.url ?? '/'
+      if (url === '/platform' || url.startsWith('/platform/')) return listener(request, response)
+      const found = files[url.split('?')[0] ?? '']
+      if (!found) {
+        response.writeHead(404)
+        response.end()
+        return
+      }
+      response.writeHead(200, { 'content-type': found[0], 'cache-control': 'no-store' })
+      response.end(found[1])
+    })
+    server = http
+    detach = host.platform.host.attach(http)
+    await new Promise<void>((done, reject) => {
+      http.once('error', reject)
+      http.listen(0, '127.0.0.1', () => {
+        http.off('error', reject)
+        done()
+      })
+    })
+    return {
+      host,
+      node: host.host.node_id,
+      owner,
+      peer,
+      partner,
+      filled,
+      url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
+      close,
     }
-    response.writeHead(200, { 'content-type': found[0], 'cache-control': 'no-store' })
-    response.end(found[1])
-  })
-  const detach = host.platform.host.attach(server)
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
-  return {
-    host,
-    node: host.host.node_id,
-    owner,
-    peer,
-    partner,
-    filled,
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    close: async () => {
-      detach()
-      server.closeAllConnections()
-      await new Promise<void>((done) => server.close(() => done()))
-      await host.close()
-    },
+  } catch (cause) {
+    await close()
+    throw cause
   }
 }
 

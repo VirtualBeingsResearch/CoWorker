@@ -230,6 +230,8 @@ jobs:
       - name: Install Chromium
         run: pnpm run browser:install --with-deps chromium
       - name: Test CoWorker
+        env:
+          PLATFORM_UI_BROWSER_REQUIRED: "1"
         run: pnpm test
       - name: Run conformance suite
         run: pnpm run conformance

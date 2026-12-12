@@ -76,9 +76,35 @@ pnpm test packages/platform-server/test/container.test.ts
 docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3 down --volumes
 ```
 
-界面的单元测试不需要任何外部服务。另有一组用例打开真实的 Chromium，对着一个真实宿主走完主要路径，
-要先 `pnpm run browser:install`；没有 Chromium 时它们被跳过。怎么跑、看什么，见
-[运维文档的「界面」一节](../operations/collaboration-platform.md)。
+界面测试分两层。日常改动可先跑快速回归；浏览器验收启用必需模式，缺少 Chromium 时失败而非跳过。CI 的 `ts_runtime` 同样启用必需模式。
+
+```bash
+pnpm test packages/platform-ui/test --exclude '**/*.browser.test.ts'
+pnpm run browser:install chromium
+PLATFORM_UI_BROWSER_REQUIRED=1 pnpm test packages/platform-ui/test/browser
+```
+
+PowerShell 中对应的验收命令为：
+
+```powershell
+$env:PLATFORM_UI_BROWSER_REQUIRED = '1'
+pnpm test packages/platform-ui/test/browser
+Remove-Item Env:PLATFORM_UI_BROWSER_REQUIRED
+```
+
+浏览器用例按外壳、聊天、协作、多账号和 Web 授权回跳分组，可用 Vitest 的路径过滤和 `-t` 单独运行。
+每条用例使用独立的浏览器上下文；结束时关闭页面并就地报告意外浏览器错误。
+HTTP、WebSocket 和持久化由本机测试宿主提供；授权回跳用真实 Web 入口和 Chromium 导航、测试替身提供授权码和令牌。
+设置 `PLATFORM_UI_SHOTS` 指向本地目录可保存失败截图和用例显式采集的截图。
+
+| v2 验收项 | 当前自动化证据与仍需实测的部分 |
+| --- | --- |
+| Web 多账号与协作 | 两个本机宿主的空间切换、消息和审批归属；文档、看板、权限、丢回执和断线恢复由 Chromium 验证。 |
+| Web 授权回跳 | 验证有效回跳完成交换、错配 state 不交换、会话不串且可刷新恢复；外部 OAuth 提供方的配置及回跳仍用专用测试账号在实际部署验证。 |
+| DSH 独立包 | 用 DSH 自带的 Node 跑[独立安装包双实例回归](desktop.md#独立安装包双实例回归)；不等同于启动真实客户端进行 UI 验收。 |
+| DSH 客户端、频道与语音/E2EE | 用隔离测试 profile 验证插件入口、频道帖子和评论、跨面板通话条；用支持加密的测试房间确认两端可读、未获授权账号不可读。媒体、设备权限和网络切换按[双设备语音房验收](desktop.md#双设备语音房验收)实测。 |
+
+验收时记录提交、客户端/插件版本、实际经过的宿主或设备和结果。未运行的项目记为未验收，不用模拟结果替代。
 
 ### Dev Container
 

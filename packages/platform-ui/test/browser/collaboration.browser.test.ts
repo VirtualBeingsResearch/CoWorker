@@ -1,0 +1,543 @@
+import { expect as watching } from 'playwright/test'
+import { expect, it } from 'vitest'
+import type { Page } from 'playwright'
+import {
+  cardOf,
+  describeBrowser,
+  live,
+  read,
+  writeAtEnd,
+  IN_A_MOMENT,
+  settle,
+  said,
+  type Word,
+} from './fixture.js'
+import { hashOf, idOf, picture } from './page.js'
+
+describeBrowser(
+  'platform UI collaboration',
+  ({
+    host,
+    open,
+    space,
+    projectId,
+    join,
+    freshDoc,
+    freshWork,
+    run,
+    blockBefore,
+    statusOf,
+    link,
+  }) => {
+    it('lets two people write one document at once, and decides suggestions (TC-UI-03)', async () => {
+      const uri = await freshDoc('一起写的页面', '第一段。\n\n第二段。\n\n第三段。')
+      const hash = `#/space/${space()}/doc/${idOf(uri)}`
+      const nick = await open(host().owner, hash)
+      const alex = await open(host().peer, hash)
+      await Promise.all([live(nick), live(alex)])
+
+      // What one writes, the other reads, with nobody asking.
+      await writeAtEnd(alex, 'Alex 补的一句。')
+      await watching(nick.locator('.ProseMirror')).toContainText('Alex 补的一句。', IN_A_MOMENT)
+      await writeAtEnd(nick, 'Nick 补的一句。')
+      await watching(alex.locator('.ProseMirror')).toContainText('Nick 补的一句。', IN_A_MOMENT)
+      // The host keeps what was typed a moment after it is typed, and numbers it.
+      const kept = (): Promise<string> =>
+        run(host().owner, uri, 'doc.read').then((answer) => said(answer, 'body_markdown'))
+      await expect.poll(kept, IN_A_MOMENT).toContain('Alex 补的一句。')
+      await expect.poll(kept, IN_A_MOMENT).toContain('Nick 补的一句。')
+
+      // A block the page makes is named from the moment it is made — by the page
+      // itself, and not by the next change made to the document — so that the
+      // host reads it under an id at once, and never as one that has none.
+      await alex.locator('.ProseMirror').click()
+      await alex.keyboard.press('Control+End')
+      await alex.keyboard.press('Enter')
+      await alex.keyboard.insertText('Alex 新起的一段。')
+      await expect
+        .poll(kept, IN_A_MOMENT)
+        .toMatch(/<!-- blk:blk_[A-Za-z0-9]+ -->\nAlex 新起的一段。/)
+      expect(await kept()).not.toContain('blk:null')
+
+      // A suggestion the host pushes into the document: what is there in red,
+      // what would be there in green.
+      const third = await blockBefore(uri, '第三段。')
+      await run(host().peer, uri, 'doc.patch_blocks', {
+        mode: 'suggestion',
+        ops: [{ op: 'replace', block_id: third.id, markdown: '改写后的第三段。' }],
+        expected_version: third.version,
+      })
+      const card = nick.locator('[data-pw-suggestion]').first()
+      await card.waitFor(IN_A_MOMENT)
+      await watching(card.locator('[data-pw-diff="del"]')).toContainText('第三段。')
+      await watching(card.locator('[data-pw-diff="add"]')).toContainText('改写后的第三段。')
+      await picture(nick, '03-suggestion')
+      // Nick takes it: the text is fixed on both sides at once.
+      await card.locator('[data-pw-decide="accept"]').click()
+      for (const page of [nick, alex])
+        await watching(page.locator('.ProseMirror')).toContainText('改写后的第三段。', IN_A_MOMENT)
+      await watching(nick.locator('[data-pw-suggestion]')).toHaveCount(0, IN_A_MOMENT)
+
+      // Alex is asked about a second one, and turns it down: the text stays as it was.
+      const again = await blockBefore(uri, '改写后的第三段。')
+      await run(host().peer, uri, 'doc.patch_blocks', {
+        mode: 'suggestion',
+        ops: [{ op: 'replace', block_id: again.id, markdown: '不该出现的一句。' }],
+        expected_version: again.version,
+      })
+      const refused = alex.locator('[data-pw-suggestion]').first()
+      await refused.waitFor(IN_A_MOMENT)
+      await refused.locator('[data-pw-decide="reject"]').click()
+      for (const page of [nick, alex])
+        await watching(page.locator('[data-pw-suggestion]')).toHaveCount(0, IN_A_MOMENT)
+      for (const page of [nick, alex]) {
+        const text = await page.locator('.ProseMirror').innerText()
+        expect(text).toContain('改写后的第三段。')
+        expect(text).not.toContain('不该出现的一句。')
+      }
+    }, 90_000)
+
+    it("writes a piece of work's body where it is shown, and closes it by a decision (TC-UI-05)", async () => {
+      const made = await freshWork('发布前检查')
+      await run(host().owner, made.uri, 'work.progress.upsert', {
+        title: '检查清单',
+        status: 'in_progress',
+        step: { label: '核对依赖', status: 'completed' },
+      })
+      await link(made.uri, host().filled.pageUri, '按这份规范检查')
+      // The change is asked from the item's own page, and what it moves the item
+      // to is read by the host: the item is named as the host reads an action of
+      // a proposal, and "完成" is where an item goes unless another state is chosen.
+      const alex = await open(host().peer, hashOf.work(space(), made.item_id))
+      await settle(alex, 'work')
+      await alex.locator('[data-pw-ask]').click()
+      const dialog = alex.locator('[role="dialog"]')
+      await dialog.waitFor(IN_A_MOMENT)
+      await dialog.locator('[data-pw-proposal-title]').fill('关闭发布前检查')
+      await dialog.locator('textarea').fill('都核对过了。')
+      await watching(dialog.locator('[data-pw-proposal-status]')).toHaveValue('done')
+      await dialog
+        .locator('label.pw-check', { hasText: host().owner.handle })
+        .locator('input')
+        .check()
+      await dialog.locator('[data-pw-proposal-ask]').click()
+      await watching(dialog).toHaveCount(0, IN_A_MOMENT)
+      await alex.close()
+
+      const page = await open(host().owner, hashOf.work(space(), made.item_id))
+      await settle(page, 'work')
+      // The body is written on this page, and is no page of the Space's own.
+      const body = said(
+        (await run(host().owner, made.uri, 'work.read'))['frontmatter'] as Word,
+        'body_doc',
+      )
+      const tree = await run(host().owner, `space:${space()}`, 'space.tree')
+      expect((tree['pages'] as Word[]).map((one) => one['uri'])).not.toContain(body)
+      await live(page)
+      await writeAtEnd(page, '\n\n发布之前要先核对依赖。')
+      await expect
+        .poll(
+          () => run(host().owner, body, 'doc.read').then((answer) => said(answer, 'body_markdown')),
+          IN_A_MOMENT,
+        )
+        .toContain('发布之前要先核对依赖。')
+
+      // The decision is asked at the top of the page. Taken there, the work is done.
+      const asking = page.locator('[data-pw-approval]').first()
+      await asking.waitFor(IN_A_MOMENT)
+      await watching(asking).toContainText('关闭发布前检查')
+      await asking.locator('[data-pw-decision="approve"]').click()
+      await expect.poll(() => statusOf(made.uri), IN_A_MOMENT).toBe('done')
+      await watching(page.locator('[data-pw-approval]')).toHaveCount(0, IN_A_MOMENT)
+      const done = await page
+        .locator('.pw-item-props select[data-pw-change="status"] option[value="done"]')
+        .innerText()
+      await watching(page.locator('.pw-item-head .pw-chip').first()).toHaveText(done, IN_A_MOMENT)
+      await picture(page, '05-work-done')
+
+      // The document it is linked to is a card on the page, and the card goes to it.
+      await cardOf(page, host().filled.pageUri).locator('.pw-card-body').click()
+      await settle(page, 'doc')
+      expect(await page.locator('[data-pw-page="doc"]').getAttribute('data-pw-uri')).toBe(
+        host().filled.pageUri,
+      )
+
+      // The progress is in the drawer, and is told of a further step while it is open.
+      await page.goBack()
+      await settle(page, 'work')
+      await page.locator('[data-pw-open-drawer]').click()
+      await watching(page.locator('[data-pw-progress]')).toContainText('核对依赖')
+      await run(host().owner, made.uri, 'work.progress.upsert', {
+        title: '检查清单',
+        status: 'completed',
+        step: { label: '签字确认', status: 'completed' },
+      })
+      await watching(page.locator('[data-pw-progress]')).toContainText('签字确认', IN_A_MOMENT)
+    }, 90_000)
+
+    it('moves work by dropping it, seen at once on another page (TC-UI-06)', async () => {
+      const made = await freshWork('拖到另一列')
+      const hash = hashOf.board(space(), projectId())
+      const nick = await open(host().owner, hash)
+      const alex = await open(host().peer, hash)
+      await Promise.all([settle(nick, 'board'), settle(alex, 'board')])
+      await nick.locator('.pw-work-card').first().waitFor()
+
+      // The same work in four layouts.
+      expect((await nick.locator('.pw-work-card-top').allInnerTexts()).join(' ')).toContain(
+        'CORE-1',
+      )
+      for (const layout of ['list', 'table', 'timeline', 'board']) {
+        await nick.locator(`[data-pw-layout-pick="${layout}"]`).click()
+        await watching(nick.locator(`[data-pw-layout="${layout}"]`)).toBeVisible()
+      }
+
+      // Dropped on another column, as a person drops it.
+      const inColumn = (page: Page, column: string): ReturnType<Page['locator']> =>
+        page.locator(`[data-pw-column="${column}"] .pw-work-card[data-pw-uri="${made.uri}"]`)
+      await watching(inColumn(nick, 'backlog')).toBeVisible()
+      const transfer = await nick.evaluateHandle(() => new DataTransfer())
+      await inColumn(nick, 'backlog').dispatchEvent('dragstart', { dataTransfer: transfer })
+      const column = nick.locator('[data-pw-column="todo"]')
+      await column.dispatchEvent('dragover', { dataTransfer: transfer })
+      const dropped = Date.now()
+      await column.dispatchEvent('drop', { dataTransfer: transfer })
+      // The other page sees it without being asked.
+      await inColumn(alex, 'todo').waitFor(IN_A_MOMENT)
+      expect(Date.now() - dropped, 'the other page saw it after').toBeLessThan(1500)
+      expect(await statusOf(made.uri)).toBe('todo')
+      await picture(alex, '06-dropped')
+
+      // A state chosen does not take the others away with it: every state of the
+      // project's workflow stays one to choose, and not only those on the page.
+      const filter = alex.locator('[data-pw-status-filter]')
+      const offered = (): Promise<string[]> =>
+        filter
+          .locator('option')
+          .evaluateAll((ones) => ones.map((one) => (one as HTMLOptionElement).value))
+      const every = ['', 'backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled']
+      expect(await offered()).toEqual(every)
+      await filter.selectOption('in_review')
+      await watching(inColumn(alex, 'todo')).toHaveCount(0)
+      expect(await offered()).toEqual(every)
+      await filter.selectOption('')
+      await watching(inColumn(alex, 'todo')).toBeVisible()
+
+      // It is where it was put when the page is opened again, and in the same order.
+      const order = async (): Promise<string[]> => {
+        await alex.locator('[data-pw-layout-pick="list"]').click()
+        return alex.locator('.pw-row-key').allInnerTexts()
+      }
+      await alex.reload()
+      await settle(alex, 'board')
+      await watching(inColumn(alex, 'todo')).toBeVisible()
+      const before = await order()
+      expect(before).toContain(made.key)
+      await alex.reload()
+      await settle(alex, 'board')
+      expect(await order()).toEqual(before)
+
+      // A view is saved with what it shows, and shows it again on a page opened anew.
+      await alex.locator('.pw-toolbar input[type="checkbox"]').check()
+      await alex.locator('[data-pw-save-view]').click()
+      await alex.locator('.pw-toolbar input:not([type="checkbox"])').fill('我的')
+      await alex.locator('.pw-toolbar form button[type="submit"]').click()
+      await watching(alex.locator('[data-pw-view]', { hasText: '我的' })).toBeVisible()
+      await alex.reload()
+      await settle(alex, 'board')
+      await alex.locator('[data-pw-view]', { hasText: '我的' }).click()
+      await watching(alex.locator('.pw-toolbar input[type="checkbox"]')).toBeChecked()
+    }, 90_000)
+
+    it('shows a card to whoever may open it, and says only that there is one to whoever may not (TC-UI-07)', async () => {
+      const sam = await host().host.account('sam')
+      await join(sam)
+      // A page only the owner may read, linked from a piece of work.
+      const kept = await freshDoc('只有主人能看', '不外传。\n')
+      await run(host().owner, `space:${space()}`, 'space.grant.set', {
+        object_uri: kept,
+        principal_type: 'account',
+        principal_id: host().owner.account_id,
+        permission: 'admin',
+        override_mode: 'restrict',
+      })
+      const made = await freshWork('带着一张受限卡片')
+      await link(made.uri, kept, '')
+
+      const nick = await open(host().owner, hashOf.work(space(), made.item_id))
+      await settle(nick, 'work')
+      await watching(cardOf(nick, kept)).toHaveAttribute('data-pw-card', 'ok')
+      await watching(cardOf(nick, kept).locator('.pw-card-title')).toHaveText('只有主人能看')
+
+      // The member who may not read it is not told of the link at all: the host
+      // leaves such a link out, and no card that would name it ever comes.
+      const theirs = await open(sam, hashOf.work(space(), made.item_id))
+      await settle(theirs, 'work')
+      await watching(cardOf(theirs, kept)).toHaveCount(0)
+      expect(await theirs.locator('.pw-main').innerText()).not.toContain('只有主人能看')
+      await watching(theirs.locator('.pw-tree-row', { hasText: '只有主人能看' })).toHaveCount(0)
+      // Asked about the page itself, the host says only that it may not be seen.
+      const asked = await host().host.call('POST', '/platform/v1/objects/resolve-cards', {
+        token: await host().host.token(sam),
+        json: { uris: [kept] },
+      })
+      expect(asked.body).toMatchObject({ cards: [{ object_uri: kept, state: 'forbidden' }] })
+      expect(JSON.stringify(asked.body)).not.toContain('只有主人能看')
+
+      // The drawer's two tabs are one panel at a time.
+      await theirs.locator('[data-pw-open-drawer]').click()
+      await watching(theirs.locator('[data-pw-drawer-tab]')).toHaveCount(2)
+      for (const tab of ['discussion', 'backrefs']) {
+        await theirs.locator(`[data-pw-drawer-tab="${tab}"]`).click()
+        await watching(theirs.locator('[data-pw-drawer-panel]')).toHaveCount(1)
+        await watching(theirs.locator('[data-pw-drawer-panel]')).toHaveAttribute(
+          'data-pw-drawer-panel',
+          tab,
+        )
+        expect(
+          await theirs.locator(`[data-pw-drawer-tab="${tab}"]`).getAttribute('aria-selected'),
+        ).toBe('true')
+      }
+      await picture(theirs, '07-locked')
+    }, 90_000)
+
+    it('brings the notices together, reads them as read, and decides one (TC-UI-08)', async () => {
+      const made = await freshWork('等一个人点头')
+      const doc = await freshDoc('发布核对清单', '先核对构建产物。')
+      const block = await blockBefore(doc, '先核对构建产物。')
+      await run(host().peer, doc, 'doc.patch_blocks', {
+        mode: 'suggestion',
+        ops: [{ op: 'replace', block_id: block.id, markdown: '先核对构建产物和签名。' }],
+      })
+      const suggestions = await run(host().peer, doc, 'doc.suggestion.list', { status: 'open' })
+      const suggestionId = said((suggestions['suggestions'] as Word[])[0]!, 'suggestion_id')
+      const proposal = await run(host().peer, made.uri, 'proposal.create', {
+        title: '把这件事挪到待办',
+        summary: '可以先排进去。',
+        actions: [
+          { type: 'work.transition', item_uri: made.uri, status: 'todo' },
+          { type: 'doc.accept_suggestion', suggestion_id: suggestionId },
+        ],
+        reviewer_ids: [host().owner.account_id],
+      })
+      const proposalUri = `proposal:${space()}:${said(proposal, 'proposal_id')}`
+      const token = await host().host.token(host().owner)
+      const inbox = async (): Promise<Word> =>
+        (await host().host.call('GET', '/platform/v1/inbox?limit=200', { token })).body as Word
+      const unread = async (): Promise<number> =>
+        Number(((await inbox())['unread'] as Word)['total'])
+
+      const page = await open(host().owner, hashOf.overview(space()))
+      await settle(page, 'overview')
+      const badge = page.locator('[data-pw-tool="inbox"] .pw-badge')
+      const before = await unread()
+      expect(before).toBeGreaterThan(0)
+      await watching(badge).toHaveText(String(before), IN_A_MOMENT)
+
+      await page.locator('[data-pw-tool="inbox"]').click()
+      await settle(page, 'inbox')
+      // Each filter shows the notices of its category, as many as the host has.
+      const all = (await inbox())['items'] as Word[]
+      for (const category of ['approval', 'assign_mention', 'invite_system']) {
+        await page.locator(`[data-pw-inbox-filter="${category}"]`).click()
+        expect(await page.locator('[data-pw-inbox-id]').count(), category).toBe(
+          all.filter((one) => one['category'] === category).length,
+        )
+      }
+      // The notice of the decision is under the filter that waits for one.
+      await page.locator('[data-pw-inbox-filter="approval"]').click()
+      const noticeId = said(
+        all.find((one) => (one['payload'] as Word | undefined)?.['proposal_uri'] === proposalUri) ??
+          {},
+        'inbox_id',
+      )
+      const notice = page.locator(`[data-pw-inbox-id="${noticeId}"]`)
+      await watching(notice).toHaveAttribute('data-pw-read', 'false')
+      // Opened, it is read: here, and the count beside it says so.
+      await notice.locator('.pw-notice-body').click()
+      await watching(notice).toHaveAttribute('data-pw-read', 'true', IN_A_MOMENT)
+      await watching(badge).toHaveText(String(before - 1), IN_A_MOMENT)
+      expect(await unread()).toBe(before - 1)
+      await watching(page.locator('[data-pw-preview] [data-pw-diff="add"]')).toContainText(
+        '先核对构建产物和签名。',
+      )
+      // Decided from the preview: the proposal is closed, and the work has moved.
+      await page.locator('[data-pw-decision="approve"]').click()
+      await expect.poll(() => statusOf(made.uri), IN_A_MOMENT).toBe('todo')
+      await watching(page.locator('[data-pw-preview]')).toHaveCount(0, IN_A_MOMENT)
+      const result = await run(host().owner, doc, 'doc.suggestion.list', { status: 'accepted' })
+      expect(result['suggestions']).toMatchObject([{ suggestion_id: suggestionId }])
+      await picture(page, '08-inbox')
+    }, 90_000)
+
+    it('shows the Space as a Tag sees it, and hides what only an administrator has (TC-UI-10)', async () => {
+      // A second chat, for a second Tag, as a Space's governance makes them.
+      const { host: spaceHost } = host().host
+      const node = spaceHost.node_id
+      const govern = (action: string, params: Record<string, unknown>): Promise<unknown> =>
+        spaceHost.rooms.action({
+          room_id: space(),
+          host_node_id: node,
+          actor: host().owner.account_id,
+          action,
+          params,
+        })
+      await govern('space.tag.create', { tag_id: 'backend', name: '后端', color: '#33AA66' })
+      await govern('space.room.create', {
+        room_id: 'backend-sync',
+        host_node_id: node,
+        kind: 'group',
+        name: '后端同步',
+        access_tags: ['backend'],
+        tag_match_mode: 'any',
+      })
+      await spaceHost.rooms.create({
+        kind: 'group',
+        room_id: 'backend-sync',
+        name: '后端同步',
+        actor: host().owner.account_id,
+        parent_space: { room_id: space(), host_node_id: node },
+      })
+
+      const nick = await open(host().owner, hashOf.overview(space()))
+      await settle(nick, 'overview')
+      const tile = (page: Page, name: string): ReturnType<Page['locator']> =>
+        page.locator('.pw-tile .pw-tile-title', { hasText: name })
+      for (const name of ['设计评审', '后端同步', 'im-proto 网络规范', '多跳中继', 'Core', 'specs'])
+        await watching(tile(nick, name), name).toHaveCount(1)
+      // As the 前端 Tag sees it: its chat is there and the other Tag's is not;
+      // the other three modules still are.
+      await nick.locator('.pw-head select').selectOption('frontend')
+      await watching(tile(nick, '后端同步')).toHaveCount(0)
+      for (const name of ['设计评审', 'im-proto 网络规范', 'Core', 'specs'])
+        await watching(tile(nick, name), name).toHaveCount(1)
+      await watching(nick.locator('[data-pw-open-tags]')).toHaveCount(1)
+      await picture(nick, '10-preview')
+
+      // A member who is not an administrator has no Tag management at all.
+      const sam = await host().host.account('sam')
+      await join(sam)
+      const member = await open(sam, hashOf.overview(space()))
+      await settle(member, 'overview')
+      await watching(member.locator('[data-pw-open-tags]')).toHaveCount(0)
+      expect(await read(member)).not.toContain('Tag 管理')
+    }, 90_000)
+
+    it("says a project's states as the project says them, and asks for none but them", async () => {
+      // A project with a workflow of its own: states that are not the page's
+      // six, two of them called something by the project and one called nothing.
+      const made = await run(host().owner, `space:${space()}`, 'space.project.create', {
+        project_key: 'qa',
+        name: '质检',
+        workflow: {
+          initial: 'intake',
+          states: [
+            { id: 'intake', category: 'todo' },
+            { id: 'in_qa', category: 'in_progress', name: '质检中' },
+            { id: 'shipped', category: 'done', name: '已上线' },
+          ],
+          transitions: { intake: ['in_qa'], in_qa: ['shipped'], shipped: [] },
+        },
+      })
+      const project = said(made, 'uri')
+      const work = await run(host().owner, project, 'work.create', {
+        title: '检查镜头',
+        type: 'task',
+        priority: 'p2',
+      })
+      const uri = said(work, 'uri')
+
+      // On the board, every state is one to filter by — and not only those with
+      // work in them — called as the project calls it: one the project calls
+      // nothing by its id, and never by the name of a word or by a key.
+      const alex = await open(host().peer, hashOf.board(space(), idOf(project)))
+      await settle(alex, 'board')
+      const filter = alex.locator('[data-pw-status-filter]')
+      const words = ['全部状态', 'intake', '质检中', '已上线']
+      await watching(filter.locator('option')).toHaveText(words)
+      await alex.locator('[data-pw-layout-pick="table"]').click()
+      const table = alex.locator('[data-pw-layout="table"]')
+      await watching(table).toContainText('检查镜头')
+      await watching(table).toContainText('intake')
+      expect(await table.innerText()).not.toMatch(/platform\.ui\.|待办/)
+      // Chosen, a state leaves the others to be chosen — with no work in it, as
+      // the page says of a list that has nothing.
+      await filter.selectOption('in_qa')
+      await watching(alex.locator('[data-pw-page="board"]')).not.toContainText('检查镜头')
+      await watching(filter.locator('option')).toHaveText(words)
+      await filter.selectOption('')
+      await watching(table).toContainText('检查镜头')
+      await picture(alex, '13-own-states')
+
+      // On the item, where it may be moved to is the workflow's own; and a
+      // change for somebody else to approve moves it to a state of that workflow
+      // too — one the workflow does not have is a state the host refuses.
+      const nick = await open(host().owner, hashOf.work(space(), idOf(uri)))
+      await settle(nick, 'work')
+      const own = ['intake', '质检中', '已上线']
+      await watching(nick.locator('select[data-pw-change="status"] option')).toHaveText(own)
+      await nick.locator('[data-pw-ask]').click()
+      const dialog = nick.locator('[role="dialog"]')
+      await watching(dialog.locator('[data-pw-proposal-status] option')).toHaveText(own)
+      // Where the item goes unless another is chosen: the state that ends it.
+      await watching(dialog.locator('[data-pw-proposal-status]')).toHaveValue('shipped')
+      await dialog.locator('[data-pw-proposal-title]').fill('镜头都检查过了')
+      await dialog
+        .locator('label.pw-check', { hasText: host().peer.handle })
+        .locator('input')
+        .check()
+      await dialog.locator('[data-pw-proposal-ask]').click()
+      await watching(dialog).toHaveCount(0, IN_A_MOMENT)
+      const waiting = (
+        await run(host().peer, `space:${space()}`, 'space.proposal.list', {
+          status: 'pending',
+        })
+      )['proposals'] as Word[]
+      expect(waiting.find((one) => one['primary_uri'] === uri)?.['actions']).toMatchObject([
+        { type: 'work.transition', item_uri: uri, status: 'shipped' },
+      ])
+    }, 90_000)
+
+    it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {
+      const uri = await freshDoc('只能建议的页面', '原来的那一句。')
+      // Whatever the member may do in the Space at large, here they may no more than suggest.
+      await run(host().owner, `space:${space()}`, 'space.grant.set', {
+        object_uri: uri,
+        principal_type: 'account',
+        principal_id: host().peer.account_id,
+        permission: 'suggest',
+        override_mode: 'restrict',
+      })
+      const alex = await open(host().peer, hashOf.doc(space(), idOf(uri)))
+      await settle(alex, 'doc')
+      const kept = (): Promise<string> =>
+        run(host().owner, uri, 'doc.read').then((answer) => said(answer, 'body_markdown'))
+
+      // The page is one that is read, with nothing to write it with: what the
+      // keyboard sends it changes nothing, and costs no connection — a change of
+      // theirs that is not a suggestion is one the host shuts a connection for.
+      const editor = alex.locator('.pw-editor')
+      await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
+      await watching(alex.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false')
+      await watching(alex.locator('.pw-editor-tools')).toHaveCount(0)
+      await alex.locator('.ProseMirror').click()
+      await alex.keyboard.insertText('这一句不该进去。')
+      await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
+      expect(await kept()).not.toContain('这一句不该进去。')
+
+      // The box under it takes what they would have written, as a suggestion.
+      const box = alex.locator('[data-pw-suggest-box]')
+      await box.locator('textarea').fill('建议加上的一句。')
+      await box.locator('button[type="submit"]').click()
+      await expect.poll(kept, IN_A_MOMENT).toContain('建议加上的一句。')
+      const saved = await kept()
+      expect(saved).toContain('~~~suggestion')
+      expect(saved).not.toContain('这一句不该进去。')
+      await watching(alex.locator('[data-pw-suggestion]')).toHaveCount(1, IN_A_MOMENT)
+      // The page reads on as it did, and was never refused.
+      await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
+      await watching(alex.locator('[data-pw-suggest-box] textarea')).toHaveValue('')
+      await picture(alex, '14-suggest-only')
+    }, 60_000)
+  },
+)
