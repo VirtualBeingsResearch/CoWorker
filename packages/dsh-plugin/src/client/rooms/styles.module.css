@@ -339,7 +339,7 @@
     border-radius: 50%;
     corner-shape: round;
     background: color-mix(in srgb, var(--cw-alias-accent) 78%, var(--cw-alias-panel));
-    color: #fff;
+    color: var(--cw-alias-on-accent);
     font-size: 15px;
     line-height: 17px;
   }
@@ -406,7 +406,7 @@
     border-radius: 50%;
     corner-shape: round;
     background: var(--cw-alias-lavender);
-    color: #fff;
+    color: var(--cw-alias-on-accent);
     font-size: 9px;
     line-height: 11px;
   }

@@ -233,6 +233,33 @@ export function ConversationList({
         actions={withFeedback}
         metadata={metadata}
         t={t}
+        trailing={
+          hasChildren ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="cwi-space-toggle"
+              data-current-child={
+                (!pane && !isExpanded && spaceChildren?.some((child) => child.key === selected)) ||
+                undefined
+              }
+              aria-expanded={isExpanded}
+              aria-controls={nestedId}
+              aria-label={t('conversations.spaceChildren', { name: row.title })}
+              disabled={searching}
+              onClick={() =>
+                setCollapsedSpaces((previous) => {
+                  const next = new Set(previous)
+                  if (!next.delete(row.key)) next.add(row.key)
+                  return next
+                })
+              }
+            >
+              {isExpanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
+            </Button>
+          ) : undefined
+        }
         nested={
           hasChildren ? (
             <ul className="cwi-list cwi-space-children" id={nestedId} hidden={!isExpanded}>
@@ -270,31 +297,6 @@ export function ConversationList({
           ) : undefined
         }
       >
-        {hasChildren && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="cwi-space-toggle"
-            data-current-child={
-              (!pane && !isExpanded && spaceChildren?.some((child) => child.key === selected)) ||
-              undefined
-            }
-            aria-expanded={isExpanded}
-            aria-controls={nestedId}
-            aria-label={t('conversations.spaceChildren', { name: row.title })}
-            disabled={searching}
-            onClick={() =>
-              setCollapsedSpaces((previous) => {
-                const next = new Set(previous)
-                if (!next.delete(row.key)) next.add(row.key)
-                return next
-              })
-            }
-          >
-            {isExpanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
-          </Button>
-        )}
         <button
           className="cwi-row-button"
           data-kind={row.kind}

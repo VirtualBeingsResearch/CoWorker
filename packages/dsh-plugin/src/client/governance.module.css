@@ -30,7 +30,7 @@
     min-block-size: 44px;
     padding: 10px 14px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--cw-radius-md);
     corner-shape: var(--cw-corner-shape);
     color: var(--cw-alias-text);
     background: transparent;

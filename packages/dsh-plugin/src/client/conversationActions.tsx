@@ -32,6 +32,7 @@ export function ConversationRowControls({
   restoreFocus,
   actions,
   children,
+  trailing,
   nested,
   metadata,
   t,
@@ -43,6 +44,7 @@ export function ConversationRowControls({
   restoreFocus: () => void
   actions: ConversationActions
   children: ReactNode
+  trailing?: ReactNode
   nested?: ReactNode
   metadata: string
   t: Translate
@@ -148,6 +150,7 @@ export function ConversationRowControls({
     >
       <div
         className="cwi-row-controls"
+        data-with-trailing={trailing ? true : undefined}
         onContextMenu={(event) => {
           event.preventDefault()
           if (heldPointer.current !== undefined) return
@@ -225,6 +228,7 @@ export function ConversationRowControls({
             </IconButton>
           )}
         </Tooltip>
+        {trailing}
       </div>
       {open && (
         <div className="cwi-row-actions">

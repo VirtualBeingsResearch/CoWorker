@@ -47,9 +47,11 @@
     background: transparent;
     cursor: pointer;
   }
-  :global(.cwi-section-add):hover {
-    color: var(--cw-alias-text);
-    background: var(--cw-alias-hover);
+  @media (hover: hover) {
+    :global(.cwi-section-add):hover {
+      color: var(--cw-alias-text);
+      background: var(--cw-alias-hover);
+    }
   }
   :global(.cwi-section-add):focus-visible {
     outline: var(--cw-focus-ring-width) solid
@@ -131,23 +133,8 @@
     font-size: 14px;
     line-height: 22px;
   }
-  :global(.cwi-list) :global(.cwi-row-controls):has(> :global(.cwi-space-toggle)) {
+  :global(.cwi-list) :global(.cwi-row-controls)[data-with-trailing] {
     grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-  :global(.cwi-list)
-    :global(.cwi-row-controls):has(> :global(.cwi-space-toggle))
-    > :global(.cwi-row-button) {
-    order: 0;
-  }
-  :global(.cwi-list)
-    :global(.cwi-row-controls):has(> :global(.cwi-space-toggle))
-    > :global(.cwi-row-more) {
-    order: 1;
-  }
-  :global(.cwi-list)
-    :global(.cwi-row-controls):has(> :global(.cwi-space-toggle))
-    > :global(.cwi-space-toggle) {
-    order: 2;
   }
   :global(.cwi-space-toggle) {
     inline-size: 28px;
@@ -216,7 +203,7 @@
   :global(.cwi-list) :global(.cwi-row-button)[data-space-card] :global(.cwi-avatar) {
     inline-size: 40px;
     block-size: 40px;
-    border-radius: 10px;
+    border-radius: var(--cw-radius-md);
     background: var(--dsw-alias-state-business-tertiary, var(--cw-alias-accent));
     color: var(--cw-alias-on-accent);
     font-size: 16px;

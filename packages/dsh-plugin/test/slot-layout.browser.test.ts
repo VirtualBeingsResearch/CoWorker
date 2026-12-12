@@ -243,6 +243,18 @@ it.skipIf(!ready)(
       expect(
         await directory.locator('.cwi-row-button').filter({ hasText: 'Team updates' }).count(),
       ).toBe(1)
+      const spaceRow = spaces.locator('.cwi-row-controls[data-with-trailing]')
+      const spaceButton = spaceRow.locator('.cwi-row-button')
+      const more = spaceRow.locator('.cwi-row-more')
+      await spaceButton.focus()
+      await page.keyboard.press('Tab')
+      await expect
+        .poll(() => more.evaluate((node: Element) => node === document.activeElement))
+        .toBe(true)
+      await page.keyboard.press('Tab')
+      await expect
+        .poll(() => disclosure.evaluate((node: Element) => node === document.activeElement))
+        .toBe(true)
       await disclosure.press('Space')
       expect(await disclosure.getAttribute('aria-expanded')).toBe('false')
       await child.waitFor({ state: 'hidden' })
