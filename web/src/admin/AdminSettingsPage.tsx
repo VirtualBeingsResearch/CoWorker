@@ -214,7 +214,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     if (group === 'llm' && (key === 'providers_file' || LLM_MODEL_ORCHESTRATION_FIELDS.has(key) || /_(api_key|base_url)$/.test(key))) return null;
     if (key === 'model_prices' && Array.isArray(value)) return <ProviderModelPriceEditor key={key} value={value} providerNames={providerNames} onChange={next => change('model_prices', next)} />;
     if (key === 'managed_providers' && Array.isArray(value)) return renderProviderConnections(value);
-    if (group === 'llm' && key.endsWith('thinking_effort')) return <Field key={key} label={CONFIG_LABELS[path] || humanize(key)} hint="空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射"><Select value={String(value || '')} onChange={effort => change(key, effort)} options={thinkingEffortOptions()} /></Field>;
+    if (group === 'llm' && key.endsWith('thinking_effort')) return <Field key={key} label={CONFIG_LABELS[path] || humanize(key)} hint="空值沿用 Provider 默认；选择关闭思考即停止思考，其余档位按 Provider 原生能力映射"><Select value={String(value || '')} onChange={effort => change(key, effort)} options={thinkingEffortOptions()} /></Field>;
     if (path === 'llm.default_provider') return <Field key={key} label={CONFIG_LABELS[path]} hint="Coworker 启动后首先使用的连接"><Select value={String(value)} onChange={name => change(key, name)} options={[...(!providerNames.includes(String(value)) ? [{ value: String(value), label: String(value) }] : []), ...providerOptions(providerNames)]} /></Field>;
     return <ConfigurationField
       key={path}
