@@ -2765,6 +2765,7 @@ export const STATUS_ENGLISH_PHRASES: Record<string, string> = {
   '已挂载': 'loaded',
   '加载失败': 'failed to load',
   '日志流：{{error}}': 'Log stream: {{error}}',
+  '暂无运行日志，等待第一条事件': 'No runtime events yet. Waiting for the first one.',
   '需要通信令牌后查看运行日志': 'Enter a communication token to view the runtime log',
   '需要通信令牌后查看身份档案': 'Enter a communication token to view the identity profile',
   '通信令牌无效，请重新输入。': 'Invalid communication token. Enter it again.',

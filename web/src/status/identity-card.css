@@ -176,6 +176,8 @@
   grid-template-columns: 420px minmax(0, 1fr);
   align-items: stretch;
   gap: 28px;
+  /* 正反两面必须等高：身份面固定 421px，自述在卡片内滚动而不是把卡片撑高。 */
+  block-size: 421px;
   min-block-size: 421px;
 }
 .id-left {
@@ -189,7 +191,13 @@
 }
 .id-left .status-cube-stage { position: absolute; inset: 0; display: grid; place-items: center; }
 .id-left .status-cube-view { inset: 0; margin: auto; }
-.id-right { display: flex; flex-direction: column; gap: 16px; min-inline-size: 0; }
+.id-right {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
 
 .state-card {
   display: flex;
@@ -441,7 +449,7 @@
   .shell { padding: 14px 12px 88px; gap: 12px; }
   .status-topbar-actions { gap: 8px; }
   .id-flip { padding: 18px 16px 16px; gap: 16px; }
-  .id-body { grid-template-columns: minmax(0, 1fr); min-block-size: 0; gap: 12px; }
+  .id-body { grid-template-columns: minmax(0, 1fr); block-size: auto; min-block-size: 0; gap: 12px; }
   .id-left { block-size: 200px; min-block-size: 200px; }
   .id-right { gap: 12px; }
   .state-card { padding: 14px 16px; }

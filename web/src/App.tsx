@@ -433,8 +433,18 @@ function BackFace({
   activityLabel: string;
   visible: boolean;
 }) {
-  const streamTone = runtimeLogs.error ? 'danger' : 'success';
-  const streamLabel = runtimeLogs.error ? tr('web.hub.status_stream_error') : tr('web.hub.status_live_streaming');
+  // 日志流三态：接通中 / 已接通 / 断开。接通但没有事件不等于加载，由账本显示空状态。
+  const streamState = runtimeLogs.error || runtimeLogs.status === 'error'
+    ? 'error'
+    : runtimeLogs.status === 'connected'
+      ? 'live'
+      : 'connecting';
+  const streamTone = streamState === 'error' ? 'danger' : streamState === 'live' ? 'success' : 'warning';
+  const streamLabel = streamState === 'error'
+    ? tr('web.hub.status_stream_error')
+    : streamState === 'live'
+      ? tr('web.hub.status_live_streaming')
+      : tr('web.hub.status_stream_connecting');
   return (
     <article className="back-card" aria-label={t('{{name}} 的运行日志（实时事件流）', { name: data.identity?.name || t('搭档') })}>
       <UsageStatsPanel data={data} />

@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TimelineFeed } from '@coworker/ui/patterns';
 import type { RuntimeLogEvent } from '../api/types';
+import type { RuntimeLogStatus } from '../hooks/useRuntimeLogStream';
 import { deriveFeedRows, type FeedRow } from '../lib/runtimeFeed';
 import { t, useAdminI18n } from '../i18n/admin';
 import './RuntimeLedger.css';
 
 // 运行日志的数据源形状（useRuntimeLogStream 的返回值）：events 来自后端
 // /api/logs/stream（InteractionLogger → RuntimeEventCollector 的实时 SSE 流）。
-export type RuntimeLogFeed = { events: RuntimeLogEvent[]; error?: string | null };
+export type RuntimeLogFeed = {
+  events: RuntimeLogEvent[];
+  error?: string | null;
+  /** `connecting` shows the skeleton; `connected` with no rows is a real empty state. */
+  status?: RuntimeLogStatus;
+};
 
 // 身份证背面 · 运行日志（只展示实时事件流）：每类型专属图标与动效，
 // 工具调用↔结果同行合并，thinking 长态生命周期（thinking_start→llm_response 结束），
@@ -334,7 +340,9 @@ export function RuntimeLedger({
           {runtimeLogs.error ? (
             <div className="ledger-empty">{t('日志流：{{error}}', { error: runtimeLogs.error })}</div>
           ) : rows.length === 0 ? (
-            <LedgerSkeleton />
+            runtimeLogs.status === 'connected'
+              ? <div className="ledger-empty">{t('暂无运行日志，等待第一条事件')}</div>
+              : <LedgerSkeleton />
           ) : (
             (revealDone ? rows : rows.slice(0, Math.max(1, revealCount))).map(row =>
               <LedgerRow key={row.key} row={row} initial={initialKeysRef.current.has(row.key)} />

@@ -79,7 +79,11 @@ test('the status page keeps the cube responsive and switches between identity an
           lifetime: {},
         },
       } });
-      if (path === 'profile') return route.fulfill({ json: { readme: 'Atlas 的个人档案。' } });
+      if (path === 'profile') {
+        // A long self-description must scroll inside the card instead of growing it,
+        // so the identity and live-log faces keep the same height.
+        return route.fulfill({ json: { readme: Array.from({ length: 12 }, (_, index) => `第 ${index + 1} 段个人档案。`).join('\n\n') } });
+      }
       return route.fulfill({ json: {} });
     });
     await page.clock.install();
@@ -179,7 +183,13 @@ test('the status page keeps the cube responsive and switches between identity an
     const backCard = page.locator('.back-card');
     const usage = backCard.locator('.usage-panel');
     await usage.waitFor();
+    const identityCardHeight = cardBounds.height;
     const flippedCardBounds = await page.locator('.id-flip').boundingBox();
+    assert.equal(
+      Math.round(flippedCardBounds.height),
+      Math.round(identityCardHeight),
+      'the live-log face must be exactly as tall as the identity face',
+    );
     const backCardBounds = await backCard.boundingBox();
     assert.ok(backCardBounds.y + backCardBounds.height <= flippedCardBounds.y + flippedCardBounds.height + 1, 'back face should stay inside the card frame');
     await backCard.getByRole('heading', { name: '实时生命日志（SSE Stream）' }).waitFor();

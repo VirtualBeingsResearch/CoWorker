@@ -6,6 +6,8 @@ import { t } from '../i18n/admin';
 const MAX_EVENTS = 80;
 const RECONNECT_DELAY_MS = 3000;
 
+export type RuntimeLogStatus = 'connecting' | 'connected' | 'error';
+
 function parseEvent(data: string): RuntimeLogEvent | null {
   const trimmed = data.trim();
   if (!trimmed) return null;
@@ -29,6 +31,8 @@ export function useRuntimeLogStream(
 ) {
   const [events, setEvents] = useState<RuntimeLogEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // 骨架屏只在「还没接通」时出现；接通后没有事件是一条真实的空状态。
+  const [status, setStatus] = useState<RuntimeLogStatus>('connecting');
 
   useEffect(() => {
     let disposed = false;
@@ -36,9 +40,11 @@ export function useRuntimeLogStream(
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
     setError(null);
+    setStatus('connecting');
 
     if (communicationTokenRequired && !communicationToken) {
       setError(t('需要通信令牌后查看运行日志'));
+      setStatus('error');
       return () => {
         disposed = true;
       };
@@ -61,6 +67,7 @@ export function useRuntimeLogStream(
             : undefined,
         });
         if (!response.ok) {
+          setStatus('error');
           setError(
             response.status === 401
               ? t('通信令牌无效，请重新输入。')
@@ -69,6 +76,7 @@ export function useRuntimeLogStream(
           return;
         }
         if (!response.body) {
+          setStatus('error');
           setError(t('请求失败 {{status}}', { status: 'empty-body' }));
           return;
         }
@@ -77,6 +85,7 @@ export function useRuntimeLogStream(
         const decoder = new TextDecoder();
         let buffer = '';
         setError(null);
+        setStatus('connected');
 
         while (!disposed) {
           const { done, value } = await reader.read();
@@ -97,11 +106,13 @@ export function useRuntimeLogStream(
         }
 
         if (!disposed) {
+          setStatus('error');
           setError(t('日志流连接异常，正在自动重连…'));
           reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS);
         }
       } catch {
         if (!disposed) {
+          setStatus('error');
           setError(t('日志流连接异常，正在自动重连…'));
           reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS);
         }
@@ -117,5 +128,5 @@ export function useRuntimeLogStream(
     };
   }, [communicationToken, communicationTokenRequired]);
 
-  return { events, error };
+  return { events, error, status };
 }
