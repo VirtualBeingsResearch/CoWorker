@@ -1,51 +1,57 @@
 :where(.shell) .usage-panel {
-  min-width: 0;
+  min-inline-size: 0;
   flex: none;
-  padding: 12px 14px;
+  padding: 18px 20px 18px 12px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-lg);
-  background: var(--cw-alias-field);
+  border-radius: var(--cw-radius-md);
+  background: var(--status-canvas);
 }
 :where(.shell) .usage-bar {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  min-inline-size: 0;
+  display: flex;
   align-items: center;
-  gap: 12px;
 }
-:where(.shell) .usage-bar-summary {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px 12px;
+:where(.shell) .usage-metric {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+  padding-inline: 20px;
 }
-:where(.shell) .usage-bar-summary > span {
-  min-width: 0;
-  display: grid;
-  align-content: start;
-  gap: 5px;
-  color: var(--cw-alias-muted);
-  font-size: var(--cw-text-sm);
-}
-:where(.shell) .usage-bar-summary > span + span {
-  padding-inline-start: 12px;
-  border-inline-start: var(--cw-hairline-width) solid var(--cw-alias-border);
-}
-:where(.shell) .usage-bar-summary b {
+/* 主线模型的名字最长，给它更宽的列，避免过早省略。 */
+:where(.shell) .usage-metric-model { flex: 1.6 1 0; }
+:where(.shell) .usage-label { color: var(--cw-alias-muted); font-size: 12px; line-height: 18px; }
+:where(.shell) .usage-value {
   overflow: hidden;
   color: var(--cw-alias-text);
-  font-size: var(--cw-text-md);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  line-height: 24px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:where(.shell) .usage-bar-summary .status-usage-model { min-width: 0; }
+:where(.shell) .usage-note {
+  overflow: hidden;
+  color: color-mix(in oklch, var(--cw-alias-muted) 76%, var(--cw-alias-panel));
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(.shell) .usage-divider {
+  flex: none;
+  inline-size: 1px;
+  block-size: 44px;
+  background: var(--cw-alias-border);
+}
 .status-analysis-link {
   flex: none;
   align-self: center;
+  margin-inline-start: auto;
+  padding-inline: 8px;
   color: var(--status-accent);
-  font-size: var(--cw-text-sm);
+  font-size: 12px;
+  line-height: 18px;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -57,20 +63,15 @@
   color: var(--cw-alias-muted);
 }
 .status-usage-unavailable a,
-.status-analysis-link,
-.status-ledger a { color: var(--status-accent); }
+.status-analysis-link { color: var(--status-accent); }
 @media (hover: hover) {
   .status-analysis-link:hover,
-  .status-usage-unavailable a:hover,
-  .status-ledger a:hover { text-decoration: underline; }
+  .status-usage-unavailable a:hover { text-decoration: underline; }
 }
 @media (max-width: 740px) {
-  :where(.shell) .usage-panel { padding: 10px 12px; }
-  :where(.shell) .usage-bar { align-items: start; }
-  :where(.shell) .usage-bar-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  :where(.shell) .usage-bar-summary > span:nth-child(3) { padding-inline-start: 0; border-inline-start: 0; }
-}
-@media (max-width: 460px) {
-  :where(.shell) .usage-bar { grid-template-columns: minmax(0, 1fr); }
-  :where(.shell) .status-analysis-link { justify-self: end; }
+  :where(.shell) .usage-panel { padding: 14px 16px; }
+  :where(.shell) .usage-bar { flex-wrap: wrap; row-gap: 12px; }
+  :where(.shell) .usage-metric { flex: 1 1 45%; padding-inline: 10px; }
+  :where(.shell) .usage-divider { display: none; }
+  :where(.shell) .status-analysis-link { flex: 1 1 100%; justify-self: end; text-align: end; }
 }

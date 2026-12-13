@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ExternalLink, KeyRound, RotateCcw, RotateCw } from 'lucide-react';
+import { RotateCcw, RotateCw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
@@ -15,10 +15,11 @@ import {
 import { useRuntimeLogStream } from './hooks/useRuntimeLogStream';
 import { useStatus } from './hooks/useStatus';
 import { useProfile } from './hooks/useProfile';
-import { activityStateFromEvents, type ActivityState } from './lib/runtimeFeed';
+import { activityStateFromEvents, deriveFeedRows, type ActivityState } from './lib/runtimeFeed';
 import { StatusCube } from './status/StatusCube';
 import { formatCacheRate, formatCount, formatTokenUnits } from './lib/usageStats';
-import { AppearanceSwitch, LanguageSwitch, t, tr, useAdminI18n } from './i18n/admin';
+import { LanguageSwitch, t, tr, useAdminI18n } from './i18n/admin';
+import { ThemeSwitch } from './theme/ThemeSwitch';
 import type {
   FullStatus,
   ProfileInfo,
@@ -36,11 +37,11 @@ const STATES: Record<ActivityState, { name: string; desc: string }> = {
 const PROFILE_MARKDOWN_ELEMENTS = ['p', 'strong', 'em', 'ul', 'ol', 'li', 'a', 'code', 'br'];
 
 function App() {
-  useAdminI18n();
+  const { language } = useAdminI18n();
   const [page, setPage] = useState<'identity' | 'details'>('identity');
   const { token: communicationToken, setToken: setCommunicationToken } = useCommunicationToken();
   // 运行日志：实时订阅后端 /api/logs/stream（InteractionLogger 的唯一 tap）。
-  // 身份证正面：轮询 /api/status 回填身份与生命体征（age_days 等由后端按当前日期动态计算）。
+  // 身份正面：轮询 /api/status 回填身份与生命体征（age_days 等由后端按当前日期动态计算）。
   const { data, error } = useStatus(communicationToken);
   const { data: profile } = useProfile(
     communicationToken,
@@ -54,43 +55,74 @@ function App() {
     () => activityStateFromEvents(runtimeLogs.events),
     [runtimeLogs.events],
   );
+  // 身份正面「实时动态」字幕条读取最新一条运行事件；语言切换后重新派生本地化文案。
+  const latestAction = useMemo(() => {
+    const rows = deriveFeedRows(runtimeLogs.events);
+    return rows.length ? rows[rows.length - 1].text : '';
+  }, [language, runtimeLogs.events]);
   const effectiveState = STATES[activity];
 
   const status = data;
   const flipped = page === 'details';
   const name = profile.name || status.identity?.name || t('未命名');
-  const activityLabel = error ? tr('web.hub.status_unavailable') : activity === 'idle' ? tr('web.hub.idle') : t(effectiveState.name);
+  const activityLabel = error
+    ? tr('web.hub.status_unavailable')
+    : activity === 'idle'
+      ? tr('web.hub.idle')
+      : t(effectiveState.name);
+  const activityBadge = error
+    ? { tone: 'danger', label: tr('web.hub.status_unavailable') }
+    : activity === 'sleeping'
+      ? { tone: 'neutral', label: tr('web.hub.status_sleeping') }
+      : activity === 'idle'
+        ? { tone: 'neutral', label: tr('web.hub.idle') }
+        : { tone: 'accent', label: tr('web.hub.status_activity_live') };
+  const flipLabel = flipped ? tr('web.hub.status_flip_profile') : tr('web.hub.status_flip_live');
+  const toggleFaces = () => setPage(current => (current === 'identity' ? 'details' : 'identity'));
 
   return (
     <>
       <main className="shell">
         <header className="status-topbar">
           <div className="status-topbar-actions">
-            <AppearanceSwitch />
-            <LanguageSwitch className="status-language-toggle" />
-            {status.communication_token_configured === true && <StatusTokenControl token={communicationToken} onChange={setCommunicationToken} />}
-            {status.platform?.web_ui_available && status.platform.url && <a className="status-portal-link" href={status.platform.url} target="_blank" rel="noreferrer">{tr('web.hub.collaboration')}</a>}
-            <a className="status-portal-link status-hub-link" href="/admin" aria-label={tr('web.hub.title')}>{tr('web.hub.title')} <ExternalLink size={12} aria-hidden="true" /></a>
+            <div className="status-preferences">
+              <ThemeSwitch labels={{
+                appearance: t('界面外观'),
+                system: tr('web.hub.status_theme_auto'),
+                light: t('浅色'),
+                dark: t('深色'),
+              }} />
+              <span className="status-preference-divider" aria-hidden="true" />
+              <LanguageSwitch className="status-language-toggle" />
+              {status.communication_token_configured === true && (
+                <>
+                  <span className="status-preference-divider" aria-hidden="true" />
+                  <StatusTokenControl token={communicationToken} onChange={setCommunicationToken} />
+                </>
+              )}
+            </div>
+            <div className="status-portal-group">
+              {status.platform?.web_ui_available && status.platform.url && (
+                <>
+                  <span className="status-topbar-divider" aria-hidden="true" />
+                  <a className="status-portal-link" href={status.platform.url} target="_blank" rel="noreferrer">
+                    {tr('web.hub.collaboration')}
+                  </a>
+                </>
+              )}
+              <a className="status-portal-link status-hub-link" href="/admin" aria-label={tr('web.hub.title')}>
+                {tr('web.hub.title')}
+                <span aria-hidden="true">↗</span>
+              </a>
+            </div>
           </div>
         </header>
         <div className={`id-flip${flipped ? ' flipped' : ''}`}>
           <header className="id-band">
             <img className="status-brand-mark" src="/favicon.png" alt="" />
             <h1 className="name">{name}</h1>
-            <span className="status-tag status-activity" data-activity={error ? 'error' : activity}>{activityLabel}</span>
-            <div className="id-band-actions">
-              {status.vitals?.cycle_count != null && <span className="status-cycle">{t('生命循环')} · {t('第 {{count}} 次', { count: status.vitals.cycle_count })}</span>}
-              <Button
-                size="sm"
-                variant="ghost"
-                className="status-flip-button"
-                onClick={() => setPage(current => current === 'identity' ? 'details' : 'identity')}
-              >
-                {flipped ? <RotateCcw size={13} aria-hidden="true" /> : <RotateCw size={13} aria-hidden="true" />}
-                <span>{flipped ? tr('web.hub.status_flip_profile') : tr('web.hub.status_flip_live')}</span>
-              </Button>
-            </div>
           </header>
+          <span className="id-divider" aria-hidden="true" />
           <div className="id-flip-inner">
             <div className="id-face id-face-front" inert={flipped}>
               <IdentityPage
@@ -99,12 +131,28 @@ function App() {
                 error={error}
                 activity={activity}
                 activityLabel={activityLabel}
+                activityBadge={activityBadge}
+                latestAction={latestAction}
                 visible={!flipped}
+                onShowLogs={toggleFaces}
               />
             </div>
             <div className="id-face id-face-back" inert={!flipped}>
-              <BackFace data={status} runtimeLogs={runtimeLogs} visible={flipped} />
+              <BackFace
+                data={status}
+                runtimeLogs={runtimeLogs}
+                activityLabel={activityLabel}
+                visible={flipped}
+              />
             </div>
+          </div>
+          <div className="id-flip-switch">
+            <button type="button" className="status-flip-button" onClick={toggleFaces}>
+              {flipped
+                ? <RotateCcw size={14} aria-hidden="true" />
+                : <RotateCw size={14} aria-hidden="true" />}
+              <span>{flipLabel}</span>
+            </button>
           </div>
         </div>
       </main>
@@ -139,9 +187,8 @@ function StatusTokenControl({
 
   return (
     <>
-      <Button
-        size="sm"
-        variant="ghost"
+      <button
+        type="button"
         className="status-token-trigger"
         onClick={() => {
           setDraft(token);
@@ -150,11 +197,10 @@ function StatusTokenControl({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
-        aria-label={t('设置通信令牌')}
+        aria-label={t(token ? '令牌已设置' : '设置令牌')}
       >
-        <KeyRound size={13} aria-hidden="true" />
-        <span>{token ? t('令牌已设置') : t('设置令牌')}</span>
-      </Button>
+        {tr('web.hub.status_token')}
+      </button>
       {open && (
         <Modal
           id={dialogId}
@@ -215,14 +261,20 @@ function IdentityPage({
   error,
   activity,
   activityLabel,
+  activityBadge,
+  latestAction,
   visible,
+  onShowLogs,
 }: {
   data: FullStatus;
   profile: ProfileInfo;
   error: string | null;
   activity: ActivityState;
   activityLabel: string;
+  activityBadge: { tone: string; label: string };
+  latestAction: string;
   visible: boolean;
+  onShowLogs: () => void;
 }) {
   const currentState = STATES[activity];
   const identity = data.identity || {};
@@ -243,39 +295,61 @@ function IdentityPage({
     >
       <div className="id-body">
         <div className="id-left">
-          <div className="cube-caption"><span>{t('三阶魔方')}</span><span>CSS 3D / ASCII</span></div>
           <StatusCube visible={visible} label={t('三阶魔方')} />
         </div>
 
         <div className="id-right">
-          <div className="state-visual" aria-live="polite">
-            <div className="state-copy">
-              <span className="state-kicker">{t('当前状态')}</span>
-              <strong>{activityLabel}</strong>
-              <span>{error ? t('状态接口异常：{{error}}', { error }) : t(currentState.desc)}</span>
-              {data.communication_token_configured === true && data.authenticated === false && (
-                <span className="status-auth-note">
-                  {t('管理员已设置通信令牌。输入令牌后即可查看完整状态与用量。')}
-                </span>
-              )}
+          <section className="state-card">
+            <div className="state-card-head">
+              <div className="state-copy" aria-live="polite">
+                <span className="state-kicker">{t('当前状态')}</span>
+                <p className="state-name">{activityLabel}</p>
+                <span className="state-desc">{error ? t('状态接口异常：{{error}}', { error }) : t(currentState.desc)}</span>
+              </div>
+              <span className="state-badge" data-tone={activityBadge.tone}>
+                <i className="state-badge-dot" aria-hidden="true" />
+                {activityBadge.label}
+              </span>
             </div>
-          </div>
+            <div className="state-strip">
+              <span className="state-strip-action">
+                <i className="state-strip-dot" aria-hidden="true" />
+                <span className="state-strip-text">{latestAction || tr('web.hub.status_waiting')}</span>
+              </span>
+              <button type="button" className="state-strip-link" onClick={onShowLogs}>
+                {tr('web.hub.status_view_log')}
+              </button>
+            </div>
+            {data.communication_token_configured === true && data.authenticated === false && (
+              <p className="status-auth-note">
+                {t('管理员已设置通信令牌。输入令牌后即可查看完整状态与用量。')}
+              </p>
+            )}
+          </section>
 
-          <dl className="meta-grid">
-            <div><dt>{t('出生')}</dt><dd>{birth ?? t('未知')}</dd></div>
-            <div><dt>{t('年龄')}</dt><dd>{ageText}</dd></div>
-            <div><dt>{t('现居地')}</dt><dd>{profile.current_location ?? t('未知')}</dd></div>
+          <dl className="meta-strip">
+            <div className="meta-item">
+              <dt>{tr('web.hub.status_birth')}</dt>
+              <dd>{birth ?? t('未知')}</dd>
+            </div>
+            <div className="meta-item">
+              <dt>{tr('web.hub.status_age')}</dt>
+              <dd>{ageText}</dd>
+            </div>
+            <div className="meta-item meta-item-wide">
+              <dt>{t('现居地')}</dt>
+              <dd>{profile.current_location ?? t('未知')}</dd>
+            </div>
           </dl>
 
-          <div className="bio-block">
+          <section className="bio-card">
             <span className="bio-label">{t('自述')}</span>
             <div ref={readmeRef} className="bio-readme">
               {readme ? <ProfileMarkdown text={readme} /> : <p>{t('未知')}</p>}
             </div>
-          </div>
+          </section>
         </div>
       </div>
-
     </article>
   );
 }
@@ -351,17 +425,31 @@ function useSmoothWheelScroll<T extends HTMLElement>(ref: React.RefObject<T | nu
 function BackFace({
   data,
   runtimeLogs,
+  activityLabel,
   visible,
 }: {
   data: FullStatus;
   runtimeLogs: RuntimeLogFeed;
+  activityLabel: string;
   visible: boolean;
 }) {
+  const streamTone = runtimeLogs.error ? 'danger' : 'success';
+  const streamLabel = runtimeLogs.error ? tr('web.hub.status_stream_error') : tr('web.hub.status_live_streaming');
   return (
-    <article className="detail-card back-card" aria-label={t('{{name}} 的运行日志（实时事件流）', { name: data.identity?.name || t('搭档') })}>
+    <article className="back-card" aria-label={t('{{name}} 的运行日志（实时事件流）', { name: data.identity?.name || t('搭档') })}>
       <UsageStatsPanel data={data} />
       <section className="status-ledger">
-        <header><h2>{tr('web.hub.status_live_log')}</h2><a href="/admin?section=runtime&runtime_tab=logs">{tr('web.hub.front_life_log')}</a></header>
+        <header className="status-ledger-head">
+          <div className="status-ledger-title">
+            <h2>{tr('web.hub.status_live_log_stream')}</h2>
+            <span className="ledger-chip" data-tone={streamTone}>
+              <i className="ledger-chip-dot" aria-hidden="true" />
+              {streamLabel}
+            </span>
+            <span className="ledger-chip" data-tone="accent">{activityLabel}</span>
+          </div>
+          <a href="/admin?section=runtime&runtime_tab=logs">{tr('web.hub.front_life_log')}</a>
+        </header>
         <RuntimeLedger runtimeLogs={runtimeLogs} visible={visible} />
       </section>
     </article>
@@ -380,11 +468,30 @@ function UsageStatsPanel({ data }: { data: FullStatus }) {
   return (
     <section className="usage-panel" aria-label={t('令牌和调用统计')}>
       <div className="usage-bar">
-        <div className="usage-bar-summary">
-          <span>{tr('web.hub.status_today_tokens')}<b>{formatTokenUnits(today?.total_tokens)}</b></span>
-          <span>{tr('web.hub.status_week_tokens')}<b>{formatTokenUnits(week?.total_tokens)}</b></span>
-          <span>{tr('web.hub.status_cache_rate')}<b>{formatCacheRate(week?.cache_rate ?? today?.cache_rate)}</b></span>
-          <span className="status-usage-model" title={data.vitals?.model || undefined}>{t('主线模型')}<b>{data.vitals?.model || '—'}</b></span>
+        <div className="usage-metric">
+          <span className="usage-label">{tr('web.hub.status_today_tokens')}</span>
+          <span className="usage-value">{formatTokenUnits(today?.total_tokens)}</span>
+          <span className="usage-note">{tr('web.hub.status_calls', { count: formatCount(today?.llm_calls) })}</span>
+        </div>
+        <span className="usage-divider" aria-hidden="true" />
+        <div className="usage-metric">
+          <span className="usage-label">{tr('web.hub.status_week_tokens')}</span>
+          <span className="usage-value">{formatTokenUnits(week?.total_tokens)}</span>
+          <span className="usage-note">{tr('web.hub.status_calls', { count: formatCount(week?.llm_calls) })}</span>
+        </div>
+        <span className="usage-divider" aria-hidden="true" />
+        <div className="usage-metric">
+          <span className="usage-label">{tr('web.hub.status_cache_rate')}</span>
+          <span className="usage-value">{formatCacheRate(week?.cache_rate ?? today?.cache_rate)}</span>
+          <span className="usage-note">
+            {tr('web.hub.status_cached', { tokens: formatTokenUnits(week?.cached_tokens ?? today?.cached_tokens) })}
+          </span>
+        </div>
+        <span className="usage-divider" aria-hidden="true" />
+        <div className="usage-metric usage-metric-model">
+          <span className="usage-label">{tr('web.hub.status_primary_model')}</span>
+          <span className="usage-value" title={data.vitals?.model || undefined}>{data.vitals?.model || '—'}</span>
+          <span className="usage-note">{data.vitals?.provider || '—'}</span>
         </div>
         <a className="status-analysis-link" href="/admin?section=usage">{tr('web.hub.front_analysis')}</a>
       </div>

@@ -468,6 +468,17 @@ function initialOf(name: string): string {
   return (name.trim().slice(0, 1) || '?').toUpperCase();
 }
 
+const AVATAR_TONES = ['sky', 'lime', 'amber', 'lavender'] as const;
+
+/** Stable avatar tint per conversation, so a name keeps its colour across reloads. */
+function avatarTone(seed: string): string {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash * 31 + seed.charCodeAt(index)) % 9973;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
+
 function SignalMark() {
   return (
     <svg className="sprite-svg" viewBox="0 0 44 44" aria-hidden="true">
@@ -1065,11 +1076,22 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   return (
     <>
       <FloatingCapsule className="chat-launcher" hidden={open}>
-        {showTargetSwitcher && <Select className="chat-launcher-target" aria-label={tr('web.hub.chat_target')} value={activeTarget} onChange={selectTarget} options={[
-          { value: MAIN_CHAT_TARGET, label: counterpartName },
-          ...chatSprites.map(sprite => ({ value: spriteChatTarget(sprite.id), label: sprite.name })),
-          ...(activeSpriteId && !activeSprite ? [{ value: activeTarget, label: targetName, disabled: true }] : []),
-        ]} />}
+        {showTargetSwitcher && (
+          <div className="chat-launcher-target-chip">
+            <span className="chat-launcher-avatar" data-tone={avatarTone(targetName)} aria-hidden="true">
+              {initialOf(targetName)}
+            </span>
+            <Select className="chat-launcher-target" aria-label={tr('web.hub.chat_target')} value={activeTarget} onChange={selectTarget} options={[
+              { value: MAIN_CHAT_TARGET, label: counterpartName },
+              ...chatSprites.map(sprite => ({ value: spriteChatTarget(sprite.id), label: sprite.name })),
+              ...(activeSpriteId && !activeSprite ? [{ value: activeTarget, label: targetName, disabled: true }] : []),
+            ]} />
+            {activeSprite && (
+              <span className="chat-launcher-state">· {t(activeSprite.status === 'active' ? '活跃' : '休眠')}</span>
+            )}
+          </div>
+        )}
+        {showTargetSwitcher && <span className="chat-launcher-divider" aria-hidden="true" />}
         <Button className="chat-launcher-open" variant="primary" onClick={openChat} aria-label={launcherLabel} aria-expanded={open} aria-controls="coworker-chat">
           <span className="chat-launcher-dot" aria-hidden="true" />
           <span>{t('与 {{name}} 对话', { name: targetName })}</span>

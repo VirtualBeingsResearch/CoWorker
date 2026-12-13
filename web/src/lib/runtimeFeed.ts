@@ -78,71 +78,14 @@ export interface FeedRow {
   kind: FeedKind
   status?: FeedStatus
   ts?: string
-  icon: string
   tag: string
   text: string
   /** 已结算阶段的耗时（由起止日志时间戳计算，单位：毫秒）。 */
   durationMs?: number
   /** 是否在文末挂呼吸省略号（thinking 进行时） */
   dots?: boolean
-  /** 附加 className（工具家族 t-comm / t-code… 决定图标动效与配色） */
-  cls?: string
   /** Whether this row falls back to the generic tool-call wording. */
   genericTool?: boolean
-}
-
-// 工具 → 专属图标 / 家族（家族决定配色与图标动效）。未命中走默认齿轮。
-interface ToolMeta {
-  icon: string
-  family: string
-}
-const TOOL_META: Record<string, ToolMeta> = {
-  communicate: { icon: '📡', family: 'comm' },
-  list_connections: { icon: '📡', family: 'comm' },
-  query_memory: { icon: '🗂️', family: 'mem' },
-  manage_memory: { icon: '🗂️', family: 'mem' },
-  get_context: { icon: '🗂️', family: 'mem' },
-  compress_memory: { icon: '🗜️', family: 'mem' },
-  clear_short_term_memory: { icon: '🧽', family: 'mem' },
-  manage_pinned_context: { icon: '📌', family: 'mem' },
-  execute_code: { icon: '⌨️', family: 'code' },
-  get_code_result: { icon: '⌨️', family: 'code' },
-  kill_code_job: { icon: '🛑', family: 'code' },
-  read_file: { icon: '📄', family: 'file' },
-  write_file: { icon: '📝', family: 'file' },
-  list_directory: { icon: '📁', family: 'file' },
-  find_files: { icon: '🔎', family: 'file' },
-  grep_files: { icon: '🔎', family: 'file' },
-  search_web: { icon: '🌐', family: 'web' },
-  fetch_url: { icon: '🌐', family: 'web' },
-  browser_open: { icon: '🧭', family: 'web' },
-  browser_screenshot: { icon: '🧭', family: 'web' },
-  browser_action: { icon: '🧭', family: 'web' },
-  browser_get_content: { icon: '🧭', family: 'web' },
-  browser_close: { icon: '🧭', family: 'web' },
-  browser_view: { icon: '🧭', family: 'web' },
-  browser_list_sessions: { icon: '🧭', family: 'web' },
-  bubble_spawn: { icon: '🫧', family: 'bubble' },
-  bubble_check: { icon: '🫧', family: 'bubble' },
-  bubble_cancel: { icon: '🫧', family: 'bubble' },
-  bubble_control: { icon: '🫧', family: 'bubble' },
-  bubble_done: { icon: '🫧', family: 'bubble' },
-  set_alarm: { icon: '⏰', family: 'alarm' },
-  list_alarms: { icon: '⏰', family: 'alarm' },
-  cancel_alarm: { icon: '⏰', family: 'alarm' },
-  task_create: { icon: '📋', family: 'task' },
-  task_get: { icon: '📋', family: 'task' },
-  task_list: { icon: '📋', family: 'task' },
-  task_update: { icon: '📋', family: 'task' },
-  get_skill: { icon: '📖', family: 'skill' },
-  view_image: { icon: '🖼️', family: 'vision' },
-  visual_analyze: { icon: '🎞️', family: 'vision' },
-  breathe: { icon: '🌬️', family: 'breathe' },
-  switch_model: { icon: '🔀', family: 'model' },
-  restart_self: { icon: '♻️', family: 'restart' },
-}
-function toolMeta(name: string): ToolMeta {
-  return TOOL_META[name] || { icon: '⚙️', family: 'spin' }
 }
 
 /** A field as plain text: escape sequences in tool output are not shown. */
@@ -187,15 +130,13 @@ function toolKey(e: RuntimeLogEvent): string {
   return e.id || seqKey(e)
 }
 
-function msgInMeta(e: RuntimeLogEvent): Pick<FeedRow, 'icon' | 'tag' | 'cls'> {
+function msgInMeta(e: RuntimeLogEvent): Pick<FeedRow, 'tag'> {
   const participant = clean(e.participant_id).toLowerCase()
   const source = clean(e.source).toLowerCase()
-  if (participant === 'system') return { icon: '⚙️', tag: t('系统消息'), cls: 'm-system' }
-  if (source === 'bubble') return { icon: '🫧', tag: t('泡泡来信'), cls: 'm-bubble' }
-  if (source === 'ws') return { icon: '🔌', tag: t('连接消息'), cls: 'm-connection' }
-  if (source === 'rest' || source === 'api')
-    return { icon: '📨', tag: t('收到消息'), cls: 'm-user' }
-  return { icon: '📨', tag: t('收到消息'), cls: 'm-user' }
+  if (participant === 'system') return { tag: t('系统消息') }
+  if (source === 'bubble') return { tag: t('泡泡来信') }
+  if (source === 'ws') return { tag: t('连接消息') }
+  return { tag: t('收到消息') }
 }
 
 function msgInRow(e: RuntimeLogEvent): FeedRow {
@@ -214,7 +155,6 @@ function commRow(e: RuntimeLogEvent): FeedRow {
     key: toolKey(e),
     kind: 'msg_out',
     ts: e.ts,
-    icon: '✈️',
     tag: t('发送回复'),
     text: cut(`→ ${who} · "${preview}"`),
   }
@@ -228,7 +168,6 @@ function skillCallRow(e: RuntimeLogEvent): FeedRow {
     key: toolKey(e),
     kind: 'skill_load',
     ts: e.ts,
-    icon: '📖',
     tag: t('加载技能'),
     text: t('{{name}} 已挂载', { name }),
   }
@@ -295,17 +234,14 @@ const TOOL_SUMMARY: Record<string, (e: RuntimeLogEvent) => { tag: string; text: 
 
 function toolPendingRow(e: RuntimeLogEvent): FeedRow {
   const tool = clean(e.name) || 'tool'
-  const meta = toolMeta(tool)
   const sum = TOOL_SUMMARY[tool]?.(e)
   return {
     key: toolKey(e),
     kind: 'tool',
     status: 'pending',
     ts: e.ts,
-    icon: meta.icon,
     tag: sum?.tag || t('工具调用'),
     text: cut(sum?.text || t('{{tool}}() 调用中', { tool })),
-    cls: `t-${meta.family}`,
     genericTool: !sum,
   }
 }
@@ -319,7 +255,6 @@ function sleepRow(e: RuntimeLogEvent): FeedRow {
     kind: 'sleep',
     status: 'active',
     ts: e.ts,
-    icon: '💤',
     tag: t(waitsForEvent ? '等待事件' : '休息中'),
     text: waitsForEvent
       ? t('持续等待外部消息、闹钟或任务唤醒')
@@ -332,7 +267,6 @@ function sleepRow(e: RuntimeLogEvent): FeedRow {
 // 结束休息行（sleep 的 tool_result 抵达＝醒来；提前唤醒也走此路）
 function concludeSleep(row: FeedRow, wakeContent?: string): void {
   row.status = 'done'
-  row.icon = '☀️'
   row.tag = t('已唤醒')
   row.text = wakeContent ? cut(wakeContent) : t('已从休眠中恢复运行')
 }
@@ -345,7 +279,6 @@ function thinkingActiveRow(e: RuntimeLogEvent): FeedRow {
     kind: 'thinking',
     status: 'active',
     ts: e.ts,
-    icon: '🧠',
     tag: `${t('思考中')}${effort}`,
     text: `${cycle}${t('揉合线索、权衡下一步')}`,
     dots: true,
@@ -354,7 +287,7 @@ function thinkingActiveRow(e: RuntimeLogEvent): FeedRow {
 
 function rawRow(e: RuntimeLogEvent): FeedRow {
   const text = clean(e.content) || clean(e.name) || JSON.stringify(e)
-  return { key: seqKey(e), kind: 'raw', ts: e.ts, icon: '·', tag: t('原始事件'), text: cut(text) }
+  return { key: seqKey(e), kind: 'raw', ts: e.ts, tag: t('原始事件'), text: cut(text) }
 }
 
 /** 结束思考行：可选地用模型这一轮的输出（llm_response.content）作为「思考完成」文案。 */
@@ -365,7 +298,6 @@ function concludeThinking(
   effort?: string,
 ): void {
   row.status = 'done'
-  row.icon = '💡'
   row.tag = `${t('思考完成')}${effort ? ` · ${effort}` : ''}`
   row.text = cut(clean(conclusion) || t('已得出判断'))
   row.dots = false
@@ -455,7 +387,6 @@ export function deriveFeedRows(events: RuntimeLogEvent[]): FeedRow[] {
         rows.push({
           ...thinkingActiveRow(e),
           status: 'done',
-          icon: '💡',
           tag: t('思考完成'),
           text: cut(clean(e.content) || t('已得出判断')),
           dots: false,

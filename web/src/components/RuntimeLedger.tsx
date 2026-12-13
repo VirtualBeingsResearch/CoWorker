@@ -55,26 +55,17 @@ function fmtDuration(durationMs?: number): string | null {
   return t('{{seconds}}秒', { seconds: rounded });
 }
 
-// 骨架屏：数据到达前的占位行（布局与 .le 完全对齐）
-const SK_ROWS = [
-  { tw: '72%', bw: '58%', ac: 'color-mix(in oklch, var(--ledger-in) 36%, transparent)' },
-  { tw: '68%', bw: '82%', ac: 'color-mix(in oklch, var(--ledger-out) 34%, transparent)' },
-  { tw: '76%', bw: '46%', ac: 'color-mix(in oklch, var(--ledger-thinking) 32%, transparent)' },
-  { tw: '65%', bw: '74%', ac: 'color-mix(in oklch, var(--ledger-sleep) 34%, transparent)' },
-  { tw: '70%', bw: '35%', ac: 'color-mix(in oklch, var(--ledger-skill) 34%, transparent)' },
-];
+// 骨架屏：数据到达前的占位行（时间 / 类型胶囊 / 内容，与 .le 完全对齐）
+const SK_TEXT_WIDTHS = ['58%', '82%', '46%', '74%', '35%'];
 
 function LedgerSkeleton() {
   return (
     <div className="ledger-skeleton" aria-hidden="true">
-      {SK_ROWS.map((r, i) => (
-        <div key={i} className="sk-row" style={{ '--sk-delay': `${i * 0.08}s`, '--sk-accent': r.ac } as React.CSSProperties}>
-          <div className="sk-bone" style={{ width: r.tw }} />
+      {SK_TEXT_WIDTHS.map((width, index) => (
+        <div key={index} className="sk-row" style={{ '--sk-delay': `${index * 0.08}s` } as React.CSSProperties}>
+          <div className="sk-bone sk-time" />
           <div className="sk-bone sk-icon" />
-          <div className="sk-body">
-            <div className="sk-bone sk-tag" />
-            <div className="sk-bone" style={{ width: r.bw }} />
-          </div>
+          <div className="sk-bone sk-text" style={{ width }} />
         </div>
       ))}
     </div>
@@ -93,23 +84,42 @@ function LedgerRow({ row, initial }: { row: FeedRow; initial?: boolean }) {
   const noAnim = initial && isSettled(row);
   const duration = fmtDuration(row.durationMs);
   return (
-    <div className={`${rowClass(row)}${row.cls ? ` ${row.cls}` : ''}${noAnim ? ' no-anim' : ''}`}>
+    <div className={`${rowClass(row)}${noAnim ? ' no-anim' : ''}`}>
       <span className="le-time">{fmtTime(row.ts)}</span>
-      <span className="le-icon">{row.icon}</span>
+      <span className="le-chip" data-tone={chipTone(row)}>
+        {chipDot(row) && <i className="le-chip-dot" aria-hidden="true" />}
+        {row.tag}
+      </span>
       <span className="le-body">
-        <span className="le-heading">
-          <span className="le-tag">{row.tag}</span>
-          {duration && <span className="le-duration">{duration}</span>}
+        <span className="le-text">
+          {row.text}
+          {row.dots && <span className="dots" />}
         </span>
-        {(row.text || row.dots) && (
-          <span className="le-text">
-            {row.text}
-            {row.dots && <span className="dots" />}
-          </span>
-        )}
+        {duration && <span className="le-duration">{duration}</span>}
       </span>
     </div>
   );
+}
+
+// 事件类型胶囊的配色：进行中/失败与已结算的成功分别用 warning/success/danger，
+// 收发与完成态沿用设计稿的 accent/neutral 两档。
+function chipTone(row: FeedRow): string {
+  if (row.kind === 'tool') {
+    if (row.status === 'err') return 'danger';
+    if (row.status === 'ok') return 'success';
+    return 'warning';
+  }
+  if (row.kind === 'msg_in') return 'accent';
+  if (row.kind === 'msg_out') return 'success';
+  if (row.kind === 'skill_load') return 'accent';
+  if (row.kind === 'thinking' && row.status === 'active') return 'accent';
+  if (row.kind === 'sleep' && row.status === 'active') return 'accent';
+  return 'neutral';
+}
+
+function chipDot(row: FeedRow): boolean {
+  const tone = chipTone(row);
+  return tone === 'success' || tone === 'warning' || tone === 'danger';
 }
 
 interface Hero {

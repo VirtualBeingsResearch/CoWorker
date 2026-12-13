@@ -269,7 +269,6 @@ function violations(file: string, source: string) {
 const exceptions = [
   // CSS @property initial values must be computationally independent of tokens.
   // Thick accent rails encode hierarchy or severity even when their fallback is neutral.
-  `hairline: ${web}components/RuntimeLedger.css > :where(.ledger) .sk-row > border-left: 3px solid var(--sk-accent, var(--border))`,
   `hairline: ${web}components/ChatDock.css > :where(.chat-overlay) .msg.ai.bubble-reply > border-left: 3px solid color-mix(in oklch, var(--tool-bubble) 72%, var(--border))`,
   `hairline: ${web}admin/styles/runtime.css > .bubble-record.child > border-left: 2px solid color-mix(in oklch, var(--admin-sky) 42%, var(--admin-line))`,
   `hairline: ${web}admin/styles/usage-analytics.css > .usage-attention article > border-left: 3px solid var(--admin-line)`,

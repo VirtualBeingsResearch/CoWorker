@@ -87,6 +87,14 @@ test('the status page keeps the cube responsive and switches between identity an
 
     const cardBounds = await page.locator('.id-flip').boundingBox();
     assert.ok(cardBounds.width / cardBounds.height >= 1.7, 'desktop identity card should keep the wide design proportion');
+    // Identity face: status card with live badge + activity strip, three-field archive
+    // strip, profile card, and one flip trigger under the body.
+    const statusCard = page.locator('.state-card');
+    assert.equal(await page.locator('.meta-strip .meta-item').count(), 3);
+    assert.equal(await statusCard.locator('.state-badge').innerText(), '待命');
+    assert.equal(await statusCard.locator('.state-strip-text').innerText(), '等待信号');
+    assert.equal(await statusCard.locator('.state-strip-link').innerText(), '查看日志');
+    assert.equal(await page.locator('.id-flip-switch .status-flip-button').innerText(), '查看实时日志');
     const stage = page.getByRole('img', { name: '三阶魔方' });
     await stage.waitFor();
     const pieces = stage.locator('.status-cube-piece');
@@ -157,14 +165,16 @@ test('the status page keeps the cube responsive and switches between identity an
     await layer.waitFor({ state: 'detached' });
     assert.deepEqual(await stickerPaint(), paints);
 
-    await page.getByRole('button', { name: '实时日志' }).click();
+    await page.getByRole('button', { name: '查看实时日志' }).click();
     const backCard = page.locator('.back-card');
     const usage = backCard.locator('.usage-panel');
     await usage.waitFor();
     const flippedCardBounds = await page.locator('.id-flip').boundingBox();
     const backCardBounds = await backCard.boundingBox();
     assert.ok(backCardBounds.y + backCardBounds.height <= flippedCardBounds.y + flippedCardBounds.height + 1, 'back face should stay inside the card frame');
-    await backCard.getByRole('heading', { name: '实时生命日志' }).waitFor();
+    await backCard.getByRole('heading', { name: '实时生命日志（SSE Stream）' }).waitFor();
+    assert.equal(await usage.locator('.usage-metric').count(), 4);
+    assert.equal(await backCard.locator('.status-ledger .ledger-chip').count(), 2);
     assert.equal(await usage.locator('.status-analysis-link').getAttribute('href'), '/admin?section=usage');
     assert.equal(await backCard.locator('.status-ledger a').getAttribute('href'), '/admin?section=runtime&runtime_tab=logs');
     const readStatusColors = () => page.evaluate(() => {
@@ -202,18 +212,18 @@ test('the status page keeps the cube responsive and switches between identity an
     assert.ok(narrowLayout.documentWidth <= narrowLayout.viewportWidth);
     assert.ok(narrowLayout.usageWidth > 0);
     assert.ok(narrowLayout.ledgerWidth > 0);
-    await page.getByRole('button', { name: '返回档案' }).click();
+    await page.getByRole('button', { name: '返回身份档案' }).click();
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.status-cube-model')).animationPlayState === 'running');
 
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
     await ascii.waitFor();
     assert.equal(await model.count(), 0);
-    await page.getByRole('button', { name: '实时日志' }).click();
+    await page.getByRole('button', { name: '查看实时日志' }).click();
     const backingCanvas = page.locator('.status-cube-ascii');
     const pausedFrame = await backingCanvas.evaluate(canvas => canvas.toDataURL());
     await page.clock.runFor(1000);
     assert.equal(await backingCanvas.evaluate(canvas => canvas.toDataURL()), pausedFrame);
-    await page.getByRole('button', { name: '返回档案' }).click();
+    await page.getByRole('button', { name: '返回身份档案' }).click();
     await page.clock.runFor(1000);
     assert.notEqual(await frame(), pausedFrame);
 
@@ -221,7 +231,7 @@ test('the status page keeps the cube responsive and switches between identity an
     await page.getByRole('option', { name: /English/ }).click();
     assert.equal(await page.locator('.status-topbar .status-brand-mark').count(), 0);
     assert.equal(await page.getByText('Virtual lifeform').count(), 0);
-    await page.getByRole('button', { name: 'Live Log' }).waitFor();
+    await page.getByRole('button', { name: 'View live log' }).waitFor();
     await page.setViewportSize({ width: 375, height: 812 });
     const englishStage = page.getByRole('img', { name: '3×3×3 Rubik’s Cube' });
     const outer = await englishStage.boundingBox();
