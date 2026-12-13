@@ -129,14 +129,22 @@ function MainModelSettings() {
         </div>
         <span className="hub-pill" data-tone="success"><i />{t('已连接')}</span>
       </div>
-      <div className="hub-model-switch">
-        <Select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={provider => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, provider }); }} options={[{ value: '', label: t('选择 Provider') }, ...providerOptions(draft.providers)]} />
-        <EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />
-        <label className="hub-model-effort-inline">
+      <div className="hub-model-main">
+        <div className="hub-main-field">
+          <span>{t('Provider')}</span>
+          <Select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={provider => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, provider }); }} options={[{ value: '', label: t('选择 Provider') }, ...providerOptions(draft.providers)]} />
+        </div>
+        <div className="hub-main-field">
+          <span>{t('模型')}</span>
+          <EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />
+        </div>
+        <div className="hub-main-field">
           <span>{t('思考强度')}</span>
           <Select aria-label={t('主线思考强度')} value={draft.thinking_effort || ''} onChange={effort => set('thinking_effort', effort)} options={thinkingEffortOptions()} />
-        </label>
-        <Button variant="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
+        </div>
+        <div className="hub-main-action">
+          <Button variant="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
+        </div>
       </div>
       <p className="hub-field-hint">{t('空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射')}</p>
       {(switchError || selectedCatalog?.error || catalog.error) && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{switchError || selectedCatalog?.error || catalog.error}</span></div>}
@@ -401,26 +409,34 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
         <span className="hub-pill" data-tone="success"><i />{t('已连接')}</span>
       </div>
       {spriteStatus === 'archived' && <div className="notice amber"><TriangleAlert size={15} /><span>{t('这只精灵已归档；模型设置会保存，唤醒后生效。')}</span></div>}
-      <div className="hub-model-switch">
-        <Select
-          aria-label={t('选择 Provider')}
-          value={provider}
-          onChange={next => { setMessage(''); setError(''); setProvider(next); setModelId(''); }}
-          options={[
-            { value: '', label: t('跟随主线（{{provider}}）', { provider: hostProvider }) },
-            ...providers.map(name => ({ value: name, label: name })),
-          ]}
-        />
-        <EditableCombobox
-          id="sprite-switch-model-input"
-          value={modelId}
-          options={effectiveModels.map(name => ({ value: name }))}
-          onChange={next => { setMessage(''); setError(''); setModelId(next); }}
-          placeholder={provider ? t('模型 ID（留空使用默认）') : t('留空跟随主线模型')}
-          emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
-          toggleLabel={t('展开模型目录')}
-        />
-        <Button variant="primary" disabled={switching} onClick={() => void switchSpriteModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
+      <div className="hub-model-main hub-model-main-sprite">
+        <div className="hub-main-field">
+          <span>{t('Provider')}</span>
+          <Select
+            aria-label={t('选择 Provider')}
+            value={provider}
+            onChange={next => { setMessage(''); setError(''); setProvider(next); setModelId(''); }}
+            options={[
+              { value: '', label: t('跟随主线（{{provider}}）', { provider: hostProvider }) },
+              ...providers.map(name => ({ value: name, label: name })),
+            ]}
+          />
+        </div>
+        <div className="hub-main-field">
+          <span>{t('模型')}</span>
+          <EditableCombobox
+            id="sprite-switch-model-input"
+            value={modelId}
+            options={effectiveModels.map(name => ({ value: name }))}
+            onChange={next => { setMessage(''); setError(''); setModelId(next); }}
+            placeholder={provider ? t('模型 ID（留空使用默认）') : t('留空跟随主线模型')}
+            emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
+            toggleLabel={t('展开模型目录')}
+          />
+        </div>
+        <div className="hub-main-action">
+          <Button variant="primary" disabled={switching} onClick={() => void switchSpriteModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
+        </div>
       </div>
       <div className="hub-model-toggles">
         <label className="hub-model-effort">

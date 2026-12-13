@@ -44,13 +44,23 @@
   align-items: center;
   gap: 12px;
 }
-.hub-model-switch [data-cw-select-trigger],
-.hub-model-switch [data-cw-button] { min-height: 38px; }
-.hub-model-switch [data-cw-button] { white-space: nowrap; }
-.hub-model-effort-inline { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.hub-model-effort-inline > span { flex: 0 0 auto; color: var(--cw-alias-muted); font-size: 12px; white-space: nowrap; }
-.hub-model-effort-inline > [data-cw-select] { flex: 1 1 auto; min-width: 0; }
-.hub-model-effort-inline [data-cw-select-trigger] { min-height: 38px; }
+
+/* Labeled control row: the three model fields keep the same rhythm as the
+   cards below instead of pressing three selects and a button together. */
+.hub-model-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 0.8fr) auto;
+  align-items: end;
+  gap: 16px;
+  margin-top: 6px;
+}
+.hub-model-main-sprite { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto; }
+.hub-main-field { display: grid; gap: 6px; min-width: 0; }
+.hub-main-field > span { color: var(--cw-alias-muted); font-size: 12px; line-height: 1.4; }
+.hub-main-field [data-cw-select-trigger],
+.hub-main-field [data-cw-field] { min-height: 38px; }
+.hub-main-action { display: flex; align-items: flex-end; }
+.hub-main-action [data-cw-button] { min-height: 38px; white-space: nowrap; }
 
 .hub-field-hint { margin: 0; color: var(--cw-alias-muted); font-size: 12px; line-height: 1.5; }
 
@@ -111,11 +121,12 @@
 
 @media (max-width: 1180px) {
   .hub-model-columns { grid-template-columns: minmax(0, 1fr); }
-  .hub-model-switch { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .hub-model-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .hub-model-main .hub-main-action { grid-column: 1 / -1; justify-content: flex-end; }
 }
 
 @media (max-width: 820px) {
-  .hub-model-switch { grid-template-columns: minmax(0, 1fr); }
+  .hub-model-main { grid-template-columns: minmax(0, 1fr); }
   .hub-field-pair { grid-template-columns: minmax(0, 1fr); }
   .hub-save-bar { position: static; }
   .hub-save-actions { width: 100%; justify-content: flex-end; }
