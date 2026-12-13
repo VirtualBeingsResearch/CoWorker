@@ -55,27 +55,28 @@ test('keeps the handover and authorization rows clear on narrow screens', () => 
   assert.match(styles, /@media \(max-width: 760px\) \{[\s\S]*?\.sprite-transfer-form \{ grid-template-columns: 1fr; \}/);
   assert.match(styles, /@media \(max-width: 760px\) \{[\s\S]*?\.sprite-authorize-form,\s*\.sprite-picker-row \{ grid-template-columns: 1fr; \}/);
   assert.match(styles, /@media \(max-width: 520px\) \{[\s\S]*?\.sprite-token \{ display: grid; grid-template-columns: auto minmax\(0, 1fr\);/);
-  assert.match(styles, /@media \(max-width: 1000px\) \{[\s\S]*?\.sprites-panel \.people-workbench \{ grid-template-columns: 1fr; \}/);
+  assert.match(styles, /@media \(max-width: 980px\) \{[\s\S]*?\.sprite-workbench \{ grid-template-columns: 1fr;/);
   assert.doesNotMatch(styles, /\.sprite-chip \{[^}]*border-radius:\s*99px;[^}]*padding:\s*4px 6px 4px 10px;/);
 });
 
 test('counts each lifecycle state instead of calling every unarchived sprite active', () => {
   assert.match(spriteAdmin, /spriteStatusCounts\(sprites\)/);
-  assert.match(spriteAdmin, /className="sprite-status-counts"/);
-  assert.match(spriteAdmin, /role="group" aria-label=\{t\('精灵状态统计'\)\}/);
-  assert.match(styles, /\.sprite-status-counts \.active i \{ background: var\(--admin-vital\); \}/);
+  assert.match(spriteAdmin, /className="sprite-filter" role="group" aria-label=\{t\('精灵状态统计'\)\}/);
+  assert.match(spriteAdmin, /className=\{'sprite-filter-chip' \+ \(filter === item\.id \? ' active' : ''\)\}/);
+  assert.match(styles, /\.sprite-filter-chip\.active \{[^}]*color: var\(--cw-alias-accent\);[^}]*background: var\(--cw-alias-selected\);/);
 });
 
 test('gives the directory presence avatars and a selected row', () => {
   assert.match(spriteAdmin, /sprite-row-avatar \$\{status\}/);
-  assert.match(spriteAdmin, /person-row sprite-row' \+ \(selected \? ' active'/);
-  assert.match(styles, /\.sprite-row\.active \{[^}]*box-shadow:\s*inset 3px 0 0 var\(--admin-vital\);/);
+  assert.match(spriteAdmin, /className=\{'sprite-row' \+ \(selected \? ' active' : ''\)/);
+  assert.match(styles, /\.sprite-row\.active \{[^}]*border-color:[^}]*background: var\(--cw-alias-selected\);/);
 });
 
-test('clamps a long overlay and links to its editor', () => {
-  assert.match(spriteAdmin, /valueClassName: 'sprite-overlay-preview', valueTitle: manifest\.system_prompt_overlay/);
-  assert.match(styles, /\.sprite-overlay-preview \{[^}]*-webkit-line-clamp:\s*4;/);
-  assert.match(spriteAdmin, /className="sprite-fact-link"/);
+test('previews the prompt overlay in a card linked to its editor', () => {
+  assert.match(spriteAdmin, /className="sprite-card sprite-overlay-card"/);
+  assert.match(spriteAdmin, /className="sprite-overlay-code">\{manifest\.system_prompt_overlay\}/);
+  assert.match(styles, /\.sprite-overlay-code \{[^}]*max-height:[^}]*overflow:\s*auto;/);
+  assert.match(spriteAdmin, /href=\{identityHref\}>\{t\('编辑'\)\}/);
   assert.match(spriteAdmin, /manifest\.name_meaning\.trim\(\)/);
 });
 
@@ -110,8 +111,10 @@ test('keeps every sprite header action on the same compact scale', () => {
   assert.match(styles, /\.sprite-detail-head \.row-actions a \{ text-decoration: none; \}/);
 });
 
-test('gives the new-sprite action room above and below', () => {
-  assert.match(styles, /\.sprite-add-btn \{ width: 100%; justify-content: center; margin: 8px 0 10px; \}/);
+test('offers the new-sprite action from the page chrome', () => {
+  assert.match(spriteAdmin, /actions: <Button variant="primary" onClick=\{beginCreate\}>/);
+  assert.match(spriteAdmin, /\{t\('新建精灵'\)\}/);
+  assert.match(spriteAdmin, /usePageChrome\(chrome, \[chrome\]\)/);
 });
 
 test('gives an empty sprite page a direct creation path', () => {

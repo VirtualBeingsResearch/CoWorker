@@ -121,7 +121,7 @@
   .awakening-circuit li { grid-template-columns: 1fr; justify-items: center; gap: 7px; text-align: center; }
   .bootstrap-form-stage { padding: 36px 32px; }
   .admin-shell { display: block; }
-  .admin-sidebar { position: fixed; top: auto; right: 0; bottom: 0; left: 0; z-index: 60; display: block; width: 100%; height: 76px; padding: 7px 8px calc(7px + env(safe-area-inset-bottom)); border-top: 1px solid color-mix(in srgb, var(--admin-paper) 12%, transparent); }
+  .admin-sidebar { position: fixed; top: auto; right: 0; bottom: 0; left: 0; z-index: 60; display: block; width: 100%; height: 76px; padding: 7px 8px calc(7px + env(safe-area-inset-bottom)); border-top: var(--cw-hairline-width) solid color-mix(in srgb, var(--admin-paper) 12%, transparent); }
   .admin-sidebar::after,
   .admin-brand,
   .sidebar-foot { display: none; }
@@ -187,8 +187,8 @@
 
 @media (max-width: 560px) {
   .admin-language-toggle-floating { top: 12px; right: 12px; }
-  .admin-login { min-height: 100dvh; padding: 64px 18px 18px; background: var(--admin-paper); }
-  .login-card { width: min(368px, 100%); padding: 25px 20px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-panel); }
+  .admin-login { min-height: 100dvh; padding: 64px 18px 18px; background: var(--cw-alias-side); }
+  .login-card { width: min(460px, 100%); padding: 26px 22px; border: var(--cw-hairline-width) solid var(--cw-alias-border); border-radius: var(--cw-radius-lg); }
   .admin-bootstrap { padding: 0; }
   .bootstrap-card { min-height: 100vh; border: 0; border-radius: 0; box-shadow: none; }
   .bootstrap-rail { padding: 28px 22px; }

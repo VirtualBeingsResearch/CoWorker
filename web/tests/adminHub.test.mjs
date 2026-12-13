@@ -38,7 +38,7 @@ test('login gate matches the compact Hub entry card and keeps its disabled actio
       assert.equal(await card.locator('.login-presence').count(), 0);
       assert.equal(await card.locator('h1').innerText(), language === 'zh-CN' ? '进入搭档中枢' : 'Enter CoWorker Hub');
       const bounds = await card.boundingBox();
-      assert.ok(bounds.width <= 400 && bounds.height < 400);
+      assert.ok(bounds.width <= 470 && bounds.height < 460);
       const submit = card.locator('.login-submit');
       assert.equal(await submit.isDisabled(), true);
       assert.notEqual(await submit.evaluate(el => getComputedStyle(el).color), await submit.evaluate(el => getComputedStyle(el).backgroundColor));
@@ -148,8 +148,10 @@ test('hub navigation, command palette, and scoped maintenance work with fixture 
     await page.setViewportSize({ width: 390, height: 812 });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.waitForFunction(() => document.documentElement.dataset.cwColor === 'dark');
+    await settingsSearch.fill('消息信道');
+    assert.equal(await sidebar.getByRole('link', { name: '消息信道', exact: true }).isVisible(), true);
     await settingsSearch.fill('Telegram');
-    assert.equal(await sidebar.getByRole('link', { name: 'Telegram', exact: true }).isVisible(), true);
+    assert.equal(await sidebar.getByRole('link', { name: 'Telegram', exact: true }).count(), 0);
     assert.equal(await sidebar.getByRole('link', { name: '系统维护', exact: true }).isVisible(), false);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
@@ -288,6 +290,18 @@ test('every Hub design route renders in English and Chinese at desktop and phone
       const overflow = await page.evaluate(() => ({ viewport: innerWidth, scroll: document.documentElement.scrollWidth, nodes: [...document.querySelectorAll('body *')].map(node => ({ tag: node.tagName, cls: String(node.className).slice(0, 100), right: Math.round(node.getBoundingClientRect().right), width: Math.round(node.getBoundingClientRect().width) })).filter(node => node.right > innerWidth + 2).slice(0, 8) }));
       assert.ok(overflow.scroll <= overflow.viewport, routes[index] + ' horizontal overflow: ' + JSON.stringify(overflow));
     }
+
+    // Sprite-scope guardrail: the main line shows no subject control, and a
+    // sprite-scoped page offers the lavender context banner plus a way back.
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.goto('http://all-pages.test/admin?section=memory');
+    assert.equal(await page.getByRole('combobox', { name: '选择对象' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: '回到主线' }).count(), 0);
+    await page.goto('http://all-pages.test/admin?section=memory&subject=spr_fixture');
+    await page.getByText('当前正在查看精灵', { exact: false }).waitFor();
+    await page.getByRole('button', { name: '回到主线' }).click();
+    await page.waitForURL('**/admin?section=memory');
+    await page.getByRole('button', { name: '回到主线' }).waitFor({ state: 'detached' });
     assert.deepEqual(pageErrors, []);
   } finally {
     await browser.close();

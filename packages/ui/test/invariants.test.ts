@@ -271,7 +271,6 @@ const exceptions = [
   // Thick accent rails encode hierarchy or severity even when their fallback is neutral.
   `hairline: ${web}components/RuntimeLedger.css > :where(.ledger) .sk-row > border-left: 3px solid var(--sk-accent, var(--border))`,
   `hairline: ${web}components/ChatDock.css > :where(.chat-overlay) .msg.ai.bubble-reply > border-left: 3px solid color-mix(in oklch, var(--tool-bubble) 72%, var(--border))`,
-  `hairline: ${web}admin/styles/memory-and-logs.css > .tree-node-detail > p > border-left: 2px solid color-mix(in oklch, var(--admin-vital) 42%, var(--admin-line))`,
   `hairline: ${web}admin/styles/runtime.css > .bubble-record.child > border-left: 2px solid color-mix(in oklch, var(--admin-sky) 42%, var(--admin-line))`,
   `hairline: ${web}admin/styles/usage-analytics.css > .usage-attention article > border-left: 3px solid var(--admin-line)`,
   // The cube's decorative bevels scale with the piece and sticker sizes.
@@ -281,14 +280,7 @@ const exceptions = [
   ...[
     ['access.css', '.bootstrap-rail::after', '45% 55% 52% 48%'],
     ['access.css', '.restart-orbit i', '45% 55%'],
-    ['memory-and-logs.css', '.short-watermark::after', '45% 55% 51% 49%'],
-    ['memory-and-logs.css', '.memory-search-stage::after', '44% 56% 48% 52%'],
-    ['memory-and-logs.css', '.memory-search-mark i', '44% 56% 53% 47%'],
     ['overview.css', '.overview-first-cycle-mark i', '46% 54%'],
-    // Preserve the shape of miniature chart swatches and stacked bars.
-    ['usage-analytics.css', '.usage-quality-legend i', '2px'],
-    ['usage-analytics.css', '.usage-trend-legend i', '2px'],
-    ['usage-analytics.css', '.usage-trend-stack', '4px 4px 2px 2px'],
   ].map(
     ([file, selector, value]) =>
       `radius: ${web}admin/styles/${file} > ${selector} > border-radius: ${value}`,
@@ -370,16 +362,16 @@ it('rejects literals, off-scale declarations, touch hover, and excessive shortha
 })
 
 it('binds exceptions to the exact selector, property, value, context, and occurrence', () => {
-  const file = `${web}admin/styles/usage-analytics.css`
-  const rule = '.usage-trend-stack { border-radius: 4px 4px 2px 2px; }'
-  const allowed = exceptions.filter((entry) => entry.includes(' > .usage-trend-stack > '))
+  const file = `${web}admin/styles/access.css`
+  const rule = '.bootstrap-rail::after { border-radius: 45% 55% 52% 48%; }'
+  const allowed = exceptions.filter((entry) => entry.includes(' > .bootstrap-rail::after > '))
   expect(allowed).toHaveLength(1)
   expect(resolveExceptions(violations(file, rule), allowed)).toEqual({ unexpected: [], unused: [] })
   expect(resolveExceptions(violations(file, rule + rule), allowed).unexpected).toHaveLength(1)
   for (const changed of [
-    rule.replace('.usage-trend-stack', '.another-stack'),
+    rule.replace('.bootstrap-rail', '.another-rail'),
     rule.replace('border-radius', 'border-end-start-radius'),
-    rule.replace('2px 2px', '3px 3px'),
+    rule.replace('45% 55% 52% 48%', '45% 55% 53% 48%'),
     `@media (width < 600px) { ${rule} }`,
   ]) {
     const result = resolveExceptions(violations(file, changed), allowed)

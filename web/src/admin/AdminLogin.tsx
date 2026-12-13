@@ -44,11 +44,11 @@ export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => 
           <div className="token-input"><KeyRound size={16} aria-hidden="true" /><Input id="admin-token" autoFocus type="password" name="password" value={token} onChange={e => setToken(e.target.value)} placeholder={t('输入 ADMIN__TOKEN')} autoComplete={ADMIN_PASSWORD_AUTOCOMPLETE} /></div>
         </label>
         {error && <p className="form-error" role="alert">{error}</p>}
-        <Button className="login-submit" type="submit" variant="primary" disabled={!token || busy}>{busy ? t('正在确认…') : tr('web.hub.sign_in')}<ChevronRight size={14} aria-hidden="true" /></Button>
+        <Button className="login-submit" type="submit" variant="primary" disabled={!token || busy}>{busy ? t('正在确认…') : t('验证并进入')}<ChevronRight size={14} aria-hidden="true" /></Button>
       </form>
       <footer className="login-footnote">
-        <span><i aria-hidden="true" />{t('本地值守')} · {t('关闭页面后仍然保留')}</span>
-        <a href="/">{t('返回生命体主页')} <ChevronRight size={13} aria-hidden="true" /></a>
+        <span><i aria-hidden="true" />{t('本地值守会话')} · {t('关闭页面后自动休眠')}</span>
+        <a href="/">{t('返回生命体主页')} ↗</a>
       </footer>
     </section>
   </main>;

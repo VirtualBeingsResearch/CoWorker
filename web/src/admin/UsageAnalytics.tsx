@@ -1,24 +1,21 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { DataTable, FilterBar } from '@coworker/ui/patterns';
+import { Button } from '@coworker/ui/primitives';
 import {
-  Activity,
   ArrowUpRight,
-  Bot,
   CalendarRange,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   CircleAlert,
-  CircleDollarSign,
-  Database,
   Download,
   FileJson,
   FileText,
   Hammer,
-  Minimize2,
   Orbit,
   RefreshCw,
   Sparkles,
+  SquareArrowOutUpRight,
   TriangleAlert,
   X,
 } from 'lucide-react';
@@ -48,10 +45,10 @@ import {
   usageModelLabel,
   usageCost,
   usageScopeClassName,
-  usageScopeEntries,
   type UsageWindowKey,
 } from '../lib/usageStats';
 import { CurrencyCostSummary } from './CurrencyCostSummary';
+import { usePageChrome } from './pageChrome';
 
 type AdminUsageAnalyticsProps = {
   stats: UsageStats | null;
@@ -61,21 +58,13 @@ type AdminUsageAnalyticsProps = {
   onLoadRange: (startDate: string, endDate: string) => Promise<UsageStats>;
   onOpenLogs: (startTime?: string, endTime?: string, eventType?: string) => void;
   pricingHref: string;
-  /** Subject switcher rendered above the analytics (main line, sprites, all). */
-  subjectBar?: ReactNode;
-  /** Display label of the active subject for the toolbar context. */
-  subjectLabel?: string;
+  /** Subject switcher published to the shell's topbar, next to the page title. */
+  subjectPicker?: ReactNode;
   /** Per-subject summaries shown alongside the combined report. */
   subjects?: UsageSubjectReport[];
   /** Id of the subject highlighted in the breakdown ('all', 'main', or a sprite id). */
   activeSubjectId?: string;
   onSwitchSubject?: (subjectId: string) => void;
-};
-
-type AttentionItem = {
-  tone: 'danger' | 'amber' | 'info';
-  title: string;
-  detail: string;
 };
 
 const DETAIL_LIMIT = 8;
@@ -288,32 +277,21 @@ function MetricCard({
   label,
   value,
   detail,
-  icon: Icon,
-  tone,
-  compactValue = false,
-  featured = false,
   onActivate,
   actionLabel,
-  actionHref,
 }: {
   label: string;
   value: ReactNode;
-  detail: string;
-  icon: typeof Database;
-  tone?: 'tool' | 'skill' | 'autonomy' | 'memory';
-  compactValue?: boolean;
-  featured?: boolean;
+  detail: ReactNode;
   onActivate?: () => void;
   actionLabel?: string;
-  actionHref?: string;
 }) {
-  const className = `usage-analytics-metric${tone ? ` metric-${tone}` : ''}${compactValue ? ' compact-value' : ''}${featured ? ' featured' : ''}`;
+  const className = 'hub-metric usage-analytics-metric';
   const content = <>
-    <Icon size={16} />
-    <span>{label}</span>
-    {typeof value === 'string' ? <strong>{value}</strong> : <div className="usage-analytics-metric-value">{value}</div>}
+    <span className="usage-metric-label">{label}</span>
+    <span className="usage-metric-glyph" aria-hidden="true"><SquareArrowOutUpRight size={14} /></span>
+    <strong className="usage-analytics-metric-value">{value}</strong>
     <small>{detail}</small>
-    {actionHref && <a className="usage-pricing-shortcut" href={actionHref}>{actionLabel || label}<ArrowUpRight size={12} /></a>}
   </>;
   if (onActivate) {
     return <button
@@ -483,53 +461,6 @@ function IntradayTrend({
   </section>;
 }
 
-function attentionItems(stats: UsageWindowStats): AttentionItem[] {
-  const items: AttentionItem[] = [];
-  const untracked = finite(stats.untracked_calls);
-  const estimated = finite(stats.estimated_calls);
-  const toolErrors = finite(stats.tool_errors);
-  const skillErrors = finite(stats.skill_load_errors);
-  const bubbleErrors = finite(stats.bubble_errors);
-  const bubbleTimeouts = finite(stats.bubble_timeouts);
-  const unpricedTokens = finite(stats.unpriced_tokens);
-  if (unpricedTokens > 0) items.push({
-    tone: 'amber',
-    title: t('定价覆盖不完整'),
-    detail: t('{{count}} Token 尚未定价，金额仅包含已定价部分。', {
-      count: formatTokenUnits(unpricedTokens),
-    }),
-  });
-  if (untracked > 0) items.push({
-    tone: 'amber',
-    title: t('Token 数据不完整'),
-    detail: t('{{count}} 次模型调用没有可记录的 Token。', { count: formatCount(untracked) }),
-  });
-  if (estimated > 0) items.push({
-    tone: 'info',
-    title: t('包含本地估算'),
-    detail: t('{{count}} 次调用使用估算 Token，已与精确值分开。', { count: formatCount(estimated) }),
-  });
-  if (toolErrors > 0) items.push({
-    tone: 'danger',
-    title: t('工具返回错误'),
-    detail: t('{{count}} 次工具调用返回错误。', { count: formatCount(toolErrors) }),
-  });
-  if (skillErrors > 0) items.push({
-    tone: 'danger',
-    title: t('技能加载失败'),
-    detail: t('{{count}} 次显式技能加载失败。', { count: formatCount(skillErrors) }),
-  });
-  if (bubbleErrors + bubbleTimeouts > 0) items.push({
-    tone: 'danger',
-    title: t('自主执行未正常完成'),
-    detail: t('{{errors}} 次错误 · {{timeouts}} 次超时', {
-      errors: formatCount(bubbleErrors),
-      timeouts: formatCount(bubbleTimeouts),
-    }),
-  });
-  return items;
-}
-
 export function AdminUsageAnalytics({
   stats,
   loading,
@@ -538,8 +469,7 @@ export function AdminUsageAnalytics({
   onLoadRange,
   onOpenLogs,
   pricingHref,
-  subjectBar,
-  subjectLabel,
+  subjectPicker,
   subjects,
   activeSubjectId,
   onSwitchSubject,
@@ -627,14 +557,6 @@ export function AdminUsageAnalytics({
     if (scopes.unknown) keys.push('unknown');
     return keys.filter((name, index) => keys.indexOf(name) === index);
   }, [baseWindowStats]);
-  const sourceEntries = useMemo(() => baseWindowStats
-    ? usageScopeEntries(baseWindowStats)
-      .filter(([, item]) => finite(item.total_tokens) > 0 || finite(item.llm_calls) > 0)
-      .sort(([, left], [, right]) => (
-        finite(right.total_tokens) - finite(left.total_tokens)
-        || finite(right.llm_calls) - finite(left.llm_calls)
-      ))
-    : [], [baseWindowStats]);
   const allModelEntries = useMemo(() => {
     if (!windowStats) return [];
     const buckets: Record<string, UsageModelStats | UsageProviderModelStats> =
@@ -749,6 +671,48 @@ export function AdminUsageAnalytics({
     }
   };
 
+  // The shell renders the page title and subject picker; the export/refresh
+  // actions are published there too instead of rebuilding a page header card.
+  const exportStats = windowKey === 'custom' && customStats ? customStats : stats;
+  const canExport = Boolean(exportStats);
+  const unpricedModelCount = allModelEntries
+    .filter(([, item]) => !(item as UsageProviderModelStats).currency)
+    .length;
+  // Kept in a ref so the published chrome does not change on every render.
+  const exportSnapshot = useRef({ stats: exportStats, daily, scope: scopeKey, windowKey, windowStats });
+  exportSnapshot.current = { stats: exportStats, daily, scope: scopeKey, windowKey, windowStats };
+  const refreshSnapshot = useRef(reloadAnalytics);
+  refreshSnapshot.current = reloadAnalytics;
+  const chromeActions = useMemo(() => (
+    <div className="usage-analytics-actions usage-topbar-actions">
+      <button
+        type="button"
+        disabled={!canExport}
+        onClick={() => {
+          const snapshot = exportSnapshot.current;
+          if (snapshot.stats) exportCsv(snapshot.stats, snapshot.daily, snapshot.scope, snapshot.windowStats);
+        }}
+      ><Download size={14} />CSV</button>
+      <button
+        type="button"
+        disabled={!canExport}
+        onClick={() => {
+          const snapshot = exportSnapshot.current;
+          if (snapshot.stats) exportJson(snapshot.stats, snapshot.scope, snapshot.windowKey, snapshot.windowStats, snapshot.daily);
+        }}
+      ><FileJson size={14} />JSON</button>
+      <button
+        type="button"
+        className="icon-btn"
+        onClick={() => void refreshSnapshot.current()}
+        disabled={loading || rangeLoading}
+        title={t('刷新运行分析')}
+        aria-label={t('刷新运行分析')}
+      ><RefreshCw size={15} /></button>
+    </div>
+  ), [canExport, loading, rangeLoading, language]);
+  usePageChrome({ subject: subjectPicker, actions: chromeActions }, [subjectPicker, chromeActions]);
+
   if (loading && !stats) return <div className="state-box"><span className="state-pulse" aria-hidden="true"><i /><i /><i /></span><span>{t('正在读取运行分析…')}</span></div>;
   if (error && !stats) return <div className="state-box error" role="alert"><TriangleAlert size={17} /><span>{error}</span></div>;
   if (!stats || !baseWindowStats || !windowStats) return <div className="state-box error" role="alert"><TriangleAlert size={17} /><span>{t('运行分析暂不可用')}</span></div>;
@@ -758,7 +722,6 @@ export function AdminUsageAnalytics({
   const exactCalls = finite(windowStats.exact_calls);
   const estimatedCalls = finite(windowStats.estimated_calls);
   const untrackedCalls = finite(windowStats.untracked_calls);
-  const attention = attentionItems(windowStats);
   const reportStats = windowKey === 'custom' && customStats ? customStats : stats;
   const generatedAt = reportStats.generated_at
     ? formatDateTime(reportStats.generated_at, language === 'zh' ? 'zh-CN' : 'en-US')
@@ -777,11 +740,6 @@ export function AdminUsageAnalytics({
     ? `${previousRangeLabel} · ${comparison.detail}`
     : comparison.detail;
   const reportDate = latestReportDate(stats);
-  const exportDaily = daily;
-  const scopeLabel = scopeKey === 'all'
-    ? t('全部职责')
-    : t(USAGE_SCOPE_LABELS[scopeKey] || scopeKey);
-  const baseTotalTokens = finite(baseWindowStats.total_tokens);
   const compressionTriggers = windowStats.memory_compression_triggers || {
     automatic: 0,
     admin: 0,
@@ -812,50 +770,7 @@ export function AdminUsageAnalytics({
     : allBubbleScopes.filter(([name]) => name === scopeKey);
 
   return <div className="page-stack usage-analytics-page">
-    {subjectBar}
-    <section className="admin-panel usage-analytics-hero">
-      <header>
-        <div>
-          <p className="eyebrow">{t('运行分析')}</p>
-          <h2>{t('资源消耗与执行结果')}</h2>
-          <p>{t('本地脱敏聚合，不等同于 Provider 账单或结果质量评价。')}</p>
-        </div>
-        <div className="usage-analytics-actions">
-          <button type="button" onClick={() => exportCsv(reportStats, exportDaily, scopeKey, windowStats)}><Download size={14} />CSV</button>
-          <button type="button" onClick={() => exportJson(reportStats, scopeKey, windowKey, windowStats, exportDaily)}><FileJson size={14} />JSON</button>
-          <button type="button" className="icon-btn" onClick={() => void reloadAnalytics()} disabled={loading || rangeLoading} title={t('刷新运行分析')} aria-label={t('刷新运行分析')}><RefreshCw size={15} /></button>
-        </div>
-      </header>
-      <div className="usage-analytics-toolbar">
-        <div className="usage-analytics-windows" aria-label={t('统计窗口')}>
-          {ADMIN_USAGE_WINDOWS.map(item => <button
-            type="button"
-            className={windowKey === item.key ? 'active' : ''}
-            aria-pressed={windowKey === item.key}
-            onClick={() => {
-              setWindowKey(item.key);
-              setRangePickerOpen(false);
-              setRangeError('');
-            }}
-            key={item.key}
-          >{t(item.label)}</button>)}
-          <button
-            type="button"
-            className={windowKey === 'custom' || rangePickerOpen ? 'active' : ''}
-            aria-pressed={windowKey === 'custom'}
-            aria-expanded={rangePickerOpen}
-            onClick={toggleRangePicker}
-          ><CalendarRange size={12} />{t('自定义')}</button>
-        </div>
-        <div className="usage-window-context">
-          {windowKey === 'custom' && rangeLabel && <span>{t('所选范围')} <b>{rangeLabel}</b></span>}
-          {subjectLabel && <span>{t('统计对象')} <b>{subjectLabel}</b></span>}
-          <span>{t('职责')} <b>{scopeLabel}</b></span>
-          <span title={comparisonDetail}>{t('较上一周期')} <b>{comparison.label}</b></span>
-          <span>{t('缓存 Token 占比')} <b>{formatCacheRate(windowStats.cache_rate)}</b></span>
-          <span>{t('压缩精确统计自')} <b>{compressionTrackingSince}</b></span>
-        </div>
-      </div>
+    <section className="usage-filter-bar">
       <div className="usage-scope-filter">
         <span>{t('职责范围')}</span>
         <FilterBar
@@ -867,7 +782,7 @@ export function AdminUsageAnalytics({
             { value: 'all', label: t('全部') },
             ...scopeOptions.map(name => ({
               value: name,
-              label: <><i className={usageScopeClassName(name)} />{t(USAGE_SCOPE_LABELS[name] || name)}</>,
+              label: t(USAGE_SCOPE_LABELS[name] || name),
             })),
           ]}
           onChange={name => {
@@ -875,159 +790,186 @@ export function AdminUsageAnalytics({
             setSelectedIntradayStart('');
           }}
         />
-        <small>{t('指标、趋势、模型与执行明细会一起切换')}</small>
       </div>
-      {rangePickerOpen && <form className="usage-date-range" onSubmit={applySelectedRange}>
-        <div className="usage-date-range-mode" role="group" aria-label={t('日期选择方式')}>
-          <button type="button" className={dateSelectionMode === 'single' ? 'active' : ''} aria-pressed={dateSelectionMode === 'single'} onClick={() => selectDateMode('single')}>{t('单日')}</button>
-          <button type="button" className={dateSelectionMode === 'range' ? 'active' : ''} aria-pressed={dateSelectionMode === 'range'} onClick={() => selectDateMode('range')}>{t('日期区间')}</button>
-        </div>
-        <div className={`usage-date-range-fields ${dateSelectionMode}`}>
-          <label><span>{t(dateSelectionMode === 'single' ? '日期' : '开始日期')}</span><input
-            type="date"
-            required
-            min={stats.tracking_since || undefined}
-            max={reportDate}
-            value={rangeStart}
-            onInput={event => {
-              setRangeStart(event.currentTarget.value);
-              if (dateSelectionMode === 'single') setRangeEnd(event.currentTarget.value);
-              setRangeError('');
-            }}
-          /></label>
-          {dateSelectionMode === 'range' && <label><span>{t('结束日期')}</span><input
-            type="date"
-            required
-            min={rangeStart || stats.tracking_since || undefined}
-            max={reportDate}
-            value={rangeEnd}
-            onInput={event => {
-              setRangeEnd(event.currentTarget.value);
-              setRangeError('');
-            }}
-          /></label>}
-        </div>
-        <div className="usage-date-range-actions">
-          <button type="submit" className="primary" disabled={rangeLoading}>{rangeLoading ? t('正在读取…') : t('应用')}</button>
-          <button type="button" className="ghost" onClick={() => {
+      <div className="usage-filter-meta">
+        {windowKey === 'custom' && rangeLabel && <span className="usage-filter-range">{t('所选范围')} <b>{rangeLabel}</b></span>}
+        <span className="usage-filter-stat" title={comparisonDetail}>{t('较上一周期')} <b>{comparison.label}</b></span>
+        <span className="usage-filter-sep" aria-hidden="true">·</span>
+        <span className="usage-filter-stat">{t('缓存 Token 占比')} <b>{formatCacheRate(windowStats.cache_rate)}</b></span>
+      </div>
+      <div className="usage-analytics-windows" role="group" aria-label={t('统计窗口')}>
+        {ADMIN_USAGE_WINDOWS.map(item => <button
+          type="button"
+          className={windowKey === item.key ? 'active' : ''}
+          aria-pressed={windowKey === item.key}
+          onClick={() => {
+            setWindowKey(item.key);
             setRangePickerOpen(false);
             setRangeError('');
-          }}><X size={12} />{t('取消')}</button>
-        </div>
-        {rangeError && <span className="usage-date-range-error" role="alert"><TriangleAlert size={13} />{rangeError}</span>}
-      </form>}
-      <div className="usage-analytics-metrics">
-        <MetricCard label={t('总 Token')} value={formatTokenUnits(totalTokens)} detail={finite(windowStats.reasoning_tokens) > 0
+          }}
+          key={item.key}
+        >{t(item.label)}</button>)}
+        <button
+          type="button"
+          className={windowKey === 'custom' || rangePickerOpen ? 'active' : ''}
+          aria-pressed={windowKey === 'custom'}
+          aria-expanded={rangePickerOpen}
+          onClick={toggleRangePicker}
+        ><CalendarRange size={12} />{t('自定义')}</button>
+      </div>
+    </section>
+    {rangePickerOpen && <form className="usage-date-range" onSubmit={applySelectedRange}>
+      <div className="usage-date-range-mode" role="group" aria-label={t('日期选择方式')}>
+        <button type="button" className={dateSelectionMode === 'single' ? 'active' : ''} aria-pressed={dateSelectionMode === 'single'} onClick={() => selectDateMode('single')}>{t('单日')}</button>
+        <button type="button" className={dateSelectionMode === 'range' ? 'active' : ''} aria-pressed={dateSelectionMode === 'range'} onClick={() => selectDateMode('range')}>{t('日期区间')}</button>
+      </div>
+      <div className={`usage-date-range-fields ${dateSelectionMode}`}>
+        <label><span>{t(dateSelectionMode === 'single' ? '日期' : '开始日期')}</span><input
+          type="date"
+          required
+          min={stats.tracking_since || undefined}
+          max={reportDate}
+          value={rangeStart}
+          onInput={event => {
+            setRangeStart(event.currentTarget.value);
+            if (dateSelectionMode === 'single') setRangeEnd(event.currentTarget.value);
+            setRangeError('');
+          }}
+        /></label>
+        {dateSelectionMode === 'range' && <label><span>{t('结束日期')}</span><input
+          type="date"
+          required
+          min={rangeStart || stats.tracking_since || undefined}
+          max={reportDate}
+          value={rangeEnd}
+          onInput={event => {
+            setRangeEnd(event.currentTarget.value);
+            setRangeError('');
+          }}
+        /></label>}
+      </div>
+      <div className="usage-date-range-actions">
+        <Button type="submit" variant="primary" size="sm" disabled={rangeLoading}>{rangeLoading ? t('正在读取…') : t('应用')}</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => {
+          setRangePickerOpen(false);
+          setRangeError('');
+        }}><X size={12} />{t('取消')}</Button>
+      </div>
+      {rangeError && <span className="usage-date-range-error" role="alert"><TriangleAlert size={13} />{rangeError}</span>}
+    </form>}
+    <div className="usage-analytics-metrics">
+      <MetricCard
+        label={t('总 Token')}
+        value={formatTokenUnits(totalTokens)}
+        detail={finite(windowStats.reasoning_tokens) > 0
           ? t('输入 {{input}} / 输出 {{output}} / 思考 {{reasoning}}', {
             input: formatTokenUnits(windowStats.input_tokens),
             output: formatTokenUnits(windowStats.output_tokens),
             reasoning: formatTokenUnits(windowStats.reasoning_tokens),
           })
-          : t('输入 {{input}} / 输出 {{output}}', { input: formatTokenUnits(windowStats.input_tokens), output: formatTokenUnits(windowStats.output_tokens) })} icon={Database} featured />
-        <MetricCard label={t('预估消费')} value={<CurrencyCostSummary costs={windowStats.estimated_costs} language={language} limit={1} />} detail={t('本地估算 · 定价覆盖率 {{coverage}} · {{count}} Token 未定价', {
-          coverage: formatCacheRate(windowStats.pricing_coverage),
-          count: formatTokenUnits(windowStats.unpriced_tokens),
-        })} icon={CircleDollarSign} compactValue featured actionHref={pricingHref} actionLabel={t('管理定价')} />
-        <MetricCard label={t('模型调用')} value={formatCount(llmCalls)} detail={finite(windowStats.avg_reasoning_tokens_per_call) > 0
+          : t('输入 {{input}} / 输出 {{output}}', {
+            input: formatTokenUnits(windowStats.input_tokens),
+            output: formatTokenUnits(windowStats.output_tokens),
+          })}
+      />
+      <MetricCard
+        label={t('预估消费')}
+        value={<CurrencyCostSummary costs={windowStats.estimated_costs} language={language} limit={1} />}
+        detail={<>
+          {t('定价覆盖 {{rate}} · {{count}} 未定价 Token', {
+            rate: formatCacheRate(windowStats.pricing_coverage),
+            count: formatTokenUnits(windowStats.unpriced_tokens),
+          })}
+          <a className="usage-metric-link" href={pricingHref}>{t('管理定价')}<ArrowUpRight size={11} /></a>
+        </>}
+      />
+      <MetricCard
+        label={t('模型调用')}
+        value={formatCount(llmCalls)}
+        detail={finite(windowStats.avg_reasoning_tokens_per_call) > 0
           ? t('单次平均 {{count}} Token · 思考 {{thinking}} Token/次', {
             count: formatOptionalTokenUnits(windowStats.avg_tokens_per_call),
             thinking: formatOptionalTokenUnits(windowStats.avg_reasoning_tokens_per_call),
           })
-          : t('单次平均 {{count}} Token', { count: formatOptionalTokenUnits(windowStats.avg_tokens_per_call) })} icon={Bot} />
-        <MetricCard label={t('缓存 Token')} value={formatTokenUnits(windowStats.cached_tokens)} detail={t('命中率 {{rate}}', { rate: formatCacheRate(windowStats.cache_rate) })} icon={Activity} />
-        <MetricCard label={t('工具执行')} value={formatCount(windowStats.tool_calls)} detail={t('{{success}} 成功 · {{errors}} 错误 · {{pending}} 未结算', {
+          : t('单次平均 {{count}} Token', { count: formatOptionalTokenUnits(windowStats.avg_tokens_per_call) })}
+      />
+      <MetricCard
+        label={t('缓存 Token')}
+        value={formatTokenUnits(windowStats.cached_tokens)}
+        detail={t('命中率 {{rate}}', { rate: formatCacheRate(windowStats.cache_rate) })}
+      />
+      <MetricCard
+        label={t('工具执行')}
+        value={formatCount(windowStats.tool_calls)}
+        detail={t('{{success}} 成功 · {{errors}} 错误 · {{pending}} 未结算', {
           success: formatCount(windowStats.tool_successes),
           errors: formatCount(windowStats.tool_errors),
           pending: formatCount(windowStats.tool_incomplete),
-        })} icon={Hammer} tone="tool" />
-        <MetricCard label={t('技能加载')} value={formatCount(finite(windowStats.skill_load_attempts) + finite(windowStats.automatic_skill_loads))} detail={t('{{explicit}} 显式 · {{automatic}} 自动 · {{errors}} 失败', {
+        })}
+      />
+      <MetricCard
+        label={t('技能加载')}
+        value={formatCount(finite(windowStats.skill_load_attempts) + finite(windowStats.automatic_skill_loads))}
+        detail={t('{{explicit}} 显式 · {{automatic}} 自动 · {{errors}} 失败', {
           explicit: formatCount(windowStats.skill_load_attempts),
           automatic: formatCount(windowStats.automatic_skill_loads),
           errors: formatCount(windowStats.skill_load_errors),
-        })} icon={Sparkles} tone="skill" />
-        <MetricCard label={t('自主执行')} value={formatCount(windowStats.bubble_runs)} detail={t('{{done}} 完成 · {{errors}} 错误 · {{timeouts}} 超时', {
+        })}
+      />
+      <MetricCard
+        label={t('自主执行')}
+        value={formatCount(windowStats.bubble_runs)}
+        detail={t('{{done}} 完成 · {{errors}} 错误 · {{timeouts}} 超时', {
           done: formatCount(windowStats.bubble_done),
           errors: formatCount(windowStats.bubble_errors),
           timeouts: formatCount(windowStats.bubble_timeouts),
-        })} icon={Orbit} tone="autonomy" />
-        <MetricCard
-          label={t('记忆压缩')}
-          value={formatCount(windowStats.memory_compressions)}
-          detail={finite(windowStats.memory_compression_reasoning_tokens) > 0
-            ? t('{{messages}} 条消息 · 摘要 {{content}} · 思考 {{reasoning}}（均 {{avg}}/次）', {
-              messages: formatCount(windowStats.messages_compressed),
-              content: formatTokenUnits(windowStats.memory_compression_content_output_tokens),
-              reasoning: formatTokenUnits(windowStats.memory_compression_reasoning_tokens),
-              avg: formatOptionalTokenUnits(windowStats.avg_memory_compression_reasoning_tokens),
-            })
-            : t('{{messages}} 条消息 · {{tokens}} Token', {
-              messages: formatCount(windowStats.messages_compressed),
-              tokens: formatTokenUnits(windowStats.memory_compression_total_tokens),
-            })}
-          icon={Minimize2}
-          tone="memory"
-          onActivate={() => onOpenLogs('', '', 'memory_compression')}
-          actionLabel={compressionActionLabel}
-        />
+        })}
+      />
+      <MetricCard
+        label={t('记忆压缩')}
+        value={formatCount(windowStats.memory_compressions)}
+        detail={finite(windowStats.memory_compression_reasoning_tokens) > 0
+          ? t('{{messages}} 条消息 · 摘要 {{content}} · 思考 {{reasoning}}（均 {{avg}}/次）', {
+            messages: formatCount(windowStats.messages_compressed),
+            content: formatTokenUnits(windowStats.memory_compression_content_output_tokens),
+            reasoning: formatTokenUnits(windowStats.memory_compression_reasoning_tokens),
+            avg: formatOptionalTokenUnits(windowStats.avg_memory_compression_reasoning_tokens),
+          })
+          : t('{{messages}} 条消息 · {{tokens}} Token', {
+            messages: formatCount(windowStats.messages_compressed),
+            tokens: formatTokenUnits(windowStats.memory_compression_total_tokens),
+          })}
+        onActivate={() => onOpenLogs('', '', 'memory_compression')}
+        actionLabel={compressionActionLabel}
+      />
+    </div>
+    <section className="usage-quality">
+      <span className="usage-quality-label">{t('数据可信度')}</span>
+      <div className="usage-quality-track" aria-hidden="true">
+        <i style={{ '--w': clampPercent(llmCalls ? exactCalls / llmCalls * 100 : 0) } as CSSProperties} />
       </div>
-      <div className="usage-quality">
-        <div className="usage-quality-copy">
-          <span>{t('数据可信度')}</span>
-          <strong>{llmCalls ? t('{{exact}} 精确 · {{estimated}} 估算 · {{unknown}} 未追踪', {
-            exact: formatCount(exactCalls),
-            estimated: formatCount(estimatedCalls),
-            unknown: formatCount(untrackedCalls),
-          }) : t('暂无模型调用')}</strong>
-        </div>
-        <div className="usage-quality-track" aria-hidden="true">
-          <i className="exact" style={{ '--w': clampPercent(llmCalls ? exactCalls / llmCalls * 100 : 0) } as CSSProperties} />
-          <i className="estimated" style={{ '--w': clampPercent(llmCalls ? estimatedCalls / llmCalls * 100 : 0) } as CSSProperties} />
-          <i className="unknown" style={{ '--w': clampPercent(llmCalls ? untrackedCalls / llmCalls * 100 : 100) } as CSSProperties} />
-        </div>
-        <div className="usage-quality-legend">
-          <span><i className="exact" />{t('精确')} {formatCacheRate(windowStats.exact_coverage)}</span>
-          <span><i className="estimated" />{t('本地估算')} {formatCacheRate(llmCalls ? estimatedCalls / llmCalls : null)}</span>
-          <span><i className="unknown" />{t('未追踪')} {formatCacheRate(llmCalls ? untrackedCalls / llmCalls : null)}</span>
-        </div>
-      </div>
-      <div className={`usage-attention${attention.length ? '' : ' clear'}`} aria-label={attention.length ? t('需关注') : t('暂无异常')}>
-        <header>{attention.length ? <CircleAlert size={15} /> : <CheckCircle2 size={15} />}<span>{attention.length ? t('需关注') : t('暂无异常')}</span>{attention.length > 0 && <b>{attention.length}</b>}</header>
-        {attention.length > 0 && <div>{attention.map(item => <article className={item.tone} key={item.title}>
-          <strong>{item.title}</strong><small>{item.detail}</small>
-        </article>)}</div>}
+      <span className="usage-quality-legend">{llmCalls ? t('{{exact}} 精确 · {{estimated}} 估算 · {{unknown}} 未追踪', {
+        exact: formatCount(exactCalls),
+        estimated: formatCount(estimatedCalls),
+        unknown: formatCount(untrackedCalls),
+      }) : t('暂无模型调用')}</span>
+      <div className="usage-confidence-alerts">
+        {unpricedModelCount > 0 && <a className="hub-pill" data-tone="warning" href={pricingHref}>
+          <i />{t('定价覆盖 {{count}} 项未定价', { count: formatCount(unpricedModelCount) })}
+        </a>}
+        {finite(windowStats.tool_errors) > 0 && <button type="button" className="hub-pill" data-tone="danger" onClick={() => onOpenLogs('', '', 'tool_result')}>
+          <i />{t('{{count}} 次工具错误', { count: formatCount(windowStats.tool_errors) })}
+        </button>}
+        {finite(windowStats.bubble_timeouts) > 0 && <button type="button" className="hub-pill" data-tone="warning" onClick={() => onOpenLogs()}>
+          <i />{t('{{count}} 次自主超时', { count: formatCount(windowStats.bubble_timeouts) })}
+        </button>}
+        {unpricedModelCount === 0 && finite(windowStats.tool_errors) === 0 && finite(windowStats.bubble_timeouts) === 0 && <span className="hub-pill" data-tone="success">
+          <i />{t('暂无异常')}
+        </span>}
       </div>
     </section>
 
-    {activeSubjects.length > 0 && <section className="admin-panel usage-subjects-panel">
-      <header><div><h2>{t('主体分布')}</h2><p>{t('主线与精灵的分账户统计，点击切换到对应视角')}</p></div><b>{activeSubjects.length}</b></header>
-      <div className="usage-subject-cards">{activeSubjects.map(({ item, metrics: win }) => {
-        const share = totalTokens > 0 ? finite(win.total_tokens) / totalTokens : 0;
-        const active = activeSubjectId === (item.kind === 'main' ? 'main' : item.sprite_id || item.id);
-        return <button
-          type="button"
-          className={active ? 'active' : ''}
-          aria-pressed={active}
-          onClick={() => onSwitchSubject?.(item.kind === 'main' ? 'main' : item.sprite_id || item.id)}
-          key={item.id}
-        >
-          {item.kind === 'main' ? <Activity size={14} /> : <Bot size={14} />}
-          <span className="usage-subject-title">
-            <span>{item.name}</span>
-            {item.status !== 'active' && <em className="usage-subject-status">{t(item.status === 'archived' ? '已归档' : '休眠')}</em>}
-          </span>
-          <strong>{formatTokenUnits(win.total_tokens)}</strong>
-          <small>{t('{{cost}} 本地估算 · {{calls}} 次调用 · {{tools}} 次工具 · {{bubbles}} 次自主执行', {
-            cost: formatCostSummary(win.estimated_costs, language),
-            calls: formatCount(win.llm_calls),
-            tools: formatCount(win.tool_calls),
-            bubbles: formatCount(win.bubble_runs),
-          })}</small>
-          <div className="usage-source-track" aria-hidden="true"><span style={{ '--w': clampPercent(share * 100) } as CSSProperties} /></div>
-        </button>;
-      })}</div>
-    </section>}
-
-    <div className={`usage-resource-dashboard${intraday.length > 0 ? ' intraday' : ''}`}>
+    <div className={`usage-dashboard${activeSubjects.length ? '' : ' single'}`}>
       {intraday.length > 0 && selectedIntraday ? <IntradayTrend
         items={intraday}
         selected={selectedIntraday}
@@ -1039,7 +981,7 @@ export function AdminUsageAnalytics({
         onOpenLogs={onOpenLogs}
       /> : <section className="admin-panel usage-trend-panel">
       <header>
-        <div><h2>{t('{{days}} 日趋势', { days: visibleDaily.length })}</h2><p>{metricCurrency(activeTrendMetric) ? t('按本地日期汇总当前价格估算') : t('按本地日期汇总输入与输出 Token')}</p></div>
+        <div><h2>{t('{{days}} 日趋势', { days: visibleDaily.length })}</h2></div>
         <div className="usage-trend-head-meta">
           {peakDaily && <span>{t('峰值')} <b>{formatTrendValue(trendValue(peakDaily, activeTrendMetric), activeTrendMetric, language)}</b> · {peakDaily.date.slice(5).replace('-', '/')}</span>}
           <TrendMetricToggle currencies={currencies} metric={activeTrendMetric} onChange={setTrendMetric} />
@@ -1063,21 +1005,60 @@ export function AdminUsageAnalytics({
           return <article aria-label={currency
             ? t('{{date}}：本地估算 {{cost}}', { date: item.date, cost: formatTrendValue(total, activeTrendMetric, language) })
             : t('{{date}}：输入 {{input}}，输出 {{output}}', { date: item.date, input: formatCount(input), output: formatCount(output) })} key={item.date}>
-            <b>{formatTrendValue(total, activeTrendMetric, language)}</b>
-            <div className="usage-trend-column"><div className="usage-trend-stack" style={{ '--h': clampPercent((total / maxDailyValue) * 100) } as CSSProperties}>
-              {currency ? total > 0 && <i className="cost" style={{ flexGrow: total }} /> : <>
-                {input > 0 && <i className="input" style={{ flexGrow: input }} />}
-                {output > 0 && <i className="output" style={{ flexGrow: output }} />}
-              </>}
-            </div></div>
+            <div className="usage-trend-column" style={{ '--h': clampPercent((total / maxDailyValue) * 100) } as CSSProperties}>
+              <b>{formatTrendValue(total, activeTrendMetric, language)}</b>
+              <div className="usage-trend-stack">
+                {currency ? total > 0 && <i className="cost" style={{ flexGrow: total }} /> : <>
+                  {input > 0 && <i className="input" style={{ flexGrow: input }} />}
+                  {output > 0 && <i className="output" style={{ flexGrow: output }} />}
+                </>}
+              </div>
+            </div>
             <span>{showLabel ? item.date.slice(5).replace('-', '/') : ''}</span>
           </article>;
         })}
       </div>
       </section>}
 
+      {activeSubjects.length > 0 && <section className="admin-panel usage-subjects-panel">
+        <header><div><h2>{t('主体分布')}</h2></div></header>
+        <div className="usage-subject-cards">{activeSubjects.map(({ item, metrics: win }) => {
+          const share = totalTokens > 0 ? finite(win.total_tokens) / totalTokens : 0;
+          const active = activeSubjectId === (item.kind === 'main' ? 'main' : item.sprite_id || item.id);
+          return <button
+            type="button"
+            className={active ? 'active' : ''}
+            aria-pressed={active}
+            data-kind={item.kind}
+            onClick={() => onSwitchSubject?.(item.kind === 'main' ? 'main' : item.sprite_id || item.id)}
+            key={item.id}
+          >
+            <span className="usage-subject-head">
+              <span className="usage-subject-title">
+                <span>{t(item.kind === 'main' ? '主线' : '精灵')} · {item.name}</span>
+                {item.status !== 'active' && <em className="usage-subject-status">（{t(item.status === 'archived' ? '已归档' : '休眠')}）</em>}
+              </span>
+              <span className="usage-subject-value">{formatTokenUnits(win.total_tokens)}<small>({formatCacheRate(share)})</small></span>
+            </span>
+            <div className="usage-source-track" aria-hidden="true"><span style={{ '--w': clampPercent(share * 100) } as CSSProperties} /></div>
+            <small className="usage-subject-meta">{t('{{cost}} 本地估算 · {{calls}} 次调用 · {{tools}} 次工具 · {{bubbles}} 次自主执行', {
+              cost: formatCostSummary(win.estimated_costs, language),
+              calls: formatCount(win.llm_calls),
+              tools: formatCount(win.tool_calls),
+              bubbles: formatCount(win.bubble_runs),
+            })}</small>
+          </button>;
+        })}</div>
+      </section>}
+
       <section className="admin-panel usage-model-table-panel">
-        <header><div><h2 id={modelTableTitle}>{t('模型与 Provider')}</h2><p>{t('资源消耗驱动，按当前窗口 Token 排序')}</p></div><div className="usage-panel-actions"><b>{allModelEntries.length}</b><DetailToggle expanded={expandedModels} label={t('模型与 Provider')} total={allModelEntries.length} onToggle={() => setExpandedModels(value => !value)} /></div></header>
+        <header>
+          <div><h2 id={modelTableTitle}>{t('模型与 Provider')}</h2></div>
+          <div className="usage-panel-actions">
+            <span className="usage-panel-note">{t('资源消耗驱动，按当前窗口 Token 排序')}</span>
+            <DetailToggle expanded={expandedModels} label={t('模型与 Provider')} total={allModelEntries.length} onToggle={() => setExpandedModels(value => !value)} />
+          </div>
+        </header>
         <DataTable
           labelledBy={modelTableTitle}
           className="usage-model-table"
@@ -1089,19 +1070,21 @@ export function AdminUsageAnalytics({
             {
               id: 'model',
               header: t('模型'),
-              cell: ([key, item]) => usageModelLabel(key, item),
-              cellProps: ([key, item]) => ({ title: usageModelLabel(key, item) }),
+              cell: ([key, item]) => {
+                const scoped = item as UsageProviderModelStats;
+                return scoped.provider && scoped.model ? `${scoped.provider} / ${scoped.model}` : usageModelLabel(key, item);
+              },
+              cellProps: ([key, item]) => {
+                const scoped = item as UsageProviderModelStats;
+                return { title: scoped.provider && scoped.model ? `${scoped.provider} / ${scoped.model}` : usageModelLabel(key, item) };
+              },
             },
             { id: 'calls', header: t('调用'), cell: ([, item]) => formatCount(item.llm_calls) },
             {
               id: 'tokens',
               header: 'Token',
               sort: 'descending',
-              cellProps: () => ({ className: 'usage-model-token' }),
-              cell: ([, item]) => <>
-                <span>{formatTokenUnits(item.total_tokens)}</span>
-                <i aria-hidden="true" style={{ '--w': clampPercent(totalTokens ? totalFromModelStats(item) / totalTokens * 100 : 0) } as CSSProperties} />
-              </>,
+              cell: ([, item]) => formatTokenUnits(item.total_tokens),
             },
             {
               id: 'cost',
@@ -1130,35 +1113,6 @@ export function AdminUsageAnalytics({
             { id: 'exactCoverage', header: t('精确'), cell: ([, item]) => formatCacheRate(item.exact_coverage) },
           ]}
         />
-      </section>
-
-      <section className="admin-panel usage-source-panel">
-        <header><div><h2>{t('职责来源')}</h2><p>{t('点击职责切换统计，并直接查看缓存率')}</p></div><b>{sourceEntries.length}</b></header>
-        <div className="usage-source-cards">{sourceEntries.length ? sourceEntries.map(([name, item]) => {
-          const share = baseTotalTokens > 0 ? finite(item.total_tokens) / baseTotalTokens : 0;
-          return <button
-            type="button"
-            className={scopeKey === name ? 'active' : ''}
-            aria-pressed={scopeKey === name}
-            onClick={() => {
-              setScopeKey(name);
-              setSelectedIntradayStart('');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            key={name}
-          >
-            <i className={usageScopeClassName(name)} />
-            <span>{t(USAGE_SCOPE_LABELS[name] || name)}</span>
-            <strong>{formatTokenUnits(item.total_tokens)}</strong>
-            <small>{t('{{cost}} 本地估算 · {{share}} 占比 · {{calls}} 次调用 · 缓存 {{cache}}', {
-              cost: formatCostSummary(item.estimated_costs, language),
-              share: formatCacheRate(share),
-              calls: formatCount(item.llm_calls),
-              cache: formatCacheRate(item.cache_rate),
-            })}</small>
-            <div className="usage-source-track" aria-hidden="true"><span style={{ '--w': clampPercent(share * 100) } as CSSProperties} /></div>
-          </button>;
-        }) : <p>{t('尚无来源用量')}</p>}</div>
       </section>
     </div>
 

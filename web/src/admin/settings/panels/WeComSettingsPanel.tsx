@@ -57,8 +57,8 @@ export function WeComSettingsPanel({
 
   return <div className="telegram-settings">
     <section className="telegram-overview">
-      <div><RadioTower size={23} /><span><small>{t('企业微信 Bot 信道')}</small><b>{entries.length ? t('{{count}} 个 Bot 实例', { count: entries.length }) : t('尚未配置 Bot')}</b><p>{t('每个实例独立保存 Bot ID、Secret 与长连接地址，建立一条独立的 WebSocket 连接。')}</p></span></div>
-      <em>{t('保存后立即重配')}</em>
+      <div><RadioTower size={20} /><span><b>{entries.length ? t('{{count}} 个 Bot 实例', { count: entries.length }) : t('尚未配置 Bot')}</b></span></div>
+      <span className="hub-tag" data-tone="accent">{t('保存后立即重配')}</span>
     </section>
 
     <section className="telegram-add">

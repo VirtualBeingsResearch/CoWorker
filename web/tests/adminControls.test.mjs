@@ -13,7 +13,7 @@ test('first-run form retains a submit button and non-submitting catalog discover
 
 test('pinned memory creation retains required fields and native form submission', async () => {
   const memory = await read('AdminMemoryPage');
-  const pinForm = memory.match(/<form className="pin-compose" onSubmit=\{addPin\}>([\s\S]*?)<\/form>/)?.[1];
+  const pinForm = memory.match(/<form className="hub-pin-form" onSubmit=\{addPin\}>([\s\S]*?)<\/form>/)?.[1];
   assert.ok(pinForm);
   assert.match(pinForm, /<Input\s+required\b/);
   assert.match(pinForm, /<Textarea\s+required\b/);

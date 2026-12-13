@@ -1,14 +1,15 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
-import { useState, useRef, useEffect, useId, ClipboardEvent as ReactClipboardEvent } from 'react';
-import { Plus, RefreshCw, Pencil, Trash2, ListTodo, Check, CalendarDays, X, Clock3, ChevronRight, ChevronLeft, Orbit, ExternalLink } from 'lucide-react';
+import { useCallback, useState, useRef, useEffect, useId, useMemo, ClipboardEvent as ReactClipboardEvent } from 'react';
+import { Plus, RefreshCw, Pencil, Trash2, ListTodo, Check, CalendarDays, X, Clock3, ChevronRight, ChevronLeft, Orbit, ExternalLink, Search } from 'lucide-react';
 import { Button, CodeSurface, Input, Textarea, type SelectOption, Select } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
 import { t, tr, useAdminI18n } from '../i18n/admin';
 import { loadInteractionHistoryPage } from './interactionHistory';
 import { shouldShowInteractionContextAction } from './interactionNavigation';
 import { TriggerPanel } from './TriggerPanel';
-import { useAdminSubject, SubjectBar, withSpriteQuery } from './SubjectBar';
-import { useUrlTab, TabBar, useLoad, api, Loading, Panel, Empty, Field } from './primitives';
+import { useAdminSubject, SubjectPill, SubjectContextBar, withSpriteQuery } from './SubjectBar';
+import { HubTabs, usePageChrome } from './pageChrome';
+import { useUrlTab, useLoad, api, Loading, Panel, Empty, Field } from './primitives';
 import { toAbsoluteIso, toLocalDateTimeInput, formatDateTime, pastedLogTimeToInput, localDateTimeInputToIso, timestampMillis } from '../lib/dateTime';
 import { terminalText } from '../lib/terminalText';
 import { boundedLocationParam, safeLocationParam } from './adminPageParams';
@@ -41,6 +42,12 @@ function logTimeInputValue(value: string): string {
 
 const TASK_STATUS: Record<string, string> = { pending: '待处理', in_progress: '进行中', completed: '已完成' };
 
+const TASK_STATUS_TONE: Record<string, 'accent' | 'warning' | 'success' | 'neutral'> = {
+  in_progress: 'accent',
+  pending: 'warning',
+  completed: 'success',
+};
+
 const taskStatusOptions = (): SelectOption[] => Object.entries(TASK_STATUS).map(([value, label]) => ({ value, label: t(label) }));
 
 const HISTORY_LOG_EVENT_TYPES = [
@@ -59,29 +66,77 @@ export function Runtime({ hostName }: { hostName: string }) {
       ['log_start', 'log_end', 'log_type', 'log_seq', 'log_q', 'log_seq_start', 'log_seq_end', 'log_cursor'].forEach(key => url.searchParams.delete(key));
     }
   });
-  const isSprite = Boolean(subject.subjectId);
-  const activeTab = tab;
-  const tabItems = [{ id: 'tasks' as const, label: 'web.hub.task_board' }, { id: 'alarms' as const, label: '触发器' }, { id: 'logs' as const, label: 'web.hub.life_log' }];
-  return <div className="page-stack">
-    <SubjectBar subject={subject} extraLinks={subject.subjectId ? [
-      { href: `?section=memory&subject=${encodeURIComponent(subject.subjectId)}`, label: '记忆中心' },
-      { href: `?section=identity&subject=${encodeURIComponent(subject.subjectId)}`, label: '身份档案' },
-    ] : undefined} />
-    {!subject.unavailable && <>
-    <TabBar label="运行中心视图" value={activeTab} onChange={selectTab} items={tabItems} />
-    {activeTab === 'tasks' && <Tasks key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} />}
-    {activeTab === 'alarms' && <TriggerPanel key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} />}
-    {activeTab === 'logs' && <Logs key={subject.subjectId || 'main'} spriteId={subject.subjectId} />}
-    </>}
+  // `useUrlTab` returns a fresh setter every render; keep the published tab row stable
+  // so the shell chrome does not republish on every page render.
+  const selectTabRef = useRef(selectTab);
+  selectTabRef.current = selectTab;
+  const changeTab = useCallback((next: RuntimeTab) => selectTabRef.current(next), []);
+  const spriteStatus = subject.selectedSprite?.manifest.status || '';
+  const guard = useMemo(
+    () => (subject.subjectId ? <SubjectPill subject={subject} /> : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [subject.subjectId, subject.subjectName, spriteStatus],
+  );
+  const banner = useMemo(
+    () => (subject.subjectId ? <SubjectContextBar subject={subject} /> : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [subject.subjectId, subject.subjectName],
+  );
+  // The task board and trigger panels stay mounted so the shell tabs can show both
+  // counts; a report is keyed by subject so switching sprites never shows stale numbers.
+  const [counts, setCounts] = useState<{ subject: string; tasks?: number; alarms?: number }>(() => ({ subject: subject.subjectId }));
+  const reportCount = useCallback((kind: 'tasks' | 'alarms', value: number) => {
+    setCounts(current => ({
+      subject: subject.subjectId,
+      tasks: kind === 'tasks' ? value : current.subject === subject.subjectId ? current.tasks : undefined,
+      alarms: kind === 'alarms' ? value : current.subject === subject.subjectId ? current.alarms : undefined,
+    }));
+  }, [subject.subjectId]);
+  const reportTasks = useCallback((value: number) => reportCount('tasks', value), [reportCount]);
+  const reportAlarms = useCallback((value: number) => reportCount('alarms', value), [reportCount]);
+  const { language } = useAdminI18n();
+  const currentCounts = counts.subject === subject.subjectId ? counts : null;
+  const tabs = useMemo(() => <HubTabs<RuntimeTab>
+    label={t('运行中心视图')}
+    value={tab}
+    onChange={changeTab}
+    items={[
+      { id: 'tasks', label: tr('web.hub.task_board'), count: currentCounts?.tasks === undefined ? undefined : `(${currentCounts.tasks})` },
+      { id: 'alarms', label: t('触发器'), count: currentCounts?.alarms === undefined ? undefined : `(${currentCounts.alarms})` },
+      { id: 'logs', label: tr('web.hub.life_log') },
+    ]}
+  />, [tab, changeTab, currentCounts, language]);
+  usePageChrome({ tabs: subject.unavailable ? undefined : tabs, subject: guard, banner }, [tabs, guard, banner, subject.unavailable]);
+  return <div className="runtime-page">
+    {subject.unavailable
+      ? <p className="notice error" role="alert">{t('web.hub.sprite_unavailable')}</p>
+      : <>
+        <div className="runtime-tab-panel" hidden={tab !== 'tasks'}>
+          <Tasks key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} onCount={reportTasks} />
+        </div>
+        <div className="runtime-tab-panel" hidden={tab !== 'alarms'}>
+          <TriggerPanel key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} onCount={reportAlarms} />
+        </div>
+        {tab === 'logs' && <div className="runtime-tab-panel">
+          <Logs key={subject.subjectId || 'main'} spriteId={subject.subjectId} />
+        </div>}
+      </>}
   </div>;
 }
 
-function Tasks({ spriteId = '', archived = false }: { spriteId?: string; archived?: boolean }) {
+function Tasks({ spriteId = '', archived = false, onCount }: { spriteId?: string; archived?: boolean; onCount?: (count: number) => void }) {
   const { guards: guardComposition } = useCompositionGuard();
+  const { language } = useAdminI18n();
+  const dateLocale = language === 'zh' ? 'zh-CN' : 'en-US';
   const { data, error, loading, reload } = useLoad(() => api<Json>(withSpriteQuery('/api/admin/tasks', spriteId)), [spriteId]);
   const [draft, setDraft] = useState({ description: '', details: '' });
   const [filter, setFilter] = useState('active');
+  const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Json | null>(null);
+  const taskTotal = data?.tasks.length;
+  useEffect(() => {
+    if (typeof taskTotal === 'number') onCount?.(taskTotal);
+  }, [taskTotal, onCount]);
   const readOnly = Boolean(archived || data?.archived);
   const create = async () => {
     await api(withSpriteQuery('/api/admin/tasks', spriteId), { method: 'POST', body: JSON.stringify(draft) });
@@ -90,7 +145,14 @@ function Tasks({ spriteId = '', archived = false }: { spriteId?: string; archive
   };
   if (loading || !data) return <Loading error={error} />;
   const counts = data.tasks.reduce((acc: Json, task: Json) => ({ ...acc, [task.status]: (acc[task.status] || 0) + 1 }), {});
-  const visible = data.tasks.filter((task: Json) => filter === 'all' || (filter === 'active' ? task.status !== 'completed' : task.status === filter));
+  const needle = query.trim().toLocaleLowerCase();
+  const visible = data.tasks.filter((task: Json) => {
+    const byStatus = filter === 'all' || (filter === 'active' ? task.status !== 'completed' : task.status === filter);
+    if (!byStatus) return false;
+    if (!needle) return true;
+    return [task.description, task.details, task.id]
+      .some(value => String(value ?? '').toLocaleLowerCase().includes(needle));
+  });
   const saveEdit = async () => {
     if (!editing) return;
     await api(withSpriteQuery('/api/admin/tasks/' + editing.id, spriteId), { method: 'PATCH', body: JSON.stringify(editing) });
@@ -102,13 +164,54 @@ function Tasks({ spriteId = '', archived = false }: { spriteId?: string; archive
     ['completed', t('已完成 {{count}}', { count: counts.completed || 0 })],
     ['all', t('全部 {{count}}', { count: data.tasks.length })],
   ];
-  return <Panel title="任务板" note={spriteId ? '展示该精灵自己的任务板，与它的 task 工具实时共享。' : '任务说明与执行细节会和 Coworker 的 task 工具实时共享。'}>
-    {readOnly && <div className="notice"><span>{t('该精灵已归档：任务板为只读视图，唤醒后可继续增删改。')}</span></div>}
-    {!readOnly && <div className="task-compose"><Input aria-label={t('任务描述')} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && !guardComposition(event.nativeEvent) && draft.description.trim()) void create(); }} placeholder={t('要完成什么？')} /><Textarea aria-label={t('执行细节')} value={draft.details} onChange={event => setDraft({ ...draft, details: event.target.value })} placeholder={t('补充执行细节（可选）')} /><Button variant="primary" className="primary" disabled={!draft.description.trim()} onClick={() => void create()}><Plus size={15} />{t('添加任务')}</Button></div>}
-    <div className="list-toolbar"><div className="task-filters">{filters.map(([id, label]) => <button key={id} className={filter === id ? 'active' : ''} onClick={() => setFilter(id)}>{label}</button>)}</div><button className="icon-btn" onClick={() => void reload()} title={t('刷新任务')} aria-label={t('刷新任务')}><RefreshCw size={15} /></button></div>
-    <div className="record-list">{visible.length ? visible.map((task: Json) => <article className={'record task-record ' + task.status} key={task.id}><div className="record-main"><span className={'status-pill ' + task.status}>{t(TASK_STATUS[task.status] || task.status)}</span><b>{task.description}</b>{task.details && <p className="record-details">{task.details}</p>}<small>{t('更新于 {{time}}', { time: formatDateTime(task.updated_at) })}{' · '}{task.id}</small></div>{!readOnly && <div className="row-actions"><Select aria-label={t('更新任务“{{description}}”的状态', { description: task.description })} value={task.status} onChange={async status => { await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), { method: 'PATCH', body: JSON.stringify({ description: task.description, details: task.details || '', status }) }); await reload(); }} options={taskStatusOptions()} /><button className="icon-btn" title={t('编辑任务')} aria-label={t('编辑任务')} onClick={() => setEditing({ ...task })}><Pencil size={15} /></button><button className="danger-icon" title={t('删除任务')} aria-label={t('删除任务“{{description}}”', { description: task.description })} onClick={async () => { if (confirm(t('删除任务“{{description}}”？', { description: task.description }))) { await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), { method: 'DELETE' }); await reload(); } }}><Trash2 size={15} /></button></div>}</article>) : <Empty text={data.tasks.length ? '这个分类里没有任务。' : '还没有任务，先写下第一件要推进的事。'} />}</div>
+  const note = spriteId ? '展示该精灵自己的任务板，与它的 task 工具实时共享。' : '任务说明与执行细节会和 Coworker 的 task 工具实时共享。';
+  return <>
+    {readOnly && <div className="notice runtime-notice"><span>{t('该精灵已归档：任务板为只读视图，唤醒后可继续增删改。')}</span></div>}
+    {!readOnly && (
+      <div className="task-compose runtime-compose">
+        <Input aria-label={t('任务描述')} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && !guardComposition(event.nativeEvent) && draft.description.trim()) void create(); }} placeholder={t('要完成什么？')} />
+        <Textarea aria-label={t('执行细节')} value={draft.details} onChange={event => setDraft({ ...draft, details: event.target.value })} placeholder={t('补充执行细节（可选）')} />
+        <Button variant="primary" className="primary" disabled={!draft.description.trim()} onClick={() => void create()}><Plus size={15} />{t('添加任务')}</Button>
+      </div>
+    )}
+    <section className="runtime-card" aria-label={t('任务板')}>
+      <header className="runtime-card-head">
+        <div className="runtime-chips" role="group" aria-label={t('任务')}>
+          {filters.map(([id, label]) => <button key={id} type="button" className={filter === id ? 'active' : ''} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
+        </div>
+        <p className="runtime-card-note" title={t(note)}>{t(note)}</p>
+        <div className="runtime-card-tools">
+          <div className="runtime-search">
+            <Search size={14} aria-hidden="true" />
+            <input aria-label={t('搜索')} placeholder={`${t('搜索')}…`} value={query} onChange={event => setQuery(event.target.value)} />
+          </div>
+          <button className="icon-btn" type="button" onClick={() => void reload()} title={t('刷新任务')} aria-label={t('刷新任务')}><RefreshCw size={15} /></button>
+        </div>
+      </header>
+      <div className="runtime-task-list">
+        {visible.length ? visible.map((task: Json) => (
+          <article className={'runtime-task ' + task.status} key={task.id}>
+            <div className="runtime-task-main">
+              <div className="runtime-task-line">
+                <span className="hub-pill" data-tone={TASK_STATUS_TONE[task.status] || 'neutral'}><i />{t(TASK_STATUS[task.status] || task.status)}</span>
+                <b className="runtime-task-title">{task.description}</b>
+              </div>
+              {task.details && <p className="runtime-task-details">{task.details}</p>}
+              <small className="runtime-task-meta" title={formatDateTime(task.updated_at, dateLocale)}>{t('更新于 {{time}}', { time: formatDateTime(task.updated_at, dateLocale, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) })}{' · '}{task.id}</small>
+            </div>
+            {!readOnly && (
+              <div className="runtime-task-actions">
+                <Select aria-label={t('更新任务“{{description}}”的状态', { description: task.description })} value={task.status} onChange={async status => { await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), { method: 'PATCH', body: JSON.stringify({ description: task.description, details: task.details || '', status }) }); await reload(); }} options={taskStatusOptions()} />
+                <button className="icon-btn" type="button" title={t('编辑任务')} aria-label={t('编辑任务')} onClick={() => setEditing({ ...task })}><Pencil size={15} /></button>
+                <button className="danger-icon" type="button" title={t('删除任务')} aria-label={t('删除任务“{{description}}”', { description: task.description })} onClick={async () => { if (confirm(t('删除任务“{{description}}”？', { description: task.description }))) { await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), { method: 'DELETE' }); await reload(); } }}><Trash2 size={15} /></button>
+              </div>
+            )}
+          </article>
+        )) : <Empty text={data.tasks.length ? '这个分类里没有任务。' : '还没有任务，先写下第一件要推进的事。'} />}
+      </div>
+    </section>
     {editing && <div className="modal-layer"><div className="confirm-modal task-modal"><ListTodo size={24} /><h3>{t('编辑任务')}</h3><Field label="任务描述"><Input autoFocus value={editing.description} onChange={event => setEditing({ ...editing, description: event.target.value })} /></Field><Field label="执行细节"><Textarea value={editing.details || ''} onChange={event => setEditing({ ...editing, details: event.target.value })} placeholder={t('记录计划、进度或下一步')} /></Field><Field label="状态"><Select value={editing.status} onChange={status => setEditing({ ...editing, status })} options={taskStatusOptions()} /></Field><div className="panel-actions"><Button variant="outline" className="ghost" onClick={() => setEditing(null)}>{t('取消')}</Button><Button variant="primary" className="primary" disabled={!editing.description.trim()} onClick={() => void saveEdit()}><Check size={15} />{t('保存任务')}</Button></div></div></div>}
-  </Panel>;
+  </>;
 }
 
 function Logs({ spriteId = '' }: { spriteId?: string }) {
@@ -476,6 +579,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       ? '当前筛选条件下没有匹配的日志。'
       : '这里还没有交互日志。';
   return <Panel
+    className="runtime-log-panel"
     title={tr('web.hub.life_log')}
     action={<form className="log-filters history-log-filters" onSubmit={event => { event.preventDefault(); applyHistoryFilters(); }}>
       <Select aria-label={t('筛选事件类型')} value={type} onChange={selectedType => {

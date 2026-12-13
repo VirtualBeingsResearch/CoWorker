@@ -1,24 +1,29 @@
-import { useMemo, useState, type FormEvent } from 'react'
 import {
-  Activity,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
+import {
   Check,
   Clipboard,
-  Database,
+  Copy,
+  ExternalLink,
   Lock,
   LockOpen,
-  Network,
+  Plus,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react'
 import { formatDateTime } from '../../lib/dateTime'
-import { t } from '../../i18n/admin'
-import { Empty, Field, Loading, Panel, TabBar, useLoad, useUrlTab } from '../primitives'
-import { DataTable } from '@coworker/ui/patterns'
+import { t, useAdminI18n } from '../../i18n/admin'
+import { Empty, Loading, api, useLoad, useUrlTab } from '../primitives'
+import { DataTable, InspectorHeader } from '@coworker/ui/patterns'
 import { Button, Modal, Select } from '@coworker/ui/primitives'
-import { InspectorHeader } from '@coworker/ui/patterns'
+import { HubTabs, usePageChrome } from '../pageChrome'
 import {
   addPeer,
   deletePeer,
@@ -47,6 +52,7 @@ import {
   normalizeMaxAutoHops,
   type AttentionMode,
   type ImInvite,
+  type ImNode,
   type ImRoom,
 } from './model'
 import './attention-controls.css'
@@ -59,17 +65,26 @@ import './room-audit.css'
 
 type OpsView = 'network' | 'rooms' | 'relay' | 'attention'
 const OPS_VIEWS: readonly OpsView[] = ['network', 'rooms', 'relay', 'attention']
-const VIEW_ITEMS = [
-  { id: 'network' as const, label: 'IM 网络与好友', icon: Network },
-  { id: 'rooms' as const, label: '托管房间与存储', icon: Database },
-  { id: 'relay' as const, label: '中继健康与队列', icon: Activity },
-  { id: 'attention' as const, label: '注意力与房间策略', icon: ShieldCheck },
-]
+const MEGABYTE = 1024 * 1024
+const QUOTA_CHIPS = [50, 100, 500] as const
+
+/** The subset of `useLoad` a view receives from the page that owns the shared data. */
+type LoadResult<T> = {
+  data: T | null
+  error: string
+  loading: boolean
+  reload: () => Promise<void>
+}
+
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
 const text = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback)
 const number = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) : 0)
-const bytesLabel = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+const bytesLabel = (bytes: number) => `${(bytes / MEGABYTE).toFixed(2)} MB`
+const megabytes = (bytes: number) => Math.round((bytes / MEGABYTE) * 10) / 10
+const megabytesLabel = (bytes: number) => `${megabytes(bytes)} MB`
+const quotaPercent = (used: number, quota: number) =>
+  quota > 0 ? Math.min(100, Math.round((used / quota) * 1000) / 10) : 0
 const attentionModeLabel = (mode: AttentionMode) =>
   t(
     mode === 'immediate'
@@ -80,41 +95,149 @@ const attentionModeLabel = (mode: AttentionMode) =>
           ? '徽章'
           : '提及或徽章',
   )
+const roomName = (room: ImRoom) => text(room.name, text(room.room_name, room.room_id))
+const roomMembers = (room: ImRoom) =>
+  number(room.member_count ?? (Array.isArray(room.members) ? room.members.length : 0))
+const roomSeq = (room: ImRoom) => number(room.latest_seq ?? room.seq ?? room.last_seq)
+const roomUsedBytes = (room: ImRoom) => number(room.attachment_bytes ?? room.storage_bytes)
+const roomQuotaBytes = (room: ImRoom) => {
+  const quota = room.quota_bytes ?? room.storage_limit_bytes
+  return quota == null ? null : number(quota)
+}
+const isLocalMember = (room: ImRoom) => room.is_local_member === true
+const roomIsRetiring = (room: ImRoom) => Boolean(room.eviction_at) && room.archived !== true
+const roomKindLabel = (room: ImRoom) => {
+  const kind = text(room.kind, text(room.room_type))
+  return kind === 'group' ? t('群聊') : kind === 'dm' ? t('私聊') : t('外部托管')
+}
+const roomPlatformHref = (platformUrl: string | null, room: ImRoom) => {
+  const explicit = text(room.platform_url, text(room.url))
+  if (/^https?:\/\//i.test(explicit)) return explicit
+  if (!platformUrl) return null
+  const spaceId = text(asRecord(room.parent_space).room_id)
+  if (!spaceId) return null
+  return `${platformUrl.replace(/#.*$/, '')}#/space/${encodeURIComponent(spaceId)}/room/${encodeURIComponent(room.room_id)}`
+}
+
+async function fetchPlatformUrl(): Promise<string | null> {
+  try {
+    const result = await api<{ platform?: { web_ui_available?: boolean; url?: string } }>(
+      '/api/admin/overview',
+    )
+    return result.platform?.url && result.platform.web_ui_available ? result.platform.url : null
+  } catch {
+    return null
+  }
+}
 
 export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }) {
+  const { language } = useAdminI18n()
   const [view, setView] = useUrlTab<OpsView>('im_ops_view', OPS_VIEWS, 'network')
+  // The page owns the data every view reads so it can publish one chrome with the
+  // tab counts and a refresh that reloads whatever view is active.
+  const node = useLoad(fetchImNode, [])
+  const rooms = useLoad(fetchRooms, [])
+  const platform = useLoad(fetchPlatformUrl, [])
+  const [refreshKey, setRefreshKey] = useState(0)
+  const roomCount = rooms.data?.length ?? 0
+  const online = Boolean(node.data)
+  const refresh = () => {
+    setRefreshKey((current) => current + 1)
+    void node.reload()
+    void rooms.reload()
+    void platform.reload()
+  }
+  const tabs = useMemo(
+    () => (
+      <HubTabs
+        label={t('IM 运维视图')}
+        value={view}
+        onChange={setView}
+        items={[
+          // The first view used to be labelled “IM 网络与好友”; the Hub design names it 协作网络.
+          { id: 'network' as const, label: t('协作网络') },
+          {
+            id: 'rooms' as const,
+            label: t('托管房间与存储'),
+            count: rooms.data ? `(${roomCount})` : undefined,
+          },
+          { id: 'relay' as const, label: t('中继健康与队列') },
+          { id: 'attention' as const, label: t('注意力与房间策略') },
+        ]}
+      />
+    ),
+    [view, rooms.data, roomCount, language],
+  )
+  const actions = useMemo(
+    () => (
+      <>
+        <span className="hub-pill" data-tone={online ? 'success' : 'neutral'}>
+          <i />
+          {t('节点在线')}
+        </span>
+        <Button
+          size="sm"
+          onClick={refresh}
+          disabled={node.loading || rooms.loading}
+          aria-label={t('刷新')}
+        >
+          <RefreshCw size={14} />
+          {t('刷新')}
+        </Button>
+      </>
+    ),
+    // `refresh` only closes over stable `useLoad` reload callbacks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [online, node.loading, rooms.loading, language],
+  )
+  usePageChrome(
+    { description: t('本机节点治理、托管房间与点对点策略'), tabs, actions },
+    [tabs, actions, language],
+  )
   return (
     <div className="attention-rooms-page page-stack">
-      <section className="attention-page-hero">
-        <div className="attention-hero-copy">
-          <p className="eyebrow">{t('IM 节点运维')}</p>
-          <h2>{t('网络、托管、中继与注意力策略')}</h2>
-          <p>{t('只观察和管理本机节点。房间内容仅在本节点是成员时可审计，且始终只读。')}</p>
-        </div>
-        <div className="attention-hero-mark" aria-hidden="true">
-          <Network size={30} />
-          <i />
-          <i />
-        </div>
-      </section>
-      <TabBar label={t('IM 运维视图')} value={view} onChange={setView} items={VIEW_ITEMS} />
-      {view === 'network' && <NetworkPeersView />}
-      {view === 'rooms' && <HostedRoomsView />}
-      {view === 'relay' && <RelayView />}
-      {view === 'attention' && <AttentionPolicyView />}
+      {view === 'network' && <NetworkPeersView node={node} refreshKey={refreshKey} />}
+      {view === 'rooms' && (
+        <HostedRoomsView
+          node={node}
+          rooms={rooms}
+          platformUrl={platform.data}
+          refreshKey={refreshKey}
+        />
+      )}
+      {view === 'relay' && <RelayView refreshKey={refreshKey} />}
+      {view === 'attention' && <AttentionPolicyView node={node} refreshKey={refreshKey} />}
     </div>
   )
 }
 
-function NetworkPeersView() {
-  const node = useLoad(fetchImNode, [])
+function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refreshKey: number }) {
   const peerList = useLoad(fetchPeers, [])
   const pairing = useLoad(fetchPairingBundle, [])
   const [bundle, setBundle] = useState('')
-  const [notice, setNotice] = useState('')
-  const [error, setError] = useState('')
+  const [copyNotice, setCopyNotice] = useState('')
+  const [copyError, setCopyError] = useState('')
+  const [settingsError, setSettingsError] = useState('')
   const [peerError, setPeerError] = useState('')
+  const [peerNotice, setPeerNotice] = useState('')
   const [busyPeers, setBusyPeers] = useState<ReadonlySet<string>>(() => new Set())
+  useEffect(() => {
+    if (refreshKey > 0) {
+      void peerList.reload()
+      void pairing.reload()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey])
+  const copyText = async (value: string, success: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopyNotice(success)
+      setCopyError('')
+    } catch {
+      setCopyNotice('')
+      setCopyError(t('无法访问剪贴板，请手动复制。'))
+    }
+  }
   const operatePeer = async (nodeId: string, task: () => Promise<unknown>) => {
     setBusyPeers((current) => new Set(current).add(nodeId))
     try {
@@ -136,17 +259,9 @@ function NetworkPeersView() {
     try {
       await patchImSettings(patch)
       await node.reload()
-      setError('')
+      setSettingsError('')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('保存失败'))
-    }
-  }
-  const copyBundle = async () => {
-    try {
-      await navigator.clipboard.writeText(pairing.data?.pairing_code || '')
-      setNotice(t('配对包已复制'))
-    } catch {
-      setError(t('无法访问剪贴板，请手动复制。'))
+      setSettingsError(cause instanceof Error ? cause.message : t('保存失败'))
     }
   }
   const submitPeer = async (event: FormEvent) => {
@@ -154,76 +269,112 @@ function NetworkPeersView() {
     try {
       await addPeer(bundle.trim())
       setBundle('')
-      setNotice(t('好友节点已添加'))
       setPeerError('')
+      setPeerNotice(t('好友节点已添加'))
       await peerList.reload()
     } catch (cause) {
+      setPeerNotice('')
       setPeerError(cause instanceof Error ? cause.message : t('添加好友失败'))
     }
   }
-  if (node.loading && !node.data) return <Loading />
-  if (node.error && !node.data) return <Loading error={node.error} />
   const identity: Record<string, unknown> = node.data?.identity || {}
+  // The node payload carries the identity nested; older fixture-shaped
+  // responses also expose `node_id`/`public_key` at the top level.
+  const nodeRoot = asRecord(node.data)
+  const nodeId = text(identity.node_id, text(nodeRoot.node_id, '—'))
+  const publicKey = text(identity.public_key, text(nodeRoot.public_key, '—'))
+  const capabilities = (['participant', 'relay', 'host'] as const).filter(
+    (key) => settings?.capabilities?.[key],
+  )
+  const peers = peerList.data || []
   return (
     <>
-      <Panel
-        title={t('本机节点')}
-        note={t('公开身份与可配对能力摘要。')}
-        action={
-          <button
-            className="ghost mini"
-            onClick={() => {
-              void node.reload()
-              void pairing.reload()
-            }}
-          >
-            <RefreshCw size={14} />
-            {t('刷新')}
-          </button>
-        }
-      >
-        <div className="im-node-summary">
-          <div>
-            <small>{t('节点 ID')}</small>
-            <code>{text(identity.node_id, '—')}</code>
-          </div>
-          <div>
-            <small>{t('名称')}</small>
-            <b>{node.data?.name || '—'}</b>
-          </div>
-          <div>
-            <small>{t('公钥')}</small>
-            <code>{text(identity.public_key, '—')}</code>
-          </div>
-          <div>
-            <small>{t('能力')}</small>
-            <div className="im-badges">
-              {(['participant', 'relay', 'host'] as const)
-                .filter((key) => settings?.capabilities?.[key])
-                .map((key) => (
-                  <span key={key}>
+      <section className="im-card im-node-card">
+        {node.loading && !node.data ? (
+          <Loading />
+        ) : node.error && !node.data ? (
+          <Loading error={node.error} />
+        ) : (
+          <>
+            <div className="im-node-head">
+              <span className="im-node-avatar" aria-hidden="true">
+                im
+              </span>
+              <div className="im-node-identity">
+                <div className="im-node-id">
+                  <code>{nodeId}</code>
+                  <span className="hub-pill" data-tone="success">
+                    <i />
+                    {t('在线')}
+                  </span>
+                </div>
+                <p>{t('公开身份与可配对能力摘要。')}</p>
+              </div>
+              <div className="im-node-caps">
+                {capabilities.map((key) => (
+                  <span className="hub-tag" data-tone="accent" key={key}>
                     {t(key === 'participant' ? 'Participant' : key === 'relay' ? 'Relay' : 'Host')}
                   </span>
                 ))}
+              </div>
             </div>
+            <div className="im-node-meta">
+              <div className="im-node-meta-cell">
+                <span>{t('节点 ID')}</span>
+                <code title={nodeId}>{nodeId}</code>
+              </div>
+              <div className="im-node-meta-cell">
+                <span>{t('公钥')}</span>
+                <code title={publicKey}>{publicKey}</code>
+                <button
+                  className="im-copy-button"
+                  type="button"
+                  disabled={publicKey === '—'}
+                  aria-label={t('复制公钥')}
+                  onClick={() => void copyText(publicKey, t('公钥已复制'))}
+                >
+                  <Copy size={13} />
+                </button>
+              </div>
+            </div>
+            <div className="im-pairing">
+              <div className="im-pairing-copy">
+                <b>{t('节点配对包')}</b>
+                <small>{t('使用节点配对包建立直接好友关系。')}</small>
+              </div>
+              <div className="im-pairing-row">
+                <input
+                  className="im-mono-field"
+                  readOnly
+                  aria-label={t('Pairing Bundle')}
+                  value={pairing.data?.pairing_code || ''}
+                />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!pairing.data?.pairing_code}
+                  onClick={() => void copyText(pairing.data?.pairing_code || '', t('配对包已复制'))}
+                >
+                  <Clipboard size={14} />
+                  {t('复制配对包')}
+                </Button>
+              </div>
+            </div>
+            {(copyNotice || copyError) && (
+              <p className={copyError ? 'im-feedback error' : 'im-feedback'}>
+                {copyError || copyNotice}
+              </p>
+            )}
+          </>
+        )}
+      </section>
+      <section className="im-card">
+        <div className="hub-section-title">
+          <div>
+            <h2>{t('全局节点策略')}</h2>
+            <p>{t('这些设置适用于整个 CoWorker 节点。')}</p>
           </div>
         </div>
-        <div className="im-pairing">
-          <Field label={t('Pairing Bundle')} hint={t('使用节点配对包建立直接好友关系。')}>
-            <textarea readOnly rows={3} value={pairing.data?.pairing_code || ''} />
-          </Field>
-          <button
-            className="ghost mini"
-            type="button"
-            onClick={() => void copyBundle()}
-            disabled={!pairing.data?.pairing_code}
-          >
-            <Clipboard size={14} />
-            {t('复制配对包')}
-          </button>
-        </div>
-      </Panel>
-      <Panel title={t('全局节点策略')} note={t('这些设置适用于整个 CoWorker 节点。')}>
         <div className="im-switch-grid">
           <SwitchCard
             label={t('允许好友直接拉入房间')}
@@ -248,15 +399,14 @@ function NetworkPeersView() {
               <b>{t('L0 中继锁')}</b>
               <small>{t('锁定后 Agent 不能通过 im:control 修改中继开关。')}</small>
             </span>
-            <button
-              type="button"
-              className="ghost mini"
+            <Button
+              size="sm"
               disabled={!settings}
               onClick={() => void update({ relay_locked: !settings?.relay_locked })}
             >
               {settings?.relay_locked ? <LockOpen size={14} /> : <Lock size={14} />}
               {t(settings?.relay_locked ? '解除锁定' : '锁定中继')}
-            </button>
+            </Button>
           </div>
           <SwitchCard
             label={t('允许托管房间')}
@@ -270,29 +420,31 @@ function NetworkPeersView() {
               <b>{t('参与者能力')}</b>
               <small>{t('Host 能力启用时服务端会自动启用 Participant。')}</small>
             </span>
-            <span className="im-status-chip">
-              {settings?.capabilities.participant ? t('启用') : t('停用')}
+            <span
+              className="hub-pill"
+              data-tone={settings?.capabilities.participant ? 'success' : 'neutral'}
+            >
+              <i />
+              {t(settings?.capabilities.participant ? '启用' : '停用')}
             </span>
           </div>
         </div>
-        {(notice || error) && (
-          <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
-        )}
-      </Panel>
-      <Panel
-        title={t('直接好友')}
-        note={t('添加使用 Pairing Bundle；每个好友仅提供中继转发开关。')}
-        action={
-          <button
-            className="ghost mini"
-            onClick={() => void peerList.reload()}
-            disabled={peerList.loading}
-          >
-            <RefreshCw size={14} />
-            {t('刷新好友')}
-          </button>
-        }
-      >
+        {settingsError && <p className="im-feedback error">{settingsError}</p>}
+      </section>
+      <section className="im-card">
+        <div className="hub-section-title">
+          <div>
+            <h2>
+              {t('直接好友')}
+              {peerList.data ? <span className="im-title-count">({peers.length})</span> : null}
+            </h2>
+            <p>{t('添加使用 Pairing Bundle；每个好友仅提供中继转发开关。')}</p>
+          </div>
+          <Button size="sm" onClick={() => void peerList.reload()} disabled={peerList.loading}>
+            <Plus size={14} />
+            {t('添加好友节点')}
+          </Button>
+        </div>
         <form className="im-peer-add" onSubmit={submitPeer}>
           <label>
             <span>{t('粘贴 Pairing Bundle')}</span>
@@ -300,23 +452,28 @@ function NetworkPeersView() {
               value={bundle}
               onChange={(event) => setBundle(event.target.value)}
               placeholder={t('粘贴配对包')}
+              aria-label={t('粘贴 Pairing Bundle')}
             />
           </label>
-          <button className="primary mini" disabled={!bundle.trim()}>
+          <Button variant="primary" size="sm" type="submit" disabled={!bundle.trim()}>
             {t('添加好友')}
-          </button>
+          </Button>
         </form>
-        {peerError && <p className="im-feedback error">{peerError}</p>}
+        {(peerError || peerNotice) && (
+          <p className={peerError ? 'im-feedback error' : 'im-feedback'}>
+            {peerError || peerNotice}
+          </p>
+        )}
         {peerList.loading && !peerList.data ? (
           <Loading />
         ) : peerList.error && !peerList.data ? (
           <Loading error={peerList.error} />
-        ) : peerList.data?.length ? (
+        ) : peers.length ? (
           <DataTable
             label={t('直接好友')}
-            className="im-table"
+            className="im-table im-friends-table"
             scrollClassName="im-table-scroll"
-            rows={peerList.data}
+            rows={peers}
             rowKey={(peer) => peer.node_id}
             empty={null}
             columns={[
@@ -325,28 +482,74 @@ function NetworkPeersView() {
                 header: t('节点'),
                 cell: (peer) => (
                   <>
-                    <b>{text(peer.display_name, text(peer.name, peer.node_id.slice(0, 12)))}</b>
-                    <code title={peer.node_id}>{peer.node_id.slice(0, 15)}</code>
+                    <span className="im-friend-id">
+                      <b>{text(peer.display_name, text(peer.name, peer.node_id.slice(0, 12)))}</b>
+                      <code title={peer.node_id}>{peer.node_id}</code>
+                    </span>
+                    {Array.isArray(peer.endpoints) && peer.endpoints.length > 0 ? (
+                      <small className="im-wrap">{peer.endpoints.join(', ')}</small>
+                    ) : peer.endpoint ? (
+                      <small className="im-wrap">{peer.endpoint}</small>
+                    ) : null}
                   </>
                 ),
               },
               {
-                id: 'endpoints',
-                header: t('端点'),
-                cell: (peer) =>
-                  Array.isArray(peer.endpoints) ? peer.endpoints.join(', ') : text(peer.endpoint, '—'),
-                cellProps: () => ({ className: 'im-wrap' }),
-              },
-              {
                 id: 'reachable',
                 header: t('连通性'),
-                cell: (peer) => (
-                  <span className={'im-state ' + (peer.online ? 'online' : 'offline')}>
-                    {t(peer.online ? '可达' : '不可达')}
-                  </span>
-                ),
+                cell: (peer) => {
+                  if (!peer.enabled) {
+                    return (
+                      <span className="hub-pill" data-tone="neutral">
+                        <i />
+                        {t('已停用')}
+                      </span>
+                    )
+                  }
+                  if (!peer.online) {
+                    return (
+                      <span className="hub-pill" data-tone="neutral">
+                        <i />
+                        {t('不可达')}
+                      </span>
+                    )
+                  }
+                  return peer.via_node_id || peer.relay_url ? (
+                    <span className="hub-pill" data-tone="accent">
+                      <i />
+                      {t('中继可达')}
+                    </span>
+                  ) : (
+                    <span className="hub-pill" data-tone="success">
+                      <i />
+                      {t('直连可达')}
+                    </span>
+                  )
+                },
               },
-              { id: 'enabled', header: t('状态'), cell: (peer) => t(peer.enabled ? '已启用' : '已停用') },
+              {
+                id: 'capabilities',
+                header: t('能力'),
+                cell: (peer) => {
+                  const peerCapabilities = asRecord(peer.capabilities)
+                  const caps = (['participant', 'relay', 'host'] as const).filter(
+                    (key) => peerCapabilities[key] === true,
+                  )
+                  return caps.length ? (
+                    <span className="im-tag-row">
+                      {caps.map((key) => (
+                        <span className="hub-tag" key={key}>
+                          {t(
+                            key === 'participant' ? 'Participant' : key === 'relay' ? 'Relay' : 'Host',
+                          )}
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="im-muted">—</span>
+                  )
+                },
+              },
               {
                 id: 'relay',
                 header: t('允许中继'),
@@ -366,6 +569,7 @@ function NetworkPeersView() {
               {
                 id: 'actions',
                 header: t('操作'),
+                cellProps: () => ({ className: 'im-row-actions' }),
                 cell: (peer) => (
                   <button
                     className="danger-outline mini"
@@ -386,10 +590,11 @@ function NetworkPeersView() {
         ) : (
           <Empty text={t('还没有直接好友节点。')} />
         )}
-      </Panel>
+      </section>
     </>
   )
 }
+
 function SwitchCard({
   label,
   note,
@@ -410,6 +615,7 @@ function SwitchCard({
         <small>{note}</small>
       </span>
       <input
+        className="im-switch"
         type="checkbox"
         checked={checked}
         disabled={disabled}
@@ -419,20 +625,32 @@ function SwitchCard({
   )
 }
 
-function HostedRoomsView() {
-  const rooms = useLoad(fetchRooms, [])
-  const node = useLoad(fetchImNode, [])
+function HostedRoomsView({
+  node,
+  rooms,
+  platformUrl,
+  refreshKey,
+}: {
+  node: LoadResult<ImNode>
+  rooms: LoadResult<ImRoom[]>
+  platformUrl: string | null
+  refreshKey: number
+}) {
   const actorOptions = Array.isArray(node.data?.identity.actors)
     ? (node.data.identity.actors as string[])
     : ['main']
-  const [auditRoom, setAuditRoom] = useState<ImRoom | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [drawerTab, setDrawerTab] = useState<'quota' | 'audit'>('quota')
   const [actor, setActor] = useState('main')
   const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({})
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  if (rooms.loading && !rooms.data) return <Loading />
-  if (rooms.error && !rooms.data) return <Loading error={rooms.error} />
   const rows = rooms.data || []
+  const selected = rows.find((room) => room.room_id === selectedId) || null
+  useEffect(() => {
+    if (selectedId && rooms.data && !rooms.data.some((room) => room.room_id === selectedId))
+      setSelectedId(null)
+  }, [rooms.data, selectedId])
   const operate = async (action: () => Promise<unknown>, success: string) => {
     try {
       await action()
@@ -444,244 +662,433 @@ function HostedRoomsView() {
       setNotice('')
     }
   }
+  const openRoom = (room: ImRoom) => {
+    setSelectedId(room.room_id)
+    setNotice('')
+    setError('')
+  }
+  const chooseRoomFromTable = (event: ReactMouseEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement
+    const row = target.closest('tbody tr')
+    const body = row?.parentElement
+    if (!row || !body) return
+    const index = Array.prototype.indexOf.call(body.children, row)
+    const room = rows[index]
+    if (room) openRoom(room)
+  }
+  if (rooms.loading && !rooms.data)
+    return (
+      <section className="im-card">
+        <Loading />
+      </section>
+    )
+  if (rooms.error && !rooms.data)
+    return (
+      <section className="im-card">
+        <Loading error={rooms.error} />
+      </section>
+    )
+  const retiring = rows.filter(roomIsRetiring).length
+  const memberRooms = rows.filter(isLocalMember).length
+  const usedBytes = rows.reduce((total, room) => total + roomUsedBytes(room), 0)
+  const quotaBytes = rows.reduce((total, room) => total + (roomQuotaBytes(room) || 0), 0)
   return (
     <>
-      <Panel
-        title={t('托管房间与存储')}
-        note={t('服务端 rooms 列表返回本机托管资源及其存储、序列和迁移状态。')}
-        action={
-          <button className="ghost mini" onClick={() => void rooms.reload()}>
-            <RefreshCw size={14} />
-            {t('刷新房间')}
-          </button>
-        }
-      >
-        {(notice || error) && (
-          <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
-        )}
-        <label className="im-actor-select">
-          <span>{t('审计主体')}</span>
-          <Select
-            value={actor}
-            onChange={setActor}
-            options={[...new Set(['main', ...actorOptions])].map((value) => ({
-              value,
-              label: value,
-            }))}
+      <div className="im-rooms-layout" data-drawer={selected ? 'open' : undefined}>
+        <div className="im-rooms-main page-stack">
+          <section className="im-card im-rooms-summary" aria-label={t('托管房间与存储')}>
+            <div className="im-summary-cell">
+              <span>{t('托管房间')}</span>
+              <strong>{t('{{count}} 个', { count: rows.length })}</strong>
+              <small>
+                {rows.length - retiring} {t('正常')} · {retiring} {t('卸任中')}
+              </small>
+            </div>
+            <div className="im-summary-cell">
+              <span>{t('附件总占用')}</span>
+              <strong>
+                {megabytesLabel(usedBytes)}
+                {quotaBytes > 0 ? ` / ${megabytesLabel(quotaBytes)}` : ''}
+              </strong>
+              <small>
+                {t('总配额利用率')} {quotaPercent(usedBytes, quotaBytes)}%
+              </small>
+            </div>
+            <div className="im-summary-cell">
+              <span>{t('可审计房间')}</span>
+              <strong>
+                {memberRooms} / {rows.length}
+              </strong>
+              <small>{t('非成员房间受 E2EE 保护')}</small>
+            </div>
+          </section>
+          <section className="im-card" aria-label={t('托管房间与存储')}>
+            {!selected && (notice || error) && (
+              <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
+            )}
+            {rows.length ? (
+              <div className="im-room-table" onClick={chooseRoomFromTable}>
+                <DataTable
+                  label={t('托管房间与存储')}
+                  className="im-table"
+                  scrollClassName="im-table-scroll"
+                  rows={rows}
+                  rowKey={(room) => room.room_id}
+                  empty={null}
+                  columns={[
+                    {
+                      id: 'room',
+                      header: t('房间'),
+                      cell: (room) => (
+                        <button
+                          type="button"
+                          className="im-room-open"
+                          aria-pressed={selected?.room_id === room.room_id}
+                          aria-label={`${roomName(room)} · ${t('托管房间详情')}`}
+                          onClick={() => openRoom(room)}
+                        >
+                          <b>{roomName(room)}</b>
+                          <code>{room.room_id}</code>
+                        </button>
+                      ),
+                    },
+                    {
+                      id: 'kind',
+                      header: t('形态'),
+                      cell: (room) => <span className="hub-tag">{roomKindLabel(room)}</span>,
+                    },
+                    {
+                      id: 'members',
+                      header: t('成员'),
+                      cell: (room) => roomMembers(room),
+                    },
+                    {
+                      id: 'seq',
+                      header: t('消息 seq'),
+                      cell: (room) => roomSeq(room).toLocaleString(),
+                    },
+                    {
+                      id: 'storage',
+                      header: t('存储占用 / 配额'),
+                      cell: (room) => {
+                        const used = roomUsedBytes(room)
+                        const quota = roomQuotaBytes(room)
+                        return (
+                          <>
+                            <span className="im-storage-value">
+                              {megabytes(used)}
+                              {quota ? ` / ${megabytes(quota)}` : ''} MB
+                            </span>
+                            {quota && quota > 0 ? (
+                              <span className="im-track" aria-hidden="true">
+                                <b style={{ width: `${quotaPercent(used, quota)}%` }} />
+                              </span>
+                            ) : null}
+                          </>
+                        )
+                      },
+                    },
+                    {
+                      id: 'status',
+                      header: t('托管状态'),
+                      cell: (room) =>
+                        !isLocalMember(room) ? (
+                          <span className="hub-pill" data-tone="neutral">
+                            <i />
+                            {t('非成员')} · E2EE
+                          </span>
+                        ) : roomIsRetiring(room) ? (
+                          <span className="hub-pill" data-tone="warning">
+                            <i />
+                            {t('7 天卸任中')}
+                          </span>
+                        ) : room.archived === true ? (
+                          <span className="hub-pill" data-tone="neutral">
+                            <i />
+                            {t('已归档')}
+                          </span>
+                        ) : (
+                          <span className="hub-pill" data-tone="success">
+                            <i />
+                            {t('正常运行')}
+                          </span>
+                        ),
+                    },
+                  ]}
+                />
+              </div>
+            ) : (
+              <Empty text={t('当前没有本机托管的房间。')} />
+            )}
+          </section>
+        </div>
+        {selected && (
+          <RoomInspector
+            room={selected}
+            tab={drawerTab}
+            onTab={setDrawerTab}
+            actor={actor}
+            actors={[...new Set(['main', ...actorOptions])]}
+            onActor={setActor}
+            platformUrl={platformUrl}
+            quotaDraft={quotaDrafts[selected.room_id]}
+            onQuotaDraft={(value) =>
+              setQuotaDrafts((current) => ({ ...current, [selected.room_id]: value }))
+            }
+            onSaveQuota={(bytes) =>
+              void operate(
+                () => patchRoomQuota(selected.room_id, bytes),
+                t('配额已更新'),
+              )
+            }
+            onRetire={() => {
+              if (window.confirm(t('发起 7 天卸任托管通知？')))
+                void operate(() => retireRoom(selected.room_id), t('已发起 7 天卸任通知'))
+            }}
+            onPurge={() => {
+              if (window.confirm(t('清理该房间已过期或已卸任的数据？')))
+                void operate(() => purgeRoom(selected.room_id), t('过期附件块已清理'))
+            }}
+            onClose={() => setSelectedId(null)}
+            notice={notice}
+            error={error}
           />
-        </label>
-        {rows.length ? (
-          <DataTable
-            label={t('托管房间与存储')}
-            className="im-table"
-            scrollClassName="im-table-scroll"
-            rows={rows}
-            rowKey={(room) => room.room_id}
-            empty={null}
-            columns={[
-              {
-                id: 'room',
-                header: t('房间'),
-                cell: (room) => (
-                  <>
-                    <b>{text(room.name, room.room_id)}</b>
-                    <code>{room.room_id}</code>
-                  </>
-                ),
-              },
-              {
-                id: 'identity',
-                header: t('形态 / 身份'),
-                cell: (room) => (
-                  <>
-                    <span className="im-kind">{text(room.kind, '—')}</span>
-                    <small>
-                      {room.owner_member_id
-                        ? `${t('房间所有者')}: ${text(room.owner_member_id)}`
-                        : ''}
-                      {room.host_node_id
-                        ? ` · ${t('Host')}: ${text(room.host_node_id).slice(0, 15)}`
-                        : ''}
-                    </small>
-                  </>
-                ),
-              },
-              {
-                id: 'members',
-                header: t('成员'),
-                cell: (room) =>
-                  number(room.member_count || (Array.isArray(room.members) ? room.members.length : 0)),
-              },
-              {
-                id: 'seq',
-                header: t('消息 seq'),
-                cell: (room) => number(room.latest_seq || room.seq),
-              },
-              {
-                id: 'quota',
-                header: t('附件占用 / 配额'),
-                cell: (room) => (
-                  <>
-                    {bytesLabel(number(room.attachment_bytes))}
-                    <small>
-                      {t('已用')} /{' '}
-                      {room.quota_bytes == null ? '—' : bytesLabel(number(room.quota_bytes))}
-                    </small>
-                    <div className="im-quota-edit">
-                      <input
-                        aria-label={t('配额字节')}
-                        type="number"
-                        min="0"
-                        value={quotaDrafts[room.room_id] ?? String(number(room.quota_bytes))}
-                        onChange={(event) =>
-                          setQuotaDrafts((current) => ({
-                            ...current,
-                            [room.room_id]: event.target.value,
-                          }))
-                        }
-                      />
-                      <button
-                        className="ghost mini"
-                        type="button"
-                        onClick={() =>
-                          void operate(
-                            () =>
-                              patchRoomQuota(
-                                room.room_id,
-                                Number(quotaDrafts[room.room_id] ?? room.quota_bytes),
-                              ),
-                            t('配额已更新'),
-                          )
-                        }
-                      >
-                        <Check size={13} />
-                        {t('设置配额')}
-                      </button>
-                    </div>
-                  </>
-                ),
-              },
-              {
-                id: 'migration',
-                header: t('迁移 / 卸任'),
-                cell: (room) => {
-                  const migration = asRecord(room.migration)
-                  const evictionAt = text(room.eviction_at)
-                  return (
-                    <>
-                      {migration.new_host_node_id ? (
-                        <span>
-                          {t('迁移中')} · {text(migration.new_host_node_id)}
-                        </span>
-                      ) : (
-                        <span>{t('无待迁移路由')}</span>
-                      )}
-                      {evictionAt && (
-                        <small>
-                          {t('卸任截止')} · {formatDateTime(evictionAt)}
-                        </small>
-                      )}
-                    </>
-                  )
-                },
-              },
-              {
-                id: 'actions',
-                header: t('操作'),
-                cellProps: () => ({ className: 'im-actions' }),
-                cell: (room) => {
-                  const isMember = room.is_local_member === true
-                  return (
-                    <>
-                      <button
-                        className="ghost mini"
-                        type="button"
-                        disabled={!isMember}
-                        title={isMember ? t('只读审计') : t('非成员无法读取 E2EE 内容')}
-                        onClick={() => setAuditRoom(room)}
-                      >
-                        {t('审计')}
-                      </button>
-                      <button
-                        className="ghost mini"
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm(t('发起 7 天卸任托管通知？')))
-                            void operate(() => retireRoom(room.room_id), t('已发起 7 天卸任通知'))
-                        }}
-                      >
-                        <RotateCcw size={13} />
-                        {t('卸任托管')}
-                      </button>
-                      <button
-                        className="danger-outline mini"
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm(t('清理该房间已过期或已卸任的数据？')))
-                            void operate(() => purgeRoom(room.room_id), t('过期附件块已清理'))
-                        }}
-                      >
-                        <Trash2 size={13} />
-                        {t('清理过期块')}
-                      </button>
-                      {!isMember && (
-                        <small className="im-e2ee-notice">
-                          {t('本机不是房间成员：内容受 E2EE 保护，无法读取。')}
-                        </small>
-                      )}
-                    </>
-                  )
-                },
-              },
-            ]}
-          />
-        ) : (
-          <Empty text={t('当前没有本机托管的房间。')} />
         )}
-      </Panel>
-      {auditRoom && (
-        <AuditDrawer
-          room={auditRoom}
-          actor={actor}
-          actors={actorOptions}
-          onActor={setActor}
-          onClose={() => setAuditRoom(null)}
-        />
-      )}
+      </div>
     </>
   )
 }
 
-function AuditDrawer({
+function RoomInspector({
+  room,
+  tab,
+  onTab,
+  actor,
+  actors,
+  onActor,
+  platformUrl,
+  quotaDraft,
+  onQuotaDraft,
+  onSaveQuota,
+  onRetire,
+  onPurge,
+  onClose,
+  notice,
+  error,
+}: {
+  room: ImRoom
+  tab: 'quota' | 'audit'
+  onTab: (next: 'quota' | 'audit') => void
+  actor: string
+  actors: readonly string[]
+  onActor: (actor: string) => void
+  platformUrl: string | null
+  quotaDraft: string | undefined
+  onQuotaDraft: (value: string) => void
+  onSaveQuota: (bytes: number) => void
+  onRetire: () => void
+  onPurge: () => void
+  onClose: () => void
+  notice: string
+  error: string
+}) {
+  const used = roomUsedBytes(room)
+  const quota = roomQuotaBytes(room) || 0
+  const percent = quotaPercent(used, quota)
+  const draft = quotaDraft ?? String(megabytes(quota))
+  const migration = asRecord(room.migration)
+  // The rooms endpoint reports the retirement deadline as an epoch number.
+  const evictionAt = room.eviction_at
+  const href = roomPlatformHref(platformUrl, room)
+  const isMember = room.is_local_member === true
+  const saveQuota = () => {
+    const megabytesValue = Number(draft)
+    if (!Number.isFinite(megabytesValue) || megabytesValue < 0) return
+    onSaveQuota(Math.round(megabytesValue * MEGABYTE))
+  }
+  return (
+    <aside className="im-drawer" aria-label={t('托管房间详情')}>
+      <header className="im-drawer-head">
+        <div>
+          <h2>{roomName(room)}</h2>
+          <code>{room.room_id}</code>
+        </div>
+        <button
+          type="button"
+          className="im-icon-button"
+          aria-label={t('关闭')}
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
+      </header>
+      <div className="im-drawer-tabs" role="tablist" aria-label={t('托管房间详情')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'quota'}
+          className={tab === 'quota' ? 'im-drawer-tab active' : 'im-drawer-tab'}
+          onClick={() => onTab('quota')}
+        >
+          {t('配额与治理')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'audit'}
+          className={tab === 'audit' ? 'im-drawer-tab active' : 'im-drawer-tab'}
+          onClick={() => onTab('audit')}
+        >
+          {t('只读审计')}
+        </button>
+      </div>
+      {tab === 'audit' ? (
+        <AuditBody room={room} actor={actor} actors={actors} onActor={onActor} />
+      ) : (
+        <div className="im-drawer-body">
+          {(notice || error) && (
+            <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
+          )}
+          <section className="im-drawer-block">
+            <h3>{t('附件配额设置')}</h3>
+            <p className="im-quota-line">
+              {megabytesLabel(used)} / {quota > 0 ? megabytesLabel(quota) : '—'} ({percent}%)
+            </p>
+            <span className="im-track im-track-wide" aria-hidden="true">
+              <b style={{ width: `${percent}%` }} />
+            </span>
+            <div className="im-quota-form">
+              <label className="im-quota-input">
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  aria-label={t('配额 (MB)')}
+                  value={draft}
+                  onChange={(event) => onQuotaDraft(event.target.value)}
+                />
+                <span>MB</span>
+              </label>
+              <Button variant="primary" size="sm" onClick={saveQuota}>
+                <Check size={14} />
+                {t('保存配额')}
+              </Button>
+            </div>
+            <div className="im-chips">
+              {QUOTA_CHIPS.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={draft === String(value) ? 'im-chip active' : 'im-chip'}
+                  onClick={() => onQuotaDraft(String(value))}
+                >
+                  {value} MB
+                </button>
+              ))}
+            </div>
+          </section>
+          <section className="im-drawer-block im-drawer-inset">
+            <h3>{t('托管与成员信息')}</h3>
+            <dl className="im-kv">
+              <div>
+                <dt>{t('房间所有者')}</dt>
+                <dd>{text(room.owner_member_id, '—')}</dd>
+              </div>
+              <div>
+                <dt>Host</dt>
+                <dd>
+                  <code>{text(room.host_node_id, '—')}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>{t('本机成员身份')}</dt>
+                <dd>
+                  {isMember ? (
+                    <span className="im-member-ok">{t('是')} · {t('支持只读审计')}</span>
+                  ) : (
+                    <span className="hub-pill" data-tone="neutral">
+                      <i />
+                      {t('非成员')} · E2EE
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('迁移路由')}</dt>
+                <dd>
+                  {migration.new_host_node_id ? (
+                    <code>{text(migration.new_host_node_id)}</code>
+                  ) : (
+                    t('无待迁移路由')
+                  )}
+                </dd>
+              </div>
+              {typeof evictionAt === 'string' || typeof evictionAt === 'number' ? (
+                <div>
+                  <dt>{t('卸任截止')}</dt>
+                  <dd>{formatDateTime(evictionAt)}</dd>
+                </div>
+              ) : null}
+            </dl>
+            {href && (
+              <a className="im-drawer-link" href={href} target="_blank" rel="noreferrer">
+                {t('在协作空间中打开房间')}
+                <ExternalLink size={13} />
+              </a>
+            )}
+          </section>
+          <section className="im-drawer-block">
+            <h3>{t('治理操作')}</h3>
+            <div className="im-governance-row">
+              <div>
+                <b>{t('发起 7 天卸任托管')}</b>
+                <small>{t('通知成员迁移房间；7 天后自动解除托管。')}</small>
+              </div>
+              <Button size="sm" onClick={onRetire}>
+                <RotateCcw size={13} />
+                {t('卸任托管')}
+              </Button>
+            </div>
+            <div className="im-governance-row">
+              <div>
+                <b>{t('清理过期附件块')}</b>
+                <small>{t('回收已经过期或已经卸任的本地附件块。')}</small>
+              </div>
+              <button className="danger-outline mini" type="button" onClick={onPurge}>
+                <Trash2 size={13} />
+                {t('清理过期块')}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </aside>
+  )
+}
+
+function AuditBody({
   room,
   actor,
   actors,
   onActor,
-  onClose,
+  className = '',
 }: {
   room: ImRoom
   actor: string
   actors: readonly string[]
   onActor: (actor: string) => void
-  onClose: () => void
+  className?: string
 }) {
   const audit = useLoad(() => fetchRoomAudit(room.room_id, actor), [room.room_id, actor])
   const roomView = audit.data || {}
   const messages = Array.isArray(roomView.messages) ? roomView.messages.map(asRecord) : []
   const actorList = [...new Set([actor, ...actors])]
   return (
-    <Modal
-      className="im-audit-drawer"
-      dismissOnBackdrop
-      onDismiss={onClose}
+    <div
+      className={className ? `im-audit-panel ${className}` : 'im-audit-panel'}
+      role="region"
       aria-label={t('只读 Transcript Audit')}
     >
-      <InspectorHeader
-        eyebrow={t('只读 Transcript Audit')}
-        title={text(room.name, room.room_id)}
-        description={t('严格只读审计；Admin 不提供发言或消息修改操作。')}
-        close={<Button variant="ghost" size="sm" aria-label={t('关闭')} onClick={onClose}><X size={16} /></Button>}
-      />
       <label className="im-actor-select">
         <span>{t('审计主体')}</span>
         <Select
@@ -719,16 +1126,65 @@ function AuditDrawer({
       ) : (
         <Empty text={t('没有可审计的消息。')} />
       )}
+    </div>
+  )
+}
+
+function AuditModal({
+  room,
+  actor,
+  actors,
+  onActor,
+  onClose,
+}: {
+  room: ImRoom
+  actor: string
+  actors: readonly string[]
+  onActor: (actor: string) => void
+  onClose: () => void
+}) {
+  return (
+    <Modal
+      className="im-audit-drawer"
+      dismissOnBackdrop
+      onDismiss={onClose}
+      aria-label={t('只读 Transcript Audit')}
+    >
+      <InspectorHeader
+        eyebrow={t('只读 Transcript Audit')}
+        title={roomName(room)}
+        description={t('严格只读审计；Admin 不提供发言或消息修改操作。')}
+        close={
+          <Button variant="ghost" size="sm" aria-label={t('关闭')} onClick={onClose}>
+            <X size={16} />
+          </Button>
+        }
+      />
+      <AuditBody room={room} actor={actor} actors={actors} onActor={onActor} className="im-audit-in-modal" />
     </Modal>
   )
 }
 
-function RelayView() {
+function RelayView({ refreshKey }: { refreshKey: number }) {
   const relay = useLoad(fetchRelayHealth, [])
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  if (relay.loading && !relay.data) return <Loading />
-  if (relay.error && !relay.data) return <Loading error={relay.error} />
+  useEffect(() => {
+    if (refreshKey > 0) void relay.reload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey])
+  if (relay.loading && !relay.data)
+    return (
+      <section className="im-card">
+        <Loading />
+      </section>
+    )
+  if (relay.error && !relay.data)
+    return (
+      <section className="im-card">
+        <Loading error={relay.error} />
+      </section>
+    )
   const outbox = Array.isArray(relay.data?.health.outbox)
     ? relay.data.health.outbox.map((item, index) => {
         const entry = asRecord(item)
@@ -750,95 +1206,89 @@ function RelayView() {
     }
   }
   return (
-    <>
-      <Panel
-        title={t('中继健康与队列')}
-        note={t(
-          '按协议优先级观察待发送队列；control TTL 24 小时，chat TTL 10 分钟，blob 由 ACK 驱动并支持续传。',
-        )}
-        action={
-          <button className="ghost mini" onClick={() => void relay.reload()}>
-            <RefreshCw size={14} />
-            {t('刷新队列')}
-          </button>
-        }
-      >
-        <div className="im-kpi-grid">
-          <Kpi label="control" note={t('24 小时 TTL')} value={count('control')} />
-          <Kpi label="chat" note={t('10 分钟 TTL')} value={count('chat')} />
-          <Kpi label="blob" note={t('可续传 · ACK 驱动')} value={count('blob')} />
-          <Kpi
-            label={t('附件占用')}
-            note={t('密文分块存储')}
-            value={bytesLabel(number(relay.data?.attachment_bytes))}
-          />
+    <section className="im-card">
+      <div className="hub-section-title">
+        <div>
+          <h2>{t('中继健康与队列')}</h2>
+          <p>
+            {t(
+              '按协议优先级观察待发送队列；control TTL 24 小时，chat TTL 10 分钟，blob 由 ACK 驱动并支持续传。',
+            )}
+          </p>
         </div>
-        {(notice || error) && (
-          <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
-        )}
-        <div className="im-ops-actions">
-          <button
-            className="primary mini"
-            type="button"
-            onClick={() => void run(flushOutbox, t('Outbox 已冲刷'))}
-          >
-            <RefreshCw size={14} />
-            {t('冲刷 Outbox')}
-          </button>
-          <button
-            className="danger-outline mini"
-            type="button"
-            onClick={() => {
-              if (window.confirm(t('丢弃所有过期的 chat 队列项？')))
-                void run(dropExpiredChat, t('过期 chat 队列已丢弃'))
-            }}
-          >
-            <Trash2 size={14} />
-            {t('丢弃过期 chat')}
-          </button>
-        </div>
-        <h3 className="im-subheading">{t('队列路由明细')}</h3>
-        {outbox.length ? (
-          <DataTable
-            label={t('队列路由明细')}
-            className="im-table"
-            scrollClassName="im-table-scroll"
-            rows={outbox}
-            rowKey={({ key }) => key}
-            empty={null}
-            columns={[
-              { id: 'priority', header: t('优先级'), cell: ({ frame }) => text(frame.priority, '—') },
-              {
-                id: 'targets',
-                header: t('目标节点'),
-                cell: ({ frame }) =>
-                  Array.isArray(frame.target_node_ids)
-                    ? (frame.target_node_ids as unknown[]).map(String).join(', ')
-                    : '—',
-              },
-              { id: 'state', header: t('状态'), cell: ({ entry }) => text(entry.state, '—') },
-              { id: 'attempts', header: t('尝试次数'), cell: ({ entry }) => number(entry.attempts) },
-              {
-                id: 'retry',
-                header: t('下次重试'),
-                cell: ({ entry }) =>
-                  entry.next_retry_at ? formatDateTime(String(entry.next_retry_at)) : '—',
-              },
-              {
-                id: 'expires',
-                header: t('有效期'),
-                cell: ({ entry }) =>
-                  entry.expires_at ? formatDateTime(String(entry.expires_at)) : t('ACK 驱动'),
-              },
-            ]}
-          />
-        ) : (
-          <Empty text={t('Outbox 当前为空。')} />
-        )}
-      </Panel>
-    </>
+      </div>
+      <div className="im-kpi-grid">
+        <Kpi label="control" note={t('24 小时 TTL')} value={count('control')} />
+        <Kpi label="chat" note={t('10 分钟 TTL')} value={count('chat')} />
+        <Kpi label="blob" note={t('可续传 · ACK 驱动')} value={count('blob')} />
+        <Kpi
+          label={t('附件占用')}
+          note={t('密文分块存储')}
+          value={bytesLabel(number(relay.data?.attachment_bytes))}
+        />
+      </div>
+      {(notice || error) && (
+        <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
+      )}
+      <div className="im-ops-actions">
+        <Button variant="primary" size="sm" onClick={() => void run(flushOutbox, t('Outbox 已冲刷'))}>
+          <RefreshCw size={14} />
+          {t('冲刷 Outbox')}
+        </Button>
+        <button
+          className="danger-outline mini"
+          type="button"
+          onClick={() => {
+            if (window.confirm(t('丢弃所有过期的 chat 队列项？')))
+              void run(dropExpiredChat, t('过期 chat 队列已丢弃'))
+          }}
+        >
+          <Trash2 size={14} />
+          {t('丢弃过期 chat')}
+        </button>
+      </div>
+      <h3 className="im-subheading">{t('队列路由明细')}</h3>
+      {outbox.length ? (
+        <DataTable
+          label={t('队列路由明细')}
+          className="im-table"
+          scrollClassName="im-table-scroll"
+          rows={outbox}
+          rowKey={({ key }) => key}
+          empty={null}
+          columns={[
+            { id: 'priority', header: t('优先级'), cell: ({ frame }) => text(frame.priority, '—') },
+            {
+              id: 'targets',
+              header: t('目标节点'),
+              cell: ({ frame }) =>
+                Array.isArray(frame.target_node_ids)
+                  ? (frame.target_node_ids as unknown[]).map(String).join(', ')
+                  : '—',
+            },
+            { id: 'state', header: t('状态'), cell: ({ entry }) => text(entry.state, '—') },
+            { id: 'attempts', header: t('尝试次数'), cell: ({ entry }) => number(entry.attempts) },
+            {
+              id: 'retry',
+              header: t('下次重试'),
+              cell: ({ entry }) =>
+                entry.next_retry_at ? formatDateTime(String(entry.next_retry_at)) : '—',
+            },
+            {
+              id: 'expires',
+              header: t('有效期'),
+              cell: ({ entry }) =>
+                entry.expires_at ? formatDateTime(String(entry.expires_at)) : t('ACK 驱动'),
+            },
+          ]}
+        />
+      ) : (
+        <Empty text={t('Outbox 当前为空。')} />
+      )}
+    </section>
   )
 }
+
 function Kpi({ label, note, value }: { label: string; note: string; value: string | number }) {
   return (
     <article className="im-kpi">
@@ -849,8 +1299,13 @@ function Kpi({ label, note, value }: { label: string; note: string; value: strin
   )
 }
 
-function AttentionPolicyView() {
-  const node = useLoad(fetchImNode, [])
+function AttentionPolicyView({
+  node,
+  refreshKey,
+}: {
+  node: LoadResult<ImNode>
+  refreshKey: number
+}) {
   const actors = useMemo(() => {
     const identityActors = Array.isArray(node.data?.identity.actors)
       ? (node.data.identity.actors as string[])
@@ -870,6 +1325,10 @@ function AttentionPolicyView() {
     await data.reload()
     await invites.reload()
   }
+  useEffect(() => {
+    if (refreshKey > 0) void refresh()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey])
   const updatePolicy = async (task: () => Promise<unknown>) => {
     try {
       await task()
@@ -879,9 +1338,24 @@ function AttentionPolicyView() {
       setError(cause instanceof Error ? cause.message : t('操作失败'))
     }
   }
-  if (node.loading && !node.data) return <Loading />
-  if (data.loading && !data.data) return <Loading />
-  if (data.error && !data.data) return <Loading error={data.error} />
+  if (node.loading && !node.data)
+    return (
+      <section className="im-card">
+        <Loading />
+      </section>
+    )
+  if (data.loading && !data.data)
+    return (
+      <section className="im-card">
+        <Loading />
+      </section>
+    )
+  if (data.error && !data.data)
+    return (
+      <section className="im-card">
+        <Loading error={data.error} />
+      </section>
+    )
   const focus = Array.isArray(policy?.active_focus) ? (policy.active_focus as string[]) : []
   const locks = asRecord(policy?.l0_locks)
   const defaults = asRecord(policy?.channel_defaults)
@@ -899,16 +1373,13 @@ function AttentionPolicyView() {
     : []
   return (
     <>
-      <Panel
-        title={t('注意力与房间策略')}
-        note={t('主体策略、房间路由模式、L0 锁和待处理邀请的只读观测。')}
-        action={
-          <button className="ghost mini" onClick={() => void refresh()}>
-            <RefreshCw size={14} />
-            {t('刷新策略')}
-          </button>
-        }
-      >
+      <section className="im-card">
+        <div className="hub-section-title">
+          <div>
+            <h2>{t('注意力与房间策略')}</h2>
+            <p>{t('主体策略、房间路由模式、L0 锁和待处理邀请的只读观测。')}</p>
+          </div>
+        </div>
         <label className="im-actor-select">
           <span>{t('主体')}</span>
           <Select
@@ -936,24 +1407,24 @@ function AttentionPolicyView() {
             <b>{Object.keys(locks).length}</b>
           </span>
         </div>
+        <label className="im-focus-field">
+          <span>{t('活跃焦点')}</span>
+          <input
+            value={focusDraft}
+            onChange={(event) => setFocusDraft(event.target.value)}
+            placeholder={t('添加焦点')}
+          />
+        </label>
         <div className="im-focus-edit">
-          <Field label={t('活跃焦点')} hint={t('焦点只更新注意力策略，不修改房间内容。')}>
-            <input
-              value={focusDraft}
-              onChange={(event) => setFocusDraft(event.target.value)}
-              placeholder={t('添加焦点')}
-            />
-          </Field>
-          <button
-            className="ghost mini"
+          <p>{t('焦点只更新注意力策略，不修改房间内容。')}</p>
+          <Button
+            size="sm"
             type="button"
-            onClick={() =>
-              void updatePolicy(() => saveAttentionFocus(actor, [...focus, focusDraft]))
-            }
+            onClick={() => void updatePolicy(() => saveAttentionFocus(actor, [...focus, focusDraft]))}
             disabled={!focusDraft.trim()}
           >
             {t('保存焦点')}
-          </button>
+          </Button>
         </div>
         {focus.length > 0 && (
           <div className="im-badges">
@@ -963,7 +1434,13 @@ function AttentionPolicyView() {
           </div>
         )}
         {error && <p className="im-feedback error">{error}</p>}
-        <h3 className="im-subheading">{t('参与的房间与注意力路由')}</h3>
+      </section>
+      <section className="im-card">
+        <div className="hub-section-title">
+          <div>
+            <h2>{t('参与的房间与注意力路由')}</h2>
+          </div>
+        </div>
         {rooms.length ? (
           <DataTable
             label={t('参与的房间与注意力路由')}
@@ -978,7 +1455,7 @@ function AttentionPolicyView() {
                 header: t('房间'),
                 cell: ({ room, key }) => (
                   <>
-                    <b>{text(room.name, key)}</b>
+                    <b>{roomName(room) || key}</b>
                     <code>{key}</code>
                   </>
                 ),
@@ -991,12 +1468,20 @@ function AttentionPolicyView() {
               {
                 id: 'members',
                 header: t('Seq / 成员'),
-                cell: ({ room }) => `${number(room.latest_seq)} · ${number(room.member_count)}`,
+                cell: ({ room }) => `${roomSeq(room)} · ${roomMembers(room)}`,
               },
               {
                 id: 'reachable',
                 header: t('可达性'),
-                cell: ({ room }) => t(room.reachable === false ? '不可达' : '可达'),
+                cell: ({ room }) => (
+                  <span
+                    className="hub-pill"
+                    data-tone={room.reachable === false ? 'neutral' : 'success'}
+                  >
+                    <i />
+                    {t(room.reachable === false ? '不可达' : '可达')}
+                  </span>
+                ),
               },
               {
                 id: 'mode',
@@ -1056,7 +1541,13 @@ function AttentionPolicyView() {
         ) : (
           <Empty text={t('当前主体没有可观测的房间。')} />
         )}
-        <h3 className="im-subheading">{t('待处理的 7 天邀请')}</h3>
+      </section>
+      <section className="im-card">
+        <div className="hub-section-title">
+          <div>
+            <h2>{t('待处理的 7 天邀请')}</h2>
+          </div>
+        </div>
         {invites.loading && !invites.data ? (
           <Loading />
         ) : invites.data?.length ? (
@@ -1071,29 +1562,37 @@ function AttentionPolicyView() {
         ) : (
           <Empty text={t('没有待处理邀请。')} />
         )}
-        <h3 className="im-subheading">{t('策略历史与回滚')}</h3>
-        <div className="im-history-list">
-          {versions.map((version) => (
-            <div key={version}>
-              <code>v{version}</code>
-              <button
-                className="ghost mini"
-                type="button"
-                disabled={version === number(policy?.version)}
-                onClick={() => {
-                  if (window.confirm(t('回滚到策略 v{{version}}？', { version })))
-                    void updatePolicy(() => rollbackAttentionPolicy(actor, version))
-                }}
-              >
-                <RotateCcw size={13} />
-                {t('回滚')}
-              </button>
+      </section>
+      {versions.length > 0 && (
+        <section className="im-card">
+          <div className="hub-section-title">
+            <div>
+              <h2>{t('策略历史与回滚')}</h2>
             </div>
-          ))}
-        </div>
-      </Panel>
+          </div>
+          <div className="im-history-list">
+            {versions.map((version) => (
+              <div key={version}>
+                <code>v{version}</code>
+                <button
+                  className="ghost mini"
+                  type="button"
+                  disabled={version === number(policy?.version)}
+                  onClick={() => {
+                    if (window.confirm(t('回滚到策略 v{{version}}？', { version })))
+                      void updatePolicy(() => rollbackAttentionPolicy(actor, version))
+                  }}
+                >
+                  <RotateCcw size={13} />
+                  {t('回滚')}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {auditRoom && (
-        <AuditDrawer
+        <AuditModal
           room={auditRoom}
           actor={auditActor}
           actors={actors}
@@ -1104,6 +1603,7 @@ function AttentionPolicyView() {
     </>
   )
 }
+
 function InviteCard({ invite }: { invite: ImInvite }) {
   const ticket = asRecord(invite.ticket)
   const note = text(invite.inviter_note)

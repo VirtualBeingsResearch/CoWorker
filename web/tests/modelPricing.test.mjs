@@ -106,11 +106,11 @@ test('keeps multi-currency spend compact and links summaries to pricing', () => 
   assert.match(costSummary, /aria-expanded=\{expanded\}/);
   assert.match(overview, /CurrencyCostSummary costs=\{windowStats\.estimated_costs\}/);
   assert.match(overview, /className="usage-pricing-shortcut" href=\{pricingHref\}/);
-  assert.match(analytics, /featured actionHref=\{pricingHref\}/);
+  assert.match(analytics, /usage-metric-link" href=\{pricingHref\}/);
   assert.match(adminApp, /pricingHref=\{modelPricingHref\(\)\}/);
   assert.match(settings, /scrollIntoView\(\{ behavior: 'smooth', block: 'start' \}\)/);
   // Eight analytics cards form two balanced rows; the five-card overview stays
   // on one row at desktop widths.
   assert.match(adminCss, /usage-analytics-metrics \{[^}]*repeat\(4/);
-  assert.match(adminCss, /admin-usage-metrics\.compact \{[^}]*repeat\(5/);
+  assert.match(adminCss, /\.hub-usage-metrics \{[^}]*repeat\(5/);
 });

@@ -1,70 +1,107 @@
-.im-audit-drawer[data-cw-modal] {
-  inset: 0;
-  margin: 0 0 0 auto;
-  display: flex;
-  flex-direction: column;
+/* Read-only transcript audit: the inline panel inside the room drawer and the
+ * modal variant opened from the 注意力 view. */
+
+.im-audit-panel {
+  display: grid;
+  align-content: start;
   gap: 12px;
-  inline-size: min(720px, 100%);
-  block-size: 100%;
-  max-block-size: 100%;
-  padding: 22px;
-  border-radius: var(--cw-radius-lg) 0 0 var(--cw-radius-lg);
+  min-width: 0;
 }
-.im-audit-drawer > header {
-  padding-bottom: 12px;
-  border-bottom: var(--cw-hairline-width) solid var(--admin-line);
-}
-.im-audit-drawer > header span {
-  color: var(--admin-vital);
-  font: 500 var(--admin-type-micro) var(--admin-data);
-}
-.im-audit-drawer > header h2 {
-  margin: 5px 0 0;
-  font: 500 20px var(--admin-display);
-}
-.im-audit-drawer > header p {
-  margin: 5px 0 0;
-  color: var(--admin-muted);
-  font-size: var(--admin-type-caption);
-}
-:where(.im-audit-drawer) .im-audit-boundary {
+
+.im-audit-boundary {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 9px 10px;
-  border-radius: var(--cw-radius-sm);
-  color: var(--admin-muted);
-  background: var(--admin-paper);
-  font-size: var(--admin-type-caption);
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-md);
+  color: var(--cw-alias-muted);
+  background: var(--hub-inset);
+  font-size: 12px;
+  line-height: 1.5;
 }
-:where(.im-audit-drawer) .im-audit-messages {
+
+.im-audit-messages {
   display: grid;
   align-content: start;
-  gap: 8px;
+  gap: 10px;
 }
-:where(.im-audit-drawer) .im-audit-messages article {
-  padding: 10px;
-  border: var(--cw-hairline-width) solid var(--admin-line);
-  border-radius: var(--cw-radius-sm);
-  background: var(--admin-paper);
+
+.im-audit-messages article {
+  padding: 12px 14px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
 }
-:where(.im-audit-drawer) .im-audit-messages article header {
+
+.im-audit-messages article header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-:where(.im-audit-drawer) .im-audit-messages article header time {
-  margin-left: auto;
-  color: var(--admin-muted);
-  font-size: var(--admin-type-micro);
+
+.im-audit-messages article header b {
+  color: var(--cw-alias-text);
+  font-size: 13px;
+  font-weight: 500;
 }
-:where(.im-audit-drawer) .im-audit-messages article p {
+
+.im-audit-messages article header code {
+  color: var(--cw-alias-muted);
+  font: 400 11px var(--font-mono);
+}
+
+.im-audit-messages article header time {
+  margin-left: auto;
+  color: var(--cw-alias-muted);
+  font-size: 11px;
+}
+
+.im-audit-messages article p {
   margin: 8px 0 0;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  font-size: var(--admin-type-caption);
+  color: var(--cw-alias-text);
+  font-size: 13px;
   line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+/* ── Modal variant (注意力与房间策略 drawer opens it over the page) ───────── */
+
+.im-audit-drawer[data-cw-modal] {
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  inline-size: min(720px, 100%);
+  block-size: 100%;
+  max-block-size: 100%;
+  margin: 0 0 0 auto;
+  padding: 22px;
+  overflow: auto;
+  border-radius: var(--cw-radius-lg) 0 0 var(--cw-radius-lg);
+}
+
+.im-audit-drawer > header {
+  padding-bottom: 12px;
+  border-bottom: var(--cw-hairline-width) solid var(--hub-line);
+}
+
+.im-audit-drawer > header span {
+  color: var(--cw-alias-accent);
+  font: 500 11px var(--font-mono);
+}
+
+.im-audit-drawer > header h2 {
+  margin: 5px 0 0;
+  color: var(--cw-alias-text);
+  font: 500 18px/1.4 var(--font-display);
+}
+
+.im-audit-drawer > header p {
+  margin: 5px 0 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
 }
 
 @media (max-width: 600px) {

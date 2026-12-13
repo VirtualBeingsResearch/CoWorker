@@ -216,7 +216,7 @@ export function WeixinSettingsPanel({ value, change, apply, dirty, saving, reque
   );
   return <div className="weixin-settings">
     <section className={'weixin-overview ' + (value.enabled ? connections.length ? 'ready' : 'warning' : 'disabled')}>
-      <div><MessagesSquare size={23} /><span><small>{t('个人微信 ClawBot')}</small><b>{value.enabled ? connections.length ? t('{{count}} 个连接已接入', { count: connections.length }) : t('等待添加首个连接') : t('微信 Claw 已停用')}</b><p>{t('一个 ClawBot 实例绑定一个微信账号，并对应一个独立 participant。')}</p></span></div>
+      <div><MessagesSquare size={20} /><span><b>{value.enabled ? connections.length ? t('{{count}} 个连接已接入', { count: connections.length }) : t('等待添加首个连接') : t('微信 Claw 已停用')}</b></span></div>
       <label className="switch"><input type="checkbox" checked={!!value.enabled} onChange={event => change('enabled', event.target.checked)} /><i /><span>{t('启用微信 Claw')}</span></label>
       <button className="primary" disabled={starting || saving || !value.enabled} onClick={() => void startLogin()}><QrCode size={15} />{t(starting || saving ? '正在准备连接…' : !value.enabled ? '启用后扫码连接' : connections.length ? '添加 ClawBot 连接' : '扫码连接微信')}</button>
     </section>

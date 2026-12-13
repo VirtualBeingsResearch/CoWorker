@@ -5,52 +5,53 @@
   place-items: center;
   min-height: 100dvh;
   padding: 24px;
-  background: var(--admin-paper);
+  background: var(--cw-alias-side);
 }
 .login-card {
   display: flex;
   flex-direction: column;
-  width: min(368px, 100%);
-  padding: 30px;
-  border: var(--cw-hairline-width) solid var(--admin-line);
-  border-radius: var(--cw-radius-panel);
-  background: var(--admin-surface);
+  width: min(460px, 100%);
+  padding: 40px 38px 30px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-xl);
+  background: var(--cw-alias-panel);
+  box-shadow: 0 10px 36px color-mix(in srgb, var(--cw-alias-text) 6%, transparent);
 }
 .login-brand-mark {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 52px;
+  height: 52px;
   margin: 0 auto 12px;
   overflow: hidden;
-  border: var(--cw-hairline-width) solid var(--admin-line);
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
   border-radius: var(--cw-radius-md);
   background: var(--cw-logo-backplate);
 }
-.login-brand-mark img { display: block; width: 36px; height: 36px; }
-.login-card h1 { margin: 0; color: var(--admin-ink); font: 500 19px/1.3 var(--admin-display); text-align: center; }
-.login-copy { margin: 8px 0 22px; color: var(--admin-muted); font-size: 11px; line-height: 1.6; text-align: center; }
-.login-card form { display: grid; gap: 10px; }
-.login-card form label > span { display: block; margin-bottom: 6px; color: var(--admin-ink); font-size: 10px; font-weight: 500; }
+.login-brand-mark img { display: block; width: 44px; height: 44px; }
+.login-card h1 { margin: 0; color: var(--cw-alias-text); font: 500 24px/1.35 var(--admin-display); letter-spacing: -.02em; text-align: center; }
+.login-copy { margin: 8px 0 24px; color: var(--cw-alias-muted); font-size: 13px; line-height: 1.6; text-align: center; }
+.login-card form { display: grid; gap: 14px; }
+.login-card form label > span { display: block; margin-bottom: 6px; color: var(--cw-alias-text); font-size: 13px; font-weight: 500; }
 .token-input {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 38px;
-  padding-inline: 9px;
-  border: var(--cw-hairline-width) solid var(--admin-line);
+  min-height: 44px;
+  padding-inline: 12px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
   border-radius: var(--cw-radius-sm);
-  color: var(--admin-muted);
-  background: var(--admin-surface);
+  color: var(--cw-alias-muted);
+  background: var(--cw-alias-panel);
 }
 .token-input:focus-within { border-color: var(--cw-alias-state-business-primary); }
-.token-input input[data-cw-field] { min-height: 34px; padding-inline: 0; border: 0; outline: 0; background: transparent; }
-.login-submit { display: flex; justify-content: center; width: 100%; min-height: 36px; margin-top: 1px; }
+.token-input input[data-cw-field] { min-height: 40px; padding-inline: 0; border: 0; outline: 0; background: transparent; font-size: 14px; }
+.login-submit { display: flex; justify-content: center; width: 100%; min-height: 44px; margin-top: 2px; font-size: 14px; font-weight: 500; }
 .login-submit:disabled { color: var(--cw-alias-muted); background: var(--cw-alias-field); }
-.login-footnote { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 18px; padding-top: 12px; border-top: var(--cw-hairline-width) solid var(--admin-line); color: var(--admin-muted); font-size: 9px; }
+.login-footnote { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 24px; padding-top: 16px; border-top: var(--cw-hairline-width) solid var(--cw-alias-border); color: var(--cw-alias-muted); font-size: 11px; }
 .login-footnote > span { display: inline-flex; align-items: center; gap: 6px; }
-.login-footnote i { width: 5px; height: 5px; flex: none; border-radius: 50%; corner-shape: round; background: var(--cw-alias-teal); }
-.login-footnote a { display: inline-flex; align-items: center; gap: 3px; color: var(--admin-vital); text-decoration: none; white-space: nowrap; }
+.login-footnote i { width: 6px; height: 6px; flex: none; border-radius: 50%; corner-shape: round; background: var(--cw-alias-status-success); }
+.login-footnote a { display: inline-flex; align-items: center; gap: 3px; color: var(--cw-alias-accent); text-decoration: none; white-space: nowrap; }
 @media (hover: hover) {
   .login-footnote a:hover { text-decoration: underline; }
 }
@@ -90,7 +91,7 @@
   height: 330px;
   right: -240px;
   bottom: -90px;
-  border: 1px solid color-mix(in oklch, var(--admin-vital) 34%, transparent);
+  border: var(--cw-hairline-width) solid color-mix(in oklch, var(--admin-vital) 34%, transparent);
   border-radius: 45% 55% 52% 48%;
   transform: rotate(24deg);
 }
@@ -103,7 +104,7 @@
 .awakening-circuit { position: relative; display: grid; gap: 0; margin: 58px 0 0; padding: 0; list-style: none; }
 .awakening-circuit::before { content: ''; position: absolute; top: 22px; bottom: 22px; left: 20px; width: 1px; background: color-mix(in srgb, var(--admin-paper) 12%, transparent); }
 .awakening-circuit li { position: relative; display: grid; grid-template-columns: 42px 1fr; align-items: center; gap: 14px; min-height: 76px; color: color-mix(in oklch, var(--admin-paper) 64%, var(--admin-ink)); }
-.awakening-circuit li > span { z-index: 1; display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid color-mix(in srgb, var(--admin-paper) 12%, transparent); border-radius: 50%; corner-shape: round; background: var(--admin-ink); }
+.awakening-circuit li > span { z-index: 1; display: grid; place-items: center; width: 42px; height: 42px; border: var(--cw-hairline-width) solid color-mix(in srgb, var(--admin-paper) 12%, transparent); border-radius: 50%; corner-shape: round; background: var(--admin-ink); }
 .awakening-circuit li b { display: block; color: inherit; font-size: 13px; }
 .awakening-circuit li small { display: block; margin-top: 4px; color: inherit; font-size: 11px; }
 .awakening-circuit li.done { color: color-mix(in oklch, var(--admin-vital) 62%, var(--admin-paper)); }
@@ -274,5 +275,5 @@
 .bootstrap-reconnect-target > code { overflow-wrap: anywhere; color: var(--admin-ink); font: 11px/1.55 var(--admin-data); }
 .bootstrap-reconnect-target > .primary { margin-top: 3px; text-decoration: none; }
 .restart-orbit { position: relative; display: grid; place-items: center; width: 96px; height: 96px; margin: 0 auto; color: var(--admin-vital); }
-.restart-orbit i { position: absolute; inset: 5px; border: 1px solid currentColor; border-radius: 45% 55%; opacity: .35; animation: admin-orbit 3s linear infinite; }
+.restart-orbit i { position: absolute; inset: 5px; border: var(--cw-hairline-width) solid currentColor; border-radius: 45% 55%; opacity: .35; animation: admin-orbit 3s linear infinite; }
 .restart-orbit i:last-child { inset: 18px; animation-direction: reverse; animation-duration: 2s; }

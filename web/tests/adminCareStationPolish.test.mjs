@@ -22,12 +22,12 @@ const configLabels = await readFile(
 )
 
 test('keeps live status actions and long model names readable', () => {
-  assert.match(overview, /<h2 className="overview-name"/)
-  assert.match(overview, /className="overview-model-value"/)
-  assert.match(styles, /\.overview-status-actions button \{[^}]*white-space:\s*nowrap;/)
+  assert.match(overview, /className="hub-hero-name-row"/)
+  assert.match(overview, /className="hub-hero-model"/)
+  assert.match(styles, /\.hub-hero-actions button \{[^}]*white-space:\s*nowrap;/)
   assert.match(
     styles,
-    /@media \(max-width: 620px\) \{\s*\.overview-status-strip \{ grid-template-columns: minmax\(0, 1fr\); \}/,
+    /@media \(max-width: 1260px\) \{\s*\.hub-hero \{ flex-wrap: wrap; \}/,
   )
 })
 
@@ -60,10 +60,14 @@ test('removes the retired desktop release page and keeps the attention surface r
   assert.doesNotMatch(styles, /\.release-|\.desktop-update-settings/)
   assert.match(adminApp, /section === 'attention' && <AttentionRoomsPage/)
   assert.match(attentionStyles, /\.im-table-scroll\s*\{[^}]*width:\s*100%;[^}]*overflow:\s*auto;/)
-  for (const grid of ['im-node-summary', 'im-switch-grid', 'im-kpi-grid']) {
+  for (const [breakpoint, selector] of [
+    ['1260px', 'im-switch-grid'],
+    ['900px', 'im-rooms-summary'],
+    ['560px', 'im-kpi-grid'],
+  ]) {
     assert.match(
       attentionStyles,
-      new RegExp(`@media \\(max-width: 600px\\)\\s*\\{[^}]*\\.${grid}(?:,[^{]+)?\\s*\\{\\s*grid-template-columns:\\s*1fr;`),
+      new RegExp(`@media \\(max-width: ${breakpoint}\\)\\s*\\{[^}]*\\.attention-rooms-page \\.${selector}\\s*\\{\\s*grid-template-columns:\\s*minmax\\(0, 1fr\\);`),
     )
   }
 })

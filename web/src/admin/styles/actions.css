@@ -15,21 +15,21 @@
 }
 
 .primary:not(:where([data-cw-button])) {
-  color: var(--cw-alias-on-accent);
+  color: var(--cw-alias-action-text);
   background: var(--cw-alias-action-fill);
 }
-.ghost:not(:where([data-cw-button])) {
+:is(button, a).ghost:not(:where([data-cw-button])) {
   color: var(--cw-alias-text);
   border-color: var(--cw-alias-border);
   background: var(--cw-alias-panel);
 }
-.danger-outline:not(:where([data-cw-button])) {
+:is(button, a).danger-outline:not(:where([data-cw-button])) {
   color: var(--cw-alias-danger);
   border-color: color-mix(in srgb, var(--cw-alias-danger) 42%, var(--cw-alias-panel));
   background: color-mix(in srgb, var(--cw-alias-danger) 5%, var(--cw-alias-panel));
 }
 .danger-solid:not(:where([data-cw-button])) {
-  color: var(--cw-alias-panel);
+  color: var(--cw-alias-action-text);
   background: var(--cw-alias-danger);
 }
 :is(.primary, .ghost, .danger-outline, .danger-solid):not(:where([data-cw-button])):disabled {

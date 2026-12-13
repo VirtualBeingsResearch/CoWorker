@@ -26,7 +26,6 @@ import type {
   FileTriggerEvent,
   TriggerKind,
   TriggerRecord,
-  TriggerStatus,
   TriggerStatusFilter,
 } from '../api/types';
 import { t } from '../i18n/admin';
@@ -121,16 +120,14 @@ async function copyToClipboard(value: string): Promise<boolean> {
   }
 }
 
-function statusClass(status: TriggerStatus): string {
-  return status === 'active' ? 'live' : status;
-}
-
 export function TriggerPanel({
   spriteId = '',
   archived = false,
+  onCount,
 }: {
   spriteId?: string;
   archived?: boolean;
+  onCount?: (count: number) => void;
 }) {
   const { data, error, loading, reload } = useLoad(
     () => api<AlarmsResponse>(withSpriteQuery('/api/admin/alarms?status=all', spriteId)),
@@ -153,6 +150,11 @@ export function TriggerPanel({
     [records, statusFilter, kindFilter],
   );
   const readOnly = Boolean(archived || data?.archived);
+  const total = data ? records.length : undefined;
+
+  useEffect(() => {
+    if (typeof total === 'number') onCount?.(total);
+  }, [total, onCount]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -302,6 +304,7 @@ export function TriggerPanel({
 
   return (
     <Panel
+      className="runtime-trigger-panel"
       title="触发器与守候"
       note={
         spriteId
@@ -648,21 +651,25 @@ export function TriggerPanel({
                 key={record.id}
               >
                 <div className="trigger-record-main">
-                  <div className="trigger-badges">
-                    <span className={`trigger-badge kind kind-${kind}`}>
-                      {t(TRIGGER_KIND_LABEL[kind])}
-                    </span>
-                    <span className={`trigger-badge status status-${statusClass(status)}`}>
-                      {t(TRIGGER_STATUS_LABEL[status])}
-                      {status === 'error' && <TriangleAlert size={11} />}
-                    </span>
-                    {(record.tags ?? []).map((tag) => (
-                      <i className="trigger-tag" key={tag}>
-                        {tag}
-                      </i>
-                    ))}
+                  <div className="trigger-record-line">
+                    <div className="trigger-badges">
+                      <span className={`hub-tag trigger-kind-tag kind-${kind}`}>{t(TRIGGER_KIND_LABEL[kind])}</span>
+                      <span
+                        className="hub-pill trigger-status-pill"
+                        data-tone={status === 'active' ? 'success' : status === 'error' ? 'danger' : 'neutral'}
+                      >
+                        <i />
+                        {t(TRIGGER_STATUS_LABEL[status])}
+                        {status === 'error' && <TriangleAlert size={11} />}
+                      </span>
+                      {(record.tags ?? []).map((tag) => (
+                        <i className="trigger-tag" key={tag}>
+                          {tag}
+                        </i>
+                      ))}
+                    </div>
+                    <b className="trigger-title">{record.message}</b>
                   </div>
-                  <b>{record.message}</b>
                   <p className="trigger-condition">{phrase(triggerConditionParts(record))}</p>
                   <div className="trigger-facts">
                     {triggerRuntimeParts(record).map((part) => (

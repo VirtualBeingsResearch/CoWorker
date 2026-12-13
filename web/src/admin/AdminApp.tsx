@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { readAdminToken, clearAdminToken } from '../lib/adminToken';
 // Load the shared styles, feature styles, and responsive overrides in cascade order.
 import './styles/foundation.css';
@@ -26,6 +26,7 @@ import { type AdminIdentity, AdminLoading, AdminLogin } from './AdminLogin';
 import { type LifeState, AdminShell } from './AdminShell';
 import { modelPricingHref } from './adminNavigation';
 import { useAdminNavigation, NavigationGuardContext } from './useAdminNavigation';
+import { PageChromeProvider, type HubChrome } from './pageChrome';
 import type { Json } from './settings/types';
 import { useAdminI18n, t, tr } from '../i18n/admin';
 import { SpritesPage } from './SpriteAdmin';
@@ -59,7 +60,18 @@ export default function AdminApp() {
   const isScopedMaintenance = maintenanceView && (params.has('subject') || params.has('sprite'));
   const [lifeState, setLifeState] = useState<LifeState>('quiet');
   const [platformUrl, setPlatformUrl] = useState<string | null>(null);
-  const [titleContent, setTitleContent] = useState<ReactNode>(null);
+  const [spriteCount, setSpriteCount] = useState(0);
+  const [chromeSlots, setChromeSlots] = useState<Record<string, HubChrome>>({});
+  const publishChrome = useCallback((owner: string, next: HubChrome | null) => {
+    setChromeSlots(current => {
+      if (next) return { ...current, [owner]: next };
+      if (!(owner in current)) return current;
+      const remaining = { ...current };
+      delete remaining[owner];
+      return remaining;
+    });
+  }, []);
+  const chrome = useMemo<HubChrome>(() => Object.assign({}, ...Object.values(chromeSlots)) as HubChrome, [chromeSlots]);
   useEffect(() => {
     if (!readAdminToken()) { setSessionChecked(true); return; }
     api<AdminIdentity>('/api/admin/session/verify', { method: 'POST' })
@@ -96,6 +108,14 @@ export default function AdminApp() {
   useEffect(() => {
     if (!ready) return;
     let active = true;
+    api<{ sprites?: unknown[] }>('/api/admin/sprites').then(result => {
+      if (active) setSpriteCount(Array.isArray(result.sprites) ? result.sprites.length : 0);
+    }).catch(() => { if (active) setSpriteCount(0); });
+    return () => { active = false; };
+  }, [ready]);
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
     const normalizeCustomName = (raw?: string) => {
       const trimmed = (raw || '').trim();
       const lower = trimmed.toLowerCase();
@@ -127,21 +147,23 @@ export default function AdminApp() {
   }
 
   return <NavigationGuardContext.Provider value={navigation.reportNavigationDirty}>
-    <AdminShell name={displayName} language={language} lifeState={lifeState} section={section} href={href} platformUrl={platformUrl} titleContent={section === 'usage' ? titleContent : null}
-      onNavigate={navigation.navigate} onNavigateHref={navigation.navigateHref} onSectionLinkClick={onSectionLinkClick} onLogout={logout}>
-      {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
-      {section === 'usage' && <UsageAnalyticsPage hostName={name} onOpenLogs={openRuntimeLogs} pricingHref={modelPricingHref()} onTitleContentChange={setTitleContent} />}
-      {section === 'models' && <Models hostName={name} />}
-      {section === 'settings' && <Settings />}
-      {section === 'memory' && <MemoryCenter coworkerName={name} confirmationName={confirmationName} />}
-      {section === 'runtime' && (isScopedMaintenance ? <p className="notice error" role="alert">{tr('web.hub.maintenance_host_only')}</p> : maintenanceView ? <Maintenance confirmationName={confirmationName} /> : <Runtime hostName={name} />)}
-      {section === 'identity' && <Identity onIdentity={setIdentity} hostName={identity.name} />}
-      {section === 'sprites' && <SpritesPage />}
-      {section === 'people' && <PeopleView />}
-      {section === 'content' && <ContentManager />}
-      {section === 'attention' && <AttentionRoomsPage hostName={name} />}
-      {section === 'relay' && <RelayAccess />}
-      {section === 'audit' && <Audit />}
-    </AdminShell>
+    <PageChromeProvider publish={publishChrome} navigate={navigation.navigateHref}>
+      <AdminShell name={displayName} language={language} lifeState={lifeState} section={section} href={href} platformUrl={platformUrl} spriteCount={spriteCount} chrome={chrome}
+        onNavigate={navigation.navigate} onNavigateHref={navigation.navigateHref} onSectionLinkClick={onSectionLinkClick} onLogout={logout}>
+        {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
+        {section === 'usage' && <UsageAnalyticsPage hostName={name} onOpenLogs={openRuntimeLogs} pricingHref={modelPricingHref()} />}
+        {section === 'models' && <Models hostName={name} />}
+        {section === 'settings' && <Settings />}
+        {section === 'memory' && <MemoryCenter coworkerName={name} confirmationName={confirmationName} />}
+        {section === 'runtime' && (isScopedMaintenance ? <p className="notice error" role="alert">{tr('web.hub.maintenance_host_only')}</p> : maintenanceView ? <Maintenance confirmationName={confirmationName} /> : <Runtime hostName={name} />)}
+        {section === 'identity' && <Identity onIdentity={setIdentity} hostName={identity.name} />}
+        {section === 'sprites' && <SpritesPage />}
+        {section === 'people' && <PeopleView />}
+        {section === 'content' && <ContentManager />}
+        {section === 'attention' && <AttentionRoomsPage hostName={name} />}
+        {section === 'relay' && <RelayAccess />}
+        {section === 'audit' && <Audit />}
+      </AdminShell>
+    </PageChromeProvider>
   </NavigationGuardContext.Provider>;
 }

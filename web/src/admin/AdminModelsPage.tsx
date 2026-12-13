@@ -1,17 +1,22 @@
-import { useState, useMemo } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Bot, TriangleAlert, Check, Save } from 'lucide-react';
 import { useNavigationGuard } from './useAdminNavigation';
-import { StickyActionBar } from '@coworker/ui/patterns';
 import { Button, EditableCombobox, Select, Switch } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
-import { t } from '../i18n/admin';
+import { t, useAdminI18n } from '../i18n/admin';
 import { LineNumberTextarea } from './LineNumberTextarea';
-import { useAdminSubject, SubjectBar } from './SubjectBar';
+import { SubjectContextBar, SubjectPill, useAdminSubject } from './SubjectBar';
 import { useLoad, api, Loading, Panel, Field } from './primitives';
-import { ComboboxField } from './ConfigurationFields';
+import { usePageChrome } from './pageChrome';
 import { providerOptions, thinkingEffortOptions } from './providerSettings';
+import './styles/models-page.css';
+
+function ModelCardHeader({ children }: { children: ReactNode }) {
+  return <span className="hub-tag" data-tone="accent">{children}</span>;
+}
 
 function MainModelSettings() {
+  const { language } = useAdminI18n();
   const { data, error, loading, reload, setData } = useLoad(() => api<Json>('/api/admin/model'), []);
   const catalog = useLoad(() => api<Json>('/api/admin/model/catalog'), []);
   const [switchDraft, setSwitchDraft] = useState<{ provider: string; model_id: string } | null>(null);
@@ -84,6 +89,14 @@ function MainModelSettings() {
       setSwitching(false);
     }
   };
+  const refreshRef = useRef(refreshCatalog);
+  refreshRef.current = refreshCatalog;
+  const actions = useMemo(() => (
+    <Button size="sm" disabled={refreshingCatalog} onClick={() => void refreshRef.current()}>
+      {t(refreshingCatalog ? '正在刷新目录…' : '刷新模型目录')}
+    </Button>
+  ), [language, refreshingCatalog]);
+  usePageChrome({ actions }, [actions]);
   if (loading || !draft) return <Loading error={error} />;
   const set = (path: string, value: any) => {
     setActionMessage('');
@@ -102,43 +115,121 @@ function MainModelSettings() {
   const summaryModelOptions = modelOptionsFor(draft.summary.provider || draft.active.provider);
   const visionModelOptions = modelOptionsFor(draft.vision.provider);
   const mem0ModelOptions = modelOptionsFor(draft.mem0.provider || draft.active.provider);
-  return <>
-    <Panel title="主线模型" note="切换立即生效，并会中断正在执行的主线调用（可用来解卡）。">
-      <div className="active-model"><Bot size={28} /><div><span>{t('当前生效模型')}</span><strong>{draft.active.provider}/{draft.active.model}</strong></div></div>
-      <div className="inline-form"><Select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={provider => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, provider }); }} options={[{ value: '', label: t('选择 Provider') }, ...providerOptions(draft.providers)]} /><EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /><div className="inline-form-actions"><Button variant="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button><Button variant="ghost" size="sm" disabled={refreshingCatalog} onClick={() => void refreshCatalog()}>{t(refreshingCatalog ? '正在刷新目录…' : '刷新模型目录')}</Button></div></div>
-      <Field label="主线思考强度" hint="空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射" hot><Select value={draft.thinking_effort || ''} onChange={effort => set('thinking_effort', effort)} options={thinkingEffortOptions()} /></Field>
+  return <div className="hub-models">
+    <Panel
+      title="主线模型"
+      note="切换立即生效，并会中断正在执行的主线调用（可用来解卡）。"
+      action={<ModelCardHeader>{t('立即生效')}</ModelCardHeader>}
+    >
+      <div className="hub-model-active">
+        <span className="hub-model-active-icon" aria-hidden="true"><Bot size={20} /></span>
+        <div>
+          <span>{t('当前生效模型')}</span>
+          <strong>{draft.active.provider}/{draft.active.model}</strong>
+        </div>
+        <span className="hub-pill" data-tone="success"><i />{t('已连接')}</span>
+      </div>
+      <div className="hub-model-switch">
+        <Select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={provider => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, provider }); }} options={[{ value: '', label: t('选择 Provider') }, ...providerOptions(draft.providers)]} />
+        <EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />
+        <Select aria-label={t('主线思考强度')} value={draft.thinking_effort || ''} onChange={effort => set('thinking_effort', effort)} options={thinkingEffortOptions()} />
+        <Button variant="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
+      </div>
+      <p className="hub-field-hint">{t('空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射')}</p>
       {(switchError || selectedCatalog?.error || catalog.error) && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{switchError || selectedCatalog?.error || catalog.error}</span></div>}
       {actionMessage && <div className="notice success" role="status"><Check size={16} /><span>{actionMessage}</span></div>}
     </Panel>
-    <div className="two-col">
+    <div className="hub-model-columns">
       <Panel title="摘要与压缩" note="控制上下文压缩时使用的模型。">
-        <div className="field-grid"><Field label="Provider" hint="留空时跟随主线模型"><Select value={draft.summary.provider} onChange={provider => set('summary.provider', provider)} options={[{ value: '', label: t('跟随主线（{{provider}}）', { provider: draft.active.provider }) }, ...providerOptions(draft.providers)]} /></Field><ComboboxField id="summary-model-input" label="模型" hint="留空时跟随主线模型"><EditableCombobox id="summary-model-input" value={draft.summary.model} options={summaryModelOptions} onChange={next => set('summary.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /></ComboboxField><Switch className="switch" checked={draft.summary.thinking} onChange={e => set('summary.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch><Field label="思考强度"><Select value={draft.summary.thinking_effort || ''} onChange={effort => set('summary.thinking_effort', effort)} options={thinkingEffortOptions()} /></Field></div>
+        <ModelPair
+          provider={draft.summary.provider}
+          onProvider={provider => set('summary.provider', provider)}
+          providerOptionsList={[{ value: '', label: t('跟随主线（{{provider}}）', { provider: draft.active.provider }) }, ...providerOptions(draft.providers)]}
+          providerHint={t('留空跟随主线模型')}
+          modelControl={<EditableCombobox id="summary-model-input" value={draft.summary.model} options={summaryModelOptions} onChange={next => set('summary.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />}
+          modelHint={t('留空跟随主线模型')}
+        />
+        <div className="hub-model-toggles">
+          <label className="hub-model-toggle"><Switch className="switch" checked={draft.summary.thinking} onChange={e => set('summary.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch><span>{t('思考强度')}</span></label>
+          <Select aria-label={t('思考强度')} value={draft.summary.thinking_effort || ''} onChange={effort => set('summary.thinking_effort', effort)} options={thinkingEffortOptions()} />
+        </div>
       </Panel>
-      <Panel title="视觉理解" note="为纯文本主模型提供图片分析能力。">
-        <div className="field-grid"><Field label="Provider" hint="留空时关闭视觉分析"><Select value={draft.vision.provider} onChange={provider => set('vision.provider', provider)} options={[{ value: '', label: t('关闭') }, ...providerOptions(draft.providers)]} /></Field><ComboboxField id="vision-model-input" label="模型" hint="视觉分析使用该模型"><EditableCombobox id="vision-model-input" value={draft.vision.model} options={visionModelOptions} onChange={next => set('vision.model', next)} placeholder={t('选择推荐模型或输入模型 ID')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /></ComboboxField><Switch className="switch" checked={draft.vision.thinking} onChange={e => set('vision.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch><Field label="思考强度"><Select value={draft.vision.thinking_effort || ''} onChange={effort => set('vision.thinking_effort', effort)} options={thinkingEffortOptions()} /></Field></div>
+      <Panel title="视觉理解" note="为文本主模型提供图片分析能力。">
+        <ModelPair
+          provider={draft.vision.provider}
+          onProvider={provider => set('vision.provider', provider)}
+          providerOptionsList={[{ value: '', label: t('关闭') }, ...providerOptions(draft.providers)]}
+          providerHint={t('留空时关闭视觉分析')}
+          modelControl={<EditableCombobox id="vision-model-input" value={draft.vision.model} options={visionModelOptions} onChange={next => set('vision.model', next)} placeholder={t('选择推荐模型或输入模型 ID')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />}
+          modelHint={t('视觉分析使用该模型')}
+        />
+        <div className="hub-model-toggles">
+          <label className="hub-model-toggle"><Switch className="switch" checked={draft.vision.thinking} onChange={e => set('vision.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch><span>{t('思考强度')}</span></label>
+          <Select aria-label={t('思考强度')} value={draft.vision.thinking_effort || ''} onChange={effort => set('vision.thinking_effort', effort)} options={thinkingEffortOptions()} />
+        </div>
       </Panel>
     </div>
-    <Panel title="记忆 LLM（mem0 抽取）" note="控制记忆提取/去重推断使用的模型；留空跟随主线，修改后立即生效。">
-      <div className="field-grid"><Field label="Provider" hint="留空时跟随主线模型"><Select value={draft.mem0.provider} onChange={provider => set('mem0.provider', provider)} options={[{ value: '', label: t('跟随主线（{{provider}}）', { provider: draft.active.provider }) }, ...providerOptions(draft.providers)]} /></Field><ComboboxField id="mem0-model-input" label="模型" hint="留空时跟随主线模型"><EditableCombobox id="mem0-model-input" value={draft.mem0.model} options={mem0ModelOptions} onChange={next => set('mem0.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} /></ComboboxField><Switch className="switch" checked={draft.mem0.thinking} onChange={e => set('mem0.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch></div>
-    </Panel>
-    <Panel title="失败降级链" note="每行填写 provider 或 provider/model，按从上到下的顺序依次接管。">
-      <LineNumberTextarea className="code-area short" aria-label={t('失败降级链')} value={fallbackText} onChange={e => { const text = e.target.value; setFallbackEdits(text); set('fallbacks', text.split('\n').map(x => x.trim()).filter(Boolean)); }} />
-      <StickyActionBar
-        save={{ disabled: saving || !modelsDirty, onClick: () => void save(), children: <><Save size={15} />{t(saving ? '正在保存…' : '保存并热更新')}</> }}
-        cancel={{ disabled: saving || !modelsDirty, onClick: () => { setActionMessage(''); resetDrafts(); void reload(); }, children: t('放弃修改') }}
-      />
-    </Panel>
-  </>;
+    <div className="hub-model-columns">
+      <Panel title="记忆 LLM（mem0 抽取）" note="控制记忆提取与去重推断使用的模型；留空跟随主线，修改后立即生效。">
+        <ModelPair
+          provider={draft.mem0.provider}
+          onProvider={provider => set('mem0.provider', provider)}
+          providerOptionsList={[{ value: '', label: t('跟随主线（{{provider}}）', { provider: draft.active.provider }) }, ...providerOptions(draft.providers)]}
+          providerHint={t('留空跟随主线模型')}
+          modelControl={<EditableCombobox id="mem0-model-input" value={draft.mem0.model} options={mem0ModelOptions} onChange={next => set('mem0.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />}
+          modelHint={t('留空跟随主线模型')}
+        />
+        <label className="hub-model-toggle"><Switch className="switch" checked={draft.mem0.thinking} onChange={e => set('mem0.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch></label>
+      </Panel>
+      <Panel title="失败降级链" note="每行填写 provider 或 provider/model，按从上到下的顺序依次接管。">
+        <LineNumberTextarea className="code-area short" wrapperClassName="hub-model-fallbacks" aria-label={t('失败降级链')} value={fallbackText} onChange={e => { const text = e.target.value; setFallbackEdits(text); set('fallbacks', text.split('\n').map(x => x.trim()).filter(Boolean)); }} />
+      </Panel>
+    </div>
+    <div className="hub-save-bar" data-dirty={modelsDirty || undefined}>
+      <span className="hub-save-status">
+        <i aria-hidden="true" />
+        {modelsDirty ? t('有未保存的编排修改（保存后立即热更新）') : t('当前模型编排已保存')}
+      </span>
+      <div className="hub-save-actions">
+        <Button disabled={saving || !modelsDirty} onClick={() => { setActionMessage(''); resetDrafts(); void reload(); }}>{t('放弃修改')}</Button>
+        <Button variant="primary" disabled={saving || !modelsDirty} onClick={() => void save()}><Save size={15} />{t(saving ? '正在保存…' : '保存并热更新')}</Button>
+      </div>
+    </div>
+  </div>;
+}
+
+function ModelPair({ provider, onProvider, providerOptionsList, providerHint, modelControl, modelHint }: {
+  provider: string;
+  onProvider: (value: string) => void;
+  providerOptionsList: Array<{ value: string; label: string }>;
+  providerHint: string;
+  modelControl: ReactNode;
+  modelHint: string;
+}) {
+  return <div className="hub-field-pair">
+    <Field label="Provider" hint={providerHint}>
+      <Select value={provider} onChange={onProvider} options={providerOptionsList} />
+    </Field>
+    <Field label="模型" hint={modelHint}>{modelControl}</Field>
+  </div>;
 }
 
 export function Models({ hostName }: { hostName: string }) {
   const subject = useAdminSubject(hostName);
-  return <div className="page-stack">
-    <SubjectBar subject={subject} extraLinks={subject.subjectId ? [
-      { href: `?section=runtime&subject=${encodeURIComponent(subject.subjectId)}`, label: '运行中心' },
-      { href: `?section=memory&subject=${encodeURIComponent(subject.subjectId)}`, label: '记忆中心' },
-      { href: `?section=identity&subject=${encodeURIComponent(subject.subjectId)}`, label: '身份档案' },
-    ] : undefined} />
+  const status = subject.selectedSprite?.manifest.status || '';
+  const guard = useMemo(
+    () => (subject.subjectId ? <SubjectPill subject={subject} /> : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [subject.subjectId, subject.subjectName, status],
+  );
+  const banner = useMemo(
+    () => (subject.subjectId ? <SubjectContextBar subject={subject} /> : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [subject.subjectId, subject.subjectName],
+  );
+  usePageChrome({ subject: guard, banner }, [guard, banner]);
+  return <div className="hub-models-page">
+    {subject.unavailable && <p className="notice error" role="alert">{t('web.hub.sprite_unavailable')}</p>}
     {!subject.unavailable && (subject.subjectId
       ? <SpriteModelSettings key={subject.subjectId} spriteId={subject.subjectId} spriteName={subject.subjectName} />
       : <MainModelSettings />)}
@@ -159,6 +250,7 @@ type SpriteModelView = {
 };
 
 function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; spriteName: string }) {
+  const { language } = useAdminI18n();
   const model = useLoad(() => api<SpriteModelView>(`/api/admin/model?sprite=${encodeURIComponent(spriteId)}`), [spriteId]);
   const catalog = useLoad(() => api<Json>('/api/admin/model/catalog'), [spriteId]);
   const [providerDraft, setProvider] = useState<string | null>(null);
@@ -228,6 +320,14 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
       setRefreshing(false);
     }
   };
+  const refreshRef = useRef(refreshCatalog);
+  refreshRef.current = refreshCatalog;
+  const actions = useMemo(() => (
+    <Button size="sm" disabled={refreshing} onClick={() => void refreshRef.current()}>
+      {t(refreshing ? '正在刷新目录…' : '刷新模型目录')}
+    </Button>
+  ), [language, refreshing]);
+  usePageChrome({ actions }, [actions]);
 
   const switchSpriteModel = async () => {
     setError('');
@@ -274,13 +374,14 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
   if (model.loading || !view) return <Loading error={model.error} />;
 
   const hostEffort = view.host_thinking_effort || '';
-  return <>
+  return <div className="hub-models">
     <Panel
       title="精灵模型"
       note="只覆盖这只精灵的主模型与思考强度；摘录、视觉、记忆 LLM 与失败降级链仍在主线模型设置中统一配置。"
+      action={<ModelCardHeader>{t('仅此精灵')}</ModelCardHeader>}
     >
-      <div className="active-model">
-        <Bot size={28} />
+      <div className="hub-model-active">
+        <span className="hub-model-active-icon" aria-hidden="true"><Bot size={20} /></span>
         <div>
           <span>{t('当前生效模型')}</span>
           <strong>{activeProvider}/{activeModel}</strong>
@@ -288,9 +389,10 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
             ? t('继承自主线')
             : t('精灵显式覆盖（{{provider}}/{{model}}）', { provider: view.configured?.provider || '—', model: view.configured?.model || '—' })}</small>
         </div>
+        <span className="hub-pill" data-tone="success"><i />{t('已连接')}</span>
       </div>
       {spriteStatus === 'archived' && <div className="notice amber"><TriangleAlert size={15} /><span>{t('这只精灵已归档；模型设置会保存，唤醒后生效。')}</span></div>}
-      <div className="inline-form">
+      <div className="hub-model-switch">
         <Select
           aria-label={t('选择 Provider')}
           value={provider}
@@ -309,27 +411,22 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
           emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
           toggleLabel={t('展开模型目录')}
         />
-        <div className="inline-form-actions">
-          <Button variant="primary" disabled={switching} onClick={() => void switchSpriteModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
-          <Button variant="ghost" size="sm" disabled={refreshing} onClick={() => void refreshCatalog()}>{t(refreshing ? '正在刷新目录…' : '刷新模型目录')}</Button>
-        </div>
+        <Button variant="primary" disabled={switching} onClick={() => void switchSpriteModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
       </div>
-      <Field label="精灵思考强度" hint="留空跟随主线；none 关闭思考，其余档位按 Provider 原生能力映射" hot>
-        <div className="inline-form">
-          <Select
-            aria-label={t('选择思考强度')}
-            value={effort}
-            onChange={next => { setMessage(''); setError(''); setEffort(next); }}
-            options={[
-              { value: '', label: hostEffort ? t('跟随主线（{{effort}}）', { effort: hostEffort }) : t('跟随主线') },
-              ...thinkingEffortOptions().filter(option => option.value),
-            ]}
-          />
-          <div className="inline-form-actions">
-            <Button variant="primary" disabled={saving} onClick={() => void saveThinkingEffort()}>{saving ? t('正在保存…') : t('保存思考强度')}</Button>
-          </div>
-        </div>
-      </Field>
+      <div className="hub-model-toggles">
+        <label className="hub-model-toggle"><span>{t('精灵思考强度')}</span></label>
+        <Select
+          aria-label={t('选择思考强度')}
+          value={effort}
+          onChange={next => { setMessage(''); setError(''); setEffort(next); }}
+          options={[
+            { value: '', label: hostEffort ? t('跟随主线（{{effort}}）', { effort: hostEffort }) : t('跟随主线') },
+            ...thinkingEffortOptions().filter(option => option.value),
+          ]}
+        />
+        <Button variant="primary" disabled={saving} onClick={() => void saveThinkingEffort()}>{saving ? t('正在保存…') : t('保存思考强度')}</Button>
+      </div>
+      <p className="hub-field-hint">{t('留空跟随主线；none 关闭思考，其余档位按 Provider 原生能力映射')}</p>
       {(error || catalog.error) && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{error || catalog.error}</span></div>}
       {message && <div className="notice success" role="status"><Check size={16} /><span>{message}</span></div>}
     </Panel>
@@ -339,5 +436,5 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
         <a className="ghost mini" href="?section=models">{t('回到主线模型设置')}</a>
       </div>
     </Panel>
-  </>;
+  </div>;
 }

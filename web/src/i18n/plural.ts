@@ -30,6 +30,7 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '{{count}} 次调用': '{{count}} call',
   '模型目录刷新完成，但 {{count}} 个 Provider 拉取失败：{{providers}}': 'Model catalog refresh completed, but {{count}} provider failed to load: {{providers}}',
   '{{count}} 条规则': '{{count}} rule',
+  '{{count}} 条授权规则': '{{count}} authorization rule',
   '已配置 {{count}} 条访问规则': '{{count}} access rule configured',
   '{{count}} 个 Bot 实例': '{{count}} Bot instance',
   '{{count}} 个树节点': '{{count}} tree node',

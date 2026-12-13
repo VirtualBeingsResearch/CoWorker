@@ -96,3 +96,30 @@ export function SubjectBar({
     </div>
   </div>{subject.unavailable && <p className="notice error" role="alert">{t('web.hub.sprite_unavailable')}</p>}</>;
 }
+
+/**
+ * The topbar guardrail for a sprite-scoped page: a lavender identity capsule and
+ * a one-click return to the main line. Nothing renders while the main line is in
+ * view, so pages never show a redundant "current subject" control.
+ */
+export function SubjectPill({ subject }: { subject: AdminSubjectState }) {
+  if (!subject.subjectId) return null;
+  const status = subject.selectedSprite?.manifest.status;
+  return <>
+    <span className="subject-pill">
+      <Sparkles size={13} />
+      <span>{t('精灵 · {{name}}', { name: subject.subjectName })}</span>
+      {status && status !== 'active' ? <em>{t(status === 'archived' ? '已归档' : '休眠')}</em> : null}
+    </span>
+    <button type="button" className="subject-reset" onClick={() => subject.setSubjectId('')}>{t('回到主线')}</button>
+  </>;
+}
+
+/** The lavender banner that keeps a sprite-scoped page from being mistaken for the main line. */
+export function SubjectContextBar({ subject }: { subject: AdminSubjectState }) {
+  if (!subject.subjectId || subject.unavailable) return null;
+  return <div className="hub-subject-banner">
+    <span>{t('当前正在查看精灵「{{name}}」的独立视角；切换运行中心、记忆中心、身份与模型编排时保持此上下文，防止误改主线。', { name: subject.subjectName })}</span>
+    <a href={`?section=sprites&sprite=${encodeURIComponent(subject.subjectId)}`}>{t('打开精灵工作台')} ↗</a>
+  </div>;
+}

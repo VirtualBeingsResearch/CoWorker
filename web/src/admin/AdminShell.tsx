@@ -1,9 +1,14 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { CommandPalette } from '@coworker/ui/patterns';
 import { Button, SearchField } from '@coworker/ui/primitives';
-import { Activity, BarChart3, Brain, ChevronLeft, ChevronRight, Fingerprint, HeartPulse, LogOut, Network, Settings2, Sparkles } from 'lucide-react';
-import { AdminLanguageSwitch, t, tr } from '../i18n/admin';
-import { NAV, sectionHref, type Section } from './adminNavigation';
+import { Activity, BarChart3, Brain, ChevronLeft, ChevronRight, Fingerprint, HeartPulse, LogOut, Network, Search, Settings2, Sparkles } from 'lucide-react';
+import { LanguageSwitch, t, tr } from '../i18n/admin';
+import { ThemeCycleButton } from '../theme/ThemeSwitch';
+import {
+  activeSettingsItem, contentLayout, pageCrumbs, sectionHref, SETTINGS_GROUPS, SETTINGS_ITEMS,
+  settingsItemHref, SECTION_LABEL_KEY, type Section,
+} from './adminNavigation';
+import type { HubChrome } from './pageChrome';
 
 export type LifeState = 'live' | 'resting' | 'paused' | 'degraded' | 'quiet';
 
@@ -14,12 +19,13 @@ type AdminShellProps = {
   section: Section;
   href: string;
   platformUrl?: string | null;
+  spriteCount?: number;
+  chrome: HubChrome;
   onNavigate: (next: Section) => void;
   onNavigateHref: (href: string) => void;
   onSectionLinkClick: (event: MouseEvent<HTMLAnchorElement>, next: Section) => void;
   onLogout: () => void;
   children: ReactNode;
-  titleContent?: ReactNode;
 };
 
 const PRIMARY = [
@@ -31,20 +37,7 @@ const PRIMARY = [
   ['attention', 'web.hub.network', Network],
 ] as const;
 
-const SETTINGS_GROUPS = [
-  { label: 'web.hub.model_routing', links: [['models', null, 'web.hub.model_orchestration'], ['settings', 'llm', 'web.hub.providers_pricing']] },
-  { label: 'web.hub.core_runtime', links: [['settings', 'i18n', 'web.hub.runtime_language'], ['settings', 'memory', 'web.hub.memory_system'], ['settings', 'agent', 'web.hub.agent_loop'], ['settings', 'web_search', 'web.hub.web_search']] },
-  { label: 'web.hub.connections', links: [['settings', 'channel_access', 'web.hub.channels'], ['settings', 'wecom', 'web.hub.wecom'], ['settings', 'weixin', 'web.hub.weixin'], ['settings', 'telegram', 'web.hub.telegram'], ['settings', 'api', 'web.hub.api'], ['relay', null, 'web.hub.remote_access']] },
-  { label: 'web.hub.security_diagnostics', links: [['audit', null, 'web.hub.diagnostics'], ['settings', 'admin', 'web.hub.access_tokens'], ['runtime', 'maintenance', 'web.hub.maintenance']] },
-] as const;
-
-function settingsHref(section: Section, group?: string, hostOnly = false) {
-  const url = new URL(sectionHref(section), window.location.href);
-  if (group) url.searchParams.set(section === 'runtime' ? 'runtime_tab' : 'group', group);
-  if (hostOnly || section !== 'models') { url.searchParams.delete('subject'); url.searchParams.delete('sprite'); }
-  if (section === 'settings' && group === 'llm') url.hash = 'model-pricing';
-  return `${url.pathname}${url.search}${url.hash}`;
-}
+const SECONDARY: readonly Section[] = ['identity', 'content', 'people'];
 
 function followLink(event: MouseEvent<HTMLAnchorElement>, navigate: (href: string) => void) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -52,18 +45,7 @@ function followLink(event: MouseEvent<HTMLAnchorElement>, navigate: (href: strin
   navigate(event.currentTarget.href);
 }
 
-function hubLabel(section: Section) {
-  const keys: Partial<Record<Section, string>> = {
-    overview: 'web.hub.overview', usage: 'web.hub.analytics', runtime: 'web.hub.runtime',
-    memory: 'web.hub.memory', sprites: 'web.hub.sprites', attention: 'web.hub.network',
-    identity: 'web.hub.identity', people: 'web.hub.contacts', content: 'web.hub.capabilities',
-    models: 'web.hub.model_orchestration', settings: 'web.hub.settings', relay: 'web.hub.connections', audit: 'web.hub.security_diagnostics',
-  };
-  const key = keys[section];
-  return key ? tr(key) : t(NAV.find(item => item.id === section)?.label || section);
-}
-
-export function AdminShell({ name, language, lifeState, section, href, platformUrl, onNavigate, onNavigateHref, onSectionLinkClick, onLogout, children, titleContent }: AdminShellProps) {
+export function AdminShell({ name, language, lifeState, section, href, platformUrl, spriteCount, chrome, onNavigate, onNavigateHref, onSectionLinkClick, onLogout, children }: AdminShellProps) {
   const [settingsQuery, setSettingsQuery] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
   useEffect(() => {
@@ -76,74 +58,104 @@ export function AdminShell({ name, language, lifeState, section, href, platformU
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
   const params = new URL(href).searchParams;
-  const maintenanceView = section === 'runtime' && params.get('runtime_tab') === 'maintenance';
-  const settingsMode = section === 'models' || section === 'settings' || section === 'audit' || section === 'relay' || maintenanceView;
+  const settingsMode = contentLayout(section, params) === 'settings';
   const normalizedQuery = settingsQuery.trim().toLocaleLowerCase();
   const settingsGroups = SETTINGS_GROUPS.map(group => ({
-    ...group,
-    links: tr(group.label).toLocaleLowerCase().includes(normalizedQuery) ? group.links
-      : group.links.filter(([, , label]) => tr(label).toLocaleLowerCase().includes(normalizedQuery)),
-  })).filter(group => group.links.length > 0);
+    labelKey: group.labelKey,
+    items: tr(group.labelKey).toLocaleLowerCase().includes(normalizedQuery)
+      ? group.items
+      : group.items.filter(item => tr(item.labelKey).toLocaleLowerCase().includes(normalizedQuery)),
+  })).filter(group => group.items.length > 0);
+  const activeItem = activeSettingsItem(section, params);
   const lifeLabel = lifeState === 'resting' ? tr('web.hub.idle') : t(lifeState === 'live' ? '生命信号在线' : lifeState === 'paused' ? '已暂停响应' : lifeState === 'degraded' ? '请求异常退避中' : '等待生命信号');
-  const link = (id: Section, key: string) => {
+  const crumbs = pageCrumbs(section, params);
+  const secondaryLink = (id: Section) => {
     const ItemIcon = PRIMARY.find(([sectionId]) => sectionId === id)?.[2];
     const selected = section === id;
     return <a className={`workspace-section-link${selected ? ' active' : ''}`} href={sectionHref(id)} onClick={event => onSectionLinkClick(event, id)} aria-current={selected ? 'page' : undefined} key={id}>
-      {ItemIcon ? <ItemIcon size={16} /> : null}<span>{tr(key)}</span>
+      {ItemIcon ? <ItemIcon size={16} /> : null}<span>{tr(SECTION_LABEL_KEY[id] || 'web.hub.title')}</span>
     </a>;
   };
   const brand = name ? `${name} · ${tr('web.hub.title')}` : tr('web.hub.title');
-  return <main className={`admin-shell life-${lifeState}${settingsMode ? ' settings-mode' : ''}`} data-language={language}>
+  const chromeTabs = chrome.tabs;
+  const layout = contentLayout(section, params);
+  const paletteCommands = useMemo(() => [
+    ...PRIMARY.map(([id]) => id as Section).concat(SECONDARY).map(id => ({
+      id,
+      label: tr(SECTION_LABEL_KEY[id] || 'web.hub.title'),
+      run: () => { setPaletteOpen(false); onNavigate(id); },
+    })),
+    ...SETTINGS_ITEMS.map(item => ({
+      id: `setting-${item.id}`,
+      label: tr(item.labelKey),
+      hint: tr(item.groupLabelKey),
+      run: () => { setPaletteOpen(false); onNavigateHref(settingsItemHref(item)); },
+    })),
+  ], [onNavigate, onNavigateHref]);
+  return <main className={`admin-shell life-${lifeState}${settingsMode ? ' settings-mode' : ''}`} data-language={language} data-layout={layout}>
     <aside className="admin-sidebar">
       {settingsMode ? <>
-        <button className="admin-back-link" type="button" onClick={() => { setSettingsQuery(''); onNavigate('overview'); }}><ChevronLeft size={16} />{tr('web.hub.back')}</button>
-        <SearchField aria-label={tr('web.hub.search_settings')} placeholder={tr('web.hub.search_settings')} value={settingsQuery} onChange={setSettingsQuery} />
+        <button className="admin-back-link" type="button" onClick={() => onNavigate('overview')}><ChevronLeft size={15} />{tr('web.hub.back')}</button>
+        <SearchField
+          aria-label={tr('web.hub.search_settings')}
+          placeholder={tr('web.hub.search_settings')}
+          value={settingsQuery}
+          onChange={setSettingsQuery}
+          decoration={{ className: 'settings-sidebar-search', icon: <Search size={15} aria-hidden="true" /> }}
+        />
         <nav className="workspace-nav settings-sidebar-nav" aria-label={tr('web.hub.settings')}>
           {settingsGroups.length === 0 && <p className="settings-sidebar-empty" role="status">{tr('web.hub.no_matches')}</p>}
-          {settingsGroups.map(group => <section className="settings-sidebar-group" key={group.label}>
-            <h2>{tr(group.label)}</h2>
-            {group.links.map(([id, param, label]) => {
-              const selected = section === id && (!param || (id === 'runtime' ? params.get('runtime_tab') === param : (params.get('group') || 'llm') === param));
-              const href = settingsHref(id, param || undefined);
-              return <a className={`workspace-section-link${selected ? ' active' : ''}`} href={href} aria-current={selected ? 'page' : undefined} key={`${id}-${param || 'default'}`} onClick={event => {
-                followLink(event, onNavigateHref);
-              }}><span>{tr(label)}</span></a>;
-            })}
+          {settingsGroups.map(group => <section className="settings-sidebar-group" key={group.labelKey}>
+            <h2>{tr(group.labelKey)}</h2>
+            {group.items.map(item => <a className={`workspace-section-link${activeItem?.id === item.id ? ' active' : ''}`} href={settingsItemHref(item)} aria-current={activeItem?.id === item.id ? 'page' : undefined} key={item.id} onClick={event => followLink(event, onNavigateHref)}><item.icon size={16} /><span>{tr(item.labelKey)}</span></a>)}
           </section>)}
         </nav>
       </> : <>
-        <div className="admin-brand"><img src="/favicon.png" alt="" /><div><b title={brand}>{brand}</b><Button variant="ghost" size="sm" aria-label={tr('web.hub.commands')} aria-keyshortcuts="Meta+K Control+K" onClick={() => setPaletteOpen(true)}><kbd>⌘K</kbd></Button></div></div>
+        <div className="admin-brand"><img src="/favicon.png" alt="" /><b title={brand}>{brand}</b><button type="button" className="hub-shortcut" aria-label={tr('web.hub.commands')} aria-keyshortcuts="Meta+K Control+K" onClick={() => setPaletteOpen(true)}><kbd>⌘K</kbd></button></div>
         <nav className="workspace-nav" aria-label={tr('web.hub.title')}>
-          {PRIMARY.map(([id, key, Icon]) => <a className={`workspace-section-link${section === id ? ' active' : ''}`} href={sectionHref(id)} onClick={event => onSectionLinkClick(event, id)} aria-current={section === id ? 'page' : undefined} key={id}><Icon size={16} /><span>{tr(key)}</span></a>)}
-          <details className="identity-nav-group" open={['identity', 'people', 'content'].includes(section)}>
+          {PRIMARY.map(([id, key, Icon]) => <a className={`workspace-section-link${section === id ? ' active' : ''}`} href={sectionHref(id)} onClick={event => onSectionLinkClick(event, id)} aria-current={section === id ? 'page' : undefined} key={id}><Icon size={16} /><span>{tr(key)}</span>{id === 'sprites' && spriteCount ? <em className="nav-count">{spriteCount}</em> : null}</a>)}
+          <details className="identity-nav-group" open={SECONDARY.includes(section)}>
             <summary><Fingerprint size={16} /><span>{tr('web.hub.identity_group')}</span><ChevronRight className="identity-chevron" size={14} /></summary>
-            <div>{link('identity', 'web.hub.identity')}{link('content', 'web.hub.capabilities')}{link('people', 'web.hub.contacts')}</div>
+            <div>{secondaryLink('identity')}{secondaryLink('content')}{secondaryLink('people')}</div>
           </details>
         </nav>
+        <div className="sidebar-foot">
+          <a className="workspace-section-link settings-entry" href={settingsItemHref(SETTINGS_ITEMS[0])} onClick={event => followLink(event, onNavigateHref)}><Settings2 size={16} /><span>{tr('web.hub.settings')}</span></a>
+          <div className="sidebar-presence-row">
+            <span className="sidebar-presence"><i />{lifeLabel}</span>
+            <button type="button" className="sidebar-exit" onClick={onLogout}><LogOut size={13} /><span>{tr('web.hub.exit')}</span></button>
+          </div>
+        </div>
       </>}
-      <div className="sidebar-foot">
-        {!settingsMode && <a className="workspace-section-link settings-entry" href={settingsHref('models', undefined, true)} onClick={event => followLink(event, onNavigateHref)}><Settings2 size={16} /><span>{tr('web.hub.settings')}</span></a>}
-        <span className="sidebar-presence"><i />{lifeLabel}</span>
-        <button type="button" onClick={onLogout}><LogOut size={16} /><span>{tr('web.hub.exit')}</span></button>
-      </div>
     </aside>
     <section className="admin-main">
       <header className="admin-topbar">
-        <div className="topbar-title" data-has-workspace-picker={titleContent ? true : undefined}><h1>{maintenanceView ? tr('web.hub.maintenance') : hubLabel(section)}</h1>{titleContent}</div>
+        <div className="topbar-title">
+          <div className="topbar-heading">
+            {crumbs.map((crumb, index) => index === crumbs.length - 1
+              ? <h1 key={crumb.labelKey}>{tr(crumb.labelKey)}</h1>
+              : <span className="topbar-crumb" key={crumb.labelKey}>{tr(crumb.labelKey)}<i aria-hidden="true">/</i></span>)}
+          </div>
+          {chrome.description ? <span className="topbar-description">{chrome.description}</span> : null}
+          {chrome.subject ? <div className="topbar-subject">{chrome.subject}</div> : null}
+        </div>
         <div className="topbar-actions">
           {settingsMode && <button className="mobile-hub-back" type="button" onClick={() => onNavigate('overview')}><ChevronLeft size={15} /><span>{tr('web.hub.back')}</span></button>}
-          <AdminLanguageSwitch />
-          {!settingsMode && <a className="mobile-settings-link" href={settingsHref('models', undefined, true)} onClick={event => followLink(event, onNavigateHref)} aria-label={tr('web.hub.settings')}><Settings2 size={16} /></a>}
+          {chrome.actions}
+          <div className="admin-local-preferences">
+            <ThemeCycleButton labels={{ appearance: t('界面外观'), system: t('跟随系统'), light: t('浅色'), dark: t('深色') }} />
+            <LanguageSwitch className="admin-language-toggle" />
+          </div>
+          {!settingsMode && <a className="mobile-settings-link" href={settingsItemHref(SETTINGS_ITEMS[0])} onClick={event => followLink(event, onNavigateHref)} aria-label={tr('web.hub.settings')}><Settings2 size={16} /></a>}
           {platformUrl && <a href={platformUrl} target="_blank" rel="noreferrer">{tr('web.hub.collaboration')}</a>}
           <a href="/">{tr('web.hub.life_home')}</a>
           <Button className="mobile-hub-logout" variant="ghost" size="sm" aria-label={tr('web.hub.exit')} title={tr('web.hub.exit')} onClick={onLogout}><LogOut size={16} /></Button>
         </div>
       </header>
-      <div className="admin-content">{children}</div>
+      {chrome.banner ? <div className="admin-banner">{chrome.banner}</div> : null}
+      {chromeTabs ? <div className="admin-tabbar">{chromeTabs}</div> : null}
+      <div className={`admin-content layout-${layout}`}>{children}</div>
     </section>
-    {paletteOpen && <CommandPalette title={tr('web.hub.commands')} searchLabel={tr('web.hub.search_commands')} emptyLabel={tr('web.hub.no_matches')} closeLabel={t('关闭')} onDismiss={() => setPaletteOpen(false)} commands={[
-      ...[...PRIMARY.map(([id]) => id), 'identity', 'people', 'content'].map(id => ({ id, label: hubLabel(id as Section), run: () => { setPaletteOpen(false); onNavigate(id as Section); } })),
-      ...SETTINGS_GROUPS.flatMap(group => group.links.map(([id, param, label]) => ({ id: `${id}-${param ?? ''}`, label: tr(label), hint: tr(group.label), run: () => { setPaletteOpen(false); onNavigateHref(settingsHref(id, param ?? undefined)); } }))),
-    ]} />}
+    {paletteOpen && <CommandPalette title={tr('web.hub.commands')} searchLabel={tr('web.hub.search_commands')} emptyLabel={tr('web.hub.no_matches')} closeLabel={t('关闭')} onDismiss={() => setPaletteOpen(false)} commands={paletteCommands} />}
   </main>;
 }

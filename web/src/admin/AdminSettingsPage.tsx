@@ -9,7 +9,8 @@ import { useSettingsDraft } from './settings/useSettingsDraft';
 import { createSettingsRow, settingsRowKey } from './settings/settingsRowIdentity';
 import { CONFIG_LABELS } from './settings/configLabels';
 import { SearchBackendOrderEditor } from './settings/searchBackends';
-import { t } from '../i18n/admin';
+import { t, tr, useAdminI18n } from '../i18n/admin';
+import { HubTabs, useHubNavigate, usePageChrome } from './pageChrome';
 import { useLoad, api, Loading, Panel, Field } from './primitives';
 import { ConfigurationField, ExtraCommunicationTokens, ProviderModelCapabilityEditor, ProviderModelPriceEditor, humanize } from './ConfigurationFields';
 import { FALLBACK_PROVIDER_TYPES, providerOptions, providerTypeSelectEntries, thinkingEffortOptions } from './providerSettings';
@@ -27,7 +28,76 @@ const GROUP_LABELS: Record<string, string> = {
   channel_access: 'web.hub.channels',
 };
 
+/** The channel provider groups reachable through the 消息信道 page tabs. */
+const CHANNEL_GROUPS = ['channel_access', 'wecom', 'weixin', 'telegram', 'api'];
+
+const CHANNEL_TABS: Array<{ group: string; label: string }> = [
+  { group: 'channel_access', label: '信道访问规则' },
+  { group: 'wecom', label: 'web.hub.wecom' },
+  { group: 'weixin', label: '微信 Claw' },
+  { group: 'telegram', label: 'web.hub.telegram' },
+  { group: 'api', label: 'REST 与 WebSocket' },
+];
+
+/** Short card captions for the channel pages; the config provenance moves to the card footer. */
+const CHANNEL_NOTES: Record<string, string> = {
+  channel_access: '规则匹配完整 canonical participant_id；拒绝列表优先，允许列表为空时不限制。这里只控制通信地址，不识别真实人员，也不定义谁能唤醒 Agent。',
+  wecom: '每个实例独立保存 Bot ID、Secret 与长连接地址，建立一条独立的 WebSocket 连接。',
+  weixin: '一个 ClawBot 实例绑定一个微信账号，并对应一个独立 participant。',
+  telegram: '每个实例独立保存 Token、长轮询 offset 与已知 chat；同一 chat 可通过多个实例接入。',
+};
+
 const HIDDEN_CONFIG = new Set(['admin.token', 'agent.system_prompt_template', 'agent.paused', 'api.communication_tokens']);
+
+function channelTabHref(targetGroup: string) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('section', 'settings');
+  url.searchParams.set('group', targetGroup);
+  url.searchParams.delete('source');
+  url.hash = '';
+  return `${url.pathname}${url.search}`;
+}
+
+function botsOf(group: Json | undefined): Json[] {
+  const bots = group?.bots;
+  if (!bots || typeof bots !== 'object' || Array.isArray(bots)) return [];
+  return Object.values(bots as Record<string, Json>);
+}
+
+function accessRuleCount(value: Json | undefined, channel: string) {
+  const rules = value?.[channel];
+  if (!rules || typeof rules !== 'object') return 0;
+  return ['inbound_allow', 'inbound_deny', 'outbound_allow', 'outbound_deny']
+    .reduce((count, field) => count + (Array.isArray(rules[field]) ? rules[field].length : 0), 0);
+}
+
+/** The four channel transports as compact status cards above the channel card. */
+function ChannelStatusRow({ draft }: { draft: Json }) {
+  const localRules = accessRuleCount(draft.channel_access, 'stream') + accessRuleCount(draft.channel_access, 'desktop');
+  const wecomBots = botsOf(draft.wecom);
+  const wecomActive = wecomBots.filter(bot => bot.enabled !== false).length;
+  const telegramBots = botsOf(draft.telegram);
+  const telegramActive = telegramBots.filter(bot => bot.enabled !== false).length;
+  const weixinEnabled = draft.weixin?.enabled === true;
+  return <div className="channel-status-row">
+    <article className="channel-status-card">
+      <header><b>{t('桌面端')} / Stream</b><span className="hub-pill" data-tone="success"><i />{t('已连接')}</span></header>
+      <small>{localRules ? t('{{count}} 条规则', { count: localRules }) : t('未限制')}</small>
+    </article>
+    <article className="channel-status-card">
+      <header><b>{tr('web.hub.wecom')}</b><span className="hub-pill" data-tone={wecomActive ? 'accent' : 'neutral'}><i />{t(wecomActive ? '运行中' : '未启用')}</span></header>
+      <small>{wecomBots.length ? t('{{count}} 个 Bot 实例', { count: wecomBots.length }) : t('尚未配置 Bot')}</small>
+    </article>
+    <article className="channel-status-card">
+      <header><b>{t('微信 Claw')}</b><span className="hub-pill" data-tone={weixinEnabled ? 'warning' : 'neutral'}><i />{t(weixinEnabled ? '待扫码' : '未启用')}</span></header>
+      <small>{weixinEnabled ? t('扫码连接微信') : t('微信 Claw 已停用')}</small>
+    </article>
+    <article className="channel-status-card">
+      <header><b>{tr('web.hub.telegram')} Bot</b><span className="hub-pill" data-tone={telegramActive ? 'accent' : 'neutral'}><i />{t(telegramActive ? '运行中' : '未启用')}</span></header>
+      <small>{telegramBots.length ? t('{{count}} 个 Bot 实例', { count: telegramBots.length }) : t('尚未配置 Bot')}</small>
+    </article>
+  </div>;
+}
 
 const LLM_MODEL_ORCHESTRATION_FIELDS = new Set(['summary_provider', 'summary_model', 'summary_thinking', 'fallbacks', 'vision_provider', 'vision_model', 'vision_thinking']);
 
@@ -134,6 +204,22 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   } = settings;
   useNavigationGuard('settings', dirtyGroups.size > 0 || invalidJsonDrafts.size > 0);
   const groupDirty = dirtyGroups.has(group) || invalidJsonDrafts.size > 0;
+  const navigate = useHubNavigate();
+  const { language } = useAdminI18n();
+  const channelWorkspace = CHANNEL_GROUPS.includes(group);
+  const wecomCount = botsOf(draft.wecom).length;
+  // The five channel routes share one sidebar entry, so the page owns their tabs.
+  const channelTabs = <HubTabs
+    label={tr('web.hub.channels')}
+    value={group}
+    onChange={next => { if (next !== group) navigate(channelTabHref(next)); }}
+    items={CHANNEL_TABS.map(tab => ({
+      id: tab.group,
+      label: tab.label.startsWith('web.hub.') ? tr(tab.label) : t(tab.label),
+      ...(tab.group === 'wecom' && wecomCount ? { count: wecomCount } : {}),
+    }))}
+  />;
+  usePageChrome(channelWorkspace ? { tabs: channelTabs } : null, [channelWorkspace, group, wecomCount, language]);
   const showPriceAnchor = group === 'llm' && window.location.hash === '#model-pricing';
   useEffect(() => {
     if (!showPriceAnchor) return;
@@ -162,8 +248,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       && !(group === 'llm' && /_(api_key|base_url)$/.test(field));
   });
   const CustomSettingsPanel = settingsPanelRegistration(group)?.component;
-  return <div className="settings-layout">
-    <Panel title={GROUP_LABELS[group]} note={configNote} className="config-panel">
+  const channelNote = CHANNEL_NOTES[group];
+  return <div className={channelWorkspace ? 'settings-layout settings-layout-channels' : 'settings-layout'}>
+    {group === 'channel_access' && <ChannelStatusRow draft={draft} />}
+    <Panel title={GROUP_LABELS[group]} note={channelNote || configNote} className="config-panel">
       {data.pending_restart && <div className="notice amber"><TriangleAlert size={16} />{t('存在等待重启的修改')}</div>}
       {group !== 'admin' && groupOverrides.length > 0 && <div className="config-override-strip"><div><Database size={16} /><span><b>{t('管理端覆盖')}</b><small>{t('这些字段不会跟随启动环境变化；可以恢复为继承配置。')}</small></span></div><div>{groupOverrides.map((path: string) => {
         const pending = clearOverridePaths.has(path);
@@ -203,6 +291,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         return <ConfigurationField key={path} path={path} value={value} change={next => change(key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} invalidJsonText={invalidJsonDrafts.get(path)} setInvalidJsonText={setInvalidJsonText} hot={isHot(path)} passiveMode={Boolean(draft.agent?.passive_mode)} activeAdminToken={activeAdminToken} />;
       })}{group === 'api' && <ExtraCommunicationTokens tokens={(draft.api?.communication_tokens && typeof draft.api.communication_tokens === 'object' && !Array.isArray(draft.api.communication_tokens)) ? draft.api.communication_tokens : {}} change={next => change('communication_tokens', next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} hot={isHot('api.communication_tokens')} />}</div></>}
       {message && <div className={`notice ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
+      {channelNote && data.override_path && <p className="settings-source-note">{configNote}</p>}
       <StickyActionBar
         sticky={groupDirty}
         status={<span className={`save-state${groupDirty ? ' dirty' : ''}`}>{t(groupDirty ? '有未保存修改' : '当前分组已同步')}</span>}

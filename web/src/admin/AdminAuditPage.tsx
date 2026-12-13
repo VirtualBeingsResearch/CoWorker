@@ -1,9 +1,10 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Search, ShieldCheck, TriangleAlert, TerminalSquare, Fingerprint, MessagesSquare, Activity, RefreshCw } from 'lucide-react';
-import { type SelectEntry, Select } from '@coworker/ui/primitives';
+import { Search, Activity, RefreshCw } from 'lucide-react';
+import { type SelectEntry, Select, Button } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
 import { t } from '../i18n/admin';
 import { Panel, Loading, Empty, useLoad, api } from './primitives';
+import { HubTabs, usePageChrome } from './pageChrome';
 import { formatDateTime, formatTime, formatDate, localDateKey } from '../lib/dateTime';
 
 const TRAFFIC_DIRECTIONS: Record<string, string> = {
@@ -45,6 +46,16 @@ const TRAFFIC_REASONS: Record<string, string> = {
   empty: '空消息',
 };
 
+type AuditTab = 'audit' | 'runtime' | 'traffic';
+
+/** Status tone for the traffic result pills, following the Hub design. */
+function trafficTone(status: unknown): 'success' | 'warning' | 'danger' | 'neutral' {
+  if (status === 'received' || status === 'sent') return 'success';
+  if (status === 'duplicate') return 'warning';
+  if (status === 'denied' || status === 'failed') return 'danger';
+  return 'neutral';
+}
+
 function trafficActorLabel(entry: Json): { role: string; kind: 'main' | 'sprite' | 'bubble' | 'none'; name: string; detail: string } {
   const actor = String(entry.actor || '').trim();
   const actorName = String(entry.actor_name || '').trim();
@@ -64,12 +75,14 @@ function trafficActorLabel(entry: Json): { role: string; kind: 'main' | 'sprite'
   return { role, kind: 'none', name: actorName || actor, detail: actor };
 }
 
+const TRAFFIC_COLUMNS = ['时间', '方向', '搭档端（发 / 收）', '信道', '对端地址', '结果', '来源 / 原因'] as const;
+
 function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string }) {
   const [query, setQuery] = useState('');
   const [direction, setDirection] = useState('');
   const [status, setStatus] = useState('');
   const [actorFilter, setActorFilter] = useState('');
-  const entries = data?.entries || [];
+  const entries: Json[] = data?.entries || [];
   const actorOptions = useMemo<SelectEntry[]>(() => {
     const spriteActors = new Map<string, string>();
     let hasBubble = false;
@@ -110,20 +123,50 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
     }
     return !query || `${entry.channel} ${entry.participant_id} ${entry.actor || ''} ${entry.actor_name || ''} ${entry.source} ${entry.reason}`.toLowerCase().includes(query.toLowerCase());
   });
-  return <Panel title="消息流量" note="记录所有信道的收发结果、搭档端归属与策略拒绝；只保存元数据，不保存消息正文、附件内容或凭据。" className="channel-traffic-panel">
-    <div className="traffic-filters"><label><Search size={14} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索信道、对象、搭档端或来源')} /></label><Select aria-label={t('方向')} value={direction} onChange={setDirection} options={[{ value: '', label: t('全部方向') }, { value: 'inbound', label: t('入站') }, { value: 'outbound', label: t('出站') }]} /><Select aria-label={t('搭档端')} value={actorFilter} onChange={setActorFilter} options={actorOptions} /><Select aria-label={t('状态')} value={status} onChange={setStatus} options={[{ value: '', label: t('全部状态') }, ...Object.entries(TRAFFIC_STATUSES).map(([value, label]) => ({ value, label: t(label) }))]} /><span>{t('{{count}} 条记录', { count: filtered.length })}</span></div>
-    {!data ? <Loading error={error} /> : filtered.length ? <div className="traffic-table"><div className="traffic-row traffic-head"><span>{t('时间')}</span><span>{t('方向')}</span><span>{t('搭档端（发 / 收）')}</span><span>{t('信道')}</span><span>{t('对端地址')}</span><span>{t('结果')}</span><span>{t('来源 / 原因')}</span></div>{filtered.map((entry: Json, index: number) => {
-      const actorInfo = trafficActorLabel(entry);
-      return <article className={`traffic-row ${entry.status || 'unknown'}`} key={`${entry.ts}-${index}`}><time title={formatDateTime(entry.ts)}><b>{formatTime(entry.ts, [], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</b><small>{formatDate(entry.ts)}</small></time><span className={`traffic-direction ${entry.direction || ''}`}>{t(TRAFFIC_DIRECTIONS[entry.direction] || entry.direction || '未知')}</span><span className={`traffic-actor ${actorInfo.kind}`} title={actorInfo.detail}>{actorInfo.kind !== 'none' && <em className="traffic-actor-role">{actorInfo.role}</em>}<span>{actorInfo.name}</span></span><code>{entry.channel || '—'}</code><code title={entry.participant_id}>{entry.participant_id || '—'}</code><b className="traffic-result">{t(TRAFFIC_STATUSES[entry.status] || entry.status || '未知')}</b><small className="traffic-source">{t(TRAFFIC_SOURCES[entry.source] || entry.source || '未知')}{entry.reason ? ` · ${t(TRAFFIC_REASONS[entry.reason] || entry.reason)}` : ''}</small></article>;
-    })}</div> : <Empty text="没有符合当前筛选条件的消息流量记录。" />}
-  </Panel>;
+  const resetFilters = () => { setQuery(''); setDirection(''); setStatus(''); setActorFilter(''); };
+  return <section className="hub-audit-card">
+    <header className="hub-audit-card-head">
+      <div className="hub-section-title">
+        <div>
+          <h2>{t('消息流量审计')}</h2>
+          <p>{t('记录所有信道的收发结果、搭档端归属与策略拒绝；只保存元数据，不保存消息正文、附件内容或凭据。')}</p>
+        </div>
+      </div>
+      <span className="hub-audit-count">{t('当前展示 {{shown}} / {{total}} 条', { shown: filtered.length, total: entries.length })}</span>
+    </header>
+    <div className="hub-audit-filters">
+      <label className="hub-audit-search">
+        <Search size={14} aria-hidden="true" />
+        <input aria-label={t('搜索信道、对端地址、搭档端或来源')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索信道、对端地址、搭档端或来源')} />
+      </label>
+      <Select aria-label={t('方向')} value={direction} onChange={setDirection} options={[{ value: '', label: t('全部方向') }, { value: 'inbound', label: t('入站') }, { value: 'outbound', label: t('出站') }]} />
+      <Select aria-label={t('搭档端')} value={actorFilter} onChange={setActorFilter} options={actorOptions} />
+      <Select aria-label={t('状态')} value={status} onChange={setStatus} options={[{ value: '', label: t('全部状态') }, ...Object.entries(TRAFFIC_STATUSES).map(([value, label]) => ({ value, label: t(label) }))]} />
+      <Button variant="outline" size="sm" className="hub-audit-reset" onClick={resetFilters}>{t('重置筛选')}</Button>
+    </div>
+    {!data ? <Loading error={error} /> : filtered.length ? <div className="hub-traffic">
+      <div className="hub-traffic-row hub-traffic-head">{TRAFFIC_COLUMNS.map(column => <span key={column}>{t(column)}</span>)}</div>
+      {filtered.map((entry: Json, index: number) => {
+        const actorInfo = trafficActorLabel(entry);
+        return <article className={`hub-traffic-row ${entry.status || 'unknown'}`} key={`${entry.ts}-${index}`}>
+          <time title={formatDateTime(entry.ts)}><b>{formatTime(entry.ts, [], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</b><small>{formatDate(entry.ts, [], { month: '2-digit', day: '2-digit' })}</small></time>
+          <span className="hub-traffic-direction" data-direction={entry.direction || 'unknown'}>{t(TRAFFIC_DIRECTIONS[entry.direction] || entry.direction || '未知')}</span>
+          <span className={`hub-traffic-actor ${actorInfo.kind}`} title={actorInfo.detail}>{actorInfo.kind !== 'none' && <em className="hub-traffic-role">{actorInfo.role}</em>}<span>{actorInfo.name}</span></span>
+          <code>{entry.channel || '—'}</code>
+          <code className="hub-traffic-peer" title={entry.participant_id}>{entry.participant_id || '—'}</code>
+          <span className="hub-pill" data-tone={trafficTone(entry.status)}><i aria-hidden="true" />{t(TRAFFIC_STATUSES[entry.status] || entry.status || '未知')}</span>
+          <small className="hub-traffic-source">{t(TRAFFIC_SOURCES[entry.source] || entry.source || '未知')}{entry.reason ? ` · ${t(TRAFFIC_REASONS[entry.reason] || entry.reason)}` : ''}</small>
+        </article>;
+      })}
+    </div> : <Empty text="没有符合当前筛选条件的消息流量记录。" />}
+  </section>;
 }
 
 export function Audit() {
   const audit = useLoad(() => api<Json>('/api/admin/audit?limit=300'), []);
   const diagnostics = useLoad(() => api<Json>('/api/admin/diagnostics/tasks'), []);
   const traffic = useLoad(() => api<Json>('/api/admin/channel-traffic?limit=500'), []);
-  const [tab, setTab] = useState<'audit' | 'runtime' | 'traffic'>('audit');
+  const [tab, setTab] = useState<AuditTab>('traffic');
   const [query, setQuery] = useState('');
   const [result, setResult] = useState('');
   useEffect(() => {
@@ -132,33 +175,92 @@ export function Audit() {
     return () => window.clearInterval(timer);
   }, [tab, traffic.reload]);
   const entries = audit.data?.entries || [];
+  const trafficEntries: Json[] = traffic.data?.entries || [];
   const today = localDateKey();
+  const todayTraffic = trafficEntries.filter((entry: Json) => localDateKey(entry.ts) === today);
+  const inbound = todayTraffic.filter((entry: Json) => entry.direction === 'inbound').length;
+  const outbound = todayTraffic.filter((entry: Json) => entry.direction === 'outbound').length;
+  const delivered = todayTraffic.filter((entry: Json) => entry.status === 'received' || entry.status === 'sent').length;
+  const denied = todayTraffic.filter((entry: Json) => entry.status === 'denied').length;
+  const duplicates = todayTraffic.filter((entry: Json) => entry.status === 'duplicate').length;
+  const deliveryFailures = todayTraffic.filter((entry: Json) => entry.status === 'failed').length;
+  const blocked = denied + duplicates + deliveryFailures;
+  const deliveryRate = todayTraffic.length ? Math.round((delivered / todayTraffic.length) * 1000) / 10 : 100;
   const todayCount = entries.filter((entry: Json) => localDateKey(entry.ts) === today).length;
   const failed = entries.filter((entry: Json) => entry.result !== 'ok').length;
-  const sources = new Set(entries.map((entry: Json) => entry.source).filter(Boolean)).size;
+  const checks = [
+    Boolean(audit.data),
+    Boolean(traffic.data),
+    Boolean(diagnostics.data),
+    failed === 0,
+    deliveryFailures === 0,
+    denied === 0,
+  ];
+  const passedChecks = checks.filter(Boolean).length;
   const filtered = entries.filter((entry: Json) => {
     const matchesResult = !result || (result === 'ok' ? entry.result === 'ok' : entry.result !== 'ok');
     return matchesResult && (!query || JSON.stringify(entry).toLowerCase().includes(query.toLowerCase()));
   });
   const refresh = () => tab === 'audit' ? audit.reload() : tab === 'runtime' ? diagnostics.reload() : traffic.reload();
-  return <div className="audit-workspace">
-    <section className="audit-vitals">
-      <article><ShieldCheck size={17} /><span>{t('今日操作')}</span><b>{todayCount}</b><small>{t('最近保留 {{count}} 条', { count: entries.length })}</small></article>
-      <article className={failed ? 'alert' : ''}><TriangleAlert size={17} /><span>{t('异常结果')}</span><b>{failed}</b><small>{failed ? t('需要检查失败记录') : t('没有操作失败')}</small></article>
-      <article><TerminalSquare size={17} /><span>{t('活跃任务')}</span><b>{diagnostics.data?.pending ?? '—'}</b><small>{t('事件循环中的等待任务')}</small></article>
-      <article><Fingerprint size={17} /><span>{t('操作来源')}</span><b>{sources}</b><small>{t('不同客户端地址')}</small></article>
+  // Shell chrome: the view tabs and the single page action (refresh). Deps stay
+  // primitive so the shell is not republished on every render.
+  const tabs = <HubTabs label={t('诊断与审计视图')} value={tab} onChange={setTab} items={[
+    { id: 'audit', label: t('操作时间线') },
+    { id: 'traffic', label: t('消息流量') },
+    { id: 'runtime', label: t('运行诊断') },
+  ]} />;
+  const actions = <Button variant="outline" size="sm" onClick={() => void refresh()}><RefreshCw size={14} aria-hidden="true" />{t('刷新')}</Button>;
+  usePageChrome({ tabs, actions }, [tab]);
+  return <div className="hub-audit">
+    <section className="hub-audit-metrics">
+      <article className="hub-metric">
+        <header>
+          <span>{t('今日消息流量')}</span>
+          <span className="hub-pill" data-tone={deliveryRate >= 99 ? 'success' : 'warning'}><i aria-hidden="true" />{t('正常运行 {{rate}}%', { rate: deliveryRate })}</span>
+        </header>
+        <strong>{todayTraffic.length.toLocaleString()} <em>{t('条')}</em></strong>
+        <small>{t('入站 {{inbound}} · 出站 {{outbound}} · 仅元数据留存', { inbound, outbound })}</small>
+      </article>
+      <article className="hub-metric">
+        <header>
+          <span>{t('策略拦截与异常')}</span>
+          <span className="hub-pill" data-tone="warning"><i aria-hidden="true" />{t('可按结果筛选')}</span>
+        </header>
+        <strong>{blocked.toLocaleString()} <em>{t('次')}</em></strong>
+        <small>{t('策略拒绝 {{denied}} · 重复消息忽略 {{duplicate}} · 投递失败 {{failed}}', { denied, duplicate: duplicates, failed: deliveryFailures })}</small>
+      </article>
+      <article className="hub-metric">
+        <header>
+          <span>{t('环境与存储健康')}</span>
+          <span className="hub-pill" data-tone={passedChecks === checks.length ? 'success' : 'warning'}><i aria-hidden="true" />{passedChecks === checks.length ? t('全部健康') : t('有待处理')}</span>
+        </header>
+        <strong>{passedChecks} / {checks.length} <em>{t('项通过')}</em></strong>
+        <small>{t('审计记录 · 流量记录 · 事件循环 · 操作结果 · 投递结果 · 策略拦截')}</small>
+      </article>
     </section>
-    <div className="audit-switcher"><div><button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}><ShieldCheck size={15} />{t('操作时间线')}</button><button className={tab === 'traffic' ? 'active' : ''} onClick={() => setTab('traffic')}><MessagesSquare size={15} />{t('消息流量')}</button><button className={tab === 'runtime' ? 'active' : ''} onClick={() => setTab('runtime')}><Activity size={15} />{t('运行诊断')}</button></div><button className="icon-btn" title={t('刷新当前视图')} aria-label={t('刷新当前视图')} onClick={() => void refresh()}><RefreshCw size={15} /></button></div>
-    {tab === 'audit' ? <Panel title="管理员操作时间线" note="只记录操作元数据，不包含令牌、密钥和完整正文。" className="audit-panel">
-      <div className="audit-filters"><label><Search size={14} /><input aria-label={t('搜索审计记录')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索操作、目标或来源')} /></label><Select aria-label={t('筛选审计结果')} value={result} onChange={setResult} options={[{ value: '', label: t('全部结果') }, { value: 'ok', label: t('仅成功') }, { value: 'failed', label: t('仅异常') }]} /><span>{t('{{count}} 条记录', { count: filtered.length })}</span></div>
-      {!audit.data ? <Loading error={audit.error} /> : filtered.length ? <div className="audit-timeline">{filtered.map((entry: Json, index: number) => {
+    {tab === 'audit' ? <Panel title="管理员操作时间线" note="只记录操作元数据，不包含令牌、密钥和完整正文。" className="hub-audit-view">
+      <div className="hub-audit-filters">
+        <label className="hub-audit-search"><Search size={14} aria-hidden="true" /><input aria-label={t('搜索审计记录')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索操作、目标或来源')} /></label>
+        <Select aria-label={t('筛选审计结果')} value={result} onChange={setResult} options={[{ value: '', label: t('全部结果') }, { value: 'ok', label: t('仅成功') }, { value: 'failed', label: t('仅异常') }]} />
+        <span className="hub-audit-filter-count">{t('{{count}} 条记录', { count: filtered.length })}<small>{t('今日 {{count}} 条', { count: todayCount })}</small></span>
+      </div>
+      {!audit.data ? <Loading error={audit.error} /> : filtered.length ? <div className="hub-timeline">{filtered.map((entry: Json, index: number) => {
         const actionParts = String(entry.action || 'unknown').split('.');
         const area = actionParts.shift() || 'system';
         const action = actionParts.join(' · ') || entry.action;
-        return <article key={entry.ts + '-' + index} className={entry.result === 'ok' ? 'ok' : 'failed'}><div className="audit-rail"><i /></div><time><b>{formatTime(entry.ts, [], { hour: '2-digit', minute: '2-digit' })}</b><span>{formatDate(entry.ts)}</span></time><div className="audit-event"><header><span>{area}</span><b>{action}</b><i>{entry.result === 'ok' ? t('成功') : entry.result}</i></header><code>{entry.target || '—'}</code>{entry.detail && <p>{entry.detail}</p>}<footer>{t('来源')} {entry.source || 'unknown'}</footer></div></article>;
+        return <article key={entry.ts + '-' + index} className={entry.result === 'ok' ? 'ok' : 'failed'}>
+          <div className="hub-timeline-rail"><i /></div>
+          <time><b>{formatTime(entry.ts, [], { hour: '2-digit', minute: '2-digit' })}</b><span>{formatDate(entry.ts, [], { month: '2-digit', day: '2-digit' })}</span></time>
+          <div className="hub-timeline-event">
+            <header><span className="hub-tag">{area}</span><b>{action}</b><i className="hub-pill" data-tone={entry.result === 'ok' ? 'success' : 'danger'}><i aria-hidden="true" />{entry.result === 'ok' ? t('成功') : entry.result}</i></header>
+            <code>{entry.target || '—'}</code>
+            {entry.detail && <p>{entry.detail}</p>}
+            <footer>{t('来源')} {entry.source || 'unknown'}</footer>
+          </div>
+        </article>;
       })}</div> : <Empty text="没有符合当前筛选条件的审计记录。" />}
-    </Panel> : tab === 'runtime' ? <Panel title="事件循环诊断" note="pending 通常表示任务正在等待消息或定时器，并不等同于故障。" className="runtime-diagnostics">
-      {!diagnostics.data ? <Loading error={diagnostics.error} /> : <><div className="runtime-callout"><Activity size={20} /><div><b>{t('{{count}} 个任务正在等待', { count: diagnostics.data.pending })}</b><span>{t('共采样 {{count}} 个后台任务；展开条目查看完整快照。', { count: diagnostics.data.total })}</span></div></div><div className="runtime-task-grid">{diagnostics.data.tasks.map((task: Json, index: number) => <details key={(task.name || 'task') + '-' + index} className={task.current ? 'current' : task.done ? 'done' : ''}><summary><span className="task-signal"><i /></span><div><b>{task.name || 'task-' + index}</b><code>{task.coro || 'unknown coroutine'}</code></div><span className="task-state">{task.current ? t('当前请求') : task.done ? t('已完成') : t('等待中')}</span></summary><div className="task-waiting"><span>{t('等待位置')}</span><code>{task.waiting_at || t('暂无等待位置；任务可能尚未开始或正在等待底层 I/O')}</code><pre>{JSON.stringify(task, null, 2)}</pre></div></details>)}</div></>}
+    </Panel> : tab === 'runtime' ? <Panel title="事件循环诊断" note="pending 通常表示任务正在等待消息或定时器，并不等同于故障。" className="hub-audit-view">
+      {!diagnostics.data ? <Loading error={diagnostics.error} /> : <><div className="hub-runtime-callout"><Activity size={20} /><div><b>{t('{{count}} 个任务正在等待', { count: Number(diagnostics.data.pending) || 0 })}</b><span>{t('共采样 {{count}} 个后台任务；展开条目查看完整快照。', { count: Number(diagnostics.data.total) || 0 })}</span></div></div><div className="hub-runtime-grid">{(diagnostics.data.tasks || []).map((task: Json, index: number) => <details key={(task.name || 'task') + '-' + index} className={task.current ? 'current' : task.done ? 'done' : ''}><summary><span className="hub-task-signal"><i /></span><div><b>{task.name || 'task-' + index}</b><code>{task.coro || 'unknown coroutine'}</code></div><span className="hub-task-state">{task.current ? t('当前请求') : task.done ? t('已完成') : t('等待中')}</span></summary><div className="hub-task-waiting"><span>{t('等待位置')}</span><code>{task.waiting_at || t('暂无等待位置；任务可能尚未开始或正在等待底层 I/O')}</code><pre>{JSON.stringify(task, null, 2)}</pre></div></details>)}</div></>}
     </Panel> : <ChannelTrafficPanel data={traffic.data} error={traffic.error} />}
   </div>;
 }

@@ -47,7 +47,7 @@ export function DangerAction({ title, description, button, confirmationName, onC
 
 export function Maintenance({ confirmationName }: { confirmationName: string }) {
   const backups = useLoad(() => api<Json>('/api/admin/backups'), []);
-  return <div className="page-stack">
+  return <div className="page-stack maintenance-page">
     <Panel title="应急备份" note="摘要恢复会把备份压缩后注入 inbox；完整恢复会替换当前短期上下文。">
       <div className="record-list">{backups.data?.backups?.length ? backups.data.backups.map((backup: Json) => <article className="record" key={backup.filename}>
         <div><b>{backup.filename}</b><small>{backup.timestamp ? formatDateTime(backup.timestamp) : t('时间未知')}{' · '}{t('{{count}} 条消息', { count: backup.message_count ?? '—' })}</small></div>

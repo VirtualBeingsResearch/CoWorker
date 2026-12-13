@@ -61,8 +61,8 @@ export function TelegramSettingsPanel({
 
   return <div className="telegram-settings">
     <section className="telegram-overview">
-      <div><RadioTower size={23} /><span><small>{t('Telegram Bot 信道')}</small><b>{entries.length ? t('{{count}} 个 Bot 实例', { count: entries.length }) : t('尚未配置 Bot')}</b><p>{t('每个实例独立保存 Token、长轮询 offset 与已知 chat；同一 chat 可通过多个实例接入。')}</p></span></div>
-      <em>{t('保存后立即重配')}</em>
+      <div><RadioTower size={20} /><span><b>{entries.length ? t('{{count}} 个 Bot 实例', { count: entries.length }) : t('尚未配置 Bot')}</b></span></div>
+      <span className="hub-tag" data-tone="accent">{t('保存后立即重配')}</span>
     </section>
 
     <section className="telegram-add">

@@ -1,8 +1,8 @@
-import { MouseEvent as ReactMouseEvent, useState, useMemo, useCallback, useEffect, type ReactNode } from 'react';
-import { Activity, ListTodo, Orbit, MessagesSquare, Database, AlarmClock, CircleGauge, Pause, Play, RefreshCw, TriangleAlert, Sparkles } from 'lucide-react';
+import { MouseEvent as ReactMouseEvent, useState, useMemo, useCallback } from 'react';
+import { Activity, ListTodo, Orbit, MessagesSquare, Database, AlarmClock, CircleGauge, Pause, Play, TriangleAlert } from 'lucide-react';
 import { type Section, sectionHref, modelPricingHref } from './adminNavigation';
-import { MetricCard, StatGrid } from '@coworker/ui/patterns';
-import { Button, IconButton, type SelectEntry, Select } from '@coworker/ui/primitives';
+import { MetricCard } from '@coworker/ui/patterns';
+import { Button, type SelectEntry, Select } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
 import { t, tr } from '../i18n/admin';
 import { AdminUsageOverview } from './UsageOverview';
@@ -88,24 +88,36 @@ export function Overview({ name, onNavigate }: { name: string; onNavigate: (even
     { label: t('待触发触发器'), value: counts.alarms, note: t('后台守候中'), icon: AlarmClock, section: 'runtime' },
     { label: t('上下文容量'), value: data.memory.max_tokens, note: 'Token', icon: CircleGauge, section: 'memory' },
   ];
-  return <div className="page-stack overview-dashboard">
-    <section className="overview-status-strip">
-      <div className="overview-status-lead">
-        <img className="overview-logo" src="/favicon.png" alt="" />
-        <div>
-          <h2 className="overview-name" title={name || t('搭档')}>{name || t('搭档')}</h2>
-          <p className="overview-model-value" title={status.model || undefined}>{[status.provider, status.model].filter(Boolean).join(' / ') || '—'}</p>
+  const statePill = paused
+    ? <span className="hub-pill" data-tone="accent"><i />{t('已暂停')}</span>
+    : errorState
+      ? <span className="hub-pill" data-tone="danger"><i />{t('异常退避')}</span>
+      : resting
+        ? <span className="hub-pill" data-tone="warning"><i />{tr('web.hub.idle')}</span>
+        : running
+          ? <span className="hub-pill" data-tone="success"><i />{t('运行中')}</span>
+          : <span className="hub-pill" data-tone="neutral"><i />{t('等待信号')}</span>;
+  return <div className="page-stack hub-overview">
+    <section className="hub-hero">
+      <div className="hub-hero-identity">
+        <img className="hub-hero-logo" src="/favicon.png" alt="" />
+        <div className="hub-hero-names">
+          <div className="hub-hero-name-row">
+            <h2 title={name || t('搭档')}>{name || t('搭档')}</h2>
+            {statePill}
+          </div>
+          <p className="hub-hero-model" title={status.model || undefined}>{[status.provider, status.model].filter(Boolean).join(' / ') || '—'}</p>
         </div>
       </div>
-      <div className="overview-status-facts">
-        <div><span>{t('生命循环')}</span><strong>{t('第 {{count}} 次', { count: status.cycle_count || 0 })}</strong></div>
-        <div><span>{t('唤醒方式')}</span><strong title={wakePolicy}>{wakePolicy}</strong></div>
-        <div><span>{t('本次采样')}</span><strong>{sampledAt}</strong></div>
-      </div>
-      <div className="overview-status-actions">
-        {running && !paused && <Button size="sm" disabled={pausing} onClick={() => void pause()} title={t('暂停主线：立即中断当前模型调用；新消息保留，恢复后一起处理')}><Pause size={14} />{t(pausing ? '正在暂停…' : '暂停')}</Button>}
+      <dl className="hub-hero-telemetry">
+        <div><dt>{t('生命循环')}</dt><dd>{t('第 {{count}} 次', { count: status.cycle_count || 0 })}</dd></div>
+        <div><dt>{t('唤醒方式')}</dt><dd title={wakePolicy}>{wakePolicy}</dd></div>
+        <div><dt>{t('本次采样')}</dt><dd>{sampledAt}</dd></div>
+      </dl>
+      <div className="hub-hero-actions">
+        {running && !paused && <Button size="sm" disabled={pausing} onClick={() => void pause()} title={t('暂停主线：立即中断当前模型调用；新消息保留，恢复后一起处理')}>{t(pausing ? '正在暂停…' : '暂停')}</Button>}
         {(paused || (resting && !firstPassiveStart)) && <Button variant="primary" size="sm" disabled={resuming} onClick={() => void resume()} title={paused ? t('结束暂停，继续处理保留的消息') : t('不添加消息，直接唤醒主循环')}><Play size={14} />{t(resuming ? '正在继续…' : paused ? '恢复运行' : '继续运行')}</Button>}
-        <IconButton size="sm" onClick={() => void reloadAll()} title={t('刷新总览')} aria-label={t('刷新总览')}><RefreshCw size={14} /></IconButton>
+        <Button size="sm" onClick={() => void reloadAll()} title={t('刷新总览')}>{t('刷新')}</Button>
       </div>
     </section>
     {paused && <div className="notice paused"><Pause size={17} /><span>{t('搭档已暂停：当前模型调用已中断，新消息会保留在收件队列，恢复运行后一起处理。暂停状态在重启后保持。')}</span></div>}
@@ -132,7 +144,7 @@ export function Overview({ name, onNavigate }: { name: string; onNavigate: (even
     {firstPassiveStart && <section className="overview-first-cycle" role="note"><div className="overview-first-cycle-mark"><Orbit size={22} /><i /></div><div><span>{t('Passive 模式 · 第一次运行')}</span><h2>{t('请由你开启她对世界的第一次观察')}</h2><p>{t('被动模式不会自行开始生命循环。点击“开始第一次运行”会在不添加对话消息的情况下主动继续；这次醒来所感知的环境，将参与形成她最初的世界记忆。')}</p></div>{resting ? <button type="button" className="primary" disabled={resuming} onClick={() => void resume()}><Play size={15} />{t(resuming ? '正在开始…' : '开始第一次运行')}</button> : <small>{t('正在准备第一次运行，请稍候刷新。')}</small>}</section>}
     {resumeError && <div className="notice error"><TriangleAlert size={17} /><span>{resumeError}</span></div>}
     {data.pending_restart && <div className="notice amber"><TriangleAlert size={17} /><span>{t('有配置等待重启后生效。')}</span></div>}
-    <div className="overview-main-grid">
+    <div className="hub-overview-grid">
       <AdminUsageOverview
         stats={usage.data}
         loading={usage.loading}
@@ -141,11 +153,11 @@ export function Overview({ name, onNavigate }: { name: string; onNavigate: (even
         pricingHref={modelPricingHref()}
         onOpenAnalytics={event => onNavigate(event, 'usage')}
       />
-      <Panel title="运行快照" note="当前任务、记忆和后台守候" className="overview-operations-panel">
-        <StatGrid className="overview-operation-grid">
+      <Panel title="运行快照" note="当前任务、记忆与后台守候" className="hub-snapshot">
+        <div className="hub-snapshot-grid">
           {operations.map(item => <MetricCard
             key={item.label}
-            className="overview-operation"
+            className="hub-snapshot-item"
             href={sectionHref(item.section)}
             onClick={event => onNavigate(event, item.section)}
             icon={<item.icon size={16} />}
@@ -153,10 +165,10 @@ export function Overview({ name, onNavigate }: { name: string; onNavigate: (even
             value={Number(item.value).toLocaleString()}
             note={item.note}
           />)}
-        </StatGrid>
-        <footer className="overview-runtime-footer">
-          <span><b>{t('回溯状态')}</b>{data.memory.backfill?.running ? `${data.memory.backfill.done}/${data.memory.backfill.total}` : t('空闲')}</span>
-          <span><b>{t('本轮启动')}</b>{formatDateTime(status.started_at)}</span>
+        </div>
+        <footer className="hub-snapshot-foot">
+          <span>{t('回溯状态')}：{data.memory.backfill?.running ? `${data.memory.backfill.done}/${data.memory.backfill.total}` : t('空闲')}</span>
+          <span>{t('本轮启动')}：<time>{formatDateTime(status.started_at)}</time></span>
         </footer>
       </Panel>
     </div>
@@ -166,11 +178,10 @@ export function Overview({ name, onNavigate }: { name: string; onNavigate: (even
 /** Usage analytics subjects: `all` (default), `main`, or a sprite id. */
 const USAGE_SUBJECT_PATTERN = /^(?:all|main|spr_[A-Za-z0-9_-]{1,80})$/;
 
-export function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref, onTitleContentChange }: {
+export function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref }: {
   hostName: string;
   onOpenLogs: (startTime?: string, endTime?: string, eventType?: string) => void;
   pricingHref: string;
-  onTitleContentChange: (content: ReactNode | null) => void;
 }) {
   const [urlSubject, setUrlSubject] = useUrlParam('subject', USAGE_SUBJECT_PATTERN);
   // Default (and absent param) is the combined view of every subject.
@@ -202,28 +213,15 @@ export function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref, onTitleC
     return entries;
   }, [hostName, sprites]);
   const subjectMeta = usage.data?.subject;
-  const subjectLabel = !subjectMeta
-    ? t('全部（主线 + 精灵）')
-    : subjectMeta.mode === 'all'
-      ? t('全部（主线 + 精灵）')
-      : subjectMeta.mode === 'sprite'
-        ? subjectMeta.name
-        : t('主线 · {{name}}', { name: subjectMeta.name });
   const switchSubject = useCallback((next: string) => {
     if (next === subject || !USAGE_SUBJECT_PATTERN.test(next)) return;
     setUrlSubject(next === 'all' ? '' : next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [subject, setUrlSubject]);
-  const subjectBar = useMemo(() => <div className="subject-bar usage-subject-bar workspace-picker">
-    <div className="subject-picker">
-      <span>{t('统计对象')}</span>
-      <Select aria-label={t('统计对象')} value={subject} onChange={switchSubject} options={subjectOptions} />
-    </div>
+  const subjectPicker = useMemo(() => <div className="subject-picker">
+    <span>{t('统计对象')}</span>
+    <Select aria-label={t('统计对象')} value={subject} onChange={switchSubject} options={subjectOptions} />
   </div>, [subject, subjectOptions, switchSubject]);
-  useEffect(() => {
-    onTitleContentChange(subjectBar);
-    return () => onTitleContentChange(null);
-  }, [onTitleContentChange, subjectBar]);
   return <AdminUsageAnalytics
     stats={usage.data}
     loading={usage.loading}
@@ -236,8 +234,7 @@ export function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref, onTitleC
     }}
     onOpenLogs={onOpenLogs}
     pricingHref={pricingHref}
-    subjectBar={null}
-    subjectLabel={subjectLabel}
+    subjectPicker={subjectPicker}
     subjects={subjectMeta?.mode === 'all' ? usage.data?.subjects : undefined}
     activeSubjectId={subject}
     onSwitchSubject={switchSubject}

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Select } from '@coworker/ui/primitives';
+import { IconButton, Select } from '@coworker/ui/primitives';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import { THEME_STORAGE_KEY, type installWebTheme, type ThemePreference } from '@coworker/ui/theme';
 
 type Theme = {
@@ -56,4 +57,26 @@ export function ThemeSwitch({ labels }: { labels: ThemeLabels }) {
       }}
     />
   );
+}
+
+const MODE_ICONS = { system: Monitor, light: Sun, dark: Moon } as const;
+
+/**
+ * A single compact control for the Hub topbar: each press advances
+ * system → light → dark, so the denser topbar keeps the preference reachable
+ * without a second select box next to the language picker.
+ */
+export function ThemeCycleButton({ labels }: { labels: ThemeLabels }) {
+  const theme = useContext(ThemeContext);
+  if (!theme) throw new Error('ThemeCycleButton requires ThemeProvider');
+  const current = theme.preference;
+  const Icon = MODE_ICONS[current];
+  const next = MODES[(MODES.indexOf(current) + 1) % MODES.length];
+  return <IconButton
+    size="sm"
+    className="hub-theme-cycle"
+    aria-label={`${labels.appearance}：${labels[current]}`}
+    title={`${labels.appearance}：${labels[current]}`}
+    onClick={() => theme.setPreference(next)}
+  ><Icon size={15} /></IconButton>;
 }
