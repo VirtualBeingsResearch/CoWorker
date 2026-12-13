@@ -27,7 +27,7 @@ pnpm run build
 pnpm --dir packages/dsh-plugin run build:standalone
 ```
 
-在 DSH `0.2.2-rc.5` 打开 **插件 → 添加插件**，选择最后一条命令输出的 `.tgz`。安装包包含本地 CoWorker 运行时。构建机器与目标 DSH Host 的操作系统和 CPU 架构须一致。
+在 DSH `0.3.0-rc.1` 打开 **插件 → 添加插件**，选择最后一条命令输出的 `.tgz`。安装包包含本地 CoWorker 运行时。构建机器与目标 DSH Host 的操作系统和 CPU 架构须一致。
 若要链接同一工作区进行开发，可以选择 `packages/dsh-plugin/dist/bundle` 目录。
 安装后，在配对页与 CoWorker 管理台的 **IM 网络与好友** 交换并导入双方的配对包。配对包应来自可信渠道。
 首次打开插件会直接显示配对步骤。导入后可从结果卡打开聊天，并确认对端已导入本机配对包。已有配对的节点可以重新交换配对包，以更新端点和托管能力。

@@ -6,7 +6,7 @@
   "description": "Peer-to-peer Coworker messaging inside DeepSeek Harness",
   "license": "MIT",
   "engines": {
-    "dsh": "0.2.2-rc.5",
+    "dsh": "^0.3.0-rc.1",
     "node": ">=24.0.0"
   },
   "exports": {

@@ -56,7 +56,7 @@ pnpm run build
 pnpm --dir packages/dsh-plugin run build:standalone
 ```
 
-In DSH `0.2.2-rc.5`, open **Plugins → Add plugin** and select the `.tgz` printed by the last command. It includes the local CoWorker runtime. Build on the same operating system and CPU architecture as the target DSH Host.
+In DSH `0.3.0-rc.1`, open **Plugins → Add plugin** and select the `.tgz` printed by the last command. It includes the local CoWorker runtime. Build on the same operating system and CPU architecture as the target DSH Host.
 To link the same checkout for development, select the `packages/dsh-plugin/dist/bundle` directory.
 Open **Partner Spaces → Nodes & governance** and exchange pairing bundles with **IM Network & Peers** in
 CoWorker Admin. Obtain bundles through a trusted channel. Pairing steps are visible on first use.
