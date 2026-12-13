@@ -19,5 +19,5 @@
     },
     "types": ["react", "react-dom", "node"]
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "../ui/src/styles.d.ts"]
 }

@@ -9,7 +9,6 @@
   "include": [
     "src",
     "test/*.browser.test.ts",
-    "../ui/src/styles.d.ts",
-    "../platform-ui/src/css.d.ts"
+    "../ui/src/styles.d.ts"
   ]
 }
