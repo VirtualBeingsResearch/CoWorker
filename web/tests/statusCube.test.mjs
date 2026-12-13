@@ -154,12 +154,22 @@ test('the status page keeps the cube responsive and switches between identity an
     assert.ok(Object.values(paints).every(values => values.length === 1));
 
     await layer.waitFor();
-    const turning = await layer.evaluate(el => [
-      el.children.length,
-      getComputedStyle(el).animationName,
-      getComputedStyle(el).animationDuration,
-      getComputedStyle(el.parentElement).transform,
-    ]);
+    // The quarter turn is 380ms long; if the snapshot lands after React settled it the
+    // element is already detached, so read defensively and wait for the next turn.
+    const readTurning = () => layer.evaluate(el => {
+      const parent = el.parentElement;
+      return [
+        el.children.length,
+        getComputedStyle(el).animationName,
+        getComputedStyle(el).animationDuration,
+        parent ? getComputedStyle(parent).transform : null,
+      ];
+    }).catch(() => null);
+    let turning = await readTurning();
+    for (let attempt = 0; attempt < 5 && (!turning || turning[3] === null); attempt++) {
+      turning = await readTurning();
+    }
+    assert.ok(turning, 'a cube layer should start turning');
     assert.deepEqual(turning.slice(0, 3), [9, 'status-cube-quarter-turn', '0.38s']);
     assert.notEqual(turning[3], initialOrientation);
     await layer.waitFor({ state: 'detached' });

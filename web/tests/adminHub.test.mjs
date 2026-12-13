@@ -184,13 +184,15 @@ test('hub navigation, command palette, and scoped maintenance work with fixture 
     assert.equal(await range.getAttribute('aria-expanded'), 'true');
 
     await page.goto('http://hub.test/');
-    const target = page.getByRole('combobox', { name: 'Conversation' });
-    await target.click();
-    await page.getByRole('option', { name: 'Atlas' }).click();
-    assert.equal(await target.inputValue(), 'Atlas');
-    assert.match(await page.locator('.chat-launcher-open').innerText(), /Atlas/);
+    // The left chip opens a sprite conversation directly when only one sprite exists.
+    await page.locator('.chat-dock-sprites').click();
+    await page.locator('#coworker-chat').waitFor();
+    assert.match(await page.locator('.chat-object-name').first().innerText(), /Atlas/);
+    await page.getByRole('button', { name: 'Close chat' }).click();
+    // The right pill is the standalone conversation with the main partner.
     await page.locator('.chat-launcher-open').click();
     await page.locator('#coworker-chat').waitFor();
+    assert.match(await page.locator('.chat-object-name').first().innerText(), /Coworker/);
     assert.deepEqual(pageErrors, []);
   } finally {
     await browser.close();
