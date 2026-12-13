@@ -25,6 +25,7 @@ import {
   type UIEvent,
 } from 'react'
 import { failureOf, PlatformFailure } from '../client/protocol.js'
+import { extractObjectUris } from '../client/uri.js'
 import {
   CHAT_PAGE,
   chatAskedAfter,
@@ -37,6 +38,7 @@ import {
 import { tr } from '../strings.js'
 import type { ChatMessageView } from '../types.js'
 import { Avatar, Button, Empty, Failure, Skeleton } from '../ui/atoms.js'
+import { ObjectCards } from '../ui/cards.js'
 import { ChatElsewhere, HostMark, PageHead } from '../ui/shell.js'
 import { Dialog } from '../ui/atoms.js'
 import { NewWorkItem } from '../ui/dialogs.js'
@@ -212,12 +214,15 @@ export function Timeline({
   mine,
   actions,
   locale,
+  renderCards,
 }: {
   stream: ChatStream
   nameOf: (accountId: string) => string
   actions?: (message: ChatMessageView) => ReactNode
   mine: string
   locale: string
+  /** Optional renderer for inline object URIs referenced in a message. */
+  renderCards?: (uris: string[]) => ReactNode
 }) {
   const box = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
@@ -263,6 +268,7 @@ export function Timeline({
           const day = dayOf(message.at, locale)
           const own = message.actor_id === mine
           const named = message.actor_name || nameOf(message.actor_id)
+          const refs = renderCards ? extractObjectUris(message.text) : []
           return (
             <div key={message.seq} data-pw-chat-seq={message.seq}>
               {actions?.(message)}
@@ -287,6 +293,11 @@ export function Timeline({
               >
                 {message.text}
               </p>
+              {refs.length > 0 && renderCards && (
+                <div className="pw-chat-cards" data-pw-chat-cards>
+                  {renderCards(refs)}
+                </div>
+              )}
             </div>
           )
         })}
@@ -606,6 +617,7 @@ export function Room({ uri }: { uri: string }) {
         nameOf={nameOf}
         mine={me.account.account_id}
         locale={locale}
+        renderCards={(uris) => <ObjectCards uris={uris} compact />}
       />
       {/* What the account holds in the chat is read with the Space; until then neither box nor refusal is shown. */}
       {tree.status === 'failed' && <Failure failure={tree.failure} again={tree.again} />}

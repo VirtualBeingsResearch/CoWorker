@@ -58,3 +58,24 @@ export const projectUri = (spaceId: string, projectId: string): string =>
 
 /** The id of the Space an address is in, or `null`. */
 export const spaceOf = (uri: string): string | null => parseUri(uri)?.space_id ?? null
+
+const OBJECT_URI_CANDIDATE = /\bobj:(?:im|doc|work|drive):[A-Za-z0-9_.@-]+:[A-Za-z0-9_.@-]+/g
+
+/**
+ * Extracts unique valid canonical object URIs mentioned in free text (such as
+ * a chat message), trimming trailing sentence punctuation and capping count.
+ */
+export function extractObjectUris(text: string, max = 10): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const match of text.matchAll(OBJECT_URI_CANDIDATE)) {
+    const cleaned = match[0].replace(/[.,;:!?)]+$/, '')
+    const parsed = parseUri(cleaned)
+    if (!parsed || parsed.kind !== 'object') continue
+    if (seen.has(cleaned)) continue
+    seen.add(cleaned)
+    out.push(cleaned)
+    if (out.length >= max) break
+  }
+  return out
+}

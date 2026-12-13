@@ -4,9 +4,11 @@
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
+import { extractObjectUris } from '../src/client/uri.js'
 import { chatOpened, type ChatStream } from '../src/models.js'
 import { setLocale } from '../src/strings.js'
 import type { ChatMessageView, ChatPageView } from '../src/types.js'
+import { ObjectCard } from '../src/ui/cards.js'
 import { Timeline } from '../src/views/Room.js'
 
 const said = (
@@ -124,5 +126,39 @@ describe('what was said in a chat', () => {
       'Earlier messages are not shown here.',
     )
     expect(shown(opened([said(1, 'acc_1', 'One.')]))).not.toContain('Earlier messages')
+  })
+
+  it('extracts canonical object URIs and renders inline object cards (including redacted cards)', () => {
+    setLocale('en')
+    const text =
+      'Please check obj:doc:spc_1:doc_1., obj:work:spc_1:wrk_2 and duplicate obj:doc:spc_1:doc_1!'
+    expect(extractObjectUris(text)).toEqual(['obj:doc:spc_1:doc_1', 'obj:work:spc_1:wrk_2'])
+
+    const html = renderToStaticMarkup(
+      <Timeline
+        stream={opened([said(1, 'acc_1', text)])}
+        nameOf={() => 'Nick'}
+        mine="acc_1"
+        locale="en"
+        renderCards={(uris) => (
+          <ul className="pw-cards pw-cards-compact">
+            {uris.map((u) => (
+              <ObjectCard
+                key={u}
+                uri={u}
+                card={
+                  u === 'obj:doc:spc_1:doc_1'
+                    ? { object_uri: u, state: 'ok', title: 'im-proto Network Spec' }
+                    : { object_uri: u, state: 'forbidden' }
+                }
+              />
+            ))}
+          </ul>
+        )}
+      />,
+    )
+    expect(html).toContain('data-pw-chat-cards')
+    expect(html).toContain('im-proto Network Spec')
+    expect(html).toContain('data-pw-card="forbidden"')
   })
 })

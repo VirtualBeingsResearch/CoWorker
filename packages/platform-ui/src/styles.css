@@ -1483,6 +1483,9 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.pw-chat-cards {
+  margin: 6px 0 4px 32px;
+}
 .pw-chat-new {
   position: absolute;
   bottom: 8px;
