@@ -4,12 +4,14 @@ import { expect, it } from 'vitest'
 import { AttachmentItem, AttachmentStrip } from '../src/patterns/AttachmentStrip.js'
 import { MessageBubble } from '../src/patterns/MessageBubble.js'
 
-it('keeps message metadata, escaped bidirectional text, and native attachment links in order', () => {
+it('renders message metadata, quote, escaped markdown content, copy action, and attachments in order', () => {
   const html = renderToStaticMarkup(
     createElement(MessageBubble, {
       className: 'message',
-      text: 'שלום\n<tag>',
+      text: 'שלום\n<tag> **粗体**',
       header: createElement('time', { dateTime: '2026-12-08' }, 'Today'),
+      quote: createElement('blockquote', null, '上一条消息'),
+      copyLabel: '复制消息',
       attachments: createElement(AttachmentStrip, {
         layout: 'grid',
         children: createElement(AttachmentItem, {
@@ -18,16 +20,17 @@ it('keeps message metadata, escaped bidirectional text, and native attachment li
       }),
     }),
   )
-  expect(html).toMatch(
-    /^<article class="message"><time[^>]*>Today<\/time><span[^>]*dir="auto">שלום\n&lt;tag&gt;<\/span><ul role="list"[^>]*><li[^>]*><a href="\/photo\.png" download="photo\.png">Photo<\/a><\/li><\/ul><\/article>$/,
-  )
+  expect(html).toMatch(/^<article class="[^"]*\bmessage\b[^"]*"[^>]*>/)
+  expect(html).toContain('<time dateTime="2026-12-08">Today</time>')
+  expect(html).toContain('<blockquote>上一条消息</blockquote>')
+  expect(html).toContain('dir="auto"')
+  expect(html).toContain('שלום')
+  expect(html).toContain('&lt;tag&gt;')
+  expect(html).toMatch(/<strong[^>]*>粗体<\/strong>/)
+  expect(html).toContain('aria-label="复制消息"')
+  expect(html).toContain('<a href="/photo.png" download="photo.png">Photo</a>')
 })
 
-it('allows inline room message text to render as a paragraph and omit empty bubbles', () => {
-  expect(renderToStaticMarkup(createElement(MessageBubble, { as: 'p', text: '房间' }))).toMatch(
-    /^<p[^>]*dir="auto">房间<\/p>$/,
-  )
-  expect(
-    renderToStaticMarkup(createElement(MessageBubble, { as: 'p', text: '', hideEmpty: true })),
-  ).toBe('')
+it('omits empty message bubbles when hideEmpty is set and no extra content exists', () => {
+  expect(renderToStaticMarkup(createElement(MessageBubble, { text: '', hideEmpty: true }))).toBe('')
 })

@@ -39,6 +39,10 @@ beforeAll(async () => {
         repo,
         'packages/ui/src/hooks/keyboard-composition.ts',
       ),
+      '@coworker/ui/patterns/composerDocument': path.join(
+        repo,
+        'packages/ui/src/patterns/composerDocument.ts',
+      ),
       '@coworker/ui/patterns': path.join(repo, 'packages/ui/src/patterns/index.ts'),
       '@coworker/ui/primitives': path.join(repo, 'packages/ui/src/primitives/index.ts'),
     },

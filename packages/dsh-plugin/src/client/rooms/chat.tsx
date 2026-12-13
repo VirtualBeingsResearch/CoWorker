@@ -3,9 +3,18 @@ import {
   AttachmentChip,
   AttachmentPicker,
   AttachmentStrip,
+  ChatComposer,
+  JumpToBottomButton,
   MessageBubble,
   PendingAttachments,
+  composerDocumentTokens,
+  composerDocumentToText,
+  createPendingAttachments,
+  emptyComposerDocument,
   hasOversizeAttachments,
+  type ComposerTrigger,
+  type InlineRichEditorHandle,
+  type MessageMention,
   type PendingAttachment,
 } from '@coworker/ui/patterns'
 import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '@coworker/ui/primitives'
@@ -20,19 +29,17 @@ import {
 } from '../design/icons.js'
 import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
 import { useStickyMessageScroll } from '../useStickyMessageScroll.js'
-import { messageAuthor, rosterHidden, rosterMembers, type ProfileSource } from './memberProfile.js'
+import {
+  messageAuthor,
+  rosterHidden,
+  rosterMembers,
+  rosterNames,
+  type ProfileSource,
+} from './memberProfile.js'
 import { MemberProfileButton } from './memberProfileCard.js'
 import { ReadReceipts } from './receipts.js'
 import { useReadCursor } from './readCursor.js'
-import {
-  Check,
-  ChoiceChecklist,
-  Confirm,
-  Feedback,
-  Label,
-  RoomSection,
-  useOperation,
-} from './ui.js'
+import { Confirm, Feedback, Label, RoomSection, useOperation } from './ui.js'
 import {
   keyOf,
   projectAttachments,
@@ -74,7 +81,12 @@ type ComposerProps = ChatProps & {
   thread?: RoomMessage
   quote?: RoomMessage
   clearQuote: () => void
-  textareaRef?: RefObject<HTMLTextAreaElement>
+  editorRef?: RefObject<InlineRichEditorHandle | null>
+  filesByDraft: ReadonlyMap<string, PendingAttachment[]>
+  setFilesForDraft: (
+    key: string,
+    updater: (current: PendingAttachment[]) => PendingAttachment[],
+  ) => void
 }
 const writablePost = (room: RoomView) =>
   !room.archived && room.kind !== 'space' && (room.post_policy === 'all' || room.role !== 'member')
@@ -90,6 +102,19 @@ export function Chat(props: ChatProps) {
   const [threadQuote, setThreadQuote] = useState<RoomMessage>()
   const [limit, setLimit] = useState(WINDOW_SIZE)
   const [searchExpanded, setSearchExpanded] = useState(false)
+  const [filesByDraft, setFilesByDraft] = useState(() => new Map<string, PendingAttachment[]>())
+  const setFilesForDraft = (
+    draftKey: string,
+    updater: (current: PendingAttachment[]) => PendingAttachment[],
+  ) => {
+    setFilesByDraft((current) => {
+      const nextList = updater(current.get(draftKey) ?? [])
+      const next = new Map(current)
+      if (nextList.length > 0) next.set(draftKey, nextList)
+      else next.delete(draftKey)
+      return next
+    })
+  }
   const group = room.kind === 'group'
   const channel = room.kind === 'channel'
   const compactChat = group || channel
@@ -107,8 +132,8 @@ export function Chat(props: ChatProps) {
     ? room.messages.filter((message) => message.thread_root_id === thread.message_id)
     : []
   const closeThread = useRef<HTMLButtonElement>(null)
-  const mainTextarea = useRef<HTMLTextAreaElement>(null)
-  const threadTextarea = useRef<HTMLTextAreaElement>(null)
+  const mainEditor = useRef<InlineRichEditorHandle | null>(null)
+  const threadEditor = useRef<InlineRichEditorHandle | null>(null)
   const mainScroll = useStickyMessageScroll(roots.at(-1)?.message_id, {
     enabled: props.readVisible && (!group || !thread),
     threshold: 42,
@@ -156,10 +181,10 @@ export function Chat(props: ChatProps) {
   function cite(message: RoomMessage, inThread: boolean) {
     if (inThread) {
       setThreadQuote(message)
-      if (compactChat) threadTextarea.current?.focus({ preventScroll: true })
+      if (compactChat) threadEditor.current?.focus()
     } else {
       setMainQuote(message)
-      if (compactChat) mainTextarea.current?.focus({ preventScroll: true })
+      if (compactChat) mainEditor.current?.focus()
     }
   }
 
@@ -303,13 +328,21 @@ export function Chat(props: ChatProps) {
               ))}
             </ol>
           </div>
+          {compactChat && !mainScroll.atBottom && (
+            <JumpToBottomButton
+              label={t('rooms.chat.jumpToLatest')}
+              onClick={mainScroll.scrollToBottom}
+            />
+          )}
           {writablePost(room) ? (
             <Composer
               key={room.room_id}
               {...props}
               quote={mainQuote}
               clearQuote={() => setMainQuote(undefined)}
-              textareaRef={mainTextarea}
+              editorRef={mainEditor}
+              filesByDraft={filesByDraft}
+              setFilesForDraft={setFilesForDraft}
             />
           ) : !room.archived ? (
             <p className="cwim-muted cwr-chat-notice">
@@ -363,6 +396,12 @@ export function Chat(props: ChatProps) {
                 ))}
               </ol>
             </div>
+            {compactChat && !threadScroll.atBottom && (
+              <JumpToBottomButton
+                label={t('rooms.chat.jumpToLatest')}
+                onClick={threadScroll.scrollToBottom}
+              />
+            )}
             {room.allow_comments && !room.archived && !thread.recalled_at ? (
               <Composer
                 key={thread.message_id}
@@ -374,7 +413,9 @@ export function Chat(props: ChatProps) {
                 }}
                 quote={threadQuote}
                 clearQuote={() => setThreadQuote(undefined)}
-                textareaRef={threadTextarea}
+                editorRef={threadEditor}
+                filesByDraft={filesByDraft}
+                setFilesForDraft={setFilesForDraft}
               />
             ) : !room.archived ? (
               <p className="cwim-muted cwr-chat-notice">{t('rooms.chat.commentsOff')}</p>
@@ -399,73 +440,68 @@ function Composer({
   setDraft,
   trackSend,
   ownId,
-  textareaRef,
+  editorRef,
+  filesByDraft,
+  setFilesForDraft,
 }: ComposerProps) {
   const members = rosterMembers(room, ownId)
   const draftKey = thread ? threadKey(keyOf(room), thread.message_id) : roomKey(keyOf(room))
-  const content = drafts.get(draftKey) ?? ''
-  const [files, setFiles] = useState<PendingAttachment[]>([])
-  const [mentions, setMentions] = useState<string[]>([])
-  const [everyone, setEveryone] = useState(false)
+  const doc = drafts.get(draftKey) ?? emptyComposerDocument()
+  const content = composerDocumentToText(doc)
+  const files = filesByDraft.get(draftKey) ?? []
   const [attachmentError, setAttachmentError] = useState(false)
   const op = useOperation(t)
   const prepared = useRef(new Map<File, string>())
+  const localEditorRef = useRef<InlineRichEditorHandle | null>(null)
+  const activeEditorRef = editorRef ?? localEditorRef
   const channel = room.kind === 'channel'
   const compactChat = channel || room.kind === 'group'
   const messageLabel = t(
     channel ? (thread ? 'rooms.chat.comment' : 'rooms.chat.postContent') : 'rooms.chat.message',
   )
   const oversize = hasOversizeAttachments(files, room.max_attachment_bytes)
-  const addFiles = (added: readonly PendingAttachment[]) =>
-    setFiles((current) => [...current, ...added])
-  const textarea = (
-    <Textarea
-      ref={textareaRef}
-      dir="auto"
-      rows={compactChat ? 2 : 3}
-      aria-label={compactChat ? messageLabel : undefined}
-      placeholder={
-        compactChat ? t('rooms.chat.composerPlaceholder', { room: room.name }) : undefined
-      }
-      maxLength={8000}
-      value={content}
-      readOnly={op.pending}
-      onChange={(event) => setDraft(draftKey, event.currentTarget.value)}
-    />
-  )
-  const mentionPicker = members.length > 0 && (
-    <details>
-      <summary className={compactChat ? 'cwr-summary-action cwr-chat-mention' : undefined}>
-        {compactChat ? (
-          <>
-            <MembersIcon />
-            <span className="cwim-visually-hidden">{t('rooms.chat.mentions')}</span>
-          </>
-        ) : (
-          t('rooms.chat.mentions')
-        )}
-      </summary>
-      <ChoiceChecklist
-        label={t('rooms.chat.mentions')}
-        selected={mentions}
-        onChange={setMentions}
-        disabled={op.pending}
-        options={members.map((member) => ({
-          value: member.member_id,
-          label: member.member_id,
-        }))}
-      />
-      {room.role !== 'member' && (
-        <Check
-          label={t('rooms.chat.everyone')}
-          checked={everyone}
-          change={setEveryone}
-          disabled={op.pending}
-        />
-      )}
-    </details>
-  )
   const mayAttach = Boolean(uploadAttachment && room.max_attachment_bytes > 0)
+  const addFiles = (added: readonly PendingAttachment[]) =>
+    setFilesForDraft(draftKey, (current) => [...current, ...added])
+  const addRawFiles = (raw: readonly File[]) => {
+    if (!mayAttach || raw.length === 0) return
+    setFilesForDraft(draftKey, (current) => [...current, ...createPendingAttachments(raw)])
+  }
+  const names = useMemo(() => rosterNames(room), [room])
+  const triggers = useMemo<ComposerTrigger[]>(() => {
+    const options = members.map((member) => {
+      const displayName = names.get(member.member_id) || member.actor || member.member_id
+      return {
+        id: member.member_id,
+        kind: 'mention' as const,
+        label: `@${displayName}`,
+        text: `@${displayName}`,
+        description: displayName !== member.member_id ? member.member_id : undefined,
+        keywords: [displayName, member.member_id, member.actor ?? ''],
+      }
+    })
+    if (room.role !== 'member') {
+      const everyoneChip = t('rooms.chat.everyoneChip')
+      options.push({
+        id: 'everyone',
+        kind: 'mention',
+        label: everyoneChip,
+        text: everyoneChip,
+        description: t('rooms.chat.everyone'),
+        keywords: ['all', 'everyone', '所有人'],
+      })
+    }
+    if (options.length === 0) return []
+    return [
+      {
+        char: '@',
+        label: t('rooms.chat.mentions'),
+        emptyMessage: t('rooms.chat.mentionEmpty'),
+        options,
+      },
+    ]
+  }, [members, names, room.role, t])
+
   const sendLabel = t(
     op.pending
       ? 'rooms.working'
@@ -473,29 +509,45 @@ function Composer({
         ? 'rooms.chat.post'
         : 'rooms.chat.send',
   )
-  const sendButton = (
+  const mentionButton = triggers.length > 0 && (
     <Button
-      type="submit"
-      variant="primary"
-      className={compactChat ? 'cwr-chat-send' : undefined}
-      disabled={op.pending || oversize || (!content.trim() && !files.length)}
+      type="button"
+      className={compactChat ? 'cwr-summary-action cwr-chat-mention' : undefined}
+      disabled={op.pending}
+      aria-label={t('rooms.chat.mentions')}
+      onClick={() => activeEditorRef.current?.insertTrigger('@')}
     >
-      {compactChat && !op.pending ? (
+      {compactChat ? (
         <>
-          <ArrowUpIcon />
-          <span className="cwim-visually-hidden">{sendLabel}</span>
+          <MembersIcon />
+          <span className="cwim-visually-hidden">{t('rooms.chat.mentions')}</span>
         </>
       ) : (
-        sendLabel
+        t('rooms.chat.mentions')
       )}
     </Button>
   )
+
   return (
-    <form
+    <ChatComposer
       className={compactChat ? 'cwr-chat-compose' : 'cwr-card cwr-stack'}
+      surfaceClassName={
+        compactChat ? 'cwim-composer-surface cwr-chat-entry' : 'cwim-composer-surface'
+      }
+      actionsClassName={
+        compactChat
+          ? 'cwim-composer-actions cwr-row cwr-chat-tools'
+          : 'cwim-composer-actions cwr-row'
+      }
       onSubmit={(event) => {
         event.preventDefault()
         if ((!content.trim() && !files.length) || oversize) return
+        const mentionTokens = composerDocumentTokens(doc, 'mention')
+        const mentions = mentionTokens
+          .map((token) => token.id)
+          .filter((id) => members.some((member) => member.member_id === id))
+        const mentionAll =
+          room.role !== 'member' && mentionTokens.some((token) => token.id === 'everyone')
         void op.run(async (signal) => {
           trackSend(true)
           try {
@@ -522,21 +574,17 @@ function Composer({
                 options: {
                   thread_root_id: thread?.message_id,
                   reply_to_id: quote?.message_id,
-                  mentions: mentions.filter((id) =>
-                    members.some((member) => member.member_id === id),
-                  ),
-                  mention_all: room.role !== 'member' && everyone,
+                  mentions,
+                  mention_all: mentionAll,
                   attachmentIds,
                 },
               },
               signal,
             )
             if (!signal.aborted && succeeded(result)) {
-              setDraft(draftKey, '')
-              setFiles([])
+              setDraft(draftKey, emptyComposerDocument())
+              setFilesForDraft(draftKey, () => [])
               prepared.current.clear()
-              setMentions([])
-              setEveryone(false)
               clearQuote()
               reload()
             }
@@ -546,69 +594,99 @@ function Composer({
           }
         })
       }}
-    >
-      {quote && (
-        <div className={compactChat ? 'cwr-row cwr-chat-citing' : 'cwr-row'}>
-          <p>{t('rooms.chat.citing', { member: author(quote) })}</p>
-          <Button type="button" onClick={clearQuote}>
-            {t('rooms.cancel')}
-          </Button>
-        </div>
-      )}
-      {compactChat ? (
-        <div className="cwim-composer-surface cwr-chat-entry">
-          {textarea}
-          <div className="cwim-composer-actions cwr-row cwr-chat-tools">
-            {mayAttach && (
-              <AttachmentPicker
-                label={
+      header={
+        quote || files.length > 0 ? (
+          <>
+            {quote && (
+              <div className={compactChat ? 'cwr-row cwr-chat-citing' : 'cwr-row'}>
+                <p>{t('rooms.chat.citing', { member: author(quote) })}</p>
+                <Button type="button" onClick={clearQuote}>
+                  {t('rooms.cancel')}
+                </Button>
+              </div>
+            )}
+            <PendingAttachments
+              entries={files}
+              onRemove={(entry) => {
+                setFilesForDraft(draftKey, (current) =>
+                  current.filter((candidate) => candidate.key !== entry.key),
+                )
+                prepared.current.delete(entry.file)
+              }}
+              removeLabel={(file) => t('rooms.chat.removeAttachment', { file: file.name })}
+              disabled={op.pending}
+              maxBytes={room.max_attachment_bytes}
+              sizeError={t('rooms.err.attachmentSize')}
+            />
+          </>
+        ) : undefined
+      }
+      drop={
+        mayAttach
+          ? {
+              disabled: op.pending,
+              label: t('rooms.chat.dropToAttach'),
+              onDropFiles: addRawFiles,
+            }
+          : undefined
+      }
+      editor={{
+        editorRef: activeEditorRef,
+        value: doc,
+        onChange: (next) => setDraft(draftKey, next),
+        onPasteFiles: mayAttach ? addRawFiles : undefined,
+        submitShortcut: channel && !thread ? 'mod-enter' : 'enter',
+        triggers,
+        readOnly: op.pending,
+        maxLength: 8000,
+        'aria-label': messageLabel,
+        placeholder: compactChat
+          ? t('rooms.chat.composerPlaceholder', { room: room.name })
+          : messageLabel,
+      }}
+      tools={
+        <>
+          {mayAttach && (
+            <AttachmentPicker
+              label={
+                compactChat ? (
                   <>
                     <PlusIcon />
                     <span className="cwim-visually-hidden">{t('rooms.chat.attach')}</span>
                   </>
-                }
-                count={files.length}
-                disabled={op.pending}
-                onAdd={addFiles}
-              />
-            )}
-            {mentionPicker}
-            {sendButton}
-          </div>
-        </div>
-      ) : (
-        <>
-          <Label title={messageLabel}>{textarea}</Label>
-          {mentionPicker}
-          {mayAttach && (
-            <AttachmentPicker
-              label={t('rooms.chat.attach')}
+                ) : (
+                  t('rooms.chat.attach')
+                )
+              }
               count={files.length}
               disabled={op.pending}
               onAdd={addFiles}
             />
           )}
+          {mentionButton}
         </>
-      )}
-      <PendingAttachments
-        entries={files}
-        onRemove={(entry) => {
-          setFiles((current) => current.filter((candidate) => candidate.key !== entry.key))
-          prepared.current.delete(entry.file)
-        }}
-        removeLabel={(file) => t('rooms.chat.removeAttachment', { file: file.name })}
-        disabled={op.pending}
-        maxBytes={room.max_attachment_bytes}
-        sizeError={t('rooms.err.attachmentSize')}
-      />
+      }
+      send={{
+        className: compactChat ? 'cwr-chat-send' : undefined,
+        disabled: op.pending || oversize || (!content.trim() && !files.length),
+        children:
+          compactChat && !op.pending ? (
+            <>
+              <ArrowUpIcon />
+              <span className="cwim-visually-hidden">{sendLabel}</span>
+            </>
+          ) : (
+            sendLabel
+          ),
+      }}
+    >
       {attachmentError && (
         <p className="cwim-error" role="alert">
           {t('rooms.err.attach')}
         </p>
       )}
-      {!compactChat && sendButton}
       {!attachmentError && <Feedback text={op.feedback} />}
-    </form>
+    </ChatComposer>
   )
 }
 
@@ -777,10 +855,24 @@ function Message({
             </form>
           ) : (
             <MessageBubble
-              as="p"
               className={group ? 'cwr-msg-text' : 'cwr-text'}
               text={message.content}
+              mentions={room.members.map((member): MessageMention => {
+                const displayName =
+                  rosterNames(room).get(member.member_id) || member.actor || member.member_id
+                return {
+                  id: member.member_id,
+                  label: displayName,
+                  aliases: [member.member_id, ...(member.actor ? [member.actor] : [])],
+                  self: member.member_id === ownId,
+                }
+              })}
+              mentionAll={message.mention_all}
               hideEmpty={group}
+              copyLabel={t('rooms.chat.copyMessage')}
+              copiedLabel={t('rooms.chat.copied')}
+              copyCodeLabel={t('rooms.chat.copyCode')}
+              copiedCodeLabel={t('rooms.chat.copied')}
             />
           )}
           {!!attachments.length &&

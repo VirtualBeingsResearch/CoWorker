@@ -1,3 +1,10 @@
+import {
+  composerDocumentToText,
+  deserializeComposerDocument,
+  isComposerDocumentEmpty,
+  serializeComposerDocument,
+  type ComposerDocument,
+} from '@coworker/ui/patterns/composerDocument'
 import type { HumanImMessage, HumanImPeer } from './api.js'
 import type { ConversationPreferences } from './conversationPreferences.js'
 import { followRoom, migrationRoutes } from './inboxProjection.js'
@@ -38,8 +45,69 @@ export const roomKey = (key: string) => JSON.stringify(['room', key])
 export const threadKey = (key: string, threadId: string) =>
   JSON.stringify(['thread', key, threadId])
 export type RoomDrafts = {
-  drafts: ReadonlyMap<string, string>
-  setDraft: (key: string, value: string) => void
+  drafts: ReadonlyMap<string, ComposerDocument>
+  setDraft: (key: string, value: ComposerDocument) => void
+}
+
+const PLUGIN_DRAFTS_KEY = 'coworker-dsh-im-drafts'
+const MAX_PLUGIN_DRAFTS = 80
+
+/** Reading `localStorage` throws in an opaque origin (a document with no
+    readable storage), so drafts fall back to this session's memory there. */
+function draftStorage(): Storage | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
+export function loadPluginDrafts(
+  storage: Pick<Storage, 'getItem'> | undefined = draftStorage(),
+): Map<string, ComposerDocument> {
+  const result = new Map<string, ComposerDocument>()
+  if (!storage) return result
+  try {
+    const raw = storage.getItem(PLUGIN_DRAFTS_KEY)
+    if (!raw) return result
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return result
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value !== 'string') continue
+      const doc = deserializeComposerDocument(value)
+      if (!isComposerDocumentEmpty(doc)) result.set(key, doc)
+    }
+  } catch {
+    return result
+  }
+  return result
+}
+
+export function savePluginDrafts(
+  drafts: ReadonlyMap<string, ComposerDocument>,
+  storage: Pick<Storage, 'setItem' | 'removeItem'> | undefined = draftStorage(),
+): void {
+  if (!storage) return
+  const entries = [...drafts.entries()]
+    .filter(([, doc]) => !isComposerDocumentEmpty(doc))
+    .slice(-MAX_PLUGIN_DRAFTS)
+  try {
+    if (entries.length === 0) {
+      storage.removeItem(PLUGIN_DRAFTS_KEY)
+      return
+    }
+    const payload: Record<string, string> = {}
+    for (const [key, doc] of entries) {
+      payload[key] = serializeComposerDocument(doc)
+    }
+    storage.setItem(PLUGIN_DRAFTS_KEY, JSON.stringify(payload))
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function draftText(draft: ComposerDocument | undefined): string {
+  return draft ? composerDocumentToText(draft).trim() : ''
 }
 
 function dmPreview(
@@ -82,7 +150,7 @@ export function conversationRows({
   previews: readonly HumanImMessage[]
   aliases: Record<string, string>
   preferences?: ConversationPreferences
-  drafts: ReadonlyMap<string, string>
+  drafts: ReadonlyMap<string, ComposerDocument>
   localRead?: LocalRead
   unreadPrivateRooms?: ReadonlySet<string>
   roomDmMessages?: ReadonlyMap<string, readonly RoomDmMessage[]>
@@ -100,7 +168,7 @@ export function conversationRows({
       const key = dmKey(peer.nodeId, actor)
       const preference = preferences?.get(key)
       const message = latest.get(key)
-      const draft = drafts.get(key)
+      const draft = draftText(drafts.get(key))
       return {
         key,
         kind: 'direct',
@@ -118,7 +186,7 @@ export function conversationRows({
     const key = roomKey(keyOf(room))
     const preference = preferences?.get(key)
     const message = room.messages.at(-1)
-    const draft = drafts.get(key)
+    const draft = draftText(drafts.get(key))
     const seen = new Set(localRead.get(key)?.seen)
     const unread =
       unreadPrivateRooms.has(keyOf(room)) ||
@@ -188,7 +256,7 @@ export function conversationRows({
         subtitle: aliases[roomId] || room.name,
         pinned: preference?.pinned ?? false,
         muted: preference?.muted ?? false,
-        ...dmPreview(message, drafts.get(key), localRead, key, t),
+        ...dmPreview(message, draftText(drafts.get(key)), localRead, key, t),
         room,
         scope,
       }

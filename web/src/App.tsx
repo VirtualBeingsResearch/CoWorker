@@ -1,8 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { RotateCcw, RotateCw } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
+import { ChatMessageContent } from '@coworker/ui/patterns';
 import { Button, Input, Modal } from '@coworker/ui/primitives';
 import { ChatDock } from './components/ChatDock';
 import { RuntimeLedger, type RuntimeLogFeed } from './components/RuntimeLedger';
@@ -34,7 +33,6 @@ const STATES: Record<ActivityState, { name: string; desc: string }> = {
   communicating: { name: '沟通中', desc: '准备接收你的新问题，并把回复写得更清楚。' },
   exploring: { name: '探索中', desc: '正在并行展开假设，寻找更好的测试路径。' },
 };
-const PROFILE_MARKDOWN_ELEMENTS = ['p', 'strong', 'em', 'ul', 'ol', 'li', 'a', 'code', 'br'];
 
 function App() {
   const { language } = useAdminI18n();
@@ -358,19 +356,12 @@ function ProfileMarkdown({ text }: { text: string }) {
   const contentLanguage = /[\u3400-\u9fff]/.test(text) ? 'zh-CN' : 'en';
   return (
     <div className="profile-markdown" lang={contentLanguage}>
-      <ReactMarkdown
-        allowedElements={PROFILE_MARKDOWN_ELEMENTS}
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          ),
-        }}
-      >
-        {text}
-      </ReactMarkdown>
+      <ChatMessageContent
+        text={text}
+        breaks={false}
+        copyCodeLabel={t('复制代码')}
+        copiedCodeLabel={t('已复制')}
+      />
     </div>
   );
 }

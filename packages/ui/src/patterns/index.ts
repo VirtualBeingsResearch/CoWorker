@@ -1,6 +1,44 @@
 export { PageHeader, SettingsSection, SettingsRow } from './Settings.js'
 export { CopyableField, ConfirmDialog, DangerZone, StickyActionBar } from './Actions.js'
-export { ChatComposer, ChatMessageText } from './Chat.js'
+export {
+  ChatComposer,
+  ChatMessageText,
+  JumpToBottomButton,
+  type ChatComposerDropProps,
+  type ChatComposerProps,
+} from './Chat.js'
+export {
+  InlineRichEditor,
+  type ComposerTrigger,
+  type ComposerTriggerOption,
+  type InlineRichEditorHandle,
+  type InlineRichEditorProps,
+} from './InlineRichEditor.js'
+export {
+  composerDocumentFromText,
+  composerDocumentsEqual,
+  composerDocumentTokens,
+  composerDocumentToText,
+  deserializeComposerDocument,
+  detectComposerTrigger,
+  emptyComposerDocument,
+  isComposerDocumentEmpty,
+  serializeComposerDocument,
+  type ComposerDocument,
+  type ComposerSegment,
+  type ComposerToken,
+  type ComposerTokenKind,
+  type ComposerTriggerMatch,
+} from './composerDocument.js'
+export {
+  parseChatMarkdown,
+  safeChatHref,
+  type ChatBlock,
+  type ChatInline,
+  type MessageMention,
+  type ParseChatMarkdownOptions,
+} from './chatMarkdown.js'
+export { ChatMessageContent, type ChatMessageContentProps } from './ChatMessageContent.js'
 export { MetricCard, StatGrid, TimelineFeed } from './Data.js'
 export { CodeEditorField } from './CodeEditorField.js'
 export { DataTable, type DataTableColumn } from './DataTable.js'
@@ -10,10 +48,11 @@ export {
   AttachmentChip,
   AttachmentPicker,
   PendingAttachments,
+  createPendingAttachments,
   hasOversizeAttachments,
   type PendingAttachment,
 } from './AttachmentPicker.js'
-export { MessageBubble } from './MessageBubble.js'
+export { MessageBubble, type MessageBubbleProps } from './MessageBubble.js'
 export { KeyValueList } from './KeyValueList.js'
 export { MasterDetailLayout, MasterDetailPane } from './MasterDetailLayout.js'
 export { FilterBar, type FilterBarOption } from './FilterBar.js'

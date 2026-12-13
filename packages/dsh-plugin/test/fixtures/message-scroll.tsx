@@ -1,3 +1,4 @@
+import type { ComposerDocument } from '@coworker/ui/patterns'
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import layout from '../../src/client/conversationLayout.module.css'
@@ -121,7 +122,7 @@ function ChannelFixture({ locale }: { locale: string }) {
     invite_policy: 'admins_only',
     messages: [message('root-1'), message('reply-2', 'root-1'), message('root-3')],
   } as RoomView
-  const [drafts, setDrafts] = useState(new Map<string, string>())
+  const [drafts, setDrafts] = useState(new Map<string, ComposerDocument>())
   const [sent, setSent] = useState('')
   const [infoOpen, setInfoOpen] = useState(false)
   const pendingSend = useRef<() => void>()
@@ -137,7 +138,10 @@ function ChannelFixture({ locale }: { locale: string }) {
   return (
     <div className={`${layout.scope} ${styles.scope}`}>
       <div style={{ position: 'relative', display: 'flex' }}>
-        <div className="cwi-main" style={{ height: 'calc(100vh - 16px)', flex: '1 1 0', minInlineSize: 0 }}>
+        <div
+          className="cwi-main"
+          style={{ height: 'calc(100vh - 16px)', flex: '1 1 0', minInlineSize: 0 }}
+        >
           <div className="cwi-main-scroll">
             <div className="cwr cwr-chat-frame">
               <RoomDetail

@@ -342,24 +342,21 @@
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-panel);
   }
-  :global(.cwim) :global(.cwim-composer-surface) > textarea {
-    display: block;
+  :global(.cwim) :global(.cwim-composer-surface) [data-cw-inline-editor-wrap] {
     padding: 8px;
-    max-block-size: min(25vh, 10rem);
-    min-block-size: 44px;
-    border: 0;
-    background: transparent;
-    resize: none;
-    field-sizing: content;
   }
-  :global(.cwim) :global(.cwim-composer-surface) > textarea:focus-visible {
+  :global(.cwim) :global(.cwim-composer-surface) [data-cw-inline-editor] {
+    max-block-size: min(25vh, 10rem);
+    min-block-size: 28px;
+  }
+  :global(.cwim) :global(.cwim-composer-surface) [data-cw-inline-editor]:focus-visible {
     outline: none;
   }
-  :global(.cwim-composer-surface):has(> textarea:focus-visible:not([data-cw-automatic-focus])) {
+  :global(.cwim-composer-surface):has([data-cw-inline-editor]:focus-visible:not([data-cw-automatic-focus])) {
     outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: 1px;
   }
-  :global(.cwim-composer-surface):has(> textarea[aria-invalid='true']) {
+  :global(.cwim-composer-surface):has([data-cw-inline-editor][aria-invalid='true']) {
     border-color: var(--cw-alias-danger);
   }
   :global(.cwim-composer-actions) {

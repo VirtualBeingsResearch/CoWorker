@@ -23,6 +23,7 @@ beforeAll(async () => {
         import { createRoot } from 'react-dom/client'
         import { PortalProvider } from './packages/ui/src/hooks/portal.tsx'
         import { ChatComposer } from './packages/ui/src/patterns/Chat.tsx'
+        import { composerDocumentFromText } from './packages/ui/src/patterns/composerDocument.ts'
         import { EditableCombobox } from './packages/ui/src/primitives/EditableCombobox.tsx'
         import { Tooltip } from './packages/ui/src/primitives/Hint.tsx'
         import { Menu, MenuRow } from './packages/ui/src/primitives/Menu.tsx'
@@ -40,6 +41,7 @@ beforeAll(async () => {
           const [sends, setSends] = useState(0)
           const [activations, setActivations] = useState(0)
           const [allowSend, setAllowSend] = useState(false)
+          const [composerDoc, setComposerDoc] = useState(() => composerDocumentFromText('草稿'))
           return <PortalProvider container={portal}>
             {open && <Modal aria-label="Fixture" onDismiss={() => setOpen(false)}>
               <Select aria-label="Choices" value={selected} onChange={setSelected}
@@ -58,12 +60,14 @@ beforeAll(async () => {
               <button type="button" onClick={() => setAllowSend(true)}>Enable send</button>
               <ChatComposer
                 onSubmit={event => { event.preventDefault(); setSends(n => n + 1) }}
-                input={{id: 'message', defaultValue: '草稿', readOnly: !allowSend, 'aria-describedby': 'hint',
-                  onKeyDown: event => {
-                    if (event.key !== 'Enter' || event.shiftKey) return
-                    event.preventDefault()
-                    event.currentTarget.form.requestSubmit()
-                  }}}
+                editor={{
+                  id: 'message',
+                  value: composerDoc,
+                  onChange: setComposerDoc,
+                  readOnly: !allowSend,
+                  'aria-label': 'Message',
+                  'aria-describedby': 'hint',
+                }}
                 label={<label htmlFor="message">Message</label>}
                 send={{disabled: !allowSend, children: 'Send'}}>
                 <p id="hint">Delivery info</p>
@@ -172,7 +176,7 @@ it.skipIf(!available)('guards composer sends and preserves the next Enter', asyn
     const message = page.getByRole('textbox', { name: 'Message' })
     const sent = page.getByLabel('Sent')
     expect(await message.getAttribute('aria-describedby')).toBe('hint')
-    expect(await message.getAttribute('readonly')).not.toBeNull()
+    expect(await message.getAttribute('aria-readonly')).toBe('true')
     expect(await page.getByText('Delivery info').isVisible()).toBe(true)
     expect(await page.getByRole('button', { name: 'Send', exact: true }).isDisabled()).toBe(true)
     await page.getByRole('button', { name: 'Enable send' }).click()
@@ -180,7 +184,7 @@ it.skipIf(!available)('guards composer sends and preserves the next Enter', asyn
     await endComposition(message)
     await page.keyboard.press('Enter')
     expect(await sent.textContent()).toBe('0')
-    expect(await message.inputValue()).toBe('草稿')
+    expect(await message.textContent()).toBe('草稿')
     await message.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 })
     expect(await sent.textContent()).toBe('0')
     await page.keyboard.press('Enter')

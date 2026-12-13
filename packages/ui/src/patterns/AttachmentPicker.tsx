@@ -8,6 +8,18 @@ import css from './AttachmentPicker.module.css'
     key assigned once, when the entry is added. */
 export type PendingAttachment = { key: number; file: File }
 
+let nextAttachmentKey = 1
+
+/** Wrap raw File instances (from picker, paste, or drop) with unique,
+    collision-free list keys, optionally capped to remaining capacity `room`. */
+export function createPendingAttachments(
+  files: readonly File[],
+  room?: number,
+): PendingAttachment[] {
+  const limited = room === undefined ? files : files.slice(0, Math.max(0, room))
+  return limited.map((file) => ({ key: nextAttachmentKey++, file }))
+}
+
 /** True when any pending entry exceeds `maxBytes`. Pages reuse this to gate
     submitting while `PendingAttachments` renders the matching alert. */
 export function hasOversizeAttachments(
@@ -89,7 +101,6 @@ export function AttachmentPicker({
   onAdd: (added: readonly PendingAttachment[]) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
-  const nextKey = useRef(0)
   const room = Math.max(0, maxCount - count)
   return (
     <>
@@ -101,10 +112,7 @@ export function AttachmentPicker({
         accept={accept}
         disabled={disabled}
         onChange={(event) => {
-          const added = Array.from(event.currentTarget.files ?? [], (file) => ({
-            key: nextKey.current++,
-            file,
-          })).slice(0, room)
+          const added = createPendingAttachments(Array.from(event.currentTarget.files ?? []), room)
           if (added.length > 0) onAdd(added)
           event.currentTarget.value = ''
         }}
@@ -148,9 +156,7 @@ export function PendingAttachments({
               key={entry.key}
               name={entry.file.name}
               size={entry.file.size}
-              data-oversize={
-                (maxBytes !== undefined && entry.file.size > maxBytes) || undefined
-              }
+              data-oversize={(maxBytes !== undefined && entry.file.size > maxBytes) || undefined}
               actions={
                 <IconButton
                   disabled={disabled}

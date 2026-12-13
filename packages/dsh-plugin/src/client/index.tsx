@@ -1,9 +1,15 @@
 import {
   ChatComposer,
-  ChatMessageText,
+  JumpToBottomButton,
   MasterDetailLayout,
   MasterDetailPane,
+  MessageBubble,
   TimelineFeed,
+  composerDocumentsEqual,
+  composerDocumentToText,
+  emptyComposerDocument,
+  isComposerDocumentEmpty,
+  type ComposerDocument,
 } from '@coworker/ui/patterns'
 import { Button, ToastProvider, useToast } from '@coworker/ui/primitives'
 import {
@@ -63,8 +69,10 @@ import {
   conversationRows,
   dmKey,
   isRoomConversation,
+  loadPluginDrafts,
   resolveConversation,
   roomKey,
+  savePluginDrafts,
   type ConversationRow,
 } from './conversations.js'
 import type { ConversationActions, RoomShortcut } from './conversationActions.js'
@@ -102,7 +110,6 @@ const PANEL = 'coworker-im'
 const BUNDLE = '@virtualbeings/dsh-plugin-coworker-im'
 type SettingsDestination = 'pairing' | 'workbench'
 const POLL_MS = 5_000
-const emptyDrafts = new Map<string, string>()
 const voiceApiFor = (api: ImApi): VoiceApi => ({
   setVoicePresence: (roomId, hostNodeId, input, signal) =>
     api.invoke('setVoicePresence', { roomId, hostNodeId, input }, signal),
@@ -521,7 +528,7 @@ function ImWorkspace({
   const [mobileView, setMobileView] = useState<'list' | 'detail'>(() =>
     secondary && secondary !== 'chat' ? 'detail' : 'list',
   )
-  const [drafts, setDrafts] = useState(emptyDrafts)
+  const [drafts, setDrafts] = useState<Map<string, ComposerDocument>>(() => loadPluginDrafts())
   const [migrationAttempts, setMigrationAttempts] = useState(
     () => new Map<string, MigrationAttempt>(),
   )
@@ -835,16 +842,18 @@ function ImWorkspace({
     reloadPeers()
     directory.refresh()
   }
-  const updateDraft = useCallback((key: string, value: string) => {
+  const updateDraft = useCallback((key: string, value: ComposerDocument) => {
     setDrafts((previous) => {
-      if ((previous.get(key) ?? '') === value) return previous
+      const existing = previous.get(key) ?? emptyComposerDocument()
+      if (composerDocumentsEqual(existing, value)) return previous
       const next = new Map(previous)
-      if (value) next.set(key, value)
+      if (!isComposerDocumentEmpty(value)) next.set(key, value)
       else next.delete(key)
+      savePluginDrafts(next)
       return next
     })
   }, [])
-  const updateDirectDraft = (value: string) => {
+  const updateDirectDraft = (value: ComposerDocument) => {
     updateDraft(selectedKey, value)
     setSendStates((previous) => {
       const state = previous.get(selectedKey)
@@ -902,7 +911,7 @@ function ImWorkspace({
       sendingConversations.current.delete(key)
     }
     function finishSend(sent: HumanImMessage) {
-      updateDraft(key, '')
+      updateDraft(key, emptyComposerDocument())
       setSendStates((previous) => {
         const next = new Map(previous)
         next.delete(key)
@@ -1077,7 +1086,7 @@ function ImWorkspace({
                 actor={selected.kind === 'room-dm' ? selected.scope.actorId : selected.actor}
                 authorName={selected.kind === 'room-dm' ? selected.title : undefined}
                 privateScope={selected.kind === 'room-dm' ? selected.scope : undefined}
-                draft={drafts.get(selected.key) ?? ''}
+                draft={drafts.get(selected.key) ?? emptyComposerDocument()}
                 setDraft={updateDirectDraft}
                 sending={sendState?.sending ?? false}
                 sendError={sendState?.error}
@@ -1335,8 +1344,8 @@ function Conversation({
   actor: string
   authorName?: string
   privateScope?: RoomDmScope
-  draft: string
-  setDraft: (value: string) => void
+  draft: ComposerDocument
+  setDraft: (value: ComposerDocument) => void
   sending: boolean
   sendError: ErrorCode | undefined
   send: (text: string) => Promise<HumanImMessage | undefined>
@@ -1350,9 +1359,10 @@ function Conversation({
   const scope = useOwnedSignal()
   const inputHint = useId()
   const historyKey = privateScope ? roomDmKey(privateScope) : dmKey(nodeId, actor)
+  const draftText = composerDocumentToText(draft)
   const tooLong = privateScope
-    ? encoder.encode(draft).length > ROOM_DM_MAX_BYTES
-    : draft.length > MAX_MESSAGE_LENGTH || encoder.encode(draft).length > MAX_MESSAGE_BYTES
+    ? encoder.encode(draftText).length > ROOM_DM_MAX_BYTES
+    : draftText.length > MAX_MESSAGE_LENGTH || encoder.encode(draftText).length > MAX_MESSAGE_BYTES
   const { hostNodeId, roomId } = privateScope ?? {}
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -1371,8 +1381,8 @@ function Conversation({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const signal = scope.current?.signal
-    if (!signal || sending || tooLong || !draft.trim()) return
-    const sent = await send(draft)
+    if (!signal || sending || tooLong || !draftText.trim()) return
+    const sent = await send(draftText)
     if (sent && !signal.aborted) {
       setData((rows) => [
         ...(rows ?? []).filter((row) => row.direction !== sent.direction || row.id !== sent.id),
@@ -1416,20 +1426,19 @@ function Conversation({
         surfaceClassName="cwim-composer-surface"
         actionsClassName="cwim-composer-actions"
         onSubmit={(event) => void submit(event)}
-        input={{
-          dir: 'auto',
+        editor={{
           value: draft,
-          rows: 2,
           maxLength: MAX_MESSAGE_LENGTH + 1,
           readOnly: sending,
+          submitShortcut: 'enter',
           'aria-label': t('chat.message'),
           placeholder: t('chat.message'),
           'aria-invalid': tooLong || sendError === 'invalid_message',
           'aria-describedby': inputHint,
-          onChange: (event) => setDraft(event.target.value),
+          onChange: setDraft,
         }}
         send={{
-          disabled: sending || !draft.trim() || tooLong,
+          disabled: sending || !draftText.trim() || tooLong,
           children: t(sending ? 'chat.sending' : 'chat.send'),
         }}
       >
@@ -1475,7 +1484,9 @@ function Timeline({
   onRead: (id: string) => void
 }) {
   const title = useId()
-  const { viewport, onScroll } = useStickyMessageScroll(messages, { threshold: 48 })
+  const { viewport, onScroll, atBottom, scrollToBottom } = useStickyMessageScroll(messages, {
+    threshold: 48,
+  })
   useMessageExposure(
     viewport,
     '[data-cwi-received]',
@@ -1516,18 +1527,30 @@ function Timeline({
                 }
                 className={`cwim-message cwim-${row.direction}`}
               >
-                <div className="cwim-message-byline">
-                  <strong>
-                    <bdi>{row.direction === 'outbound' ? t('chat.fromYou') : actor}</bdi>
-                  </strong>
-                  <time dateTime={row.timestamp}>
-                    {timestamp.format(Date.parse(row.timestamp))}
-                  </time>
-                </div>
-                <ChatMessageText className="cwim-bubble">{row.text}</ChatMessageText>
-                <span className={`cwim-message-status cwim-status-${row.status}`}>
-                  {t(`status.${row.status}`)}
-                </span>
+                <MessageBubble
+                  align={row.direction === 'outbound' ? 'end' : 'start'}
+                  surfaceClassName="cwim-bubble"
+                  header={
+                    <div className="cwim-message-byline">
+                      <strong>
+                        <bdi>{row.direction === 'outbound' ? t('chat.fromYou') : actor}</bdi>
+                      </strong>
+                      <time dateTime={row.timestamp}>
+                        {timestamp.format(Date.parse(row.timestamp))}
+                      </time>
+                    </div>
+                  }
+                  text={row.text}
+                  copyLabel={t('chat.copyMessage')}
+                  copiedLabel={t('chat.copied')}
+                  copyCodeLabel={t('chat.copyCode')}
+                  copiedCodeLabel={t('chat.copied')}
+                  footer={
+                    <span className={`cwim-message-status cwim-status-${row.status}`}>
+                      {t(`status.${row.status}`)}
+                    </span>
+                  }
+                />
               </li>
             ))}
           </ol>
@@ -1539,6 +1562,7 @@ function Timeline({
           )
         )}
       </TimelineFeed>
+      {!atBottom && <JumpToBottomButton label={t('chat.jumpToLatest')} onClick={scrollToBottom} />}
     </div>
   )
 }

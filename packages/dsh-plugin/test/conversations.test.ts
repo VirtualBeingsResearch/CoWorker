@@ -1,3 +1,7 @@
+import {
+  composerDocumentFromText,
+  type ComposerDocument,
+} from '@coworker/ui/patterns/composerDocument'
 import { describe, expect, it } from 'vitest'
 import type { HumanImMessage, HumanImPeer } from '../src/client/api.js'
 import { conversationLocale } from '../src/client/conversationLocale.js'
@@ -117,7 +121,7 @@ function rows(
     unreadPrivateRooms?: ReadonlySet<string>
     roomDmMessages?: ReadonlyMap<string, readonly RoomDmMessage[]>
     openedRoomDms?: readonly RoomDmScope[]
-    drafts?: ReadonlyMap<string, string>
+    drafts?: ReadonlyMap<string, ComposerDocument>
   } = {},
 ) {
   const language = options.locale ?? 0
@@ -133,7 +137,9 @@ function rows(
     roomDmMessages: options.roomDmMessages,
     openedRoomDms: options.openedRoomDms,
     aliases: { 'latest/shared-id': 'Local alias' },
-    drafts: options.drafts ?? new Map([[roomKey('latest/shared-id'), 'Unsent room message']]),
+    drafts:
+      options.drafts ??
+      new Map([[roomKey('latest/shared-id'), composerDocumentFromText('Unsent room message')]]),
     nodeId: 'local',
     locale: language ? 'zh-CN' : 'en',
     t: (key) => strings[key] ?? key,
@@ -364,7 +370,7 @@ describe('unified conversation list', () => {
       roomDmMessages: new Map([[keyOf(group), [latest, roomDmPreview]]]),
       openedRoomDms: [scopedRecipient, other],
       unreadPrivateRooms: new Set([keyOf(group)]),
-      drafts: new Map([[otherKey, 'Unsent private message']]),
+      drafts: new Map([[otherKey, composerDocumentFromText('Unsent private message')]]),
       localRead: read,
     }
     const list = rows([group], options)
@@ -408,7 +414,7 @@ describe('unified conversation list', () => {
       rows([group], {
         roomDmMessages: new Map([[keyOf(group), [preview]]]),
         openedRoomDms: [scope],
-        drafts: new Map([[key, 'Unsent private message']]),
+        drafts: new Map([[key, composerDocumentFromText('Unsent private message')]]),
       }).filter((row) => row.kind === 'room-dm')
     const group = dmRoom()
     for (const current of [
