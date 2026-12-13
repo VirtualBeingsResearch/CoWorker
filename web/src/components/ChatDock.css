@@ -371,8 +371,6 @@
   background: var(--cw-alias-selected);
   color: var(--cw-alias-text);
   font: 11px/16px var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 :where(.chat-overlay) .chat-time {
   color: color-mix(in oklch, var(--cw-alias-muted) 74%, var(--cw-alias-panel));
@@ -394,12 +392,15 @@
   gap: 8px;
   min-inline-size: 0;
   padding-block-start: 2px;
+  color: var(--cw-alias-text);
+  font: 11px/16px var(--font-mono);
 }
 :where(.chat-overlay) .chat-message-head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  font-family: var(--font-body);
 }
 :where(.chat-overlay) .chat-message-head b {
   color: var(--cw-alias-text);
@@ -412,13 +413,6 @@
   color: color-mix(in oklch, var(--cw-alias-muted) 64%, var(--cw-alias-panel));
   font-size: 12px;
   line-height: 18px;
-}
-:where(.chat-overlay) .chat-message-text {
-  margin: 0;
-  color: var(--cw-alias-text);
-  font: 11px/16px var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 :where(.chat-overlay) .chat-message-note {
   display: inline-flex;
@@ -450,6 +444,11 @@
   gap: 8px;
   max-inline-size: 440px;
   grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+}
+:where(.chat-overlay) .chat-file-chip {
+  align-self: start;
+  color: var(--cw-alias-text);
+  font-size: 12px;
 }
 :where(.chat-overlay) .chat-message-media a { display: grid; gap: 5px; color: inherit; text-decoration: none; }
 :where(.chat-overlay) .chat-message-media img {
@@ -550,6 +549,9 @@
 
 /* —— 输入卡 —— */
 :where(.chat-overlay) .chat-composer { flex: none; padding: 4px 20px 16px; }
+:where(.chat-overlay) .chat-composer-top { display: flex; flex-direction: column; gap: 8px; }
+:where(.chat-overlay) .chat-composer-card .chat-pending { display: flex; flex-wrap: wrap; gap: 6px; }
+:where(.chat-overlay) .chat-composer-card .chat-pending > li { max-inline-size: 100%; }
 :where(.chat-overlay) .chat-composer-card {
   display: flex;
   flex-direction: column;
@@ -579,8 +581,21 @@
 :where(.chat-overlay) .chat-composer-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 10px;
+}
+/* 「+」附件按钮：设计稿的 36px 圆形次级按钮。 */
+:where(.chat-overlay) .chat-composer-actions > [data-cw-button]:not(.chat-send) {
+  inline-size: 36px;
+  min-inline-size: 36px;
+  block-size: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--cw-alias-field);
+  color: var(--cw-alias-text);
+  box-shadow: none;
 }
 :where(.chat-overlay) .chat-composer .chat-send[data-cw-button] {
   display: grid;

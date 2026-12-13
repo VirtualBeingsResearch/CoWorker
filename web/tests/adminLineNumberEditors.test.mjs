@@ -26,7 +26,7 @@ test('the shared line editor keeps its gutter compact', () => {
 });
 
 test('line-oriented administration fields use the shared editor', () => {
-  assert.match(models, /<LineNumberTextarea className="code-area short"/);
+  assert.match(models, /<LineNumberTextarea className="code-area"[^>]*showSummary=\{false\}/);
   assert.match(models, /value=\{fallbackText\}[^\n]*setFallbackEdits\(text\)/);
   assert.match(forms, /<LineNumberTextarea className=\{`code-area compact/);
   assert.match(promptEditor, /wrapperClassName="system-prompt-line-number-field"/);

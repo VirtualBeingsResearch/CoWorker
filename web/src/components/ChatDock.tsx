@@ -14,6 +14,7 @@ import {
   ChevronUp,
   Maximize2,
   Minimize2,
+  Plus,
   Send,
   Sparkles,
   Trash2,
@@ -23,7 +24,18 @@ import {
 } from 'lucide-react';
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { Button, Input, Tag } from '@coworker/ui/primitives';
-import { AttachmentItem, AttachmentStrip, ChatComposer, FloatingCapsule } from '@coworker/ui/patterns';
+import {
+  AttachmentChip,
+  AttachmentItem,
+  AttachmentPicker,
+  AttachmentStrip,
+  ChatComposer,
+  FloatingCapsule,
+  MessageBubble,
+  PendingAttachments,
+  hasOversizeAttachments,
+  type PendingAttachment,
+} from '@coworker/ui/patterns';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
 import { getChatEventStreamUrl, getChatSprites, postMessage } from '../api/client';
 import type { ChatSpriteSummary } from '../api/types';
@@ -66,6 +78,8 @@ type ChatAttachment = {
   filename: string;
   mediaType: string;
   data: string;
+  /** Decoded size when the page can know it (outgoing files and wire payloads). */
+  size?: number;
 };
 
 type ConnectionStatusMeta = {
@@ -99,6 +113,9 @@ const MAX_STORED_MESSAGES = 160;
 const MAX_STORED_ATTACHMENT_CHARS = 600_000;
 const MAX_STORED_ATTACHMENT_TOTAL_CHARS = 1_200_000;
 const MAX_LIVE_ATTACHMENT_CHARS = 28_000_000;
+/** Mirrors the host's Web Chat attachment contract (5 files, 20 MB each). */
+const MAX_CHAT_ATTACHMENT_COUNT = 5;
+const MAX_CHAT_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const BUBBLE_REPLY_PREFIX = '🫧 泡泡：';
 const COMPACT_ID_RE = /^[A-Za-z0-9_-]{12}$/;
 const SPRITE_POLL_MS = 15_000;
@@ -248,7 +265,9 @@ function createMessage(
   };
 }
 
-function imageAttachment(
+// 收发都走同一份附件契约：{filename, media_type, data(base64)}。
+// 图片按缩略图渲染，其它类型按带扩展名/大小的文件卡渲染。
+function wireAttachment(
   filename: unknown,
   mediaType: unknown,
   data: unknown,
@@ -256,7 +275,7 @@ function imageAttachment(
   if (
     typeof mediaType !== 'string'
     || typeof data !== 'string'
-    || !/^image\/(?:png|jpe?g|gif|webp)$/i.test(mediaType)
+    || !/^[\w.+-]+\/[\w.+-]+$/.test(mediaType)
     || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)
     || !data
     || data.length > MAX_LIVE_ATTACHMENT_CHARS
@@ -264,18 +283,19 @@ function imageAttachment(
   return [{
     filename: typeof filename === 'string' && filename.trim()
       ? filename.trim()
-      : t('图片'),
+      : t('附件'),
     mediaType,
     data,
+    size: Math.floor((data.length * 3) / 4),
   }];
 }
 
-function readWireImageAttachments(value: unknown): ChatAttachment[] {
+function readWireAttachments(value: unknown): ChatAttachment[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
     const attachment = item as Record<string, unknown>;
-    return imageAttachment(
+    return wireAttachment(
       attachment.filename,
       attachment.media_type,
       attachment.data,
@@ -283,12 +303,12 @@ function readWireImageAttachments(value: unknown): ChatAttachment[] {
   });
 }
 
-function readStoredImageAttachments(value: unknown): ChatAttachment[] {
+function readStoredAttachments(value: unknown): ChatAttachment[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
     const attachment = item as Record<string, unknown>;
-    return imageAttachment(
+    return wireAttachment(
       attachment.filename,
       attachment.mediaType,
       attachment.data,
@@ -314,7 +334,7 @@ function loadChatHistory(clientId: string, target: string): ChatMessage[] {
       ) {
         return [];
       }
-      const attachments = readStoredImageAttachments(message.attachments);
+      const attachments = readStoredAttachments(message.attachments);
       if (!message.content.trim() && !attachments.length) return [];
 
       return [{
@@ -379,7 +399,7 @@ function readOutboundMessage(raw: unknown): {
       : null;
     const bubble = readBubbleMetadata(extra?.bubble) ?? readSpriteHandoffMetadata(extra?.sprite);
     const connectionStatus = readConnectionStatus(extra?.connection_status);
-    const attachments = readWireImageAttachments(payload.attachments);
+    const attachments = readWireAttachments(payload.attachments);
     const message = payload.message ?? payload.content;
     const content = typeof message === 'string' ? message.trim() : '';
     if (content || attachments.length) {
@@ -516,6 +536,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   const [tokenDraft, setTokenDraft] = useState(chatToken);
   const [isProfileEditorOpen, setIsProfileEditorOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [isSending, setIsSending] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(readNotificationPreference);
   const [notificationPermission, setNotificationPermission] = useState(currentNotificationPermission);
@@ -528,6 +549,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   const profileRef = useRef(profile);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const attachmentKeyRef = useRef(0);
   const endRef = useRef<HTMLDivElement | null>(null);
   const userName = profile.name;
   const activeSpriteId = parseSpriteChatTarget(activeTarget);
@@ -836,31 +858,90 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
 
   const streamIsReady = connection === 'connected'
     && eventSourceRef.current !== null;
+  const attachmentsOversize = hasOversizeAttachments(pendingAttachments, MAX_CHAT_ATTACHMENT_BYTES);
+  const attachmentsBlocked = attachmentsOversize || pendingAttachments.length > MAX_CHAT_ATTACHMENT_COUNT;
+
+  const addPendingAttachments = (added: readonly PendingAttachment[]) => {
+    setPendingAttachments(current => {
+      const room = Math.max(0, MAX_CHAT_ATTACHMENT_COUNT - current.length);
+      return [...current, ...added.slice(0, room)];
+    });
+  };
+
+  const removePendingAttachment = (entry: PendingAttachment) => {
+    setPendingAttachments(current => current.filter(candidate => candidate.key !== entry.key));
+  };
+
+  /** 剪贴板图片直接进待发列表，和「+」选择文件走同一条链路。 */
+  const handleComposerPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (!files.length) return;
+    event.preventDefault();
+    addPendingAttachments(files.map(file => ({ key: attachmentKeyRef.current++, file })));
+  };
+
+  const readAttachmentFile = (file: File): Promise<ChatAttachment> => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error('attachment read failed'));
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      if (comma < 0) {
+        reject(new Error('attachment read failed'));
+        return;
+      }
+      resolve({
+        filename: file.name || t('附件'),
+        mediaType: file.type || 'application/octet-stream',
+        data: result.slice(comma + 1),
+        size: file.size,
+      });
+    };
+    reader.readAsDataURL(file);
+  });
 
   const sendMessage = async () => {
     const content = draft.trim();
-    if (!content || !streamIsReady || isSending || targetUnavailable) {
+    const pending = pendingAttachments;
+    if ((!content && !pending.length) || !streamIsReady || isSending || targetUnavailable || attachmentsBlocked) {
       if (content && !streamIsReady) setConnectionDetail('还没有接通 SSE，请稍候再发送。');
       return;
     }
 
     const target = activeTarget;
+    let attachments: ChatAttachment[] = [];
+    try {
+      attachments = await Promise.all(pending.map(({ file }) => readAttachmentFile(file)));
+    } catch {
+      setConnectionDetail('附件读取失败，请重试。');
+      return;
+    }
     const outgoing = sharedNameTargets[target]
       ? content
       : t('我叫{{name}}。\n\n{{content}}', { name: userName, content });
-    const localMessage = createMessage('user', content);
+    const localMessage = createMessage('user', content, null, attachments);
     setMessagesByTarget(current => {
       const existing = current[target] ?? loadChatHistory(profile.clientId, target);
       return { ...current, [target]: [...existing, localMessage].slice(-MAX_STORED_MESSAGES) };
     });
     setPendingByTarget(current => ({ ...current, [target]: (current[target] || 0) + 1 }));
     setDraft('');
+    setPendingAttachments([]);
     setIsSending(true);
 
     try {
       await postMessage({
         sender_id: participantId,
         content: outgoing,
+        ...(attachments.length
+          ? {
+            attachments: attachments.map(attachment => ({
+              filename: attachment.filename,
+              media_type: attachment.mediaType,
+              data: attachment.data,
+            })),
+          }
+          : {}),
         ...(target !== MAIN_CHAT_TARGET
           ? { target, conversation_id: target }
           : {}),
@@ -877,6 +958,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
         [target]: Math.max(0, (current[target] || 0) - 1),
       }));
       setDraft(content);
+      setPendingAttachments(pending);
       setConnectionDetail('消息未能送达，请检查连接后重试。');
     } finally {
       setIsSending(false);
@@ -1107,12 +1189,17 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
       && message.actor !== activeTarget
       ? message.actorName || message.actor
       : '';
+    // 图片按缩略图、其它文件按共享的附件卡渲染；两者共用同一条附件列表。
     const media = message.attachments?.length ? (
       <AttachmentStrip className="chat-message-media" layout="grid">
         {message.attachments.map((attachment, attachmentIndex) => {
+          const key = `${attachment.filename}-${attachmentIndex}`;
+          if (!attachment.mediaType.startsWith('image/')) {
+            return <AttachmentChip key={key} className="chat-file-chip" name={attachment.filename} size={attachment.size} />;
+          }
           const source = `data:${attachment.mediaType};base64,${attachment.data}`;
           return (
-            <AttachmentItem key={`${attachment.filename}-${attachmentIndex}`}>
+            <AttachmentItem key={key}>
               <a href={source} target="_blank" rel="noreferrer" download={attachment.filename}>
                 <img src={source} alt={attachment.filename} loading="lazy" />
                 <small>{attachment.filename}</small>
@@ -1126,7 +1213,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
     if (message.role === 'user') {
       return (
         <div className="chat-row chat-row-user" key={message.id}>
-          {content && <p className="chat-bubble">{content}</p>}
+          {content && <MessageBubble className="chat-bubble" text={content} />}
           {media}
           <span className="chat-time">{userName || t('我')} · {clock}</span>
         </div>
@@ -1135,28 +1222,31 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
     return (
       <div className="chat-row chat-row-assistant" key={message.id}>
         <img className="chat-avatar-mark" src="/favicon.png" alt="" />
-        <div className="chat-message">
-          <div className="chat-message-head">
-            <b>{speaker || targetName}</b>
-            <span className="chat-message-role">{activeRole}</span>
-            <time className="chat-message-time">{clock}</time>
-          </div>
-          {message.connectionStatus && (
-            <span className="chat-message-note">
-              <strong>{t(message.connectionStatus.channel === 'weixin' ? '微信 Claw 连接' : '信道连接')}</strong>
-              <em>{t(message.connectionStatus.status)}</em>
-            </span>
-          )}
-          {bubbleReply && (
-            <span className="chat-message-note chat-message-bubble">
-              <span aria-hidden="true">🫧</span>
-              {t('泡泡直接回复')}
-              <code title={bubble.id}>{bubble.id}</code>
-            </span>
-          )}
-          {content && <p className="chat-message-text">{content}</p>}
-          {media}
-        </div>
+        <MessageBubble
+          className="chat-message"
+          text={content}
+          header={<>
+            <div className="chat-message-head">
+              <b>{speaker || targetName}</b>
+              <span className="chat-message-role">{activeRole}</span>
+              <time className="chat-message-time">{clock}</time>
+            </div>
+            {message.connectionStatus && (
+              <span className="chat-message-note">
+                <strong>{t(message.connectionStatus.channel === 'weixin' ? '微信 Claw 连接' : '信道连接')}</strong>
+                <em>{t(message.connectionStatus.status)}</em>
+              </span>
+            )}
+            {bubbleReply && (
+              <span className="chat-message-note chat-message-bubble">
+                <span aria-hidden="true">🫧</span>
+                {t('泡泡直接回复')}
+                <code title={bubble.id}>{bubble.id}</code>
+              </span>
+            )}
+          </>}
+          attachments={media}
+        />
       </div>
     );
   };
@@ -1514,7 +1604,32 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                   surfaceClassName="chat-composer-card"
                   actionsClassName="chat-composer-actions"
                   onSubmit={handleSubmit}
-                  label={<label className="sr-only" htmlFor="chat-composer-input">{t('发送给 {{name}} 的消息', { name: targetName })}</label>}
+                  label={
+                    <div className="chat-composer-top">
+                      <label className="sr-only" htmlFor="chat-composer-input">{t('发送给 {{name}} 的消息', { name: targetName })}</label>
+                      <PendingAttachments
+                        className="chat-pending"
+                        entries={pendingAttachments}
+                        onRemove={removePendingAttachment}
+                        removeLabel={file => t('移除附件 {{name}}', { name: file.name })}
+                        disabled={!streamIsReady || isSending || targetUnavailable}
+                        maxBytes={MAX_CHAT_ATTACHMENT_BYTES}
+                        sizeError={t('单个附件不能超过 {{limit}}', { limit: '20 MB' })}
+                      />
+                    </div>
+                  }
+                  tools={
+                    <AttachmentPicker
+                      label={<>
+                        <Plus size={18} aria-hidden="true" />
+                        <span className="sr-only">{t('添加附件')}</span>
+                      </>}
+                      count={pendingAttachments.length}
+                      maxCount={MAX_CHAT_ATTACHMENT_COUNT}
+                      disabled={!streamIsReady || isSending || targetUnavailable}
+                      onAdd={addPendingAttachments}
+                    />
+                  }
                   input={{
                     ref: composerRef,
                     className: 'chat-composer-input',
@@ -1522,17 +1637,18 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     value: draft,
                     onChange: event => setDraft(event.target.value),
                     onKeyDown: handleComposerKeyDown,
+                    onPaste: handleComposerPaste,
                     placeholder: targetUnavailable
                       ? t('这个精灵已不可用，请回到主线')
                       : streamIsReady
-                        ? t('给 {{name}} 发消息…', { name: targetName })
+                        ? t('给 {{name}} 发消息…（支持粘贴图片或发送文件）', { name: targetName })
                         : t('正在接通 SSE…'),
                     disabled: !streamIsReady || isSending || targetUnavailable,
                     rows: 1,
                   }}
                   send={{
                     className: 'chat-send',
-                    disabled: !streamIsReady || isSending || targetUnavailable,
+                    disabled: !streamIsReady || isSending || targetUnavailable || attachmentsBlocked,
                     'aria-label': t('发送'),
                     children: <ArrowUp size={16} aria-hidden="true" />,
                   }}

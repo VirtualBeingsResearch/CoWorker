@@ -87,6 +87,8 @@ export function postMessage(
     conversation_id?: string;
     /** `'sprite:<id>'` opens that sprite's direct Web Chat; main line when omitted. */
     target?: string;
+    /** Base64 payloads; the host persists every file and inlines images/PDFs. */
+    attachments?: Array<{ filename: string; media_type: string; data: string }>;
   },
   communicationToken = '',
 ) {
