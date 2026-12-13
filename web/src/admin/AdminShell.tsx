@@ -129,7 +129,7 @@ export function AdminShell({ name, language, lifeState, section, href, platformU
         </div>
       </>}
     </aside>
-    <section className="admin-main">
+    <section className="admin-main" data-section={section}>
       <header className="admin-topbar">
         <div className="topbar-title">
           <div className="topbar-heading">

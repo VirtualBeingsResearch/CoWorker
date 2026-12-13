@@ -16,8 +16,13 @@ test('model orchestration reports switch, save, and catalog refresh outcomes', (
 test('all model orchestration model fields use provider catalog comboboxes', () => {
   assert.match(adminApp, /const summaryModelOptions = modelOptionsFor\(draft\.summary\.provider \|\| draft\.active\.provider\)/);
   assert.match(adminApp, /const visionModelOptions = modelOptionsFor\(draft\.vision\.provider\)/);
-  assert.match(adminApp, /const mem0ModelOptions = modelOptionsFor\(draft\.mem0\.provider \|\| draft\.active\.provider\)/);
   assert.match(adminApp, /<EditableCombobox id="summary-model-input"[^>]+options=\{summaryModelOptions\}/);
   assert.match(adminApp, /<EditableCombobox id="vision-model-input"[^>]+options=\{visionModelOptions\}/);
-  assert.match(adminApp, /<EditableCombobox id="mem0-model-input"[^>]+options=\{mem0ModelOptions\}/);
+});
+
+test('memory extraction chooses one provider/model pair and keeps the thinking switch', () => {
+  assert.match(adminApp, /const MEMORY_MODEL_SEPARATOR = '\\u0000'/);
+  assert.match(adminApp, /const memoryModelOptions: Array<\{ value: string; label: string \}> = \[\{/);
+  assert.match(adminApp, /aria-labelledby="memory-model-label" value=\{memoryModelValue\} onChange=\{chooseMemoryModel\} options=\{memoryModelOptions\}/);
+  assert.match(adminApp, /<Switch checked=\{draft\.mem0\.thinking\}/);
 });

@@ -54,6 +54,7 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '共采样 {{count}} 个后台任务；展开条目查看完整快照。': 'Sampled {{count}} background task; expand an item to see the full snapshot.',
   '已保存，{{count}} 项修改已立即生效。': 'Saved. {{count}} change applies now.',
   '已保存，{{count}} 项修改将在安全重启后生效。': 'Saved. {{count}} change applies after a safe restart.',
+  '有 {{count}} 项未保存的编排修改（保存后立即热更新）': '{{count}} unsaved orchestration change (hot-reloaded on save)',
   '{{count}} 个联系地址': '{{count}} contact address',
   '{{count}} 个活跃泡泡': '{{count}} active bubble',
   '活跃泡泡 {{count}}': '{{count}} active bubble',

@@ -293,8 +293,37 @@ test('every Hub design route renders in English and Chinese at desktop and phone
       assert.ok(overflow.scroll <= overflow.viewport, routes[index] + ' horizontal overflow: ' + JSON.stringify(overflow));
     }
 
+    // Model orchestration follows the design's stacked field flow: the switch
+    // row stays on one line, cards in a row share their height, and the phone
+    // layout keeps the primary action and topbar controls inside the viewport.
+    await page.evaluate(() => localStorage.setItem('coworker-language', 'en'));
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.goto('http://all-pages.test/admin?section=models');
+    await page.locator('.hub-models').waitFor();
+    assert.equal(await page.locator('.hub-model-active-icon').count(), 0);
+    const switchButton = await page.locator('.hub-model-main > [data-cw-button]').boundingBox();
+    const switchProvider = await page.locator('.hub-model-main > [data-cw-select]').first().boundingBox();
+    assert.ok(Math.abs((switchButton.y + switchButton.height / 2) - (switchProvider.y + switchProvider.height / 2)) < 8);
+    const firstCards = page.locator('.hub-model-columns').first().locator('.admin-panel');
+    const summaryCard = await firstCards.nth(0).boundingBox();
+    const visionCard = await firstCards.nth(1).boundingBox();
+    assert.ok(Math.abs(summaryCard.height - visionCard.height) <= 2);
+    const summaryFields = firstCards.nth(0).locator('[data-cw-settings-row]');
+    const providerField = await summaryFields.nth(0).boundingBox();
+    const modelField = await summaryFields.nth(1).boundingBox();
+    assert.ok(modelField.y >= providerField.y + providerField.height - 2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok((await page.locator('.topbar-actions').evaluate(node => node.getBoundingClientRect().right)) <= 390);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(await page.locator('.hub-save-bar').evaluate(node => getComputedStyle(node).position), 'static');
+    const phoneButton = await page.locator('.hub-model-main > [data-cw-button]').boundingBox();
+    const phoneCard = await page.locator('.hub-models .admin-panel').first().boundingBox();
+    assert.ok(phoneButton.width > phoneCard.width * 0.8);
+    assert.equal(await page.locator('.hub-model-active strong').first().evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+
     // Sprite-scope guardrail: the main line shows no subject control, and a
     // sprite-scoped page offers the lavender context banner plus a way back.
+    await page.evaluate(() => localStorage.setItem('coworker-language', 'zh'));
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto('http://all-pages.test/admin?section=memory');
     assert.equal(await page.getByRole('combobox', { name: '选择对象' }).count(), 0);

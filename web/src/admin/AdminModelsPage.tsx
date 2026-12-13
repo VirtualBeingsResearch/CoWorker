@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { Bot, TriangleAlert, Check, Save } from 'lucide-react';
+import { TriangleAlert, Check } from 'lucide-react';
 import { useNavigationGuard } from './useAdminNavigation';
 import { Button, EditableCombobox, Select, Switch } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
@@ -11,8 +11,18 @@ import { usePageChrome } from './pageChrome';
 import { providerOptions, thinkingEffortOptions } from './providerSettings';
 import './styles/models-page.css';
 
+/** The combined memory-model select stores its provider/model pair in one value. */
+const MEMORY_MODEL_SEPARATOR = '\u0000';
+
 function ModelCardHeader({ children }: { children: ReactNode }) {
   return <span className="hub-tag" data-tone="accent">{children}</span>;
+}
+
+function EffortInline({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
+  return <span className="hub-effort-inline">
+    <span aria-hidden="true">{t('思考强度：')}</span>
+    <Select aria-label={t('选择思考强度')} value={value} onChange={onChange} options={thinkingEffortOptions()} disabled={disabled} />
+  </span>;
 }
 
 function MainModelSettings() {
@@ -56,7 +66,16 @@ function MainModelSettings() {
       setRefreshingCatalog(false);
     }
   };
-  const modelsDirty = Boolean(data && draft && JSON.stringify({ thinking_effort: draft.thinking_effort, summary: draft.summary, vision: draft.vision, fallbacks: draft.fallbacks, mem0: draft.mem0 }) !== JSON.stringify({ thinking_effort: data.thinking_effort, summary: data.summary, vision: data.vision, fallbacks: data.fallbacks, mem0: data.mem0 }));
+  const dirtyItems = data && draft
+    ? [
+      draft.thinking_effort !== data.thinking_effort,
+      JSON.stringify(draft.summary) !== JSON.stringify(data.summary),
+      JSON.stringify(draft.vision) !== JSON.stringify(data.vision),
+      JSON.stringify(draft.mem0) !== JSON.stringify(data.mem0),
+      JSON.stringify(draft.fallbacks) !== JSON.stringify(data.fallbacks),
+    ].filter(Boolean).length
+    : 0;
+  const modelsDirty = dirtyItems > 0;
   useNavigationGuard('models', modelsDirty);
   const save = async () => {
     if (!draft) return;
@@ -108,108 +127,126 @@ function MainModelSettings() {
       return next;
     });
   };
-  const modelOptionsFor = (provider: string) => {
+  const modelOptionsFor = (provider: string): Array<{ value: string }> => {
     const providerCatalog = (catalog.data?.providers || []).find((item: Json) => item.name === provider);
     return (providerCatalog?.models || []).map((modelId: string) => ({ value: modelId }));
   };
   const summaryModelOptions = modelOptionsFor(draft.summary.provider || draft.active.provider);
   const visionModelOptions = modelOptionsFor(draft.vision.provider);
-  const mem0ModelOptions = modelOptionsFor(draft.mem0.provider || draft.active.provider);
+  const memoryModelValue = draft.mem0.provider || draft.mem0.model
+    ? `${draft.mem0.provider}${MEMORY_MODEL_SEPARATOR}${draft.mem0.model || ''}`
+    : '';
+  const memoryModelOptions: Array<{ value: string; label: string }> = [{
+    value: '',
+    label: draft.active.provider
+      ? t('跟随主线（{{provider}} / {{model}}）', { provider: draft.active.provider, model: draft.active.model })
+      : t('跟随主线'),
+  }];
+  const knownMemoryModels = new Set(['']);
+  for (const provider of draft.providers || []) {
+    for (const modelId of modelOptionsFor(provider).map(option => option.value)) {
+      const value = `${provider}${MEMORY_MODEL_SEPARATOR}${modelId}`;
+      if (knownMemoryModels.has(value)) continue;
+      knownMemoryModels.add(value);
+      memoryModelOptions.push({ value, label: `${provider} / ${modelId}` });
+    }
+  }
+  if (memoryModelValue && !knownMemoryModels.has(memoryModelValue)) {
+    memoryModelOptions.push({
+      value: memoryModelValue,
+      label: draft.mem0.provider
+        ? (draft.mem0.model ? `${draft.mem0.provider} / ${draft.mem0.model}` : draft.mem0.provider)
+        : t('{{model}}（跟随主线 Provider）', { model: draft.mem0.model }),
+    });
+  }
+  const chooseMemoryModel = (value: string) => {
+    setActionMessage('');
+    setDraftEdits(old => {
+      const next = structuredClone(old ?? draft);
+      const [provider, model] = value.split(MEMORY_MODEL_SEPARATOR);
+      next.mem0.provider = provider || '';
+      next.mem0.model = model || '';
+      return next;
+    });
+  };
   return <div className="hub-models">
     <Panel
       title="主线模型"
-      note="切换立即生效，并会中断正在执行的主线调用（可用来解卡）。"
+      note="切换立即生效，并会中断正在执行的主线调用（可用来解卡）"
       action={<ModelCardHeader>{t('立即生效')}</ModelCardHeader>}
     >
       <div className="hub-model-active">
-        <span className="hub-model-active-icon" aria-hidden="true"><Bot size={20} /></span>
         <div>
           <span>{t('当前生效模型')}</span>
-          <strong>{draft.active.provider}/{draft.active.model}</strong>
+          <strong>{draft.active.provider} / {draft.active.model}</strong>
         </div>
         <span className="hub-pill" data-tone="success"><i />{t('已连接')}</span>
       </div>
       <div className="hub-model-main">
-        <div className="hub-main-field">
-          <span>{t('Provider')}</span>
-          <Select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={provider => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, provider }); }} options={[{ value: '', label: t('选择 Provider') }, ...providerOptions(draft.providers)]} />
-        </div>
-        <div className="hub-main-field">
-          <span>{t('模型')}</span>
-          <EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />
-        </div>
-        <div className="hub-main-field">
-          <span>{t('思考强度')}</span>
+        <Select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={provider => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, provider }); }} options={[{ value: '', label: t('选择 Provider') }, ...providerOptions(draft.providers)]} />
+        <EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />
+        <div className="hub-model-effort-field">
+          <span aria-hidden="true">{t('思考强度：')}</span>
           <Select aria-label={t('主线思考强度')} value={draft.thinking_effort || ''} onChange={effort => set('thinking_effort', effort)} options={thinkingEffortOptions()} />
         </div>
-        <div className="hub-main-action">
-          <Button variant="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
-        </div>
+        <Button variant="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
       </div>
-      <p className="hub-field-hint">{t('空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射')}</p>
       {(switchError || selectedCatalog?.error || catalog.error) && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{switchError || selectedCatalog?.error || catalog.error}</span></div>}
       {actionMessage && <div className="notice success" role="status"><Check size={16} /><span>{actionMessage}</span></div>}
     </Panel>
     <div className="hub-model-columns">
-      <Panel title="摘要与压缩" note="控制上下文压缩时使用的模型。">
+      <Panel title="摘要与压缩" note="控制上下文压缩与记忆归并时使用的模型">
         <ModelPair
           provider={draft.summary.provider}
           onProvider={provider => set('summary.provider', provider)}
           providerOptionsList={[{ value: '', label: t('跟随主线（{{provider}}）', { provider: draft.active.provider }) }, ...providerOptions(draft.providers)]}
           providerHint={t('留空跟随主线模型')}
           modelControl={<EditableCombobox id="summary-model-input" value={draft.summary.model} options={summaryModelOptions} onChange={next => set('summary.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />}
-          modelHint={t('留空跟随主线模型')}
+          modelHint={t('完整显示模型 ID，支持下拉或自定义输入')}
         />
         <div className="hub-model-toggles">
           <Switch checked={draft.summary.thinking} onChange={e => set('summary.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch>
-          <label className="hub-model-effort">
-            <span>{t('思考强度')}</span>
-            <Select aria-label={t('思考强度')} value={draft.summary.thinking_effort || ''} onChange={effort => set('summary.thinking_effort', effort)} options={thinkingEffortOptions()} />
-          </label>
+          <EffortInline value={draft.summary.thinking_effort || ''} onChange={effort => set('summary.thinking_effort', effort)} />
         </div>
       </Panel>
-      <Panel title="视觉理解" note="为文本主模型提供图片分析能力。">
+      <Panel title="视觉理解" note="为纯文本主模型提供图片分析与理解能力">
         <ModelPair
           provider={draft.vision.provider}
           onProvider={provider => set('vision.provider', provider)}
-          providerOptionsList={[{ value: '', label: t('关闭') }, ...providerOptions(draft.providers)]}
+          providerOptionsList={[{ value: '', label: t('已关闭（留空）') }, ...providerOptions(draft.providers)]}
           providerHint={t('留空时关闭视觉分析')}
           modelControl={<EditableCombobox id="vision-model-input" value={draft.vision.model} options={visionModelOptions} onChange={next => set('vision.model', next)} placeholder={t('选择推荐模型或输入模型 ID')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} disabled={!draft.vision.provider} />}
-          modelHint={t('视觉分析使用该模型')}
+          modelHint={t('完整显示模型 ID，支持下拉或自定义输入')}
         />
         <div className="hub-model-toggles">
           <Switch checked={draft.vision.thinking} disabled={!draft.vision.provider} onChange={e => set('vision.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch>
-          <label className="hub-model-effort">
-            <span>{t('思考强度')}</span>
-            <Select aria-label={t('思考强度')} value={draft.vision.thinking_effort || ''} onChange={effort => set('vision.thinking_effort', effort)} options={thinkingEffortOptions()} disabled={!draft.vision.provider} />
-          </label>
+          <EffortInline value={draft.vision.thinking_effort || ''} onChange={effort => set('vision.thinking_effort', effort)} disabled={!draft.vision.provider} />
         </div>
       </Panel>
     </div>
     <div className="hub-model-columns">
-      <Panel title="记忆 LLM（mem0 抽取）" note="控制记忆提取与去重推断使用的模型；留空跟随主线，修改后立即生效。">
-        <ModelPair
-          provider={draft.mem0.provider}
-          onProvider={provider => set('mem0.provider', provider)}
-          providerOptionsList={[{ value: '', label: t('跟随主线（{{provider}}）', { provider: draft.active.provider }) }, ...providerOptions(draft.providers)]}
-          providerHint={t('留空跟随主线模型')}
-          modelControl={<EditableCombobox id="mem0-model-input" value={draft.mem0.model} options={mem0ModelOptions} onChange={next => set('mem0.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />}
-          modelHint={t('留空跟随主线模型')}
-        />
-        <Switch checked={draft.mem0.thinking} onChange={e => set('mem0.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch>
+      <Panel title="记忆 LLM（mem0 抽取）" note="控制长期记忆抽取与去重推断使用的模型，修改后立即生效">
+        <div className="hub-memory-field">
+          <div className="hub-memory-field-head">
+            <span id="memory-model-label">{t('Provider / 模型')}</span>
+            <Switch checked={draft.mem0.thinking} onChange={e => set('mem0.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch>
+          </div>
+          <Select aria-labelledby="memory-model-label" value={memoryModelValue} onChange={chooseMemoryModel} options={memoryModelOptions} />
+          <small>{t('留空即跟随当前主线模型')}</small>
+        </div>
       </Panel>
-      <Panel title="失败降级链" note="每行填写 provider 或 provider/model，按从上到下的顺序依次接管。">
-        <LineNumberTextarea className="code-area short" wrapperClassName="hub-model-fallbacks" aria-label={t('失败降级链')} value={fallbackText} onChange={e => { const text = e.target.value; setFallbackEdits(text); set('fallbacks', text.split('\n').map(x => x.trim()).filter(Boolean)); }} />
+      <Panel className="hub-model-fallback-panel" title="失败降级链" note="主线模型不可用时按从上到下顺序接管，支持后台自动探测恢复">
+        <LineNumberTextarea className="code-area" wrapperClassName="hub-model-fallbacks" showSummary={false} aria-label={t('失败降级链')} value={fallbackText} onChange={e => { const text = e.target.value; setFallbackEdits(text); set('fallbacks', text.split('\n').map(x => x.trim()).filter(Boolean)); }} />
       </Panel>
     </div>
     <div className="hub-save-bar" data-dirty={modelsDirty || undefined}>
       <span className="hub-save-status">
         <i aria-hidden="true" />
-        {modelsDirty ? t('有未保存的编排修改（保存后立即热更新）') : t('当前模型编排已保存')}
+        {modelsDirty ? t('有 {{count}} 项未保存的编排修改（保存后立即热更新）', { count: dirtyItems }) : t('当前模型编排已保存')}
       </span>
       <div className="hub-save-actions">
         <Button disabled={saving || !modelsDirty} onClick={() => { setActionMessage(''); resetDrafts(); void reload(); }}>{t('放弃修改')}</Button>
-        <Button variant="primary" disabled={saving || !modelsDirty} onClick={() => void save()}><Save size={15} />{t(saving ? '正在保存…' : '保存并热更新')}</Button>
+        <Button variant="primary" disabled={saving || !modelsDirty} onClick={() => void save()}>{t(saving ? '正在保存…' : '保存并热更新')}</Button>
       </div>
     </div>
   </div>;
@@ -223,7 +260,7 @@ function ModelPair({ provider, onProvider, providerOptionsList, providerHint, mo
   modelControl: ReactNode;
   modelHint: string;
 }) {
-  return <div className="hub-field-pair">
+  return <div className="hub-model-fields">
     <Field label="Provider" hint={providerHint}>
       <Select value={provider} onChange={onProvider} options={providerOptionsList} />
     </Field>
@@ -398,10 +435,9 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
       action={<ModelCardHeader>{t('仅此精灵')}</ModelCardHeader>}
     >
       <div className="hub-model-active">
-        <span className="hub-model-active-icon" aria-hidden="true"><Bot size={20} /></span>
         <div>
           <span>{t('当前生效模型')}</span>
-          <strong>{activeProvider}/{activeModel}</strong>
+          <strong>{activeProvider} / {activeModel}</strong>
           <small>{inheritedModel
             ? t('继承自主线')
             : t('精灵显式覆盖（{{provider}}/{{model}}）', { provider: view.configured?.provider || '—', model: view.configured?.model || '—' })}</small>
@@ -410,33 +446,25 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
       </div>
       {spriteStatus === 'archived' && <div className="notice amber"><TriangleAlert size={15} /><span>{t('这只精灵已归档；模型设置会保存，唤醒后生效。')}</span></div>}
       <div className="hub-model-main hub-model-main-sprite">
-        <div className="hub-main-field">
-          <span>{t('Provider')}</span>
-          <Select
-            aria-label={t('选择 Provider')}
-            value={provider}
-            onChange={next => { setMessage(''); setError(''); setProvider(next); setModelId(''); }}
-            options={[
-              { value: '', label: t('跟随主线（{{provider}}）', { provider: hostProvider }) },
-              ...providers.map(name => ({ value: name, label: name })),
-            ]}
-          />
-        </div>
-        <div className="hub-main-field">
-          <span>{t('模型')}</span>
-          <EditableCombobox
-            id="sprite-switch-model-input"
-            value={modelId}
-            options={effectiveModels.map(name => ({ value: name }))}
-            onChange={next => { setMessage(''); setError(''); setModelId(next); }}
-            placeholder={provider ? t('模型 ID（留空使用默认）') : t('留空跟随主线模型')}
-            emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
-            toggleLabel={t('展开模型目录')}
-          />
-        </div>
-        <div className="hub-main-action">
-          <Button variant="primary" disabled={switching} onClick={() => void switchSpriteModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
-        </div>
+        <Select
+          aria-label={t('选择 Provider')}
+          value={provider}
+          onChange={next => { setMessage(''); setError(''); setProvider(next); setModelId(''); }}
+          options={[
+            { value: '', label: t('跟随主线（{{provider}}）', { provider: hostProvider }) },
+            ...providers.map(name => ({ value: name, label: name })),
+          ]}
+        />
+        <EditableCombobox
+          id="sprite-switch-model-input"
+          value={modelId}
+          options={effectiveModels.map(name => ({ value: name }))}
+          onChange={next => { setMessage(''); setError(''); setModelId(next); }}
+          placeholder={provider ? t('模型 ID（留空使用默认）') : t('留空跟随主线模型')}
+          emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')}
+          toggleLabel={t('展开模型目录')}
+        />
+        <Button variant="primary" disabled={switching} onClick={() => void switchSpriteModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
       </div>
       <div className="hub-model-toggles">
         <label className="hub-model-effort">
