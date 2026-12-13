@@ -232,7 +232,40 @@ test('every Hub design route renders in English and Chinese at desktop and phone
     '/api/admin/tasks': { tasks: [{ id: 'task_fixture', title: 'Review the launch notes', status: 'in_progress', description: 'Fixture task', created_at: '2026-12-13T02:00:00.000Z', updated_at: '2026-12-13T02:00:00.000Z' }] },
     '/api/admin/triggers': { triggers: [], alarms: [] },
     '/api/admin/interactions': { events: [{ seq: 8, ts: '2026-12-13T02:00:00.000Z', type: 'message_in', preview: 'new entry' }, { seq: 7, ts: '2026-12-13T01:00:00.000Z', type: 'message_in', preview: 'old entry' }] },
-    '/api/admin/config': { config: { llm: { default_provider: 'opendesign', default_model: 'fixture/model', managed_providers: [], model_prices: [] }, agent: {}, memory: {}, i18n: {}, api: {}, channels: {}, web_search: {} }, secret_status: {}, effective_providers: [] },
+    '/api/admin/config': {
+      config: {
+        llm: {
+          default_provider: 'opendesign',
+          default_model: 'fixture/model',
+          max_tokens: 8192,
+          thinking_effort: '',
+          summary_thinking_effort: '',
+          fallback_recovery_seconds: 300,
+          managed_providers: [],
+          model_prices: [],
+        },
+        memory: {
+          backend: 'mem0',
+          short_term_max_tokens: 120000,
+          compress_ratio: 0.3,
+          tree_enabled: true,
+          auto_recall_enabled: true,
+          auto_recall_limit: 8,
+        },
+        agent: { tick: true, passive_mode: false, bubble_thinking: true },
+        i18n: { locale: 'zh-CN' },
+        api: { host: '127.0.0.1', port: 8000, compat_timeout_seconds: 120 },
+        channels: {},
+        web_search: {},
+      },
+      secret_status: {},
+      effective_providers: [{ name: 'opendesign', type: 'openai', base_url: 'https://opendesign.test/v1' }],
+      overridden_fields: ['llm.default_provider', 'llm.default_model', 'llm.max_tokens', 'memory.auto_recall_limit'],
+      override_path: 'data/admin_config.json',
+      sources: { providers: 'providers.json' },
+      hot_reloadable: ['llm.max_tokens', 'memory.auto_recall_enabled', 'memory.auto_recall_limit', 'agent.bubble_thinking'],
+      provider_types: [{ type: 'openai', label: 'OpenAI Compatible', default_base_url: 'https://api.openai.test/v1', default_model: 'fixture/model', apis: ['chat/completions'] }],
+    },
     '/api/admin/usage': { today: {}, last_7_days: {}, lifetime: {} },
     '/api/admin/people': { people: [] },
     '/api/admin/attention': { nodes: [], rooms: [], policies: [] },
@@ -301,6 +334,13 @@ test('every Hub design route renders in English and Chinese at desktop and phone
     await page.goto('http://all-pages.test/admin?section=models');
     await page.locator('.hub-models').waitFor();
     assert.equal(await page.locator('.hub-model-active-icon').count(), 0);
+    const effortTrigger = page.locator('.hub-model-effort-field [data-cw-select-trigger]');
+    await effortTrigger.click();
+    assert.deepEqual(await page.getByRole('option').allInnerTexts(), [
+      'Provider default', 'Thinking off', 'Very low', 'Low', 'Medium', 'High', 'Very high', 'Maximum',
+    ]);
+    await page.keyboard.press('Escape');
+    assert.equal(await effortTrigger.inputValue(), 'Medium');
     const switchButton = await page.locator('.hub-model-main > [data-cw-button]').boundingBox();
     const switchProvider = await page.locator('.hub-model-main > [data-cw-select]').first().boundingBox();
     assert.ok(Math.abs((switchButton.y + switchButton.height / 2) - (switchProvider.y + switchProvider.height / 2)) < 8);
@@ -320,6 +360,88 @@ test('every Hub design route renders in English and Chinese at desktop and phone
     const phoneCard = await page.locator('.hub-models .admin-panel').first().boundingBox();
     assert.ok(phoneButton.width > phoneCard.width * 0.8);
     assert.equal(await page.locator('.hub-model-active strong').first().evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+
+    // Runtime settings follow the design's single-column card stack: grouped
+    // cards with a title/description/badge header, one setting per row, and the
+    // control on the trailing edge. The same rows stack on a phone.
+    await page.evaluate(() => localStorage.setItem('coworker-language', 'zh'));
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.goto('http://all-pages.test/admin?section=settings&group=memory');
+    await page.locator('.hub-settings-card').first().waitFor();
+    assert.equal(await page.locator('.hub-settings-card-heading h2').first().innerText(), '上下文窗口与自动压缩');
+    assert.ok(await page.locator('.hub-settings-card').count() >= 2);
+    assert.equal(await page.locator('.settings-rows > [data-cw-settings-row]').first().getAttribute('data-cw-settings-row'), 'true');
+    const desktopRow = await page.evaluate(() => {
+      const row = [...document.querySelectorAll('.settings-rows > [data-cw-settings-row]')]
+        .find(node => node.querySelector('input[type="number"]'));
+      const label = row.querySelector(':scope > span').getBoundingClientRect();
+      const control = row.querySelector('input[type="number"]').getBoundingClientRect();
+      return { labelRight: label.right, controlLeft: control.left, controlWidth: control.width, rowWidth: row.getBoundingClientRect().width };
+    });
+    assert.ok(desktopRow.controlLeft > desktopRow.labelRight - 4, 'control sits in the trailing column');
+    assert.ok(desktopRow.controlWidth < desktopRow.rowWidth * 0.4, 'trailing control keeps the design width');
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    assert.equal(await page.locator('.settings-save-bar').evaluate(node => getComputedStyle(node).position), 'sticky');
+
+    await page.goto('http://all-pages.test/admin?section=settings&group=llm');
+    await page.locator('.settings-intro h2').waitFor();
+    assert.equal(await page.locator('.settings-intro h2').innerText(), '服务商与定价');
+    assert.equal(await page.locator('.hub-override-strip').count(), 1);
+    assert.equal(await page.locator('.hub-override-chips > button').count(), 3);
+    assert.equal(await page.locator('.hub-facts-strip > div').count(), 4);
+    assert.equal(await page.getByRole('button', { name: '保存启动配置' }).count(), 1);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('http://all-pages.test/admin?section=settings&group=memory');
+    await page.locator('.hub-settings-card').first().waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    const phoneRow = await page.evaluate(() => {
+      const row = [...document.querySelectorAll('.settings-rows > [data-cw-settings-row]')]
+        .find(node => node.querySelector('input[type="number"]'));
+      const label = row.querySelector(':scope > span').getBoundingClientRect();
+      const control = row.querySelector('input[type="number"]').getBoundingClientRect();
+      return { labelTop: label.top, controlTop: control.top, controlWidth: control.width, rowWidth: row.getBoundingClientRect().width };
+    });
+    assert.ok(phoneRow.controlTop > phoneRow.labelTop, 'phone rows stack the control under the copy');
+    assert.ok(phoneRow.controlWidth > phoneRow.rowWidth * 0.8, 'phone controls fill the row width');
+    const topbar = await page.locator('.admin-topbar').boundingBox();
+    assert.ok(topbar.height <= 120, `phone topbar stays compact (${topbar.height}px)`);
+    const saveAction = await page.getByRole('button', { name: '放弃本组修改' }).boundingBox();
+    const savePrimary = await page.getByRole('button', { name: '保存覆盖' }).boundingBox();
+    assert.equal(Math.round(saveAction.y), Math.round(savePrimary.y), 'phone save actions share one row');
+
+    await page.goto('http://all-pages.test/admin?section=settings&group=llm');
+    await page.locator('.hub-facts-strip').waitFor();
+    const factOne = await page.locator('.hub-facts-strip > div').nth(0).boundingBox();
+    const factTwo = await page.locator('.hub-facts-strip > div').nth(1).boundingBox();
+    assert.ok(factTwo.y > factOne.y, 'facts stack into one column on a phone');
+    for (const width of [1120, 820, 768]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('http://all-pages.test/admin?section=settings&group=llm');
+      await page.locator('.hub-settings-card').first().waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `pricing has no horizontal overflow at ${width}px`);
+      await page.goto('http://all-pages.test/admin?section=settings&group=agent');
+      await page.locator('.hub-settings-card').first().waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `agent settings have no horizontal overflow at ${width}px`);
+    }
+
+    // Pages with a bespoke settings panel (web search, channels, access tokens)
+    // share the same floating save bar as the card pages, outside the panel.
+    await page.setViewportSize({ width: 1440, height: 960 });
+    for (const group of ['web_search', 'channel_access', 'admin']) {
+      await page.goto(`http://all-pages.test/admin?section=settings&group=${group}`);
+      await page.locator('.settings-save-bar').waitFor();
+      const bar = await page.locator('.settings-save-bar').evaluate(node => ({
+        insidePanel: Boolean(node.closest('.admin-panel')),
+        position: getComputedStyle(node).position,
+        radius: getComputedStyle(node).borderRadius,
+        width: Math.round(node.getBoundingClientRect().width),
+      }));
+      assert.equal(bar.insidePanel, false, `${group} save bar sits outside the card`);
+      assert.equal(bar.position, 'sticky', `${group} save bar stays pinned`);
+      assert.ok(bar.radius !== '0px', `${group} save bar keeps the floating card shape`);
+      assert.ok(bar.width > 800, `${group} save bar spans the settings column`);
+    }
 
     // Sprite-scope guardrail: the main line shows no subject control, and a
     // sprite-scoped page offers the lavender context banner plus a way back.

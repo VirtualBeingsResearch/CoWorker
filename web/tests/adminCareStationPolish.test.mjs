@@ -40,8 +40,9 @@ test('keeps usage window labels and responsibility filters readable', () => {
   )
 })
 
-test('floats the settings save bar only while the current group is dirty', () => {
-  assert.match(settings, /<StickyActionBar\s+sticky=\{groupDirty\}/)
+test('pins the settings save bar and marks unsaved groups on its status', () => {
+  assert.match(settings, /<StickyActionBar\s+className="settings-save-bar"\s+sticky\b/)
+  assert.match(settings, /save-state\$\{groupDirty \? ' dirty' : ''\}/)
 })
 
 test('keeps compact tabs on one row instead of wrapping the last tab', () => {

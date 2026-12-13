@@ -116,14 +116,19 @@ export function StickyActionBar({
   cancel,
   status,
   sticky = true,
+  className,
 }: {
   save: ActionProps
   cancel?: ActionProps
   status?: ReactNode
   sticky?: boolean
+  className?: string
 }) {
   return (
-    <div className={css.bar} data-sticky={sticky || undefined}>
+    <div
+      className={className ? `${css.bar} ${className}` : css.bar}
+      data-sticky={sticky || undefined}
+    >
       {status && <span role="status">{status}</span>}
       <div className={css.footer}>
         {cancel && <Button variant="ghost" {...cancel} />}

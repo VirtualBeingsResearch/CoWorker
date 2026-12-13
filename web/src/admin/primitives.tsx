@@ -56,7 +56,7 @@ export function Loading({ error }: { error?: string }) {
 
 export function Empty({ text }: { text: string }) { return <div className="empty"><Wrench size={23} /><p>{t(text)}</p></div>; }
 
-export function Field({ label, children, hint, hot = false }: { label: string; children: ReactNode; hint?: string; hot?: boolean }) { return <SettingsRow className="field" label={<>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</>} hint={hint ? t(hint) : undefined}>{children}</SettingsRow>; }
+export function Field({ label, children, hint, hot = false, className = '' }: { label: string; children: ReactNode; hint?: string; hot?: boolean; className?: string }) { return <SettingsRow className={`field${className ? ` ${className}` : ''}`} label={<>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</>} hint={hint ? t(hint) : undefined}>{children}</SettingsRow>; }
 
 export type TabItem<T extends string> = { id: T; label: string; icon?: typeof Wrench };
 

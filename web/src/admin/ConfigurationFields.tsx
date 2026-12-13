@@ -134,7 +134,7 @@ function StringListEditor({ label, hint, value, onChange, placeholder }: {
     onChange([...value, next]);
     setCandidate('');
   };
-  return <div className="field string-list-field">
+  return <div className="field string-list-field settings-row-wide">
     <span>{t(label)}</span>
     <div className="string-list-editor">
       {value.length > 0 ? <div className="string-list-items">{value.map((item, index) => <div className="string-list-item" key={`${item}:${index}`}><code>{item}</code><button type="button" onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))} title={t('删除匹配规则')} aria-label={t('删除匹配规则 {{item}}', { item })}><X size={13} /></button></div>)}</div> : <div className="string-list-empty">{t('当前不按 participant 匹配')}</div>}
@@ -245,7 +245,7 @@ function TransportListEditor({ value, onChange }: { value: string[]; onChange: (
   const toggle = (transport: string, enabled: boolean) => {
     onChange(enabled ? [...value, transport] : value.filter(item => item !== transport));
   };
-  return <div className="field transport-list-field">
+  return <div className="field transport-list-field settings-row-wide">
     <span>{t('透明接管实时信道')}</span>
     <div className="transport-list-editor">{options.map(option => <label key={option.value}><input type="checkbox" checked={value.includes(option.value)} onChange={event => toggle(option.value, event.target.checked)} /><i><Check size={12} /></i><span><b>{option.label}</b><small>{t(option.hint)}</small></span></label>)}</div>
     <small>{t('勾选后，这些实时信道会显示泡泡接手和归还的结构化状态。修改后需要安全重启。')}</small>
@@ -281,7 +281,7 @@ function JsonEditor({ value, onChange, invalidText, onInvalidTextChange }: {
   </>;
 }
 
-export function ConfigurationField({ path, value, change, secretInputs, setSecretInputs, secretStatus, invalidJsonText, setInvalidJsonText, hot = false, passiveMode = false, activeAdminToken }: {
+export function ConfigurationField({ path, value, change, secretInputs, setSecretInputs, secretStatus, invalidJsonText, setInvalidJsonText, hot = false, passiveMode = false, activeAdminToken, row = false }: {
   path: string;
   value: unknown;
   change: (value: unknown) => void;
@@ -293,6 +293,8 @@ export function ConfigurationField({ path, value, change, secretInputs, setSecre
   hot?: boolean;
   passiveMode?: boolean;
   activeAdminToken?: Json;
+  /** Render the caption in the row's copy column instead of inside a switch. */
+  row?: boolean;
 }) {
   const [copyTokenState, setCopyTokenState] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle');
   const segments = path.split('.');
@@ -336,7 +338,7 @@ export function ConfigurationField({ path, value, change, secretInputs, setSecre
     const placeholder = status.configured
       ? t('••••••••{{last4}}（留空保留）', { last4: status.last4 || '' })
       : usesAdminToken ? t('留空继续使用管理员令牌') : path.startsWith('web_search.') ? t('输入 API Key') : t('输入新值（建议设置）');
-    return <Field label={label} hot={hot} hint={hint}>
+    return <Field className="settings-row-wide" label={label} hot={hot} hint={hint}>
       <div className="secret-field-row">
         <input type="password" value={secretInputs[path] || ''} onChange={event => setSecretInputs({ ...secretInputs, [path]: event.target.value })} placeholder={placeholder} />
         {path === 'api.communication_token' && (
@@ -369,10 +371,15 @@ export function ConfigurationField({ path, value, change, secretInputs, setSecre
       </div>
     </Field>;
   }
-  if (typeof value === 'boolean') return <Switch className="switch config-switch" checked={value} onChange={event => change(event.target.checked)}>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</Switch>;
+  if (typeof value === 'boolean') {
+    if (row) return <Field label={label} hint={presentation.hint} hot={hot}>
+      <Switch className="switch config-switch" aria-label={t(label)} checked={value} onChange={event => change(event.target.checked)}>{null}</Switch>
+    </Field>;
+    return <Switch className="switch config-switch" checked={value} onChange={event => change(event.target.checked)}>{t(label)}{hot && <em className="effect-badge hot">{t('立即生效')}</em>}</Switch>;
+  }
   if (typeof value === 'number') return <Field label={label} hint={presentation.hint} hot={hot}><input type="number" value={value} min={presentation.minimum} max={presentation.maximum} step={presentation.step ?? 'any'} onChange={event => change(Number(event.target.value))} /></Field>;
   if (typeof value === 'string') return <Field label={label} hint={presentation.hint} hot={hot}><input type={presentation.inputType} value={value} onChange={event => change(event.target.value)} placeholder={presentation.placeholder} /></Field>;
-  return <Field label={label} hint="JSON 结构" hot={hot}><JsonEditor value={value} onChange={change} invalidText={invalidJsonText} onInvalidTextChange={text => setInvalidJsonText(path, text)} /></Field>;
+  return <Field className="settings-row-wide" label={label} hint="JSON 结构" hot={hot}><JsonEditor value={value} onChange={change} invalidText={invalidJsonText} onInvalidTextChange={text => setInvalidJsonText(path, text)} /></Field>;
 }
 
 export function humanize(text: string) { return text.replace(/_/g, ' ').replace(/\b\w/g, (m: string) => m.toUpperCase()); }

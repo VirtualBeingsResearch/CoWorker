@@ -15,6 +15,7 @@ test('uses the same bounded number metadata for every configuration surface', ()
     minimum: 0,
     maximum: 1,
     step: 0.01,
+    hint: '压缩后上下文保留为窗口容量的比例；越小压缩越激进，也更频繁地触发摘要。',
   });
 });
 
