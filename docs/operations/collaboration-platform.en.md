@@ -19,8 +19,16 @@ The platform runs in three forms, on one kernel and one API:
 ## Turning it on inside Coworker
 
 With the platform off, none of the platform host (`@coworker/platform-core` and its storage
-adapters) is so much as loaded. Turning it on takes one variable, and at least one way to
-sign in:
+adapters) is so much as loaded. You can enable it in either of two ways:
+
+- **Option A (recommended): Enable from the Web Admin Console (`/admin`)**
+  Open **Settings → Connections → Collaboration Platform**, switch on **Enable built-in
+  collaboration platform**, and save (if no external OAuth provider is configured, a random
+  bootstrap token is generated automatically), then perform a safe restart. Once restarted,
+  click **Initialize first admin** on the same page to jump straight into first-account setup
+  through a one-time handoff link without copying the bootstrap token manually, set your
+  administrator handle and local password, and create your first Space with your CoWorker.
+- **Option B: Enable via environment variables**
 
 ```bash
 export PLATFORM__ENABLED=true
@@ -29,9 +37,11 @@ pnpm start
 ```
 
 Once started, the platform shares the console's port and is told apart by path (see
-[Paths](#paths)). Open the sign-in page in a browser and enter `PLATFORM__BOOTSTRAP_TOKEN` to
-open the first account. That token opens this one account and no other; later accounts come
-from an outside login (`PLATFORM__OAUTH_PROVIDERS`).
+[Paths](#paths)). The first human account automatically receives `host_role = 'admin'` and can
+set a local password during bootstrap (allowing sign-in again without external OAuth). Inside
+**Settings → Security and tokens**, members can update their local password and host
+administrators can generate one-time or limited-use invitation links (`/oauth/invite/<token>`)
+to onboard additional members, alongside optional external providers (`PLATFORM__OAUTH_PROVIDERS`).
 
 When something is wrong with the configuration, the start lists everything that is wrong at
 once, rather than running with half of it.
@@ -283,7 +293,31 @@ platform spells them. A bundle that is refused is answered `400 space_migration_
 
 ## A server of its own
 
-To run the platform without a Coworker:
+To run the platform without a Coworker, you can initialize it in a browser or start it fully
+from environment variables:
+
+### Option A: Zero-env start with browser setup (`/setup`)
+
+When required environment variables are absent and `<PLATFORM_DATA_DIR>/platform_config.json`
+does not exist yet, the standalone server starts in browser setup mode:
+
+```bash
+docker build -f Dockerfile.platform -t coworker-platform .
+docker run --rm -p 3000:3000 -v coworker-platform-data:/app/data coworker-platform
+```
+
+1. Copy the one-time **Setup Token** and setup URL (default `http://127.0.0.1:3000/setup`)
+   printed to the terminal/container log.
+2. Fill in the Setup Token, Public URL, optional PostgreSQL settings, and the first host
+   administrator handle and password.
+3. On submit, the server generates `sealing_secret`, writes
+   `<PLATFORM_DATA_DIR>/platform_config.json` (`0600`), and **boots the live platform host
+   in-process without restarting the container**, disabling `/setup`.
+4. Subsequent restarts load `platform_config.json` automatically. Any setting explicitly passed
+   via environment variable always takes precedence and is locked read-only during setup so
+   container/GitOps deployments never suffer silent configuration drift.
+
+### Option B: Start directly from environment variables
 
 ```bash
 docker build -f Dockerfile.platform -t coworker-platform .

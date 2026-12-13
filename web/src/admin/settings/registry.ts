@@ -1,4 +1,5 @@
 import { ChannelAccessSettingsPanel } from './panels/ChannelAccessSettingsPanel';
+import { PlatformSettingsPanel } from './panels/PlatformSettingsPanel';
 import { TelegramSettingsPanel } from './panels/TelegramSettingsPanel';
 import { WeComSettingsPanel } from './panels/WeComSettingsPanel';
 import { WebSearchSettingsPanel } from './panels/WebSearchSettingsPanel';
@@ -25,6 +26,10 @@ const SETTINGS_PANELS: Record<string, SettingsPanelRegistration> = {
   wecom: {
     label: '企业微信',
     component: WeComSettingsPanel,
+  },
+  platform: {
+    label: '协作平台',
+    component: PlatformSettingsPanel,
   },
 };
 

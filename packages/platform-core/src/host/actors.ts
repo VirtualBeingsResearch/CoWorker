@@ -66,6 +66,13 @@ export interface SpaceAccess {
   actors: LocalActors
   openSpace: SpaceOpener['open']
   governSpace: SpaceGovernor['act']
+  /** Adds another account hosted on this node to a Space hosted on this node. */
+  addLocalMember(
+    spaceId: string,
+    inviterAccountId: string,
+    memberAccountId: string,
+    role?: 'admin' | 'member',
+  ): Promise<void>
   /** Reads the accounts again now. */
   refresh(): Promise<void>
   /** Stops reading them again now and then. */
@@ -110,6 +117,28 @@ export function spaceAccessOf(
     governSpace: async (actor: ActorContext, spaceId, action, params) => {
       await actors.refresh()
       return governor.act(actor, spaceId, action, params)
+    },
+    addLocalMember: async (spaceId, inviterAccountId, memberAccountId, role = 'member') => {
+      await actors.refresh()
+      const inviterActor = host.naming?.actorOf(inviterAccountId) ?? inviterAccountId
+      const targetActor = host.naming?.actorOf(memberAccountId) ?? memberAccountId
+      const invited = await host.rooms.issueInvite({
+        room_id: spaceId,
+        host_node_id: host.node_id,
+        actor: inviterActor,
+        target_node_id: host.node_id,
+        target_actor: targetActor,
+      })
+      await host.rooms.respondInvite(String(invited.invite_id), targetActor, 'accept')
+      if (role === 'admin') {
+        await host.rooms.action({
+          room_id: spaceId,
+          host_node_id: host.node_id,
+          actor: inviterActor,
+          action: 'space.member.set_role',
+          params: { member_id: `${targetActor}@${host.node_id}`, role: 'admin' },
+        })
+      }
     },
     refresh: () => actors.refresh(),
     stop: () => clearInterval(timer),

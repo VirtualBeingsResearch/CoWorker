@@ -7,7 +7,12 @@
  * node. A second writer that raced past the check is answered with the same
  * platform error rather than the database's own.
  */
-import type { AccountDeviceRecord, AccountIdentityRecord, AccountRecord } from '../account.js'
+import type {
+  AccountDeviceRecord,
+  AccountIdentityRecord,
+  AccountRecord,
+  HostRole,
+} from '../account.js'
 import type { AccountStore } from '../auth/accounts.js'
 import { PlatformError } from '../errors.js'
 import { cell, uniqueAs, type SqlDatabase, type SqlRow } from './sql.js'
@@ -24,6 +29,7 @@ export const ACCOUNTS = table(
     c.text('display_name'),
     c.text('avatar_url'),
     c.text('status'),
+    c.text('host_role'),
     c.text('merged_into_id'),
     c.time('created_at'),
     c.time('updated_at'),
@@ -75,6 +81,7 @@ const accountOf = (row: SqlRow): AccountRecord => ({
   display_name: cell.text(row.display_name)!,
   avatar_url: cell.text(row.avatar_url),
   status: cell.text(row.status) as AccountRecord['status'],
+  host_role: (cell.text(row.host_role) ?? 'member') as HostRole,
   merged_into_id: cell.text(row.merged_into_id),
   created_at: cell.time(row.created_at)!,
   updated_at: cell.time(row.updated_at)!,
@@ -234,6 +241,7 @@ const accountPut = (account: AccountRecord): Statement =>
     display_name: account.display_name,
     avatar_url: account.avatar_url,
     status: account.status,
+    host_role: account.host_role ?? 'member',
     merged_into_id: account.merged_into_id,
     created_at: account.created_at,
     updated_at: account.updated_at,

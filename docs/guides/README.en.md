@@ -423,6 +423,17 @@ Relay provides a secure DSH plugin entry point; it is not a general reverse prox
 See [Self-hosted Relay](../operations/relay.en.md) for deployment, backup,
 blocking, and trust boundaries.
 
+### Collaboration Platform
+
+Open **Settings → Connections → Collaboration Platform** to view runtime status,
+toggle the built-in collaboration platform, configure its Public URL and Host
+Domain, and choose SQLite or PostgreSQL storage. Infrastructure changes require a
+safe restart of Coworker. Before the first administrator account exists, click
+**Initialize first admin** to launch setup via a one-time handoff link without
+copying a bootstrap token manually. Passwords, member invitations, and Spaces are
+managed inside `/platform-ui/`; see
+[Collaboration platform (Partner Spaces)](../operations/collaboration-platform.en.md).
+
 ## Suggested routine checks
 
 - Confirm runtime state matches your expectation.

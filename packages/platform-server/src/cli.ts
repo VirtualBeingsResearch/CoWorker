@@ -8,8 +8,8 @@
  */
 import { createRequire } from 'node:module'
 import { flushLogging, getLogger } from '@coworker/core'
-import { ConfigError, readConfig } from './config.js'
-import { startPlatformServer, type PlatformServer } from './server.js'
+import { ConfigError } from './config.js'
+import { startPlatformServerWithSetup, type ManagedPlatformServer } from './setup.js'
 
 const log = getLogger('platform-server')
 
@@ -44,9 +44,9 @@ async function main(): Promise<void> {
   if (asked.some((argument) => argument.startsWith('-')))
     return said(`Nothing is set on the command line. Set the environment instead.\n\n${USAGE}`)
 
-  let server: PlatformServer
+  let server: ManagedPlatformServer
   try {
-    server = await startPlatformServer(readConfig(process.env))
+    server = await startPlatformServerWithSetup(process.env)
   } catch (error) {
     if (error instanceof ConfigError) process.stderr.write(`${error.message}\n`)
     else log.error('The platform server did not start', error)

@@ -68,6 +68,10 @@ export type Platform = Pick<
   | 'me'
   | 'sessionOf'
   | 'revokeDevice'
+  | 'setPassword'
+  | 'listInvites'
+  | 'createInvite'
+  | 'revokeInvite'
   | 'capabilities'
   | 'inbox'
   | 'inboxMark'
@@ -632,6 +636,26 @@ export class RoutedClient implements Platform {
 
   async revokeDevice(deviceId: string): Promise<void> {
     return this.current().revokeDevice(deviceId)
+  }
+
+  async setPassword(
+    input: Parameters<PlatformClient['setPassword']>[0],
+  ): ReturnType<PlatformClient['setPassword']> {
+    return this.current().setPassword(input)
+  }
+
+  async listInvites(): ReturnType<PlatformClient['listInvites']> {
+    return this.current().listInvites()
+  }
+
+  async createInvite(
+    input: Parameters<PlatformClient['createInvite']>[0],
+  ): ReturnType<PlatformClient['createInvite']> {
+    return this.current().createInvite(input)
+  }
+
+  async revokeInvite(inviteId: string): ReturnType<PlatformClient['revokeInvite']> {
+    return this.current().revokeInvite(inviteId)
   }
 
   async capabilities(): ReturnType<PlatformClient['capabilities']> {

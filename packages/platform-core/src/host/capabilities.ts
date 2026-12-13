@@ -25,6 +25,8 @@ export interface HostCapabilities {
   oauth_issuer: string | null
   /** Whether this host lets an account log in with an outside provider. */
   external_login: boolean
+  /** Whether host-level admin actions (such as managing invitations) are supported on this host. */
+  host_admin_available?: boolean
   storage: HostStorage
   limits: Pick<DriveLimits, 'maxFileBytes' | 'maxSpaceBytes'>
 }
@@ -49,6 +51,7 @@ export function publicHost(input: HostCapabilitiesInput): HostCapabilities {
     public_webhooks: input.publicWebhooks ?? true,
     oauth_issuer: issuer,
     external_login: input.externalLogin ?? true,
+    host_admin_available: input.kind !== 'desktop',
     storage: input.storage,
     limits: { ...DEFAULT_DRIVE_LIMITS, ...input.limits },
   }
@@ -65,6 +68,7 @@ export function privateHost(input: HostCapabilitiesInput): HostCapabilities {
     public_webhooks: false,
     oauth_issuer: null,
     external_login: false,
+    host_admin_available: false,
     storage: input.storage,
     limits: { ...DEFAULT_DRIVE_LIMITS, ...input.limits },
   }

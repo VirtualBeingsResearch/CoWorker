@@ -147,8 +147,9 @@ import {
   restoreEmergencyBackup,
 } from './backupHelpers.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
+import { stateCarriedAway } from './platformState.js'
 import { writeBootstrapStartupIntent } from './startupIntent.js'
-import type { PlatformPortalInfo } from './app.js'
+import type { PlatformAdminHooks, PlatformPortalInfo } from './app.js'
 import type { StreamHub } from './streamHub.js'
 
 const log = getLogger('server.adminRoutes')
@@ -866,6 +867,7 @@ export function createAdminRouter(options: {
   tunnelManager?: TunnelManager
   getTunnelUrl?: () => string
   platformPortal?: PlatformPortalInfo
+  platformAdmin?: PlatformAdminHooks
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
 }): Hono {
@@ -2357,6 +2359,71 @@ export function createAdminRouter(options: {
       channels: channels?.listStatus() ?? [],
       platform: platformPortal,
     })
+  })
+
+  app.get('/platform/status', async (c) => {
+    const { effective } = buildEffectiveConfig(config, adminToken)
+    const effPlatform =
+      typeof effective['platform'] === 'object' && effective['platform'] !== null
+        ? (effective['platform'] as Record<string, unknown>)
+        : {}
+    const configuredEnabled = Boolean(effPlatform['enabled'])
+    const configuredStorage =
+      String(effPlatform['storage'] ?? config.platform.storage) === 'postgres'
+        ? 'postgres'
+        : 'sqlite'
+    const carried = await stateCarriedAway(config.dataDir)
+    const pendingRestart =
+      runtime.state.restart_requested ||
+      pendingRestartReasons.size > 0 ||
+      configuredEnabled !== platformPortal.enabled
+
+    if (options.platformAdmin) {
+      const summary = await options.platformAdmin.getSummary()
+      return c.json({
+        running: true,
+        configured_enabled: configuredEnabled,
+        pending_restart: pendingRestart,
+        web_ui_available: summary.web_ui_available,
+        portal_url: platformPortal.url,
+        origin: summary.origin,
+        host_domain: summary.host_domain,
+        storage: summary.storage,
+        state_carried_to_postgres: carried,
+        bootstrapped: summary.bootstrapped,
+        account_count: summary.account_count,
+        human_account_count: summary.human_account_count,
+        space_count: summary.space_count,
+      })
+    }
+
+    return c.json({
+      running: false,
+      configured_enabled: configuredEnabled,
+      pending_restart: pendingRestart,
+      web_ui_available: false,
+      portal_url: null,
+      origin: String(effPlatform['public_url'] ?? '').trim() || null,
+      host_domain: String(effPlatform['host_domain'] ?? '').trim() || null,
+      storage: configuredStorage,
+      state_carried_to_postgres: carried,
+      bootstrapped: false,
+      account_count: 0,
+      human_account_count: 0,
+      space_count: 0,
+    })
+  })
+
+  app.post('/platform/bootstrap-handoff', async (c) => {
+    if (!options.platformAdmin) {
+      return c.json({ detail: 'Collaboration platform is not running.' }, 409)
+    }
+    const summary = await options.platformAdmin.getSummary()
+    if (summary.bootstrapped) {
+      return c.json({ detail: 'The platform already has an administrator account.' }, 409)
+    }
+    const nonce = options.platformAdmin.issueBootstrapHandoff()
+    return c.json({ url: `/oauth/handoff/${nonce}` })
   })
 
   app.get('/channels', (c) => {

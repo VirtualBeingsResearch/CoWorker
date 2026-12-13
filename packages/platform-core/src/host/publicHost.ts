@@ -75,6 +75,17 @@ export interface PublicHostOptions {
   openSpace?: SpaceOpener['open']
   /** Carries out `im-proto`'s `space.*` actions on this host as the account that asked. */
   governSpace?: SpaceGovernor['act']
+  /** Adds another local account hosted on this node to a Space (invite & coworker onboarding). */
+  addLocalMember?: (
+    spaceId: string,
+    inviterAccountId: string,
+    memberAccountId: string,
+    role?: 'admin' | 'member',
+  ) => Promise<void>
+  /** CoWorker's own account ID on an embedded CoWorker host. */
+  coworkerAccountId?: string
+  /** Where to send a browser after invite registration or one-click handoff (e.g. `/` or `/platform-ui/`). */
+  webEntryPath?: string
   listSpaces?(): Promise<readonly SpaceSnapshot[]>
   /** Lets a Space move from this host to another, and from another to this one. Without it, no Space moves. */
   migration?: OpenPlatformOptions['migration']
@@ -140,6 +151,9 @@ export async function openPublicPlatform(options: PublicHostOptions): Promise<Pu
       ...(options.externalLogin === undefined ? {} : { externalLogin: options.externalLogin }),
     }),
     hostDomain: options.hostDomain,
+    origin,
+    ...(options.addLocalMember ? { addLocalMember: options.addLocalMember } : {}),
+    ...(options.coworkerAccountId ? { coworkerAccountId: options.coworkerAccountId } : {}),
     sealingKey,
     // The provider and a move of a Space sign with the one key ring.
     signing: keyRing,
@@ -187,6 +201,10 @@ export async function openPublicPlatform(options: PublicHostOptions): Promise<Pu
     home: { domain: options.hostDomain, node_id: options.homePlatformNodeId },
     signup: options.signup,
     ...(options.bootstrapToken !== undefined ? { bootstrapToken: options.bootstrapToken } : {}),
+    invites: store.repos.hostInvites,
+    ...(options.addLocalMember ? { addSpaceMember: options.addLocalMember } : {}),
+    spaceName: async (spaceId) => (await options.spaces.space(spaceId))?.name,
+    webEntryPath: options.webEntryPath ?? (options.kind === 'coworker' ? '/platform-ui/' : '/'),
     firstParty: options.firstParty ?? [options.webClient.client_id],
     audit: platform.kernel.audit,
     ...(options.outbound ? { outbound: options.outbound } : {}),

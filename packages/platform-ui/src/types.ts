@@ -16,6 +16,7 @@ export interface AccountView {
   display_name: string
   avatar_url: string | null
   status: string
+  host_role?: 'admin' | 'member'
 }
 
 export interface IdentityView {
@@ -50,9 +51,24 @@ export interface SpaceView {
 
 export interface MeView {
   account: AccountView
+  has_local_password?: boolean
   identities: IdentityView[]
   devices: DeviceView[]
   spaces: SpaceView[]
+}
+
+export interface HostInviteView {
+  invite_id: string
+  host_role: 'admin' | 'member'
+  note: string | null
+  space_id: string | null
+  space_role: 'admin' | 'member' | null
+  max_uses: number
+  used_count: number
+  expires_at: string | null
+  revoked_at: string | null
+  created_by: string
+  created_at: string
 }
 
 export interface HostCapabilities {
@@ -60,6 +76,7 @@ export interface HostCapabilities {
   public_webhooks: boolean
   oauth_issuer: string | null
   external_login: boolean
+  host_admin_available?: boolean
   storage: { dialect: 'sqlite' | 'postgres'; blob: 'local' | 's3' }
   limits: { maxFileBytes: number; maxSpaceBytes: number }
 }

@@ -19,20 +19,24 @@
  * routes that are not are the few that are about the caller itself — its
  * account, its devices, its inbox — and the two that carry bytes.
  */
+import { createHash, randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { JWK } from 'jose'
-import type { ActorContext, DeviceKind } from '../account.js'
+import { HOST_ROLES, type ActorContext, type DeviceKind, type HostRole } from '../account.js'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { AccountService } from '../auth/accounts.js'
+import { LOCAL_PASSWORD_ISSUER, validatePassword } from '../auth/password.js'
 import type { AuthenticatedCaller, TokenAuthenticator } from '../auth/tokenAuth.js'
 import { PLATFORM_READ, PLATFORM_WRITE } from '../auth/tokenAuth.js'
+import { newInviteId } from '../ids.js'
 import type { UnreadCounts } from '../kernel/inbox.js'
 import type { Kernel } from '../kernel/index.js'
 import type { CanonicalProjection } from '../kernel/modules.js'
+import type { HostInviteRecord, HostInviteStore, InviteSpaceRole } from '../storage/hostInvites.js'
 import type { InboxCategory, InboxItem } from '../storage/kernel.js'
 import type { MountedModules } from '../modules/index.js'
 import {
@@ -96,6 +100,21 @@ export interface PlatformAppDependencies {
   ready(): Promise<void>
   /** The domain this host is the authority under, as a Space's configuration records it. */
   hostDomain: string
+  /** Public origin of this host (e.g. `https://team.example.com`) for generating invitation URLs. */
+  origin?: string
+  /** Host invitation repository for `/v1/host-admin/invites`. */
+  invites?: HostInviteStore
+  /** Adds another local account hosted on this node into a Space (used by invite/coworker onboarding). */
+  addLocalMember?: (
+    spaceId: string,
+    inviterAccountId: string,
+    memberAccountId: string,
+    role?: 'admin' | 'member',
+  ) => Promise<void>
+  /** CoWorker's own account ID on an embedded CoWorker host, for one-click Space onboarding. */
+  coworkerAccountId?: string
+  /** Current clock, for testing and invitation expiry. */
+  now?: () => Date
   /** Every Space this host has. Without it, `GET /v1/me` lists no Spaces. */
   listSpaces?(): Promise<readonly SpaceSnapshot[]>
   /** Checks the tokens of outside providers before an identity is bound. */
@@ -385,6 +404,7 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
     const configs = new Map(configured.map((config) => [config.space_id, config]))
     return c.json({
       account,
+      has_local_password: identities.some((item) => item.issuer === LOCAL_PASSWORD_ISSUER),
       // How an identity was proved is nobody's to read back.
       identities: identities.map(
         ({ identity_id, issuer, subject, verified_email, email_verified, created_at }) => ({
@@ -410,6 +430,155 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
         ),
       ),
     })
+  })
+
+  app.post('/v1/me/password', async (c) => {
+    const caller = await callerOf(c)
+    if (deps.capabilities.kind === 'desktop')
+      throw new PlatformError('host_capability_unavailable', {
+        details: { capability: 'local_password' },
+      })
+    const body = await readJsonBody(c)
+    const newPassword = validatePassword(body['new_password'])
+    const alreadyHas = await deps.accounts.hasLocalPassword(caller.account.account_id)
+    if (alreadyHas) {
+      const currentPassword = body['current_password']
+      if (typeof currentPassword !== 'string' || !currentPassword)
+        throw PlatformError.invalid('current_password', 'required')
+      const verified = await deps.accounts.verifyLocalPassword(
+        caller.account.handle,
+        caller.account.home_domain,
+        currentPassword,
+      )
+      if (!verified || verified.account_id !== caller.account.account_id)
+        throw new PlatformError('unauthorized')
+    }
+    await deps.accounts.setLocalPassword(caller.account.account_id, newPassword)
+    await auditAccount(
+      caller.actor,
+      'account.password.set',
+      accountUri(caller.account.account_id),
+      { replaced: alreadyHas },
+    )
+    return c.json({ ok: true, has_local_password: true })
+  })
+
+  // ---- Host admin (MVP invitations) ---------------------------------------
+
+  const requireHostAdmin = (caller: AuthenticatedCaller): HostInviteStore => {
+    if (!deps.capabilities.host_admin_available || !deps.invites)
+      throw new PlatformError('host_capability_unavailable', {
+        details: { capability: 'host_admin' },
+      })
+    if ((caller.account.host_role ?? 'member') !== 'admin') throw PlatformError.denied('host.admin')
+    return deps.invites
+  }
+
+  const publicInvite = (invite: HostInviteRecord) => ({
+    invite_id: invite.invite_id,
+    host_role: invite.host_role,
+    note: invite.note,
+    space_id: invite.space_id,
+    space_role: invite.space_role,
+    max_uses: invite.max_uses,
+    used_count: invite.used_count,
+    expires_at: invite.expires_at,
+    revoked_at: invite.revoked_at,
+    created_by: invite.created_by,
+    created_at: invite.created_at,
+  })
+
+  app.get('/v1/host-admin/invites', async (c) => {
+    const caller = await callerOf(c)
+    const store = requireHostAdmin(caller)
+    const invites = await store.list(100)
+    return c.json({ invites: invites.map(publicInvite) })
+  })
+
+  app.post('/v1/host-admin/invites', async (c) => {
+    const caller = await callerOf(c)
+    const store = requireHostAdmin(caller)
+    const body = await optionalJson(c)
+    const hostRoleRaw = present(body['host_role']) ?? 'member'
+    if (typeof hostRoleRaw !== 'string' || !(HOST_ROLES as readonly string[]).includes(hostRoleRaw))
+      throw PlatformError.invalid('host_role', 'invalid_host_role')
+    const host_role = hostRoleRaw as HostRole
+    const noteRaw = present(body['note'])
+    if (noteRaw !== undefined && (typeof noteRaw !== 'string' || noteRaw.trim().length > 120))
+      throw PlatformError.invalid('note', 'invalid_note')
+    const note = typeof noteRaw === 'string' && noteRaw.trim() ? noteRaw.trim() : null
+
+    const spaceIdRaw = present(body['space_id'])
+    let space_id: string | null = null
+    let space_role: InviteSpaceRole | null = null
+    if (spaceIdRaw !== undefined && spaceIdRaw !== '') {
+      if (typeof spaceIdRaw !== 'string')
+        throw PlatformError.invalid('space_id', 'invalid_space_id')
+      const space = await deps.kernel.spaces.space(spaceIdRaw)
+      if (!space || space.deleted) throw new PlatformError('not_found')
+      if (!administersSpace(caller.actor, space)) throw PlatformError.denied('space.invite')
+      space_id = space.space_id
+      const spaceRoleRaw = present(body['space_role']) ?? 'member'
+      if (spaceRoleRaw !== 'admin' && spaceRoleRaw !== 'member')
+        throw PlatformError.invalid('space_role', 'invalid_space_role')
+      space_role = spaceRoleRaw
+    }
+
+    const maxUsesRaw = present(body['max_uses']) ?? 1
+    if (
+      typeof maxUsesRaw !== 'number' ||
+      !Number.isSafeInteger(maxUsesRaw) ||
+      maxUsesRaw < 1 ||
+      maxUsesRaw > 100
+    )
+      throw PlatformError.invalid('max_uses', 'out_of_range')
+
+    const expiresRaw = present(body['expires_in_hours']) ?? 168
+    if (
+      typeof expiresRaw !== 'number' ||
+      !Number.isFinite(expiresRaw) ||
+      expiresRaw < 1 ||
+      expiresRaw > 720
+    )
+      throw PlatformError.invalid('expires_in_hours', 'out_of_range')
+
+    const now = (deps.now ?? (() => new Date()))()
+    const rawToken = `inv_${randomBytes(24).toString('base64url')}`
+    const token_hash = createHash('sha256').update(rawToken, 'utf8').digest('base64url')
+    const invite: HostInviteRecord = {
+      invite_id: newInviteId(),
+      token_hash,
+      host_role,
+      note,
+      space_id,
+      space_role,
+      max_uses: maxUsesRaw,
+      used_count: 0,
+      expires_at: new Date(now.getTime() + expiresRaw * 3_600_000).toISOString(),
+      revoked_at: null,
+      created_by: caller.account.account_id,
+      created_at: now.toISOString(),
+    }
+    await store.create(invite)
+    await auditAccount(caller.actor, 'host.invite.create', `invite:${invite.invite_id}`, {
+      host_role,
+      max_uses: maxUsesRaw,
+      ...(space_id ? { space_id, space_role } : {}),
+    })
+    const invitePath = `/oauth/invite/${rawToken}`
+    const invite_url = deps.origin ? `${deps.origin.replace(/\/+$/, '')}${invitePath}` : invitePath
+    return c.json({ invite: publicInvite(invite), invite_url }, 201)
+  })
+
+  app.delete('/v1/host-admin/invites/:inviteId', async (c) => {
+    const caller = await callerOf(c)
+    const store = requireHostAdmin(caller)
+    const inviteId = c.req.param('inviteId')
+    const now = (deps.now ?? (() => new Date()))()
+    const revoked = await store.revoke(inviteId, now.toISOString())
+    if (!revoked) throw new PlatformError('not_found')
+    await auditAccount(caller.actor, 'host.invite.revoke', `invite:${revoked.invite_id}`, {})
+    return c.json({ invite: publicInvite(revoked) })
   })
 
   app.post('/v1/me/identities/challenge', async (c) => {
@@ -539,6 +708,9 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
     const members_visible = present(body['members_visible'])
     if (members_visible !== undefined && typeof members_visible !== 'boolean')
       throw PlatformError.invalid('members_visible', 'not_a_boolean')
+    const invite_coworker = present(body['invite_coworker'])
+    if (invite_coworker !== undefined && typeof invite_coworker !== 'boolean')
+      throw PlatformError.invalid('invite_coworker', 'not_a_boolean')
     modulesAsked(present(body['modules']))
     const input: OpenSpaceInput = { name }
     if (members_visible !== undefined) input.members_visible = members_visible
@@ -550,8 +722,27 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
       target_uri: spaceUri(space.space_id),
     })
     const { config } = await enablePlatform(caller, space.space_id, present(body['modules']))
+    let coworker_invited = false
+    if (
+      invite_coworker &&
+      deps.coworkerAccountId &&
+      deps.addLocalMember &&
+      deps.coworkerAccountId !== caller.account.account_id
+    ) {
+      await deps.addLocalMember(
+        space.space_id,
+        caller.account.account_id,
+        deps.coworkerAccountId,
+        'member',
+      )
+      coworker_invited = true
+    }
     return c.json(
-      { space: describeSpace(space, config, caller.actor, deps.hostDomain), config },
+      {
+        space: describeSpace(space, config, caller.actor, deps.hostDomain),
+        config,
+        ...(invite_coworker ? { coworker_invited } : {}),
+      },
       201,
     )
   })

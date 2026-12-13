@@ -9,7 +9,8 @@
  * Everything that is wrong is said at once: an operator reads one list
  * instead of failing three times over.
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { deriveSealingKey } from '@coworker/platform-core'
 import {
@@ -20,6 +21,7 @@ import {
 import type { S3BlobOptions } from '@coworker/platform-storage-pg'
 
 export const DEFAULT_LISTEN = '127.0.0.1:3000'
+export const PLATFORM_CONFIG_FILENAME = 'platform_config.json'
 /** The client the server's own single-page interface is, at its own provider. */
 export const DEFAULT_WEB_CLIENT_ID = 'platform-web'
 /** A sealing secret is never stretched, so it is long to begin with. */
@@ -81,7 +83,98 @@ const OFF = ['0', 'false', 'no', 'off']
 const isLoopback = (hostname: string): boolean =>
   hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1'
 
-export function readConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {}): ServerConfig {
+export interface PersistedPlatformConfig {
+  public_url?: string
+  host_domain?: string
+  sealing_secret?: string
+  database_url?: string
+  database_schema?: string
+  signup?: 'open' | 'closed'
+  oauth_providers?: OutsideProvider[]
+  web_dir?: string
+  initialized_at?: string
+}
+
+export function platformConfigPath(dataDir: string): string {
+  return path.join(dataDir, PLATFORM_CONFIG_FILENAME)
+}
+
+export function loadPersistedConfig(dataDir: string): PersistedPlatformConfig | null {
+  const file = platformConfigPath(dataDir)
+  if (!existsSync(file)) return null
+  const raw = readFileSync(file, 'utf8')
+  const parsed: unknown = JSON.parse(raw)
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new ConfigError([`${file} must contain a JSON object.`])
+  }
+  return parsed as PersistedPlatformConfig
+}
+
+export async function savePersistedConfig(
+  dataDir: string,
+  config: PersistedPlatformConfig,
+): Promise<string> {
+  await mkdir(dataDir, { recursive: true })
+  const file = platformConfigPath(dataDir)
+  const tmp = `${file}.tmp.${process.pid}.${Date.now()}`
+  await writeFile(tmp, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+  await rename(tmp, file)
+  return file
+}
+
+export function resolveListenAndDataDir(
+  env: NodeJS.ProcessEnv,
+  options: { cwd?: string } = {},
+): { listen: { host: string; port: number }; dataDir: string } {
+  const cwd = options.cwd ?? process.cwd()
+  const where = env['PLATFORM_LISTEN']?.trim() || DEFAULT_LISTEN
+  const parts = LISTEN.exec(where)
+  if (!parts || Number(parts[3]) > 65_535) {
+    throw new ConfigError([`PLATFORM_LISTEN is <host>:<port>, not ${JSON.stringify(where)}.`])
+  }
+  return {
+    listen: { host: parts[1] ?? parts[2]!, port: Number(parts[3]) },
+    dataDir: path.resolve(cwd, env['PLATFORM_DATA_DIR']?.trim() || 'data'),
+  }
+}
+
+/**
+ * Merges environment variables with persisted UI setup config.
+ * Explicit environment variables always take precedence and are marked as locked
+ * so operators using Docker/GitOps never experience silent configuration drift.
+ */
+export function mergeEnvWithPersisted(
+  env: NodeJS.ProcessEnv,
+  persisted: PersistedPlatformConfig | null,
+): { mergedEnv: NodeJS.ProcessEnv; envLocked: Set<string> } {
+  const mergedEnv: NodeJS.ProcessEnv = { ...env }
+  const envLocked = new Set<string>()
+  const lockIfEnv = (key: string, fallback: string | undefined): void => {
+    const fromEnv = env[key]?.trim()
+    if (fromEnv) {
+      envLocked.add(key)
+      return
+    }
+    if (fallback !== undefined && fallback !== '') mergedEnv[key] = fallback
+  }
+  lockIfEnv('PLATFORM_PUBLIC_URL', persisted?.public_url)
+  lockIfEnv('PLATFORM_HOST_DOMAIN', persisted?.host_domain)
+  lockIfEnv('PLATFORM_SEALING_SECRET', persisted?.sealing_secret)
+  lockIfEnv('PLATFORM_DATABASE_URL', persisted?.database_url)
+  lockIfEnv('PLATFORM_DATABASE_SCHEMA', persisted?.database_schema)
+  lockIfEnv('PLATFORM_SIGNUP', persisted?.signup)
+  lockIfEnv(
+    'PLATFORM_OAUTH_PROVIDERS',
+    persisted?.oauth_providers ? JSON.stringify(persisted.oauth_providers) : undefined,
+  )
+  lockIfEnv('PLATFORM_WEB_DIR', persisted?.web_dir)
+  return { mergedEnv, envLocked }
+}
+
+export function readConfig(
+  env: NodeJS.ProcessEnv,
+  options: { cwd?: string; allowExistingAccounts?: boolean } = {},
+): ServerConfig {
   const cwd = options.cwd ?? process.cwd()
   const problems: string[] = []
   const say = (problem: string): void => void problems.push(problem)
@@ -276,7 +369,7 @@ export function readConfig(env: NodeJS.ProcessEnv, options: { cwd?: string } = {
     say(`PLATFORM_OAUTH_PROVIDERS: ${problem}`),
   )
 
-  if (providers.length === 0 && bootstrapToken === undefined)
+  if (!options.allowExistingAccounts && providers.length === 0 && bootstrapToken === undefined)
     say(
       'Nobody could sign in: give PLATFORM_BOOTSTRAP_TOKEN, which opens the first account, or PLATFORM_OAUTH_PROVIDERS, an outside login.',
     )

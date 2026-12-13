@@ -146,6 +146,19 @@ export interface CoworkerPlatformHost {
   readonly origin: string
   /** Whether this host also serves the single-page platform client under `/platform-ui/`. */
   readonly hasWebUi: boolean
+  /** Operational status summary (read-only counts; never exposes Space business data). */
+  summary(): Promise<{
+    account_count: number
+    human_account_count: number
+    bootstrapped: boolean
+    space_count: number
+    storage: 'sqlite' | 'postgres'
+    origin: string
+    host_domain: string
+    web_ui_available: boolean
+  }>
+  /** Issues a single-use 2-minute handoff nonce for first-admin bootstrap from `/admin`. */
+  issueBootstrapHandoff(): string
   /** Answers a request that is the platform's, and says whether it was. */
   answer(request: IncomingMessage, response: ServerResponse): boolean
   /**
@@ -380,6 +393,8 @@ export async function openCoworkerPlatform(
       ...(Object.keys(outbound).length ? { outbound } : {}),
       openSpace: spaces.openSpace,
       governSpace: spaces.governSpace,
+      addLocalMember: spaces.addLocalMember,
+      coworkerAccountId: own.account_id,
       listSpaces: spaces.listSpaces,
       // What was said in the node's chats is the node's own: read from its rooms as the account
       // asking sees a chat, and said to them as that account.
@@ -413,6 +428,21 @@ export async function openCoworkerPlatform(
       spaces,
       origin,
       hasWebUi: web !== null,
+      summary: async () => {
+        const counts = await accounts.countNodeAccounts(nodeId)
+        const hostedSpaces = await spaces.listSpaces()
+        return {
+          account_count: counts.total,
+          human_account_count: counts.human,
+          bootstrapped: counts.human > 0,
+          space_count: hostedSpaces.filter((s) => !s.deleted).length,
+          storage: opening.store.dialect,
+          origin,
+          host_domain: said.hostDomain || new URL(origin).hostname,
+          web_ui_available: web !== null,
+        }
+      },
+      issueBootstrapHandoff: () => thePlatform.signIn.issueBootstrapHandoff(),
       onNotices: (listener) => {
         told.add(listener)
         return () => {

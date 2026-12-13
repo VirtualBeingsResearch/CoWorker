@@ -9,12 +9,13 @@
  * page is written to and read from, the panel that shows the chats this page
  * cannot read itself, and whether the account's session is this page's to end.
  */
+import { useState, type FormEvent } from 'react'
 import type { ConnectedAccountRegistry } from './client/accounts.js'
 import type { PlatformClient } from './client/client.js'
 import type { HostCapabilities, MeView } from './types.js'
 import type { Locale } from './strings.js'
 import { PlatformShell } from './ui/shell.js'
-import { Empty } from './ui/atoms.js'
+import { Button, Empty, Field } from './ui/atoms.js'
 import {
   SurfaceProvider,
   useSurface,
@@ -75,11 +76,12 @@ export function PlatformInterface(props: PlatformInterfaceProps) {
 
 /** The page for where the person is. */
 export function AtPlace() {
-  const { place, space } = useSurface()
+  const { place, space, capabilities } = useSurface()
   const spaceId = place.space_id ?? space?.space_id
   switch (place.view) {
     case 'overview':
-      return spaceId ? <Overview spaceId={spaceId} /> : <Inbox />
+      if (spaceId) return <Overview spaceId={spaceId} />
+      return capabilities?.kind === 'coworker' ? <CoworkerOnboarding /> : <Inbox />
     case 'inbox':
       return <Inbox />
     case 'settings':
@@ -101,4 +103,82 @@ export function AtPlace() {
 
 function Missing() {
   return <Empty title={tr('platform.ui.state.missing')} />
+}
+
+function CoworkerOnboarding() {
+  const { client, accounts, go } = useSurface()
+  const [name, setName] = useState(() => tr('platform.ui.onboarding.defaultName'))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const create = async (inviteCoworker: boolean) => {
+    const trimmed = name.trim()
+    if (!trimmed || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const home = accounts?.home()
+      const targetClient = home?.client ?? client
+      const created = await targetClient.createSpace({
+        name: trimmed,
+        modules: ['im', 'doc', 'work', 'drive'],
+        invite_coworker: inviteCoworker,
+      })
+      if (home && accounts) {
+        await accounts.refresh()
+        accounts.select(created.space.space_id, home)
+      }
+      go({ view: 'overview', space_id: created.space.space_id })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    void create(true)
+  }
+
+  return (
+    <div className="pw-page" data-pw-page="coworker-onboarding">
+      <section className="pw-card-block" style={{ maxWidth: 520, margin: '40px auto' }}>
+        <h2 className="pw-title pw-title-sm">{tr('platform.ui.onboarding.title')}</h2>
+        <p className="pw-muted">{tr('platform.ui.onboarding.subtitle')}</p>
+        <form className="pw-stack" onSubmit={submit}>
+          <Field label={tr('platform.ui.onboarding.spaceName')}>
+            {(a11y) => (
+              <input
+                {...a11y}
+                className="pw-input"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={120}
+                required
+              />
+            )}
+          </Field>
+          {error && (
+            <p className="pw-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="pw-form-row">
+            <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
+              {tr('platform.ui.onboarding.createWithPartner')}
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              disabled={busy || !name.trim()}
+              onClick={() => void create(false)}
+            >
+              {tr('platform.ui.onboarding.createBlank')}
+            </Button>
+          </div>
+        </form>
+      </section>
+    </div>
+  )
 }

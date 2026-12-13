@@ -5,6 +5,10 @@ export type AccountKind = (typeof ACCOUNT_KINDS)[number]
 export const ACCOUNT_STATUSES = ['active', 'suspended', 'merged'] as const
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number]
 
+/** Host-level role: `admin` may manage invitations and host governance on public hosts. */
+export const HOST_ROLES = ['admin', 'member'] as const
+export type HostRole = (typeof HOST_ROLES)[number]
+
 export const DEVICE_KINDS = [
   'web',
   'dsh_desktop',
@@ -25,6 +29,8 @@ export interface AccountRecord {
   display_name: string
   avatar_url: string | null
   status: AccountStatus
+  /** Host-level governance role. Defaults to `'member'`. */
+  host_role?: HostRole
   /** Set when `status` is `merged`: the account that now owns this one. */
   merged_into_id: string | null
   created_at: string

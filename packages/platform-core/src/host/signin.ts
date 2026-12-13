@@ -20,12 +20,12 @@
  * page's address names it too, and the two have to agree — so a page opened
  * for one browser cannot finish a login that another started.
  */
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tr, withLocale, type SUPPORTED_LOCALES } from '@coworker/i18n'
 import * as client from 'openid-client'
 import type Provider from 'oidc-provider'
-import { actorOf, type AccountKind, type AccountRecord } from '../account.js'
+import { actorOf, HANDLE_PATTERN, type AccountKind, type AccountRecord } from '../account.js'
 import type { AccountService, ExternalIdentity } from '../auth/accounts.js'
 import type { SafeOutboundPolicy } from '../auth/addresses.js'
 import { OIDC_ROUTES } from '../auth/oidc/provider.js'
@@ -35,8 +35,15 @@ import {
   finishAuthorization,
   type PendingAuthorization,
 } from '../auth/oauth-client.js'
+import {
+  LoginRateLimiter,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  resolveClientIp,
+} from '../auth/password.js'
 import { isPlatformError, PlatformError } from '../errors.js'
 import type { AuditRecorder } from '../kernel/audit.js'
+import type { HostInviteRecord, HostInviteStore } from '../storage/hostInvites.js'
 import type { OauthProviderStore } from '../storage/oauthProviders.js'
 
 type Locale = (typeof SUPPORTED_LOCALES)[number]
@@ -66,6 +73,21 @@ export interface SignInOptions {
   signup: 'open' | 'closed'
   /** The secret that opens the first account on a host that has none. */
   bootstrapToken?: string
+  /** Host invitations used for `/oauth/invite/:token` registration. */
+  invites?: HostInviteStore
+  /** Adds a newly registered invited member into the Space named on their invite. */
+  addSpaceMember?: (
+    spaceId: string,
+    inviterAccountId: string,
+    memberAccountId: string,
+    role?: 'admin' | 'member',
+  ) => Promise<void>
+  /** Resolves a Space name for display on the invite acceptance page. */
+  spaceName?: (spaceId: string) => Promise<string | undefined>
+  /** Where to send a browser after invite registration or one-click handoff (e.g. `/` or `/platform-ui/`). */
+  webEntryPath?: string
+  /** Optional custom rate limiter for local password sign-in attempts. */
+  rateLimiter?: LoginRateLimiter
   /** Clients of this host itself. What they ask for is granted without a page. */
   firstParty: readonly string[]
   audit?: AuditRecorder
@@ -97,7 +119,51 @@ const SAID_ON_PAGE = new Set([
   'unknown_state',
   'unknown_provider',
   'provider_unreachable',
+  'invalid_credentials',
+  'rate_limited',
+  'password_mismatch',
+  'password_too_short',
+  'password_too_long',
+  'handle_taken',
+  'invalid_handle',
+  'invite_invalid',
+  'invite_expired',
+  'invite_exhausted',
+  'handoff_expired',
 ])
+
+const HANDOFF_COOKIE = 'cw_handoff'
+const HANDOFF_TTL_MS = 2 * 60_000
+
+const sha256Base64Url = (value: string): string =>
+  createHash('sha256').update(value, 'utf8').digest('base64url')
+
+const readCookie = (req: IncomingMessage, name: string): string | undefined => {
+  const header = req.headers.cookie
+  if (!header) return undefined
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq < 0) continue
+    if (part.slice(0, eq).trim() === name) return decodeURIComponent(part.slice(eq + 1).trim())
+  }
+  return undefined
+}
+
+const buildHandoffCookie = (value: string, origin: string, maxAgeSeconds: number): string => {
+  const parts = [
+    `${HANDOFF_COOKIE}=${encodeURIComponent(value)}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    `Path=${OIDC_ROUTES.interaction}`,
+    `Max-Age=${maxAgeSeconds}`,
+  ]
+  if (origin.startsWith('https://')) parts.push('Secure')
+  return parts.join('; ')
+}
+
+type HandoffEntry =
+  | { kind: 'bootstrap'; expires_at: number }
+  | { kind: 'account'; accountId: string; expires_at: number }
 
 const refusalIn = (req: IncomingMessage, origin: string): string | undefined => {
   const error = new URL(req.url ?? '/', origin).searchParams.get('error') ?? ''
@@ -254,6 +320,11 @@ border-color:#e8eaed}.button{background:#1a1d21;border-color:#3a4048}input,selec
 export class SignInPages {
   /** Each leaving, by the state the provider has to bring back. */
   private readonly pending = new Map<string, PendingSignIn>()
+  /** Short-lived single-use nonces for `/oauth/handoff/:nonce` URLs. */
+  private readonly urlHandoffs = new Map<string, HandoffEntry>()
+  /** Short-lived cookie nonces bound to the browser after handoff or invite signup. */
+  private readonly cookieHandoffs = new Map<string, HandoffEntry>()
+  private readonly rateLimiter: LoginRateLimiter
   /** Accounts are opened one at a time, so that two requests never both find none. */
   private opening: Promise<unknown> = Promise.resolve()
 
@@ -263,12 +334,39 @@ export class SignInPages {
       options.bootstrapToken.length < BOOTSTRAP_TOKEN_MIN_LENGTH
     )
       throw PlatformError.invalid('bootstrapToken', 'too_short')
+    this.rateLimiter =
+      options.rateLimiter ?? new LoginRateLimiter(options.now ? { now: options.now } : {})
   }
 
-  /** Answers one request made under the provider's interaction route. */
+  /** Issues a 2-minute single-use URL nonce that lets the host owner initialize the first account without copying the bootstrap token. */
+  issueBootstrapHandoff(): string {
+    this.forgetExpired()
+    const nonce = randomBytes(24).toString('base64url')
+    this.urlHandoffs.set(nonce, { kind: 'bootstrap', expires_at: this.now() + HANDOFF_TTL_MS })
+    return nonce
+  }
+
+  /** Issues a 2-minute single-use URL nonce that signs the browser into `accountId` on the next OIDC interaction. */
+  issueAutoSignIn(accountId: string): string {
+    this.forgetExpired()
+    const nonce = randomBytes(24).toString('base64url')
+    this.urlHandoffs.set(nonce, {
+      kind: 'account',
+      accountId,
+      expires_at: this.now() + HANDOFF_TTL_MS,
+    })
+    return nonce
+  }
+
+  /** Answers one request under `/oauth/interaction/*`, `/oauth/invite/*`, or `/oauth/handoff/*`. */
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       const url = new URL(req.url ?? '/', this.options.origin)
+      if (url.pathname.startsWith('/oauth/handoff/'))
+        return this.handleHandoff(req, res, url.pathname.slice('/oauth/handoff/'.length))
+      if (url.pathname.startsWith('/oauth/invite/'))
+        return await this.handleInvite(req, res, url.pathname.slice('/oauth/invite/'.length), url)
+
       const parts = url.pathname.slice(`${OIDC_ROUTES.interaction}/`.length).split('/')
       // Static per-provider callback registered with external OAuth/OIDC IdPs:
       // bridges back into the interaction-scoped path where oidc-provider's cookie is sent.
@@ -286,6 +384,8 @@ export class SignInPages {
         return send(res, 403, 'text/plain', 'Forbidden')
       if (req.method === 'POST' && parts[1] === 'bootstrap')
         return await this.bootstrap(req, res, uid)
+      if (req.method === 'POST' && parts[1] === 'password')
+        return await this.passwordSignIn(req, res, uid)
       if (req.method === 'GET' && parts[1] === 'signin' && parts.length === 3)
         return await this.leave(req, res, uid, parts[2]!)
       if (req.method === 'GET' && parts[1] === 'signin' && parts[3] === 'callback')
@@ -299,8 +399,20 @@ export class SignInPages {
       if (res.headersSent) return
       if (!(error instanceof Refused)) this.options.onError?.(error)
       const reason = error instanceof Refused ? error.reason : 'failed'
+      const pathname = (req.url ?? '').split('?')[0] ?? ''
+      if (pathname.startsWith('/oauth/invite/')) {
+        const rawToken = pathname.slice('/oauth/invite/'.length)
+        if (rawToken && !rawToken.includes('/')) {
+          return void res
+            .writeHead(303, {
+              ...PAGE_HEADERS,
+              location: `/oauth/invite/${encodeURIComponent(rawToken)}?error=${encodeURIComponent(reason)}`,
+            })
+            .end()
+        }
+      }
       // A refusal is said on the page the browser came from, for as long as that page is still open.
-      const parts = (req.url ?? '').split('?')[0]!.split('/')
+      const parts = pathname.split('/')
       const uid = parts[3] ?? ''
       if (await this.isOpen(req, res, uid))
         return void res
@@ -321,10 +433,17 @@ export class SignInPages {
     const now = this.now()
     for (const [state, entry] of this.pending)
       if (entry.expires_at <= now) this.pending.delete(state)
+    for (const [nonce, entry] of this.urlHandoffs)
+      if (entry.expires_at <= now) this.urlHandoffs.delete(nonce)
+    for (const [nonce, entry] of this.cookieHandoffs)
+      if (entry.expires_at <= now) this.cookieHandoffs.delete(nonce)
   }
 
   close(): void {
     this.pending.clear()
+    this.urlHandoffs.clear()
+    this.cookieHandoffs.clear()
+    this.rateLimiter.clear()
   }
 
   private now(): number {
@@ -369,7 +488,23 @@ export class SignInPages {
     if (details.prompt.name === 'consent') return this.showConsent(res, locale, base, details)
 
     const offered = await this.options.providers.list({ enabledOnly: true })
-    const bootstrap = this.options.bootstrapToken !== undefined && (await this.nobodyCanSignIn())
+    const emptyHost = await this.nobodyCanSignIn()
+    const handoffCookie = readCookie(req, HANDOFF_COOKIE)
+    const handoffEntry = handoffCookie ? this.peekCookieHandoff(handoffCookie) : undefined
+    if (handoffEntry?.kind === 'account') {
+      this.cookieHandoffs.delete(handoffCookie!)
+      res.setHeader('set-cookie', buildHandoffCookie('', this.options.origin, 0))
+      const account = await this.options.accounts
+        .resolve(handoffEntry.accountId)
+        .catch(() => undefined)
+      if (account && account.status === 'active') {
+        await this.signedIn(req, res, details, account)
+        return
+      }
+    }
+    const hasBootstrapHandoff = handoffEntry?.kind === 'bootstrap'
+    const bootstrap =
+      emptyHost && (this.options.bootstrapToken !== undefined || hasBootstrapHandoff)
     const body = withLocale(locale, () => {
       const buttons = offered
         .map(
@@ -379,6 +514,15 @@ export class SignInPages {
             )}</a>`,
         )
         .join('')
+      const passwordLogin = !emptyHost
+        ? `${buttons ? '<hr>' : ''}<form method="post" action="${escapeHtml(base)}/password">
+<label>${escapeHtml(tr('platform.signin.handle'))}<input name="handle" autocomplete="username" required maxlength="128" placeholder="@alice@${escapeHtml(this.options.home.domain)}"></label>
+<label>${escapeHtml(tr('platform.signin.password'))}<input name="password" type="password" autocomplete="current-password" required maxlength="${PASSWORD_MAX_LENGTH}"></label>
+<button type="submit">${escapeHtml(tr('platform.signin.submit_password'))}</button></form>`
+        : ''
+      const tokenField = hasBootstrapHandoff
+        ? `<p>${escapeHtml(tr('platform.signin.handoff_ready'))}</p>`
+        : `<label>${escapeHtml(tr('platform.signin.token'))}<input name="token" type="password" autocomplete="off" required></label>`
       const form = bootstrap
         ? `<hr><p>${escapeHtml(tr('platform.signin.open_first'))}</p>
 <form method="post" action="${escapeHtml(base)}/bootstrap">
@@ -389,17 +533,20 @@ export class SignInPages {
           )}</option><option value="agent">${escapeHtml(
             tr('platform.signin.account_kind.agent'),
           )}</option></select></label>
-<label>${escapeHtml(tr('platform.signin.token'))}<input name="token" type="password" autocomplete="off" required></label>
+<label>${escapeHtml(tr('platform.signin.password_optional'))}<input name="password" type="password" autocomplete="new-password" minlength="${PASSWORD_MIN_LENGTH}" maxlength="${PASSWORD_MAX_LENGTH}"></label>
+<label>${escapeHtml(tr('platform.signin.password_confirm'))}<input name="password_confirm" type="password" autocomplete="new-password" maxlength="${PASSWORD_MAX_LENGTH}"></label>
+${tokenField}
 <button type="submit">${escapeHtml(tr('platform.signin.open'))}</button></form>`
         : ''
-      const nothing = form || buttons ? '' : `<p>${escapeHtml(tr('platform.signin.no_way'))}</p>`
+      const nothing =
+        form || buttons || passwordLogin ? '' : `<p>${escapeHtml(tr('platform.signin.no_way'))}</p>`
       return `<p>${escapeHtml(
         tr('platform.signin.host', { host: new URL(this.options.origin).host }),
-      )}</p>${buttons}${form}${nothing}`
+      )}</p>${buttons}${passwordLogin}${form}${nothing}`
     })
     this.page(res, 200, locale, {
       body,
-      ...(bootstrap && typeof details.params.redirect_uri === 'string'
+      ...(typeof details.params.redirect_uri === 'string'
         ? { returnTo: details.params.redirect_uri }
         : {}),
       ...(refusalIn(req, this.options.origin)
@@ -488,21 +635,31 @@ export class SignInPages {
     send(res, status, 'text/html', html, content.returnTo)
   }
 
-  /** Opens the first account with the host's bootstrap secret, and signs it in. */
+  /** Opens the first account with the host's bootstrap secret (or verified handoff), and signs it in. */
   private async bootstrap(req: IncomingMessage, res: ServerResponse, uid: string): Promise<void> {
     const fields = await readFields(req)
     const details = await this.details(req, res, uid)
     if (details.prompt.name !== 'login') throw new Refused('expired')
     const secret = this.options.bootstrapToken
+    const handoffCookie = readCookie(req, HANDOFF_COOKIE)
+    const handoffEntry = handoffCookie ? this.peekCookieHandoff(handoffCookie) : undefined
+    const viaHandoff = handoffEntry?.kind === 'bootstrap'
     const kind = fields['kind'] ?? 'human'
-    if (
-      secret === undefined ||
-      !sameSecret(fields['token'] ?? '', secret) ||
-      (kind !== 'human' && kind !== 'agent')
-    )
+    const tokenOk = secret !== undefined && sameSecret(fields['token'] ?? '', secret)
+    if ((!tokenOk && !viaHandoff) || (kind !== 'human' && kind !== 'agent'))
       throw new Refused('bootstrap_refused')
-    const handle = fields['handle'] ?? ''
-    const display_name = fields['display_name'] ?? ''
+    const handle = (fields['handle'] ?? '').trim().toLowerCase()
+    const display_name = (fields['display_name'] ?? '').trim()
+    const password = fields['password'] ?? ''
+    if (password) {
+      if (password.length < PASSWORD_MIN_LENGTH) throw new Refused('password_too_short')
+      if (password.length > PASSWORD_MAX_LENGTH) throw new Refused('password_too_long')
+      if (
+        Object.prototype.hasOwnProperty.call(fields, 'password_confirm') &&
+        fields['password_confirm'] !== password
+      )
+        throw new Refused('password_mismatch')
+    }
     const account = await this.oneAtATime(async () => {
       // The secret opens a host that has nobody, and nothing else.
       if (!(await this.nobodyCanSignIn())) throw new Refused('bootstrap_refused')
@@ -512,11 +669,217 @@ export class SignInPages {
         home_platform_node_id: this.options.home.node_id,
         kind: kind as AccountKind,
         display_name: display_name || handle,
+        host_role: kind === 'human' ? 'admin' : 'member',
       })
-      await this.record(opened, 'account.open', { how: 'bootstrap' })
+      if (password) await this.options.accounts.setLocalPassword(opened.account_id, password)
+      await this.record(opened, 'account.open', {
+        how: viaHandoff && !tokenOk ? 'bootstrap_handoff' : 'bootstrap',
+        has_local_password: Boolean(password),
+      })
       return opened
     })
+    if (viaHandoff && handoffCookie) {
+      this.cookieHandoffs.delete(handoffCookie)
+      res.setHeader('set-cookie', buildHandoffCookie('', this.options.origin, 0))
+    }
     await this.signedIn(req, res, details, account)
+  }
+
+  /** Signs in an existing account using its local password credential. */
+  private async passwordSignIn(
+    req: IncomingMessage,
+    res: ServerResponse,
+    uid: string,
+  ): Promise<void> {
+    const fields = await readFields(req)
+    const details = await this.details(req, res, uid)
+    if (details.prompt.name !== 'login') throw new Refused('expired')
+    const handle = (fields['handle'] ?? '').trim()
+    const password = fields['password'] ?? ''
+    const ip = resolveClientIp(req)
+    if (this.rateLimiter.isLimited(ip, handle)) throw new Refused('rate_limited')
+    const account = await this.options.accounts.verifyLocalPassword(
+      handle,
+      this.options.home.domain,
+      password,
+    )
+    if (!account) {
+      this.rateLimiter.recordFailure(ip, handle)
+      throw new Refused('invalid_credentials')
+    }
+    this.rateLimiter.recordSuccess(ip, handle)
+    await this.signedIn(req, res, details, account)
+  }
+
+  private peekCookieHandoff(nonce: string): HandoffEntry | undefined {
+    const entry = this.cookieHandoffs.get(nonce)
+    if (!entry) return undefined
+    if (entry.expires_at <= this.now()) {
+      this.cookieHandoffs.delete(nonce)
+      return undefined
+    }
+    return entry
+  }
+
+  private handleHandoff(req: IncomingMessage, res: ServerResponse, rawNonce: string): void {
+    const locale = localeOf(req)
+    if (req.method !== 'GET' || !rawNonce || rawNonce.includes('/')) {
+      this.page(res, 404, locale, { error: 'handoff_expired' })
+      return
+    }
+    this.forgetExpired()
+    const entry = this.urlHandoffs.get(rawNonce)
+    this.urlHandoffs.delete(rawNonce)
+    if (!entry || entry.expires_at <= this.now()) {
+      this.page(res, 400, locale, { error: 'handoff_expired' })
+      return
+    }
+    const cookieNonce = randomBytes(24).toString('base64url')
+    this.cookieHandoffs.set(cookieNonce, { ...entry, expires_at: this.now() + HANDOFF_TTL_MS })
+    const destination = this.options.webEntryPath ?? '/'
+    res
+      .writeHead(302, {
+        ...PAGE_HEADERS,
+        'set-cookie': buildHandoffCookie(
+          cookieNonce,
+          this.options.origin,
+          Math.ceil(HANDOFF_TTL_MS / 1000),
+        ),
+        location: destination,
+      })
+      .end()
+  }
+
+  private async resolveActiveInvite(rawToken: string): Promise<HostInviteRecord> {
+    if (!this.options.invites || !rawToken || rawToken.includes('/'))
+      throw new Refused('invite_invalid')
+    const invite = await this.options.invites.findByTokenHash(sha256Base64Url(rawToken))
+    if (!invite || invite.revoked_at !== null) throw new Refused('invite_invalid')
+    const nowIso = new Date(this.now()).toISOString()
+    if (invite.expires_at !== null && invite.expires_at <= nowIso)
+      throw new Refused('invite_expired')
+    if (invite.used_count >= invite.max_uses) throw new Refused('invite_exhausted')
+    return invite
+  }
+
+  private async handleInvite(
+    req: IncomingMessage,
+    res: ServerResponse,
+    rawToken: string,
+    url: URL,
+  ): Promise<void> {
+    const locale = localeOf(req)
+    if (req.method === 'GET') {
+      let invite: HostInviteRecord
+      try {
+        invite = await this.resolveActiveInvite(rawToken)
+      } catch (error) {
+        const reason = error instanceof Refused ? error.reason : 'invite_invalid'
+        this.page(res, 400, locale, { titleKey: 'platform.signin.invite.title', error: reason })
+        return
+      }
+      const spaceLabel = invite.space_id
+        ? await this.options.spaceName?.(invite.space_id).catch(() => undefined)
+        : undefined
+      const body = withLocale(locale, () => {
+        const roleLabel = tr(`platform.signin.host_role.${invite.host_role}`)
+        const detail = spaceLabel
+          ? tr('platform.signin.invite.intro_with_space', {
+              host: this.options.home.domain,
+              role: roleLabel,
+              space: spaceLabel,
+            })
+          : tr('platform.signin.invite.intro', {
+              host: this.options.home.domain,
+              role: roleLabel,
+            })
+        return `<p>${escapeHtml(detail)}</p>
+<form method="post" action="/oauth/invite/${encodeURIComponent(rawToken)}">
+<label>${escapeHtml(tr('platform.signin.handle'))}<input name="handle" autocomplete="username" required maxlength="31" pattern="[a-z0-9][a-z0-9_\\-]*" placeholder="alice"></label>
+<label>${escapeHtml(tr('platform.signin.display_name'))}<input name="display_name" autocomplete="nickname" required maxlength="64"></label>
+<label>${escapeHtml(tr('platform.signin.password'))}<input name="password" type="password" autocomplete="new-password" required minlength="${PASSWORD_MIN_LENGTH}" maxlength="${PASSWORD_MAX_LENGTH}"></label>
+<label>${escapeHtml(tr('platform.signin.password_confirm'))}<input name="password_confirm" type="password" autocomplete="new-password" required minlength="${PASSWORD_MIN_LENGTH}" maxlength="${PASSWORD_MAX_LENGTH}"></label>
+<button type="submit">${escapeHtml(tr('platform.signin.invite.submit'))}</button></form>`
+      })
+      const queryError = url.searchParams.get('error') ?? ''
+      this.page(res, 200, locale, {
+        titleKey: 'platform.signin.invite.title',
+        body,
+        ...(SAID_ON_PAGE.has(queryError) ? { error: queryError } : {}),
+      })
+      return
+    }
+    if (req.method === 'POST') {
+      if (!fromOwnPage(req, this.options.origin)) return send(res, 403, 'text/plain', 'Forbidden')
+      const fields = await readFields(req)
+      const invite = await this.resolveActiveInvite(rawToken)
+      const handle = (fields['handle'] ?? '').trim().toLowerCase()
+      const display_name = (fields['display_name'] ?? '').trim()
+      const password = fields['password'] ?? ''
+      const passwordConfirm = fields['password_confirm'] ?? ''
+      if (!HANDLE_PATTERN.test(handle)) throw new Refused('invalid_handle')
+      if (password.length < PASSWORD_MIN_LENGTH) throw new Refused('password_too_short')
+      if (password.length > PASSWORD_MAX_LENGTH) throw new Refused('password_too_long')
+      if (password !== passwordConfirm) throw new Refused('password_mismatch')
+
+      const opened = await this.oneAtATime(async () => {
+        const existing = await this.options.accounts.findAccountByHandle(
+          handle,
+          this.options.home.domain,
+        )
+        if (existing) throw new Refused('handle_taken')
+        const consumed = await this.options.invites!.consume(
+          invite.invite_id,
+          new Date(this.now()).toISOString(),
+        )
+        if (!consumed) throw new Refused('invite_exhausted')
+        const account = await this.options.accounts.createAccount({
+          handle,
+          home_domain: this.options.home.domain,
+          home_platform_node_id: this.options.home.node_id,
+          kind: 'human',
+          display_name: display_name || handle,
+          host_role: invite.host_role,
+        })
+        await this.options.accounts.setLocalPassword(account.account_id, password)
+        if (invite.space_id && this.options.addSpaceMember) {
+          await this.options
+            .addSpaceMember(
+              invite.space_id,
+              invite.created_by,
+              account.account_id,
+              invite.space_role ?? 'member',
+            )
+            .catch((error) => this.options.onError?.(error))
+        }
+        await this.record(account, 'account.open', {
+          how: 'invite',
+          invite_id: invite.invite_id,
+          host_role: invite.host_role,
+          ...(invite.space_id ? { space_id: invite.space_id } : {}),
+        })
+        return account
+      })
+      const cookieNonce = randomBytes(24).toString('base64url')
+      this.cookieHandoffs.set(cookieNonce, {
+        kind: 'account',
+        accountId: opened.account_id,
+        expires_at: this.now() + HANDOFF_TTL_MS,
+      })
+      res
+        .writeHead(303, {
+          ...PAGE_HEADERS,
+          'set-cookie': buildHandoffCookie(
+            cookieNonce,
+            this.options.origin,
+            Math.ceil(HANDOFF_TTL_MS / 1000),
+          ),
+          location: this.options.webEntryPath ?? '/',
+        })
+        .end()
+      return
+    }
+    send(res, 404, 'text/plain', 'Not found')
   }
 
   /** Sends the browser to an outside provider. */

@@ -132,7 +132,12 @@ export function createSinglePortHandler(options: SinglePortOptions) {
   const interactionPrefix = options.interactionPrefix ?? `${OIDC_ROUTES.interaction}/`
   return (req: IncomingMessage, res: ServerResponse): void => {
     const path = pathnameOf(req.url)
-    if (options.interaction && path.startsWith(interactionPrefix))
+    if (
+      options.interaction &&
+      (path.startsWith(interactionPrefix) ||
+        path.startsWith('/oauth/invite/') ||
+        path.startsWith('/oauth/handoff/'))
+    )
       return void options.interaction(req, res)
     if (path.startsWith('/.well-known/') || path.startsWith('/oauth/')) {
       const { scope } = options

@@ -17,7 +17,12 @@ Tag；开启之后，同一个 Space 还能拥有协同文档、项目与工作�
 ## 在 Coworker 里开启
 
 平台关着时，平台宿主（`@coworker/platform-core` 及其存储适配器）一行都不会被加载。
-开启只需要一个环境变量，再给出至少一种登录方式：
+
+可以通过以下任意一种方式开启：
+
+- **方式 A（推荐）：在搭档管理端（`/admin`）可视化开启**
+  进入 **设置 → 连接与接入 → 协作平台**，打开「启用内置协作平台」并保存（若未配置外部 OAuth 提供商，保存时会自动生成随机引导令牌），然后安全重启 Coworker。重启完成后，在该页面点击 **「初始化首个管理员」**（通过一次性短时效接力链接直达，无需手抄引导令牌），设置管理员账号与本地密码即可进入协作空间并一键创建与搭档的第一个 Space。
+- **方式 B：通过环境变量开启**
 
 ```bash
 export PLATFORM__ENABLED=true
@@ -25,9 +30,7 @@ export PLATFORM__BOOTSTRAP_TOKEN='<至少 32 个字符的随机串>'
 pnpm start
 ```
 
-启动后，平台与控制台共用同一个端口，按路径区分（见下文「路径」）。用浏览器打开登录页，输入
-`PLATFORM__BOOTSTRAP_TOKEN` 打开第一个账号。这个令牌只用来打开这一个账号；之后的账号要靠外部登录
-（`PLATFORM__OAUTH_PROVIDERS`）。
+启动后，平台与控制台共用同一个端口，按路径区分（见下文「路径」）。首个管理员账号自动获得 `host_role = 'admin'`，可在引导时设置本地密码（无外部 OAuth 时可用于再次登录），后续还可在平台 **设置 → 安全与令牌** 中修改密码，或生成一次性/限次邀请链接（`/oauth/invite/<token>`）拉入其他成员；也可配置外部登录源（`PLATFORM__OAUTH_PROVIDERS`）。
 
 配置有误时，启动会一次列出全部问题，而不是带着半套配置运行。
 
@@ -231,7 +234,23 @@ Space 的所有者必须对应到发起导入的账号自己。
 
 ## 独立服务器
 
-不跑 Coworker，只跑平台：
+不跑 Coworker，只跑平台，支持**浏览器向导初始化**与**纯环境变量启动**两种方式：
+
+### 方式 A：零环境变量启动并通过 `/setup` 浏览器初始化
+
+未配置必填环境变量且数据目录尚无 `platform_config.json` 时，独立服务器会自动进入初始化向导模式：
+
+```bash
+docker build -f Dockerfile.platform -t coworker-platform .
+docker run --rm -p 3000:3000 -v coworker-platform-data:/app/data coworker-platform
+```
+
+1. 查看容器/终端启动日志中打印的一次性 **Setup Token** 与向导地址（默认 `http://127.0.0.1:3000/setup`）；
+2. 在浏览器填写 Setup Token、对外访问地址（`Public URL`）、可选 PostgreSQL 连接串及首位实例管理员账号与密码；
+3. 提交后服务器自动生成 `sealing_secret` 并写入 `<PLATFORM_DATA_DIR>/platform_config.json`（权限 `0600`），**在进程内直接启动真实宿主并关闭 `/setup`**（无需重启容器）。
+4. 后续重启会自动读取 `platform_config.json`。若运维通过环境变量显式传入某项配置，**显式环境变量始终优先并锁定覆盖**（向导中呈只读，避免容器配置漂移）。
+
+### 方式 B：通过环境变量直接启动
 
 ```bash
 docker build -f Dockerfile.platform -t coworker-platform .

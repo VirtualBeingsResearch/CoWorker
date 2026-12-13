@@ -115,6 +115,7 @@ const account = (suffix: string, extra: Partial<AccountRecord> = {}): AccountRec
   display_name: `Nick ${suffix}`,
   avatar_url: null,
   status: 'active',
+  host_role: 'member',
   merged_into_id: null,
   created_at: at(1),
   updated_at: at(1),

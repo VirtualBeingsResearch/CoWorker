@@ -28,6 +28,7 @@ const GROUP_LABELS: Record<string, string> = {
   wecom: 'web.hub.wecom',
   admin: 'web.hub.access_tokens',
   channel_access: 'web.hub.channels',
+  platform: 'web.hub.collaboration_platform',
 };
 
 /** The channel provider groups reachable through the 消息信道 page tabs. */

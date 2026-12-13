@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Bot, Brain, CloudUpload, Database, FileCog, Fingerprint, HeartPulse, KeyRound, Languages, MessagesSquare, Network, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, Wrench } from 'lucide-react';
+import { Activity, BarChart3, Bot, Brain, CloudUpload, Database, FileCog, Fingerprint, HeartPulse, KeyRound, Languages, LayoutGrid, MessagesSquare, Network, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, Wrench } from 'lucide-react';
 
 export type Section = 'overview' | 'usage' | 'memory' | 'models' | 'settings' | 'runtime' | 'identity' | 'people' | 'sprites' | 'attention' | 'content' | 'relay' | 'audit';
 export type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' | 'advanced';
@@ -73,6 +73,7 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
     items: [
       { id: 'channels', section: 'settings', group: 'channel_access', channelGroup: ['channel_access', 'wecom', 'weixin', 'telegram', 'api'], icon: MessagesSquare, labelKey: 'web.hub.channels', groupLabelKey: 'web.hub.connections', breadcrumbGroup: true },
       { id: 'relay', section: 'relay', icon: CloudUpload, labelKey: 'web.hub.remote_access', groupLabelKey: 'web.hub.connections', breadcrumbGroup: true },
+      { id: 'platform', section: 'settings', group: 'platform', icon: LayoutGrid, labelKey: 'web.hub.collaboration_platform', groupLabelKey: 'web.hub.connections', breadcrumbGroup: true },
     ],
   },
   {

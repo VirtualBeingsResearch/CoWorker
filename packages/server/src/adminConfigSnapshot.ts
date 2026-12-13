@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type {
   ChannelAccessRule,
@@ -35,6 +36,7 @@ import {
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
+import { stateCarriedAway } from './platformState.js'
 
 const log = getLogger('server.adminConfigSnapshot')
 const memory = log.child('memory')
@@ -49,6 +51,8 @@ const TOP_LEVEL_SECRET_PATHS = [
   'api.communication_token',
   'relay.instance_private_key',
   'tunnel.token',
+  'platform.database_url',
+  'platform.bootstrap_token',
   'desktop_updates.admin_token',
   'wecom.secret',
   'web_search.bocha_api_key',
@@ -476,6 +480,15 @@ export function buildInheritedConfig(
       protocol: config.tunnel.protocol,
       binary: config.tunnel.binary,
       quick_allowed_emails: [...config.tunnel.quickAllowedEmails],
+    },
+    platform: {
+      enabled: config.platform.enabled,
+      storage: config.platform.storage,
+      database_url: config.platform.databaseUrl,
+      database_schema: config.platform.databaseSchema,
+      public_url: config.platform.publicUrl,
+      host_domain: config.platform.hostDomain,
+      bootstrap_token: config.platform.bootstrapToken,
     },
     telegram: {
       bots: telegramBots,
@@ -1094,6 +1107,87 @@ export async function prepareAdminConfigPatch(
       )
     }
     desiredMemoryCheck['backend'] = backendVal
+  }
+
+  const desiredPlatformCheck = isRecord(desiredEffective['platform'])
+    ? desiredEffective['platform']
+    : undefined
+  if (desiredPlatformCheck) {
+    const enabled = Boolean(desiredPlatformCheck['enabled'])
+    const storageRaw = String(desiredPlatformCheck['storage'] ?? 'sqlite')
+      .trim()
+      .toLowerCase()
+    if (storageRaw !== 'sqlite' && storageRaw !== 'postgres') {
+      throw new AdminConfigError(
+        422,
+        `Invalid platform.storage: ${storageRaw}. Expected "sqlite" or "postgres".`,
+      )
+    }
+    const databaseUrl = String(desiredPlatformCheck['database_url'] ?? '').trim()
+    const publicUrl = String(desiredPlatformCheck['public_url'] ?? '').trim()
+    const hostDomain = String(desiredPlatformCheck['host_domain'] ?? '').trim()
+    let bootstrapToken = String(desiredPlatformCheck['bootstrap_token'] ?? '').trim()
+
+    const carriedToPg = await stateCarriedAway(config.dataDir)
+    if (carriedToPg && (!enabled || storageRaw !== 'postgres')) {
+      throw new AdminConfigError(
+        422,
+        'The node’s state was carried to PostgreSQL on an earlier start. Keep platform enabled with PostgreSQL, or move im.sqlite.before-postgres back to im/im.sqlite by hand.',
+      )
+    }
+
+    if (enabled) {
+      if (publicUrl) {
+        let parsedUrl: URL | undefined
+        try {
+          parsedUrl = new URL(publicUrl)
+        } catch {
+          parsedUrl = undefined
+        }
+        if (!parsedUrl || !['http:', 'https:'].includes(parsedUrl.protocol)) {
+          throw new AdminConfigError(
+            422,
+            'platform.public_url must be a valid http:// or https:// address.',
+          )
+        }
+      }
+      if (hostDomain && !/^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,251}[A-Za-z0-9])?$/.test(hostDomain)) {
+        throw new AdminConfigError(422, `Invalid platform.host_domain: ${hostDomain}`)
+      }
+      if (storageRaw === 'postgres') {
+        if (!databaseUrl || !/^postgres(?:ql)?:\/\/\S+$/.test(databaseUrl)) {
+          throw new AdminConfigError(
+            422,
+            'platform.database_url must be a valid postgres:// URL when platform.storage is postgres.',
+          )
+        }
+      } else if (databaseUrl) {
+        throw new AdminConfigError(
+          422,
+          'Clear platform.database_url before switching platform.storage back to sqlite.',
+        )
+      }
+      if (bootstrapToken && bootstrapToken.length < 32) {
+        throw new AdminConfigError(
+          422,
+          'platform.bootstrap_token must be at least 32 characters (or left blank to auto-generate).',
+        )
+      }
+      // Auto-generate a secure bootstrap token when enabling without external OAuth providers
+      // so the caretaker never has to hand-craft a 32-char string.
+      let hasExternalProviders = false
+      try {
+        const parsedProviders: unknown = JSON.parse(config.platform.providers || '[]')
+        hasExternalProviders = Array.isArray(parsedProviders) && parsedProviders.length > 0
+      } catch {
+        // Leave false when provider JSON cannot be parsed; startup validation reports it separately.
+      }
+      if (!bootstrapToken && !hasExternalProviders) {
+        bootstrapToken = randomBytes(36).toString('base64url')
+        setPath(next, 'platform.bootstrap_token', bootstrapToken)
+        desiredPlatformCheck['bootstrap_token'] = bootstrapToken
+      }
+    }
   }
 
   const changedPaths = collectChangedPaths(beforeEffective, desiredEffective)

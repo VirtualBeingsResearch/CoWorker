@@ -221,6 +221,7 @@ describe('the platform server', () => {
           public_webhooks: true,
           oauth_issuer: origin,
           external_login: true,
+          host_admin_available: true,
           storage: { dialect: 'sqlite', blob: 'local' },
           limits: expect.any(Object),
         },

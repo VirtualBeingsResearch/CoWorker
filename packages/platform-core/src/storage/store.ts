@@ -21,6 +21,7 @@ import {
   type WebhookStore,
 } from './drive.js'
 import { SqlObjectGrantStore } from './grants.js'
+import { SqlHostInviteStore, type HostInviteStore } from './hostInvites.js'
 import {
   SqlAuditStore,
   SqlInboxStore,
@@ -59,6 +60,7 @@ export interface PlatformRepositories {
   grants: ObjectGrantStore
   spaceConfigs: SpacePlatformConfigStore
   oauthProviders: OauthProviderStore
+  hostInvites: HostInviteStore
   blobs: BlobStore
   links: ObjectLinkStore
   threads: ThreadStore
@@ -107,6 +109,7 @@ export function repositoriesOf(
     grants: new SqlObjectGrantStore(db),
     spaceConfigs: new SqlSpacePlatformConfigStore(db),
     oauthProviders: new SqlOauthProviderStore(db),
+    hostInvites: new SqlHostInviteStore(db),
     blobs: new SqlBlobStore(db, blobBytes, now),
     links: new SqlObjectLinkStore(db),
     threads: new SqlThreadStore(db),

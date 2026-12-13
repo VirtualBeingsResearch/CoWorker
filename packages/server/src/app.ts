@@ -149,6 +149,21 @@ export interface PlatformPortalInfo {
   url: string | null
 }
 
+/** Operational-only hooks for Coworker `/admin` to inspect platform state and issue a first-admin handoff. */
+export interface PlatformAdminHooks {
+  getSummary(): Promise<{
+    account_count: number
+    human_account_count: number
+    bootstrapped: boolean
+    space_count: number
+    storage: 'sqlite' | 'postgres'
+    origin: string
+    host_domain: string
+    web_ui_available: boolean
+  }>
+  issueBootstrapHandoff(): string
+}
+
 function normalizePlatformPortal(raw?: PlatformPortalInfo): PlatformPortalInfo {
   const enabled = Boolean(raw?.enabled)
   const webUiAvailable = enabled && Boolean(raw?.web_ui_available)
@@ -203,6 +218,7 @@ export interface ServerAppOptions {
   bootstrapReconnectProof?: string
   im?: ImRuntime
   platformPortal?: PlatformPortalInfo
+  platformAdmin?: PlatformAdminHooks
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
@@ -2066,6 +2082,7 @@ export function createApp(options: ServerAppOptions): Hono {
       tunnelManager: options.tunnelManager,
       getTunnelUrl: options.getTunnelUrl,
       platformPortal,
+      platformAdmin: options.platformAdmin,
       onWebSearchChange: options.onWebSearchChange,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),

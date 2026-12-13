@@ -6,17 +6,19 @@
  * What is shown is what the host answers about the account that is asking.
  * Nothing here reaches another account's devices, tokens or logins.
  */
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { tr } from '../strings.js'
 import type {
   DeviceView,
   HostCapabilities,
+  HostInviteView,
   IdentityView,
   MigrationView,
   SpaceView,
 } from '../types.js'
+import type { Platform } from '../client/accounts.js'
 import { agoOf } from '../models.js'
-import { Avatar, Button, Chip, Empty, Failure, Skeleton } from '../ui/atoms.js'
+import { Avatar, Button, Chip, Empty, Failure, Field, Skeleton } from '../ui/atoms.js'
 import { Out as OutMark } from '../ui/icons.js'
 import { Markdown } from '../ui/Markdown.js'
 import { AddAccount, PageHead } from '../ui/shell.js'
@@ -292,27 +294,39 @@ export function Settings() {
             </section>
           )}
           {tab === 'security' && (
-            <section className="pw-card-block" data-pw-settings="security">
-              <h3>{tr('platform.ui.settings.security')}</h3>
-              <Markdown
-                text={tr(
-                  local && mode === 'desktop'
-                    ? 'platform.ui.settings.securityDesktop'
-                    : 'platform.ui.settings.securityWeb',
+            <>
+              <section className="pw-card-block" data-pw-settings="security">
+                <h3>{tr('platform.ui.settings.security')}</h3>
+                <Markdown
+                  text={tr(
+                    local && mode === 'desktop'
+                      ? 'platform.ui.settings.securityDesktop'
+                      : 'platform.ui.settings.securityWeb',
+                  )}
+                  bare
+                />
+                {session && local && (
+                  <div className="pw-form-row">
+                    <Button variant="danger" small data-pw-sign-out onClick={signOut}>
+                      <OutMark /> {tr('platform.ui.settings.signOut')}
+                    </Button>
+                    <Button small variant="default" data-pw-sign-again onClick={signInAgain}>
+                      {tr('platform.ui.settings.signInAgain')}
+                    </Button>
+                  </div>
                 )}
-                bare
-              />
-              {session && local && (
-                <div className="pw-form-row">
-                  <Button variant="danger" small data-pw-sign-out onClick={signOut}>
-                    <OutMark /> {tr('platform.ui.settings.signOut')}
-                  </Button>
-                  <Button small variant="default" data-pw-sign-again onClick={signInAgain}>
-                    {tr('platform.ui.settings.signInAgain')}
-                  </Button>
-                </div>
+              </section>
+              {kind?.kind !== 'desktop' && (
+                <LocalPasswordCard
+                  client={client}
+                  hasPassword={Boolean(view.has_local_password)}
+                  onUpdated={() => again.again()}
+                />
               )}
-            </section>
+              {kind?.host_admin_available && view.account.host_role === 'admin' && (
+                <HostInvitesCard client={client} hostKey={key} spaces={view.spaces} />
+              )}
+            </>
           )}
           {tab === 'moves' && <Moves spaces={view.spaces} account={current} />}
           {failure && (
@@ -419,3 +433,322 @@ const agoWords = () => ({
   daysAgo: tr('platform.ui.time.daysAgo'),
   on: tr('platform.ui.time.on'),
 })
+
+function LocalPasswordCard({
+  client,
+  hasPassword,
+  onUpdated,
+}: {
+  client: Platform
+  hasPassword: boolean
+  onUpdated: () => void
+}) {
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    setNotice(null)
+    setError(null)
+    if (newPassword.length < 10) {
+      setError(tr('platform.ui.settings.passwordTooShort'))
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setError(tr('platform.ui.settings.passwordMismatch'))
+      return
+    }
+    setBusy(true)
+    try {
+      await client.setPassword({
+        ...(hasPassword ? { current_password: currentPassword } : {}),
+        new_password: newPassword,
+      })
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setNotice(tr('platform.ui.settings.passwordSaved'))
+      onUpdated()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="pw-card-block" data-pw-settings="password">
+      <h3>{tr('platform.ui.settings.passwordTitle')}</h3>
+      <p className="pw-muted">
+        {tr(
+          hasPassword
+            ? 'platform.ui.settings.passwordHintChange'
+            : 'platform.ui.settings.passwordHintSet',
+        )}
+      </p>
+      <form className="pw-stack" onSubmit={(event) => void submit(event)}>
+        {hasPassword && (
+          <Field label={tr('platform.ui.settings.passwordCurrent')}>
+            {(a11y) => (
+              <input
+                {...a11y}
+                className="pw-input"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                required
+              />
+            )}
+          </Field>
+        )}
+        <Field label={tr('platform.ui.settings.passwordNew')}>
+          {(a11y) => (
+            <input
+              {...a11y}
+              className="pw-input"
+              type="password"
+              autoComplete="new-password"
+              minLength={10}
+              maxLength={128}
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              required
+            />
+          )}
+        </Field>
+        <Field label={tr('platform.ui.settings.passwordConfirm')}>
+          {(a11y) => (
+            <input
+              {...a11y}
+              className="pw-input"
+              type="password"
+              autoComplete="new-password"
+              minLength={10}
+              maxLength={128}
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              required
+            />
+          )}
+        </Field>
+        {notice && <p className="pw-muted">{notice}</p>}
+        {error && (
+          <p className="pw-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="pw-form-row">
+          <Button type="submit" variant="primary" small disabled={busy}>
+            {tr('platform.ui.settings.passwordSave')}
+          </Button>
+        </div>
+      </form>
+    </section>
+  )
+}
+
+function inviteState(invite: HostInviteView): { label: string; tone: 'success' | 'warn' | 'neutral' } {
+  if (invite.revoked_at) return { label: tr('platform.ui.settings.inviteStatusRevoked'), tone: 'neutral' }
+  if (invite.used_count >= invite.max_uses)
+    return { label: tr('platform.ui.settings.inviteStatusExhausted'), tone: 'neutral' }
+  if (invite.expires_at && invite.expires_at <= new Date().toISOString())
+    return { label: tr('platform.ui.settings.inviteStatusExpired'), tone: 'warn' }
+  return { label: tr('platform.ui.settings.inviteStatusActive'), tone: 'success' }
+}
+
+function HostInvitesCard({
+  client,
+  hostKey,
+  spaces,
+}: {
+  client: Platform
+  hostKey: string
+  spaces: readonly SpaceView[]
+}) {
+  const loaded = useLoad('me', `invites:${hostKey}`, () => client.listInvites())
+  const [note, setNote] = useState('')
+  const [hostRole, setHostRole] = useState<'member' | 'admin'>('member')
+  const [spaceId, setSpaceId] = useState('')
+  const [maxUses, setMaxUses] = useState(1)
+  const [busy, setBusy] = useState(false)
+  const [createdUrl, setCreatedUrl] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const adminSpaces = spaces.filter((s) => s.role === 'owner' || s.role === 'admin')
+
+  const create = async (event: FormEvent) => {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    setCopied(false)
+    try {
+      const res = await client.createInvite({
+        host_role: hostRole,
+        ...(note.trim() ? { note: note.trim() } : {}),
+        ...(spaceId ? { space_id: spaceId, space_role: 'member' } : {}),
+        max_uses: maxUses,
+      })
+      setCreatedUrl(res.invite_url)
+      setNote('')
+      loaded.again()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const copyUrl = async () => {
+    if (!createdUrl) return
+    try {
+      await navigator.clipboard.writeText(createdUrl)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  const invites = loaded.status === 'ready' ? loaded.data.invites : []
+
+  return (
+    <section className="pw-card-block" data-pw-settings="invites">
+      <h3>{tr('platform.ui.settings.invitesTitle')}</h3>
+      <p className="pw-muted">{tr('platform.ui.settings.invitesHint')}</p>
+      <form className="pw-stack" onSubmit={(event) => void create(event)}>
+        <div className="pw-form-row">
+          <Field label={tr('platform.ui.settings.inviteNote')}>
+            {(a11y) => (
+              <input
+                {...a11y}
+                className="pw-input"
+                maxLength={120}
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            )}
+          </Field>
+          <Field label={tr('platform.ui.settings.inviteRole')}>
+            {(a11y) => (
+              <select
+                {...a11y}
+                className="pw-select"
+                value={hostRole}
+                onChange={(event) => setHostRole(event.target.value as 'member' | 'admin')}
+              >
+                <option value="member">{tr('platform.ui.settings.inviteRoleMember')}</option>
+                <option value="admin">{tr('platform.ui.settings.inviteRoleAdmin')}</option>
+              </select>
+            )}
+          </Field>
+          <Field label={tr('platform.ui.settings.inviteMaxUses')}>
+            {(a11y) => (
+              <input
+                {...a11y}
+                className="pw-input"
+                type="number"
+                min={1}
+                max={100}
+                value={maxUses}
+                onChange={(event) => setMaxUses(Math.max(1, Number(event.target.value) || 1))}
+              />
+            )}
+          </Field>
+        </div>
+        {adminSpaces.length > 0 && (
+          <Field label={tr('platform.ui.settings.inviteSpace')}>
+            {(a11y) => (
+              <select
+                {...a11y}
+                className="pw-select"
+                value={spaceId}
+                onChange={(event) => setSpaceId(event.target.value)}
+              >
+                <option value="">{tr('platform.ui.settings.inviteSpaceNone')}</option>
+                {adminSpaces.map((one) => (
+                  <option key={one.space_id} value={one.space_id}>
+                    {one.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        )}
+        <div className="pw-form-row">
+          <Button type="submit" variant="primary" small disabled={busy} data-pw-create-invite>
+            {tr('platform.ui.settings.inviteCreate')}
+          </Button>
+        </div>
+      </form>
+      {createdUrl && (
+        <div className="pw-stack" data-pw-created-invite>
+          <p className="pw-muted">{tr('platform.ui.settings.inviteOnceNotice')}</p>
+          <div className="pw-form-row">
+            <input className="pw-input" readOnly value={createdUrl} onFocus={(e) => e.target.select()} />
+            <Button type="button" small variant="default" onClick={() => void copyUrl()}>
+              {tr(copied ? 'platform.ui.settings.inviteCopied' : 'platform.ui.settings.inviteCopy')}
+            </Button>
+          </div>
+        </div>
+      )}
+      {error && (
+        <p className="pw-error" role="alert">
+          {error}
+        </p>
+      )}
+      {loaded.status === 'loading' && <Skeleton rows={2} />}
+      {loaded.status === 'ready' && invites.length === 0 && (
+        <p className="pw-muted">{tr('platform.ui.settings.inviteEmpty')}</p>
+      )}
+      {invites.length > 0 && (
+        <ul className="pw-people">
+          {invites.map((invite) => {
+            const st = inviteState(invite)
+            const active =
+              !invite.revoked_at &&
+              invite.used_count < invite.max_uses &&
+              (!invite.expires_at || invite.expires_at > new Date().toISOString())
+            return (
+              <li key={invite.invite_id} className="pw-person" data-pw-invite={invite.invite_id}>
+                <span className="pw-person-name">
+                  {invite.note ||
+                    tr(
+                      invite.host_role === 'admin'
+                        ? 'platform.ui.settings.inviteRoleAdmin'
+                        : 'platform.ui.settings.inviteRoleMember',
+                    )}
+                </span>
+                <span className="pw-muted">
+                  {tr('platform.ui.settings.inviteUsage', {
+                    used: String(invite.used_count),
+                    max: String(invite.max_uses),
+                  })}
+                </span>
+                <Chip tone={st.tone}>{st.label}</Chip>
+                {active && (
+                  <Button
+                    small
+                    variant="danger"
+                    onClick={() =>
+                      client
+                        .revokeInvite(invite.invite_id)
+                        .then(() => loaded.again())
+                        .catch((err: unknown) => setError(String(err)))
+                    }
+                  >
+                    {tr('platform.ui.settings.inviteRevoke')}
+                  </Button>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}

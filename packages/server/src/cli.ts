@@ -652,6 +652,7 @@ export async function createRuntimeFromConfig(
   const effChannelAccess = asRec(effective['channel_access'])
   const effRelay = asRec(effective['relay'])
   const effTunnel = asRec(effective['tunnel'])
+  const effPlatform = asRec(effective['platform'])
 
   // From here on every report reaches the log file and follows `COWORKER_LOG_LEVEL`.
   const workspaceRoot = process.env['COWORKER_WORKSPACE_PATH']?.trim() || process.cwd()
@@ -695,6 +696,31 @@ export async function createRuntimeFromConfig(
     config.tunnel.quickAllowedEmails = effTunnel['quick_allowed_emails']
       .map((x) => String(x).trim())
       .filter(Boolean)
+  }
+
+  if (typeof effPlatform['enabled'] === 'boolean') {
+    config.platform.enabled = effPlatform['enabled']
+  }
+  const effPlatformStorage = String(effPlatform['storage'] ?? '')
+    .trim()
+    .toLowerCase()
+  if (effPlatformStorage === 'sqlite' || effPlatformStorage === 'postgres') {
+    config.platform.storage = effPlatformStorage
+  }
+  if (typeof effPlatform['database_url'] === 'string') {
+    config.platform.databaseUrl = effPlatform['database_url'].trim()
+  }
+  if (typeof effPlatform['database_schema'] === 'string') {
+    config.platform.databaseSchema = effPlatform['database_schema'].trim()
+  }
+  if (typeof effPlatform['public_url'] === 'string') {
+    config.platform.publicUrl = effPlatform['public_url'].trim().replace(/\/+$/, '')
+  }
+  if (typeof effPlatform['host_domain'] === 'string') {
+    config.platform.hostDomain = effPlatform['host_domain'].trim()
+  }
+  if (typeof effPlatform['bootstrap_token'] === 'string') {
+    config.platform.bootstrapToken = effPlatform['bootstrap_token'].trim()
   }
 
   const effectiveLocale =
@@ -2353,6 +2379,14 @@ async function main(): Promise<void> {
       web_ui_available: Boolean(platform?.hasWebUi),
       url: platform?.hasWebUi ? '/platform-ui/' : null,
     },
+    ...(platform
+      ? {
+          platformAdmin: {
+            getSummary: () => platform.summary(),
+            issueBootstrapHandoff: () => platform.issueBootstrapHandoff(),
+          },
+        }
+      : {}),
     onWebSearchChange: updateWebSearchConfig,
     onBubbleThinkingChange,
     // Served once by GET /api/bootstrap/reconnect so the console that finished

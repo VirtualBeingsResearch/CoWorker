@@ -10,6 +10,7 @@ import {
   DEVICE_KINDS,
   DOMAIN_PATTERN,
   HANDLE_PATTERN,
+  HOST_ROLES,
   LOCAL_DOMAIN,
   handleFromName,
   type AccountDeviceRecord,
@@ -17,9 +18,16 @@ import {
   type AccountKind,
   type AccountRecord,
   type DeviceKind,
+  type HostRole,
 } from '../account.js'
 import { isPlatformError, PlatformError } from '../errors.js'
 import { newAccountId, newDeviceId, newIdentityId } from '../ids.js'
+import {
+  LOCAL_PASSWORD_ISSUER,
+  dummyPasswordHash,
+  hashPassword,
+  verifyPassword,
+} from './password.js'
 
 export interface AccountStore {
   getAccount(accountId: string): Promise<AccountRecord | undefined>
@@ -134,6 +142,7 @@ export interface CreateAccountInput {
   kind: AccountKind
   display_name: string
   avatar_url?: string | null
+  host_role?: HostRole
 }
 
 /** An identity an external provider just vouched for. */
@@ -204,6 +213,9 @@ export class AccountService {
     if (!input.display_name.trim()) throw PlatformError.invalid('display_name', 'required')
     if (await this.store.findAccountByHandle(input.handle, input.home_domain))
       throw PlatformError.invalid('handle', 'handle_taken')
+    const hostRole: HostRole = input.host_role ?? 'member'
+    if (!HOST_ROLES.includes(hostRole))
+      throw PlatformError.invalid('host_role', 'invalid_host_role')
     const now = this.now().toISOString()
     const account: AccountRecord = {
       account_id: newAccountId(),
@@ -214,6 +226,7 @@ export class AccountService {
       display_name: input.display_name.trim(),
       avatar_url: input.avatar_url ?? null,
       status: 'active',
+      host_role: hostRole,
       merged_into_id: null,
       created_at: now,
       updated_at: now,
@@ -253,6 +266,98 @@ export class AccountService {
       if ((await this.store.getAccount(accountId))?.kind === 'human') return true
     }
     return false
+  }
+
+  /** Finds an account by `(handle, home_domain)`, or `undefined`. */
+  findAccountByHandle(handle: string, homeDomain: string): Promise<AccountRecord | undefined> {
+    return this.store.findAccountByHandle(handle, homeDomain)
+  }
+
+  /** Counts active accounts hosted on this node, split by total and human accounts. */
+  async countNodeAccounts(imNodeId: string): Promise<{ total: number; human: number }> {
+    const ids = await this.store.listAccountIds(imNodeId)
+    let human = 0
+    for (const accountId of ids) {
+      if ((await this.store.getAccount(accountId))?.kind === 'human') human += 1
+    }
+    return { total: ids.length, human }
+  }
+
+  /** Sets or replaces the local password credential for an active account. */
+  async setLocalPassword(accountId: string, password: string): Promise<AccountIdentityRecord> {
+    const account = await this.requireActive(accountId)
+    const credential_hash = await hashPassword(password)
+    const existing = await this.store.findIdentity(LOCAL_PASSWORD_ISSUER, account.account_id)
+    const record: AccountIdentityRecord = {
+      identity_id: existing?.identity_id ?? newIdentityId(),
+      account_id: account.account_id,
+      issuer: LOCAL_PASSWORD_ISSUER,
+      subject: account.account_id,
+      credential_hash,
+      verified_email: existing?.verified_email ?? null,
+      email_verified: existing?.email_verified ?? false,
+      created_at: existing?.created_at ?? this.now().toISOString(),
+    }
+    await this.store.putIdentity(record)
+    return record
+  }
+
+  /** Whether an account currently has a local password configured. */
+  async hasLocalPassword(accountId: string): Promise<boolean> {
+    const identity = await this.store.findIdentity(LOCAL_PASSWORD_ISSUER, accountId)
+    return Boolean(identity?.credential_hash)
+  }
+
+  /**
+   * Verifies a local password for a handle (accepting `alice`, `@alice`, or `@alice@domain`).
+   * Always runs scrypt even when the account does not exist so timing does not leak existence.
+   */
+  async verifyLocalPassword(
+    handleOrAddress: string,
+    homeDomain: string,
+    password: string,
+  ): Promise<AccountRecord | null> {
+    const raw = handleOrAddress.trim().toLowerCase().replace(/^@/, '')
+    let handle = raw
+    let domain = homeDomain
+    const at = raw.indexOf('@')
+    if (at >= 0) {
+      handle = raw.slice(0, at)
+      const specified = raw.slice(at + 1)
+      if (specified && specified.toLowerCase() !== homeDomain.toLowerCase()) {
+        await verifyPassword(password, await dummyPasswordHash())
+        return null
+      }
+      domain = homeDomain
+    }
+    const account = HANDLE_PATTERN.test(handle)
+      ? await this.store.findAccountByHandle(handle, domain)
+      : undefined
+    if (!account || account.status !== 'active' || account.kind !== 'human') {
+      await verifyPassword(password, await dummyPasswordHash())
+      return null
+    }
+    const identity = await this.store.findIdentity(LOCAL_PASSWORD_ISSUER, account.account_id)
+    if (!identity?.credential_hash) {
+      await verifyPassword(password, await dummyPasswordHash())
+      return null
+    }
+    const ok = await verifyPassword(password, identity.credential_hash)
+    return ok ? account : null
+  }
+
+  /** Updates an account's host-level governance role. */
+  async setHostRole(accountId: string, role: HostRole): Promise<AccountRecord> {
+    if (!HOST_ROLES.includes(role)) throw PlatformError.invalid('host_role', 'invalid_host_role')
+    const account = await this.requireActive(accountId)
+    if ((account.host_role ?? 'member') === role) return account
+    const updated: AccountRecord = {
+      ...account,
+      host_role: role,
+      updated_at: this.now().toISOString(),
+    }
+    await this.store.putAccount(updated)
+    return updated
   }
 
   /**

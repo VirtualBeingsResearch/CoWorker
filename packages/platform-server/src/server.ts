@@ -92,14 +92,14 @@ async function openStore(config: ServerConfig): Promise<PlatformStore> {
 }
 
 /** What is opened, before anything listens. Closed by `stop`, in the order it was opened. */
-interface Opened {
+export interface OpenedHost {
   store: PlatformStore
   im: ImRuntime
   platform: PublicPlatform
   stop(): Promise<void>
 }
 
-async function openHost(config: ServerConfig): Promise<Opened> {
+export async function openHost(config: ServerConfig): Promise<OpenedHost> {
   const store = await openStore(config)
   let im: ImRuntime | undefined
   let node: NodeSpaces | undefined
@@ -155,6 +155,7 @@ async function openHost(config: ServerConfig): Promise<Opened> {
       ...(Object.keys(outbound).length ? { outbound } : {}),
       openSpace: node.openSpace,
       governSpace: node.governSpace,
+      addLocalMember: node.addLocalMember,
       listSpaces: node.listSpaces,
       // What was said in the node's chats is the node's own: read from its rooms as the account
       // asking sees a chat, and said to them as that account.

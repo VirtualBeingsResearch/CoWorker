@@ -49,6 +49,17 @@ export interface OpenPlatformOptions {
   capabilities: HostCapabilities
   /** The domain this host is the authority under, as every Space's configuration records it. */
   hostDomain: string
+  /** Public origin of this host (e.g. `https://team.example.com`) for generating invite links. */
+  origin?: string
+  /** Adds another local account hosted on this node to a Space. */
+  addLocalMember?: (
+    spaceId: string,
+    inviterAccountId: string,
+    memberAccountId: string,
+    role?: 'admin' | 'member',
+  ) => Promise<void>
+  /** CoWorker's own account ID on an embedded CoWorker host, for one-click Space onboarding. */
+  coworkerAccountId?: string
   /** Seals what is kept sealed — webhook secrets, signing keys. At least 32 bytes. */
   sealingKey: Uint8Array
   /**
@@ -272,6 +283,11 @@ export async function openPlatform(options: OpenPlatformOptions): Promise<Platfo
     actions,
     capabilities,
     hostDomain: options.hostDomain,
+    ...(options.origin ? { origin: options.origin } : {}),
+    invites: store.repos.hostInvites,
+    ...(options.addLocalMember ? { addLocalMember: options.addLocalMember } : {}),
+    ...(options.coworkerAccountId ? { coworkerAccountId: options.coworkerAccountId } : {}),
+    now,
     ready,
     migrations,
     ...(options.listSpaces ? { listSpaces: options.listSpaces } : {}),

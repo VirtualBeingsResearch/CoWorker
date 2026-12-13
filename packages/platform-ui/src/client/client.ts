@@ -13,6 +13,7 @@ import type {
   ChatPageView,
   EdgeView,
   HostCapabilities,
+  HostInviteView,
   ImportStatusView,
   InboxPageView,
   MeView,
@@ -179,6 +180,36 @@ export class PlatformClient {
     return this.call('POST', `/me/devices/${encodeURIComponent(deviceId)}/revoke`)
   }
 
+  /** Sets or replaces the current account's local sign-in password. */
+  setPassword(input: {
+    current_password?: string
+    new_password: string
+  }): Promise<{ ok: boolean; has_local_password: boolean }> {
+    return this.call('POST', '/me/password', { json: input })
+  }
+
+  /** Lists host invitations (host admins only). */
+  listInvites(): Promise<{ invites: HostInviteView[] }> {
+    return this.call('GET', '/host-admin/invites')
+  }
+
+  /** Creates a one-time or limited-use invitation link (host admins only). */
+  createInvite(input: {
+    host_role?: 'admin' | 'member'
+    note?: string
+    space_id?: string
+    space_role?: 'admin' | 'member'
+    max_uses?: number
+    expires_in_hours?: number
+  }): Promise<{ invite: HostInviteView; invite_url: string }> {
+    return this.call('POST', '/host-admin/invites', { json: input })
+  }
+
+  /** Revokes an existing host invitation (host admins only). */
+  revokeInvite(inviteId: string): Promise<{ invite: HostInviteView }> {
+    return this.call('DELETE', `/host-admin/invites/${encodeURIComponent(inviteId)}`)
+  }
+
   capabilities(): Promise<HostCapabilities> {
     return this.call('GET', '/host/capabilities').then(
       (answer) => (answer as { capabilities: HostCapabilities }).capabilities,
@@ -275,7 +306,8 @@ export class PlatformClient {
     name: string
     members_visible?: boolean
     modules?: string[]
-  }): Promise<{ space: SpaceView }> {
+    invite_coworker?: boolean
+  }): Promise<{ space: SpaceView; coworker_invited?: boolean }> {
     return this.call('POST', '/spaces', { json: input })
   }
 
