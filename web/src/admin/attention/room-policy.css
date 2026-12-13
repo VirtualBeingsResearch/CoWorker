@@ -32,25 +32,32 @@
 
 .attention-rooms-page .im-focus-field {
   display: grid;
+  flex: 1 1 auto;
   gap: 6px;
   min-width: 0;
   color: var(--cw-alias-muted);
   font-size: 12px;
 }
 
-.attention-rooms-page .im-focus-field > input {
+.attention-rooms-page .im-focus-field > span {
+  color: var(--cw-alias-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.attention-rooms-page .im-focus-field > [data-cw-field] {
   width: 100%;
+  min-height: 38px;
 }
 
 .attention-rooms-page .im-focus-edit {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: flex-end;
+  gap: 10px;
   min-width: 0;
 }
 
-.attention-rooms-page .im-focus-edit > p {
+.attention-rooms-page .im-focus-note {
   margin: 0;
   color: var(--cw-alias-muted);
   font-size: 12px;
@@ -59,6 +66,7 @@
 
 .attention-rooms-page .im-focus-edit > [data-cw-button] {
   flex: 0 0 auto;
+  min-height: 38px;
 }
 
 .attention-rooms-page .im-badges {

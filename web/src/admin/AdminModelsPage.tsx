@@ -132,7 +132,10 @@ function MainModelSettings() {
       <div className="hub-model-switch">
         <Select aria-label={t('选择 Provider')} value={switchTo.provider} onChange={provider => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, provider }); }} options={[{ value: '', label: t('选择 Provider') }, ...providerOptions(draft.providers)]} />
         <EditableCombobox id="switch-model-input" value={switchTo.model_id} options={switchModels.map((modelId: string) => ({ value: modelId }))} onChange={next => { setActionMessage(''); setSwitchError(''); setSwitchDraft({ ...switchTo, model_id: next }); }} placeholder={t('模型 ID（留空使用默认）')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />
-        <Select aria-label={t('主线思考强度')} value={draft.thinking_effort || ''} onChange={effort => set('thinking_effort', effort)} options={thinkingEffortOptions()} />
+        <label className="hub-model-effort-inline">
+          <span>{t('思考强度')}</span>
+          <Select aria-label={t('主线思考强度')} value={draft.thinking_effort || ''} onChange={effort => set('thinking_effort', effort)} options={thinkingEffortOptions()} />
+        </label>
         <Button variant="primary" disabled={!switchTo.provider || switching} onClick={() => void switchModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
       </div>
       <p className="hub-field-hint">{t('空值沿用 Provider 默认；none 关闭思考，其余档位按 Provider 原生能力映射')}</p>
@@ -150,8 +153,11 @@ function MainModelSettings() {
           modelHint={t('留空跟随主线模型')}
         />
         <div className="hub-model-toggles">
-          <label className="hub-model-toggle"><Switch className="switch" checked={draft.summary.thinking} onChange={e => set('summary.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch><span>{t('思考强度')}</span></label>
-          <Select aria-label={t('思考强度')} value={draft.summary.thinking_effort || ''} onChange={effort => set('summary.thinking_effort', effort)} options={thinkingEffortOptions()} />
+          <Switch checked={draft.summary.thinking} onChange={e => set('summary.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch>
+          <label className="hub-model-effort">
+            <span>{t('思考强度')}</span>
+            <Select aria-label={t('思考强度')} value={draft.summary.thinking_effort || ''} onChange={effort => set('summary.thinking_effort', effort)} options={thinkingEffortOptions()} />
+          </label>
         </div>
       </Panel>
       <Panel title="视觉理解" note="为文本主模型提供图片分析能力。">
@@ -160,12 +166,15 @@ function MainModelSettings() {
           onProvider={provider => set('vision.provider', provider)}
           providerOptionsList={[{ value: '', label: t('关闭') }, ...providerOptions(draft.providers)]}
           providerHint={t('留空时关闭视觉分析')}
-          modelControl={<EditableCombobox id="vision-model-input" value={draft.vision.model} options={visionModelOptions} onChange={next => set('vision.model', next)} placeholder={t('选择推荐模型或输入模型 ID')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />}
+          modelControl={<EditableCombobox id="vision-model-input" value={draft.vision.model} options={visionModelOptions} onChange={next => set('vision.model', next)} placeholder={t('选择推荐模型或输入模型 ID')} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} disabled={!draft.vision.provider} />}
           modelHint={t('视觉分析使用该模型')}
         />
         <div className="hub-model-toggles">
-          <label className="hub-model-toggle"><Switch className="switch" checked={draft.vision.thinking} onChange={e => set('vision.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch><span>{t('思考强度')}</span></label>
-          <Select aria-label={t('思考强度')} value={draft.vision.thinking_effort || ''} onChange={effort => set('vision.thinking_effort', effort)} options={thinkingEffortOptions()} />
+          <Switch checked={draft.vision.thinking} disabled={!draft.vision.provider} onChange={e => set('vision.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch>
+          <label className="hub-model-effort">
+            <span>{t('思考强度')}</span>
+            <Select aria-label={t('思考强度')} value={draft.vision.thinking_effort || ''} onChange={effort => set('vision.thinking_effort', effort)} options={thinkingEffortOptions()} disabled={!draft.vision.provider} />
+          </label>
         </div>
       </Panel>
     </div>
@@ -179,7 +188,7 @@ function MainModelSettings() {
           modelControl={<EditableCombobox id="mem0-model-input" value={draft.mem0.model} options={mem0ModelOptions} onChange={next => set('mem0.model', next)} placeholder={draft.active.model} emptyMessage={t('当前 Provider 暂无模型目录，可直接输入模型 ID')} toggleLabel={t('展开模型目录')} />}
           modelHint={t('留空跟随主线模型')}
         />
-        <label className="hub-model-toggle"><Switch className="switch" checked={draft.mem0.thinking} onChange={e => set('mem0.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch></label>
+        <Switch checked={draft.mem0.thinking} onChange={e => set('mem0.thinking', e.target.checked)}>{t('启用 Thinking')}</Switch>
       </Panel>
       <Panel title="失败降级链" note="每行填写 provider 或 provider/model，按从上到下的顺序依次接管。">
         <LineNumberTextarea className="code-area short" wrapperClassName="hub-model-fallbacks" aria-label={t('失败降级链')} value={fallbackText} onChange={e => { const text = e.target.value; setFallbackEdits(text); set('fallbacks', text.split('\n').map(x => x.trim()).filter(Boolean)); }} />
@@ -414,16 +423,18 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
         <Button variant="primary" disabled={switching} onClick={() => void switchSpriteModel()}>{switching ? t('正在切换…') : t('切换模型')}</Button>
       </div>
       <div className="hub-model-toggles">
-        <label className="hub-model-toggle"><span>{t('精灵思考强度')}</span></label>
-        <Select
-          aria-label={t('选择思考强度')}
-          value={effort}
-          onChange={next => { setMessage(''); setError(''); setEffort(next); }}
-          options={[
-            { value: '', label: hostEffort ? t('跟随主线（{{effort}}）', { effort: hostEffort }) : t('跟随主线') },
-            ...thinkingEffortOptions().filter(option => option.value),
-          ]}
-        />
+        <label className="hub-model-effort">
+          <span>{t('精灵思考强度')}</span>
+          <Select
+            aria-label={t('选择思考强度')}
+            value={effort}
+            onChange={next => { setMessage(''); setError(''); setEffort(next); }}
+            options={[
+              { value: '', label: hostEffort ? t('跟随主线（{{effort}}）', { effort: hostEffort }) : t('跟随主线') },
+              ...thinkingEffortOptions().filter(option => option.value),
+            ]}
+          />
+        </label>
         <Button variant="primary" disabled={saving} onClick={() => void saveThinkingEffort()}>{saving ? t('正在保存…') : t('保存思考强度')}</Button>
       </div>
       <p className="hub-field-hint">{t('留空跟随主线；none 关闭思考，其余档位按 Provider 原生能力映射')}</p>

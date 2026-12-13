@@ -127,11 +127,11 @@ test('hub navigation, command palette, and scoped maintenance work with fixture 
     assert.equal(await sidebar.getByRole('link').count(), 0);
     await settingsSearch.fill('');
     await sidebar.getByRole('link', { name: '服务商与定价' }).click();
-    await page.waitForURL('**/admin?section=settings&group=llm#model-pricing');
+    await page.waitForURL('**/admin?section=settings&group=llm');
     await page.goBack();
     await page.waitForURL('**/admin?section=settings&group=i18n');
     await page.goForward();
-    await page.waitForURL('**/admin?section=settings&group=llm#model-pricing');
+    await page.waitForURL('**/admin?section=settings&group=llm');
     const budget = page.locator('input[type="number"]').first();
     await budget.fill('2048');
     await page.getByText('有未保存修改', { exact: true }).waitFor();
@@ -141,7 +141,7 @@ test('hub navigation, command palette, and scoped maintenance work with fixture 
     };
     page.once('dialog', onConfirm);
     await page.evaluate(() => history.back());
-    await page.waitForURL('**/admin?section=settings&group=llm#model-pricing');
+    await page.waitForURL('**/admin?section=settings&group=llm');
     assert.equal(await budget.inputValue(), '2048');
     await page.getByRole('button', { name: '放弃本组修改' }).click();
 

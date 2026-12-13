@@ -57,6 +57,16 @@
 .hub-tree-copy { min-width: 0; }
 .hub-tree-copy b { display: block; color: var(--cw-alias-text); font-size: 13px; font-weight: 500; line-height: 1.45; }
 .hub-tree-copy small { display: block; margin-top: 6px; color: var(--cw-alias-muted); font-size: 12px; line-height: 1.45; }
+.hub-tree-copy .hub-tree-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 6px 0 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .hub-tree-detail { padding: 0 16px 14px 50px; }
 .hub-tree-detail > p { margin: 0; color: var(--cw-alias-text); font-size: 12px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hub-tree-children { display: grid; gap: 8px; margin-top: 10px; padding-left: var(--indent, 0); }

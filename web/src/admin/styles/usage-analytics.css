@@ -54,24 +54,26 @@
 
 .usage-filter-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
   min-height: 44px;
-  padding: 0 20px;
+  min-width: 0;
+  padding: 8px 20px;
+  overflow: hidden;
   border: var(--cw-hairline-width) solid var(--hub-line);
   border-radius: var(--cw-radius-md);
   background: var(--hub-inset);
 }
 
-.usage-scope-filter { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.usage-scope-filter { display: flex; flex: 1 1 auto; align-items: center; gap: 12px; min-width: 0; }
 .usage-scope-filter > span { flex: 0 0 auto; color: var(--cw-alias-muted); font-size: 12px; white-space: nowrap; }
 .usage-scope-filter > div {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 2px;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: visible;
 }
 .usage-scope-filter > div::-webkit-scrollbar { display: none; }
 .usage-filter-bar .usage-scope-filter button {
@@ -98,7 +100,7 @@
   font-weight: 500;
 }
 
-.usage-filter-meta { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--cw-alias-muted); font-size: 12px; white-space: nowrap; }
+.usage-filter-meta { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin-left: auto; color: var(--cw-alias-muted); font-size: 12px; white-space: nowrap; }
 .usage-filter-meta b { color: var(--cw-alias-text); font: 500 12px var(--admin-data); font-variant-numeric: tabular-nums; }
 .usage-filter-range { display: inline-flex; align-items: center; gap: 5px; }
 .usage-filter-sep { color: color-mix(in srgb, var(--cw-alias-muted) 55%, transparent); }
@@ -274,7 +276,6 @@
   padding: 12px 14px 6px;
   border-radius: var(--cw-radius-md);
   background: var(--hub-inset);
-  scrollbar-width: thin;
 }
 .usage-analytics-page .usage-trend-chart article { display: grid; grid-template-rows: 18px 110px 22px; align-items: end; min-width: 0; height: 150px; }
 .usage-trend-column { position: relative; display: flex; grid-row: 2; align-items: end; justify-content: center; height: 110px; }
@@ -296,7 +297,7 @@
 .usage-trend-chart article > span { grid-row: 3; overflow: hidden; color: var(--cw-alias-muted); font: 11px var(--admin-data); font-variant-numeric: tabular-nums; text-align: center; text-overflow: clip; white-space: nowrap; }
 
 /* Intraday variant of the trend card (today window). */
-.usage-intraday-scroll { overflow-x: auto; padding: 12px 14px 6px; border-radius: var(--cw-radius-md); background: var(--hub-inset); scrollbar-width: thin; }
+.usage-intraday-scroll { overflow-x: auto; padding: 12px 14px 6px; border-radius: var(--cw-radius-md); background: var(--hub-inset); }
 .usage-intraday-stage { position: relative; min-width: 520px; height: 142px; }
 .usage-intraday-stage > svg { position: absolute; z-index: 2; top: 18px; left: 0; width: 100%; height: 100px; overflow: visible; pointer-events: none; }
 .usage-intraday-stage > svg polyline { fill: none; stroke: var(--hub-warning-dot); stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; vector-effect: non-scaling-stroke; }

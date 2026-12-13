@@ -37,7 +37,8 @@
   block-size: 14px;
   border-radius: 50%;
   corner-shape: round;
-  background: currentColor;
+  /* The knob stays legible on both the neutral track and the accent fill. */
+  background: var(--cw-alias-action-text);
 }
 
 .input:checked + .track {

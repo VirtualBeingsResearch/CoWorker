@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { CommandPalette } from '@coworker/ui/patterns';
 import { Button, SearchField } from '@coworker/ui/primitives';
-import { Activity, BarChart3, Brain, ChevronLeft, ChevronRight, Fingerprint, HeartPulse, LogOut, Network, Search, Settings2, Sparkles } from 'lucide-react';
+import { Activity, BarChart3, Brain, ChevronLeft, ChevronRight, FileCog, Fingerprint, HeartPulse, LogOut, Network, Search, Settings2, Sparkles, Users } from 'lucide-react';
 import { LanguageSwitch, t, tr } from '../i18n/admin';
 import { ThemeCycleButton } from '../theme/ThemeSwitch';
 import {
@@ -38,6 +38,7 @@ const PRIMARY = [
 ] as const;
 
 const SECONDARY: readonly Section[] = ['identity', 'content', 'people'];
+const SECONDARY_ICONS: Partial<Record<Section, typeof Activity>> = { identity: Fingerprint, content: FileCog, people: Users };
 
 function followLink(event: MouseEvent<HTMLAnchorElement>, navigate: (href: string) => void) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -70,7 +71,7 @@ export function AdminShell({ name, language, lifeState, section, href, platformU
   const lifeLabel = lifeState === 'resting' ? tr('web.hub.idle') : t(lifeState === 'live' ? '生命信号在线' : lifeState === 'paused' ? '已暂停响应' : lifeState === 'degraded' ? '请求异常退避中' : '等待生命信号');
   const crumbs = pageCrumbs(section, params);
   const secondaryLink = (id: Section) => {
-    const ItemIcon = PRIMARY.find(([sectionId]) => sectionId === id)?.[2];
+    const ItemIcon = PRIMARY.find(([sectionId]) => sectionId === id)?.[2] ?? SECONDARY_ICONS[id];
     const selected = section === id;
     return <a className={`workspace-section-link${selected ? ' active' : ''}`} href={sectionHref(id)} onClick={event => onSectionLinkClick(event, id)} aria-current={selected ? 'page' : undefined} key={id}>
       {ItemIcon ? <ItemIcon size={16} /> : null}<span>{tr(SECTION_LABEL_KEY[id] || 'web.hub.title')}</span>

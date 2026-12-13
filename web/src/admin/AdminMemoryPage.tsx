@@ -244,19 +244,17 @@ function MemoryTreeNode({ node, depth = 0 }: { node: Json; depth?: number }) {
     Number.isFinite(tokenEstimate) ? `${tokenEstimate.toLocaleString()} token` : '',
     Number.isFinite(tokenEstimate) ? (node.token_count_source === 'exact' ? t('精确摘要计数') : t('估算摘要计数')) : '',
   ].filter(Boolean).join(' · ');
-  return <details className="hub-tree-node" open={depth === 0} style={{ '--indent': Math.min(depth, 3) * 14 + 'px' } as React.CSSProperties}>
+  return <details className="hub-tree-node" style={{ '--indent': Math.min(depth, 3) * 14 + 'px' } as React.CSSProperties}>
     <summary>
       <span className="hub-tree-level">L{Number.isFinite(level) && level > 0 ? level : 1}</span>
       <span className="hub-tree-copy">
         <b>{memorySpan(node.t_start, node.t_end)}</b>
         {meta && <small>{meta}</small>}
+        {node.summary && <p className="hub-tree-preview">{node.summary}</p>}
       </span>
       <span className="hub-pill" data-tone={node.raw_available ? 'success' : 'neutral'}><i aria-hidden="true" />{node.raw_available ? t('原文可达') : t('仅摘要')}</span>
     </summary>
-    <div className="hub-tree-detail">
-      {node.summary && <p>{node.summary}</p>}
-      {children.length > 0 && <div className="hub-tree-children">{children.map((child: Json, childIndex: number) => <MemoryTreeNode node={child} depth={depth + 1} key={child.t_start + '-' + child.level + '-' + childIndex} />)}</div>}
-    </div>
+    {children.length > 0 && <div className="hub-tree-detail"><div className="hub-tree-children">{children.map((child: Json, childIndex: number) => <MemoryTreeNode node={child} depth={depth + 1} key={child.t_start + '-' + child.level + '-' + childIndex} />)}</div></div>}
   </details>;
 }
 

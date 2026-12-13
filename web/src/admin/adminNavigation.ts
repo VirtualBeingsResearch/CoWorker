@@ -194,7 +194,6 @@ export function settingsItemHref(item: SettingsNavItem, location = window.locati
   const url = new URL(sectionHref(item.section, location), 'http://hub.local');
   if (item.runtimeTab) url.searchParams.set('runtime_tab', item.runtimeTab);
   else if (item.group) url.searchParams.set('group', item.group);
-  if (item.group === 'llm') url.hash = 'model-pricing';
   return `${url.pathname}${url.search}${url.hash}`;
 }
 

@@ -59,7 +59,6 @@
   border-right: var(--cw-hairline-width) solid var(--hub-line);
   color: var(--cw-alias-text);
   background: var(--cw-alias-side);
-  scrollbar-width: thin;
 }
 
 .admin-sidebar::after { display: none; }
@@ -559,7 +558,8 @@
 .admin-content.layout-settings > * { width: 100%; max-width: 1360px; margin-inline: auto; }
 .admin-content.layout-split { display: flex; flex-direction: column; padding: 0; }
 
-.page-stack { display: grid; gap: var(--hub-gap); }
+.page-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hub-gap); }
+.page-stack > * { min-width: 0; }
 
 /* ── Cards, sections and controls ────────────────────────────────────────── */
 
@@ -716,6 +716,23 @@
 }
 
 /* ── Mobile: keep the bottom rail, drop the side column chrome ───────────── */
+
+/* Below the design's 2000px canvas the same type scale reads a step large;
+   tighten the chrome and the dense content without changing the 2000px frame. */
+@media (max-width: 1800px) {
+  .topbar-heading h1,
+  .topbar-crumb { font-size: 15px; }
+  .workspace-section-link span,
+  .settings-sidebar-group .workspace-section-link span { font-size: 13px; }
+  .hub-tab { font-size: 13px; }
+  .hub-section-title h2,
+  .hub-usage-head h2,
+  .admin-shell [data-cw-settings-section] h2,
+  .admin-shell .admin-panel > header h2 { font-size: 15px; }
+  .hub-tree-copy b { font-size: 12.5px; }
+  .hub-tree-copy .hub-tree-preview,
+  .hub-message-content { font-size: 12.5px; }
+}
 
 @media (max-width: 1120px) {
   .admin-shell { --hub-sidebar-width: 240px; --hub-gutter: 28px; }

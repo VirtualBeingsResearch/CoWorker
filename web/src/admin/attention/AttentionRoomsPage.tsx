@@ -22,7 +22,7 @@ import { formatDateTime } from '../../lib/dateTime'
 import { t, useAdminI18n } from '../../i18n/admin'
 import { Empty, Loading, api, useLoad, useUrlTab } from '../primitives'
 import { DataTable, InspectorHeader } from '@coworker/ui/patterns'
-import { Button, Modal, Select } from '@coworker/ui/primitives'
+import { Button, Input, Modal, Select } from '@coworker/ui/primitives'
 import { HubTabs, usePageChrome } from '../pageChrome'
 import {
   addPeer,
@@ -1407,16 +1407,15 @@ function AttentionPolicyView({
             <b>{Object.keys(locks).length}</b>
           </span>
         </div>
-        <label className="im-focus-field">
-          <span>{t('活跃焦点')}</span>
-          <input
-            value={focusDraft}
-            onChange={(event) => setFocusDraft(event.target.value)}
-            placeholder={t('添加焦点')}
-          />
-        </label>
         <div className="im-focus-edit">
-          <p>{t('焦点只更新注意力策略，不修改房间内容。')}</p>
+          <label className="im-focus-field">
+            <span>{t('活跃焦点')}</span>
+            <Input
+              value={focusDraft}
+              onChange={(event) => setFocusDraft(event.target.value)}
+              placeholder={t('添加焦点')}
+            />
+          </label>
           <Button
             size="sm"
             type="button"
@@ -1426,6 +1425,7 @@ function AttentionPolicyView({
             {t('保存焦点')}
           </Button>
         </div>
+        <p className="im-focus-note">{t('焦点只更新注意力策略，不修改房间内容。')}</p>
         {focus.length > 0 && (
           <div className="im-badges">
             {focus.map((item) => (

@@ -150,7 +150,7 @@
 .hub-usage-metrics small a { color: var(--cw-alias-accent); text-decoration: none; }
 .hub-usage-metrics .currency-cost-summary { margin-top: 2px; color: var(--cw-alias-text); font: 500 24px/1.35 var(--font-display); }
 .hub-usage-metrics .currency-cost-summary > span { color: inherit; font: inherit; }
-.hub-usage-metrics .currency-cost-summary.empty { min-height: 0; padding: 0; border: 0; background: transparent; }
+.hub-usage-metrics .currency-cost-summary.is-empty { min-height: 0; padding: 0; border: 0; background: transparent; }
 
 .hub-usage-notice { display: flex; align-items: center; gap: 7px; margin: -8px 0 0; color: var(--cw-alias-muted); font-size: 12px; }
 
