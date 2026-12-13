@@ -481,7 +481,7 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
         </label>
         <Button variant="primary" disabled={saving} onClick={() => void saveThinkingEffort()}>{saving ? t('正在保存…') : t('保存思考强度')}</Button>
       </div>
-      <p className="hub-field-hint">{t('留空跟随主线；none 关闭思考，其余档位按 Provider 原生能力映射')}</p>
+      <p className="hub-field-hint">{t('留空跟随主线；选择关闭思考即停止思考，其余档位按 Provider 原生能力映射')}</p>
       {(error || catalog.error) && <div className="notice error" role="alert"><TriangleAlert size={16} /><span>{error || catalog.error}</span></div>}
       {message && <div className="notice success" role="status"><Check size={16} /><span>{message}</span></div>}
     </Panel>

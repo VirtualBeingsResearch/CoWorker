@@ -22,6 +22,18 @@ export const FALLBACK_PROVIDER_TYPES: Json[] = ['openai', 'anthropic', 'deepseek
 
 const THINKING_EFFORT_OPTIONS = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
+// The API keeps the provider-native enum values; the menu speaks the UI language.
+const THINKING_EFFORT_LABELS: Record<string, string> = {
+  '': 'Provider 默认',
+  none: '关闭思考',
+  minimal: '极低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+  max: '最高',
+};
+
 const PROVIDER_DEFAULT_MODELS: Record<string, string> = {
   anthropic: 'claude-sonnet-5-5', openai: 'gpt-6.1-sol', deepseek: 'deepseek-flash',
   qwen: 'qwen3.8-max', zhipu: 'glm-5.3', minimax: 'MiniMax-M3', 'opencode-go': 'deepseek-v4.1-flash',
@@ -30,7 +42,10 @@ const PROVIDER_DEFAULT_MODELS: Record<string, string> = {
 // Locale names stay in their own language in both UI locales.
 export const LOCALE_OPTIONS: SelectOption[] = [{ value: 'zh-CN', label: '简体中文 (zh-CN)' }, { value: 'en', label: 'English (en)' }];
 
-export const thinkingEffortOptions = (): SelectOption[] => THINKING_EFFORT_OPTIONS.map(level => ({ value: level, label: level || t('Provider 默认') }));
+export const thinkingEffortOptions = (): SelectOption[] => THINKING_EFFORT_OPTIONS.map(level => ({
+  value: level,
+  label: t(THINKING_EFFORT_LABELS[level] || level),
+}));
 
 export const providerOptions = (names: string[]): SelectOption[] => names.map(name => ({ value: name, label: name }));
 
