@@ -2348,6 +2348,11 @@ async function main(): Promise<void> {
     triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
     getTunnelUrl: () => tunnelManager.url,
+    platformPortal: {
+      enabled: Boolean(platform),
+      web_ui_available: Boolean(platform?.hasWebUi),
+      url: platform?.hasWebUi ? '/platform-ui/' : null,
+    },
     onWebSearchChange: updateWebSearchConfig,
     onBubbleThinkingChange,
     // Served once by GET /api/bootstrap/reconnect so the console that finished

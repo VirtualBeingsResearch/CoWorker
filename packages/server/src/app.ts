@@ -142,6 +142,24 @@ class LruIdSet {
   }
 }
 
+/** Public portal availability for the built-in collaboration platform. */
+export interface PlatformPortalInfo {
+  enabled: boolean
+  web_ui_available: boolean
+  url: string | null
+}
+
+function normalizePlatformPortal(raw?: PlatformPortalInfo): PlatformPortalInfo {
+  const enabled = Boolean(raw?.enabled)
+  const webUiAvailable = enabled && Boolean(raw?.web_ui_available)
+  const url = webUiAvailable && raw?.url?.trim() ? raw.url.trim() : null
+  return {
+    enabled,
+    web_ui_available: webUiAvailable,
+    url,
+  }
+}
+
 export interface ServerAppOptions {
   config: RuntimeConfig
   inheritedConfig?: RuntimeConfig
@@ -184,6 +202,7 @@ export interface ServerAppOptions {
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
   im?: ImRuntime
+  platformPortal?: PlatformPortalInfo
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
@@ -297,6 +316,7 @@ export function createApp(options: ServerAppOptions): Hono {
   const app = new Hono()
   const desktopDedup = new LruIdSet(DESKTOP_DEDUP_LIMIT)
   const reconnectProof = options.bootstrapReconnectProof ?? ''
+  const platformPortal = normalizePlatformPortal(options.platformPortal)
   let profileReadmeLastRemindedAt: number | null = null
 
   // Until the first model connection is configured, every route outside the setup
@@ -415,6 +435,7 @@ export function createApp(options: ServerAppOptions): Hono {
           setup_mode: s.setup_mode,
           communication_token_configured: true,
           authenticated: false,
+          platform: platformPortal,
         })
       }
       const displayName =
@@ -431,6 +452,7 @@ export function createApp(options: ServerAppOptions): Hono {
         error_state: s.error_state ?? null,
         communication_token_configured: true,
         authenticated: true,
+        platform: platformPortal,
         ...(displayName ? { identity: { name: displayName } } : {}),
         providers: runtime.brain.listProviders(),
         model_config: modelConfigPayload(),
@@ -450,6 +472,7 @@ export function createApp(options: ServerAppOptions): Hono {
       node_id: options.im?.publicIdentity.node_id,
       setup_mode: s.setup_mode,
       error_state: s.error_state ?? null,
+      platform: platformPortal,
       ...(displayName ? { identity: { name: displayName } } : {}),
       providers: runtime.brain.listProviders(),
       model_config: modelConfigPayload(),
@@ -2042,6 +2065,7 @@ export function createApp(options: ServerAppOptions): Hono {
       relayClient: options.relayClient,
       tunnelManager: options.tunnelManager,
       getTunnelUrl: options.getTunnelUrl,
+      platformPortal,
       onWebSearchChange: options.onWebSearchChange,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),

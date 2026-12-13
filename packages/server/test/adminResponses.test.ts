@@ -403,4 +403,60 @@ describe('admin response shapes and status codes', () => {
       expect((await post('/api/admin/relay/rotate-token')).status).toBe(502)
     })
   })
+
+  describe('platform portal availability on /status and /api/admin/*', () => {
+    it('defaults platform to disabled across /status, /api/admin/overview, and /api/admin/status', async () => {
+      const { app } = await boot()
+      const expected = { enabled: false, web_ui_available: false, url: null }
+
+      const statusRes = await app.request('/status')
+      expect(statusRes.status).toBe(200)
+      expect(((await statusRes.json()) as { platform: unknown }).platform).toEqual(expected)
+
+      const overviewRes = await app.request('/api/admin/overview', { headers: ADMIN })
+      expect(overviewRes.status).toBe(200)
+      expect(((await overviewRes.json()) as { platform: unknown }).platform).toEqual(expected)
+
+      const adminStatusRes = await app.request('/api/admin/status', { headers: ADMIN })
+      expect(adminStatusRes.status).toBe(200)
+      expect(((await adminStatusRes.json()) as { platform: unknown }).platform).toEqual(expected)
+    })
+
+    it('reports enabled platform with and without a mounted web UI across auth states', async () => {
+      const mounted = { enabled: true, web_ui_available: true, url: '/platform-ui/' }
+      const { app, harness } = await boot({ platformPortal: mounted })
+      harness.tokens.setPrimary('cwct_v1_explicit_token', true)
+
+      const unauthStatus = await app.request('/status')
+      expect(unauthStatus.status).toBe(200)
+      expect(await unauthStatus.json()).toMatchObject({
+        authenticated: false,
+        platform: mounted,
+      })
+
+      const authStatus = await app.request('/status', {
+        headers: { authorization: 'Bearer cwct_v1_explicit_token' },
+      })
+      expect(authStatus.status).toBe(200)
+      expect(await authStatus.json()).toMatchObject({
+        authenticated: true,
+        platform: mounted,
+      })
+
+      const overviewRes = await app.request('/api/admin/overview', { headers: ADMIN })
+      expect(overviewRes.status).toBe(200)
+      expect(((await overviewRes.json()) as { platform: unknown }).platform).toEqual(mounted)
+
+      const headless = await boot({
+        platformPortal: { enabled: true, web_ui_available: false, url: '/platform-ui/' },
+      })
+      const headlessStatus = await headless.app.request('/status')
+      expect(headlessStatus.status).toBe(200)
+      expect(((await headlessStatus.json()) as { platform: unknown }).platform).toEqual({
+        enabled: true,
+        web_ui_available: false,
+        url: null,
+      })
+    })
+  })
 })

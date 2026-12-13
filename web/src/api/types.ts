@@ -37,6 +37,12 @@ export type RuntimeErrorState = {
   recovery_action: 'retrying' | 'long_backoff' | 'compressing' | 'context_reset';
 };
 
+export type PlatformPortalInfo = {
+  enabled: boolean;
+  web_ui_available: boolean;
+  url: string | null;
+};
+
 export type BasicStatus = {
   status?: 'not_started' | string;
   is_running?: boolean;
@@ -47,6 +53,7 @@ export type BasicStatus = {
   error_state?: RuntimeErrorState | null;
   communication_token_configured?: boolean;
   authenticated?: boolean;
+  platform?: PlatformPortalInfo;
 };
 
 export type IdentityInfo = {

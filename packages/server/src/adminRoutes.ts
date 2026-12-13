@@ -148,6 +148,7 @@ import {
 } from './backupHelpers.js'
 import { buildRuntimeDiagnostics } from './runtimeDiagnostics.js'
 import { writeBootstrapStartupIntent } from './startupIntent.js'
+import type { PlatformPortalInfo } from './app.js'
 import type { StreamHub } from './streamHub.js'
 
 const log = getLogger('server.adminRoutes')
@@ -864,6 +865,7 @@ export function createAdminRouter(options: {
   relayClient?: RelayClient
   tunnelManager?: TunnelManager
   getTunnelUrl?: () => string
+  platformPortal?: PlatformPortalInfo
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
 }): Hono {
@@ -886,6 +888,11 @@ export function createAdminRouter(options: {
   const bubbles = options.bubbles ?? runtime.bubbles ?? new BubbleManager()
   const subconscious = options.subconscious ?? runtime.subconscious ?? undefined
   const sprites = options.sprites
+  const platformPortal: PlatformPortalInfo = options.platformPortal ?? {
+    enabled: false,
+    web_ui_available: false,
+    url: null,
+  }
   const workspaceRoot =
     options.workspaceRoot ?? process.env['COWORKER_WORKSPACE_PATH']?.trim() ?? process.cwd()
   const identityDir = options.resolvedDirs?.identityDir ?? path.join(config.dataDir, 'identity')
@@ -2048,6 +2055,7 @@ export function createAdminRouter(options: {
         tree_nodes: runtime.shortTerm.listTreeNodes().length,
         backfill: { ...runtime.shortTerm.backfillProgress },
       },
+      platform: platformPortal,
       pending_restart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
     })
   })
@@ -2347,6 +2355,7 @@ export function createAdminRouter(options: {
       memory_embedder: runtime.memory.embedderName,
       connected_clients: streamHub.connectedParticipants(),
       channels: channels?.listStatus() ?? [],
+      platform: platformPortal,
     })
   })
 

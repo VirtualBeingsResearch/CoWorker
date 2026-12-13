@@ -144,6 +144,8 @@ export interface CoworkerPlatformHost {
   readonly spaces: NodeSpaces
   /** The `http(s)://` address the platform is reached at, without a trailing slash. */
   readonly origin: string
+  /** Whether this host also serves the single-page platform client under `/platform-ui/`. */
+  readonly hasWebUi: boolean
   /** Answers a request that is the platform's, and says whether it was. */
   answer(request: IncomingMessage, response: ServerResponse): boolean
   /**
@@ -410,6 +412,7 @@ export async function openCoworkerPlatform(
       account,
       spaces,
       origin,
+      hasWebUi: web !== null,
       onNotices: (listener) => {
         told.add(listener)
         return () => {

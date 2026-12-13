@@ -465,6 +465,7 @@ describe('the platform on a CoWorker server', () => {
         PLATFORM__WEB_DIR: client,
       })
       try {
+        expect(own.host.hasWebUi).toBe(true)
         // The page finds its files relative to its own address. Asked for
         // without the slash, it is sent on to the address with it, keeping
         // what it was asked — and by the platform, not by the console.
