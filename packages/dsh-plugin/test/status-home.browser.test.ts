@@ -126,23 +126,31 @@ it.skipIf(!ready)(
   async () => {
     const page = await openStatus(1280)
     try {
-      const language = page.getByRole('button', { name: '切换界面语言为 English', exact: true })
-      expect(await language.evaluate(sharedButton)).toBe(true)
-      await language.press('Enter')
+      // The header's language control is the shared Select: one combobox that names
+      // its purpose and offers both languages, not a button that cycles them.
+      const language = page.getByRole('combobox', { name: '切换界面语言', exact: true })
+      expect(
+        await language.evaluate((element: Element) =>
+          element.matches('[data-cw-select-trigger][role="combobox"]'),
+        ),
+      ).toBe(true)
+      await language.click()
+      await page.getByRole('option', { name: 'English', exact: true }).click()
       await expect.poll(() => page.title()).toBe('Coworker Status')
-      await page
-        .getByRole('button', { name: 'Switch interface language to Chinese' })
-        .press('Enter')
+      await page.getByRole('combobox', { name: 'Change interface language', exact: true }).click()
+      await page.getByRole('option', { name: 'Chinese', exact: true }).click()
       await expect.poll(() => page.title()).toBe('搭档状态')
 
-      const trigger = page.getByRole('button', { name: '设置通信令牌', exact: true })
+      // The trigger keeps one class while its accessible name follows the stored
+      // token, so it is addressed by that class rather than by a name that moves.
+      const trigger = page.locator('.status-token-trigger')
       const dialog = page.getByRole('dialog', { name: '设置通信令牌', exact: true })
       const password = dialog.getByLabel('通信令牌', { exact: true })
       const username = dialog.locator('input[name="username"]')
       const storedToken = () =>
         page.evaluate((key: string) => localStorage.getItem(key), storageKey)
 
-      expect(await trigger.evaluate(sharedButton)).toBe(true)
+      expect(await trigger.getAttribute('aria-label')).toBe('设置令牌')
       expect(await trigger.getAttribute('aria-haspopup')).toBe('dialog')
       await trigger.press('Enter')
       await dialog.waitFor()
@@ -152,6 +160,9 @@ it.skipIf(!ready)(
         ),
       ).toBe(true)
       expect(await password.evaluate(isFocused)).toBe(true)
+      expect(
+        await dialog.getByRole('button', { name: '保存', exact: true }).evaluate(sharedButton),
+      ).toBe(true)
       expect(
         await password.evaluate((element: Element) =>
           element.matches('input[type="password"][name="password"][data-cw-field]'),
@@ -195,7 +206,7 @@ it.skipIf(!ready)(
       await dialog.waitFor({ state: 'hidden' })
       await expect.poll(() => trigger.evaluate(isFocused)).toBe(true)
       expect(await storedToken()).toBe(token)
-      expect(await trigger.textContent()).toContain('令牌已设置')
+      expect(await trigger.getAttribute('aria-label')).toBe('令牌已设置')
 
       await trigger.press('Enter')
       expect(await password.inputValue()).toBe(token)
@@ -203,7 +214,7 @@ it.skipIf(!ready)(
       await dialog.waitFor({ state: 'hidden' })
       await expect.poll(() => trigger.evaluate(isFocused)).toBe(true)
       expect(await storedToken()).toBeNull()
-      expect(await trigger.textContent()).toContain('设置令牌')
+      expect(await trigger.getAttribute('aria-label')).toBe('设置令牌')
     } finally {
       await page.close()
     }
@@ -212,14 +223,16 @@ it.skipIf(!ready)(
 )
 
 it.skipIf(!ready)(
-  'moves focus between inert status faces and changes the usage window with native radio navigation at 390px',
+  'moves focus between inert status faces with the shared flip trigger at 390px',
   async () => {
     const page = await openStatus(390, token)
     try {
       const front = page.locator('.id-face-front')
       const back = page.locator('.id-face-back')
-      const frontFlip = front.getByRole('button', { name: '切换到运行日志', exact: true })
-      const backFlip = back.getByRole('button', { name: '返回身份档案', exact: true })
+      // One trigger beside both faces, so it never sits inside their inert subtrees.
+      const flipSwitch = page.locator('.id-flip-switch')
+      const flipToLogs = flipSwitch.getByRole('button', { name: '查看实时日志', exact: true })
+      const flipToProfile = flipSwitch.getByRole('button', { name: '返回身份档案', exact: true })
       const isInert = (element: HTMLElement) => element.inert
       const tryNativeFocus = (element: HTMLElement) => {
         element.focus()
@@ -228,41 +241,26 @@ it.skipIf(!ready)(
 
       expect(await front.evaluate(isInert)).toBe(false)
       expect(await back.evaluate(isInert)).toBe(true)
-      expect(await backFlip.evaluate(tryNativeFocus)).toBe(false)
-      expect(await frontFlip.evaluate(sharedButton)).toBe(true)
-      await frontFlip.press('Enter')
+      // A control inside an inert face refuses focus even when focus is asked for natively.
+      const usageLink = back.locator('.status-analysis-link')
+      expect(await usageLink.evaluate(tryNativeFocus)).toBe(false)
+
+      await flipToLogs.press('Enter')
       expect(await front.evaluate(isInert)).toBe(true)
       expect(await back.evaluate(isInert)).toBe(false)
-      expect(await frontFlip.evaluate(tryNativeFocus)).toBe(false)
-      expect(await backFlip.evaluate(sharedButton)).toBe(true)
-      await expect.poll(() => backFlip.evaluate(isFocused)).toBe(true)
+      await expect.poll(() => flipToProfile.evaluate(isFocused)).toBe(true)
+      expect(await usageLink.evaluate(tryNativeFocus)).toBe(true)
 
       const usage = back.getByRole('region', { name: '令牌和调用统计' })
-      const details = usage.getByRole('button', { name: '展开统计', exact: true })
-      const ranges = usage.getByRole('radiogroup', { name: '统计窗口', exact: true })
-      const today = ranges.getByRole('radio', { name: '今日', exact: true })
-      const week = ranges.getByRole('radio', { name: '7日', exact: true })
-      const summary = (label: string) => usage.locator(`[aria-label="${label}用量摘要"]`)
+      const values = usage.locator('.usage-value')
+      expect(await values.nth(0).textContent()).toContain('1.20K')
+      expect(await values.nth(1).textContent()).toContain('7.60K')
+      expect(await values.nth(2).textContent()).toContain('50.0%')
 
-      expect(await details.evaluate(sharedButton)).toBe(true)
-      expect(await details.getAttribute('aria-expanded')).toBe('false')
-      expect(await summary('今日').textContent()).toContain('1.20K')
-      await details.press('Enter')
-      expect(
-        await ranges.evaluate((element: Element) => element.hasAttribute('data-cw-segmented')),
-      ).toBe(true)
-      expect(await today.isChecked()).toBe(true)
-      await today.focus()
-      await page.keyboard.press('ArrowRight')
-      expect(await week.isChecked()).toBe(true)
-      expect(await week.evaluate(isFocused)).toBe(true)
-      expect(await summary('7日').textContent()).toContain('7.60K')
-      expect(await summary('7日').textContent()).toContain('50.0%')
-
-      await backFlip.press('Enter')
+      await flipToProfile.click()
       expect(await back.evaluate(isInert)).toBe(true)
       expect(await front.evaluate(isInert)).toBe(false)
-      await expect.poll(() => frontFlip.evaluate(isFocused)).toBe(true)
+      await expect.poll(() => flipToLogs.evaluate(isFocused)).toBe(true)
     } finally {
       await page.close()
     }
