@@ -14,7 +14,7 @@
   .overview-first-cycle > button,
   .overview-first-cycle > small { grid-column: 1 / -1; width: 100%; max-width: none; text-align: center; }
   .overview-mini-signal { width: 44px; height: 44px; }
-  .overview-status-lead h1 { font-size: 20px; }
+  .overview-status-lead .overview-name { font-size: 20px; }
   .overview-status-facts { grid-template-columns: 1fr 1fr; gap: 10px 0; }
   .overview-status-facts > div:nth-child(2) { border-right: 0; }
   .overview-status-facts > div:nth-child(3) { padding-left: 0; }

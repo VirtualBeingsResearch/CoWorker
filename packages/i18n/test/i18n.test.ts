@@ -111,6 +111,10 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
     >
     expect(Object.keys(bundled['zh-CN'] ?? {}).sort()).toEqual(catalogKeys('zh-CN'))
     expect(Object.keys(bundled['en'] ?? {}).sort()).toEqual(catalogKeys('en'))
+    const hub = JSON.parse(readFileSync(path.resolve(pkgDir, '../../web/src/i18n/hub.generated.json'), 'utf8')) as typeof bundled
+    for (const locale of ['zh-CN', 'en']) {
+      expect(hub[locale]).toEqual(Object.fromEntries(Object.entries(bundled[locale]!).filter(([key]) => key.startsWith('web.hub.'))))
+    }
   })
 
   it.each(['zh-CN', 'en'] as const)('renders IM messages and receipts in %s', (locale) => {

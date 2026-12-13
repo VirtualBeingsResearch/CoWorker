@@ -7,6 +7,7 @@ import {
   useState,
   type AriaAttributes,
   type KeyboardEvent,
+  type ReactNode,
   type Ref,
 } from 'react'
 import { usePortalContainer } from '../hooks/portal.js'
@@ -43,6 +44,7 @@ export type SelectProps = Pick<
   className?: string | undefined
   triggerRef?: Ref<HTMLInputElement> | undefined
   search?: { label: string; emptyMessage: string } | undefined
+  leadingIcon?: ReactNode
 }
 
 export function Select({
@@ -57,6 +59,7 @@ export function Select({
   className,
   triggerRef,
   search,
+  leadingIcon,
   'aria-label': label,
   'aria-labelledby': labelledBy,
   'aria-describedby': describedBy,
@@ -304,6 +307,7 @@ export function Select({
         className={[css.root, className].filter(Boolean).join(' ')}
         data-cw-select
         data-cw-open={open || undefined}
+        data-cw-leading-icon={Boolean(leadingIcon) || undefined}
       >
         <input
           ref={setTrigger}
@@ -347,6 +351,7 @@ export function Select({
           }}
           onKeyDown={(event) => handleKey(event)}
         />
+        {leadingIcon && <span className={css.leadingIcon} aria-hidden="true">{leadingIcon}</span>}
         <svg
           className={css.chevron}
           aria-hidden="true"

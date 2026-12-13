@@ -139,9 +139,9 @@ export function Models({ hostName }: { hostName: string }) {
       { href: `?section=memory&subject=${encodeURIComponent(subject.subjectId)}`, label: '记忆中心' },
       { href: `?section=identity&subject=${encodeURIComponent(subject.subjectId)}`, label: '身份档案' },
     ] : undefined} />
-    {subject.subjectId
+    {!subject.unavailable && (subject.subjectId
       ? <SpriteModelSettings key={subject.subjectId} spriteId={subject.subjectId} spriteName={subject.subjectName} />
-      : <MainModelSettings />}
+      : <MainModelSettings />)}
   </div>;
 }
 

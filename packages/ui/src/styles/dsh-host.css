@@ -15,6 +15,7 @@
   --cw-text-sm: 0.9286em;
   --cw-text-md: 1em;
   --cw-alias-bg: var(--dsw-alias-bg-base, Canvas);
+  --cw-alias-side: var(--dsw-alias-bg-layer-1, var(--cw-alias-bg));
   --cw-alias-panel: var(--dsw-alias-bg-layer-1, Canvas);
   --cw-alias-overlay: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1, Canvas));
   --cw-alias-field: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, Field));
@@ -43,6 +44,7 @@
   --cw-alias-card-border: var(--dsw-alias-settings-card-stroke, var(--cw-alias-border));
   --cw-alias-card-fill: var(--dsw-alias-settings-card-fill, var(--cw-alias-panel));
   --cw-alias-action-fill: var(--dsw-alias-button-primary-fill, Highlight);
+  --cw-alias-action-text: var(--cw-alias-on-accent);
   --cw-alias-action-hover: var(--dsw-alias-button-primary-hover, var(--cw-alias-action-fill));
   /* Accent follows the host's interactive blue (state-business-primary): the
      host's brand-primary is its monochrome primary-button fill, which

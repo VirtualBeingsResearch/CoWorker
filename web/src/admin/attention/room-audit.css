@@ -11,10 +11,6 @@
   border-radius: var(--cw-radius-lg) 0 0 var(--cw-radius-lg);
 }
 .im-audit-drawer > header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
   padding-bottom: 12px;
   border-bottom: var(--cw-hairline-width) solid var(--admin-line);
 }
@@ -22,7 +18,7 @@
   color: var(--admin-vital);
   font: 500 var(--admin-type-micro) var(--admin-data);
 }
-.im-audit-drawer h3 {
+.im-audit-drawer > header h2 {
   margin: 5px 0 0;
   font: 500 20px var(--admin-display);
 }

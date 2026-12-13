@@ -45,7 +45,7 @@
 
 .bar[data-sticky] {
   position: sticky;
-  inset-block-end: 0;
+  inset-block-end: var(--cw-sticky-action-offset, 0px);
   z-index: 1;
   background: var(--cw-alias-panel);
   padding-block-end: 8px;

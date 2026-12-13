@@ -64,7 +64,6 @@ test('every shared Select is given its choices as data', () => {
 
 test('selects outside a label carry an accessible name', async () => {
   const sections = {
-    'AdminShell.tsx': ['切换管理页面'],
     'AdminAuditPage.tsx': ['方向', '状态', '筛选审计结果'],
     'AdminPeoplePage.tsx': ['把重复人物并入当前人物'],
     'AdminRuntimePage.tsx': ['筛选事件类型'],

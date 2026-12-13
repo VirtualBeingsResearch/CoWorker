@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   Database,
+  ExternalLink,
   KeyRound,
   Settings2,
   Timer,
@@ -44,7 +45,7 @@ import {
   usageScopeEntries,
   type UsageWindowKey,
 } from './lib/usageStats';
-import { AppearanceSwitch, LanguageSwitch, t, useAdminI18n } from './i18n/admin';
+import { AppearanceSwitch, LanguageSwitch, t, tr, useAdminI18n } from './i18n/admin';
 import type {
   FullStatus,
   ProfileInfo,
@@ -107,6 +108,16 @@ function App() {
         data-mood={effectiveState.name}
         style={{ '--active-color': effectiveState.color } as React.CSSProperties}
       >
+        <header className="status-topbar">
+          <img className="status-brand-mark" src="/favicon.png" alt="" />
+          <div className="status-topbar-actions">
+            <AppearanceSwitch />
+            <LanguageSwitch className="status-language-toggle" />
+            {status.communication_token_configured === true && <StatusTokenControl token={communicationToken} onChange={setCommunicationToken} />}
+            {status.platform?.web_ui_available && status.platform.url && <a className="status-portal-link" href={status.platform.url} target="_blank" rel="noreferrer">{tr('web.hub.collaboration')}</a>}
+            <a className="status-portal-link status-hub-link" href="/admin" aria-label={tr('web.hub.title')}>{tr('web.hub.title')} <ExternalLink size={12} aria-hidden="true" /></a>
+          </div>
+        </header>
         <div className={`id-flip ${flipped ? 'flipped' : ''}`} aria-live="polite">
           <div className="id-flip-inner">
             <div className="id-face id-face-front" inert={flipped}>
@@ -116,8 +127,6 @@ function App() {
                 error={error}
                 activity={activity}
                 visible={!flipped}
-                communicationToken={communicationToken}
-                onCommunicationTokenChange={setCommunicationToken}
                 onFlip={flip}
                 flipRef={frontFlip}
               />
@@ -235,8 +244,6 @@ function IdentityPage({
   error,
   activity,
   visible,
-  communicationToken,
-  onCommunicationTokenChange,
   onFlip,
   flipRef,
 }: {
@@ -245,8 +252,6 @@ function IdentityPage({
   error: string | null;
   activity: ActivityState;
   visible: boolean;
-  communicationToken: string;
-  onCommunicationTokenChange: (token: string) => void;
   onFlip: () => void;
   flipRef: React.Ref<HTMLButtonElement>;
 }) {
@@ -275,20 +280,6 @@ function IdentityPage({
         </div>
         <div className="id-band-tools">
           <p className="kicker">{t('虚拟生命体')}</p>
-          <div className="id-band-actions">
-            <AppearanceSwitch />
-            <LanguageSwitch className="status-language-toggle" />
-            {data.communication_token_configured === true && (
-              <StatusTokenControl
-                token={communicationToken}
-                onChange={onCommunicationTokenChange}
-              />
-            )}
-            <a className="admin-entry" href="/admin" aria-label={t('进入照看室')}>
-              <Settings2 size={13} />
-              <span>{t('照看室')}</span>
-            </a>
-          </div>
         </div>
       </header>
 
@@ -424,6 +415,10 @@ function BackFace({
 }) {
   return (
     <article className="detail-card back-card" aria-label={t('{{name}} 的运行日志（实时事件流）', { name: data.identity?.name || t('搭档') })}>
+      <div className="back-card-links">
+        <a href="/admin?section=usage">{tr('web.hub.front_analysis')}</a>
+        <a href="/admin?section=runtime&runtime_tab=logs">{tr('web.hub.front_life_log')}</a>
+      </div>
       <UsageStatsPanel data={data} />
       <RuntimeLedger runtimeLogs={runtimeLogs} visible={visible} />
       <IconButton ref={flipRef} className="card-flip-arrow" onClick={onFlip} aria-label={t('返回身份档案')}>

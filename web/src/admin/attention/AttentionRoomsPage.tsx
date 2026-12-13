@@ -18,6 +18,7 @@ import { t } from '../../i18n/admin'
 import { Empty, Field, Loading, Panel, TabBar, useLoad, useUrlTab } from '../primitives'
 import { DataTable } from '@coworker/ui/patterns'
 import { Button, Modal, Select } from '@coworker/ui/primitives'
+import { InspectorHeader } from '@coworker/ui/patterns'
 import {
   addPeer,
   deletePeer,
@@ -675,16 +676,12 @@ function AuditDrawer({
       onDismiss={onClose}
       aria-label={t('只读 Transcript Audit')}
     >
-      <header>
-        <div>
-          <span>{t('只读 Transcript Audit')}</span>
-          <h3>{text(room.name, room.room_id)}</h3>
-          <p>{t('严格只读审计；Admin 不提供发言或消息修改操作。')}</p>
-        </div>
-        <Button variant="ghost" size="sm" aria-label={t('关闭')} onClick={onClose}>
-          <X size={16} />
-        </Button>
-      </header>
+      <InspectorHeader
+        eyebrow={t('只读 Transcript Audit')}
+        title={text(room.name, room.room_id)}
+        description={t('严格只读审计；Admin 不提供发言或消息修改操作。')}
+        close={<Button variant="ghost" size="sm" aria-label={t('关闭')} onClick={onClose}><X size={16} /></Button>}
+      />
       <label className="im-actor-select">
         <span>{t('审计主体')}</span>
         <Select

@@ -4,17 +4,21 @@
    these through --cw-alias-* custom properties and never declare literals. */
 [data-cw-theme='web'] {
   color-scheme: light;
-  --cw-palette-bg: #f6f7fa;
+  --cw-palette-bg: #ffffff;
+  --cw-palette-side: #f9fafb;
   --cw-palette-panel: #fff;
   --cw-palette-overlay: #fff;
-  --cw-palette-field: #f1f3f6;
-  --cw-palette-text: #242934;
-  --cw-palette-muted: #545d6e;
-  --cw-palette-border: #cbd1dc;
-  --cw-palette-hover: #e9edf4;
-  --cw-palette-selected: #dce8fc;
-  --cw-palette-accent: #4355e0;
-  --cw-palette-on-accent: #fff;
+  --cw-palette-field: #f5f6f7;
+  --cw-palette-text: #0f1115;
+  --cw-logo-backplate: #fff;
+  --cw-palette-muted: #606774;
+  --cw-palette-border: #e5e7eb;
+  --cw-palette-hover: #f9fafb;
+  --cw-palette-selected: #edf3fe;
+  --cw-palette-accent: #4176e6;
+  --cw-palette-on-accent: #000;
+  --cw-palette-action-fill: #0f1115;
+  --cw-palette-action-text: #fff;
   --cw-palette-danger: #a52e41;
   --cw-palette-success: #296233;
   --cw-palette-warning: #78580d;
@@ -33,6 +37,7 @@
   --cw-palette-chart-long-term: #8583c4;
   --cw-palette-chart-mem0: #a488de;
   --cw-alias-bg: var(--cw-palette-bg);
+  --cw-alias-side: var(--cw-palette-side);
   --cw-alias-panel: var(--cw-palette-panel);
   --cw-alias-overlay: var(--cw-palette-overlay);
   --cw-alias-field: var(--cw-palette-field);
@@ -51,8 +56,9 @@
   --cw-alias-shadow: var(--cw-palette-shadow);
   --cw-alias-card-border: var(--cw-palette-border);
   --cw-alias-card-fill: var(--cw-palette-panel);
-  --cw-alias-action-fill: var(--cw-palette-accent);
-  --cw-alias-action-hover: color-mix(in srgb, var(--cw-palette-accent) 88%, var(--cw-palette-text));
+  --cw-alias-action-fill: var(--cw-palette-action-fill);
+  --cw-alias-action-text: var(--cw-palette-action-text);
+  --cw-alias-action-hover: color-mix(in srgb, var(--cw-alias-action-fill) 88%, var(--cw-alias-action-text));
   --cw-alias-peach: var(--cw-palette-peach);
   --cw-alias-lavender: var(--cw-palette-lavender);
   --cw-alias-sky: var(--cw-palette-sky);
@@ -99,17 +105,20 @@
 
 [data-cw-theme='web'][data-cw-color='dark'] {
   color-scheme: dark;
-  --cw-palette-bg: #181b24;
-  --cw-palette-panel: #222630;
-  --cw-palette-overlay: #292e3a;
-  --cw-palette-field: #303642;
-  --cw-palette-text: #ebedf2;
-  --cw-palette-muted: #b6becf;
-  --cw-palette-border: #515b6f;
-  --cw-palette-hover: #353f51;
-  --cw-palette-selected: #354d73;
-  --cw-palette-accent: #9bbff9;
-  --cw-palette-on-accent: #142441;
+  --cw-palette-action-fill: #f9fafb;
+  --cw-palette-action-text: #151517;
+  --cw-palette-bg: #151517;
+  --cw-palette-side: #1a1b1e;
+  --cw-palette-panel: #232324;
+  --cw-palette-overlay: #232324;
+  --cw-palette-field: #2c2c2e;
+  --cw-palette-text: #f9fafb;
+  --cw-palette-muted: #a5a5ab;
+  --cw-palette-border: #3a3a3d;
+  --cw-palette-hover: #2c2c2e;
+  --cw-palette-selected: #263751;
+  --cw-palette-accent: #7aaaff;
+  --cw-palette-on-accent: #101a2b;
   --cw-palette-danger: #ff9eaa;
   --cw-palette-success: #a6dbac;
   --cw-palette-warning: #f0cf84;

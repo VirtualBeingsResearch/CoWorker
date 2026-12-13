@@ -8,6 +8,7 @@ const attentionStyles = await readImportedStyles(
   new URL('../src/admin/attention/AttentionRoomsPage.tsx', import.meta.url),
 )
 const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
+const settings = await readFile(new URL('../src/admin/AdminSettingsPage.tsx', import.meta.url), 'utf8')
 const overview = await readFile(new URL('../src/admin/AdminOverviewPages.tsx', import.meta.url), 'utf8')
 const identity = await readFile(new URL('../src/admin/AdminIdentityPage.tsx', import.meta.url), 'utf8')
 const i18n = await readFile(new URL('../src/i18n/catalog.ts', import.meta.url), 'utf8')
@@ -21,7 +22,7 @@ const configLabels = await readFile(
 )
 
 test('keeps live status actions and long model names readable', () => {
-  assert.match(overview, /<span className="overview-name"/)
+  assert.match(overview, /<h2 className="overview-name"/)
   assert.match(overview, /className="overview-model-value"/)
   assert.match(styles, /\.overview-status-actions button \{[^}]*white-space:\s*nowrap;/)
   assert.match(
@@ -40,11 +41,7 @@ test('keeps usage window labels and responsibility filters readable', () => {
 })
 
 test('floats the settings save bar only while the current group is dirty', () => {
-  assert.match(
-    styles,
-    /\.config-panel > \.panel-actions\[data-dirty\] \{\s*position: sticky;/,
-  )
-  assert.match(styles, /\.config-panel > \.panel-actions \{\s*position: static;/)
+  assert.match(settings, /<StickyActionBar\s+sticky=\{groupDirty\}/)
 })
 
 test('keeps compact tabs on one row instead of wrapping the last tab', () => {

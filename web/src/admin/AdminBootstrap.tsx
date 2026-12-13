@@ -5,7 +5,7 @@ import { settingsPanelRegistration } from './settings/registry';
 import { Button, Checkbox, EditableCombobox, Input, Select } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
 import { SearchBackendOrderEditor } from './settings/searchBackends';
-import { t, useAdminI18n, AdminLanguageSwitch } from '../i18n/admin';
+import { t, tr, useAdminI18n, AdminLanguageSwitch } from '../i18n/admin';
 import { type BootstrapAdminTarget, resolveBootstrapAdminTarget, createBootstrapReconnectProof } from './bootstrapReconnect';
 import { detectBrowserTimezone, bootstrapTimezoneAdvice } from './bootstrapTimezone';
 import { api } from './primitives';
@@ -290,9 +290,9 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
     <AdminLanguageSwitch className="admin-language-toggle-floating" />
     <section className="bootstrap-card">
       <aside className="bootstrap-rail">
-        <div className="login-sigil"><Orbit size={32} /><i /><i /><i /></div>
+        <div className="hub-brand-mark"><img src="/favicon.png" alt="" /></div>
         <p className="eyebrow">{t('初始设置')}</p>
-        <h1>{t('接通她的')}<br />{t('第一束信号')}</h1>
+        <h1>{tr('web.hub.title')}</h1>
         <p>{t('管理员入口已经准备好。再连接一个模型服务，Coworker 就能开始工作。')}</p>
         <ol className="awakening-circuit">
           <li className="done"><span><KeyRound size={16} /></span><div><b>{t('访问凭证')}</b><small>{t('已安全生成并保存')}</small></div></li>

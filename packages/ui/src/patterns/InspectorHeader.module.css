@@ -1,0 +1,8 @@
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cw-space-3, 12px);
+}
+.copy { min-inline-size: 0; overflow-wrap: anywhere; }
+.header > :last-child { flex: 0 0 auto; }

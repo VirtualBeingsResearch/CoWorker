@@ -1,9 +1,9 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
-import { useState, useRef, useEffect, ClipboardEvent as ReactClipboardEvent } from 'react';
+import { useState, useRef, useEffect, useId, ClipboardEvent as ReactClipboardEvent } from 'react';
 import { Plus, RefreshCw, Pencil, Trash2, ListTodo, Check, CalendarDays, X, Clock3, ChevronRight, ChevronLeft, Orbit, ExternalLink } from 'lucide-react';
 import { Button, CodeSurface, Input, Textarea, type SelectOption, Select } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
-import { t, useAdminI18n } from '../i18n/admin';
+import { t, tr, useAdminI18n } from '../i18n/admin';
 import { loadInteractionHistoryPage } from './interactionHistory';
 import { shouldShowInteractionContextAction } from './interactionNavigation';
 import { TriggerPanel } from './TriggerPanel';
@@ -11,10 +11,9 @@ import { useAdminSubject, SubjectBar, withSpriteQuery } from './SubjectBar';
 import { useUrlTab, TabBar, useLoad, api, Loading, Panel, Empty, Field } from './primitives';
 import { toAbsoluteIso, toLocalDateTimeInput, formatDateTime, pastedLogTimeToInput, localDateTimeInputToIso, timestampMillis } from '../lib/dateTime';
 import { terminalText } from '../lib/terminalText';
-import { Maintenance } from './AdminMaintenance';
 import { boundedLocationParam, safeLocationParam } from './adminPageParams';
 
-type RuntimeTab = 'tasks' | 'alarms' | 'logs' | 'maintenance';
+type RuntimeTab = 'tasks' | 'alarms' | 'logs';
 
 function logTimeFromLocation(key: 'log_start' | 'log_end'): string {
   const value = new URLSearchParams(window.location.search).get(key) || '';
@@ -50,9 +49,9 @@ const HISTORY_LOG_EVENT_TYPES = [
   'subconscious_spawned', 'subconscious_done',
 ];
 
-const RUNTIME_TABS = ['tasks', 'alarms', 'logs', 'maintenance'] as const;
+const RUNTIME_TABS = ['tasks', 'alarms', 'logs'] as const;
 
-export function Runtime({ hostName, confirmationName }: { hostName: string; confirmationName: string }) {
+export function Runtime({ hostName }: { hostName: string }) {
   const subject = useAdminSubject(hostName);
   const [tab, selectTab] = useUrlTab<RuntimeTab>('runtime_tab', RUNTIME_TABS, 'tasks', url => {
     // Leaving the log view drops its filters with it.
@@ -61,20 +60,19 @@ export function Runtime({ hostName, confirmationName }: { hostName: string; conf
     }
   });
   const isSprite = Boolean(subject.subjectId);
-  const activeTab: RuntimeTab = isSprite && tab === 'maintenance' ? 'tasks' : tab;
-  const tabItems = isSprite
-    ? [{ id: 'tasks' as const, label: '任务' }, { id: 'alarms' as const, label: '触发器' }, { id: 'logs' as const, label: '运行日志' }]
-    : [{ id: 'tasks' as const, label: '任务' }, { id: 'alarms' as const, label: '触发器' }, { id: 'logs' as const, label: '运行日志' }, { id: 'maintenance' as const, label: '维护' }];
+  const activeTab = tab;
+  const tabItems = [{ id: 'tasks' as const, label: 'web.hub.task_board' }, { id: 'alarms' as const, label: '触发器' }, { id: 'logs' as const, label: 'web.hub.life_log' }];
   return <div className="page-stack">
     <SubjectBar subject={subject} extraLinks={subject.subjectId ? [
       { href: `?section=memory&subject=${encodeURIComponent(subject.subjectId)}`, label: '记忆中心' },
       { href: `?section=identity&subject=${encodeURIComponent(subject.subjectId)}`, label: '身份档案' },
     ] : undefined} />
+    {!subject.unavailable && <>
     <TabBar label="运行中心视图" value={activeTab} onChange={selectTab} items={tabItems} />
     {activeTab === 'tasks' && <Tasks key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} />}
     {activeTab === 'alarms' && <TriggerPanel key={subject.subjectId || 'main'} spriteId={subject.subjectId} archived={subject.archived} />}
     {activeTab === 'logs' && <Logs key={subject.subjectId || 'main'} spriteId={subject.subjectId} />}
-    {activeTab === 'maintenance' && !isSprite && <Maintenance confirmationName={confirmationName} />}
+    </>}
   </div>;
 }
 
@@ -119,6 +117,8 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
   const initialQuery = boundedLocationParam('log_q', 500);
   const initialSeqStart = safeLocationParam('log_seq_start', /^\d+$/);
   const initialSeqEnd = safeLocationParam('log_seq_end', /^\d+$/);
+  const rangeId = useId();
+  const [rangeOpen, setRangeOpen] = useState(() => Boolean(initialSeqStart || initialSeqEnd || logTimeFromLocation('log_start') || logTimeFromLocation('log_end')));
   const initialCursor = boundedLocationParam('log_cursor', 512) || null;
   const [query, setQuery] = useState(initialQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
@@ -476,8 +476,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       ? '当前筛选条件下没有匹配的日志。'
       : '这里还没有交互日志。';
   return <Panel
-    title="生命全史日志"
-    note="时间与序列范围都包含端点，结果从范围内最新记录开始分页；时间范围最多 24 小时。"
+    title={tr('web.hub.life_log')}
     action={<form className="log-filters history-log-filters" onSubmit={event => { event.preventDefault(); applyHistoryFilters(); }}>
       <Select aria-label={t('筛选事件类型')} value={type} onChange={selectedType => {
         setType(selectedType);
@@ -487,6 +486,10 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
         window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
       }} options={[{ value: '', label: t('全部事件') }, ...HISTORY_LOG_EVENT_TYPES.map(eventType => ({ value: eventType, label: eventType }))]} />
       <input aria-label={t('过滤日志内容')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('过滤内容')} />
+      <Button variant="ghost" size="sm" aria-expanded={rangeOpen} aria-controls={rangeId} onClick={() => setRangeOpen(open => !open)}><CalendarDays size={14} />{tr('web.hub.log_range')}</Button>
+      {hasHistorySearchState && <button className="ghost mini history-clear-filters" type="button" onClick={clearHistorySearch}><X size={13} />{t('清除筛选')}</button>}
+      <button className="icon-btn" type="button" aria-label={tr('web.hub.refresh_life_log')} title={tr('web.hub.refresh_life_log')} onClick={() => setRefreshKey(value => value + 1)}><RefreshCw size={15} /></button>
+      <div className="history-range-controls" id={rangeId} hidden={!rangeOpen}>
       <div className="history-time-range" aria-label={t('日志时间范围')}>
         <label><span>{t('开始')}</span><div className="history-editable-time"><input aria-label={t('日志开始时间')} title={t('可直接粘贴日志时间')} type="text" inputMode="numeric" autoComplete="off" placeholder="YYYY-MM-DD HH:mm:ss" value={timeStartDraft} onPaste={pasteTime('start')} onChange={event => { setTimeStartDraft(event.target.value); setTimeError(''); }} /><CalendarDays size={13} aria-hidden="true" /><input className="history-native-time-picker" aria-label={t('选择日志开始时间')} lang={dateLocale} type="datetime-local" step="any" value={startPickerValue} onChange={event => { setTimeStartDraft(editableLogTimeValue(event.target.value)); setTimeError(''); }} /></div></label>
         <span className="sequence-separator" aria-hidden="true">–</span>
@@ -498,8 +501,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
         <label><span>{t('序列上限')}</span><input aria-label={t('序列上限')} type="number" min="0" step="1" inputMode="numeric" value={seqEndDraft} onChange={event => { setSeqEndDraft(event.target.value); setSequenceError(''); }} placeholder={t('当前')} /></label>
       </div>
       <button className="ghost mini sequence-locate" type="submit">{t('应用范围')}</button>
-      {hasHistorySearchState && <button className="ghost mini history-clear-filters" type="button" onClick={clearHistorySearch}><X size={13} />{t('清除筛选')}</button>}
-      <button className="icon-btn" type="button" aria-label={t('刷新生命全史日志')} title={t('刷新生命全史日志')} onClick={() => setRefreshKey(value => value + 1)}><RefreshCw size={15} /></button>
+      </div>
     </form>}
   >
     {sequenceError && <div className="notice error history-sequence-error">{sequenceError}</div>}

@@ -1,125 +1,22 @@
-/* ====== SPRITE ====== */
-.sprite-btn {
-  position: fixed; bottom: 28px; right: 28px; z-index: 60;
-  width: 64px; height: 64px; border-radius: 50%; corner-shape: round;
-  border: var(--cw-hairline-width) solid var(--border);
-  background: linear-gradient(135deg, var(--surface), var(--bg));
-  box-shadow:
-    0 8px 32px color-mix(in srgb, var(--web-shadow-ink) 10%, transparent),
-    0 2px 8px color-mix(in srgb, var(--web-shadow-ink) 6%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--surface) 80%, transparent);
-  display: grid; place-items: center;
-  cursor: pointer; user-select: none;
-  transition:
-    transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
-    box-shadow 0.3s ease, border-color 0.3s ease, background 0.3s ease;
-  animation: sprite-bob 3s ease-in-out infinite;
+.chat-launcher {
+  position: fixed;
+  inset-inline-end: max(16px, env(safe-area-inset-right));
+  inset-block-end: max(16px, env(safe-area-inset-bottom));
+  z-index: 60;
+  max-inline-size: calc(100% - 32px);
 }
-.sprite-btn:active { cursor: pointer; }
-@media (hover: hover) {
-  .sprite-btn:hover {
-    transform: scale(1.12) translateY(-4px);
-    border-color: var(--coral);
-    background: var(--surface);
-    box-shadow:
-    0 16px 48px color-mix(in srgb, var(--coral) 18%, transparent),
-    0 4px 16px color-mix(in srgb, var(--coral) 10%, transparent),
-    inset 0 1px 0 var(--surface);
-  }
-}
-@media (hover: hover) {
-  .sprite-btn:hover .sprite-svg { transform: scale(1.12) rotate(-4deg); }
-}
-@media (hover: hover) {
-  .sprite-btn:hover .sprite-pulse { animation-duration: 1.2s; }
-}
-@media (hover: hover) {
-  .sprite-btn:hover .sprite-greeting { opacity: 1; transform: translateY(-50%) translateX(0) scale(1); }
-}
-@media (hover: hover) {
-  .sprite-btn:hover .sprite-node { opacity: 1; transform: scale(1.24); }
-}
-.sprite-btn.open { transform: scale(0.9); animation: none; }
-.sprite-btn.has-unread {
-  border-color: color-mix(in oklch, var(--coral) 72%, var(--border));
-  box-shadow:
-    0 12px 38px color-mix(in oklch, var(--coral) 22%, transparent),
-    0 2px 8px color-mix(in srgb, var(--web-shadow-ink) 6%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--surface) 80%, transparent);
-  animation: sprite-unread-arrival .58s cubic-bezier(.2, .9, .25, 1) both;
-}
-:where(.sprite-btn) .sprite-unread {
-  position: absolute; top: -5px; right: -5px; z-index: 2;
-  min-width: 23px; height: 23px; padding: 0 6px;
-  border: 2px solid var(--surface); border-radius: 999px; corner-shape: round;
-  background: var(--coral); color: var(--on-coral);
-  display: inline-flex; align-items: center; justify-content: center;
-  font: 500 10px/1 var(--font-meta);
-  box-shadow: 0 4px 12px color-mix(in oklch, var(--coral) 38%, transparent);
-}
-:where(.sprite-btn) .sprite-greeting {
-  position: absolute; right: 78px; top: 50%; min-width: 198px;
-  padding: 12px 14px; border-radius: var(--cw-radius-xl) var(--cw-radius-xl) var(--cw-radius-xs) var(--cw-radius-xl);
-  border: var(--cw-hairline-width) solid var(--border); background: color-mix(in srgb, var(--surface) 92%, transparent);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--web-shadow-ink) 10%, transparent);
-  color: var(--fg); text-align: left; pointer-events: none;
-  opacity: 0; transform: translateY(-50%) translateX(10px) scale(0.96);
-  transition: opacity 0.22s ease, transform 0.22s ease;
-}
-:where(.sprite-btn) .sprite-greeting b { display: block; font-size: 14px; margin-bottom: 2px; }
-:where(.sprite-btn) .sprite-greeting small { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; }
-:where(.sprite-btn) .sprite-greeting::after {
-  content: ""; position: absolute; right: -7px; top: 50%; width: 12px; height: 12px;
-  background: inherit; border-right: var(--cw-hairline-width) solid var(--border); border-bottom: var(--cw-hairline-width) solid var(--border);
-  transform: translateY(-50%) rotate(-45deg); border-radius: var(--cw-radius-xs);
-}
-.sprite-btn.dragging {
-  animation: none; cursor: grabbing;
-  transform: scale(0.95);
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--web-shadow-ink) 15%, transparent);
-  transition: none;
-}
-:where(.sprite-btn, .chat-overlay) .sprite-svg {
-  width: 44px; height: 44px;
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-:where(.sprite-btn, .chat-overlay) .sprite-node { transform-origin: center; transition: transform 0.22s ease, opacity 0.22s ease; }
-:where(.sprite-btn, .chat-overlay) .sprite-orbit { transform-origin: 22px 22px; animation: spin 7s linear infinite; }
-:where(.sprite-btn, .chat-overlay) .sprite-orbit.slow { animation-duration: 11s; animation-direction: reverse; }
-:where(.sprite-btn) .sprite-pulse {
-  position: absolute; inset: -6px; border-radius: 50%; corner-shape: round;
-  border: 2px solid var(--coral); opacity: 0;
-  animation: sprite-ring 2.5s ease-out infinite;
-  pointer-events: none;
-}
-.sprite-btn::before {
-  content: ''; position: absolute; inset: -10px; border-radius: 50%; corner-shape: round;
-  background: radial-gradient(circle, color-mix(in srgb, var(--coral) 12%, transparent), transparent 70%);
-  opacity: 0; transform: scale(0.8);
-  transition: opacity 0.3s ease, transform 0.3s ease;
-  pointer-events: none;
-}
-@media (hover: hover) {
-  .sprite-btn:hover::before { opacity: 1; transform: scale(1); }
-}
-@keyframes sprite-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
-@keyframes sprite-ring { 0% { transform: scale(0.9); opacity: 0.6; } 100% { transform: scale(1.4); opacity: 0; } }
-@keyframes sprite-unread-arrival {
-  0% { transform: scale(.86) rotate(-5deg); }
-  48% { transform: scale(1.12) rotate(4deg); }
-  72% { transform: scale(.98) rotate(-1deg); }
-  100% { transform: scale(1) rotate(0); }
-}
-
-
-.sprite-btn:focus-visible {
-  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
-  outline-offset: 3px;
-}
-
-@keyframes spin { to { transform: rotate(360deg); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .sprite-btn,
-  .sprite-btn.has-unread { animation: none; }
+.chat-launcher[hidden] { display: none; }
+.chat-launcher-target { inline-size: 100px; flex: 0 1 100px; min-inline-size: 72px; }
+.chat-launcher-open { min-inline-size: 0; border-radius: 999px; corner-shape: round; }
+.chat-launcher-open > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-launcher-open .sprite-svg { inline-size: 22px; block-size: 22px; flex: none; color: var(--cw-alias-accent); }
+.chat-launcher-unread {
+  flex: none;
+  padding-inline: 5px;
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--cw-alias-on-accent);
+  background: var(--cw-alias-accent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }

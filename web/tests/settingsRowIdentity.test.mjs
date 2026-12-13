@@ -83,7 +83,7 @@ test('settings preserve focused row DOM through edits, earlier row removal, and 
   });
   const browser = await deps.chromium.launch();
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ locale: 'zh-CN' });
     page.setDefaultTimeout(4500);
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(error));
@@ -125,7 +125,7 @@ test('settings preserve focused row DOM through edits, earlier row removal, and 
     await page.locator('.provider-price-remove').first().evaluate(button => button.click());
     assert.equal(await secondPrice.evaluate(input => input === document.activeElement), true);
     await targeted.evaluate(input => input.focus());
-    const save = page.locator('.panel-actions button').first();
+    const save = page.getByRole('button', { name: '保存覆盖' });
     await save.evaluate(button => button.click());
     await page.waitForFunction(() => document.querySelectorAll('.provider-row')[1]?.querySelector('input')?.value === 'alpha');
     assert.equal(await targeted.evaluate(input => input === document.activeElement), true);
@@ -135,12 +135,15 @@ test('settings preserve focused row DOM through edits, earlier row removal, and 
       model_prices: [price('alpha', 'second-priced')],
     } }, secrets: {}, clear_overrides: [] });
 
-    await page.locator('.subnav button').nth(1).click();
+    await page.evaluate(() => {
+      history.pushState(null, '', '?section=settings&group=agent');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
     const json = page.locator('textarea');
     await json.fill('{');
     assert.equal(await json.getAttribute('aria-invalid'), 'true');
     assert.equal(await save.isDisabled(), true);
-    await page.locator('.panel-actions button').last().click();
+    await page.getByRole('button', { name: '放弃本组修改' }).click();
     assert.equal(await json.getAttribute('aria-invalid'), 'false');
     await json.fill('{ "max_parallel": 4 }');
     assert.equal(await json.inputValue(), '{ "max_parallel": 4 }');

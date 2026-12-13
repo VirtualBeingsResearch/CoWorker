@@ -21,12 +21,13 @@ import './styles/people.css';
 import './styles/responsive-refinements.css';
 import './styles/tunnel.css';
 import './styles/sprites-and-subject.css';
+import './styles/hub-refresh.css';
 import { type AdminIdentity, AdminLoading, AdminLogin } from './AdminLogin';
 import { type LifeState, AdminShell } from './AdminShell';
 import { modelPricingHref } from './adminNavigation';
 import { useAdminNavigation, NavigationGuardContext } from './useAdminNavigation';
 import type { Json } from './settings/types';
-import { useAdminI18n, t } from '../i18n/admin';
+import { useAdminI18n, t, tr } from '../i18n/admin';
 import { SpritesPage } from './SpriteAdmin';
 import { AttentionRoomsPage } from './attention/AttentionRoomsPage';
 import { api } from './primitives';
@@ -36,6 +37,7 @@ import { FirstRun } from './AdminBootstrap';
 import { ContentManager } from './AdminContentPage';
 import { Identity } from './AdminIdentityPage';
 import { MemoryCenter } from './AdminMemoryPage';
+import { Maintenance } from './AdminMaintenance';
 import { Models } from './AdminModelsPage';
 import { Overview, UsageAnalyticsPage } from './AdminOverviewPages';
 import { PeopleView } from './AdminPeoplePage';
@@ -49,9 +51,14 @@ export default function AdminApp() {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [bootstrap, setBootstrap] = useState<Json | null>(null);
   const [identity, setIdentity] = useState<AdminIdentity>({ name: '', confirmation_name: '' });
+  const [displayName, setDisplayName] = useState('');
   const navigation = useAdminNavigation();
-  const { section, onSectionLinkClick, openRuntimeLogs } = navigation;
+  const { section, href, onSectionLinkClick, openRuntimeLogs } = navigation;
+  const params = new URL(href).searchParams;
+  const maintenanceView = section === 'runtime' && params.get('runtime_tab') === 'maintenance';
+  const isScopedMaintenance = maintenanceView && (params.has('subject') || params.has('sprite'));
   const [lifeState, setLifeState] = useState<LifeState>('quiet');
+  const [platformUrl, setPlatformUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!readAdminToken()) { setSessionChecked(true); return; }
     api<AdminIdentity>('/api/admin/session/verify', { method: 'POST' })
@@ -73,6 +80,8 @@ export default function AdminApp() {
       try {
         const result = await api<Json>('/api/admin/overview');
         if (!active) return;
+        const portal = result.platform;
+        setPlatformUrl(portal?.web_ui_available && portal.url ? portal.url : null);
         const running = Boolean(result.status?.is_running);
         setLifeState(!running ? 'quiet' : result.status?.paused ? 'paused' : result.status?.error_state ? 'degraded' : result.status?.is_sleeping ? 'resting' : 'live');
       } catch {
@@ -83,7 +92,21 @@ export default function AdminApp() {
     const timer = window.setInterval(() => void refreshPresence(), 30_000);
     return () => { active = false; window.clearInterval(timer); };
   }, [ready]);
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    api<{ name?: string }>('/api/admin/identity').then(result => {
+      if (active) setDisplayName(result.name?.trim() || '');
+    }).catch(() => {
+      if (active) setDisplayName(identity.name === 'CoWorker' ? '' : identity.name);
+    });
+    return () => { active = false; };
+  }, [ready, identity]);
   const name = identity.name || '';
+  useEffect(() => {
+    const hub = tr('web.hub.title');
+    document.title = ready && displayName ? `${displayName} · ${hub}` : hub;
+  }, [language, displayName, ready]);
   const confirmationName = identity.confirmation_name || '';
   if (!sessionChecked) return <AdminLoading message={t('正在确认本地值守状态…')} />;
   if (!ready) return <AdminLogin onReady={result => { setIdentity(result); setReady(true); }} />;
@@ -98,15 +121,14 @@ export default function AdminApp() {
   }
 
   return <NavigationGuardContext.Provider value={navigation.reportNavigationDirty}>
-    <AdminShell name={name} language={language} lifeState={lifeState} section={section}
-      lastSectionByWorkspace={navigation.lastSectionByWorkspace}
-      onNavigate={navigation.navigate} onSectionLinkClick={onSectionLinkClick} onLogout={logout}>
+    <AdminShell name={displayName} language={language} lifeState={lifeState} section={section} href={href} platformUrl={platformUrl}
+      onNavigate={navigation.navigate} onNavigateHref={navigation.navigateHref} onSectionLinkClick={onSectionLinkClick} onLogout={logout}>
       {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
       {section === 'usage' && <UsageAnalyticsPage hostName={name} onOpenLogs={openRuntimeLogs} pricingHref={modelPricingHref()} />}
       {section === 'models' && <Models hostName={name} />}
       {section === 'settings' && <Settings />}
       {section === 'memory' && <MemoryCenter coworkerName={name} confirmationName={confirmationName} />}
-      {section === 'runtime' && <Runtime hostName={name} confirmationName={confirmationName} />}
+      {section === 'runtime' && (isScopedMaintenance ? <p className="notice error" role="alert">{tr('web.hub.maintenance_host_only')}</p> : maintenanceView ? <Maintenance confirmationName={confirmationName} /> : <Runtime hostName={name} />)}
       {section === 'identity' && <Identity onIdentity={setIdentity} hostName={identity.name} />}
       {section === 'sprites' && <SpritesPage />}
       {section === 'people' && <PeopleView />}

@@ -136,9 +136,7 @@
 .overview-status-lead { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .overview-status-lead > div { min-width: 0; }
 .overview-status-lead .eyebrow { margin: 0 0 4px; color: color-mix(in oklch, var(--presence-color) 70%, var(--admin-muted)); }
-.overview-status-lead h1 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 0; font: 500 24px/1.1 var(--admin-display); letter-spacing: -.035em; }
-.overview-status-lead h1 > :first-child { min-width: 0; }
-.overview-status-lead h1 > .overview-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overview-status-lead .overview-name { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 24px/1.1 var(--admin-display); letter-spacing: -.035em; }
 .overview-status-lead .live-badge { padding: 4px 8px; font-size: 9px; }
 .overview-mini-signal { display: flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; width: 50px; height: 48px; padding: 8px; border: var(--cw-hairline-width) solid color-mix(in oklch, var(--presence-color) 22%, var(--admin-line)); border-radius: var(--cw-radius-md); background: color-mix(in oklch, var(--presence-color) 8%, var(--admin-surface)); }
 .overview-mini-signal i { width: 3px; height: var(--h); max-height: 30px; border-radius: 999px; corner-shape: round; background: var(--presence-color); animation: vital-beat 1.8s ease-in-out var(--d) infinite; }

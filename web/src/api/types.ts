@@ -143,6 +143,7 @@ export type BubbleEventSnapshot = {
 
 export type FullStatus = {
   status?: 'not_started' | string;
+  platform?: PlatformPortalInfo;
   identity?: IdentityInfo;
   vitals?: VitalsInfo;
   usage_stats?: UsageStats;

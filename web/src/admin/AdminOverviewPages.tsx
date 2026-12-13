@@ -33,16 +33,6 @@ function runtimeErrorActionLabel(action: string) {
   }
 }
 
-function runtimePresenceLabel(status: Json) {
-  if (!status.is_running) return t('未运行');
-  if (status.paused) return t('已暂停');
-  if (status.error_state) {
-    return status.error_state.recovery_action === 'long_backoff' ? t('故障等待中') : t('异常退避中');
-  }
-  if (status.is_sleeping) return t(status.passive_mode ? '等待事件' : '休息中');
-  return t(status.passive_mode ? '处理事件' : '正在运行');
-}
-
 function runtimeWakePolicy(status: Json) {
   if (status.passive_mode) return t('仅由外部事件唤醒');
   if (Number(status.idle_sleep_seconds) === 0) return t('无间隔持续运行');
@@ -90,7 +80,6 @@ export function Overview({ name, onNavigate }: { name: string; onNavigate: (even
   const firstPassiveStart = running && status.startup_reason === 'bootstrap' && Boolean(status.passive_mode) && Number(status.cycle_count || 0) === 0;
   const presenceState = running ? (paused ? 'paused' : degraded ? 'degraded' : resting ? 'resting' : 'running') : 'quiet';
   const isConfigLikeError = errorState && ['auth', 'quota', 'config'].includes(String(errorState.category));
-  const presenceLabel = runtimePresenceLabel(status);
   const wakePolicy = runtimeWakePolicy(status);
   const sampledAt = formatTime(new Date(), undefined, { hour: '2-digit', minute: '2-digit' });
   const operations: Array<{ label: string; value: number; note: string; icon: typeof Activity; section: Section }> = [
@@ -105,7 +94,7 @@ export function Overview({ name, onNavigate }: { name: string; onNavigate: (even
     <section className={`overview-status-strip ${presenceState}`}>
       <div className="overview-status-lead">
         <div className="overview-mini-signal" aria-hidden="true">{[22, 58, 92, 46, 72].map((height, index) => <i style={{ '--h': `${height}%`, '--d': `${index * .08}s` } as React.CSSProperties} key={height + '-' + index} />)}</div>
-        <div><p className="eyebrow">{t('当前状态')}</p><h1><span className="overview-name" title={name || 'Coworker'}>{name || 'Coworker'}</span><span className={`live-badge ${presenceState}`}>{presenceLabel}</span></h1></div>
+        <div><p className="eyebrow">{t('当前状态')}</p><h2 className="overview-name" title={name || t('搭档')}>{name || t('搭档')}</h2></div>
       </div>
       <div className="overview-status-facts">
         <div><span>{t('主线模型')}</span><strong className="overview-model-value" title={`${status.provider}/${status.model}`}><span>{status.provider}</span><span>/{status.model}</span></strong></div>

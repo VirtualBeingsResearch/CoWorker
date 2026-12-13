@@ -52,9 +52,9 @@ four characters, never the full value.
 1. In Cloudflare Zero Trust, create a Tunnel and add a Public Hostname pointing at
    `http://127.0.0.1:8000` (`http://0.0.0.0:8000` does not apply; the API listens inside the
    container on port 8000).
-2. Copy the tunnel token into the console under "Remote access → Public access", and enter the same
-   public hostname.
-3. Select "Connect". When the state becomes connected, scan the QR code to open the console on a
+2. In CoWorker Hub (`/admin`), open "Models & Settings → Connections → Remote Access". Under
+   "Public access", enter the tunnel token and the same public hostname.
+3. Select "Connect". When the state becomes connected, scan the QR code to open CoWorker Hub on a
    phone.
 
 The tunnel probes its public URL every 60 seconds; two consecutive failures restart `cloudflared`.

@@ -46,11 +46,7 @@ body {
   font-weight: 400;
   font-synthesis: none;
   overflow-x: hidden;
-  background:
-    radial-gradient(circle at 8% 12%, color-mix(in srgb, var(--coral) 10%, transparent), transparent 28vw),
-    radial-gradient(circle at 92% 82%, color-mix(in srgb, var(--sky) 12%, transparent), transparent 32vw),
-    radial-gradient(circle at 48% 55%, color-mix(in srgb, var(--lime) 6%, transparent), transparent 26vw),
-    var(--bg);
+  background: var(--bg);
 }
 
 button, input { font: inherit; }

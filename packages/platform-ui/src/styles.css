@@ -12,7 +12,7 @@
   /* The host sidebar is outside this surface, so break on the space we have. */
   container: platform-surface / inline-size;
   --pw-surface: var(--cw-alias-panel);
-  --pw-side: color-mix(in srgb, var(--cw-alias-bg) 72%, var(--cw-alias-panel));
+  --pw-side: var(--cw-alias-side);
   --pw-rule: color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
   --cw-alias-card-border: var(--pw-rule);
   font-family: 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;

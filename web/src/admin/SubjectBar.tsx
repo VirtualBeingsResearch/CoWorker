@@ -25,6 +25,7 @@ export type AdminSubjectState = {
   sprites: SpriteListItem[];
   selectedSprite: SpriteListItem | null;
   archived: boolean;
+  unavailable: boolean;
   /** Display name of the active subject (sprite name or host name). */
   subjectName: string;
   options: SelectEntry[];
@@ -38,9 +39,9 @@ export function useAdminSubject(hostName: string): AdminSubjectState {
     () => (urlSubject ? sprites.find(item => item.manifest.id === urlSubject) ?? null : null),
     [sprites, urlSubject],
   );
-  // While the list is still loading, honor the URL id so child requests target
-  // the intended sprite immediately instead of flashing the main line first.
-  const subjectId = urlSubject && (spritesLoad.loading || selectedSprite) ? urlSubject : '';
+  // A missing sprite is not permission to fall back to the host's records.
+  const subjectId = urlSubject;
+  const unavailable = Boolean(urlSubject && !spritesLoad.loading && !selectedSprite);
   const options = useMemo<SelectEntry[]>(() => {
     const entries: SelectEntry[] = [
       { value: '', label: hostName ? t('主线 · {{name}}', { name: hostName }) : t('主线') },
@@ -56,14 +57,16 @@ export function useAdminSubject(hostName: string): AdminSubjectState {
         })),
       });
     }
+    if (urlSubject && !selectedSprite) entries.push({ value: urlSubject, label: urlSubject, disabled: true });
     return entries;
-  }, [hostName, sprites]);
+  }, [hostName, sprites, urlSubject, selectedSprite]);
   return {
     subjectId,
     setSubjectId: setUrlSubject,
     sprites,
     selectedSprite,
     archived: selectedSprite?.manifest.status === 'archived',
+    unavailable,
     subjectName: selectedSprite?.manifest.name || hostName,
     options,
   };
@@ -80,16 +83,16 @@ export function SubjectBar({
   extraLinks?: Array<{ href: string; label: string }>;
 }) {
   const handleChange = onChange ?? subject.setSubjectId;
-  return <div className="subject-bar">
+  return <><div className="subject-bar">
     <div className="subject-picker">
       <span>{t('当前对象')}</span>
       <Select aria-label={t('选择对象')} value={subject.subjectId} onChange={handleChange} options={subject.options} />
     </div>
     <div className="row-actions">
-      {subject.subjectId && extraLinks?.map(link => (
+      {subject.subjectId && !subject.unavailable && extraLinks?.map(link => (
         <a key={link.href} className="ghost mini" href={link.href}>{t(link.label)}</a>
       ))}
-      {subject.subjectId && <a className="ghost mini" href={`?section=sprites&sprite=${encodeURIComponent(subject.subjectId)}`}><Sparkles size={13} />{t('打开精灵页')}</a>}
+      {subject.subjectId && !subject.unavailable && <a className="ghost mini" href={`?section=sprites&sprite=${encodeURIComponent(subject.subjectId)}`}><Sparkles size={13} />{t('打开精灵页')}</a>}
     </div>
-  </div>;
+  </div>{subject.unavailable && <p className="notice error" role="alert">{t('web.hub.sprite_unavailable')}</p>}</>;
 }

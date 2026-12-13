@@ -62,6 +62,16 @@
   color: var(--cw-alias-muted);
   pointer-events: none;
 }
+.leadingIcon {
+  position: absolute;
+  inset-inline-start: 8px;
+  inset-block-start: 50%;
+  display: flex;
+  translate: 0 -50%;
+  pointer-events: none;
+  color: var(--cw-alias-muted);
+}
+.root[data-cw-leading-icon] > :is(.trigger, .sizer) { padding-inline-start: 27px; }
 .sizer {
   grid-area: 1 / 1;
   display: grid;

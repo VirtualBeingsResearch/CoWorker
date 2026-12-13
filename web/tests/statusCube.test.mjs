@@ -260,7 +260,8 @@ test('the status page turns one layer at a time and honors reduced motion', { sk
     await page.clock.runFor(1000);
     assert.notEqual(await frame(), pausedFrame);
 
-    await page.getByRole('button', { name: /切换界面语言为 English/ }).click();
+    await page.getByRole('combobox', { name: '切换界面语言' }).click();
+    await page.getByRole('option', { name: /English/ }).click();
     await page.setViewportSize({ width: 375, height: 812 });
     const englishStage = page.getByRole('img', { name: '3×3×3 Rubik’s Cube' });
     const outer = await englishStage.boundingBox();

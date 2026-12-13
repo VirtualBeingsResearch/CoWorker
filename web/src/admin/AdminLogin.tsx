@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { ChevronRight, KeyRound, Orbit } from 'lucide-react';
-import { AdminLanguageSwitch, t } from '../i18n/admin';
+import { ChevronRight, KeyRound } from 'lucide-react';
+import { AdminLanguageSwitch, t, tr } from '../i18n/admin';
 import { clearAdminToken, persistAdminToken } from '../lib/adminToken';
 import { ADMIN_CREDENTIAL_USERNAME, ADMIN_PASSWORD_AUTOCOMPLETE, ADMIN_USERNAME_AUTOCOMPLETE } from '../lib/browserCredentials';
 import { api } from './primitives';
@@ -35,10 +35,10 @@ export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => 
     <AdminLanguageSwitch className="admin-language-toggle-floating" />
     <section className="login-card">
       <div className="login-presence">
-        <div className="login-sigil"><Orbit size={34} /><i /><i /><i /></div>
+        <div className="hub-brand-mark"><img src="/favicon.png" alt="" /></div>
         <div>
           <p className="eyebrow">{t('本地控制台')}</p>
-          <h1>{t('进入照看室')}</h1>
+          <h1>{tr('web.hub.title')}</h1>
           <p className="login-copy">{t('查看生命迹象，调整她的运行方式，并谨慎触碰记忆。')}</p>
         </div>
         <div className="login-life-trace" aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /><i /><i /></div>
@@ -51,7 +51,7 @@ export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => 
           <input className="credential-username" type="text" name="username" value={ADMIN_CREDENTIAL_USERNAME} autoComplete={ADMIN_USERNAME_AUTOCOMPLETE} readOnly tabIndex={-1} aria-hidden="true" />
           <label><span>{t('管理员令牌')}</span><div className="token-input"><KeyRound size={17} /><input autoFocus type="password" name="password" value={token} onChange={e => setToken(e.target.value)} placeholder={t('输入 ADMIN__TOKEN')} autoComplete={ADMIN_PASSWORD_AUTOCOMPLETE} /></div></label>
           {error && <p className="form-error" role="alert">{error}</p>}
-          <button className="primary" disabled={!token || busy}>{busy ? t('正在确认…') : t('进入值守台')}<ChevronRight size={16} /></button>
+          <button className="primary" disabled={!token || busy}>{busy ? t('正在确认…') : tr('web.hub.sign_in')}<ChevronRight size={16} /></button>
         </form>
         <a href="/">{t('返回生命体主页')} <ChevronRight size={14} /></a>
       </div>

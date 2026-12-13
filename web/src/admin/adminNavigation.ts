@@ -62,6 +62,9 @@ export function sectionHref(next: Section, location = window.location.href) {
     url.searchParams.delete('log_seq_end');
     url.searchParams.delete('log_cursor');
   }
+  if (next === 'runtime' && url.searchParams.get('runtime_tab') === 'maintenance') {
+    url.searchParams.delete('runtime_tab');
+  }
   if (next !== 'memory' || current !== 'memory') {
     url.searchParams.delete('memory_tab');
     url.searchParams.delete('thought_scope');

@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
-import { ChevronRight, TriangleAlert, Database, RotateCcw, ShieldCheck, KeyRound, FileCog, RefreshCw, Fingerprint, Brain, Plus, Trash2, Save } from 'lucide-react';
+import { TriangleAlert, Database, RotateCcw, ShieldCheck, KeyRound, FileCog, RefreshCw, Fingerprint, Brain, Plus, Trash2, Save } from 'lucide-react';
 import { useNavigationGuard } from './useAdminNavigation';
 import { settingsPanelLabels, settingsPanelRegistration } from './settings/registry';
 import { Button, Select } from '@coworker/ui/primitives';
+import { StickyActionBar } from '@coworker/ui/patterns';
 import type { Json } from './settings/types';
 import { useSettingsDraft } from './settings/useSettingsDraft';
 import { createSettingsRow, settingsRowKey } from './settings/settingsRowIdentity';
@@ -14,15 +15,16 @@ import { ConfigurationField, ExtraCommunicationTokens, ProviderModelCapabilityEd
 import { FALLBACK_PROVIDER_TYPES, providerOptions, providerTypeSelectEntries, thinkingEffortOptions } from './providerSettings';
 
 const GROUP_LABELS: Record<string, string> = {
-  llm: '模型与 Provider',
-  i18n: '运行语言',
-  memory: '记忆系统',
-  agent: 'Agent 循环',
-  web_search: '联网搜索',
-  api: 'API 服务',
-  wecom: '企业微信',
-  admin: '管理端',
   ...settingsPanelLabels(),
+  llm: 'web.hub.providers_pricing',
+  i18n: 'web.hub.runtime_language',
+  memory: 'web.hub.memory_system',
+  agent: 'web.hub.agent_loop',
+  web_search: 'web.hub.web_search',
+  api: 'web.hub.api',
+  wecom: 'web.hub.wecom',
+  admin: 'web.hub.access_tokens',
+  channel_access: 'web.hub.channels',
 };
 
 const HIDDEN_CONFIG = new Set(['admin.token', 'agent.system_prompt_template', 'agent.paused', 'api.communication_tokens']);
@@ -126,7 +128,6 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     save,
     saving,
     secretInputs,
-    selectGroup,
     setInvalidJsonText,
     setSecretInputs,
     toggleClearOverride,
@@ -148,7 +149,6 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     ...effectiveProviders,
     ...(draft.llm?.managed_providers || []),
   ].map((provider: Json) => String(provider.name || '')).filter(Boolean)));
-  const groups = Object.keys(draft).filter(k => GROUP_LABELS[k]);
   const adminToken = data.secret_status['admin.token'];
   const activeAdminToken = adminToken;
   const providerSource = data.sources?.providers ? t('、{{source}}', { source: data.sources.providers }) : '';
@@ -163,7 +163,6 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   });
   const CustomSettingsPanel = settingsPanelRegistration(group)?.component;
   return <div className="settings-layout">
-    <nav className="subnav">{groups.map(k => <button className={group === k ? 'active' : ''} disabled={saving} onClick={() => selectGroup(k)} key={k}><span>{t(GROUP_LABELS[k])}{dirtyGroups.has(k) && <i className="settings-dirty-dot" title={t('有未保存修改')} />}</span><ChevronRight size={14} /></button>)}</nav>
     <Panel title={GROUP_LABELS[group]} note={configNote} className="config-panel">
       {data.pending_restart && <div className="notice amber"><TriangleAlert size={16} />{t('存在等待重启的修改')}</div>}
       {group !== 'admin' && groupOverrides.length > 0 && <div className="config-override-strip"><div><Database size={16} /><span><b>{t('管理端覆盖')}</b><small>{t('这些字段不会跟随启动环境变化；可以恢复为继承配置。')}</small></span></div><div>{groupOverrides.map((path: string) => {
@@ -204,14 +203,13 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         return <ConfigurationField key={path} path={path} value={value} change={next => change(key, next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} invalidJsonText={invalidJsonDrafts.get(path)} setInvalidJsonText={setInvalidJsonText} hot={isHot(path)} passiveMode={Boolean(draft.agent?.passive_mode)} activeAdminToken={activeAdminToken} />;
       })}{group === 'api' && <ExtraCommunicationTokens tokens={(draft.api?.communication_tokens && typeof draft.api.communication_tokens === 'object' && !Array.isArray(draft.api.communication_tokens)) ? draft.api.communication_tokens : {}} change={next => change('communication_tokens', next)} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} hot={isHot('api.communication_tokens')} />}</div></>}
       {message && <div className={`notice ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</div>}
-      <div className="panel-actions" data-dirty={groupDirty || undefined}>
-        <span className={`save-state${groupDirty ? ' dirty' : ''}`}>{t(groupDirty ? '有未保存修改' : '当前分组已同步')}</span>
-        <Button variant="primary" disabled={saving || !dirtyGroups.has(group) || invalidJsonDrafts.size > 0} onClick={() => void save()}>
-          <Save size={15} />
-          {t(saving ? '正在保存…' : ['wecom', 'weixin', 'telegram', 'channel_access'].includes(group) ? '保存并立即应用' : '保存覆盖')}
-        </Button>
-        <Button variant="ghost" disabled={saving || !groupDirty} onClick={resetGroup}>{t('放弃本组修改')}</Button>
-      </div></>}
+      <StickyActionBar
+        sticky={groupDirty}
+        status={<span className={`save-state${groupDirty ? ' dirty' : ''}`}>{t(groupDirty ? '有未保存修改' : '当前分组已同步')}</span>}
+        save={{ disabled: saving || !dirtyGroups.has(group) || invalidJsonDrafts.size > 0, onClick: () => void save(), children: <><Save size={15} />{t(saving ? '正在保存…' : ['wecom', 'weixin', 'telegram', 'channel_access'].includes(group) ? '保存并立即应用' : '保存覆盖')}</> }}
+        cancel={{ disabled: saving || !groupDirty, onClick: resetGroup, children: t('放弃本组修改') }}
+      />
+      </>}
     </Panel>
   </div>;
 }

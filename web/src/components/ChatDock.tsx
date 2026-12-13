@@ -19,8 +19,8 @@ import {
   X,
 } from 'lucide-react';
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
-import { Button, ConnectionIndicator, Input, StateDot, Tag, type StateDotTone } from '@coworker/ui/primitives';
-import { AttachmentItem, AttachmentStrip, ChatComposer, MessageBubble } from '@coworker/ui/patterns';
+import { Button, ConnectionIndicator, Input, Select, StateDot, Tag, type StateDotTone } from '@coworker/ui/primitives';
+import { AttachmentItem, AttachmentStrip, ChatComposer, FloatingCapsule, MessageBubble } from '@coworker/ui/patterns';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
 import { getChatEventStreamUrl, getChatSprites, postMessage } from '../api/client';
 import type { ChatSpriteSummary } from '../api/types';
@@ -43,7 +43,7 @@ import {
   unreadBadgeText,
   type InboundChatRoute,
 } from '../lib/chatTargets';
-import { t } from '../i18n/admin';
+import { t, tr } from '../i18n/admin';
 import './ChatLauncher.css';
 import './ChatDock.css';
 
@@ -567,7 +567,6 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   }, [open, userName]);
 
   useEffect(() => {
-    if (!open) return;
     let disposed = false;
     const loadSprites = async () => {
       try {
@@ -581,7 +580,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
       }
     };
     void loadSprites();
-    const timer = window.setInterval(() => void loadSprites(), SPRITE_POLL_MS);
+    const timer = open ? window.setInterval(() => void loadSprites(), SPRITE_POLL_MS) : undefined;
     return () => {
       disposed = true;
       window.clearInterval(timer);
@@ -785,8 +784,10 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
     setActiveTarget(target);
     activeTargetRef.current = target;
     ensureTargetHistory(target);
-    setUnreadCounts(current => clearUnreadCount(current, target));
-    if (userName) setShouldConnect(true);
+    if (openRef.current) {
+      setUnreadCounts(current => clearUnreadCount(current, target));
+      if (userName) setShouldConnect(true);
+    }
   };
 
   const streamIsReady = connection === 'connected'
@@ -951,8 +952,8 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   const status = t(connectionCopy(connection));
   const visibleConnectionDetail = localizedConnectionDetail(connectionDetail);
   const launcherLabel = totalUnread
-    ? t('与 {{name}} 对话，{{count}} 条未读消息', { name: counterpartName, count: totalUnread })
-    : t('与 {{name}} 对话', { name: counterpartName });
+    ? t('与 {{name}} 对话，{{count}} 条未读消息', { name: targetName, count: totalUnread })
+    : t('与 {{name}} 对话', { name: targetName });
   const headerTitle = !userName
     ? t('先告诉我该怎么称呼你')
     : isProfileEditorOpen
@@ -1063,28 +1064,18 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
 
   return (
     <>
-      <button
-        type="button"
-        className={`sprite-btn ${open ? 'open' : ''} ${totalUnread ? 'has-unread' : ''}`}
-        onClick={openChat}
-        aria-label={launcherLabel}
-        aria-expanded={open}
-        aria-controls="coworker-chat"
-      >
-        <span className="sprite-pulse" aria-hidden="true" />
-        <SignalMark />
-        {totalUnread > 0 && (
-          <span className="sprite-unread" aria-hidden="true">
-            {unreadBadgeText(totalUnread)}
-          </span>
-        )}
-        <span className="sprite-greeting" aria-hidden="true">
-          <b>{t('和 {{name}} 说句话', { name: counterpartName })}</b>
-          <small>{totalUnread
-            ? t('{{count}} 条新消息等你查看', { count: totalUnread })
-            : t('把眼前的想法直接交给她。')}</small>
-        </span>
-      </button>
+      <FloatingCapsule className="chat-launcher" hidden={open}>
+        {showTargetSwitcher && <Select className="chat-launcher-target" aria-label={tr('web.hub.chat_target')} value={activeTarget} onChange={selectTarget} options={[
+          { value: MAIN_CHAT_TARGET, label: counterpartName },
+          ...chatSprites.map(sprite => ({ value: spriteChatTarget(sprite.id), label: sprite.name })),
+          ...(activeSpriteId && !activeSprite ? [{ value: activeTarget, label: targetName, disabled: true }] : []),
+        ]} />}
+        <Button className="chat-launcher-open" variant="ghost" onClick={openChat} aria-label={launcherLabel} aria-expanded={open} aria-controls="coworker-chat">
+          <SignalMark />
+          <span>{tr('web.hub.chat_placeholder')}</span>
+          {totalUnread > 0 && <span className="chat-launcher-unread" aria-hidden="true">{unreadBadgeText(totalUnread)}</span>}
+        </Button>
+      </FloatingCapsule>
 
       <div
         className={`chat-overlay ${open ? 'open' : ''} ${isFullPage ? 'chat-overlay-page' : ''}`}

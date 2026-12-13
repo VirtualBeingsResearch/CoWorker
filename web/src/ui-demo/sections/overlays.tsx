@@ -1,12 +1,28 @@
 import { Button } from '@coworker/ui/primitives';
+import { useState } from 'react';
+import { CommandPalette, FloatingCapsule, InspectorHeader } from '@coworker/ui/patterns';
 import { HoverCard, Tooltip } from '@coworker/ui/primitives';
 import { useText } from '../text';
 import { Demo, Row } from '../ui';
 
 export function OverlaysSection() {
   const text = useText();
+  const [paletteOpen, setPaletteOpen] = useState(false);
   return (
     <>
+      <Demo title={['命令面板', 'Command palette']} caption={['在弹窗中搜索并选择命令。', 'Search and select commands in a dialog.']}>
+        <Button size="sm" onClick={() => setPaletteOpen(true)}>{text('打开命令面板', 'Open command palette')}</Button>
+        {paletteOpen && <CommandPalette title={text('命令面板', 'Command palette')} searchLabel={text('搜索命令', 'Search commands')}
+          emptyLabel={text('没有匹配项', 'No matches')} closeLabel={text('关闭', 'Close')}
+          commands={[{ id: 'overview', label: text('总览', 'Overview'), run: () => setPaletteOpen(false) }]} onDismiss={() => setPaletteOpen(false)} />}
+      </Demo>
+      <Demo title={['悬浮条与检视标题', 'Floating capsule and inspector heading']}>
+        <InspectorHeader title={text('会话检视', 'Conversation inspector')} eyebrow={text('只读', 'Read-only')}
+          close={<Button size="sm" variant="ghost">{text('关闭', 'Close')}</Button>} />
+        <Row>
+          <FloatingCapsule><Button size="sm" variant="primary">{text('发起对话', 'Start a conversation')}</Button></FloatingCapsule>
+        </Row>
+      </Demo>
       <Demo
         title={['Tooltip', 'Tooltip']}
         caption={[

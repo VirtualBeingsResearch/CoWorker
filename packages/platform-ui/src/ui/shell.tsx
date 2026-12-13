@@ -25,6 +25,7 @@
  * in progress above all — is never taken down and put up again.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { InspectorHeader } from '@coworker/ui/patterns'
 import type { ConnectedAccount } from '../client/accounts.js'
 import { failureOf, PlatformFailure } from '../client/protocol.js'
 import { redirectUriOf } from '../client/signIn.js'
@@ -430,12 +431,9 @@ export function PlatformShell({ page }: { page: ReactNode }) {
         </main>
         {drawerVisible && (
           <aside className="pw-drawer" aria-label={title}>
-            <header className="pw-drawer-head">
-              <h2>{title}</h2>
-              <Icon label={tr('platform.ui.common.close')} onClick={dismiss}>
-                <Close />
-              </Icon>
-            </header>
+            <InspectorHeader className="pw-drawer-head" title={title} close={
+              <Icon label={tr('platform.ui.common.close')} onClick={dismiss}><Close /></Icon>
+            } />
             {tabs.length > 1 && (
               <div className="pw-drawer-tabs" role="tablist">
                 {tabs.map((tab) => (

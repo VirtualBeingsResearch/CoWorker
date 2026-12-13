@@ -2,7 +2,7 @@ import { useFollowTail } from '../hooks/useFollowTail';
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
 import { Button, CodeSurface, DisclosureRow, Input, Textarea } from '@coworker/ui/primitives';
 import { useState, useEffect, useRef, FormEvent, useMemo, useCallback } from 'react';
-import { MessagesSquare, Database, Orbit, Brain, Wrench, ShieldCheck, RefreshCw, Plus, Fingerprint, Trash2, FileText, ArchiveRestore, Activity, RotateCcw, CircleGauge, Search, X, ChevronRight, SlidersHorizontal, Pencil } from 'lucide-react';
+import { MessagesSquare, Database, Orbit, Brain, Wrench, ShieldCheck, RefreshCw, Plus, Fingerprint, Trash2, FileText, ArchiveRestore, Activity, RotateCcw, CircleGauge, Search, X, ChevronRight, SlidersHorizontal, Pencil, ChevronDown } from 'lucide-react';
 import type { Json } from './settings/types';
 import { t } from '../i18n/admin';
 import { isTargetBubbleRecord } from './interactionNavigation';
@@ -43,16 +43,17 @@ export function MemoryCenter({ coworkerName, confirmationName }: { coworkerName:
       { href: `?section=runtime&subject=${encodeURIComponent(subject.subjectId)}`, label: '运行中心' },
       { href: `?section=identity&subject=${encodeURIComponent(subject.subjectId)}`, label: '身份档案' },
     ] : undefined} />
-    <TabBar className="memory-tabs" label="记忆中心视图" value={tab} onChange={selectTab} items={[
+    {!subject.unavailable && <><TabBar className="memory-tabs" label="记忆中心视图" value={tab} onChange={selectTab} items={[
       { id: 'short', label: '短期记忆', icon: MessagesSquare },
       { id: 'long', label: '长期记忆', icon: Database },
-      { id: 'thoughts', label: '并行思考记录', icon: Orbit },
+      { id: 'thoughts', label: 'web.hub.bubbles', icon: Orbit },
     ]} />
     {tab === 'short'
       ? <ShortTermMemoryView key={subject.subjectId || 'main'} coworkerName={activeName} confirmationName={confirmationName} spriteId={subject.subjectId} archived={subject.archived} />
       : tab === 'long'
         ? <Memories key={subject.subjectId || 'main'} spriteId={subject.subjectId} subjectName={activeName} />
         : <Bubbles key={subject.subjectId || 'main'} coworkerName={activeName} spriteId={subject.subjectId} archived={subject.archived} />}
+    </>}
   </div>;
 }
 
@@ -264,6 +265,17 @@ function ShortTermMemoryView({ coworkerName, confirmationName, spriteId = '', ar
         <span><small>{t('消息 / 脊柱 / 固定项')}</small><b>{data.stats.message_count} / {data.stats.tree_node_count} / {data.stats.pinned_count}</b></span>
         <p><ShieldCheck size={13} />{t('优先按最近一次精确输入触发压缩；无精确值时回退当前短期估算。')}</p>
       </div>
+      {!readOnly && <details className="memory-maintenance-menu">
+        <summary><ArchiveRestore size={14} /><span>{t('记忆维护')}</span><ChevronDown size={13} /></summary>
+        <div className="memory-maintenance-popover">
+          <p>{t('压缩会调用模型；回溯在后台从持久日志重建时间脊柱。')}</p>
+          {(actionError || actionMessage) && <div className={'notice ' + (actionError ? 'error' : 'success')}>{actionError || actionMessage}</div>}
+          <div className="danger-list memory-maintenance">
+            <DangerAction title="全量压缩短期记忆" description="把当前短期消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。" button="开始压缩" confirmationName={confirmationName} onConfirm={async () => { await api(withSpriteQuery('/api/admin/memory/compress', spriteId), { method: 'POST', body: JSON.stringify({ confirm_name: confirmationName }) }); await reload(); }} />
+            <article className="danger-card mild"><ArchiveRestore size={20} /><div><b>{t('回溯记忆树')}</b><p>{data.backfill.running ? t('正在重建：{{done}}/{{total}}', { done: data.backfill.done, total: data.backfill.total || '—' }) : t('从持久日志后台重建多尺度记忆树，不阻塞主循环。')}</p></div><input className="tiny-input" aria-label={t('最多回溯叶子数')} type="number" min="1" max="512" value={maxLeaves} onChange={event => setMaxLeaves(Number(event.target.value))} /><Button variant="outline" className="ghost" disabled={data.backfill.running} onClick={() => void startBackfill()}>{data.backfill.running ? t('回溯中…') : t('开始回溯')}</Button></article>
+          </div>
+        </div>
+      </details>}
       <button className="icon-btn watermark-refresh" onClick={() => void reload()} title={t('刷新短期记忆')} aria-label={t('刷新短期记忆')}><RefreshCw size={16} /></button>
     </section>
 
@@ -282,13 +294,7 @@ function ShortTermMemoryView({ coworkerName, confirmationName, spriteId = '', ar
       <div className="pinned-context-list">{data.pinned_items.length ? data.pinned_items.map((item: Json) => <details key={item.pin_id}><summary><Fingerprint size={15} /><span><b>{item.label}</b><small>{item.pin_id}{' · '}{formatDateTime(item.created_at)}</small></span>{!readOnly && <button type="button" className="icon-btn pin-delete" title={t('删除固定上下文')} aria-label={t('删除固定上下文 {{label}}', { label: item.label })} onClick={event => { event.preventDefault(); void removePin(item); }}><Trash2 size={14} /></button>}</summary><pre>{item.content}</pre>{item.file_path && <p><FileText size={12} />{t('跟随文件：')} {item.file_path}</p>}</details>) : <Empty text={readOnly ? '该精灵没有保存固定上下文。' : '当前没有固定上下文；可以从上方添加。'} />}</div>
     </Panel>
 
-    {!readOnly && <Panel title="记忆维护" note="压缩会调用模型；回溯在后台从持久日志重建时间脊柱。">
-      {(actionError || actionMessage) && <div className={'notice ' + (actionError ? 'error' : 'success')}>{actionError || actionMessage}</div>}
-      <div className="danger-list memory-maintenance">
-        <DangerAction title="全量压缩短期记忆" description="把当前短期消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。" button="开始压缩" confirmationName={confirmationName} onConfirm={async () => { await api(withSpriteQuery('/api/admin/memory/compress', spriteId), { method: 'POST', body: JSON.stringify({ confirm_name: confirmationName }) }); await reload(); }} />
-        <article className="danger-card mild"><ArchiveRestore size={20} /><div><b>{t('回溯记忆树')}</b><p>{data.backfill.running ? t('正在重建：{{done}}/{{total}}', { done: data.backfill.done, total: data.backfill.total || '—' }) : t('从持久日志后台重建多尺度记忆树，不阻塞主循环。')}</p></div><input className="tiny-input" aria-label={t('最多回溯叶子数')} type="number" min="1" max="512" value={maxLeaves} onChange={event => setMaxLeaves(Number(event.target.value))} /><Button variant="outline" className="ghost" disabled={data.backfill.running} onClick={() => void startBackfill()}>{data.backfill.running ? t('回溯中…') : t('开始回溯')}</Button></article>
-      </div>
-    </Panel>}
+
   </div>;
 }
 

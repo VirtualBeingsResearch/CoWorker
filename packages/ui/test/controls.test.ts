@@ -4,10 +4,41 @@ import { describe, expect, it, vi } from 'vitest'
 import { SegmentedTabs, SegmentedTabPanel } from '../src/primitives/SegmentedTabs.js'
 import { SearchField } from '../src/primitives/SearchField.js'
 import { SettingsRow } from '../src/patterns/Settings.js'
+import { CommandPalette } from '../src/patterns/CommandPalette.js'
+import { FloatingCapsule } from '../src/patterns/FloatingCapsule.js'
+import { InspectorHeader } from '../src/patterns/InspectorHeader.js'
 import { observeComposition } from '../src/hooks/keyboard-composition.js'
 import { observeOutsideDismiss } from '../src/hooks/outsideDismiss.js'
 
 type Handler = (event: never) => void
+
+describe('shared overlays', () => {
+  it('renders inspector context and delegates the close action to the host', () => {
+    const markup = renderToStaticMarkup(createElement(InspectorHeader, {
+      title: 'Room', eyebrow: 'Read-only', description: 'Transcript', close: createElement('button', { type: 'button' }, 'Close'),
+    }))
+    expect(markup).toContain('<h2>Room</h2>')
+    expect(markup).toContain('<span>Read-only</span>')
+    expect(markup).toContain('<p>Transcript</p>')
+    expect(markup).toContain('<button type="button">Close</button>')
+  })
+  it('labels the command dialog and search, and renders caller-provided commands', () => {
+    const markup = renderToStaticMarkup(createElement(CommandPalette, {
+      title: 'Palette', searchLabel: 'Find a command', closeLabel: 'Close', emptyLabel: 'Nothing found',
+      commands: [{ id: 'settings', label: 'Settings', hint: 'Workspace', run: vi.fn() }], onDismiss: vi.fn(),
+    }))
+    expect(markup).toMatch(/<dialog[^>]*aria-labelledby=/)
+    expect(markup).toContain('aria-label="Find a command"')
+    expect(markup).toContain('Settings')
+    expect(markup).toContain('Workspace')
+    expect(markup).not.toContain('Nothing found')
+  })
+
+  it('allows the host to hide and place the capsule', () => {
+    const markup = renderToStaticMarkup(createElement(FloatingCapsule, { hidden: true, className: 'host-placement' }, 'Content'))
+    expect(markup).toMatch(/<div hidden="" class="[^"]*host-placement">Content<\/div>/)
+  })
+})
 
 function fakeDocument() {
   const listeners = new Map<string, Set<Handler>>()
