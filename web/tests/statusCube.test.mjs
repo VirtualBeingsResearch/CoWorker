@@ -157,10 +157,13 @@ test('the status page keeps the cube responsive and switches between identity an
     await layer.waitFor({ state: 'detached' });
     assert.deepEqual(await stickerPaint(), paints);
 
-    await page.getByRole('radio', { name: '实时日志与用量' }).check({ force: true });
+    await page.getByRole('button', { name: '实时日志' }).click();
     const backCard = page.locator('.back-card');
     const usage = backCard.locator('.usage-panel');
     await usage.waitFor();
+    const flippedCardBounds = await page.locator('.id-flip').boundingBox();
+    const backCardBounds = await backCard.boundingBox();
+    assert.ok(backCardBounds.y + backCardBounds.height <= flippedCardBounds.y + flippedCardBounds.height + 1, 'back face should stay inside the card frame');
     await backCard.getByRole('heading', { name: '实时生命日志' }).waitFor();
     assert.equal(await usage.locator('.status-analysis-link').getAttribute('href'), '/admin?section=usage');
     assert.equal(await backCard.locator('.status-ledger a').getAttribute('href'), '/admin?section=runtime&runtime_tab=logs');
@@ -199,23 +202,26 @@ test('the status page keeps the cube responsive and switches between identity an
     assert.ok(narrowLayout.documentWidth <= narrowLayout.viewportWidth);
     assert.ok(narrowLayout.usageWidth > 0);
     assert.ok(narrowLayout.ledgerWidth > 0);
-    await page.getByRole('radio', { name: '身份档案' }).check({ force: true });
+    await page.getByRole('button', { name: '返回档案' }).click();
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.status-cube-model')).animationPlayState === 'running');
 
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
     await ascii.waitFor();
     assert.equal(await model.count(), 0);
-    await page.getByRole('radio', { name: '实时日志与用量' }).check({ force: true });
+    await page.getByRole('button', { name: '实时日志' }).click();
     const backingCanvas = page.locator('.status-cube-ascii');
     const pausedFrame = await backingCanvas.evaluate(canvas => canvas.toDataURL());
     await page.clock.runFor(1000);
     assert.equal(await backingCanvas.evaluate(canvas => canvas.toDataURL()), pausedFrame);
-    await page.getByRole('radio', { name: '身份档案' }).check({ force: true });
+    await page.getByRole('button', { name: '返回档案' }).click();
     await page.clock.runFor(1000);
     assert.notEqual(await frame(), pausedFrame);
 
     await page.getByRole('combobox', { name: '切换界面语言' }).click();
     await page.getByRole('option', { name: /English/ }).click();
+    assert.equal(await page.locator('.status-topbar .status-brand-mark').count(), 0);
+    assert.equal(await page.getByText('Virtual lifeform').count(), 0);
+    await page.getByRole('button', { name: 'Live Log' }).waitFor();
     await page.setViewportSize({ width: 375, height: 812 });
     const englishStage = page.getByRole('img', { name: '3×3×3 Rubik’s Cube' });
     const outer = await englishStage.boundingBox();

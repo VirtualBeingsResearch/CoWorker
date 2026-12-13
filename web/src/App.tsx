@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ExternalLink, KeyRound, Settings2 } from 'lucide-react';
+import { ExternalLink, KeyRound, RotateCcw, RotateCw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition';
-import { Button, Input, Modal, SegmentedControl } from '@coworker/ui/primitives';
+import { Button, Input, Modal } from '@coworker/ui/primitives';
 import { ChatDock } from './components/ChatDock';
 import { RuntimeLedger, type RuntimeLogFeed } from './components/RuntimeLedger';
 import { useCommunicationToken } from './hooks/useCommunicationToken';
@@ -65,7 +65,6 @@ function App() {
     <>
       <main className="shell">
         <header className="status-topbar">
-          <img className="status-brand-mark" src="/favicon.png" alt="" />
           <div className="status-topbar-actions">
             <AppearanceSwitch />
             <LanguageSwitch className="status-language-toggle" />
@@ -76,10 +75,21 @@ function App() {
         </header>
         <div className={`id-flip${flipped ? ' flipped' : ''}`}>
           <header className="id-band">
+            <img className="status-brand-mark" src="/favicon.png" alt="" />
             <h1 className="name">{name}</h1>
-            <span className="status-tag">{t('虚拟生命体')}</span>
             <span className="status-tag status-activity" data-activity={error ? 'error' : activity}>{activityLabel}</span>
-            {status.vitals?.cycle_count != null && <span className="status-cycle">{t('生命循环')} · {t('第 {{count}} 次', { count: status.vitals.cycle_count })}</span>}
+            <div className="id-band-actions">
+              {status.vitals?.cycle_count != null && <span className="status-cycle">{t('生命循环')} · {t('第 {{count}} 次', { count: status.vitals.cycle_count })}</span>}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="status-flip-button"
+                onClick={() => setPage(current => current === 'identity' ? 'details' : 'identity')}
+              >
+                {flipped ? <RotateCcw size={13} aria-hidden="true" /> : <RotateCw size={13} aria-hidden="true" />}
+                <span>{flipped ? tr('web.hub.status_flip_profile') : tr('web.hub.status_flip_live')}</span>
+              </Button>
+            </div>
           </header>
           <div className="id-flip-inner">
             <div className="id-face id-face-front" inert={flipped}>
@@ -96,12 +106,6 @@ function App() {
               <BackFace data={status} runtimeLogs={runtimeLogs} visible={flipped} />
             </div>
           </div>
-          <footer className="status-view-switch">
-            <SegmentedControl label={tr('web.hub.status_view')} value={page} onChange={setPage} options={[
-              { value: 'identity', label: tr('web.hub.status_identity') },
-              { value: 'details', label: tr('web.hub.status_details') },
-            ]} />
-          </footer>
         </div>
       </main>
       <ChatDock counterpartName={profile.name || status.identity?.name || t('搭档')} />
