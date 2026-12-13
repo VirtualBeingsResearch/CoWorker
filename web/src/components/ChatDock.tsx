@@ -1070,9 +1070,9 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
           ...chatSprites.map(sprite => ({ value: spriteChatTarget(sprite.id), label: sprite.name })),
           ...(activeSpriteId && !activeSprite ? [{ value: activeTarget, label: targetName, disabled: true }] : []),
         ]} />}
-        <Button className="chat-launcher-open" variant="ghost" onClick={openChat} aria-label={launcherLabel} aria-expanded={open} aria-controls="coworker-chat">
-          <SignalMark />
-          <span>{tr('web.hub.chat_placeholder')}</span>
+        <Button className="chat-launcher-open" variant="primary" onClick={openChat} aria-label={launcherLabel} aria-expanded={open} aria-controls="coworker-chat">
+          <span className="chat-launcher-dot" aria-hidden="true" />
+          <span>{t('与 {{name}} 对话', { name: targetName })}</span>
           {totalUnread > 0 && <span className="chat-launcher-unread" aria-hidden="true">{unreadBadgeText(totalUnread)}</span>}
         </Button>
       </FloatingCapsule>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { readAdminToken, clearAdminToken } from '../lib/adminToken';
 // Load the shared styles, feature styles, and responsive overrides in cascade order.
 import './styles/foundation.css';
@@ -59,6 +59,7 @@ export default function AdminApp() {
   const isScopedMaintenance = maintenanceView && (params.has('subject') || params.has('sprite'));
   const [lifeState, setLifeState] = useState<LifeState>('quiet');
   const [platformUrl, setPlatformUrl] = useState<string | null>(null);
+  const [titleContent, setTitleContent] = useState<ReactNode>(null);
   useEffect(() => {
     if (!readAdminToken()) { setSessionChecked(true); return; }
     api<AdminIdentity>('/api/admin/session/verify', { method: 'POST' })
@@ -95,10 +96,15 @@ export default function AdminApp() {
   useEffect(() => {
     if (!ready) return;
     let active = true;
+    const normalizeCustomName = (raw?: string) => {
+      const trimmed = (raw || '').trim();
+      const lower = trimmed.toLowerCase();
+      return !trimmed || lower === 'coworker' || trimmed === '搭档' ? '' : trimmed;
+    };
     api<{ name?: string }>('/api/admin/identity').then(result => {
-      if (active) setDisplayName(result.name?.trim() || '');
+      if (active) setDisplayName(normalizeCustomName(result.name));
     }).catch(() => {
-      if (active) setDisplayName(identity.name === 'CoWorker' ? '' : identity.name);
+      if (active) setDisplayName(normalizeCustomName(identity.name));
     });
     return () => { active = false; };
   }, [ready, identity]);
@@ -121,10 +127,10 @@ export default function AdminApp() {
   }
 
   return <NavigationGuardContext.Provider value={navigation.reportNavigationDirty}>
-    <AdminShell name={displayName} language={language} lifeState={lifeState} section={section} href={href} platformUrl={platformUrl}
+    <AdminShell name={displayName} language={language} lifeState={lifeState} section={section} href={href} platformUrl={platformUrl} titleContent={section === 'usage' ? titleContent : null}
       onNavigate={navigation.navigate} onNavigateHref={navigation.navigateHref} onSectionLinkClick={onSectionLinkClick} onLogout={logout}>
       {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
-      {section === 'usage' && <UsageAnalyticsPage hostName={name} onOpenLogs={openRuntimeLogs} pricingHref={modelPricingHref()} />}
+      {section === 'usage' && <UsageAnalyticsPage hostName={name} onOpenLogs={openRuntimeLogs} pricingHref={modelPricingHref()} onTitleContentChange={setTitleContent} />}
       {section === 'models' && <Models hostName={name} />}
       {section === 'settings' && <Settings />}
       {section === 'memory' && <MemoryCenter coworkerName={name} confirmationName={confirmationName} />}

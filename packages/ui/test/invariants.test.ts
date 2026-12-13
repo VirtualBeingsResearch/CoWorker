@@ -268,7 +268,6 @@ function violations(file: string, source: string) {
 // so no color exceptions are registered for page or component styles.
 const exceptions = [
   // CSS @property initial values must be computationally independent of tokens.
-  `color: ${web}status/identity-card.css > @property --active-color > initial-value: oklch(76% 0.14 28)`,
   // Thick accent rails encode hierarchy or severity even when their fallback is neutral.
   `hairline: ${web}components/RuntimeLedger.css > :where(.ledger) .sk-row > border-left: 3px solid var(--sk-accent, var(--border))`,
   `hairline: ${web}components/ChatDock.css > :where(.chat-overlay) .msg.ai.bubble-reply > border-left: 3px solid color-mix(in oklch, var(--tool-bubble) 72%, var(--border))`,
@@ -280,8 +279,6 @@ const exceptions = [
   `radius: ${web}status/status-cube.css > .status-cube-face[data-sticker]::after > border-radius: 9%`,
   // Decorative asymmetry in the animated orbit and watermark artwork.
   ...[
-    ['access.css', '.login-sigil i', '44% 56% 58% 42%'],
-    ['access.css', '@keyframes admin-orbit > to', '56% 44% 39% 61%'],
     ['access.css', '.bootstrap-rail::after', '45% 55% 52% 48%'],
     ['access.css', '.restart-orbit i', '45% 55%'],
     ['memory-and-logs.css', '.short-watermark::after', '45% 55% 51% 49%'],

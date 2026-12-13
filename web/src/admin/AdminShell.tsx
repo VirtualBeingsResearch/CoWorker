@@ -19,6 +19,7 @@ type AdminShellProps = {
   onSectionLinkClick: (event: MouseEvent<HTMLAnchorElement>, next: Section) => void;
   onLogout: () => void;
   children: ReactNode;
+  titleContent?: ReactNode;
 };
 
 const PRIMARY = [
@@ -31,9 +32,9 @@ const PRIMARY = [
 ] as const;
 
 const SETTINGS_GROUPS = [
-  { label: 'web.hub.model_routing', links: [['models', null, 'web.hub.model_routing'], ['settings', 'llm', 'web.hub.providers_pricing']] },
-  { label: 'web.hub.core_runtime', links: [['settings', 'i18n', 'web.hub.runtime_language'], ['settings', 'memory', 'web.hub.memory_system'], ['settings', 'agent', 'web.hub.agent_loop']] },
-  { label: 'web.hub.connections', links: [['settings', 'channel_access', 'web.hub.channels'], ['settings', 'wecom', 'web.hub.wecom'], ['settings', 'weixin', 'web.hub.weixin'], ['settings', 'telegram', 'web.hub.telegram'], ['settings', 'web_search', 'web.hub.web_search'], ['settings', 'api', 'web.hub.api'], ['relay', null, 'web.hub.remote_access']] },
+  { label: 'web.hub.model_routing', links: [['models', null, 'web.hub.model_orchestration'], ['settings', 'llm', 'web.hub.providers_pricing']] },
+  { label: 'web.hub.core_runtime', links: [['settings', 'i18n', 'web.hub.runtime_language'], ['settings', 'memory', 'web.hub.memory_system'], ['settings', 'agent', 'web.hub.agent_loop'], ['settings', 'web_search', 'web.hub.web_search']] },
+  { label: 'web.hub.connections', links: [['settings', 'channel_access', 'web.hub.channels'], ['settings', 'wecom', 'web.hub.wecom'], ['settings', 'weixin', 'web.hub.weixin'], ['settings', 'telegram', 'web.hub.telegram'], ['settings', 'api', 'web.hub.api'], ['relay', null, 'web.hub.remote_access']] },
   { label: 'web.hub.security_diagnostics', links: [['audit', null, 'web.hub.diagnostics'], ['settings', 'admin', 'web.hub.access_tokens'], ['runtime', 'maintenance', 'web.hub.maintenance']] },
 ] as const;
 
@@ -56,13 +57,13 @@ function hubLabel(section: Section) {
     overview: 'web.hub.overview', usage: 'web.hub.analytics', runtime: 'web.hub.runtime',
     memory: 'web.hub.memory', sprites: 'web.hub.sprites', attention: 'web.hub.network',
     identity: 'web.hub.identity', people: 'web.hub.contacts', content: 'web.hub.capabilities',
-    models: 'web.hub.model_routing', settings: 'web.hub.settings', relay: 'web.hub.connections', audit: 'web.hub.security_diagnostics',
+    models: 'web.hub.model_orchestration', settings: 'web.hub.settings', relay: 'web.hub.connections', audit: 'web.hub.security_diagnostics',
   };
   const key = keys[section];
   return key ? tr(key) : t(NAV.find(item => item.id === section)?.label || section);
 }
 
-export function AdminShell({ name, language, lifeState, section, href, platformUrl, onNavigate, onNavigateHref, onSectionLinkClick, onLogout, children }: AdminShellProps) {
+export function AdminShell({ name, language, lifeState, section, href, platformUrl, onNavigate, onNavigateHref, onSectionLinkClick, onLogout, children, titleContent }: AdminShellProps) {
   const [settingsQuery, setSettingsQuery] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
   useEffect(() => {
@@ -77,6 +78,12 @@ export function AdminShell({ name, language, lifeState, section, href, platformU
   const params = new URL(href).searchParams;
   const maintenanceView = section === 'runtime' && params.get('runtime_tab') === 'maintenance';
   const settingsMode = section === 'models' || section === 'settings' || section === 'audit' || section === 'relay' || maintenanceView;
+  const normalizedQuery = settingsQuery.trim().toLocaleLowerCase();
+  const settingsGroups = SETTINGS_GROUPS.map(group => ({
+    ...group,
+    links: tr(group.label).toLocaleLowerCase().includes(normalizedQuery) ? group.links
+      : group.links.filter(([, , label]) => tr(label).toLocaleLowerCase().includes(normalizedQuery)),
+  })).filter(group => group.links.length > 0);
   const lifeLabel = lifeState === 'resting' ? tr('web.hub.idle') : t(lifeState === 'live' ? '生命信号在线' : lifeState === 'paused' ? '已暂停响应' : lifeState === 'degraded' ? '请求异常退避中' : '等待生命信号');
   const link = (id: Section, key: string) => {
     const ItemIcon = PRIMARY.find(([sectionId]) => sectionId === id)?.[2];
@@ -89,10 +96,11 @@ export function AdminShell({ name, language, lifeState, section, href, platformU
   return <main className={`admin-shell life-${lifeState}${settingsMode ? ' settings-mode' : ''}`} data-language={language}>
     <aside className="admin-sidebar">
       {settingsMode ? <>
-        <button className="admin-back-link" type="button" onClick={() => onNavigate('overview')}><ChevronLeft size={16} />{tr('web.hub.back')}</button>
+        <button className="admin-back-link" type="button" onClick={() => { setSettingsQuery(''); onNavigate('overview'); }}><ChevronLeft size={16} />{tr('web.hub.back')}</button>
         <SearchField aria-label={tr('web.hub.search_settings')} placeholder={tr('web.hub.search_settings')} value={settingsQuery} onChange={setSettingsQuery} />
         <nav className="workspace-nav settings-sidebar-nav" aria-label={tr('web.hub.settings')}>
-          {SETTINGS_GROUPS.map(group => <section className="settings-sidebar-group" hidden={Boolean(settingsQuery) && !`${tr(group.label)} ${group.links.map(([, , label]) => tr(label)).join(' ')}`.toLocaleLowerCase().includes(settingsQuery.trim().toLocaleLowerCase())} key={group.label}>
+          {settingsGroups.length === 0 && <p className="settings-sidebar-empty" role="status">{tr('web.hub.no_matches')}</p>}
+          {settingsGroups.map(group => <section className="settings-sidebar-group" key={group.label}>
             <h2>{tr(group.label)}</h2>
             {group.links.map(([id, param, label]) => {
               const selected = section === id && (!param || (id === 'runtime' ? params.get('runtime_tab') === param : (params.get('group') || 'llm') === param));
@@ -121,7 +129,7 @@ export function AdminShell({ name, language, lifeState, section, href, platformU
     </aside>
     <section className="admin-main">
       <header className="admin-topbar">
-        <div className="topbar-title"><h1>{maintenanceView ? tr('web.hub.maintenance') : hubLabel(section)}</h1></div>
+        <div className="topbar-title" data-has-workspace-picker={titleContent ? true : undefined}><h1>{maintenanceView ? tr('web.hub.maintenance') : hubLabel(section)}</h1>{titleContent}</div>
         <div className="topbar-actions">
           {settingsMode && <button className="mobile-hub-back" type="button" onClick={() => onNavigate('overview')}><ChevronLeft size={15} /><span>{tr('web.hub.back')}</span></button>}
           <AdminLanguageSwitch />

@@ -1,10 +1,10 @@
-import { MouseEvent as ReactMouseEvent, useState, useMemo } from 'react';
+import { MouseEvent as ReactMouseEvent, useState, useMemo, useCallback, useEffect, type ReactNode } from 'react';
 import { Activity, ListTodo, Orbit, MessagesSquare, Database, AlarmClock, CircleGauge, Pause, Play, RefreshCw, TriangleAlert, Sparkles } from 'lucide-react';
 import { type Section, sectionHref, modelPricingHref } from './adminNavigation';
 import { MetricCard, StatGrid } from '@coworker/ui/patterns';
-import { type SelectEntry, Select } from '@coworker/ui/primitives';
+import { Button, IconButton, type SelectEntry, Select } from '@coworker/ui/primitives';
 import type { Json } from './settings/types';
-import { t } from '../i18n/admin';
+import { t, tr } from '../i18n/admin';
 import { AdminUsageOverview } from './UsageOverview';
 import { AdminUsageAnalytics } from './UsageAnalytics';
 import type { UsageStats } from '../api/types';
@@ -75,37 +75,37 @@ export function Overview({ name, onNavigate }: { name: string; onNavigate: (even
   const running = status.is_running;
   const paused = running && Boolean(status.paused);
   const errorState = status.error_state ?? null;
-  const degraded = running && !paused && Boolean(errorState);
   const resting = running && Boolean(status.is_sleeping);
   const firstPassiveStart = running && status.startup_reason === 'bootstrap' && Boolean(status.passive_mode) && Number(status.cycle_count || 0) === 0;
-  const presenceState = running ? (paused ? 'paused' : degraded ? 'degraded' : resting ? 'resting' : 'running') : 'quiet';
   const isConfigLikeError = errorState && ['auth', 'quota', 'config'].includes(String(errorState.category));
   const wakePolicy = runtimeWakePolicy(status);
   const sampledAt = formatTime(new Date(), undefined, { hour: '2-digit', minute: '2-digit' });
   const operations: Array<{ label: string; value: number; note: string; icon: typeof Activity; section: Section }> = [
     { label: t('活跃任务'), value: counts.active_tasks, note: t('{{count}} 项总计', { count: counts.tasks }), icon: ListTodo, section: 'runtime' },
-    { label: t('运行 Bubble'), value: counts.active_bubbles, note: t('并行思考分支'), icon: Orbit, section: 'memory' },
+    { label: tr('web.hub.bubbles'), value: counts.active_bubbles, note: tr('web.hub.bubbles_desc'), icon: Orbit, section: 'memory' },
     { label: t('短期上下文'), value: counts.short_term_messages, note: t('{{count}} 个树节点', { count: data.memory.tree_nodes }), icon: MessagesSquare, section: 'memory' },
     { label: t('长期记忆'), value: counts.long_term_memories, note: t('可语义检索'), icon: Database, section: 'memory' },
     { label: t('待触发触发器'), value: counts.alarms, note: t('后台守候中'), icon: AlarmClock, section: 'runtime' },
     { label: t('上下文容量'), value: data.memory.max_tokens, note: 'Token', icon: CircleGauge, section: 'memory' },
   ];
   return <div className="page-stack overview-dashboard">
-    <section className={`overview-status-strip ${presenceState}`}>
+    <section className="overview-status-strip">
       <div className="overview-status-lead">
-        <div className="overview-mini-signal" aria-hidden="true">{[22, 58, 92, 46, 72].map((height, index) => <i style={{ '--h': `${height}%`, '--d': `${index * .08}s` } as React.CSSProperties} key={height + '-' + index} />)}</div>
-        <div><p className="eyebrow">{t('当前状态')}</p><h2 className="overview-name" title={name || t('搭档')}>{name || t('搭档')}</h2></div>
+        <img className="overview-logo" src="/favicon.png" alt="" />
+        <div>
+          <h2 className="overview-name" title={name || t('搭档')}>{name || t('搭档')}</h2>
+          <p className="overview-model-value" title={status.model || undefined}>{[status.provider, status.model].filter(Boolean).join(' / ') || '—'}</p>
+        </div>
       </div>
       <div className="overview-status-facts">
-        <div><span>{t('主线模型')}</span><strong className="overview-model-value" title={`${status.provider}/${status.model}`}><span>{status.provider}</span><span>/{status.model}</span></strong></div>
         <div><span>{t('生命循环')}</span><strong>{t('第 {{count}} 次', { count: status.cycle_count || 0 })}</strong></div>
         <div><span>{t('唤醒方式')}</span><strong title={wakePolicy}>{wakePolicy}</strong></div>
         <div><span>{t('本次采样')}</span><strong>{sampledAt}</strong></div>
       </div>
       <div className="overview-status-actions">
-        {running && !paused && <button type="button" className="ghost mini" disabled={pausing} onClick={() => void pause()} title={t('暂停主线：立即中断当前模型调用；新消息保留，恢复后一起处理')}><Pause size={14} />{t(pausing ? '正在暂停…' : '暂停')}</button>}
-        {(paused || (resting && !firstPassiveStart)) && <button type="button" className="primary mini" disabled={resuming} onClick={() => void resume()} title={paused ? t('结束暂停，继续处理保留的消息') : t('不添加消息，直接唤醒主循环')}><Play size={14} />{t(resuming ? '正在继续…' : paused ? '恢复运行' : '继续运行')}</button>}
-        <button className="icon-btn" onClick={() => void reloadAll()} title={t('刷新总览')} aria-label={t('刷新总览')}><RefreshCw size={16} /></button>
+        {running && !paused && <Button size="sm" disabled={pausing} onClick={() => void pause()} title={t('暂停主线：立即中断当前模型调用；新消息保留，恢复后一起处理')}><Pause size={14} />{t(pausing ? '正在暂停…' : '暂停')}</Button>}
+        {(paused || (resting && !firstPassiveStart)) && <Button variant="primary" size="sm" disabled={resuming} onClick={() => void resume()} title={paused ? t('结束暂停，继续处理保留的消息') : t('不添加消息，直接唤醒主循环')}><Play size={14} />{t(resuming ? '正在继续…' : paused ? '恢复运行' : '继续运行')}</Button>}
+        <IconButton size="sm" onClick={() => void reloadAll()} title={t('刷新总览')} aria-label={t('刷新总览')}><RefreshCw size={14} /></IconButton>
       </div>
     </section>
     {paused && <div className="notice paused"><Pause size={17} /><span>{t('搭档已暂停：当前模型调用已中断，新消息会保留在收件队列，恢复运行后一起处理。暂停状态在重启后保持。')}</span></div>}
@@ -166,10 +166,11 @@ export function Overview({ name, onNavigate }: { name: string; onNavigate: (even
 /** Usage analytics subjects: `all` (default), `main`, or a sprite id. */
 const USAGE_SUBJECT_PATTERN = /^(?:all|main|spr_[A-Za-z0-9_-]{1,80})$/;
 
-export function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref }: {
+export function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref, onTitleContentChange }: {
   hostName: string;
   onOpenLogs: (startTime?: string, endTime?: string, eventType?: string) => void;
   pricingHref: string;
+  onTitleContentChange: (content: ReactNode | null) => void;
 }) {
   const [urlSubject, setUrlSubject] = useUrlParam('subject', USAGE_SUBJECT_PATTERN);
   // Default (and absent param) is the combined view of every subject.
@@ -208,11 +209,21 @@ export function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref }: {
       : subjectMeta.mode === 'sprite'
         ? subjectMeta.name
         : t('主线 · {{name}}', { name: subjectMeta.name });
-  const switchSubject = (next: string) => {
+  const switchSubject = useCallback((next: string) => {
     if (next === subject || !USAGE_SUBJECT_PATTERN.test(next)) return;
     setUrlSubject(next === 'all' ? '' : next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [subject, setUrlSubject]);
+  const subjectBar = useMemo(() => <div className="subject-bar usage-subject-bar workspace-picker">
+    <div className="subject-picker">
+      <span>{t('统计对象')}</span>
+      <Select aria-label={t('统计对象')} value={subject} onChange={switchSubject} options={subjectOptions} />
+    </div>
+  </div>, [subject, subjectOptions, switchSubject]);
+  useEffect(() => {
+    onTitleContentChange(subjectBar);
+    return () => onTitleContentChange(null);
+  }, [onTitleContentChange, subjectBar]);
   return <AdminUsageAnalytics
     stats={usage.data}
     loading={usage.loading}
@@ -225,15 +236,7 @@ export function UsageAnalyticsPage({ hostName, onOpenLogs, pricingHref }: {
     }}
     onOpenLogs={onOpenLogs}
     pricingHref={pricingHref}
-    subjectBar={<div className="subject-bar usage-subject-bar">
-      <div className="subject-picker">
-        <span>{t('统计对象')}</span>
-        <Select aria-label={t('统计对象')} value={subject} onChange={switchSubject} options={subjectOptions} />
-      </div>
-      {subject.startsWith('spr_') && <div className="row-actions">
-        <a className="ghost mini" href={`?section=sprites&sprite=${encodeURIComponent(subject)}`}><Sparkles size={13} />{t('打开精灵页')}</a>
-      </div>}
-    </div>}
+    subjectBar={null}
     subjectLabel={subjectLabel}
     subjects={subjectMeta?.mode === 'all' ? usage.data?.subjects : undefined}
     activeSubjectId={subject}

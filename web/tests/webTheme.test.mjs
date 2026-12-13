@@ -135,18 +135,9 @@ test('status analytics read the shared palette through aliases', () => {
     [...statusCard.matchAll(/--status-([\w-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]),
   );
   const expected = Object.fromEntries([
-    ['canvas', 'bg'],
+    ['canvas', 'field'],
     ['surface', 'panel'],
-    ['ink', 'text'],
-    ['muted', 'muted'],
-    ['line', 'border'],
     ['accent', 'accent'],
-    ['scope-summary', 'chart-summary'],
-    ['scope-vision', 'chart-vision'],
-    ['scope-bubble', 'chart-bubble'],
-    ['scope-subconscious', 'chart-subconscious'],
-    ['scope-long-term', 'chart-long-term'],
-    ['scope-mem0', 'chart-mem0'],
   ].map(([name, alias]) => [name, `var(--cw-alias-${alias})`]));
   assert.deepEqual(declarations, expected);
   assert.ok(!statusCard.includes('light-dark('), 'status styles must not declare color literals');

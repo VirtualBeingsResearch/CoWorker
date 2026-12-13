@@ -1,20 +1,6 @@
 .status-cube-stage {
   container-type: size;
   isolation: isolate;
-  background:
-    radial-gradient(ellipse at 50% 43%, color-mix(in oklch, var(--sky) 12%, var(--surface)), transparent 70%),
-    linear-gradient(155deg, var(--surface), var(--field));
-}
-
-.status-cube-stage::before {
-  content: '';
-  position: absolute;
-  width: min(56cqw, 59cqh, 270px);
-  height: min(9cqw, 9cqh, 42px);
-  top: 76%;
-  left: 50%;
-  transform: translateX(-50%);
-  background: radial-gradient(ellipse, color-mix(in oklch, var(--web-shadow-ink) 22%, transparent), transparent 70%);
 }
 
 .status-cube-view {

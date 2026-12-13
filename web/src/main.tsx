@@ -34,7 +34,7 @@ function StatusRoot() {
 }
 
 const Root = isAdmin ? AdminRoot : StatusRoot;
-document.title = isAdmin ? '照看室' : '搭档状态';
+document.title = isAdmin ? '搭档中枢' : '搭档状态';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

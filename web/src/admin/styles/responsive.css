@@ -187,17 +187,8 @@
 
 @media (max-width: 560px) {
   .admin-language-toggle-floating { top: 12px; right: 12px; }
-  .admin-login { display: block; min-height: 100vh; overflow: auto; padding: 0; background: var(--admin-surface); }
-  .admin-login::after { display: none; }
-  .login-card { display: block; width: 100%; min-height: 100vh; border: 0; border-radius: 0; box-shadow: none; }
-  .login-presence { min-height: 320px; padding: 30px 24px; }
-  .login-sigil { width: 62px; height: 62px; margin-bottom: 28px; }
-  .login-presence h1 { font-size: 36px; }
-  .login-copy { margin-top: 11px; }
-  .login-life-trace { position: absolute; right: 24px; bottom: 62px; left: 24px; height: 58px; margin: 0; justify-content: flex-end; opacity: .7; }
-  .login-assurance { margin-top: 34px; }
-  .login-assurance span:last-child { display: none; }
-  .login-access { min-height: calc(100vh - 320px); padding: 34px 24px 42px; }
+  .admin-login { min-height: 100dvh; padding: 64px 18px 18px; background: var(--admin-paper); }
+  .login-card { width: min(368px, 100%); padding: 25px 20px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-panel); }
   .admin-bootstrap { padding: 0; }
   .bootstrap-card { min-height: 100vh; border: 0; border-radius: 0; box-shadow: none; }
   .bootstrap-rail { padding: 28px 22px; }

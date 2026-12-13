@@ -44,8 +44,8 @@
 .tree-node-copy small { margin-top: 5px; color: var(--admin-muted); font-size: var(--admin-type-micro); }
 .raw-state { padding: 4px 6px; border-radius: var(--cw-radius-xs); color: var(--admin-vital); background: var(--admin-soft); font-size: var(--admin-type-micro); white-space: nowrap; }
 .raw-state.summary-only { color: var(--admin-muted); background: var(--admin-paper); }
-.tree-node-detail { padding: 0 13px 13px 60px; }
-.tree-node-detail > p { margin: 0; padding: 12px; border-left: 2px solid color-mix(in oklch, var(--admin-vital) 42%, var(--admin-line)); color: var(--admin-ink); background: var(--admin-paper); font-size: var(--admin-type-small); line-height: 1.7; white-space: pre-wrap; }
+.tree-node-detail { padding: 0 22px 13px 56px; }
+.tree-node-detail > p { margin: 0; padding: 12px; border-left: 2px solid color-mix(in oklch, var(--admin-vital) 42%, var(--admin-line)); color: var(--admin-ink); background: var(--admin-paper); font-size: var(--admin-type-small); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .tree-children { margin-top: 9px; overflow: hidden; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-sm); }
 .tree-children .short-tree-node > summary { min-height: 60px; padding-left: calc(10px + var(--indent)); }
 .short-message { border-bottom: var(--cw-hairline-width) solid var(--admin-line); }
@@ -198,13 +198,14 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  color: color-mix(in oklch, var(--admin-paper) 84%, var(--admin-ink));
-  background: var(--admin-ink);
-  font-size: 9px;
-  letter-spacing: .08em;
+  color: var(--admin-muted);
+  background: var(--admin-paper);
+  border-bottom: var(--cw-hairline-width) solid var(--admin-line);
+  font-size: 10px;
+  letter-spacing: .04em;
 }
 @media (hover: hover) {
-  .log-table > .log-head:hover { background: var(--admin-ink); }
+  .log-table > .log-head:hover { background: var(--admin-paper); }
 }
 .log-table time { color: var(--admin-muted); font-variant-numeric: tabular-nums; }
 .event-type { color: var(--admin-vital); }

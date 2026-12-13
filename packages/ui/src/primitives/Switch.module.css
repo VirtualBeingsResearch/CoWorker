@@ -42,7 +42,7 @@
 
 .input:checked + .track {
   justify-content: flex-end;
-  background: var(--cw-alias-action-fill);
+  background: var(--cw-alias-state-business-primary);
   color: var(--cw-alias-on-accent);
 }
 
