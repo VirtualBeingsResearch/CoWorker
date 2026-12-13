@@ -44,7 +44,7 @@
 
 .admin-shell button,
 .admin-shell input:not(:where([data-cw-select] *)),
-.admin-shell textarea,
+.admin-shell textarea:not(:where(.line-number-editor > textarea)),
 .admin-login button,
 .admin-login input:not(:where([data-cw-select] *)) {
   font: inherit;
@@ -55,7 +55,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.admin-shell :where(button, a, input, textarea):not(:where([data-cw-select-trigger])):focus-visible,
+.admin-shell :where(button, a, input, textarea):not(:where([data-cw-select-trigger], .line-number-editor > textarea)):focus-visible,
 .admin-login :where(button, a, input):not(:where([data-cw-select-trigger])):focus-visible {
   outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 2px;

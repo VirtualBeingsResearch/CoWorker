@@ -19,7 +19,7 @@
   outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 0;
 }
-.editor:has(textarea:is(.invalid, [aria-invalid='true'])) {
+.editor:has(textarea:is(:global(.invalid), [aria-invalid='true'])) {
   border-color: var(--cw-alias-danger);
 }
 .gutter {
@@ -33,11 +33,12 @@
   color: var(--cw-alias-muted);
   background: var(--cw-alias-panel);
   font-size: 9px;
+  font-variant-numeric: tabular-nums;
   line-height: var(--line-number-line-height, 18px);
   text-align: end;
   user-select: none;
 }
-.gutter span { position: relative; display: block; height: var(--line-number-line-height, 18px); }
+.gutter span { position: relative; display: block; height: var(--line-number-line-height, 18px); padding-inline-start: 0.7em; }
 .gutter [data-blank]::before { position: absolute; inset-inline-start: 0; content: '·'; }
 .editor > textarea {
   box-sizing: border-box;
@@ -55,7 +56,8 @@
   resize: vertical;
   tab-size: 2;
 }
-.editor > textarea:focus { border: 0; box-shadow: none; }
+.editor > textarea:focus,
+.editor > textarea:focus-visible { border: 0; outline: 0; box-shadow: none; }
 .summary { justify-self: end; color: var(--cw-alias-muted); font-size: 9px; }
 @media (pointer: coarse) {
   .editor > textarea { font-size: max(16px, var(--line-number-font-size, 11px)); }

@@ -4,6 +4,9 @@ import test from 'node:test';
 
 const component = await readFile(new URL('../../packages/ui/src/patterns/CodeEditorField.tsx', import.meta.url), 'utf8');
 const editorCss = await readFile(new URL('../../packages/ui/src/patterns/CodeEditorField.module.css', import.meta.url), 'utf8');
+const foundationCss = await readFile(new URL('../src/admin/styles/foundation.css', import.meta.url), 'utf8');
+const formControlsCss = await readFile(new URL('../src/admin/styles/form-controls.css', import.meta.url), 'utf8');
+const modelsCss = await readFile(new URL('../src/admin/styles/models-page.css', import.meta.url), 'utf8');
 const wrapper = await readFile(new URL('../src/admin/LineNumberTextarea.tsx', import.meta.url), 'utf8');
 const models = await readFile(new URL('../src/admin/AdminModelsPage.tsx', import.meta.url), 'utf8');
 const forms = await readFile(new URL('../src/admin/ConfigurationFields.tsx', import.meta.url), 'utf8');
@@ -35,4 +38,13 @@ test('line-oriented administration fields use the shared editor', () => {
   assert.match(content, /wrapperClassName="source-line-number-field"/);
   assert.match(content, /\{\{count\}\} 个空白行/);
   assert.match(channelAccess, /<LineNumberTextarea aria-label=\{t\('批量添加规则'\)\}/);
+});
+
+test('admin resets do not clobber the shared line editor focus ring or line metrics', () => {
+  assert.match(editorCss, /\.editor > textarea:focus,\s*\.editor > textarea:focus-visible \{[^}]*outline: 0;/);
+  assert.match(editorCss, /\.editor:has\(textarea:is\(:global\(\.invalid\), \[aria-invalid='true'\]\)\)/);
+  assert.match(foundationCss, /\.admin-shell textarea:not\(:where\(\.line-number-editor > textarea\)\)/);
+  assert.match(foundationCss, /\.admin-shell :where\(button, a, input, textarea\):not\(:where\(\[data-cw-select-trigger\], \.line-number-editor > textarea\)\):focus-visible/);
+  assert.match(formControlsCss, /\.field textarea:not\(:where\(\[data-cw-field\], \.source-editor, \.code-area, \.line-number-editor > textarea\)\)/);
+  assert.match(modelsCss, /\.hub-model-fallback-panel \.code-area \{[^}]*resize: none;/);
 });
