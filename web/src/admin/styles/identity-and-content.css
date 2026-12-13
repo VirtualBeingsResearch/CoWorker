@@ -395,7 +395,7 @@
 .content-search:focus-within { border-color: var(--cw-alias-accent); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-halo-color, var(--cw-alias-focus-halo)); }
 .content-search input { min-width: 0; width: 100%; border: 0; outline: 0; color: var(--cw-alias-text); background: transparent; font-size: 13px; }
 .content-search input::placeholder { color: color-mix(in srgb, var(--cw-alias-muted) 78%, transparent); }
-.content-items { display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.content-items { display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; overflow: auto; }
 .content-items button {
   position: relative;
   display: flex;
@@ -466,7 +466,7 @@
 .file-create input:focus { border-color: var(--cw-alias-accent); }
 .file-create button { display: grid; flex: none; place-items: center; width: 32px; border: 0; border-radius: var(--cw-radius-xs); color: var(--cw-alias-on-accent); background: var(--cw-alias-accent); cursor: pointer; }
 .file-create button:disabled { opacity: .35; }
-.file-tree { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow: auto; padding: 8px; scrollbar-width: thin; }
+.file-tree { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow: auto; padding: 8px; }
 .file-tree button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 52px; padding: 8px 10px; border: 0; border-radius: var(--cw-radius-sm); color: var(--cw-alias-muted); background: transparent; text-align: left; cursor: pointer; }
 @media (hover: hover) {
   .file-tree button:hover:not(:disabled) { background: var(--cw-alias-hover); }

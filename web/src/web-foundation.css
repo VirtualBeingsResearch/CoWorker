@@ -58,8 +58,8 @@ button { cursor: pointer; }
 }
 
 :root {
-  --scrollbar-thumb: color-mix(in oklch, var(--active-color, var(--coral)) 42%, transparent);
-  --scrollbar-thumb-hover: color-mix(in oklch, var(--active-color, var(--coral)) 66%, transparent);
+  --scrollbar-thumb: color-mix(in srgb, var(--cw-alias-muted) 26%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--cw-alias-muted) 48%, transparent);
   --scrollbar-track: transparent;
 }
 
@@ -67,33 +67,42 @@ html {
   scrollbar-gutter: stable;
 }
 
-:where([data-cw-theme], [data-cw-theme] *) {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-}
-
-:where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-:where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-track {
-  background: var(--scrollbar-track);
-}
-:where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-thumb {
-  min-height: 42px;
-  border: 3px solid transparent;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--scrollbar-thumb) border-box;
-  background-clip: content-box;
-}
-@media (hover: hover) {
-  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-thumb:hover {
-    background: var(--scrollbar-thumb-hover) border-box;
-    background-clip: content-box;
+@supports not selector(::-webkit-scrollbar) {
+  :where([data-cw-theme], [data-cw-theme] *) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 }
-:where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-corner { background: transparent; }
+
+@supports selector(::-webkit-scrollbar) {
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-thumb {
+    min-height: 32px;
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    corner-shape: round;
+    background: var(--scrollbar-thumb) border-box;
+    background-clip: content-box;
+  }
+  @media (hover: hover) {
+    :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-thumb:hover {
+      background: var(--scrollbar-thumb-hover) border-box;
+      background-clip: content-box;
+    }
+  }
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-corner { background: transparent; }
+}
 
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;

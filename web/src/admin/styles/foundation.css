@@ -29,15 +29,6 @@
   --admin-control-height: 42px;
 }
 
-html:has(.admin-shell),
-html:has(.admin-login),
-.admin-shell,
-.admin-login {
-  --scrollbar-thumb: color-mix(in oklch, var(--admin-vital) 38%, var(--admin-line));
-  --scrollbar-thumb-hover: color-mix(in oklch, var(--admin-vital) 68%, var(--admin-line));
-  --scrollbar-track: color-mix(in oklch, var(--admin-paper) 58%, transparent);
-}
-
 .admin-shell,
 .admin-login {
   min-height: 100vh;

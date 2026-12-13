@@ -20,9 +20,6 @@
   padding: 20px 14px 16px;
   color: color-mix(in oklch, var(--admin-paper) 84%, var(--admin-ink));
   background: var(--admin-ink);
-  --scrollbar-thumb: color-mix(in srgb, var(--admin-paper) 12%, transparent);
-  --scrollbar-thumb-hover: color-mix(in oklch, var(--admin-vital) 58%, transparent);
-  --scrollbar-track: transparent;
 }
 
 .admin-sidebar::after {
@@ -93,8 +90,6 @@
   scrollbar-gutter: stable;
 }
 
-.admin-sidebar nav.workspace-nav::-webkit-scrollbar { width: 6px; }
-.admin-sidebar nav.workspace-nav::-webkit-scrollbar-thumb { border-width: 1px; }
 .mobile-workspace-nav { display: none; }
 .workspace-group { display: grid; gap: 3px; }
 .workspace-group-label {

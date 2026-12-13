@@ -345,7 +345,6 @@
   color: var(--cw-alias-muted);
   font-size: 14px;
   line-height: 22px;
-  scrollbar-width: thin;
   overflow-wrap: anywhere;
 }
 .bio-readme > :first-child { margin-block-start: 0; color: var(--cw-alias-text); }
