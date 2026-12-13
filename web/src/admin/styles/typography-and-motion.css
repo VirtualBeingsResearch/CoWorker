@@ -53,7 +53,6 @@
 }
 
 .effect-badge,
-.llm-config-copy span,
 .admin-security-hero > div:nth-child(2) > span,
 .admin-security-hero > b,
 .status-pill,
@@ -84,12 +83,10 @@
 .memory-meter span,
 .runtime-clock span,
 .active-model span,
-.llm-config-copy p,
 .provider-source-note b,
 .provider-source-note p,
 .provider-row .field > span:not(:where([data-cw-select])),
 .provider-empty,
-.llm-config-facts span,
 .record-details,
 .alarm-summary,
 .danger-card p,

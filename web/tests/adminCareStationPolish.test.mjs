@@ -98,7 +98,7 @@ test('gives memory backend and summary budgets structured controls', () => {
 test('keeps settings actions and single settings full-width on phones', () => {
   assert.match(
     styles,
-    /\.config-panel > \.panel-actions \{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; \}/,
+    /\.settings-page > \.settings-save-bar > div \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); width: 100%; gap: 8px; \}/,
   )
   assert.match(
     styles,

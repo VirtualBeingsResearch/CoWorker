@@ -89,7 +89,6 @@
 .field > small + small { margin-top: -3px; }
 .effect-badge { display: inline-flex; align-items: center; min-height: 19px; padding: 0 6px; border-radius: var(--cw-radius-xs); font: 8px var(--admin-data); font-style: normal; white-space: nowrap; }
 .effect-badge.hot { color: var(--admin-vital); background: var(--admin-soft); }
-.provider-editor-head .effect-badge { margin-left: 6px; vertical-align: 2px; }
 .field textarea { min-height: 105px; resize: vertical; }
 
 .switch { position: relative; display: flex; align-items: center; gap: 9px; align-self: end; min-height: 42px; color: var(--admin-muted); font-size: 12px; cursor: pointer; }

@@ -102,8 +102,6 @@
   .vital-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .content-layout { grid-template-columns: 280px minmax(0, 1fr); }
   .content-layout:has(.content-files) { grid-template-columns: 240px 200px minmax(0, 1fr); }
-  .llm-config-overview { grid-template-columns: 1fr; }
-  .llm-config-facts { width: 100%; }
 }
 
 @media (max-width: 820px) {
@@ -150,13 +148,8 @@
   .pulse-organ::after { width: 120px; height: 120px; }
   .presence-copy { padding: 28px; }
   .two-col,
-  .settings-layout,
   .content-layout { grid-template-columns: 1fr; }
   .content-layout:has(.content-files) { grid-template-columns: 1fr; }
-  .settings-layout { gap: 12px; }
-  .subnav { position: sticky; top: 88px; z-index: 8; display: flex; max-width: calc(100vw - 32px); overflow: auto; padding: 5px; backdrop-filter: blur(14px); scrollbar-width: none; }
-  .subnav::-webkit-scrollbar { display: none; }
-  .subnav button { flex: 0 0 auto; white-space: nowrap; }
   .content-index { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, .8fr) auto; align-items: center; gap: 9px; min-height: auto; }
   .content-items { grid-column: 1 / -1; display: flex; max-height: none; overflow: auto; margin: 2px 0; padding: 0; }
   .content-items button { flex: 0 0 220px; }
@@ -318,9 +311,6 @@
   .provider-price-object-grid > .field:first-child { padding-right: 44px; }
   .provider-price-rate-heading { align-items: flex-start; flex-direction: column; gap: 3px; }
   .model-capability-toggles { grid-template-columns: 1fr; }
-  .llm-config-facts { grid-template-columns: 1fr; }
-  .llm-config-facts span { border-right: 0; border-bottom: var(--cw-hairline-width) solid var(--admin-line); }
-  .llm-config-facts span:last-child { border-bottom: 0; }
   .admin-security-hero { grid-template-columns: auto minmax(0, 1fr); padding: 18px; }
   .admin-security-hero > b { grid-column: 2; width: max-content; }
   .admin-setting-cards { grid-template-columns: 1fr; }
@@ -374,7 +364,6 @@
   .diagnostic-list summary { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
   .diagnostic-list summary code { grid-column: 2; overflow-wrap: anywhere; white-space: normal; line-height: 1.55; }
   .panel-actions { flex-wrap: wrap; }
-  .config-panel > .panel-actions,
   .content-editor > .panel-actions { bottom: 84px; }
   .capability-strip button { min-height: 64px; padding: 12px 10px; }
   .capability-strip small { display: none; }
