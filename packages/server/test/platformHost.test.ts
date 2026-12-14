@@ -299,20 +299,18 @@ describe('the platform on a CoWorker server', () => {
         expect.stringContaining('PLATFORM__STORAGE is not postgres'),
         'PLATFORM__BOOTSTRAP_TOKEN is at least 32 characters, or left out.',
       ])
-      // Nobody could sign in.
-      expect(
-        await problemsOf(() =>
-          openPlatformStore(
-            loadConfig({
-              COWORKER_PROFILE: 'desktop',
-              COWORKER_DATA_DIR: dataDir,
-              PLATFORM__ENABLED: 'true',
-            }),
-            dataDir,
-            { host: '127.0.0.1', port: 3000 },
-          ),
-        ),
-      ).toEqual([expect.stringContaining('Nobody could sign in')])
+      // Embedded Coworker hosts may boot without static bootstrapToken or OAuth
+      // providers because /admin offers one-click bootstrap handoff and local auth.
+      const minimalOpening = await openPlatformStore(
+        loadConfig({
+          COWORKER_PROFILE: 'desktop',
+          COWORKER_DATA_DIR: dataDir,
+          PLATFORM__ENABLED: 'true',
+        }),
+        dataDir,
+        { host: '127.0.0.1', port: 3000 },
+      )
+      await minimalOpening.store.close()
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

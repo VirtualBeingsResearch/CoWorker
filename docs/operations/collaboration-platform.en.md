@@ -60,8 +60,10 @@ once, rather than running with half of it.
 | `PLATFORM__OUTBOUND_ALLOWED_HOSTS` | —                            | Hostnames the platform may reach, comma-separated. A provider on a private network is named here and nowhere else.                                                               |
 | `PLATFORM__OUTBOUND_CA_FILE`       | —                            | A private CA certificate, for those providers.                                                                                                                                   |
 
-Give at least one of `PLATFORM__BOOTSTRAP_TOKEN` and `PLATFORM__OAUTH_PROVIDERS`, or nobody
-could sign in.
+Both `PLATFORM__BOOTSTRAP_TOKEN` and `PLATFORM__OAUTH_PROVIDERS` are optional on an embedded
+CoWorker host: when neither is set, you can still open the first administrator account with a
+local password via the **Initialize first admin** action in `/admin`, and sign in afterward with
+local passwords or admin-issued invite links.
 
 ## Accounts and permissions
 
@@ -474,7 +476,6 @@ installed, they are skipped. With `PLATFORM_UI_SHOTS=<directory>` set, each of t
 
 | What it says                                                                                   | Why, and what to do                                                                                                                 |
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `Nobody could sign in: give PLATFORM__BOOTSTRAP_TOKEN, or an outside login provider …`         | No way to sign in was given.                                                                                                        |
 | `PLATFORM__BOOTSTRAP_TOKEN is at least 32 characters …`                                        | The token is too short.                                                                                                             |
 | `PLATFORM__DATABASE_URL is required when PLATFORM__STORAGE is postgres.`                       | PostgreSQL was chosen and no address was given.                                                                                     |
 | `The node’s state was carried to PostgreSQL on an earlier start, and the platform is off now.` | The state is in the database. Set `PLATFORM__STORAGE` back to `postgres` with its address, or go back to SQLite as described above. |

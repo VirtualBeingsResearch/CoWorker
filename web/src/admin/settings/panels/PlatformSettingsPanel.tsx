@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink, RefreshCw, Sparkles, TriangleAlert } from 'lucide-react';
 import { Button, Input, SegmentedControl, Switch } from '@coworker/ui/primitives';
 import { SettingsRow } from '@coworker/ui/patterns';
 
 import { t } from '../../../i18n/admin';
+import { SETTINGS_ITEMS, settingsItemHref } from '../../adminNavigation';
+import { useHubNavigate } from '../../pageChrome';
 import { SettingsCard, SettingsFacts } from '../SettingsSurface';
-import type { Json, SettingsPanelProps } from '../types';
+import type { SettingsPanelProps } from '../types';
 
 type PlatformStatus = {
   running: boolean;
@@ -26,16 +28,18 @@ type PlatformStatus = {
 export function PlatformSettingsPanel({
   value,
   change,
+  saving,
   request,
   secretInputs,
   setSecretInputs,
   secretStatus,
 }: SettingsPanelProps) {
+  const navigate = useHubNavigate();
   const [status, setStatus] = useState<PlatformStatus | null>(null);
   const [statusError, setStatusError] = useState('');
   const [actionError, setActionError] = useState('');
   const [handoffBusy, setHandoffBusy] = useState(false);
-  const [restarting, setRestarting] = useState(false);
+  const wasSavingRef = useRef(false);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -66,6 +70,13 @@ export function PlatformSettingsPanel({
     };
   }, [request]);
 
+  useEffect(() => {
+    if (wasSavingRef.current && !saving) {
+      void loadStatus();
+    }
+    wasSavingRef.current = saving;
+  }, [loadStatus, saving]);
+
   const openBootstrapHandoff = async () => {
     setHandoffBusy(true);
     setActionError('');
@@ -81,15 +92,12 @@ export function PlatformSettingsPanel({
     }
   };
 
-  const triggerRestart = async () => {
-    setRestarting(true);
-    setActionError('');
-    try {
-      await request('/api/admin/maintenance/restart', { method: 'POST' });
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : t('安全重启请求失败'));
-      setRestarting(false);
-    }
+  const openMaintenanceRestart = () => {
+    const maintenanceItem = SETTINGS_ITEMS.find(item => item.id === 'maintenance');
+    const href = maintenanceItem
+      ? settingsItemHref(maintenanceItem)
+      : `${window.location.pathname}?section=runtime&runtime_tab=maintenance`;
+    navigate(href);
   };
 
   const enabled = value.enabled === true;
@@ -140,11 +148,10 @@ export function PlatformSettingsPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={restarting}
-                onClick={() => void triggerRestart()}
+                onClick={openMaintenanceRestart}
               >
                 <RefreshCw size={14} />
-                {t(restarting ? '正在重启…' : '安全重启')}
+                {t('前往安全重启')}
               </Button>
             )}
             <Button type="button" variant="ghost" size="sm" onClick={() => void loadStatus()}>

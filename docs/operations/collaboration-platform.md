@@ -48,7 +48,7 @@ pnpm start
 | `PLATFORM__OUTBOUND_ALLOWED_HOSTS` | —            | 允许平台主动访问的主机名，逗号分隔。私有网络里的提供商只能在这里点名。                                         |
 | `PLATFORM__OUTBOUND_CA_FILE`       | —            | 私有 CA 证书文件，用于校验上面那些提供商。                                                                     |
 
-`PLATFORM__BOOTSTRAP_TOKEN` 与 `PLATFORM__OAUTH_PROVIDERS` 至少给一个，否则没有人能登录。
+`PLATFORM__BOOTSTRAP_TOKEN` 与 `PLATFORM__OAUTH_PROVIDERS` 均为可选项：若均未设置，仍可在启动后通过 `/admin` 中的「初始化首个管理员」按钮建号并设置本地密码，随后使用本地密码或管理员签发的邀请链接登录。
 
 ## 账号与权限
 
@@ -374,7 +374,6 @@ pnpm test packages/platform-ui/test/browser
 
 | 现象                                                                                           | 原因与处理                                                                                 |
 | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `Nobody could sign in: give PLATFORM__BOOTSTRAP_TOKEN, or an outside login provider …`         | 没有给出任何登录方式。                                                                     |
 | `PLATFORM__BOOTSTRAP_TOKEN is at least 32 characters …`                                        | 令牌太短。                                                                                 |
 | `PLATFORM__DATABASE_URL is required when PLATFORM__STORAGE is postgres.`                       | 选了 PostgreSQL 却没给地址。                                                               |
 | `The node’s state was carried to PostgreSQL on an earlier start, and the platform is off now.` | 状态已在数据库里。把 `PLATFORM__STORAGE` 设回 `postgres` 并提供地址，或按上文退回 SQLite。 |

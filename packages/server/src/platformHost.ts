@@ -226,10 +226,11 @@ function readTold(config: RuntimeConfig): { problems: string[]; providers: Outsi
     problems.push(
       `PLATFORM__BOOTSTRAP_TOKEN is at least ${BOOTSTRAP_TOKEN_MIN_LENGTH} characters, or left out.`,
     )
-  if (providers.length === 0 && !said.bootstrapToken)
-    problems.push(
-      'Nobody could sign in: give PLATFORM__BOOTSTRAP_TOKEN, or an outside login provider in PLATFORM__OAUTH_PROVIDERS.',
-    )
+  // An embedded Coworker host can always be bootstrapped through /admin's
+  // one-click bootstrap handoff (POST /api/admin/platform/bootstrap-handoff)
+  // and signed into afterward via local passwords or host invite links, so
+  // neither PLATFORM__BOOTSTRAP_TOKEN nor external OAuth providers are
+  // required to boot.
   if (said.outboundCaFile && !existsSync(said.outboundCaFile))
     problems.push(
       `PLATFORM__OUTBOUND_CA_FILE names a file that is not there: ${said.outboundCaFile}`,
