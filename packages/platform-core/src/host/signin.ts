@@ -45,6 +45,7 @@ import { isPlatformError, PlatformError } from '../errors.js'
 import type { AuditRecorder } from '../kernel/audit.js'
 import type { HostInviteRecord, HostInviteStore } from '../storage/hostInvites.js'
 import type { OauthProviderStore } from '../storage/oauthProviders.js'
+import { canonicalLoopbackRedirect } from './webFiles.js'
 
 type Locale = (typeof SUPPORTED_LOCALES)[number]
 
@@ -727,6 +728,17 @@ ${tokenField}
       this.page(res, 404, locale, { error: 'handoff_expired' })
       return
     }
+    const canonicalTarget = canonicalLoopbackRedirect(
+      req.headers.host,
+      this.options.origin,
+      req.url ?? `/oauth/handoff/${encodeURIComponent(rawNonce)}`,
+    )
+    if (canonicalTarget) {
+      // Redirect before consuming the single-use nonce so the HttpOnly handoff
+      // cookie is set on the issuer's canonical loopback origin.
+      res.writeHead(302, { ...PAGE_HEADERS, location: canonicalTarget }).end()
+      return
+    }
     this.forgetExpired()
     const entry = this.urlHandoffs.get(rawNonce)
     this.urlHandoffs.delete(rawNonce)
@@ -770,6 +782,15 @@ ${tokenField}
   ): Promise<void> {
     const locale = localeOf(req)
     if (req.method === 'GET') {
+      const canonicalTarget = canonicalLoopbackRedirect(
+        req.headers.host,
+        this.options.origin,
+        req.url ?? `/oauth/invite/${encodeURIComponent(rawToken)}`,
+      )
+      if (canonicalTarget) {
+        res.writeHead(302, { ...PAGE_HEADERS, location: canonicalTarget }).end()
+        return
+      }
       let invite: HostInviteRecord
       try {
         invite = await this.resolveActiveInvite(rawToken)

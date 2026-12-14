@@ -162,6 +162,7 @@ describe('where the provider sends the page back', () => {
     ['/index.html', `${ORIGIN}/`],
     ['/platform-ui/', `${ORIGIN}/platform-ui/`],
     ['/platform-ui/index.html', `${ORIGIN}/platform-ui/`],
+    ['/platform-ui/space/spc_1', `${ORIGIN}/platform-ui/`],
     ['/console/', `${ORIGIN}/`],
   ])('is the page it left (%s), as %s', (pathname, back) => {
     expect(redirectUriOf({ origin: ORIGIN, pathname })).toBe(back)

@@ -98,7 +98,7 @@ const write = (keep: Keep, key: string, value: unknown): void =>
 export const redirectUriOf = (where: Pick<Where, 'origin' | 'pathname'>): string => {
   const page = where.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '')
   // The page's own directory under the console's is `/platform-ui`; anywhere else it is the host's root.
-  return `${where.origin}${page === '/platform-ui' ? '/platform-ui/' : '/'}`
+  return `${where.origin}${page === '/platform-ui' || page.startsWith('/platform-ui/') ? '/platform-ui/' : '/'}`
 }
 
 /** When a token runs out, in seconds from now, read off the token itself. */

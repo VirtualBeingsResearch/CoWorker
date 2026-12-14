@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import {
   asksForPage,
+  canonicalLoopbackRedirect,
   fileUnder,
   handedOver,
   handedOverHeaders,
@@ -110,6 +111,22 @@ export function webClientOf(
       const { pathname, search } = new URL(url, 'http://placeholder.invalid')
       if (!pathname.startsWith(`${WEB_PREFIX}/`) && pathname !== WEB_PREFIX)
         return refused(request, response)
+      const normalizedTarget =
+        pathname === WEB_PREFIX ? `${WEB_PREFIX}/${search}` : `${pathname}${search}`
+      const canonicalTarget = canonicalLoopbackRedirect(
+        request.headers.host,
+        options.origin,
+        normalizedTarget,
+      )
+      if (canonicalTarget) {
+        response.writeHead(307, {
+          location: canonicalTarget,
+          'content-length': '0',
+          'cache-control': 'no-store',
+        })
+        response.end()
+        return
+      }
       // The page finds its files relative to its own address. Asked for
       // without the slash, a browser would look for `./app.js` at the host's
       // root, where it is not; it is sent on to the address the page lives at.

@@ -142,3 +142,40 @@ export const WEB_CLIENT_TAG = /(<meta\s+name="platform-web-client-id"\s+content=
 export function withWebClientId(html: string, clientId: string): string {
   return WEB_CLIENT_TAG.test(html) ? html.replace(WEB_CLIENT_TAG, `$1${clientId}$2`) : html
 }
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
+
+const isLoopbackHostname = (hostname: string): boolean => LOOPBACK_HOSTS.has(hostname.toLowerCase())
+
+/**
+ * When a host's canonical OIDC origin is a loopback address (e.g.
+ * `http://127.0.0.1:8000`) and a browser reaches it via a different loopback
+ * alias on the same port (e.g. `Host: localhost:8000` or `[::1]:8000`),
+ * returns the canonical URL so OIDC `redirect_uri`, `resource`, CSP, and
+ * session/handoff cookies stay on the issuer's exact origin.
+ *
+ * Returns `null` for non-loopback origins (public domains, reverse proxies,
+ * LAN IPs) or when the request already uses the canonical host.
+ */
+export function canonicalLoopbackRedirect(
+  requestHost: string | undefined,
+  origin: string,
+  requestUrl: string,
+): string | null {
+  if (!requestHost) return null
+  let canonical: URL
+  let incoming: URL
+  try {
+    canonical = new URL(origin)
+    incoming = new URL(`${canonical.protocol}//${requestHost}`)
+  } catch {
+    return null
+  }
+  if (!isLoopbackHostname(canonical.hostname) || !isLoopbackHostname(incoming.hostname)) {
+    return null
+  }
+  if (canonical.port !== incoming.port) return null
+  if (canonical.hostname.toLowerCase() === incoming.hostname.toLowerCase()) return null
+  const safePath = requestUrl.startsWith('/') && !requestUrl.startsWith('//') ? requestUrl : '/'
+  return `${canonical.origin}${safePath}`
+}

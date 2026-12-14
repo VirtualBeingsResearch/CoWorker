@@ -19,6 +19,7 @@ import type { Context, Hono } from 'hono'
 import { tr, withLocale } from '@coworker/i18n'
 import {
   asksForPage,
+  canonicalLoopbackRedirect,
   fileUnder,
   handedOver,
   handedOverHeaders,
@@ -88,11 +89,26 @@ export function mountWebClient(
     })
   }
 
-  app.get('/', (c) => send(index, c, 'no-cache'))
+  app.get('/', (c) => {
+    const { pathname, search } = new URL(c.req.url)
+    const canonicalTarget = canonicalLoopbackRedirect(
+      c.req.header('host'),
+      options.origin,
+      `${pathname}${search}`,
+    )
+    if (canonicalTarget) return c.redirect(canonicalTarget, 307)
+    return send(index, c, 'no-cache')
+  })
   app.get('/*', async (c) => {
-    const { pathname } = new URL(c.req.url)
+    const { pathname, search } = new URL(c.req.url)
     if (RESERVED.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)))
       return notHere(c)
+    const canonicalTarget = canonicalLoopbackRedirect(
+      c.req.header('host'),
+      options.origin,
+      `${pathname}${search}`,
+    )
+    if (canonicalTarget) return c.redirect(canonicalTarget, 307)
     const file = fileUnder(root, pathname)
     // What is under `assets/` is named by what is in it, and is never asked for again.
     if (file) {

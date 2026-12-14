@@ -18,6 +18,7 @@ import {
 } from '../../src/host/webClient.js'
 import {
   asksForPage,
+  canonicalLoopbackRedirect,
   fileUnder,
   handedOver,
   handedOverHeaders,
@@ -233,5 +234,29 @@ describe('the client under its prefix', () => {
     expect(said.headers['content-type']).toBe('text/plain; charset=utf-8')
     expect(said.headers['x-content-type-options']).toBe('nosniff')
     expect(said.body).toBe('<script>alert(1)</script>')
+  })
+
+  it('redirects alternate loopback aliases to the canonical OIDC loopback origin', () => {
+    expect(
+      canonicalLoopbackRedirect('localhost:8000', 'http://127.0.0.1:8000', '/platform-ui/'),
+    ).toBe('http://127.0.0.1:8000/platform-ui/')
+    expect(
+      canonicalLoopbackRedirect('[::1]:8000', 'http://127.0.0.1:8000', '/oauth/handoff/abc'),
+    ).toBe('http://127.0.0.1:8000/oauth/handoff/abc')
+    expect(
+      canonicalLoopbackRedirect('127.0.0.1:8000', 'http://127.0.0.1:8000', '/platform-ui/'),
+    ).toBeNull()
+    expect(
+      canonicalLoopbackRedirect('192.168.1.5:8000', 'http://127.0.0.1:8000', '/platform-ui/'),
+    ).toBeNull()
+    expect(
+      canonicalLoopbackRedirect('localhost:9000', 'http://127.0.0.1:8000', '/platform-ui/'),
+    ).toBeNull()
+    expect(
+      canonicalLoopbackRedirect('127.0.0.1:8000', 'https://team.example', '/platform-ui/'),
+    ).toBeNull()
+    expect(
+      canonicalLoopbackRedirect('localhost:8000', 'http://127.0.0.1:8000', '//evil.example/'),
+    ).toBe('http://127.0.0.1:8000/')
   })
 })

@@ -2377,7 +2377,11 @@ async function main(): Promise<void> {
     platformPortal: {
       enabled: Boolean(platform),
       web_ui_available: Boolean(platform?.hasWebUi),
-      url: platform?.hasWebUi ? '/platform-ui/' : null,
+      url: platform?.hasWebUi
+        ? config.platform.publicUrl
+          ? `${platform.origin}/platform-ui/`
+          : '/platform-ui/'
+        : null,
     },
     ...(platform
       ? {

@@ -2423,7 +2423,8 @@ export function createAdminRouter(options: {
       return c.json({ detail: 'The platform already has an administrator account.' }, 409)
     }
     const nonce = options.platformAdmin.issueBootstrapHandoff()
-    return c.json({ url: `/oauth/handoff/${nonce}` })
+    const base = config.platform.publicUrl ? summary.origin : ''
+    return c.json({ url: `${base}/oauth/handoff/${nonce}` })
   })
 
   app.get('/channels', (c) => {
