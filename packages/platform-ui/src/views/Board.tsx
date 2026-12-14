@@ -270,7 +270,11 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
         ]}
         right={
           <>
-            {cycle && <Chip tone="accent">{cycle.name}</Chip>}
+            {cycle && (
+              <span className="pw-head-optional">
+                <Chip tone="accent">{cycle.name}</Chip>
+              </span>
+            )}
             <span className="pw-head-host">
               <HostMark domain={space?.host_domain ?? ''} />
             </span>

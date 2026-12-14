@@ -372,6 +372,24 @@ describe('a revision suggestion', () => {
     expectOnlyText(html)
   })
 
+  it('says a suggestion that only adds without an empty line of what the text was', () => {
+    const html = shown(
+      [
+        '```suggestion id=sug_2 author=coworker@a.test',
+        '<<<',
+        '',
+        '===',
+        'brand new words',
+        '>>>',
+        '```',
+      ].join('\n'),
+    )
+    expect(html).toContain('<div class="pw-diff-line pw-diff-add" data-pw-diff="add">')
+    expect(html).toContain('brand new words')
+    expect(html).not.toContain('data-pw-diff="del"')
+    expectOnlyText(html)
+  })
+
   it('is to be taken or turned down by whoever may, and only read by everybody else', () => {
     const decided: [string, 'accept' | 'reject'][] = []
     const html = renderToStaticMarkup(

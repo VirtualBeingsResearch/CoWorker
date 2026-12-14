@@ -401,6 +401,7 @@ export function PlatformShell({ page }: { page: ReactNode }) {
               className="pw-tool pw-tool-account"
               onClick={() => go({ view: 'settings' })}
               aria-current={here({ view: 'settings' }) ? 'page' : undefined}
+              data-pw-account-tool
             >
               <Avatar name={me.account.display_name} id={me.account.account_id} />
               <span className="pw-tool-text">
@@ -408,6 +409,9 @@ export function PlatformShell({ page }: { page: ReactNode }) {
                 <span className="pw-muted pw-tool-sub">
                   {me.account.handle}@{me.account.home_domain}
                 </span>
+              </span>
+              <span className="pw-tool-gear" aria-hidden="true">
+                <SettingsMark />
               </span>
             </button>
           </div>
@@ -431,9 +435,15 @@ export function PlatformShell({ page }: { page: ReactNode }) {
         </main>
         {drawerVisible && (
           <aside className="pw-drawer" aria-label={title}>
-            <InspectorHeader className="pw-drawer-head" title={title} close={
-              <Icon label={tr('platform.ui.common.close')} onClick={dismiss}><Close /></Icon>
-            } />
+            <InspectorHeader
+              className="pw-drawer-head"
+              title={title}
+              close={
+                <Icon label={tr('platform.ui.common.close')} onClick={dismiss}>
+                  <Close />
+                </Icon>
+              }
+            />
             {tabs.length > 1 && (
               <div className="pw-drawer-tabs" role="tablist">
                 {tabs.map((tab) => (
@@ -517,7 +527,11 @@ export function PageHead({
       <nav className="pw-crumbs" aria-label={tr('platform.ui.common.breadcrumb')}>
         {crumbs.map((crumb, at) => (
           <span key={at} className="pw-crumb">
-            {at > 0 && <Chevron />}
+            {at > 0 && (
+              <span className="pw-crumb-sep" aria-hidden="true">
+                /
+              </span>
+            )}
             {crumb.go ? (
               <button type="button" onClick={crumb.go}>
                 {crumb.label}

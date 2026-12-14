@@ -230,7 +230,9 @@ export function Inbox() {
                   key={sourceKey(item)}
                   data-pw-source={owner?.id}
                   aria-current={pickedKey === sourceKey(item) || undefined}
-                  className={`pw-notice${item.read_at ? '' : ' is-unread'}`}
+                  className={`pw-notice${item.read_at ? '' : ' is-unread'}${
+                    proposal && item.category === 'approval' ? ' is-approval' : ''
+                  }`}
                   data-pw-inbox-id={item.inbox_id}
                   data-pw-read={item.read_at ? 'true' : 'false'}
                 >
@@ -259,7 +261,7 @@ export function Inbox() {
                         {tr('platform.ui.context.review')}
                       </Button>
                     )}
-                    <Button small variant="ghost" onClick={() => open(item)}>
+                    <Button small variant="default" onClick={() => open(item)}>
                       {tr('platform.ui.inbox.detail')}
                     </Button>
                   </span>

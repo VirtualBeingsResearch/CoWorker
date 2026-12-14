@@ -284,6 +284,7 @@ openSuggestions = "{{n}} suggestions waiting"
 suggest = "Suggest this change"
 suggestPlaceholder = "Write what you suggest be added (Markdown). It does not change the text; it waits as a suggestion."
 suggestWhere = "Where to suggest it"
+updatedAt = "Updated {{time}}"
 
 [platform.ui.doc.suggestAt]
 end = "At the end"

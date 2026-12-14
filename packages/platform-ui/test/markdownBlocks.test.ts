@@ -155,6 +155,22 @@ describe('a document', () => {
       before: 'a',
       after: 'b',
     })
+    // A suggestion that only adds says nothing of what the text was; one that
+    // only takes away says nothing of what it would be.
+    expect(suggestionOf('<<<\n\n===\nnew words\n>>>', 'id=sug_2')).toEqual({
+      t: 'suggestion',
+      id: 'sug_2',
+      author: '',
+      before: '',
+      after: 'new words',
+    })
+    expect(suggestionOf('<<<\nold words\n===\n\n>>>', '')).toEqual({
+      t: 'suggestion',
+      id: '',
+      author: '',
+      before: 'old words',
+      after: '',
+    })
   })
 
   it('reads lists, with what is inside an item and what is under it', () => {

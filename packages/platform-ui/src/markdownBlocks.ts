@@ -70,10 +70,14 @@ const cellsOf = (line: string): string[] => {
 
 /** A revision suggestion as the host writes it: `<<<` what the text is, `===` what it would be, `>>>`. */
 export function suggestionOf(text: string, said: string): Block {
-  const [before = '', after = ''] = text
-    .replace(/^<<<\s*\n/, '')
-    .replace(/\n>>>\s*$/, '')
-    .split(/\n===\n/)
+  // The three markers stand on lines of their own; the text between them may be
+  // empty — a suggestion that only adds, or only takes away.
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const start = lines.findIndex((line) => line.trim() === '<<<')
+  const middle = lines.findIndex((line) => line.trim() === '===')
+  const end = lines.findIndex((line, at) => at > middle && line.trim() === '>>>')
+  const before = start !== -1 && middle > start ? lines.slice(start + 1, middle).join('\n') : ''
+  const after = middle !== -1 && end > middle ? lines.slice(middle + 1, end).join('\n') : ''
   const field = (name: string): string =>
     new RegExp(`(?:^|\\s)${name}=([^\\s]+)`).exec(said)?.[1] ?? ''
   return { t: 'suggestion', id: field('id'), author: field('author'), before, after }

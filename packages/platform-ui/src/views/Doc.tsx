@@ -12,6 +12,7 @@
  */
 import { useMemo, useState } from 'react'
 import { blocksOf } from '../markdownBlocks.js'
+import { agoOf } from '../models.js'
 import { tr } from '../strings.js'
 import type { EdgeView, ProjectionView, SuggestionView, ThreadView } from '../types.js'
 import { Button, Chip, Empty, Failure, Skeleton } from '../ui/atoms.js'
@@ -161,16 +162,22 @@ export function Doc({ uri }: { uri: string }) {
         ]}
         right={
           <>
-            {said && <Chip tone="neutral">v{said.version}</Chip>}
+            {said && (
+              <span className="pw-head-optional">
+                <Chip tone="neutral">v{said.version}</Chip>
+              </span>
+            )}
             <span className="pw-head-host">
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
             {said && said.frontmatter.open_suggestions ? (
-              <Chip tone="warn">
-                {tr('platform.ui.doc.openSuggestions', {
-                  n: String(said.frontmatter.open_suggestions),
-                })}
-              </Chip>
+              <span className="pw-head-optional">
+                <Chip tone="warn">
+                  {tr('platform.ui.doc.openSuggestions', {
+                    n: String(said.frontmatter.open_suggestions),
+                  })}
+                </Chip>
+              </span>
             ) : null}
             <Button small variant="primary" data-pw-share onClick={() => setSharing(true)}>
               {tr('platform.ui.share.title')}
@@ -184,6 +191,35 @@ export function Doc({ uri }: { uri: string }) {
           <h1 className="pw-title">
             {said.frontmatter.title || tr('platform.ui.common.untitled')}
           </h1>
+          <p className="pw-doc-meta" data-pw-doc-meta>
+            {said.frontmatter.updated_at && (
+              <span>
+                {tr('platform.ui.doc.updatedAt', {
+                  time: agoOf(said.frontmatter.updated_at, Date.now(), agoWords()),
+                })}
+              </span>
+            )}
+            {said.frontmatter.updated_by && (
+              <>
+                <span className="pw-doc-meta-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span>
+                  {said.frontmatter.updated_by.replace(/^@/, '').split('@')[0] ||
+                    said.frontmatter.updated_by}
+                </span>
+              </>
+            )}
+            {(said.frontmatter.access_tags ?? []).length > 0 && (
+              <span className="pw-doc-tags">
+                {(said.frontmatter.access_tags ?? []).map((tag) => (
+                  <span key={tag} className="pw-pill" data-pw-tag={tag}>
+                    #{tag}
+                  </span>
+                ))}
+              </span>
+            )}
+          </p>
           {space?.moving?.state === 'leaving' && (
             <div className="pw-banner pw-banner-warn" role="status" data-pw-state="moving">
               {tr('platform.ui.state.movingDocument')}
@@ -256,3 +292,11 @@ export function Doc({ uri }: { uri: string }) {
     </div>
   )
 }
+
+const agoWords = () => ({
+  justNow: tr('platform.ui.time.justNow'),
+  minutesAgo: tr('platform.ui.time.minutesAgo'),
+  hoursAgo: tr('platform.ui.time.hoursAgo'),
+  daysAgo: tr('platform.ui.time.daysAgo'),
+  on: tr('platform.ui.time.on'),
+})

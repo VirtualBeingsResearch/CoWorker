@@ -237,6 +237,108 @@ describeBrowser(
       }
     }, 120_000)
 
+    it('keeps every surface inside its column from a wide desk to a tablet (TC-UI-02)', async () => {
+      const views = [
+        ['overview', () => hashOf.overview(space())],
+        ['doc', () => hashOf.doc(space(), docId())],
+        ['work', () => hashOf.work(space(), itemId())],
+        ['board', () => hashOf.board(space(), projectId())],
+        ['inbox', () => hashOf.inbox()],
+        ['settings', () => hashOf.settings()],
+      ] as const
+      for (const width of [2000, 1440, 1280]) {
+        for (const [kind, hash] of views) {
+          const page = await open(host().owner, hash(), {
+            size: { width, height: 900 },
+          })
+          await settle(page, kind)
+          expect(await fits(page), `${kind} at ${width}`).toBe(true)
+          // The resource column and its tools never run past the column into the page.
+          const column = await page.locator('.pw-column').boundingBox()
+          const tools = await page.locator('.pw-tools').boundingBox()
+          expect(
+            tools ? tools.x + tools.width : 0,
+            `column overflow at ${width}`,
+          ).toBeLessThanOrEqual((column ? column.x + column.width : 0) + 0.5)
+          await page.close()
+        }
+      }
+    }, 180_000)
+
+    it('gives the page the whole column and draws the drawer over it when three columns do not fit (TC-UI-02)', async () => {
+      for (const width of [1024, 768]) {
+        const page = await open(host().owner, hashOf.doc(space(), docId()), {
+          size: { width, height: 900 },
+        })
+        try {
+          await settle(page, 'doc')
+          const main = page.locator('.pw-main')
+          const before = await main.boundingBox()
+          await page.locator('[data-pw-open-drawer]').click()
+          await watching(page.locator('.pw-drawer')).toBeVisible()
+          const drawer = await page.locator('.pw-drawer').boundingBox()
+          expect(drawer?.width, `drawer width at ${width}`).toBeLessThanOrEqual(380)
+          // Drawn over the page, and not beside it: the reading column keeps its room.
+          expect(await main.boundingBox(), `main moved at ${width}`).toEqual(before)
+          expect(await fits(page), `overflow at ${width}`).toBe(true)
+          await page.locator('.pw-drawer-head button').click()
+          await watching(page.locator('.pw-drawer')).toHaveCount(0)
+        } finally {
+          await page.close()
+        }
+      }
+    }, 120_000)
+
+    it('keeps every surface inside a phone, and the column inside itself (TC-UI-02)', async () => {
+      const views = [
+        ['overview', () => hashOf.overview(space())],
+        ['doc', () => hashOf.doc(space(), docId())],
+        ['board', () => hashOf.board(space(), projectId())],
+        ['inbox', () => hashOf.inbox()],
+        ['settings', () => hashOf.settings()],
+      ] as const
+      for (const width of [768, 390]) {
+        for (const [kind, hash] of views) {
+          const page = await open(host().owner, hash(), {
+            size: { width, height: 844 },
+          })
+          try {
+            await settle(page, kind)
+            expect(await fits(page), `${kind} at ${width}`).toBe(true)
+            if (width === 768) {
+              const column = await page.locator('.pw-column').boundingBox()
+              const tools = await page.locator('.pw-tools').boundingBox()
+              expect(
+                tools ? tools.x + tools.width : 0,
+                `column overflow at ${width}`,
+              ).toBeLessThanOrEqual((column ? column.x + column.width : 0) + 0.5)
+            }
+          } finally {
+            await page.close()
+          }
+        }
+      }
+      // On a phone the column is drawn over the page, and its tools stay inside it.
+      const page = await open(host().owner, hashOf.doc(space(), docId()), {
+        size: PHONE,
+      })
+      try {
+        await settle(page, 'doc')
+        await watching(page.locator('.pw-menu')).toBeVisible()
+        await watching(page.locator('.pw-column')).toBeHidden()
+        await page.locator('[data-pw-menu-toggle]').click()
+        await watching(page.locator('.pw-column')).toBeVisible()
+        const column = await page.locator('.pw-column').boundingBox()
+        const tools = await page.locator('.pw-tools').boundingBox()
+        expect(tools ? tools.x + tools.width : 0).toBeLessThanOrEqual(
+          (column ? column.x + column.width : 0) + 0.5,
+        )
+        expect(await fits(page)).toBe(true)
+      } finally {
+        await page.close()
+      }
+    }, 180_000)
+
     it('adapts the collaboration area to a narrow desktop host without resizing the window', async () => {
       const page = await open(host().owner, hashOf.doc(space(), docId()), { locale: 'en' })
       try {

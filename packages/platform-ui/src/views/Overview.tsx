@@ -174,7 +174,9 @@ export function Overview({ spaceId }: { spaceId: string }) {
         crumbs={[{ label: said?.name ?? tr('platform.ui.common.loading') }]}
         right={
           <>
-            <Chip tone="accent">{tr('platform.ui.overview.space')}</Chip>
+            <span className="pw-head-optional">
+              <Chip tone="accent">{tr('platform.ui.overview.space')}</Chip>
+            </span>
             <span className="pw-head-host">
               <HostMark domain={space?.host_domain ?? ''} />
             </span>

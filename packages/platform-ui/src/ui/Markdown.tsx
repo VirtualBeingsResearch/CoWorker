@@ -44,7 +44,15 @@ export function SuggestionBlock({
   block: Extract<Block, { t: 'suggestion' }>
   deciding?: Deciding
 }): ReactNode {
-  const lines = useMemo(() => diffLines(block.before, block.after), [block.before, block.after])
+  // A suggestion that only adds has no text to take away, and one that only
+  // takes away has none to add: the empty side is not drawn as a blank line.
+  const lines = useMemo(
+    () =>
+      diffLines(block.before, block.after).filter(
+        (line) => line.text !== '' || (line.op !== 'del' && line.op !== 'add'),
+      ),
+    [block.before, block.after],
+  )
   return (
     <aside
       className="pw-suggestion"

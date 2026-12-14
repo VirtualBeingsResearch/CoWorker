@@ -284,6 +284,7 @@ openSuggestions = "{{n}} 条修订建议待处理"
 suggest = "提交为修订建议"
 suggestPlaceholder = "写下你建议新增的内容（Markdown）。它不会直接改正文，会作为一条修订建议等待采纳。"
 suggestWhere = "建议加在哪里"
+updatedAt = "最后更新：{{time}}"
 
 [platform.ui.doc.suggestAt]
 end = "文末"

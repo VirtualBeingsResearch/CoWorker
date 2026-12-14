@@ -283,7 +283,13 @@ export function WorkItem({ uri }: { uri: string }) {
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
             {can('proposal.create') && (
-              <Button small variant="default" data-pw-ask onClick={() => setAsking(true)}>
+              <Button
+                small
+                variant="default"
+                className="pw-head-optional"
+                data-pw-ask
+                onClick={() => setAsking(true)}
+              >
                 <ProposalMark /> {tr('platform.ui.proposal.new')}
               </Button>
             )}

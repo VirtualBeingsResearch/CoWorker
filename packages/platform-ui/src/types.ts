@@ -219,7 +219,14 @@ export interface ProjectionView {
   module: string
   version: number
   etag: string
-  frontmatter: Json & { title?: string; open_suggestions?: number }
+  frontmatter: Json & {
+    title?: string
+    open_suggestions?: number
+    version?: number
+    updated_at?: string
+    updated_by?: string
+    access_tags?: string[]
+  }
   body_markdown: string
   mode: 'full' | 'diff'
   truncated: boolean
