@@ -191,6 +191,7 @@ export async function openPublicPlatform(options: PublicHostOptions): Promise<Pu
     account: (id) => platform.accounts.resolve(id).catch(() => undefined),
     resource,
     interactionUrl: (uid) => `${OIDC_ROUTES.interaction}/${uid}`,
+    ...(options.corsOrigins?.length ? { corsOrigins: options.corsOrigins } : {}),
   })
   const signIn = new SignInPages({
     provider,

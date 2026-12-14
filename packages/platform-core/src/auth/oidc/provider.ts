@@ -29,6 +29,9 @@ export const OIDC_ROUTES = {
 } as const
 
 export const OIDC_ACCESS_TOKEN_TTL_SECONDS = 15 * 60
+export const OIDC_INTERACTION_TTL_SECONDS = 10 * 60
+export const OIDC_ID_TOKEN_TTL_SECONDS = 60 * 60
+export const OIDC_SESSION_TTL_SECONDS = 14 * 24 * 60 * 60
 export const OIDC_REFRESH_SCOPE = 'offline_access'
 
 export type OidcAccountLookup = (accountId: string) => Promise<AccountRecord | undefined>
@@ -49,6 +52,8 @@ export interface PlatformOidcOptions {
   resource: string
   /** Where the browser is sent to log in and to consent. */
   interactionUrl: (uid: string) => string
+  /** Extra browser origins allowed to call CORS-enabled OAuth endpoints (e.g. multi-host web clients). */
+  corsOrigins?: readonly string[]
 }
 
 /** The public client of the single-page web app. It authenticates with PKCE alone. */
@@ -94,11 +99,47 @@ export function createPlatformOidcProvider(options: PlatformOidcOptions): Provid
     }
   }
 
+  const issuerOrigin = new URL(issuer).origin
+  const allowedCorsOrigins = new Set<string>([issuerOrigin])
+  for (const raw of options.corsOrigins ?? []) {
+    try {
+      const parsed = new URL(raw)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        allowedCorsOrigins.add(parsed.origin)
+      }
+    } catch {
+      // Ignore malformed entries; strict origin matching only.
+    }
+  }
+  const originOfUri = (uri: string): string | null => {
+    try {
+      const parsed = new URL(uri)
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null
+    } catch {
+      return null
+    }
+  }
+
   const config: Configuration = {
     adapter: options.adapter,
     jwks: { keys: [...options.keys.keys] },
     cookies: { keys: [...options.cookieKeys] },
     ...(options.clients ? { clients: [...options.clients] } : {}),
+    ttl: {
+      Interaction: OIDC_INTERACTION_TTL_SECONDS,
+      AuthorizationCode: OIDC_INTERACTION_TTL_SECONDS,
+      AccessToken: OIDC_ACCESS_TOKEN_TTL_SECONDS,
+      ClientCredentials: OIDC_ACCESS_TOKEN_TTL_SECONDS,
+      IdToken: OIDC_ID_TOKEN_TTL_SECONDS,
+      RefreshToken: OIDC_SESSION_TTL_SECONDS,
+      Session: OIDC_SESSION_TTL_SECONDS,
+      Grant: OIDC_SESSION_TTL_SECONDS,
+    },
+    clientBasedCORS: (_ctx, origin, client) => {
+      if (allowedCorsOrigins.has(origin)) return true
+      const redirectUris = Array.isArray(client.redirectUris) ? client.redirectUris : []
+      return redirectUris.some((uri) => originOfUri(uri) === origin)
+    },
     routes: {
       authorization: OIDC_ROUTES.authorize,
       token: OIDC_ROUTES.token,

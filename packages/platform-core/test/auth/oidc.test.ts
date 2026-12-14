@@ -671,4 +671,33 @@ describe('an account’s devices as its OAuth client', () => {
       await refusal(await tokenRequest(h, await signed('device_withdrawn_0001'))),
     ).toMatchObject([401, { error: 'invalid_client' }])
   })
+
+  it('restricts OAuth CORS to the issuer, configured origins, and client redirect origins', async () => {
+    const allowedOrigin = new URL(REDIRECT).origin
+    const ok = await fetch(`${h.baseUrl}${OIDC_ROUTES.revoke}`, {
+      method: 'POST',
+      headers: {
+        origin: allowedOrigin,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        token: 'not-a-real-token',
+        client_id: 'web-spa-public',
+      }),
+    })
+    expect(ok.headers.get('access-control-allow-origin')).toBe(allowedOrigin)
+
+    const blocked = await fetch(`${h.baseUrl}${OIDC_ROUTES.revoke}`, {
+      method: 'POST',
+      headers: {
+        origin: 'https://evil.example',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        token: 'not-a-real-token',
+        client_id: 'web-spa-public',
+      }),
+    })
+    expect(blocked.headers.get('access-control-allow-origin')).toBeNull()
+  })
 })
