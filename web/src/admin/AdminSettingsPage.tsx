@@ -289,6 +289,16 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     </>;
   })();
 
+  if (CustomSettingsPanel && group === 'platform') {
+    return <SettingsPage>
+      {data.pending_restart && <div className="notice amber"><TriangleAlert size={16} />{t('存在等待重启的修改')}</div>}
+      {overrideStrip}
+      <CustomSettingsPanel value={draft[group] || {}} change={change} apply={save} dirty={dirtyGroups.has(group)} saving={saving} request={api} secretInputs={secretInputs} setSecretInputs={setSecretInputs} secretStatus={data.secret_status || {}} />
+      {messageNotice}
+      {saveBar}
+    </SettingsPage>;
+  }
+
   if (CustomSettingsPanel) {
     return <SettingsPage className={channelWorkspace ? 'settings-page-wide settings-layout-channels' : ''}>
       {group === 'channel_access' && <ChannelStatusRow draft={draft} />}

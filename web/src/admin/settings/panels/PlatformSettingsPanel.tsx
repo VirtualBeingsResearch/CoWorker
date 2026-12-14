@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink, RefreshCw, Sparkles, TriangleAlert } from 'lucide-react';
-import { Button, Input, SegmentedControl, Switch } from '@coworker/ui/primitives';
+import { Button, DisclosureRow, Input, SegmentedControl, Switch } from '@coworker/ui/primitives';
 import { SettingsRow } from '@coworker/ui/patterns';
 
 import { t } from '../../../i18n/admin';
@@ -112,101 +112,124 @@ export function PlatformSettingsPanel({
       ? { label: t('待重启生效'), tone: 'warning' as const }
       : { label: t('未启用'), tone: 'neutral' as const };
 
+  const needsBootstrap = Boolean(status?.running && !status.bootstrapped);
+  const calloutTitle = needsBootstrap
+    ? t('平台已就绪，尚未创建首位管理员')
+    : status?.running
+      ? t('协作平台正在运行')
+      : status?.pending_restart
+        ? t('配置已保存，等待安全重启')
+        : t('内置协作平台尚未启用');
+  const calloutHint = needsBootstrap
+    ? t('点击右侧按钮直接建号并设置本地密码，无需手动复制引导令牌。')
+    : status?.running
+      ? t('可直接打开协作空间，或在空间设置中生成邀请链接拉入成员。')
+      : status?.pending_restart
+        ? t('前往系统维护执行安全重启后，内置协作平台将按新配置启动。')
+        : t('在下方开启“启用内置协作平台”并保存覆盖，然后安全重启即可使用。');
+
   return (
-    <div className="settings-cards-stack">
+    <>
       <SettingsCard
         title={t('协作平台运行状态')}
         description={t('内置协作平台与搭档控制台共用同一端口，开启并保存后需安全重启 Coworker 生效。')}
         badge={statusBadge}
-        action={
-          <>
-            {status?.running && !status.bootstrapped && (
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                disabled={handoffBusy}
-                onClick={() => void openBootstrapHandoff()}
-              >
-                <Sparkles size={14} />
-                {t(handoffBusy ? '正在打开初始化…' : '初始化首个管理员')}
-              </Button>
-            )}
-            {status?.running && status.web_ui_available && status.portal_url && (
-              <Button
-                type="button"
-                variant={status.bootstrapped ? 'primary' : 'outline'}
-                size="sm"
-                onClick={() => window.open(status.portal_url!, '_blank', 'noopener,noreferrer')}
-              >
-                <ExternalLink size={14} />
-                {t('打开协作空间')}
-              </Button>
-            )}
-            {status?.pending_restart && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={openMaintenanceRestart}
-              >
-                <RefreshCw size={14} />
-                {t('前往安全重启')}
-              </Button>
-            )}
-            <Button type="button" variant="ghost" size="sm" onClick={() => void loadStatus()}>
-              <RefreshCw size={14} />
-              {t('刷新状态')}
-            </Button>
-          </>
-        }
       >
         {statusError && (
-          <div className="notice amber">
-            <TriangleAlert size={15} />
-            {statusError}
+          <div className="platform-card-notice">
+            <div className="notice amber">
+              <TriangleAlert size={15} />
+              {statusError}
+            </div>
           </div>
         )}
         {actionError && (
-          <div className="notice amber">
-            <TriangleAlert size={15} />
-            {actionError}
+          <div className="platform-card-notice">
+            <div className="notice amber">
+              <TriangleAlert size={15} />
+              {actionError}
+            </div>
           </div>
         )}
         {status && (
-          <SettingsFacts
-            facts={[
-              {
-                label: t('运行状态'),
-                value: status.running
-                  ? status.bootstrapped
-                    ? t('运行中 · 已初始化')
-                    : t('运行中 · 待创建首个管理员')
-                  : t('未启动'),
-              },
-              {
-                label: t('平台账号'),
-                value: String(status.account_count),
-              },
-              {
-                label: t('协作空间'),
-                value: String(status.space_count),
-              },
-              {
-                label: t('存储后端'),
-                value: status.storage === 'postgres' ? 'PostgreSQL' : 'SQLite',
-              },
-            ]}
-          />
+          <div className="platform-facts-wrap">
+            <SettingsFacts
+              facts={[
+                {
+                  label: t('运行状态'),
+                  value: status.running
+                    ? status.bootstrapped
+                      ? t('运行中 · 已初始化')
+                      : t('运行中 · 待创建首个管理员')
+                    : t('未启动'),
+                },
+                {
+                  label: t('平台账号'),
+                  value: String(status.account_count),
+                },
+                {
+                  label: t('协作空间'),
+                  value: String(status.space_count),
+                },
+                {
+                  label: t('存储后端'),
+                  value: status.storage === 'postgres' ? 'PostgreSQL' : 'SQLite',
+                },
+              ]}
+            />
+          </div>
         )}
+        <div className="platform-callout-wrap">
+          <div className={`platform-callout${needsBootstrap ? ' is-highlight' : ''}`}>
+            <div className="platform-callout-copy">
+              <strong>{calloutTitle}</strong>
+              <span>{calloutHint}</span>
+            </div>
+            <div className="platform-callout-actions">
+              {needsBootstrap && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={handoffBusy}
+                  onClick={() => void openBootstrapHandoff()}
+                >
+                  <Sparkles size={14} />
+                  {t(handoffBusy ? '正在打开初始化…' : '初始化首个管理员')}
+                </Button>
+              )}
+              {status?.running && status.web_ui_available && status.portal_url && (
+                <Button
+                  type="button"
+                  variant={status.bootstrapped ? 'primary' : 'outline'}
+                  size="sm"
+                  onClick={() => window.open(status.portal_url!, '_blank', 'noopener,noreferrer')}
+                >
+                  <ExternalLink size={14} />
+                  {t('打开协作空间')}
+                </Button>
+              )}
+              {status?.pending_restart && (
+                <Button type="button" variant="outline" size="sm" onClick={openMaintenanceRestart}>
+                  <RefreshCw size={14} />
+                  {t('前往安全重启')}
+                </Button>
+              )}
+              <Button type="button" variant="outline" size="sm" onClick={() => void loadStatus()}>
+                <RefreshCw size={14} />
+                {t('刷新状态')}
+              </Button>
+            </div>
+          </div>
+        </div>
       </SettingsCard>
 
       <SettingsCard
         title={t('基础与访问入口')}
-        description={t('开启后系统会在无外部登录源时自动生成引导密钥；重启完成后点击上方“初始化首个管理员”即可直达建号。')}
+        description={t('控制内置协作平台开关、对外访问域名及成员地址后缀。')}
         badge={{ label: t('修改后需安全重启'), tone: 'neutral' }}
       >
-        <div className="settings-rows">
+        <div className="settings-rows platform-settings-rows">
           <SettingsRow
             label={t('启用内置协作平台')}
             hint={t('关闭时不加载平台模块与路由；开启后通过 /platform-ui/ 进入协作空间。')}
@@ -239,30 +262,46 @@ export function PlatformSettingsPanel({
               placeholder="team.example.com"
             />
           </SettingsRow>
-          <SettingsRow
-            label={t('首次引导令牌（可选）')}
-            hint={
-              bootstrapSecret?.configured
-                ? t('当前已配置 · 尾号 {{last4}}（留空保留；通常由系统自动管理）', {
-                    last4: bootstrapSecret.last4 || '',
-                  })
-                : t('留空保存启用时会自动生成，无需手动输入。')
-            }
-          >
-            <Input
-              type="password"
-              value={secretInputs['platform.bootstrap_token'] || ''}
-              onChange={event =>
-                setSecretInputs({ ...secretInputs, 'platform.bootstrap_token': event.target.value })
-              }
-              placeholder={
-                bootstrapSecret?.configured
-                  ? t('已配置（留空保留）')
-                  : t('自动生成，或填写至少 32 位密钥')
-              }
-            />
-          </SettingsRow>
         </div>
+        <DisclosureRow
+          className="platform-advanced-disclosure"
+          summary={
+            <div className="platform-advanced-summary">
+              <span>{t('高级选项：静态首次引导令牌（仅无头/脚本化初始化时使用，普通用户无需配置）')}</span>
+              <span className="hub-pill" data-tone="neutral">
+                {bootstrapSecret?.configured
+                  ? t('已配置 · 尾号 {{last4}}', { last4: bootstrapSecret.last4 || '' })
+                  : t('已自动托管')}
+              </span>
+            </div>
+          }
+        >
+          <div className="settings-rows platform-settings-rows">
+            <SettingsRow
+              label={t('首次引导令牌（可选）')}
+              hint={
+                bootstrapSecret?.configured
+                  ? t('当前已配置 · 尾号 {{last4}}（留空保留；通常由系统自动管理）', {
+                      last4: bootstrapSecret.last4 || '',
+                    })
+                  : t('留空保存启用时会自动生成，无需手动输入。')
+              }
+            >
+              <Input
+                type="password"
+                value={secretInputs['platform.bootstrap_token'] || ''}
+                onChange={event =>
+                  setSecretInputs({ ...secretInputs, 'platform.bootstrap_token': event.target.value })
+                }
+                placeholder={
+                  bootstrapSecret?.configured
+                    ? t('已配置（留空保留）')
+                    : t('自动生成，或填写至少 32 位密钥')
+                }
+              />
+            </SettingsRow>
+          </div>
+        </DisclosureRow>
       </SettingsCard>
 
       <SettingsCard
@@ -271,13 +310,18 @@ export function PlatformSettingsPanel({
         badge={{ label: t('修改后需安全重启'), tone: 'neutral' }}
       >
         {carriedToPg && (
-          <div className="notice amber">
-            <TriangleAlert size={15} />
-            {t('节点状态已迁移到 PostgreSQL，禁止关闭平台或直接切回 SQLite。')}
+          <div className="platform-card-notice">
+            <div className="notice amber">
+              <TriangleAlert size={15} />
+              {t('节点状态已迁移到 PostgreSQL，禁止关闭平台或直接切回 SQLite。')}
+            </div>
           </div>
         )}
-        <div className="settings-rows">
-          <SettingsRow label={t('存储引擎')}>
+        <div className="settings-rows platform-settings-rows">
+          <SettingsRow
+            label={t('存储引擎')}
+            hint={t('个人或轻量团队推荐 SQLite（零配置）；多人并发协作可切换至 PostgreSQL。')}
+          >
             <SegmentedControl
               name="platform-storage"
               label={t('存储引擎')}
@@ -330,6 +374,6 @@ export function PlatformSettingsPanel({
           )}
         </div>
       </SettingsCard>
-    </div>
+    </>
   );
 }

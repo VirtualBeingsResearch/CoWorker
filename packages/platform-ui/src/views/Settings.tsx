@@ -481,72 +481,85 @@ function LocalPasswordCard({
   }
 
   return (
-    <section className="pw-card-block" data-pw-settings="password">
-      <h3>{tr('platform.ui.settings.passwordTitle')}</h3>
-      <p className="pw-muted">
-        {tr(
-          hasPassword
-            ? 'platform.ui.settings.passwordHintChange'
-            : 'platform.ui.settings.passwordHintSet',
-        )}
-      </p>
-      <form className="pw-stack" onSubmit={(event) => void submit(event)}>
-        {hasPassword && (
-          <Field label={tr('platform.ui.settings.passwordCurrent')}>
+    <section className="pw-card-block pw-card-framed" data-pw-settings="password">
+      <header className="pw-card-head">
+        <div>
+          <h3>{tr('platform.ui.settings.passwordTitle')}</h3>
+          <p className="pw-muted pw-small">
+            {tr(
+              hasPassword
+                ? 'platform.ui.settings.passwordHintChange'
+                : 'platform.ui.settings.passwordHintSet',
+            )}
+          </p>
+        </div>
+        <Chip tone={hasPassword ? 'success' : 'neutral'}>
+          {tr(
+            hasPassword
+              ? 'platform.ui.settings.passwordEnabled'
+              : 'platform.ui.settings.passwordNotSet',
+          )}
+        </Chip>
+      </header>
+      <form className="pw-card-content pw-stack" onSubmit={(event) => void submit(event)}>
+        <div className="pw-password-grid">
+          {hasPassword && (
+            <Field label={tr('platform.ui.settings.passwordCurrent')}>
+              {(a11y) => (
+                <input
+                  {...a11y}
+                  className="pw-input"
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  required
+                />
+              )}
+            </Field>
+          )}
+          <Field label={tr('platform.ui.settings.passwordNew')}>
             {(a11y) => (
               <input
                 {...a11y}
                 className="pw-input"
                 type="password"
-                autoComplete="current-password"
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
+                autoComplete="new-password"
+                minLength={10}
+                maxLength={128}
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
                 required
               />
             )}
           </Field>
-        )}
-        <Field label={tr('platform.ui.settings.passwordNew')}>
-          {(a11y) => (
-            <input
-              {...a11y}
-              className="pw-input"
-              type="password"
-              autoComplete="new-password"
-              minLength={10}
-              maxLength={128}
-              value={newPassword}
-              onChange={(event) => setNewPassword(event.target.value)}
-              required
-            />
-          )}
-        </Field>
-        <Field label={tr('platform.ui.settings.passwordConfirm')}>
-          {(a11y) => (
-            <input
-              {...a11y}
-              className="pw-input"
-              type="password"
-              autoComplete="new-password"
-              minLength={10}
-              maxLength={128}
-              value={confirmPassword}
-              onChange={(event) => setConfirmPassword(event.target.value)}
-              required
-            />
-          )}
-        </Field>
-        {notice && <p className="pw-muted">{notice}</p>}
+          <Field label={tr('platform.ui.settings.passwordConfirm')}>
+            {(a11y) => (
+              <input
+                {...a11y}
+                className="pw-input"
+                type="password"
+                autoComplete="new-password"
+                minLength={10}
+                maxLength={128}
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                required
+              />
+            )}
+          </Field>
+          <div className="pw-grid-action">
+            <Button type="submit" variant="primary" disabled={busy}>
+              {tr('platform.ui.settings.passwordSave')}
+            </Button>
+          </div>
+        </div>
+        {notice && <p className="pw-muted pw-small">{notice}</p>}
         {error && (
           <p className="pw-error" role="alert">
             {error}
           </p>
         )}
-        <div className="pw-form-row">
-          <Button type="submit" variant="primary" small disabled={busy}>
-            {tr('platform.ui.settings.passwordSave')}
-          </Button>
-        </div>
       </form>
     </section>
   )
@@ -617,22 +630,16 @@ function HostInvitesCard({
   const invites = loaded.status === 'ready' ? loaded.data.invites : []
 
   return (
-    <section className="pw-card-block" data-pw-settings="invites">
-      <h3>{tr('platform.ui.settings.invitesTitle')}</h3>
-      <p className="pw-muted">{tr('platform.ui.settings.invitesHint')}</p>
-      <form className="pw-stack" onSubmit={(event) => void create(event)}>
-        <div className="pw-form-row">
-          <Field label={tr('platform.ui.settings.inviteNote')}>
-            {(a11y) => (
-              <input
-                {...a11y}
-                className="pw-input"
-                maxLength={120}
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-              />
-            )}
-          </Field>
+    <section className="pw-card-block pw-card-framed" data-pw-settings="invites">
+      <header className="pw-card-head">
+        <div>
+          <h3>{tr('platform.ui.settings.invitesTitle')}</h3>
+          <p className="pw-muted pw-small">{tr('platform.ui.settings.invitesHint')}</p>
+        </div>
+        <Chip>{tr('platform.ui.settings.invitesAdminOnly')}</Chip>
+      </header>
+      <div className="pw-card-content pw-stack">
+        <form className="pw-invite-grid" onSubmit={(event) => void create(event)}>
           <Field label={tr('platform.ui.settings.inviteRole')}>
             {(a11y) => (
               <select
@@ -646,6 +653,25 @@ function HostInvitesCard({
               </select>
             )}
           </Field>
+          {adminSpaces.length > 0 && (
+            <Field label={tr('platform.ui.settings.inviteSpace')}>
+              {(a11y) => (
+                <select
+                  {...a11y}
+                  className="pw-select"
+                  value={spaceId}
+                  onChange={(event) => setSpaceId(event.target.value)}
+                >
+                  <option value="">{tr('platform.ui.settings.inviteSpaceNone')}</option>
+                  {adminSpaces.map((one) => (
+                    <option key={one.space_id} value={one.space_id}>
+                      {one.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          )}
           <Field label={tr('platform.ui.settings.inviteMaxUses')}>
             {(a11y) => (
               <input
@@ -659,96 +685,102 @@ function HostInvitesCard({
               />
             )}
           </Field>
-        </div>
-        {adminSpaces.length > 0 && (
-          <Field label={tr('platform.ui.settings.inviteSpace')}>
+          <Field label={tr('platform.ui.settings.inviteNote')}>
             {(a11y) => (
-              <select
+              <input
                 {...a11y}
-                className="pw-select"
-                value={spaceId}
-                onChange={(event) => setSpaceId(event.target.value)}
-              >
-                <option value="">{tr('platform.ui.settings.inviteSpaceNone')}</option>
-                {adminSpaces.map((one) => (
-                  <option key={one.space_id} value={one.space_id}>
-                    {one.name}
-                  </option>
-                ))}
-              </select>
+                className="pw-input"
+                maxLength={120}
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
             )}
           </Field>
-        )}
-        <div className="pw-form-row">
-          <Button type="submit" variant="primary" small disabled={busy} data-pw-create-invite>
-            {tr('platform.ui.settings.inviteCreate')}
-          </Button>
-        </div>
-      </form>
-      {createdUrl && (
-        <div className="pw-stack" data-pw-created-invite>
-          <p className="pw-muted">{tr('platform.ui.settings.inviteOnceNotice')}</p>
-          <div className="pw-form-row">
-            <input className="pw-input" readOnly value={createdUrl} onFocus={(e) => e.target.select()} />
-            <Button type="button" small variant="default" onClick={() => void copyUrl()}>
+          <div className="pw-grid-action">
+            <Button type="submit" variant="primary" disabled={busy} data-pw-create-invite>
+              {tr('platform.ui.settings.inviteCreate')}
+            </Button>
+          </div>
+        </form>
+        {createdUrl && (
+          <div className="pw-invite-banner" data-pw-created-invite>
+            <div className="pw-invite-banner-copy">
+              <span className="pw-small pw-muted">{tr('platform.ui.settings.inviteOnceNotice')}</span>
+              <input
+                className="pw-input pw-invite-url"
+                readOnly
+                value={createdUrl}
+                onFocus={(e) => e.target.select()}
+              />
+            </div>
+            <Button type="button" variant="primary" small onClick={() => void copyUrl()}>
               {tr(copied ? 'platform.ui.settings.inviteCopied' : 'platform.ui.settings.inviteCopy')}
             </Button>
           </div>
-        </div>
-      )}
-      {error && (
-        <p className="pw-error" role="alert">
-          {error}
-        </p>
-      )}
-      {loaded.status === 'loading' && <Skeleton rows={2} />}
-      {loaded.status === 'ready' && invites.length === 0 && (
-        <p className="pw-muted">{tr('platform.ui.settings.inviteEmpty')}</p>
-      )}
-      {invites.length > 0 && (
-        <ul className="pw-people">
-          {invites.map((invite) => {
-            const st = inviteState(invite)
-            const active =
-              !invite.revoked_at &&
-              invite.used_count < invite.max_uses &&
-              (!invite.expires_at || invite.expires_at > new Date().toISOString())
-            return (
-              <li key={invite.invite_id} className="pw-person" data-pw-invite={invite.invite_id}>
-                <span className="pw-person-name">
-                  {invite.note ||
-                    tr(
-                      invite.host_role === 'admin'
-                        ? 'platform.ui.settings.inviteRoleAdmin'
-                        : 'platform.ui.settings.inviteRoleMember',
-                    )}
-                </span>
-                <span className="pw-muted">
-                  {tr('platform.ui.settings.inviteUsage', {
-                    used: String(invite.used_count),
-                    max: String(invite.max_uses),
-                  })}
-                </span>
-                <Chip tone={st.tone}>{st.label}</Chip>
-                {active && (
-                  <Button
-                    small
-                    variant="danger"
-                    onClick={() =>
-                      client
-                        .revokeInvite(invite.invite_id)
-                        .then(() => loaded.again())
-                        .catch((err: unknown) => setError(String(err)))
-                    }
-                  >
-                    {tr('platform.ui.settings.inviteRevoke')}
-                  </Button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
+        )}
+        {error && (
+          <p className="pw-error" role="alert">
+            {error}
+          </p>
+        )}
+        {loaded.status === 'loading' && <Skeleton rows={2} />}
+        {loaded.status === 'ready' && invites.length === 0 && (
+          <p className="pw-muted pw-small">{tr('platform.ui.settings.inviteEmpty')}</p>
+        )}
+        {invites.length > 0 && (
+          <ul className="pw-invite-list">
+            {invites.map((invite) => {
+              const st = inviteState(invite)
+              const active =
+                !invite.revoked_at &&
+                invite.used_count < invite.max_uses &&
+                (!invite.expires_at || invite.expires_at > new Date().toISOString())
+              return (
+                <li key={invite.invite_id} className="pw-invite-row" data-pw-invite={invite.invite_id}>
+                  <div className="pw-invite-meta">
+                    <Chip tone={invite.host_role === 'admin' ? 'accent' : 'neutral'}>
+                      {tr(
+                        invite.host_role === 'admin'
+                          ? 'platform.ui.settings.inviteRoleAdmin'
+                          : 'platform.ui.settings.inviteRoleMember',
+                      )}
+                    </Chip>
+                    <span className="pw-person-name">
+                      {invite.note ||
+                        tr(
+                          invite.host_role === 'admin'
+                            ? 'platform.ui.settings.inviteRoleAdmin'
+                            : 'platform.ui.settings.inviteRoleMember',
+                        )}
+                    </span>
+                    <span className="pw-muted pw-small">
+                      {tr('platform.ui.settings.inviteUsage', {
+                        used: String(invite.used_count),
+                        max: String(invite.max_uses),
+                      })}
+                    </span>
+                    <Chip tone={st.tone}>{st.label}</Chip>
+                  </div>
+                  {active && (
+                    <Button
+                      small
+                      variant="danger"
+                      onClick={() =>
+                        client
+                          .revokeInvite(invite.invite_id)
+                          .then(() => loaded.again())
+                          .catch((err: unknown) => setError(String(err)))
+                      }
+                    >
+                      {tr('platform.ui.settings.inviteRevoke')}
+                    </Button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
     </section>
   )
 }

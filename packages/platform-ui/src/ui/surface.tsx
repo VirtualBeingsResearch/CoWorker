@@ -262,13 +262,13 @@ export function SurfaceProvider({
     [accounts, connected, givenMe],
   )
   const first = directory.spaces.find((space) => !space.moving)?.space_id
-  const [place, setPlace] = useState<Place>(() =>
-    address
-      ? placeOfHash(address.read())
-      : first
-        ? { view: 'overview', space_id: first }
-        : { view: 'inbox' },
-  )
+  const [place, setPlace] = useState<Place>(() => {
+    const initialHash = address?.read().trim() ?? ''
+    if (initialHash) return placeOfHash(initialHash)
+    if (first) return { view: 'overview', space_id: first }
+    if (capabilities?.kind === 'coworker') return { view: 'overview' }
+    return { view: 'inbox' }
+  })
 
   // Who the account is on every platform is read as soon as the page is shown; nothing is asked before it.
   const ready = useMemo(() => accounts?.readOnce() ?? null, [accounts])

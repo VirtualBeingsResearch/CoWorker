@@ -15,7 +15,7 @@ import type { PlatformClient } from './client/client.js'
 import type { HostCapabilities, MeView } from './types.js'
 import type { Locale } from './strings.js'
 import { PlatformShell } from './ui/shell.js'
-import { Button, Empty, Field } from './ui/atoms.js'
+import { Button, Chip, Empty, Field } from './ui/atoms.js'
 import {
   SurfaceProvider,
   useSurface,
@@ -106,12 +106,13 @@ function Missing() {
 }
 
 function CoworkerOnboarding() {
-  const { client, accounts, go } = useSurface()
+  const { client, accounts, go, setSettingsTab } = useSurface()
   const [name, setName] = useState(() => tr('platform.ui.onboarding.defaultName'))
+  const [inviteCoworker, setInviteCoworker] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const create = async (inviteCoworker: boolean) => {
+  const create = async () => {
     const trimmed = name.trim()
     if (!trimmed || busy) return
     setBusy(true)
@@ -138,14 +139,22 @@ function CoworkerOnboarding() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    void create(true)
+    void create()
+  }
+
+  const openInvites = () => {
+    setSettingsTab('profile')
+    go({ view: 'settings' })
   }
 
   return (
-    <div className="pw-page" data-pw-page="coworker-onboarding">
-      <section className="pw-card-block" style={{ maxWidth: 520, margin: '40px auto' }}>
-        <h2 className="pw-title pw-title-sm">{tr('platform.ui.onboarding.title')}</h2>
-        <p className="pw-muted">{tr('platform.ui.onboarding.subtitle')}</p>
+    <div className="pw-onboarding-stage" data-pw-page="coworker-onboarding">
+      <section className="pw-onboarding-card">
+        <div className="pw-onboarding-head">
+          <Chip tone="accent">{tr('platform.ui.onboarding.badge')}</Chip>
+          <h2 className="pw-title pw-onboarding-title">{tr('platform.ui.onboarding.title')}</h2>
+          <p className="pw-muted">{tr('platform.ui.onboarding.subtitle')}</p>
+        </div>
         <form className="pw-stack" onSubmit={submit}>
           <Field label={tr('platform.ui.onboarding.spaceName')}>
             {(a11y) => (
@@ -159,26 +168,40 @@ function CoworkerOnboarding() {
               />
             )}
           </Field>
+          <label className="pw-onboarding-toggle">
+            <span className="pw-onboarding-toggle-copy">
+              <strong>{tr('platform.ui.onboarding.inviteToggleTitle')}</strong>
+              <span className="pw-muted pw-small">
+                {tr('platform.ui.onboarding.inviteToggleHint')}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              className="pw-toggle-input"
+              checked={inviteCoworker}
+              onChange={(event) => setInviteCoworker(event.target.checked)}
+            />
+          </label>
           {error && (
             <p className="pw-error" role="alert">
               {error}
             </p>
           )}
-          <div className="pw-form-row">
+          <div className="pw-onboarding-actions">
             <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
-              {tr('platform.ui.onboarding.createWithPartner')}
+              {tr('platform.ui.onboarding.createPrimary')}
             </Button>
-            <Button
-              type="button"
-              variant="default"
-              disabled={busy || !name.trim()}
-              onClick={() => void create(false)}
-            >
-              {tr('platform.ui.onboarding.createBlank')}
+            <Button type="button" variant="default" disabled={busy} onClick={openInvites}>
+              {tr('platform.ui.onboarding.goInviteLink')}
             </Button>
           </div>
         </form>
       </section>
+      <div className="pw-onboarding-caps" aria-hidden="true">
+        <Chip>{tr('platform.ui.onboarding.capDocs')}</Chip>
+        <Chip>{tr('platform.ui.onboarding.capWork')}</Chip>
+        <Chip>{tr('platform.ui.onboarding.capDrive')}</Chip>
+      </div>
     </div>
   )
 }

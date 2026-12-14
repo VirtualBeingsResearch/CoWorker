@@ -993,14 +993,14 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.settings-rows > [data-cw-settings-row] > :is(input, textarea, .switch, .secret-field-row, [data-cw-select], .string-list-field, .transport-list-editor, .line-number-field) {
+.settings-rows > [data-cw-settings-row] > :is(input, textarea, .switch, [data-cw-switch], [data-cw-segmented], .secret-field-row, [data-cw-select], .string-list-field, .transport-list-editor, .line-number-field) {
   grid-column: 2;
   grid-row: 1 / span 2;
   align-self: center;
   min-width: 0;
   width: 100%;
 }
-.settings-rows > [data-cw-settings-row] > .switch { justify-self: end; width: auto; }
+.settings-rows > [data-cw-settings-row] > :is(.switch, [data-cw-switch], [data-cw-segmented]) { justify-self: end; width: auto; }
 .settings-rows > [data-cw-settings-row] > .switch > i { flex: none; }
 .settings-rows > [data-cw-settings-row] :is(.secret-field-row, [data-cw-select], .line-number-field) { min-width: 0; }
 .settings-rows > [data-cw-settings-row] > [data-cw-select] { grid-template-columns: minmax(0, 1fr); }
@@ -1060,6 +1060,85 @@
   font: 500 14px/1.45 var(--font-display);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Collaboration platform settings cards (Hub single-column settings flow). */
+.platform-settings-rows > [data-cw-settings-row] {
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 340px);
+}
+.platform-card-notice {
+  padding: 16px 24px 0;
+}
+.platform-facts-wrap {
+  border-bottom: var(--cw-hairline-width) solid var(--hub-line);
+}
+.platform-facts-wrap .hub-facts-strip {
+  border: 0;
+  border-radius: 0;
+}
+.platform-callout-wrap {
+  padding: 16px 24px 20px;
+}
+.platform-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding: 14px 18px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--cw-alias-field);
+}
+.platform-callout.is-highlight {
+  border-color: color-mix(in srgb, var(--cw-alias-accent) 28%, var(--hub-line));
+  background: color-mix(in srgb, var(--cw-alias-accent) 8%, var(--cw-alias-panel));
+}
+.platform-callout-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.platform-callout-copy strong {
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.platform-callout-copy span {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.platform-callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.platform-advanced-disclosure {
+  border-top: var(--cw-hairline-width) solid var(--hub-line);
+  background: color-mix(in srgb, var(--cw-alias-field) 55%, var(--cw-alias-panel));
+}
+.platform-advanced-disclosure > summary {
+  padding: 13px 24px;
+}
+.platform-advanced-summary {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.platform-advanced-disclosure[open] > .settings-rows {
+  border-top: var(--cw-hairline-width) solid var(--hub-line);
+  background: var(--cw-alias-panel);
 }
 
 /* Admin overrides: every field still pinned by data/admin_config.json. */
@@ -1184,9 +1263,12 @@
     padding: 14px 16px;
   }
   .settings-rows > [data-cw-settings-row] > span:not([data-cw-select]) { grid-column: 1; grid-row: 1; }
-  .settings-rows > [data-cw-settings-row] > :is(input, textarea, .switch, .secret-field-row, [data-cw-select], .string-list-field, .transport-list-editor, .line-number-field) { grid-column: 1; grid-row: 2; }
+  .settings-rows > [data-cw-settings-row] > :is(input, textarea, .switch, [data-cw-switch], [data-cw-segmented], .secret-field-row, [data-cw-select], .string-list-field, .transport-list-editor, .line-number-field) { grid-column: 1; grid-row: 2; }
   .settings-rows > [data-cw-settings-row] > small { grid-column: 1; grid-row: 3; }
-  .settings-rows > [data-cw-settings-row] > .switch { justify-self: start; }
+  .settings-rows > [data-cw-settings-row] > :is(.switch, [data-cw-switch], [data-cw-segmented]) { justify-self: start; }
+  .platform-settings-rows > [data-cw-settings-row] { grid-template-columns: minmax(0, 1fr); }
+  .platform-callout-wrap { padding: 14px 16px 16px; }
+  .platform-advanced-disclosure > summary { padding: 12px 16px; }
   .settings-rows > .settings-row-wide > :is(input, textarea, .switch, .secret-field-row, [data-cw-select], .string-list-field, .transport-list-editor, .line-number-field) { grid-column: 1; grid-row: auto; }
   .settings-rows > .field:not([data-cw-settings-row]) { padding: 14px 16px; }
   .settings-rows > .extra-tokens { padding: 14px 16px 16px; }
