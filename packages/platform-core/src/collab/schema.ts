@@ -213,6 +213,8 @@ export type ImageLoadResult =
 export interface PlatformDocSchemaOptions {
   /** The editor's image extension, which adds the node view the page draws; the schema is the same. */
   imageExtension?: Extensions[number]
+  /** The editor's code block extension, whose node view carries the language and copy tools. */
+  codeBlockExtension?: Extensions[number]
 }
 
 /**
@@ -287,6 +289,8 @@ const lowlight = createLowlight(common)
 
 /** The languages a code block can be marked with. */
 export const CODE_BLOCK_LANGUAGES: readonly string[] = lowlight.listLanguages()
+/** The code block extension, before a page gives it the node view that carries its tools. */
+export const PlatformCodeBlock = CodeBlockLowlight.configure({ lowlight })
 
 /**
  * Every extension that affects the document's schema, in one place. The
@@ -326,7 +330,7 @@ export function createPlatformDocSchemaExtensions(
     TableRow,
     TableHeader,
     TableCell,
-    CodeBlockLowlight.configure({ lowlight }),
+    options.codeBlockExtension ?? PlatformCodeBlock,
     options.imageExtension ?? PlatformImage,
     BlockIdExtension,
     SuggestionInsertMark,

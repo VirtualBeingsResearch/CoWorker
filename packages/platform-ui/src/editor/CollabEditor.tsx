@@ -24,7 +24,6 @@ import { Placeholder } from '@tiptap/extension-placeholder'
 import { Typography } from '@tiptap/extension-typography'
 import {
   blockIdPlugin,
-  CODE_BLOCK_LANGUAGES,
   createPlatformDocSchema,
   createPlatformDocSchemaExtensions,
   DOC_SCHEMA_VERSION,
@@ -73,6 +72,7 @@ import type {SuggestionView, ThreadAnchorView, ThreadView } from '../types.js'
 import { createImageCache, IMAGE_MIME_TYPES } from './imageCache.js'
 import { looksLikeMarkdown, sanitizePastedHtml } from './paste.js'
 import { platformImageExtension } from './platformImage.js'
+import { platformCodeBlockExtension } from './codeBlockView.js'
 
 /** What a toolbar button asks of the document: change it through the editor's state, or say that it could not. */
 export type Command = (
@@ -542,6 +542,14 @@ export async function openEditor(
     },
   })
   let suggesting = options.suggestMode ?? false
+  const codeBlockExtension = platformCodeBlockExtension({
+    labels: {
+      language: tr('platform.ui.editor.codeLanguage'),
+      plain: tr('platform.ui.editor.codePlain'),
+      copy: tr('platform.ui.editor.codeCopy'),
+    },
+    mayChangeLanguage: () => editable && !suggesting,
+  })
   const newSuggestionMarkId = (): string => {
     const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
     const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -800,7 +808,7 @@ export async function openEditor(
         sanitizePastedHtml(html, (href) => safeHref(href) !== null),
     },
     extensions: [
-      ...createPlatformDocSchemaExtensions({ imageExtension }),
+      ...createPlatformDocSchemaExtensions({ imageExtension, codeBlockExtension }),
       Placeholder.configure({ placeholder: () => tr('platform.ui.editor.placeholder') }),
       // Chinese punctuation is written as it is typed; the quote pairs are not replaced.
       Typography.configure({
@@ -1009,6 +1017,7 @@ export async function openEditor(
     suggesting = on
     if (!on) hideSuggestionReview()
     else hideSlash()
+    editor.view.dispatch(editor.state.tr.setMeta('pwChromeRefresh', true))
     syncSuggestionReview()
   }
   function refreshSuggestionReview(): void {
@@ -1479,6 +1488,7 @@ export async function openEditor(
       if (next === editable) return
       editable = next
       editor.setEditable(next, false)
+      editor.view.dispatch(editor.state.tr.setMeta('pwChromeRefresh', true))
       if (!next) {
         editor.view.dispatch(editor.state.tr.setMeta('pwBubbleMenu', 'hide'))
         closeLinkEditor()
@@ -2064,56 +2074,6 @@ export function CollabEditor({
             </div>
             )
           })}
-          {!suggestMode && context.inCodeBlock && (
-            <div
-              className="pw-editor-group pw-code-tools"
-              role="group"
-              aria-label={tr('platform.ui.editor.codeBlock')}
-              data-pw-code-tools
-            >
-              <span className="pw-editor-tool-sep" aria-hidden="true" />
-              <select
-                className="pw-code-language"
-                data-pw-code-language
-                aria-label={tr('platform.ui.editor.codeLanguage')}
-                value={context.language ?? ''}
-                onChange={(event) => editor.current?.setCodeLanguage(event.target.value)}
-              >
-                <option value="">{tr('platform.ui.editor.codePlain')}</option>
-                {CODE_BLOCK_LANGUAGES.map((language) => (
-                  <option key={language} value={language}>
-                    {language}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="pw-editor-tool"
-                data-pw-code-copy
-                title={tr('platform.ui.editor.codeCopy')}
-                aria-label={tr('platform.ui.editor.codeCopy')}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  const text = editor.current?.codeBlockText()
-                  if (text == null) return
-                  if (navigator.clipboard?.writeText)
-                    void navigator.clipboard.writeText(text).catch(() => undefined)
-                  else {
-                    const area = document.createElement('textarea')
-                    area.value = text
-                    area.style.position = 'fixed'
-                    area.style.opacity = '0'
-                    document.body.appendChild(area)
-                    area.select()
-                    document.execCommand('copy')
-                    area.remove()
-                  }
-                }}
-              >
-                <ToolIcon name="copy" />
-              </button>
-            </div>
-          )}
           {!suggestMode && context.inTable && (
             <div
               className="pw-editor-group pw-table-tools"

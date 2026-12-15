@@ -2186,6 +2186,31 @@
   color: var(--cw-alias-text);
   font-size: 12px;
 }
+.pw-code-block {
+  position: relative;
+}
+.pw-code-block-head {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pw-code-block pre {
+  padding-top: 42px;
+}
+.pw-code-copy {
+  height: 28px;
+  padding: 0 8px;
+  border: var(--cw-hairline-width) solid var(--pw-rule);
+  border-radius: 6px;
+  background: var(--cw-alias-field);
+  color: var(--cw-alias-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
 .pw-bubble-menu {
   z-index: 61;
   display: flex;
