@@ -885,7 +885,43 @@ describeBrowser(
       await watching(page.locator('.pw-comment-anchor')).toContainText('第一段')
     }, 90_000)
 
-    it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {
+    it('switches the page into suggest mode by hand and reviews suggestions where they are', async () => {
+      const uri = await freshDoc('就地审阅', '一句原文。')
+      const page = await open(host().owner, hashOf.doc(space(), idOf(uri)))
+      await settle(page, 'doc')
+      await live(page)
+      const editor = page.locator('.ProseMirror')
+      await page.locator('[data-pw-suggest-toggle]').click()
+      await watching(page.locator('[data-pw-suggest-banner]')).toBeVisible()
+      await watching(page.locator('[data-pw-tool-id="bold"]')).toHaveCount(0)
+      await editor.click()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.insertText('建议句。')
+      await watching(page.locator('.pw-suggest-insert')).toContainText('建议句。')
+      await page.locator('.pw-suggest-insert').click()
+      const review = page.locator('[data-pw-suggest-review]')
+      await watching(review).toBeVisible()
+      await watching(review.locator('[data-pw-suggest-accept]')).toBeVisible()
+      await watching(review.locator('[data-pw-suggest-discuss]')).toBeVisible()
+      await watching(review.locator('[data-pw-suggest-accept]')).toBeEnabled()
+      await review.locator('[data-pw-suggest-accept]').click()
+      await watching(page.locator('.pw-suggest-insert')).toHaveCount(0, IN_A_MOMENT)
+      await watching(editor).toContainText('一句原文。建议句。')
+      // A proposal turned down is gone again, and the text as it was stands.
+      await editor.click()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.insertText('不采纳的建议。')
+      await watching(page.locator('.pw-suggest-insert')).toContainText('不采纳的建议。')
+      await page.locator('.pw-suggest-insert').click()
+      await watching(review.locator('[data-pw-suggest-reject]')).toBeVisible()
+      await watching(review.locator('[data-pw-suggest-reject]')).toBeEnabled()
+      await review.locator('[data-pw-suggest-reject]').click()
+      await watching(page.locator('.pw-suggest-insert')).toHaveCount(0, IN_A_MOMENT)
+      await watching(editor).not.toContainText('不采纳的建议。')
+      await picture(page, '15-suggest-in-place')
+    }, 90_000)
+
+    it('lets whoever may only suggest make plain-text suggestions in place, reviewed where they are made', async () => {
       const uri = await freshDoc('只能建议的页面', '原来的那一句。')
       // Whatever the member may do in the Space at large, here they may no more than suggest.
       await run(host().owner, `space:${space()}`, 'space.grant.set', {
@@ -897,34 +933,104 @@ describeBrowser(
       })
       const alex = await open(host().peer, hashOf.doc(space(), idOf(uri)))
       await settle(alex, 'doc')
+      await live(alex)
       const kept = (): Promise<string> =>
         run(host().owner, uri, 'doc.read').then((answer) => said(answer, 'body_markdown'))
 
-      // The page is one that is read, with nothing to write it with: what the
-      // keyboard sends it changes nothing, and costs no connection — a change of
-      // theirs that is not a suggestion is one the host shuts a connection for.
       const editor = alex.locator('.pw-editor')
-      await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
-      await watching(alex.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false')
-      await watching(alex.locator('.pw-editor-tools')).toHaveCount(0)
-      await alex.locator('.ProseMirror').click()
-      await alex.keyboard.insertText('这一句不该进去。')
-      await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
-      expect(await kept()).not.toContain('这一句不该进去。')
+      await watching(editor).toHaveAttribute('data-pw-editor-state', 'live')
+      await watching(alex.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true')
+      await watching(alex.locator('[data-pw-suggest-banner]')).toBeVisible()
+      await watching(alex.locator('[data-pw-suggest-box]')).toHaveCount(0)
+      await watching(alex.locator('.pw-editor-tools')).not.toHaveCount(0)
+      await watching(alex.locator('[data-pw-tool-id="bold"]')).toHaveCount(0)
 
-      // The box under it takes what they would have written, as a suggestion.
-      const box = alex.locator('[data-pw-suggest-box]')
-      await box.locator('textarea').fill('建议加上的一句。')
-      await box.locator('button[type="submit"]').click()
+      // What they type goes into the page as proposed words, not into the text as it stands.
+      await alex.locator('.ProseMirror').click()
+      await alex.keyboard.press('Control+End')
+      await alex.keyboard.insertText('建议加上的一句。')
+      await watching(alex.locator('.pw-suggest-insert')).toContainText('建议加上的一句。')
       await expect.poll(kept, IN_A_MOMENT).toContain('建议加上的一句。')
       const saved = await kept()
       expect(saved).toContain('~~~suggestion')
-      expect(saved).not.toContain('这一句不该进去。')
       await watching(alex.locator('[data-pw-suggestion]')).toHaveCount(1, IN_A_MOMENT)
-      // The page reads on as it did, and was never refused.
-      await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
-      await watching(alex.locator('[data-pw-suggest-box] textarea')).toHaveValue('')
+      // The suggestion is reviewed where it was made; its author may take it back.
+      await alex.locator('.pw-suggest-insert').click()
+      await watching(alex.locator('[data-pw-suggest-review]')).toBeVisible()
+      await watching(alex.locator('[data-pw-suggest-withdraw]')).toBeVisible()
       await picture(alex, '14-suggest-only')
     }, 60_000)
+
+    it('keeps each permission level to what it may do in the editor', async () => {
+      for (const role of ['view', 'comment', 'suggest', 'edit', 'approve'] as const) {
+        const uri = await freshDoc(`权限：${role}`, '一句话。')
+        await run(host().owner, `space:${space()}`, 'space.grant.set', {
+          object_uri: uri,
+          principal_type: 'account',
+          principal_id: host().peer.account_id,
+          permission: role,
+          override_mode: 'restrict',
+        })
+        const page = await open(host().peer, hashOf.doc(space(), idOf(uri)))
+        await settle(page, 'doc')
+        const editor = page.locator('.pw-editor')
+        const readOnly = role === 'view' || role === 'comment' || role === 'approve'
+        if (readOnly) {
+          await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
+          await watching(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false')
+          await watching(page.locator('.pw-editor-tools')).toHaveCount(0)
+        } else {
+          await live(page)
+          await watching(editor).toHaveAttribute('data-pw-editor-state', 'live')
+          await watching(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true')
+        }
+        await watching(page.locator('[data-pw-suggest-box]')).toHaveCount(0)
+        await watching(page.locator('[data-pw-suggest-banner]')).toHaveCount(role === 'suggest' ? 1 : 0)
+        if (role === 'suggest') {
+          await watching(page.locator('[data-pw-suggest-toggle]')).toHaveCount(0)
+          await watching(page.locator('[data-pw-tool-id="bold"]')).toHaveCount(0)
+        }
+        if (role === 'edit') {
+          await watching(page.locator('[data-pw-suggest-toggle]')).toHaveCount(1)
+          await watching(page.locator('[data-pw-tool-id="bold"]')).toHaveCount(1)
+        }
+        await page.close()
+      }
+    }, 120_000)
+
+    it('marks a deletion as a suggestion and pastes Markdown as plain suggested text', async () => {
+      const uri = await freshDoc('建议的边界', '原文两个词。')
+      const page = await open(host().owner, hashOf.doc(space(), idOf(uri)))
+      await settle(page, 'doc')
+      await live(page)
+      await page.locator('[data-pw-suggest-toggle]').click()
+      await watching(page.locator('[data-pw-suggest-banner]')).toBeVisible()
+      const paragraph = page.locator('.ProseMirror p').first()
+      await paragraph.click({ position: { x: 4, y: 10 } })
+      await page.keyboard.press('Shift+ArrowRight')
+      await page.keyboard.press('Shift+ArrowRight')
+      await page.keyboard.press('Backspace')
+      await watching(page.locator('.pw-suggest-delete')).toContainText('原文')
+      await watching(paragraph).toContainText('原文两个词。')
+
+      await page.keyboard.press('Control+End')
+      await paragraph.evaluate((element) => {
+        const data = new DataTransfer()
+        data.setData('text/plain', '# 标题\n- 项')
+        element.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+        )
+      })
+      await watching(page.locator('.ProseMirror h1')).toHaveCount(0)
+      await watching(page.locator('.ProseMirror ul')).toHaveCount(0)
+      await watching(page.locator('.pw-suggest-insert')).toContainText('# 标题 - 项')
+      const saved = await run(host().owner, uri, 'doc.read').then((answer) =>
+        said(answer, 'body_markdown'),
+      )
+      await expect.poll(async () => {
+        return run(host().owner, uri, 'doc.read').then((answer) => said(answer, 'body_markdown'))
+      }, IN_A_MOMENT).toContain('~~~suggestion')
+      expect(saved).toContain('原文两个词。')
+    }, 90_000)
   },
 )

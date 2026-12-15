@@ -608,6 +608,7 @@ describe('suggesting structure through blocks', () => {
       '- [ ] 待办',
       '| 列一 | 列二 |\n| --- | --- |\n| a | b |',
       '---',
+      '![图](obj:drive:spc_1:n_1)',
     ])
       expect(
         outcome(() =>

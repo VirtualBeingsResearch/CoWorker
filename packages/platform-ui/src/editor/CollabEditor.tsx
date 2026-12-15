@@ -69,7 +69,7 @@ import type { PlatformClient } from '../client/client.js'
 import { bearerProtocol, PLATFORM_PROTOCOL } from '../client/protocol.js'
 import { safeHref } from '../models.js'
 import { tr } from '../strings.js'
-import type { ThreadAnchorView, ThreadView } from '../types.js'
+import type {SuggestionView, ThreadAnchorView, ThreadView } from '../types.js'
 import { createImageCache, IMAGE_MIME_TYPES } from './imageCache.js'
 import { looksLikeMarkdown, sanitizePastedHtml } from './paste.js'
 import { platformImageExtension } from './platformImage.js'
@@ -200,6 +200,10 @@ export interface EditorHandle {
   focusAnchor(blockId: string, from: number | null, to: number | null): void
   /** Draws the anchors of the document's threads on the text as it is now. */
   setComments(comments: readonly ThreadView[]): void
+  /** Whether edits are drawn as suggestions for someone else to decide. */
+  setSuggestMode(on: boolean): void
+  /** Shows the review of the suggestion at the cursor again, after its state changed. */
+  refreshSuggestionReview(): void
   tableAction(action: TableAction): void
   setCodeLanguage(language: string): void
   codeBlockText(): string | null
@@ -345,6 +349,14 @@ export async function openEditor(
     }) => void
     /** Whether the account may comment now; the action list may arrive after the editor opens. */
     canComment?: () => boolean
+    /** Whether edits are suggestions from the start. */
+    suggestMode?: boolean
+    /** What is known about the open suggestions, by id. */
+    suggestionOf?: (id: string) => SuggestionView | undefined
+    canDecideSuggestions?: () => boolean
+    suggestionBusy?: (id: string) => boolean
+    onDecideSuggestion?: (id: string, decision: 'accept' | 'reject') => void
+    onOpenDiscussion?: () => void
     /** Where the document's discussions hang, for drawing them on the text. */
     comments?: readonly ThreadView[]
     report(report: EditorReport): void
@@ -530,6 +542,109 @@ export async function openEditor(
       return [commentPlugin]
     },
   })
+  let suggesting = options.suggestMode ?? false
+  const newSuggestionMarkId = (): string => {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+    const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+    let found = 'sug_'
+    for (const byte of bytes) found += alphabet[byte % 32]
+    return found
+  }
+  const markOf = (kind: 'insert' | 'delete', id: string, at: string) => {
+    const type = schema.marks[kind === 'insert' ? SUGGESTION_INSERT : SUGGESTION_DELETE]!
+    return type.create({ suggestionId: id, authorId: options.accountId, createdAt: at })
+  }
+  const insertSuggestionText = (
+    view: EditorView,
+    from: number,
+    to: number,
+    text: string,
+  ): boolean => {
+    const clean = text.replace(/\r\n?/g, '\n').replace(/\n/g, ' ')
+    if (!clean) return true
+    const at = from < to ? to : from
+    const { state } = view
+    const tr = state.tr
+    const now = new Date().toISOString()
+    if (from < to)
+      tr.addMark(from, to, markOf('delete', newSuggestionMarkId(), now))
+    let insertMark = markOf('insert', newSuggestionMarkId(), now)
+    if (from === to) {
+      const $at = state.doc.resolve(from)
+      for (const near of [$at.nodeBefore, $at.nodeAfter]) {
+        const existing = near?.marks.find(
+          (mark) =>
+            mark.type.name === SUGGESTION_INSERT && mark.attrs.authorId === options.accountId,
+        )
+        if (existing) {
+          insertMark = existing
+          break
+        }
+      }
+    }
+    tr.insert(at, schema.text(clean, [insertMark]))
+    tr.setSelection(TextSelection.create(tr.doc, at + clean.length))
+    tr.setMeta('pwSuggestionEdit', true)
+    view.dispatch(tr.scrollIntoView())
+    return true
+  }
+  const deleteAsSuggestion = (direction: 'back' | 'forward'): boolean => {
+    const state = editor.state
+    const selection = state.selection
+    if (!(selection instanceof TextSelection)) return true
+    const now = new Date().toISOString()
+    if (selection.from < selection.to) {
+      let allOwnInsert = true
+      let anyText = false
+      state.doc.nodesBetween(selection.from, selection.to, (node) => {
+        if (!node.isText) return true
+        anyText = true
+        const mark = node.marks.find((one) => one.type.name === SUGGESTION_INSERT)
+        if (!mark || mark.attrs.authorId !== options.accountId) allOwnInsert = false
+        return false
+      })
+      const tr = state.tr
+      if (allOwnInsert && anyText) tr.delete(selection.from, selection.to)
+      else tr.addMark(selection.from, selection.to, markOf('delete', newSuggestionMarkId(), now))
+      tr.setSelection(TextSelection.create(tr.doc, selection.from))
+      tr.setMeta('pwSuggestionEdit', true)
+      editor.view.dispatch(tr)
+      return true
+    }
+    const pos = selection.from
+    const $pos = state.doc.resolve(pos)
+    if (!$pos.parent.isTextblock) return true
+    const node = direction === 'back' ? $pos.nodeBefore : $pos.nodeAfter
+    if (!node || !node.isText) return true
+    const start = direction === 'back' ? pos - 1 : pos
+    const end = direction === 'back' ? pos : pos + 1
+    if (start < 0 || end > state.doc.content.size) return true
+    const marks = node.marks
+    const proposed = marks.find((one) => one.type.name === SUGGESTION_INSERT)
+    const removed = marks.find((one) => one.type.name === SUGGESTION_DELETE)
+    if (proposed) {
+      if (proposed.attrs.authorId !== options.accountId) return true
+      const tr = state.tr.delete(start, end)
+      tr.setSelection(TextSelection.create(tr.doc, start))
+      tr.setMeta('pwSuggestionEdit', true)
+      editor.view.dispatch(tr)
+      return true
+    }
+    if (removed) return true
+    const tr = state.tr.addMark(start, end, markOf('delete', newSuggestionMarkId(), now))
+    if (direction === 'back') tr.setSelection(TextSelection.create(tr.doc, start))
+    tr.setMeta('pwSuggestionEdit', true)
+    editor.view.dispatch(tr)
+    return true
+  }
+  const suggestGuard = new Plugin({
+    key: new PluginKey('pwSuggestGuard'),
+    filterTransaction: (transaction) =>
+      !suggesting ||
+      !transaction.docChanged ||
+      transaction.getMeta('pwSuggestionEdit') === true ||
+      transaction.getMeta('y-sync$') !== undefined,
+  })
   ydoc.on('update', (_update, origin) => {
     if (origin !== provider) ours += 1
   })
@@ -643,6 +758,11 @@ export async function openEditor(
   let slashSelected = 0
   let slashDismissed: string | null = null
   let slashOpen = false
+  const suggestBox = document.createElement('div')
+  suggestBox.className = 'pw-suggest-review'
+  suggestBox.hidden = true
+  suggestBox.dataset['pwSuggestReview'] = ''
+  suggestBox.addEventListener('mousedown', (event) => event.preventDefault())
 
   // The document read once from Yjs, with the mapping that ties every Yjs type
   // to the ProseMirror node it is. That node is the editor's content directly;
@@ -659,6 +779,7 @@ export async function openEditor(
         // by a comment, a patch or a reference from the moment it exists.
         blockIdPlugin,
         readOnly,
+        suggestGuard,
         new Plugin({
           key: new PluginKey('pwEditorShortcuts'),
           props: {
@@ -674,6 +795,8 @@ export async function openEditor(
     editable,
     editorProps: {
       handlePaste: (view, event) => handlePaste(view, event),
+      handleTextInput: (view, from, to, text) =>
+        suggesting ? insertSuggestionText(view, from, to, text) : false,
       transformPastedHTML: (html) =>
         sanitizePastedHtml(html, (href) => safeHref(href) !== null),
     },
@@ -694,7 +817,7 @@ export async function openEditor(
         shouldShow: ({ state: shown, editor: instance }) => {
           const mayComment = options.canComment?.() ?? !!options.onComment
           annotateButton.hidden = !mayComment
-          const mayEdit = editable
+          const mayEdit = editable && !suggesting
           for (const button of bubbleButtons.values()) button.hidden = !mayEdit
           return (
             (mayEdit || mayComment) &&
@@ -711,6 +834,187 @@ export async function openEditor(
     ],
   })
   editorInstance = editor
+
+  let reviewIds: string[] = []
+  let reviewIndex = 0
+  const reviewMeta = new Map<string, { authorId: string; createdAt: string }>()
+  let reviewSignature = ''
+  let reviewPos = 0
+  editor.on('transaction', () => syncSuggestionReview())
+  const hideSuggestionReview = (): void => {
+    suggestBox.hidden = true
+    suggestBox.remove()
+    reviewSignature = ''
+  }
+  const reviewAtCursor = (): {
+    ids: string[]
+    current: string | undefined
+    pos: number
+  } | null => {
+    const { state } = editor
+    const { selection } = state
+    if (!(selection instanceof TextSelection) || !selection.empty) return null
+    const $pos = state.doc.resolve(selection.from)
+    const here = $pos
+      .marks()
+      .find((mark) => mark.type.name === SUGGESTION_INSERT || mark.type.name === SUGGESTION_DELETE)
+    if (!here) return null
+    let block: PMNode | null = null
+    let offset = 0
+    for (let index = 0; index < state.doc.childCount; index += 1) {
+      const node = state.doc.child(index)
+      if (selection.from >= offset && selection.from <= offset + node.nodeSize) {
+        block = node
+        break
+      }
+      offset += node.nodeSize
+    }
+    if (!block) return null
+    const ids: string[] = []
+    block.descendants((node) => {
+      if (!node.isText) return true
+      for (const mark of node.marks) {
+        if (mark.type.name !== SUGGESTION_INSERT && mark.type.name !== SUGGESTION_DELETE)
+          continue
+        const id = String(mark.attrs.suggestionId ?? '')
+        if (!id) continue
+        if (!ids.includes(id)) ids.push(id)
+        reviewMeta.set(id, {
+          authorId: String(mark.attrs.authorId ?? ''),
+          createdAt: String(mark.attrs.createdAt ?? ''),
+        })
+      }
+      return false
+    })
+    if (!ids.length) return null
+    return { ids, current: String(here.attrs.suggestionId ?? ''), pos: selection.from }
+  }
+  const renderSuggestionReview = (): void => {
+    const id = reviewIds[reviewIndex]
+    if (!id) {
+      hideSuggestionReview()
+      return
+    }
+    const known = options.suggestionOf?.(id)
+    const meta = reviewMeta.get(id)
+    const author = known?.author_id ?? meta?.authorId ?? ''
+    const busy = options.suggestionBusy?.(id) ?? false
+    const canDecide = options.canDecideSuggestions?.() ?? false
+    suggestBox.replaceChildren()
+    const header = document.createElement('header')
+    header.className = 'pw-suggest-review-head'
+    const title = document.createElement('strong')
+    title.textContent = tr('platform.ui.suggestion.title')
+    header.appendChild(title)
+    if (reviewIds.length > 1) {
+      const nav = document.createElement('span')
+      nav.className = 'pw-suggest-nav'
+      const prev = document.createElement('button')
+      prev.type = 'button'
+      prev.dataset['pwSuggestPrev'] = ''
+      prev.textContent = '‹'
+      prev.setAttribute('aria-label', tr('platform.ui.suggestion.previous'))
+      prev.addEventListener('click', () => {
+        reviewIndex = (reviewIndex - 1 + reviewIds.length) % reviewIds.length
+        renderSuggestionReview()
+      })
+      const count = document.createElement('span')
+      count.className = 'pw-suggest-count'
+      count.dataset['pwSuggestCount'] = ''
+      count.textContent = `${reviewIndex + 1} / ${reviewIds.length}`
+      const next = document.createElement('button')
+      next.type = 'button'
+      next.dataset['pwSuggestNext'] = ''
+      next.textContent = '›'
+      next.setAttribute('aria-label', tr('platform.ui.suggestion.next'))
+      next.addEventListener('click', () => {
+        reviewIndex = (reviewIndex + 1) % reviewIds.length
+        renderSuggestionReview()
+      })
+      nav.append(prev, count, next)
+      header.appendChild(nav)
+    }
+    const by = document.createElement('p')
+    by.className = 'pw-suggest-by'
+    by.textContent = tr('platform.ui.suggestion.by', { who: author || '—' })
+    suggestBox.appendChild(header)
+    suggestBox.appendChild(by)
+    if (known?.linked_uri) {
+      const linked = document.createElement('p')
+      linked.className = 'pw-suggest-linked'
+      linked.textContent = `${tr('platform.ui.doc.linked')}: ${known.linked_uri}`
+      suggestBox.appendChild(linked)
+    }
+    const actions = document.createElement('div')
+    actions.className = 'pw-suggest-actions'
+    const addAction = (
+      label: string,
+      data: string,
+      run: () => void,
+    ): HTMLButtonElement => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'pw-suggest-action'
+      button.dataset[data] = ''
+      button.textContent = label
+      button.disabled = busy || !known
+      button.addEventListener('click', run)
+      actions.appendChild(button)
+      return button
+    }
+    if (canDecide) {
+      addAction(tr('platform.ui.suggestion.accept'), 'pwSuggestAccept', () =>
+        options.onDecideSuggestion?.(id, 'accept'),
+      )
+      addAction(tr('platform.ui.suggestion.reject'), 'pwSuggestReject', () =>
+        options.onDecideSuggestion?.(id, 'reject'),
+      )
+      addAction(tr('platform.ui.suggestion.discuss'), 'pwSuggestDiscuss', () =>
+        options.onOpenDiscussion?.(),
+      )
+    } else if (author && author === options.accountId) {
+      addAction(tr('platform.ui.suggestion.withdraw'), 'pwSuggestWithdraw', () =>
+        options.onDecideSuggestion?.(id, 'reject'),
+      )
+    } else {
+      const waiting = document.createElement('span')
+      waiting.className = 'pw-suggest-waiting'
+      waiting.textContent = tr('platform.ui.suggestion.pending')
+      actions.appendChild(waiting)
+    }
+    suggestBox.appendChild(actions)
+    editorPortalOf(element).appendChild(suggestBox)
+    suggestBox.hidden = false
+    placePopup(suggestBox, reviewPos, 320, 160)
+  }
+  const syncSuggestionReview = (): void => {
+    if (!editorInstance) return
+    const found = reviewAtCursor()
+    if (!found) {
+      hideSuggestionReview()
+      return
+    }
+    const signature = `${found.ids.join(',')}|${found.current ?? ''}`
+    reviewIds = found.ids
+    reviewPos = found.pos
+    if (signature !== reviewSignature) {
+      reviewSignature = signature
+      const preferred =
+        found.current && reviewIds.includes(found.current) ? found.current : reviewIds[0]!
+      reviewIndex = Math.max(0, reviewIds.indexOf(preferred))
+    }
+    reviewIndex = Math.max(0, Math.min(reviewIndex, reviewIds.length - 1))
+    renderSuggestionReview()
+  }
+  function setSuggestMode(on: boolean): void {
+    suggesting = on
+    if (!on) hideSuggestionReview()
+    else hideSlash()
+    syncSuggestionReview()
+  }
+  function refreshSuggestionReview(): void {
+    syncSuggestionReview()
+  }
 
   function placePopup(box: HTMLElement, pos: number, width: number, height: number): void {
     const coords = editor.view.coordsAtPos(pos)
@@ -985,7 +1289,7 @@ export async function openEditor(
   }
 
   function refreshSlash(): void {
-    if (!editable || !editorInstance || editorInstance.view.composing) {
+    if (!editable || !editorInstance || editorInstance.view.composing || suggesting) {
       hideSlash()
       return
     }
@@ -1020,6 +1324,27 @@ export async function openEditor(
         plainPaste = false
       }, 300)
       return false
+    }
+    if (suggesting) {
+      if (event.key === 'Backspace' || event.key === 'Delete') {
+        event.preventDefault()
+        return deleteAsSuggestion(event.key === 'Backspace' ? 'back' : 'forward')
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault()
+        return true
+      }
+      const mod = event.ctrlKey || event.metaKey
+      const key = event.key.toLowerCase()
+      if (
+        mod &&
+        !event.shiftKey &&
+        !event.altKey &&
+        (key === 'k' || key === 'b' || key === 'i' || key === 'u')
+      ) {
+        event.preventDefault()
+        return true
+      }
     }
     if (
       editable &&
@@ -1061,6 +1386,11 @@ export async function openEditor(
     const data = event.clipboardData
     if (!data) return false
     const plain = data.getData('text/plain')
+    if (suggesting) {
+      plainPaste = false
+      if (!plain) return true
+      return insertSuggestionText(view, view.state.selection.from, view.state.selection.to, plain)
+    }
     if (plainPaste) {
       plainPaste = false
       if (!plain) return false
@@ -1184,6 +1514,8 @@ export async function openEditor(
     insertImage,
     focusAnchor,
     setComments,
+    setSuggestMode,
+    refreshSuggestionReview,
     toggleTaskList,
     insertTable,
     insertHorizontalRule,
@@ -1202,6 +1534,7 @@ export async function openEditor(
       provider.destroy()
       editor.destroy()
       imageCache.clear()
+      suggestBox.remove()
       bubble.remove()
       linkBox.remove()
       slashMenu.remove()
@@ -1478,6 +1811,12 @@ export function CollabEditor({
   onUploadImage,
   onComment,
   comments,
+  suggestMode = false,
+  suggestions,
+  canDecideSuggestions = false,
+  suggestionBusy,
+  onDecideSuggestion,
+  onOpenDiscussion,
   onReport,
 }: {
   client: Platform
@@ -1502,6 +1841,14 @@ export function CollabEditor({
   }) => void
   /** The document's discussions, whose anchors are drawn on the text. */
   comments?: readonly ThreadView[]
+  /** Whether edits are suggestions for someone else to decide. */
+  suggestMode?: boolean
+  /** The open suggestions, for the review at the cursor. */
+  suggestions?: readonly SuggestionView[]
+  canDecideSuggestions?: boolean
+  suggestionBusy?: ReadonlySet<string>
+  onDecideSuggestion?: (id: string, decision: 'accept' | 'reject') => void
+  onOpenDiscussion?: () => void
   onReport?: (report: EditorReport) => void
 }) {
   const holder = useRef<HTMLDivElement>(null)
@@ -1528,6 +1875,16 @@ export function CollabEditor({
   ready.current = onReady
   const commenting = useRef(onComment)
   commenting.current = onComment
+  const suggestionsRef = useRef(suggestions)
+  suggestionsRef.current = suggestions
+  const decideSuggestions = useRef(onDecideSuggestion)
+  decideSuggestions.current = onDecideSuggestion
+  const canDecideNow = useRef(canDecideSuggestions)
+  canDecideNow.current = canDecideSuggestions
+  const busySuggestions = useRef(suggestionBusy)
+  busySuggestions.current = suggestionBusy
+  const openDiscussion = useRef(onOpenDiscussion)
+  openDiscussion.current = onOpenDiscussion
 
   // Opened and closed with the element itself, and not a paint later: an
   // editor still watching its words while they are being taken off the page
@@ -1550,6 +1907,13 @@ export function CollabEditor({
       requestImage: () => imageInput.current?.click(),
       onComment: (anchor) => commenting.current?.(anchor),
       canComment: () => !!commenting.current,
+      suggestMode,
+      suggestionOf: (id) =>
+        suggestionsRef.current?.find((one) => one.suggestion_id === id),
+      canDecideSuggestions: () => !!canDecideNow.current,
+      suggestionBusy: (id) => !!busySuggestions.current?.has(id),
+      onDecideSuggestion: (id, decision) => decideSuggestions.current?.(id, decision),
+      onOpenDiscussion: () => openDiscussion.current?.(),
       report: (found) => {
         if (!live) return
         setState(found.state)
@@ -1586,6 +1950,16 @@ export function CollabEditor({
     if (!opened) return
     editor.current?.setComments(comments ?? [])
   }, [opened, comments])
+
+  useEffect(() => {
+    if (!opened) return
+    editor.current?.setSuggestMode(suggestMode)
+  }, [opened, suggestMode])
+
+  useEffect(() => {
+    if (!opened) return
+    editor.current?.refreshSuggestionReview()
+  }, [opened, suggestions, suggestionBusy, canDecideSuggestions])
 
   // The buttons say what the selection is, as it moves and as anybody changes the document.
   const refresh = useCallback(() => {
@@ -1650,10 +2024,13 @@ export function CollabEditor({
           aria-orientation="horizontal"
           onKeyDown={toolbarKeys}
         >
-          {TOOL_GROUPS.map((group, at) => (
+          {TOOL_GROUPS.map((group, at) => {
+            const shown = group.filter((id) => !suggestMode || id === 'undo' || id === 'redo')
+            if (!shown.length) return null
+            return (
             <div className="pw-editor-group" role="group" key={at}>
               {at > 0 && <span className="pw-editor-tool-sep" aria-hidden="true" />}
-              {group.map((id) => {
+              {shown.map((id) => {
                 const tool = toolById.get(id)
                 if (!tool) return null
                 const disabled = id === 'undo' ? !canUndo : id === 'redo' ? !canRedo : false
@@ -1683,8 +2060,9 @@ export function CollabEditor({
                 )
               })}
             </div>
-          ))}
-          {context.inCodeBlock && (
+            )
+          })}
+          {!suggestMode && context.inCodeBlock && (
             <div
               className="pw-editor-group pw-code-tools"
               role="group"
@@ -1734,7 +2112,7 @@ export function CollabEditor({
               </button>
             </div>
           )}
-          {context.inTable && (
+          {!suggestMode && context.inTable && (
             <div
               className="pw-editor-group pw-table-tools"
               role="group"

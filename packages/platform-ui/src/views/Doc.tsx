@@ -55,8 +55,7 @@ export function Doc({ uri }: { uri: string }) {
     client.run<{ suggestions: SuggestionView[] }>(uri, 'doc.suggestion.list', { status: 'open' }),
   )
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
-  const [draft, setDraft] = useState('')
-  const [where, setWhere] = useState<'end' | 'start'>('end')
+  const [manualSuggest, setManualSuggest] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [sharing, setSharing] = useState(false)
   const body = useRef<null | {
@@ -75,7 +74,9 @@ export function Doc({ uri }: { uri: string }) {
   const levels = help.status === 'ready' ? (help.data.permissions ?? []) : []
   // Who may only suggest may not change the text outright: they write what they would add, as a suggestion.
   const suggestOnly = editable && !levels.includes('edit')
-  const canDecide = can('doc.suggestion.decide')
+  const canEdit = levels.includes('edit')
+  const suggestMode = suggestOnly || manualSuggest
+  const canDecide = can('doc.suggestion.decide') && levels.includes('approve')
   const said = doc.status === 'ready' ? doc.data : null
   const edges: readonly EdgeView[] = links.status === 'ready' ? links.data.edges : NONE
   const waiting: readonly SuggestionView[] = open.status === 'ready' ? open.data.suggestions : NONE
@@ -116,18 +117,6 @@ export function Doc({ uri }: { uri: string }) {
     }),
     [busy, canDecide, said, uri, waiting],
   )
-  const suggest = (): void => {
-    if (!draft.trim()) return
-    client
-      .run(uri, 'doc.patch_blocks', {
-        mode: 'suggestion',
-        ops: [{ op: 'insert', where, markdown: draft.trim() }],
-      })
-      .then(() => setDraft(''))
-      .catch((error: unknown) =>
-        setFailure(error instanceof Error ? error.message : tr('platform.ui.common.notDone')),
-      )
-  }
   // Read again when the account's rights have been read: what it may say is not known before then.
   const canComment = can('doc.comment')
   const canResolve = can('doc.comment.resolve')
@@ -214,6 +203,16 @@ export function Doc({ uri }: { uri: string }) {
             <Button small data-pw-outline onClick={() => showDrawer('outline')}>
               {tr('platform.ui.doc.outline')}
             </Button>
+            {canEdit && (
+              <Button
+                small
+                data-pw-suggest-toggle
+                aria-pressed={manualSuggest}
+                onClick={() => setManualSuggest((before) => !before)}
+              >
+                {tr(manualSuggest ? 'platform.ui.doc.editMode' : 'platform.ui.doc.suggestMode')}
+              </Button>
+            )}
             {said && said.frontmatter.open_suggestions ? (
               <span className="pw-head-optional">
                 <Chip tone="warn">
@@ -272,12 +271,30 @@ export function Doc({ uri }: { uri: string }) {
               {tr('platform.ui.state.movingDocument')}
             </div>
           )}
-          {/* Who may only suggest writes in the box below and not in the page: a change of theirs
-              that is not a suggestion is one the host refuses the connection for. */}
+          {suggestMode && (
+            <div
+              className="pw-banner pw-banner-warn pw-suggest-banner"
+              role="status"
+              data-pw-suggest-banner
+            >
+              <span>
+                {tr(
+                  suggestOnly
+                    ? 'platform.ui.doc.suggestBannerForced'
+                    : 'platform.ui.doc.suggestBanner',
+                )}
+              </span>
+              {canEdit && (
+                <Button small onClick={() => setManualSuggest(false)}>
+                  {tr('platform.ui.doc.suggestExit')}
+                </Button>
+              )}
+            </div>
+          )}
           <CollabEditor
             client={client}
             uri={uri}
-            editable={editable && !suggestOnly}
+            editable={editable}
             name={me.account.display_name}
             accountId={me.account.account_id}
             variant="document"
@@ -307,39 +324,13 @@ export function Doc({ uri }: { uri: string }) {
                 : undefined
             }
             comments={threadList}
+            suggestMode={suggestMode}
+            suggestions={waiting}
+            canDecideSuggestions={canDecide}
+            suggestionBusy={busy}
+            onDecideSuggestion={(id, decision) => deciding.decide(id, decision)}
+            onOpenDiscussion={() => showDrawer('discussion')}
           />
-          {suggestOnly && (
-            <form
-              className="pw-suggest-box"
-              data-pw-suggest-box
-              onSubmit={(event) => {
-                event.preventDefault()
-                suggest()
-              }}
-            >
-              <textarea
-                rows={4}
-                value={draft}
-                maxLength={20_000}
-                placeholder={tr('platform.ui.doc.suggestPlaceholder')}
-                aria-label={tr('platform.ui.doc.suggestPlaceholder')}
-                onChange={(event) => setDraft(event.target.value)}
-              />
-              <div className="pw-form-row">
-                <select
-                  value={where}
-                  aria-label={tr('platform.ui.doc.suggestWhere')}
-                  onChange={(event) => setWhere(event.target.value as typeof where)}
-                >
-                  <option value="end">{tr('platform.ui.doc.suggestAt.end')}</option>
-                  <option value="start">{tr('platform.ui.doc.suggestAt.start')}</option>
-                </select>
-                <Button variant="primary" small type="submit" disabled={!draft.trim()}>
-                  {tr('platform.ui.doc.suggest')}
-                </Button>
-              </div>
-            </form>
-          )}
           <section className="pw-section" aria-label={tr('platform.ui.suggestion.title')}>
             <h2 className="pw-section-title">
               {tr('platform.ui.suggestion.open', { n: String(waiting.length) })}
