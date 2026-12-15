@@ -94,7 +94,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         const actions = document.createElement('span')
         actions.className = 'pw-code-block-actions'
         const language = document.createElement('select')
-        language.className = 'pw-code-language'
+        language.className = 'pw-select pw-code-language'
         language.dataset['pwCodeLanguage'] = ''
         language.setAttribute('aria-label', options.labels.language)
         language.title = options.labels.language
@@ -110,7 +110,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         }
         const copy = document.createElement('button')
         copy.type = 'button'
-        copy.className = 'pw-code-copy'
+        copy.className = 'pw-btn pw-btn-sm pw-code-copy'
         copy.dataset['pwCodeCopy'] = ''
         copy.title = options.labels.copy
         copy.setAttribute('aria-label', options.labels.copy)

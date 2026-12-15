@@ -2177,14 +2177,9 @@
   white-space: nowrap;
 }
 .pw-code-language {
-  height: 28px;
+  min-height: 28px;
   max-width: 120px;
   padding: 0 6px;
-  border: var(--cw-hairline-width) solid var(--pw-rule);
-  border-radius: 6px;
-  background: var(--cw-alias-panel);
-  color: var(--cw-alias-text);
-  font-size: 12.5px;
 }
 .pw-code-block {
   margin: 0 0 14px;
@@ -2271,17 +2266,7 @@
   white-space: pre;
 }
 .pw-code-copy {
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 9px;
-  border: var(--cw-hairline-width) solid var(--pw-rule);
-  border-radius: 6px;
-  background: var(--cw-alias-panel);
-  color: var(--cw-alias-text);
-  font-size: 12.5px;
-  white-space: nowrap;
 }
 .pw-code-copy-icon {
   display: inline-flex;
