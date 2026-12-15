@@ -334,6 +334,13 @@ export class DocService {
     return record
   }
 
+  /** Whoever may edit the document; gives back the record it is kept in. */
+  async requireEdit(actor: ActorContext, docId: string): Promise<DocumentRecord> {
+    const record = await this.require(docId)
+    await this.need(actor, record, 'edit')
+    return record
+  }
+
   private async need(
     actor: ActorContext,
     record: RecordOf,

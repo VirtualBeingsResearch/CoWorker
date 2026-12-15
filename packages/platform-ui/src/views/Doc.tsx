@@ -303,14 +303,14 @@ export function Doc({ uri }: { uri: string }) {
             }}
             onOpenLink={(target) => follow(target)}
             onUploadImage={async (file) => {
-              const uploaded = await client.upload(
-                spaceId,
-                { name: file.name, parent_id: null, type: file.type },
+              const uploaded = await client.uploadDocImage(
+                uri,
+                { name: file.name, type: file.type },
                 file,
               )
               return {
                 uri:
-                  (uploaded.node as { uri?: string }).uri ??
+                  uploaded.node.uri ??
                   `obj:drive:${spaceId}:${uploaded.node.node_id}`,
                 alt: file.name.replace(/\.[^.]+$/, ''),
               }

@@ -324,6 +324,19 @@ export class PlatformClient {
     })
   }
 
+  /** Puts a picture in a document's drive: the account may edit the document and the drive. */
+  async uploadDocImage(
+    docUri: string,
+    file: { name: string; type: string },
+    bytes: Blob | ArrayBuffer,
+  ): Promise<{ node: { node_id: string; uri: string } }> {
+    return this.call('POST', '/docs/images', {
+      query: { doc_uri: docUri, name: file.name },
+      body: bytes,
+      headers: { 'content-type': file.type || 'application/octet-stream' },
+    })
+  }
+
   /** Where a file's content is; to fetch as the account, and not to open, as a page would need the token in its address. */
   fileUrl(spaceId: string, nodeId: string): string {
     return this.api(`/drive/${encodeURIComponent(spaceId)}/${encodeURIComponent(nodeId)}/content`)

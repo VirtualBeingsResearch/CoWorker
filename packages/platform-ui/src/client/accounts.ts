@@ -18,7 +18,7 @@
 import { PlatformClient, type Ask, type InboxQuery } from './client.js'
 import { failureOf, PlatformFailure } from './protocol.js'
 import type { Bearer, Keep } from './signIn.js'
-import { parseUri } from './uri.js'
+import { parseUri, spaceOf } from './uri.js'
 import type { InboxItemView, InboxPageView, MeView } from '../types.js'
 
 /** Where an account's session comes from: the page's own host, another platform, or the host of a desktop. */
@@ -87,6 +87,7 @@ export type Platform = Pick<
   | 'cards'
   | 'createSpace'
   | 'upload'
+  | 'uploadDocImage'
   | 'fileUrl'
   | 'fetchFile'
   | 'exportBundle'
@@ -745,6 +746,16 @@ export class RoutedClient implements Platform {
     bytes: Blob | ArrayBuffer,
   ): ReturnType<PlatformClient['upload']> {
     return this.registry.forSpace(spaceId).client.upload(spaceId, file, bytes)
+  }
+
+  async uploadDocImage(
+    docUri: string,
+    file: { name: string; type: string },
+    bytes: Blob | ArrayBuffer,
+  ): ReturnType<PlatformClient['uploadDocImage']> {
+    const spaceId = spaceOf(docUri)
+    if (!spaceId) throw new Error('A document image needs a document address')
+    return this.registry.forSpace(spaceId).client.uploadDocImage(docUri, file, bytes)
   }
 
   fileUrl(spaceId: string, nodeId: string): string {

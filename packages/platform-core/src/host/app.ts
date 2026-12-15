@@ -47,6 +47,7 @@ import {
 } from '../permission/index.js'
 import { formatCanonicalUri, parseCanonicalUri, spaceUri, withoutRoutingHint } from '../uri.js'
 import type { PlatformModule } from '../uri.js'
+import { IMAGE_MIME_TYPES } from '../collab/schema.js'
 import type { WebhookService } from '../work/webhook.js'
 import { errorEnvelope, PlatformError, X_REQUEST_ID } from '../errors.js'
 import { readJsonBody, requestIdMiddleware } from '../http.js'
@@ -1107,6 +1108,31 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
       mime_type: c.req.header('content-type')?.split(';')[0] || undefined,
     })
     return c.json({ node })
+  })
+
+  /** A picture put in a document's drive: whoever may edit the document, and a picture the page can draw. */
+  app.post('/v1/docs/images', async (c) => {
+    const caller = await callerOf(c)
+    const docUri = c.req.query('doc_uri')
+    const name = c.req.query('name')
+    if (!docUri) throw PlatformError.invalid('doc_uri', 'required')
+    if (!name) throw PlatformError.invalid('name', 'required')
+    const parsed = parseCanonicalUri(docUri)
+    if (!parsed || parsed.kind !== 'object' || parsed.module !== 'doc' || parsed.anchor)
+      throw PlatformError.invalid('doc_uri', 'not_a_document')
+    const record = await deps.modules.doc.docs.requireEdit(caller.actor, parsed.object_id)
+    const mime = (c.req.header('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+    if (!(IMAGE_MIME_TYPES as readonly string[]).includes(mime))
+      throw PlatformError.invalid('mime_type', 'not_an_image_type')
+    const node = await deps.modules.drive.drive.upload(caller.actor, {
+      space_id: record.space_id,
+      name,
+      data: await bytesOf(c, 10 * 1024 * 1024),
+      mime_type: mime,
+    })
+    return c.json({
+      node: { ...node, uri: `obj:drive:${node.space_id}:${node.node_id}` },
+    })
   })
 
   app.put('/v1/drive/:spaceId/:nodeId/versions', async (c) => {

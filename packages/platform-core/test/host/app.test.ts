@@ -764,6 +764,47 @@ describe('files', () => {
     ).toBe(400)
   })
 
+  it('takes a document picture only from someone who may edit it, and only as a picture', async () => {
+    await enabled()
+    const doc = await page('Picture')
+    const docUri = `obj:doc:${SPACE}:${doc.doc_id}`
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    const uploaded = await h.fetch(
+      'POST',
+      `${V1}/docs/images?doc_uri=${encodeURIComponent(docUri)}&name=tiny.png`,
+      { token: owner, body: png, headers: { 'content-type': 'image/png' } },
+    )
+    expect(uploaded.status).toBe(200)
+    const node = recordOf(recordOf(await uploaded.json())['node'])
+    expect(node['uri']).toMatch(/^obj:drive:/)
+    expect(String(node['uri'])).toContain(SPACE)
+
+    const svg = await h.fetch(
+      'POST',
+      `${V1}/docs/images?doc_uri=${encodeURIComponent(docUri)}&name=tiny.svg`,
+      {
+        token: owner,
+        body: new TextEncoder().encode('<svg></svg>'),
+        headers: { 'content-type': 'image/svg+xml' },
+      },
+    )
+    expect(svg.status).toBe(400)
+    expect(recordOf(recordOf(await svg.json())['error'])).toMatchObject({
+      code: 'invalid_params',
+    })
+
+    const denied = await h.fetch(
+      'POST',
+      `${V1}/docs/images?doc_uri=${encodeURIComponent(docUri)}&name=tiny.png`,
+      {
+        token: await h.token(OUTSIDER),
+        body: png,
+        headers: { 'content-type': 'image/png' },
+      },
+    )
+    expect(denied.status).toBe(403)
+  })
+
   it('refuse what is past a limit before reading it', async () => {
     const small = await openHost({
       capabilities: { limits: { maxFileBytes: 1024, maxSpaceBytes: 4096 } },
