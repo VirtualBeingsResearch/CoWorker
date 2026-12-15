@@ -20,7 +20,7 @@ import { ObjectCards } from '../ui/cards.js'
 import { ShareDialog } from '../ui/dialogs.js'
 import { Discussion } from '../ui/discussion.js'
 import { Markdown, type Deciding } from '../ui/Markdown.js'
-import { HostMark, PageHead } from '../ui/shell.js'
+import { HostMark, PageHead, useFollow } from '../ui/shell.js'
 import { NONE, useDrawerPanels, useLoad, useSurface } from '../ui/surface.js'
 import { CollabEditor } from '../editor/CollabEditor.js'
 import { DocTitle } from '../editor/DocTitle.js'
@@ -38,6 +38,7 @@ const cardsText = (blocks: ReturnType<typeof blocksOf>): string =>
 
 export function Doc({ uri }: { uri: string }) {
   const { client, space, me, go } = useSurface()
+  const follow = useFollow()
   const spaceId = space?.space_id ?? ''
   const doc = useLoad(spaceId, `doc:${uri}`, () => client.run<ProjectionView>(uri, 'doc.read'))
   const help = useLoad(spaceId, `help:${uri}`, () => client.help(uri))
@@ -242,6 +243,7 @@ export function Doc({ uri }: { uri: string }) {
             onReady={(handle) => {
               body.current = handle
             }}
+            onOpenLink={(target) => follow(target)}
           />
           {suggestOnly && (
             <form

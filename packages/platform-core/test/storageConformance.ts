@@ -220,6 +220,7 @@ const document = (extra: Partial<DocumentRecord> = {}): DocumentRecord => ({
   kind: 'page',
   title: 'im-proto 网络规范',
   version: 0,
+  schema_version: 1,
   plain_text_cache: '',
   search_tokens: '',
   sort_order: 0,

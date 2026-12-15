@@ -92,6 +92,20 @@
     }
   },
   "marks": {
+    "link": {
+      "inclusive": false,
+      "attrs": {
+        "href": {
+          "default": null
+        },
+        "target": {
+          "default": null
+        },
+        "rel": {
+          "default": null
+        }
+      }
+    },
     "bold": {},
     "code": {
       "excludes": "_",

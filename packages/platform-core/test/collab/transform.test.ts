@@ -505,6 +505,36 @@ describe('an update that is only a suggestion', () => {
     ).toBe('suggestion_without_an_id')
   })
 
+  it('refuses a suggestion that changes a format or carries one on proposed text', () => {
+    const yDoc = live()
+    // Formatting text that is already the document's is more than a suggestion.
+    expect(
+      allowed(yDoc, (copy) =>
+        textOf(copy, 0).format(0, 4, { link: { href: 'https://example.test/' } }),
+      ),
+    ).toBe('more_than_a_suggestion')
+    expect(allowed(yDoc, (copy) => textOf(copy, 0).format(0, 4, { bold: {} }))).toBe(
+      'more_than_a_suggestion',
+    )
+    // Proposed text is plain text: a format on it is refused too.
+    expect(
+      allowed(yDoc, (copy) =>
+        textOf(copy, 0).insert(10, '加粗', {
+          ...marks(SUGGESTION_INSERT, SUGGESTION),
+          bold: {},
+        }),
+      ),
+    ).toBe('suggestion_with_formatting')
+    expect(
+      allowed(yDoc, (copy) =>
+        textOf(copy, 0).insert(10, '带链接', {
+          ...marks(SUGGESTION_INSERT, SUGGESTION),
+          link: { href: 'https://example.test/' },
+        }),
+      ),
+    ).toBe('suggestion_with_formatting')
+  })
+
   it('reads nothing into an update it cannot read', () => {
     const yDoc = live()
     expect(suggestionOnlyViolation(yDoc, new Uint8Array([255, 1, 2, 3]), AUTHOR, schema)).toBe(

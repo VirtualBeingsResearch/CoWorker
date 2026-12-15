@@ -50,6 +50,8 @@ export interface DocumentRecord {
   title: string
   /** Equal to the `seq` of the latest update kept for the document. */
   version: number
+  /** The highest document schema the text is written with. It only goes up. */
+  schema_version: number
   plain_text_cache: string
   search_tokens: string
   sort_order: number
@@ -115,6 +117,7 @@ export const DOCUMENTS = table(
     c.text('kind'),
     c.text('title'),
     c.integer('version'),
+    c.integer('schema_version'),
     c.text('plain_text_cache'),
     c.text('search_tokens'),
     c.integer('sort_order'),
@@ -218,6 +221,7 @@ const documentRow = (doc: DocumentRecord): Row => ({
   kind: doc.kind,
   title: doc.title,
   version: doc.version,
+  schema_version: doc.schema_version,
   plain_text_cache: doc.plain_text_cache,
   search_tokens: doc.search_tokens,
   sort_order: doc.sort_order,
@@ -235,6 +239,7 @@ const documentOf = (row: Record<string, unknown>): DocumentRecord => ({
   kind: r.required(row.kind) as DocKind,
   title: r.required(row.title)!,
   version: r.int(row.version),
+  schema_version: r.int(row.schema_version),
   plain_text_cache: r.required(row.plain_text_cache)!,
   search_tokens: r.required(row.search_tokens)!,
   sort_order: r.int(row.sort_order),
@@ -292,6 +297,8 @@ const suggestionOf = (row: Record<string, unknown>): DocSuggestion => ({
 /** What a persisted update changed about a document. */
 export interface DocumentState {
   version: number
+  /** The document schema the text now needs; left out when the write does not change it. */
+  schema_version?: number
   plain_text_cache: string
   search_tokens: string
   updated_by: string
@@ -400,6 +407,9 @@ export class SqlDocStore {
         DOCUMENTS.update(
           {
             version: state.version,
+            ...(state.schema_version === undefined
+              ? {}
+              : { schema_version: state.schema_version }),
             plain_text_cache: state.plain_text_cache,
             search_tokens: state.search_tokens,
             updated_by: state.updated_by,

@@ -4,6 +4,7 @@
  * answered, worked out in a way a test can read.
  */
 import { parseUri } from './client/uri.js'
+import { parseCanonicalUri } from '@coworker/platform-core/canonical-uri'
 import type {
   ChatMessageView,
   ChatPageView,
@@ -94,9 +95,10 @@ export const momentOf = (at: string | null | undefined): string => {
 }
 
 /**
- * A link a page may follow: `http:`, `https:` or `mailto:`, and nothing
- * else. Anything another scheme — `javascript:`, `data:`, `vbscript:`, or a
- * scheme hidden behind whitespace or entities — is not a link.
+ * A link a page may follow: `http:`, `https:` or `mailto:`, the page's own
+ * path or fragment, or a canonical platform URI. Anything another scheme —
+ * `javascript:`, `data:`, `vbscript:`, or a scheme hidden behind whitespace
+ * or entities — is not a link.
  */
 export function safeHref(href: string | null | undefined): string | null {
   if (!href) return null
@@ -106,6 +108,7 @@ export function safeHref(href: string | null | undefined): string | null {
   if (/^(https?:|mailto:)/i.test(cleaned)) return cleaned
   // The same page, or a fragment of it.
   if (/^(#|\/(?!\/))/.test(cleaned)) return cleaned
+  if (parseCanonicalUri(cleaned)) return cleaned
   return null
 }
 

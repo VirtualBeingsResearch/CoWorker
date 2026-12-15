@@ -29,6 +29,7 @@ import type {
   beforeHandleMessagePayload,
   beforeUnloadDocumentPayload,
   Connection,
+  connectedPayload,
   Document,
   onAuthenticatePayload,
   onLoadDocumentPayload,
@@ -40,6 +41,11 @@ import { objectUri, parseObjectUri } from '../uri.js'
 import * as Y from 'yjs'
 import { WebSocketServer } from 'ws'
 import { SERVER_ORIGIN, type DocAccess, type DocService } from './service.js'
+import {
+  SCHEMA_UPGRADE_CODE,
+  SCHEMA_UPGRADE_REQUIRED,
+  SCHEMA_VERSION_PARAM,
+} from './schema.js'
 import { suggestionOnlyViolation } from './transform.js'
 
 export const COLLAB_PATH = '/ws/collab'
@@ -61,12 +67,24 @@ interface Who {
   access: DocAccess
   docId: string
   spaceId: string
+  /** The schema the client said it reads with; one that says nothing is read as schema 1. */
+  clientVersion: number
+  schemaUpgradeRequired?: boolean
+  requiredVersion?: number
 }
 
 const whoOf = (context: unknown): Who | null =>
   typeof context === 'object' && context !== null && 'actor' in context && 'access' in context
     ? (context as Who)
     : null
+
+/** The schema version a handshake asks for: absent or unreadable counts as schema 1. */
+export function schemaVersionOf(params: URLSearchParams | null | undefined): number {
+  const raw = params?.get(SCHEMA_VERSION_PARAM)
+  if (raw === null || raw === undefined || raw === '') return 1
+  const version = Number(raw)
+  return Number.isSafeInteger(version) && version >= 1 ? version : 1
+}
 
 interface Named {
   docId: string
@@ -108,6 +126,7 @@ export class CollabServer {
           onAuthenticate: (payload: onAuthenticatePayload) => this.authenticate(payload),
           onLoadDocument: (payload: onLoadDocumentPayload) => this.load(payload),
           afterLoadDocument: (payload: afterLoadDocumentPayload) => this.loaded(payload),
+          connected: (payload: connectedPayload) => this.connected(payload),
           beforeUnloadDocument: (payload: beforeUnloadDocumentPayload) => this.unloading(payload),
           afterUnloadDocument: (payload: afterUnloadDocumentPayload) => this.unloaded(payload),
           beforeHandleMessage: (payload: beforeHandleMessagePayload) => this.beforeMessage(payload),
@@ -126,7 +145,30 @@ export class CollabServer {
         if (mirror) this.hocuspocus.closeConnections(mirror.name)
       },
       onAccessChanged: (spaceId) => void this.recheck(spaceId),
+      onSchemaUpgraded: (docId, schemaVersion) => {
+        const mirror = this.mirrors.get(docId)
+        if (!mirror) return
+        for (const connection of mirror.getConnections()) {
+          const who = whoOf(connection.context)
+          if (!who || who.clientVersion >= schemaVersion) continue
+          connection.close({ code: SCHEMA_UPGRADE_CODE, reason: SCHEMA_UPGRADE_REQUIRED })
+        }
+      },
     }
+  }
+
+  /** Tells a connection whose client reads an older schema that it may read but not write. */
+  private async connected(payload: connectedPayload): Promise<void> {
+    const who = whoOf(payload.context)
+    if (!who?.schemaUpgradeRequired) return
+    payload.connection.readOnly = true
+    payload.connection.sendStateless(
+      JSON.stringify({
+        type: SCHEMA_UPGRADE_REQUIRED,
+        required: who.requiredVersion,
+        current: who.clientVersion,
+      }),
+    )
   }
 
   private named(documentName: string): Named | null {
@@ -160,8 +202,19 @@ export class CollabServer {
     const access = await this.accessOf(actor, record)
     if (access === 'none') return refused()
     // Whoever may only read or comment has the document, and the server itself lets nothing of theirs in.
-    payload.connectionConfig.readOnly = access === 'read'
-    return { actor, access, docId: named.docId, spaceId: named.spaceId }
+    const clientVersion = schemaVersionOf(payload.requestParameters)
+    const schemaUpgradeRequired = record.schema_version > clientVersion
+    payload.connectionConfig.readOnly = access === 'read' || schemaUpgradeRequired
+    return {
+      actor,
+      access,
+      docId: named.docId,
+      spaceId: named.spaceId,
+      clientVersion,
+      ...(schemaUpgradeRequired
+        ? { schemaUpgradeRequired, requiredVersion: record.schema_version }
+        : {}),
+    }
   }
 
   /**
@@ -295,7 +348,8 @@ export class CollabServer {
           connection.close(REVOKED)
           continue
         }
-        connection.readOnly = access === 'read'
+        connection.readOnly =
+          access === 'read' || (!!record && record.schema_version > who.clientVersion)
         who.access = access
       }
     }

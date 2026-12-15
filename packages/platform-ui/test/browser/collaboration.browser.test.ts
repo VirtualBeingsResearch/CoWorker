@@ -680,6 +680,57 @@ describeBrowser(
       await watching(alex.locator('.pw-title-error')).toHaveCount(1)
     }, 90_000)
 
+    it('inserts blocks from the slash menu and adds, checks and follows a link', async () => {
+      const target = await freshDoc('链接目标', '目标正文')
+      const source = await freshDoc('链接来源', '')
+      const nick = await open(host().owner, hashOf.doc(space(), idOf(source)))
+      await settle(nick, 'doc')
+      await live(nick)
+      const editor = nick.locator('.ProseMirror')
+
+      await editor.click()
+      await nick.keyboard.type('/')
+      const slash = nick.locator('.pw-slash-menu')
+      await watching(slash).toBeVisible()
+      await watching(slash.locator('.pw-slash-item')).toHaveCount(7)
+      await nick.keyboard.type('标题')
+      await watching(slash.locator('.pw-slash-item')).toHaveCount(3)
+      await nick.keyboard.press('Enter')
+      await watching(editor.locator('h1')).toHaveCount(1)
+      await nick.keyboard.type('新标题')
+      await watching(editor.locator('h1')).toContainText('新标题')
+
+      await nick.keyboard.press('Enter')
+      await nick.keyboard.type('打开目标')
+      for (let at = 0; at < 4; at += 1) await nick.keyboard.press('Shift+ArrowLeft')
+      await nick.keyboard.press('Control+k')
+      const linkBox = nick.locator('.pw-link-editor')
+      await watching(linkBox).toBeVisible()
+      const canonical = `obj:doc:${space()}:${idOf(target)}`
+      await linkBox.locator('.pw-link-input').fill(canonical)
+      await linkBox.locator('[data-pw-link-apply]').click()
+      await watching(editor.locator('a')).toHaveAttribute('href', canonical)
+      await watching(nick.locator('[data-pw-tool-id="link"]')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      // An address outside the allowed protocols is refused inline.
+      await nick.locator('[data-pw-tool-id="link"]').click()
+      await watching(linkBox).toBeVisible()
+      await linkBox.locator('.pw-link-input').fill('javascript:alert(1)')
+      await linkBox.locator('[data-pw-link-apply]').click()
+      await watching(linkBox.locator('.pw-link-error')).toContainText('不能作为链接')
+      await watching(editor.locator('a')).toHaveAttribute('href', canonical)
+      await nick.keyboard.press('Escape')
+      await watching(linkBox).toHaveCount(0)
+      // A click on a canonical platform link opens that page inside the interface.
+      await editor.locator('a').click()
+      await settle(nick, 'doc')
+      expect(
+        await nick.locator('[data-pw-page="doc"]').getAttribute('data-pw-uri'),
+      ).toBe(target)
+    }, 90_000)
+
     it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {
       const uri = await freshDoc('只能建议的页面', '原来的那一句。')
       // Whatever the member may do in the Space at large, here they may no more than suggest.

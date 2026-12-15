@@ -561,6 +561,14 @@ describe('a row of a bundle', () => {
     expect((paramsOf(DOC_YJS_UPDATES, row) as unknown[])[at]).toEqual(bytes)
   })
 
+  it('reads a document row written before the schema version column as schema 1', () => {
+    const old = blank(DOCUMENTS)
+    delete old['schema_version']
+    const params = paramsOf(DOCUMENTS, old) as unknown[]
+    const at = DOCUMENTS.columns.findIndex(({ name }) => name === 'schema_version')
+    expect(params[at]).toBe(1)
+  })
+
   it('is refused whole when it is not of the table’s schema, or a value is of another kind', () => {
     const wrong: [string, unknown][] = [
       ['doc_id', 5],

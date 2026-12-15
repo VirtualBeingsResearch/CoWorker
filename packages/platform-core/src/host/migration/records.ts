@@ -238,14 +238,19 @@ function document(value: unknown, where: { table: string; column: string }): Sql
 
 export function paramsOf(table: Table, carried: unknown): SqlParam[] {
   if (!isRecord(carried)) throw new BundleFault('not_a_row', { table: table.name })
-  if (Object.keys(carried).length !== table.columns.length)
+  // A document written before the schema version column existed was written in schema 1.
+  const row: Record<string, unknown> =
+    table.name === DOCUMENTS.name && !Object.hasOwn(carried, 'schema_version')
+      ? { ...carried, schema_version: 1 }
+      : carried
+  if (Object.keys(row).length !== table.columns.length)
     throw new BundleFault('not_this_schema', { table: table.name })
   const out: SqlParam[] = []
   for (const column of table.columns) {
     const { name, type } = column
-    if (!Object.hasOwn(carried, name))
+    if (!Object.hasOwn(row, name))
       throw new BundleFault('not_this_schema', { table: table.name })
-    const value = carried[name]
+    const value = row[name]
     const where = { table: table.name, column: name }
     if (holdsDocument(column)) {
       out.push(document(value, where))

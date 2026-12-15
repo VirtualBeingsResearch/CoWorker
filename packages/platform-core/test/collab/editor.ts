@@ -42,6 +42,8 @@ export type Answer =
   | { kind: 'status'; saved: boolean }
   /** The server closed the connection, and said why. */
   | { kind: 'closed'; reason: string }
+  /** A stateless message from the server. */
+  | { kind: 'stateless'; payload: string }
 
 /**
  * Reads one frame the server sent. What the tests do not read is ignored.
@@ -67,6 +69,8 @@ const decode = (data: Buffer): Answer | null => {
       return { kind: 'status', saved: message.readVarUint() === 1 }
     case MessageType.CLOSE:
       return { kind: 'closed', reason: message.readVarString() }
+    case MessageType.Stateless:
+      return { kind: 'stateless', payload: message.readVarString() }
     default:
       return null
   }
@@ -112,9 +116,18 @@ export class Editor {
   }
 
   /** Opens a connection, says who it is, and waits to be let in or refused. */
-  static connect(address: string, name: string, token: string): Promise<Editor> {
+  static connect(
+    address: string,
+    name: string,
+    token: string,
+    schemaVersion?: number,
+  ): Promise<Editor> {
     return new Promise((resolve, reject) => {
-      const socket = new WebSocket(address)
+      const socket = new WebSocket(
+        schemaVersion === undefined
+          ? address
+          : `${address}${address.includes('?') ? '&' : '?'}doc_schema_version=${schemaVersion}`,
+      )
       const editor = new Editor(socket, name)
       socket.once('error', reject)
       socket.once('open', () => {
@@ -166,6 +179,14 @@ export class Editor {
     for (;;) {
       const answer = await this.next()
       if (answer.kind === 'closed') return answer.reason
+    }
+  }
+
+  /** Waits for the next stateless message, letting other frames go by. */
+  async waitStateless(): Promise<string> {
+    for (;;) {
+      const answer = await this.next()
+      if (answer.kind === 'stateless') return answer.payload
     }
   }
 

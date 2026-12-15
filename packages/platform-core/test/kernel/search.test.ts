@@ -30,6 +30,7 @@ beforeEach(async () => {
         kind: 'page',
         title,
         version: 0,
+        schema_version: 1,
         plain_text_cache: text,
         search_tokens: searchTokens(text),
         sort_order: 0,

@@ -26,10 +26,15 @@ import {
   blockIdPlugin,
   createPlatformDocSchema,
   createPlatformDocSchemaExtensions,
+  DOC_SCHEMA_VERSION,
   DOCUMENT_FRAGMENT,
+  SCHEMA_UPGRADE_CODE,
+  SCHEMA_UPGRADE_REQUIRED,
+  SCHEMA_VERSION_PARAM,
   SUGGESTION_DELETE,
   SUGGESTION_INSERT,
 } from '@coworker/platform-core/doc-schema'
+import { parseCanonicalUri } from '@coworker/platform-core/canonical-uri'
 import { setBlockType, toggleMark, wrapIn } from '@tiptap/pm/commands'
 import { liftListItem } from '@tiptap/pm/schema-list'
 import {
@@ -52,6 +57,7 @@ import {
 import type { Platform } from '../client/accounts.js'
 import type { PlatformClient } from '../client/client.js'
 import { bearerProtocol, PLATFORM_PROTOCOL } from '../client/protocol.js'
+import { safeHref } from '../models.js'
 import { tr } from '../strings.js'
 
 /** What a toolbar button asks of the document: change it through the editor's state, or say that it could not. */
@@ -85,6 +91,8 @@ export interface EditorReport {
   state: EditorStateKind
   /** A change was sent and the host did not keep it: the document is being moved, or the account may not write in it. */
   unsaved: boolean
+  /** The document needs a newer schema than this client reads, so it is shown read-only until the client is updated. */
+  schemaUpgrade: boolean
 }
 
 /** The marks a revision suggestion is made of, as the page styles them. */
@@ -151,6 +159,8 @@ export interface EditorHandle {
   subscribe(listener: () => void): () => void
   /** Puts the keyboard in the first line of the document. */
   focusStart(): void
+  /** Opens the editor for the link of the selection, or the link the cursor is in. */
+  openLink(): void
   stop(): void
 }
 
@@ -181,6 +191,7 @@ const toolActive = (state: EditorState, id: string): boolean => {
     case 'italic':
     case 'strike':
     case 'code':
+    case 'link':
       return markActive(state, id)
     case 'paragraph':
       return (
@@ -208,6 +219,56 @@ const toolActive = (state: EditorState, id: string): boolean => {
   }
 }
 
+interface SlashMatch {
+  from: number
+  to: number
+  query: string
+}
+
+/** The `/` command being typed before the cursor, when the cursor is in a text block and not in code. */
+function slashMatchOf(state: EditorState): SlashMatch | null {
+  const { selection } = state
+  if (!(selection instanceof TextSelection) || !selection.empty) return null
+  const { $from } = selection
+  if ($from.parent.type.spec.code || !$from.parent.isTextblock) return null
+  const before = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc')
+  const found = /(?:^|[\s\u00a0])\/([^\s]{0,30})$/.exec(before)
+  if (!found) return null
+  const query = found[1] ?? ''
+  return { from: $from.pos - query.length - 1, to: $from.pos, query }
+}
+
+/** The link text around the cursor, when the cursor is inside a link and nothing is selected. */
+function linkRangeOf(state: EditorState): { from: number; to: number } | null {
+  const type = schema.marks.link
+  if (!type) return null
+  const { selection } = state
+  if (!selection.empty) return { from: selection.from, to: selection.to }
+  const { $from } = selection
+  if (!$from.marks().some((mark) => mark.type === type)) return null
+  const start = $from.start()
+  const end = $from.end()
+  let from = $from.pos
+  let to = $from.pos
+  while (from > start && state.doc.rangeHasMark(from - 1, from, type)) from -= 1
+  while (to < end && state.doc.rangeHasMark(to, to + 1, type)) to += 1
+  return to > from ? { from, to } : null
+}
+
+/** The address of the first link mark over a range. */
+function linkHrefOf(state: EditorState, from: number, to: number): string {
+  const type = schema.marks.link
+  let href = ''
+  if (!type) return href
+  state.doc.nodesBetween(from, to, (node) => {
+    if (!node.isText) return true
+    const mark = node.marks.find((one) => one.type === type)
+    if (mark) href = String(mark.attrs.href ?? '')
+    return false
+  })
+  return href
+}
+
 /**
  * Opens the editor of `uri` in `element`. Nothing here outlives the editor:
  * the document, the connection and the view are made together and end
@@ -222,6 +283,8 @@ export async function openEditor(
     /** What the others in the document see at this account's cursor. */
     name: string
     accountId: string
+    /** Where a click on a canonical platform link goes. */
+    onOpenLink?: (uri: string) => void
     report(report: EditorReport): void
   },
 ): Promise<EditorHandle> {
@@ -239,16 +302,29 @@ export async function openEditor(
   /** Changes of this page's own that are on their way to the host, or with it, and not yet answered. */
   let ours = 0
   let unkept = false
+  let upgradeRequired = false
+  let editorInstance: PlatformEditor | undefined
   const say = (next: EditorStateKind): void => {
     state = next
     // A page that may not write is reading, whatever the socket is doing, unless it is refused or gone.
     const shown: EditorStateKind =
       !editable && (next === 'live' || next === 'connecting') ? 'read-only' : next
-    options.report({ state: shown, unsaved: unkept })
+    options.report({ state: shown, unsaved: unkept, schemaUpgrade: upgradeRequired })
+  }
+  /** This client reads an older schema than the document needs: it keeps reading and writes nothing. */
+  const requireUpgrade = (): void => {
+    if (upgradeRequired) return
+    upgradeRequired = true
+    editable = false
+    editorInstance?.setEditable(false, false)
+    editorInstance?.view.dispatch(editorInstance.state.tr.setMeta('pwBubbleMenu', 'hide'))
+    say(state)
   }
 
+  const url = new URL(own.collabUrl())
+  url.searchParams.set(SCHEMA_VERSION_PARAM, String(DOC_SCHEMA_VERSION))
   const provider = new HocuspocusProvider({
-    url: own.collabUrl(),
+    url: url.toString(),
     name: options.uri,
     document: ydoc,
     token: () => own.bearer.token(),
@@ -257,6 +333,14 @@ export async function openEditor(
     onAuthenticationFailed: () => say('refused'),
     onStatus: ({ status }) =>
       say(status === 'disconnected' ? 'offline' : provider.isSynced ? 'live' : 'connecting'),
+    onStateless: ({ payload }) => {
+      try {
+        const message = JSON.parse(payload) as { type?: unknown }
+        if (message.type === SCHEMA_UPGRADE_REQUIRED) requireUpgrade()
+      } catch {
+        // Not a message this page knows.
+      }
+    },
     // The provider counts one from the start of every sync and takes the count
     // down as the host answers what was sent. On its own that says nothing
     // about whether anything was kept; what it says is when nothing is out.
@@ -270,7 +354,8 @@ export async function openEditor(
     },
     // The host closes the socket on a change it will not keep (see the
     // host's collab server). Ours was still out: it was not kept.
-    onClose: () => {
+    onClose: ({ event }) => {
+      if (event?.code === SCHEMA_UPGRADE_CODE) requireUpgrade()
       if (ours === 0 || unkept) return
       unkept = true
       say(state)
@@ -311,11 +396,55 @@ export async function openEditor(
     button.setAttribute('aria-pressed', 'false')
     button.appendChild(iconNode(id))
     button.addEventListener('mousedown', (event) => event.preventDefault())
-    button.addEventListener('click', () => runCommand(tool.command))
+    button.addEventListener('click', () => {
+      if (tool.action === 'link') openLinkEditor()
+      else runCommand(tool.command)
+    })
     bubble.appendChild(button)
     bubbleButtons.set(id, button)
   }
   bubble.addEventListener('mousedown', (event) => event.preventDefault())
+
+  // The small editor for a link, and the block menu a slash opens. Both hang
+  // in the same portal as the selection menu.
+  const linkBox = document.createElement('div')
+  linkBox.className = 'pw-link-editor'
+  linkBox.hidden = true
+  const linkRow = document.createElement('div')
+  linkRow.className = 'pw-link-row'
+  const linkInput = document.createElement('input')
+  linkInput.className = 'pw-link-input'
+  linkInput.type = 'url'
+  linkInput.placeholder = tr('platform.ui.editor.linkPlaceholder')
+  linkInput.setAttribute('aria-label', tr('platform.ui.editor.linkPlaceholder'))
+  const linkApply = document.createElement('button')
+  linkApply.type = 'button'
+  linkApply.className = 'pw-link-action'
+  linkApply.dataset['pwLinkApply'] = ''
+  linkApply.textContent = tr('platform.ui.editor.linkApply')
+  const linkRemove = document.createElement('button')
+  linkRemove.type = 'button'
+  linkRemove.className = 'pw-link-action'
+  linkRemove.dataset['pwLinkRemove'] = ''
+  linkRemove.textContent = tr('platform.ui.editor.linkRemove')
+  const linkError = document.createElement('p')
+  linkError.className = 'pw-link-error'
+  linkError.setAttribute('role', 'alert')
+  linkRow.append(linkInput, linkApply, linkRemove)
+  linkBox.append(linkRow, linkError)
+  let linkRange: { from: number; to: number } | null = null
+
+  const slashMenu = document.createElement('div')
+  slashMenu.className = 'pw-slash-menu'
+  slashMenu.hidden = true
+  slashMenu.setAttribute('role', 'listbox')
+  slashMenu.setAttribute('aria-label', tr('platform.ui.editor.slashLabel'))
+  const SLASH_IDS = ['h1', 'h2', 'h3', 'bullet', 'ordered', 'quote', 'codeBlock'] as const
+  let slashRange: SlashMatch | null = null
+  let slashIds: string[] = []
+  let slashSelected = 0
+  let slashDismissed: string | null = null
+  let slashOpen = false
 
   // The document read once from Yjs, with the mapping that ties every Yjs type
   // to the ProseMirror node it is. That node is the editor's content directly;
@@ -332,6 +461,12 @@ export async function openEditor(
         // by a comment, a patch or a reference from the moment it exists.
         blockIdPlugin,
         readOnly,
+        new Plugin({
+          key: new PluginKey('pwEditorShortcuts'),
+          props: {
+            handleKeyDown: (_view, event) => handleEditorKeyDown(event),
+          },
+        }),
       ]
     },
   })
@@ -364,6 +499,232 @@ export async function openEditor(
       binding,
     ],
   })
+  editorInstance = editor
+
+  function placePopup(box: HTMLElement, pos: number, width: number, height: number): void {
+    const coords = editor.view.coordsAtPos(pos)
+    box.style.left = `${Math.max(8, Math.min(coords.left, window.innerWidth - width))}px`
+    box.style.top = `${Math.max(8, Math.min(coords.bottom + 8, window.innerHeight - height))}px`
+  }
+
+  function closeLinkEditor(): void {
+    linkBox.hidden = true
+    linkBox.remove()
+    linkRange = null
+    linkError.textContent = ''
+    linkInput.removeAttribute('aria-invalid')
+  }
+
+  function openLinkEditor(): void {
+    if (!editable) return
+    hideSlash()
+    const range = linkRangeOf(editor.state)
+    linkRange = range
+    linkInput.value = range ? linkHrefOf(editor.state, range.from, range.to) : ''
+    linkError.textContent = ''
+    linkInput.removeAttribute('aria-invalid')
+    linkBox.hidden = false
+    editorPortalOf(element).appendChild(linkBox)
+    placePopup(linkBox, range ? range.from : editor.state.selection.from, 340, 120)
+    if (!range) {
+      linkError.textContent = tr('platform.ui.editor.linkNoText')
+      linkInput.setAttribute('aria-invalid', 'true')
+    }
+    linkInput.focus()
+    linkInput.select()
+  }
+
+  function applyLink(): void {
+    if (!linkRange) {
+      linkError.textContent = tr('platform.ui.editor.linkNoText')
+      linkInput.setAttribute('aria-invalid', 'true')
+      return
+    }
+    const href = safeHref(linkInput.value.trim())
+    if (!href) {
+      linkError.textContent = tr('platform.ui.editor.linkInvalid')
+      linkInput.setAttribute('aria-invalid', 'true')
+      return
+    }
+    const type = schema.marks.link!
+    const transaction = editor.state.tr
+    transaction.removeMark(linkRange.from, linkRange.to, type)
+    transaction.addMark(
+      linkRange.from,
+      linkRange.to,
+      type.create({ href, target: null, rel: null }),
+    )
+    editor.view.dispatch(transaction)
+    closeLinkEditor()
+    editor.commands.focus()
+  }
+
+  function removeLink(): void {
+    if (!linkRange) return
+    const type = schema.marks.link!
+    editor.view.dispatch(editor.state.tr.removeMark(linkRange.from, linkRange.to, type))
+    closeLinkEditor()
+    editor.commands.focus()
+  }
+
+  function hideSlash(): void {
+    slashOpen = false
+    slashRange = null
+    slashIds = []
+    slashMenu.hidden = true
+    slashMenu.remove()
+  }
+
+  function updateSlashSelection(): void {
+    const items = slashMenu.querySelectorAll<HTMLButtonElement>('[data-pw-slash-id]')
+    items.forEach((item, at) => {
+      const on = at === slashSelected
+      item.classList.toggle('is-active', on)
+      item.setAttribute('aria-selected', String(on))
+      if (on) item.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
+  function renderSlash(query: string): void {
+    const q = query.trim().toLowerCase()
+    while (slashMenu.firstChild) slashMenu.removeChild(slashMenu.firstChild)
+    const matches = SLASH_IDS.filter((id) => {
+      const tool = toolById.get(id)
+      if (!tool) return false
+      return !q || id.toLowerCase().includes(q) || tr(tool.label).toLowerCase().includes(q)
+    })
+    slashIds = [...matches]
+    slashSelected = 0
+    if (!slashIds.length) {
+      const empty = document.createElement('p')
+      empty.className = 'pw-slash-empty'
+      empty.textContent = tr('platform.ui.editor.slashEmpty')
+      slashMenu.appendChild(empty)
+      return
+    }
+    for (const id of slashIds) {
+      const tool = toolById.get(id)!
+      const item = document.createElement('button')
+      item.type = 'button'
+      item.className = 'pw-slash-item'
+      item.dataset['pwSlashId'] = id
+      item.setAttribute('role', 'option')
+      item.setAttribute('aria-selected', 'false')
+      item.appendChild(iconNode(id))
+      const label = document.createElement('span')
+      label.textContent = tr(tool.label)
+      item.appendChild(label)
+      item.addEventListener('mousedown', (event) => event.preventDefault())
+      item.addEventListener('click', () => applySlash(id))
+      slashMenu.appendChild(item)
+    }
+    updateSlashSelection()
+  }
+
+  function applySlash(id: string): void {
+    const range = slashRange
+    const tool = toolById.get(id)
+    if (!range || !tool) return
+    hideSlash()
+    slashDismissed = null
+    editor.view.dispatch(editor.state.tr.delete(range.from, range.to))
+    runCommand(tool.command)
+    editor.commands.focus()
+  }
+
+  function refreshSlash(): void {
+    if (!editable || !editorInstance || editorInstance.view.composing) {
+      hideSlash()
+      return
+    }
+    const match = slashMatchOf(editorInstance.state)
+    if (!match) {
+      slashDismissed = null
+      hideSlash()
+      return
+    }
+    if (slashDismissed === `${match.from}:${match.query}`) {
+      hideSlash()
+      return
+    }
+    slashRange = match
+    renderSlash(match.query)
+    slashOpen = true
+    slashMenu.hidden = false
+    if (!slashMenu.isConnected) editorPortalOf(element).appendChild(slashMenu)
+    placePopup(slashMenu, match.from, 280, 280)
+  }
+
+  function handleEditorKeyDown(event: KeyboardEvent): boolean {
+    if (event.isComposing) return false
+    if (
+      editable &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'k'
+    ) {
+      event.preventDefault()
+      openLinkEditor()
+      return true
+    }
+    if (!slashOpen) return false
+    if (event.key === 'Escape') {
+      if (slashRange) slashDismissed = `${slashRange.from}:${slashRange.query}`
+      hideSlash()
+      return true
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!slashIds.length) return true
+      event.preventDefault()
+      slashSelected =
+        (slashSelected + (event.key === 'ArrowDown' ? 1 : -1) + slashIds.length) %
+        slashIds.length
+      updateSlashSelection()
+      return true
+    }
+    if (event.key === 'Enter') {
+      if (!slashIds.length) return false
+      event.preventDefault()
+      applySlash(slashIds[slashSelected] ?? slashIds[0]!)
+      return true
+    }
+    return false
+  }
+
+  function followLink(event: MouseEvent): void {
+    const target = event.target
+    if (!(target instanceof Element)) return
+    const anchor = target.closest('a[href]')
+    if (!anchor || !element.contains(anchor)) return
+    const href = anchor.getAttribute('href') ?? ''
+    if (!href || !parseCanonicalUri(href)) return
+    event.preventDefault()
+    options.onOpenLink?.(href)
+  }
+
+  const compositionEnded = (): void => {
+    setTimeout(refreshSlash, 0)
+  }
+  linkBox.addEventListener('mousedown', (event) => {
+    if ((event.target as HTMLElement | null)?.closest('button')) event.preventDefault()
+  })
+  linkApply.addEventListener('click', applyLink)
+  linkRemove.addEventListener('click', removeLink)
+  linkInput.addEventListener('keydown', (event) => {
+    if (event.isComposing) return
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      applyLink()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      closeLinkEditor()
+      editor.commands.focus()
+    }
+  })
+  element.addEventListener('click', followLink)
+  element.addEventListener('compositionend', compositionEnded)
+
   function runCommand(command: Command): void {
     void command(editor.state, editor.view.dispatch)
   }
@@ -371,6 +732,7 @@ export async function openEditor(
   const notify = (): void => {
     for (const [id, button] of bubbleButtons)
       button.setAttribute('aria-pressed', String(toolActive(editor.state, id)))
+    refreshSlash()
     for (const listener of listeners) listener()
   }
   editor.on('transaction', notify)
@@ -383,10 +745,15 @@ export async function openEditor(
   paint()
   return {
     setEditable(on) {
-      if (on === editable) return
-      editable = on
-      editor.setEditable(on, false)
-      if (!on) editor.view.dispatch(editor.state.tr.setMeta('pwBubbleMenu', 'hide'))
+      const next = upgradeRequired ? false : on
+      if (next === editable) return
+      editable = next
+      editor.setEditable(next, false)
+      if (!next) {
+        editor.view.dispatch(editor.state.tr.setMeta('pwBubbleMenu', 'hide'))
+        closeLinkEditor()
+        hideSlash()
+      }
       notify()
       paint()
     },
@@ -413,14 +780,23 @@ export async function openEditor(
     focusStart() {
       editor.commands.focus('start')
     },
+    openLink() {
+      openLinkEditor()
+    },
     stop() {
       stopped = true
       listeners.clear()
       editor.off('transaction', notify)
+      element.removeEventListener('click', followLink)
+      element.removeEventListener('compositionend', compositionEnded)
+      closeLinkEditor()
+      hideSlash()
       provider.setAwarenessField('user', null)
       provider.destroy()
       editor.destroy()
       bubble.remove()
+      linkBox.remove()
+      slashMenu.remove()
       ydoc.destroy()
     },
   }
@@ -445,6 +821,8 @@ export interface Tool {
   command: Command
   /** Whether the button says whether the selection is already in this format. */
   toggle: boolean
+  /** What the button opens instead of running a command of its own. */
+  action?: 'link'
 }
 
 /** The toolbar's buttons, each one a thing ProseMirror knows how to do. */
@@ -500,6 +878,13 @@ export const TOOLS: Tool[] = [
     toggle: true,
   },
   {
+    id: 'link',
+    label: 'platform.ui.editor.link',
+    command: () => false,
+    toggle: true,
+    action: 'link',
+  },
+  {
     id: 'bullet',
     label: 'platform.ui.editor.bullet',
     command: list(schema.nodes.bulletList!),
@@ -526,11 +911,11 @@ export const TOOLS: Tool[] = [
 ]
 
 const toolById = new Map(TOOLS.map((tool) => [tool.id, tool]))
-const BUBBLE_TOOL_IDS = ['bold', 'italic', 'strike', 'code'] as const
+const BUBBLE_TOOL_IDS = ['bold', 'italic', 'strike', 'code', 'link'] as const
 const TOOL_GROUPS: readonly (readonly string[])[] = [
   ['undo', 'redo'],
   ['paragraph', 'h1', 'h2', 'h3'],
-  ['bold', 'italic', 'strike', 'code'],
+  ['bold', 'italic', 'strike', 'code', 'link'],
   ['bullet', 'ordered', 'quote', 'codeBlock'],
 ]
 
@@ -540,6 +925,10 @@ const TOOL_ICON_PATHS: Readonly<Record<string, readonly string[]>> = {
   italic: ['M10 5h8', 'M6 19h8', 'M14 5l-4 14'],
   strike: ['M5 12h14', 'M8 7c.5-1.5 2-2.5 4-2.5 2.5 0 4 1.2 4.5 3', 'M16 16.5c-.6 1.5-2 2.5-4 2.5-2.5 0-4.2-1.2-4.8-3'],
   code: ['M9 7l-5 5 5 5', 'M15 7l5 5-5 5'],
+  link: [
+    'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.5 1.5',
+    'M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1.5-1.5',
+  ],
   paragraph: ['M13 5h-2a4 4 0 000 8h2', 'M11 5v14', 'M15 5v14'],
   h1: ['M5 5v14', 'M13 5v14', 'M5 12h8', 'M16 9l2-2v12'],
   h2: ['M5 5v14', 'M13 5v14', 'M5 12h8', 'M16 9.5c.5-1 1.5-1.5 2.5-1.5 1.5 0 2.5 1 2.5 2.3 0 1.2-.8 2-2 3.2L16 17h5'],
@@ -618,6 +1007,7 @@ export function CollabEditor({
   accountId,
   variant = 'document',
   onReady,
+  onOpenLink,
   onReport,
 }: {
   client: Platform
@@ -629,6 +1019,8 @@ export function CollabEditor({
   variant?: 'document' | 'embedded'
   /** The handle, once the editor is open, and `null` as it is closed. */
   onReady?: (handle: EditorHandle | null) => void
+  /** Where a click on a canonical platform link goes. */
+  onOpenLink?: (uri: string) => void
   onReport?: (report: EditorReport) => void
 }) {
   const holder = useRef<HTMLDivElement>(null)
@@ -639,8 +1031,11 @@ export function CollabEditor({
   const [active, setActive] = useState<Readonly<Record<string, boolean>>>({})
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
+  const [schemaUpgrade, setSchemaUpgrade] = useState(false)
   const latest = useRef(onReport)
   latest.current = onReport
+  const openLink = useRef(onOpenLink)
+  openLink.current = onOpenLink
   const ready = useRef(onReady)
   ready.current = onReady
 
@@ -654,16 +1049,19 @@ export function CollabEditor({
     let handle: EditorHandle | undefined
     setOpened(false)
     setState('connecting')
+    setSchemaUpgrade(false)
     openEditor(element, {
       client,
       uri,
       editable,
       name,
       accountId,
+      onOpenLink: (uri) => openLink.current?.(uri),
       report: (found) => {
         if (!live) return
         setState(found.state)
         setUnsaved(found.unsaved)
+        setSchemaUpgrade(found.schemaUpgrade)
         latest.current?.(found)
       },
     })
@@ -716,6 +1114,11 @@ export function CollabEditor({
       data-pw-editor-state={state}
       data-pw-variant={variant}
     >
+      {schemaUpgrade && (
+        <p className="pw-editor-upgrade" role="status" data-pw-editor-upgrade>
+          {tr('platform.ui.editor.schemaUpgrade')}
+        </p>
+      )}
       {editable && (
         <div
           className="pw-editor-tools"
@@ -743,7 +1146,10 @@ export function CollabEditor({
                     aria-pressed={pressed}
                     disabled={disabled}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => editor.current?.run(tool.command)}
+                    onClick={() => {
+                      if (tool.action === 'link') editor.current?.openLink()
+                      else editor.current?.run(tool.command)
+                    }}
                   >
                     <ToolIcon name={id} />
                   </button>

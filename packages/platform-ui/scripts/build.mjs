@@ -28,6 +28,7 @@ const BUNDLED = [
   'react-dom',
   '@tiptap/core',
   '@tiptap/extension-bubble-menu',
+  '@tiptap/extension-link',
   '@tiptap/extension-placeholder',
   '@tiptap/extension-typography',
   '@tiptap/pm',
@@ -44,7 +45,11 @@ const ALLOWED = /^(MIT|Apache-2\.0|ISC|BSD-2-Clause|BSD-3-Clause)$/
 async function packageOf(name) {
   for (const entry of [`${name}/package.json`, name, `${name}/model`, `${name}/state`]) {
     try {
-      let dir = path.dirname(require.resolve(entry))
+      let dir = path.dirname(
+        require.resolve(entry, {
+          paths: [root, path.resolve(root, '..', 'platform-core')],
+        }),
+      )
       for (let up = 0; up < 6; up++) {
         try {
           const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'))

@@ -1,8 +1,8 @@
 /**
  * The editor and the server read a document through the same schema. The
  * schema is built from one list of extensions, and this file reads both
- * sides to see that neither has drifted from the other or from the v1
- * baseline the documents already stored were written with.
+ * sides to see that neither has drifted from the other or from the schema
+ * snapshot this version of the documents is written with.
  */
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -11,6 +11,7 @@ import { Editor, getSchema } from '@tiptap/core'
 import {
   createPlatformDocSchema,
   createPlatformDocSchemaExtensions,
+  requiredSchemaVersion,
 } from '@coworker/platform-core/doc-schema'
 import { describe, expect, it } from 'vitest'
 
@@ -46,10 +47,10 @@ const snapshotOf = (schema: ReturnType<typeof createPlatformDocSchema>) => ({
 })
 
 describe('the document schema', () => {
-  it('is the v1 baseline snapshot', () => {
+  it('is the v2 snapshot', () => {
     const expected = JSON.parse(
       readFileSync(
-        path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'schema-v1.json'),
+        path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'schema-v2.json'),
         'utf8',
       ),
     )
@@ -65,8 +66,22 @@ describe('the document schema', () => {
     })
     expect(snapshotOf(editor.schema)).toEqual(snapshotOf(server))
     expect(snapshotOf(getSchema(createPlatformDocSchemaExtensions()))).toEqual(snapshotOf(server))
-    expect(editor.schema.nodes.bold).toBeUndefined()
-    expect(editor.schema.marks.link).toBeUndefined()
+    expect(editor.schema.marks.link).toBeDefined()
     expect(editor.schema.marks.underline).toBeUndefined()
+    expect(editor.schema.nodes.table).toBeUndefined()
+  })
+
+  it('knows which schema version a document needs', () => {
+    const schema = createPlatformDocSchema()
+    const plain = schema.node('doc', null, [
+      schema.node('paragraph', null, [schema.text('plain')]),
+    ])
+    expect(requiredSchemaVersion(plain)).toBe(1)
+    const linked = schema.node('doc', null, [
+      schema.node('paragraph', null, [
+        schema.text('linked', [schema.marks.link!.create({ href: 'https://example.test/' })]),
+      ]),
+    ])
+    expect(requiredSchemaVersion(linked)).toBe(2)
   })
 })

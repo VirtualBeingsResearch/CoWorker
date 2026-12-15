@@ -87,6 +87,7 @@ async function write(store: PlatformStore): Promise<string[]> {
       kind: 'page',
       title,
       version: 0,
+      schema_version: 1,
       plain_text_cache: title,
       search_tokens: searchTokens(title),
       sort_order: number,

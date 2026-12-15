@@ -9,7 +9,7 @@ import * as Y from 'yjs'
 import WebSocket, { WebSocketServer } from 'ws'
 import type { ActorContext } from '../../src/account.js'
 import { COLLAB_PATH, CollabServer, collabDocumentName } from '../../src/collab/server.js'
-import { documentText, readDocument } from '../../src/collab/transform.js'
+import { changeDocument, documentText, readDocument } from '../../src/collab/transform.js'
 import {
   ADMIN,
   AGENT,
@@ -69,15 +69,23 @@ const words = async (docId: string): Promise<string> => {
 const seenBy = (editor: Editor): string => documentText(readDocument(editor.doc).doc)
 
 /** Knocks, and waits for the server to say whether that is allowed. */
-const knock = async (token: string, name: string): Promise<{ editor: Editor; answer: Answer }> => {
-  const editor = await Editor.connect(address, name, token)
+const knock = async (
+  token: string,
+  name: string,
+  schemaVersion?: number,
+): Promise<{ editor: Editor; answer: Answer }> => {
+  const editor = await Editor.connect(address, name, token, schemaVersion)
   editors.push(editor)
   return { editor, answer: await editor.next() }
 }
 
 /** Is let in, and brings the document over. */
-const enter = async (token: string, name: string): Promise<{ editor: Editor; scope: string }> => {
-  const { editor, answer } = await knock(token, name)
+const enter = async (
+  token: string,
+  name: string,
+  schemaVersion?: number,
+): Promise<{ editor: Editor; scope: string }> => {
+  const { editor, answer } = await knock(token, name, schemaVersion)
   if (answer.kind !== 'authenticated') throw new Error(`Not let in: ${JSON.stringify(answer)}`)
   await editor.synced()
   return { editor, scope: answer.scope }
@@ -146,6 +154,51 @@ describe('the live connection', () => {
     })
     expect(await heard).toBe('other')
     await new Promise<void>((resolve) => others.close(() => resolve()))
+  })
+
+  it('keeps a client of an older schema read-only on a newer document, and closes the connection when the document is upgraded', async () => {
+    const doc = await make()
+    const name = collabDocumentName(SPACE, doc.doc_id)
+    const old = await Editor.connect(address, name, 'admin')
+    editors.push(old)
+    expect(await old.next()).toEqual({ kind: 'authenticated', scope: 'read-write' })
+    await old.synced()
+
+    const yDoc = new Y.Doc()
+    Y.applyUpdate(yDoc, await h.docs.stateOf(doc.doc_id))
+    const made = changeDocument(yDoc, ({ state, schema }) => {
+      let from = -1
+      let to = -1
+      state.doc.descendants((node, pos) => {
+        if (from < 0 && node.isText) {
+          from = pos
+          to = pos + node.nodeSize
+          return false
+        }
+        return true
+      })
+      if (from < 0) return null
+      return state.tr.addMark(from, to, schema.marks.link!.create({ href: 'https://example.test/' })).doc
+    })
+    h.docs.changed(doc.doc_id, made.update!, actor(ADMIN))
+    await h.docs.flush(doc.doc_id)
+    expect(await h.docs.get(doc.doc_id)).toMatchObject({ schema_version: 2, version: 2 })
+
+    // The open old client is closed with the schema reason.
+    expect(await old.waitClosed()).toBe('schema_upgrade_required')
+    // The same client coming back reads the document and may not write.
+    const { editor: back, answer } = await knock('admin', name)
+    expect(answer).toEqual({ kind: 'authenticated', scope: 'readonly' })
+    expect(JSON.parse(await back.waitStateless())).toEqual({
+      type: 'schema_upgrade_required',
+      required: 2,
+      current: 1,
+    })
+    await back.synced()
+    // A client of the current schema keeps writing.
+    const { editor: current, scope } = await enter('admin', name, 2)
+    expect(scope).toBe('read-write')
+    expect(current.open).toBe(true)
   })
 
   it('gives whoever may only read the document, and lets nothing of theirs in', async () => {

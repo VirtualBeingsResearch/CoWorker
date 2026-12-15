@@ -37,6 +37,10 @@
     "./doc-schema": {
       "types": "./dist/collab/schema.d.ts",
       "import": "./dist/collab/schema.js"
+    },
+    "./canonical-uri": {
+      "types": "./dist/canonicalUri.d.ts",
+      "import": "./dist/canonicalUri.js"
     }
   },
   "scripts": {
@@ -48,6 +52,7 @@
     "@hocuspocus/server": "^3.1.0",
     "@hono/node-server": "^2.1.11",
     "@tiptap/core": "3.35.2",
+    "@tiptap/extension-link": "3.35.2",
     "@tiptap/pm": "3.35.2",
     "@tiptap/starter-kit": "3.35.2",
     "@virtualbeings/im-proto": "workspace:*",

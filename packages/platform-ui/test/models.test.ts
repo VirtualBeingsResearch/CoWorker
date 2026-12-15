@@ -218,6 +218,11 @@ describe('a link a page may follow', () => {
     '/',
     '/platform-ui/inbox',
     '/a?b=c',
+    'obj:doc:spc_1:doc_1',
+    'obj:work:spc_1:wrk_1#blk_01HZX0BLOCK00000000000000',
+    'space:spc_1',
+    'project:spc_1:prj_1',
+    'proposal:spc_1:prop_1',
   ])('is %s', (href) => {
     expect(safeHref(href)).toBe(href)
   })
@@ -245,6 +250,9 @@ describe('a link a page may follow', () => {
     'javascript&#58;alert(1)',
     'example.com/a',
     'javascript',
+    'obj:doc:spc_1',
+    'obj:unknown:spc_1:doc_1',
+    'obj:doc:spc_1:doc_1#not-a-block',
     '',
   ])('is not %s', (href) => {
     expect(safeHref(href), JSON.stringify(href)).toBeNull()

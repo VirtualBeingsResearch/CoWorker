@@ -365,6 +365,7 @@ export function WorkItem({ uri }: { uri: string }) {
               name={me.account.display_name}
               accountId={me.account.account_id}
               variant="embedded"
+              onOpenLink={(target) => follow(target)}
             />
           ) : (
             <p className="pw-muted">{tr('platform.ui.work.noBody')}</p>

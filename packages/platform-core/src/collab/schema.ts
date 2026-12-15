@@ -14,13 +14,72 @@
  *    `suggestion_delete` is proposed to go. A suggestion is its id, and the
  *    marks that carry it are the only place its text is kept.
  */
-import { Extension, Mark, getSchema, type Extensions } from '@tiptap/core'
+import { Extension, Mark, getSchema, type Attributes, type Extensions } from '@tiptap/core'
+import Link from '@tiptap/extension-link'
 import StarterKit from '@tiptap/starter-kit'
 import type { Node as PMNode, Schema } from '@tiptap/pm/model'
 import { EditorState, Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
 import * as Y from 'yjs'
 import { prosemirrorToYXmlFragment } from 'y-prosemirror'
 import { ulid } from '../ids.js'
+import { parseCanonicalUri } from '../canonicalUri.js'
+
+/** The highest document schema this build reads and writes. */
+export const DOC_SCHEMA_VERSION = 2
+/** The handshake parameter a client states the schema it can read with. */
+export const SCHEMA_VERSION_PARAM = 'doc_schema_version'
+/** The close code, reason and stateless message a client too old for the document is told with. */
+export const SCHEMA_UPGRADE_CODE = 4409
+export const SCHEMA_UPGRADE_REQUIRED = 'schema_upgrade_required'
+
+/**
+ * Whether an address is one a document may carry as a link: the web
+ * protocols, the page's own path or fragment, and a canonical platform URI.
+ */
+export function isSafeDocLink(href: string | null | undefined): boolean {
+  if (!href) return false
+  // eslint-disable-next-line no-control-regex -- control characters and spaces can hide a scheme
+  const cleaned = href.replace(/[\u0000-\u0020\u007f]/g, '')
+  if (/^(https?:|mailto:)/i.test(cleaned)) return true
+  if (/^(#|\/(?!\/))/.test(cleaned)) return true
+  return parseCanonicalUri(cleaned) !== null
+}
+
+/**
+ * The highest schema version the nodes and marks of a document need. Once a
+ * document needs a version it never needs a lower one again.
+ */
+export function requiredSchemaVersion(doc: PMNode): number {
+  let version = 1
+  doc.descendants((node) => {
+    if (node.isText) {
+      for (const mark of node.marks) {
+        if (mark.type.name === 'link') version = Math.max(version, 2)
+        if (mark.type.name === 'underline') version = Math.max(version, 3)
+      }
+      return false
+    }
+    switch (node.type.name) {
+      case 'taskList':
+      case 'taskItem':
+      case 'table':
+      case 'tableRow':
+      case 'tableHeader':
+      case 'tableCell':
+        version = Math.max(version, 3)
+        break
+      case 'horizontalRule':
+        if (typeof node.attrs.block_id === 'string' && node.attrs.block_id)
+          version = Math.max(version, 3)
+        break
+      case 'platformImage':
+        version = Math.max(version, 4)
+        break
+    }
+    return true
+  })
+  return version
+}
 
 /** The top-level blocks of a document, each of which carries an id. */
 export const BLOCK_TYPES = [
@@ -175,11 +234,33 @@ export function createPlatformDocSchemaExtensions(): Extensions {
       underline: false,
       trailingNode: false,
     }),
+    PlatformLink.configure({
+      openOnClick: false,
+      autolink: false,
+      linkOnPaste: false,
+      markdownLinks: false,
+      enableClickSelection: false,
+      HTMLAttributes: {},
+      isAllowedUri: (url) => isSafeDocLink(url),
+      validate: (url) => isSafeDocLink(url),
+    }),
     BlockIdExtension,
     SuggestionInsertMark,
     SuggestionDeleteMark,
   ]
 }
+
+/** A link carries the address and the two attributes a document keeps beside it, and nothing else. */
+const PlatformLink = Link.extend({
+  addAttributes() {
+    const parent = (this.parent?.() ?? {}) as Attributes
+    return {
+      href: parent['href'],
+      target: { ...parent['target'], default: null },
+      rel: { ...parent['rel'], default: null },
+    }
+  },
+})
 
 /** The schema, made once: making it is not cheap, and it never differs. */
 export function createPlatformDocSchema(): Schema {

@@ -388,8 +388,25 @@ export function patchBlocks(
  * as one run of text, not node by node: where an editor's marks happen to
  * split the words is not a change to them.
  */
+const marksOf = (node: PMNode): unknown[] =>
+  node.marks
+    .filter(
+      (mark) => mark.type.name !== SUGGESTION_INSERT && mark.type.name !== SUGGESTION_DELETE,
+    )
+    .map((mark) => ({
+      name: mark.type.name,
+      attrs: Object.fromEntries(
+        Object.entries(mark.attrs).sort(([left], [right]) =>
+          left < right ? -1 : left > right ? 1 : 0,
+        ),
+      ),
+    }))
+    .sort((left, right) =>
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+    )
+
 function shapeOf(node: PMNode, policy: SuggestionPolicy): unknown {
-  if (node.isText) return node.text
+  if (node.isText) return { text: node.text, marks: marksOf(node) }
   if (node.isInline) return node.type.name
   if (node.type.name !== 'doc' && !textUnder(node, policy).trim()) return null
   const content: unknown[] = []
@@ -397,14 +414,41 @@ function shapeOf(node: PMNode, policy: SuggestionPolicy): unknown {
     if (child.isText) {
       if (skippedBy(child, policy)) return
       const last = content.length - 1
-      if (last >= 0 && typeof content[last] === 'string') content[last] += child.text
-      else content.push(child.text)
+      const marks = marksOf(child)
+      const previous = last >= 0 ? content[last] : undefined
+      if (
+        previous &&
+        typeof previous === 'object' &&
+        'text' in previous &&
+        JSON.stringify((previous as unknown as { marks: unknown }).marks) ===
+          JSON.stringify(marks)
+      )
+        (previous as { text: string }).text += child.text
+      else content.push({ text: child.text, marks })
       return
     }
     const shape = shapeOf(child, policy)
     if (shape !== null) content.push(shape)
   })
   return { type: node.type.name, attrs: node.attrs, content }
+}
+
+/** Whether text proposed to be added carries a format beyond the suggestion itself. */
+const formattedInsert = (doc: PMNode): boolean => {
+  let found = false
+  doc.descendants((node) => {
+    if (found) return false
+    if (!node.isText) return true
+    if (
+      node.marks.some((mark) => mark.type.name === SUGGESTION_INSERT) &&
+      node.marks.some(
+        (mark) => mark.type.name !== SUGGESTION_INSERT && mark.type.name !== SUGGESTION_DELETE,
+      )
+    )
+      found = true
+    return false
+  })
+  return found
 }
 
 /** The block a suggestion's addition is written in place of, when it is. */
@@ -494,6 +538,7 @@ export function suggestionOnlyViolation(
   const after = readDocument(copy, schema).doc
   const shape = (doc: PMNode): string => JSON.stringify(shapeOf(doc, AS_IT_STANDS))
   if (shape(before) !== shape(after)) return 'more_than_a_suggestion'
+  if (formattedInsert(after)) return 'suggestion_with_formatting'
   if (namelessMarks(after) > namelessMarks(before)) return 'suggestion_without_an_id'
   const was = suggestionsIn(before)
   const now = suggestionsIn(after)

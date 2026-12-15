@@ -44,7 +44,11 @@ import { anchorOf, findPassage, type FoundPassage, type Passage } from './anchor
 import { AS_IT_STANDS, blocksFromMarkdown } from './blocks.js'
 import { KeyedMutex } from './mutex.js'
 import { projectDocument, type ProjectionBody } from './projection.js'
-import { createPlatformDocSchema, seedYDocFromProseMirror } from './schema.js'
+import {
+  createPlatformDocSchema,
+  requiredSchemaVersion,
+  seedYDocFromProseMirror,
+} from './schema.js'
 import {
   changeDocument,
   documentText,
@@ -106,6 +110,8 @@ export interface DocLive {
   onDropped?: (docId: string) => void
   /** Told that what the accounts of a Space may do with its documents changed, to look again at every connection. */
   onAccessChanged?: (spaceId: string) => void
+  /** Told that a document now needs a newer schema, so that older connections can be let go. */
+  onSchemaUpgraded?: (docId: string, schemaVersion: number) => void
 }
 
 export interface DocServiceOptions {
@@ -445,6 +451,7 @@ export class DocService {
         kind: input.kind ?? 'page',
         title,
         version: 1,
+        schema_version: 1,
         plain_text_cache: '',
         search_tokens: '',
         sort_order: 0,
@@ -472,7 +479,9 @@ export class DocService {
     const yDoc = seedYDocFromProseMirror(
       schema.node('doc', null, blocks.length ? blocks : [schema.nodes.paragraph!.create()]),
     )
-    const text = documentText(readDocument(yDoc, schema).doc)
+    const doc = readDocument(yDoc, schema).doc
+    const text = documentText(doc)
+    record.schema_version = Math.max(record.schema_version, requiredSchemaVersion(doc))
     record.plain_text_cache = text.slice(0, PLAIN_TEXT_MAX)
     record.search_tokens = searchTokens(`${record.title}\n${text}`)
     await this.ctx.after.run(async (schedule) => {
@@ -611,9 +620,12 @@ export class DocService {
     text: string,
     updatedBy: string,
     at: string,
-  ): Promise<void> {
+    schemaVersion: number,
+  ): Promise<number> {
+    const nextSchema = Math.max(record.schema_version, schemaVersion)
     const written = await this.ctx.repos.docs.setDocumentState(record.doc_id, record.version, {
       version,
+      schema_version: nextSchema,
       plain_text_cache: text.slice(0, PLAIN_TEXT_MAX),
       search_tokens: searchTokens(`${record.title}\n${text}`),
       updated_by: updatedBy,
@@ -625,6 +637,7 @@ export class DocService {
       throw new PlatformError('block_or_version_conflict', {
         details: { version: record.version },
       })
+    return nextSchema
   }
 
   /**
@@ -643,7 +656,9 @@ export class DocService {
     if (!update) return null
     const version = record.version + 1
     const text = documentText(made.doc)
+    const required = requiredSchemaVersion(made.doc)
     const at = this.ctx.now().toISOString()
+    let schemaVersion = record.schema_version
     await this.ctx.after.run(async (schedule) => {
       await this.ctx.repos.docs.appendUpdate({
         doc_id: record.doc_id,
@@ -653,7 +668,7 @@ export class DocService {
         payload: update,
         created_at: at,
       })
-      await this.writeState(record, version, text, actor.account_id, at)
+      schemaVersion = await this.writeState(record, version, text, actor.account_id, at, required)
       await plan.alongside?.(at)
       if (frame.staged) Y.applyUpdate(frame.staged, update, SERVER_ORIGIN)
       schedule(async () => {
@@ -661,6 +676,8 @@ export class DocService {
         frame.version = version
         frame.persisted = made.vector
         this.live?.onKept?.(record.doc_id, update, version)
+        if (schemaVersion > record.schema_version)
+          this.live?.onSchemaUpgraded?.(record.doc_id, schemaVersion)
         if (plan.told) this.tell(actor, record, plan.told.event_type, plan.told.payload(version))
         await this.fold(frame)
       })
@@ -1039,8 +1056,10 @@ export class DocService {
     const version = record.version + 1
     const { doc } = readDocument(frame.yDoc)
     const text = documentText(doc)
+    const required = requiredSchemaVersion(doc)
     const writer = writers[writers.length - 1] ?? null
     const at = this.ctx.now().toISOString()
+    let schemaVersion = record.schema_version
     await this.ctx.after.run(async (schedule) => {
       await this.ctx.repos.docs.appendUpdate({
         doc_id: frame.docId,
@@ -1050,7 +1069,14 @@ export class DocService {
         payload,
         created_at: at,
       })
-      await this.writeState(record, version, text, writer?.account_id ?? record.updated_by, at)
+      schemaVersion = await this.writeState(
+        record,
+        version,
+        text,
+        writer?.account_id ?? record.updated_by,
+        at,
+        required,
+      )
       await this.indexSuggestions(writer, record, doc, at)
       if (text)
         await this.ctx.references.index({
@@ -1066,6 +1092,8 @@ export class DocService {
         // What came in while this was being written is not kept by it.
         if (frame.changes === taken) frame.dirty = false
         frame.writers = frame.writers.filter((one) => !writers.includes(one))
+        if (schemaVersion > record.schema_version)
+          this.live?.onSchemaUpgraded?.(frame.docId, schemaVersion)
         if (writer)
           this.tell(writer, record, PLATFORM_EVENT.DOC_UPDATED, { doc_id: frame.docId, version })
         await this.fold(frame)
