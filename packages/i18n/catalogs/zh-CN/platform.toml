@@ -128,6 +128,7 @@ handoff_expired = "一次性初始化链接已失效，请回到管理端重新�
 doc = '''[投影说明 · 协同文档 (doc)]
 - 正文每个顶层块前标有稳定锚点 `<!-- blk:<id> -->`；修改文档使用 `extra={"action":"doc.patch_blocks","ops":[...],"mode":"direct"|"suggestion"}` 按 `block_id` 定点替换/插入/删除，不要整篇覆写。
 - 修改标题使用 `extra={"action":"doc.rename","title":"..."}`，只更新标题与搜索索引，不修改正文或历史版本。
+- 正文按块级 Markdown 交换，支持标题、列表、待办、引用、代码块、表格、分割线与行内粗体/斜体/删除线/代码/链接；图片只接受 `![说明](obj:drive:<space_id>:<node_id>)` 指向本空间 Drive 附件，删除图片块不会删除 Drive 原文件。
 - `~~~suggestion id=...` 围栏块（`<<< OLD / === NEW / >>>`）表示待审修订建议，可用 `extra={"action":"doc.suggestion.decide","suggestion_id":"...","decision":"accept"|"reject"}` 处理。
 - 下次读取同一文档可传 `since_version` 拉取增量变更，大文档可传 `section_block_id` 或 `offset`/`limit` 分页。'''
 work = '''[投影说明 · 工作项 (work)]

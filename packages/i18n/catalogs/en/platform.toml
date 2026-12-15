@@ -128,6 +128,7 @@ handoff_expired = "This one-time initialization link has expired. Open it again 
 doc = '''[Projection notes · Collaborative document (doc)]
 - Every top-level block of the body is preceded by a stable anchor `<!-- blk:<id> -->`; to change the document use `extra={"action":"doc.patch_blocks","ops":[...],"mode":"direct"|"suggestion"}` to replace/insert/delete by `block_id`—never rewrite the whole page.
 - Rename with `extra={"action":"doc.rename","title":"..."}`; it updates the title and search index only, never the body or its history version.
+- The body is exchanged as block Markdown, with headings, lists, task lists, quotations, code blocks, tables, dividers and inline bold/italic/strikethrough/code/links; an image is only `![alt](obj:drive:<space_id>:<node_id>)` pointing at a Drive attachment in the same Space, and deleting the image block leaves the Drive file in place.
 - A `~~~suggestion id=...` fenced block (`<<< OLD / === NEW / >>>`) is a pending revision suggestion; handle it with `extra={"action":"doc.suggestion.decide","suggestion_id":"...","decision":"accept"|"reject"}`.
 - Pass `since_version` on the next read of the same document to fetch incremental changes; for long documents page with `section_block_id` or `offset`/`limit`.'''
 work = '''[Projection notes · Work item (work)]

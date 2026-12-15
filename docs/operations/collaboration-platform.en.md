@@ -381,8 +381,8 @@ To build the web client on its own, `pnpm --filter @coworker/platform-ui run bui
 one stylesheet, in `packages/platform-ui/dist/web`.
 
 **Layout.** The resource column is at the left — switching Space, and the four groups, chats, documents, projects
-and files — the page is in the middle, and the drawer, which can be closed, is at the right (back-references,
-discussion). On the web that is three columns; in DSH the same three stand beside DSH's own sidebar, which makes
+and files — the page is in the middle, and the drawer, which can be closed, is at the right (outline, discussion,
+back-references). On the web that is three columns; in DSH the same three stand beside DSH's own sidebar, which makes
 four. The inbox is not in the resource tree: it is in the **global tools at the foot of the resource column**,
 with search, the account and node settings and what can be created, with a count of what is unread; in DSH, **All
 conversations** is there too, and opens the plugin's own conversation panel. A call in progress is shown above
@@ -393,6 +393,20 @@ call, which the plugin holds while the person moves between the collaboration sp
 type once, and every module of every Space the account is in is looked through; what is found is put by Space (the
 one being shown first) and by time, with the words marked and the module named; the arrow keys choose, Enter opens
 and Escape closes. A piece of work is listed once: its body is a document of the same title, and opens with it.
+
+**The document editor.** A body is a block-level collaborative editor: headings, paragraphs, lists, task lists,
+quotations, code blocks (highlighted, with a language choice and copy), tables, dividers, drive images, and bold,
+italic, underline, strikethrough, inline code and links. The title above the body can be changed in place; that
+updates the title and the search index only and leaves the collaborative history version alone. The top toolbar
+carries undo/redo, block kinds, inline marks, links, lists, tables and images; `/` inserts blocks, a plain-text
+paste of multi-line block Markdown is read as blocks, and pasted HTML keeps only the elements the schema can hold.
+The **Outline** tab at the right lists h1–h3 headings as they change, scrolls smoothly to one and marks the heading
+reached while scrolling; **Discussion** holds document and selection comments, and **Back-references** lists what
+links to the document. Documents carry a schema version (now v4): a page client of an older schema opens a newer
+document read-only and is told `schema_upgrade_required`, and a write that introduces a newer block raises the
+version monotonically on the server. Someone who may edit can switch **edit/suggest mode** at the top; someone who
+may only suggest is held in suggest mode, where typing and deleting become red/green suggested revisions for
+someone who may approve or reject them, and the author may withdraw only their own suggestion.
 
 **Spaces and accounts.** Collapse each resource group independently. On wide screens, documents, work items,
 chats and the Space overview open their own drawer by default. On narrow screens, open it from the header.
@@ -441,10 +455,14 @@ pnpm --filter @coworker/platform-ui run strings
 **What a page does, and does not do.**
 
 - Markdown in a document, a comment or a summary is read as text, and the page makes it into elements; there is
-  no HTML on the page. `<script>` and `onerror` are shown as the words they are; a picture shows its words and
-  loads nothing from anywhere; a `mermaid` block is shown as it was written, and is not drawn.
-- A link is followed only to `http:`, `https:`, `mailto:` and the page's own address; anything else
-  (`javascript:`, `data:`, …) is shown as words.
+  no HTML on the page. `<script>` and `onerror` are shown as the words they are; a picture in a document may only
+  point at a file in that Space's drive (`obj:drive:<space_id>:<node_id>`), which the page fetches with the
+  account's credentials and draws from a local blob; only PNG, JPEG, WebP and GIF are read, and a failed, missing
+  or forbidden picture becomes a placeholder or a lock. Pictures on other addresses and SVG are not loaded; a
+  `mermaid` block is shown as it was written, and is not drawn.
+- A link is followed only to `http:`, `https:`, `mailto:`, the page's own address and a canonical platform object
+  address (`obj:`, `space:`, `project:`, `proposal:`); anything else (`javascript:`, `data:`, …) is shown as
+  words.
 - A person and the CoWorker look the same: one rule for avatars, one style for comments, and no robot mark, no
   badge and no border of their own.
 - The top of each page says what its content rests on: `Host: <domain>`.
@@ -494,9 +512,9 @@ installed, they are skipped. With `PLATFORM_UI_SHOTS=<directory>` set, each of t
     conversation panel by its address, the call held by the plugin and going on across panels — in
     `packages/dsh-plugin/test/panelEntries.test.tsx` and `voice-persistence.browser.test.ts`; they have not
     been run automatically inside a real DSH host.
-  - Browser tests cover connecting a second account, routing to its Spaces, aggregating the inbox, and
-    recovering from expiration or an unreachable host. Selection-anchored comments, clearing the inbox
-    after reading a chat, and revoking a device from settings are not covered.
+  - Browser tests cover connecting a second account, routing to its Spaces, aggregating the inbox, recovering
+    from expiration or an unreachable host, editing documents, images, the outline, selection comments and
+    suggest mode. Clearing the inbox after reading a chat and revoking a device from settings are not covered.
   - The call bar has no call engine of its own. In DSH it is the plugin's call (microphone, camera, screen,
     leaving); on the web and inside a Coworker there is no call to show, so it is not shown.
   - A chat the page cannot read is handed to the host's own conversation panel: the host does not offer
