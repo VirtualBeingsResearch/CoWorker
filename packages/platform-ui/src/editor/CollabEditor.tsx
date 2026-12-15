@@ -1215,7 +1215,7 @@ export async function openEditor(
     }
   }
 
-  function focusAnchor(blockId: string, from: number | null, _to: number | null): void {
+  function focusAnchor(blockId: string, from: number | null, to: number | null): void {
     let target: PMNode | null = null
     let targetPos = 0
     let offset = 0
@@ -1230,12 +1230,16 @@ export async function openEditor(
     }
     if (!target) return
     if (from !== null) {
-      const pos = target.isTextblock
+      const start = target.isTextblock
         ? targetPos + 1 + Math.max(0, Math.min(from, target.content.size))
         : targetPos
+      const end =
+        to !== null && target.isTextblock
+          ? targetPos + 1 + Math.max(0, Math.min(to, target.content.size))
+          : start
       editor.view.dispatch(
         editor.state.tr
-          .setSelection(TextSelection.create(editor.state.doc, pos))
+          .setSelection(TextSelection.create(editor.state.doc, start, Math.max(start, end)))
           .scrollIntoView(),
       )
     }
