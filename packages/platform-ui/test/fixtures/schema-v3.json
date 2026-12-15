@@ -28,21 +28,6 @@
         }
       }
     },
-    "codeBlock": {
-      "group": "block",
-      "content": "text*",
-      "marks": "",
-      "code": true,
-      "attrs": {
-        "block_id": {
-          "default": null
-        },
-        "language": {
-          "default": null
-        }
-      },
-      "defining": true
-    },
     "doc": {
       "content": "block+"
     },
@@ -66,7 +51,12 @@
       "defining": true
     },
     "horizontalRule": {
-      "group": "block"
+      "group": "block",
+      "attrs": {
+        "block_id": {
+          "default": null
+        }
+      }
     },
     "listItem": {
       "content": "paragraph block*",
@@ -89,6 +79,88 @@
     },
     "text": {
       "group": "inline"
+    },
+    "taskList": {
+      "group": "block list",
+      "content": "taskItem+",
+      "attrs": {
+        "block_id": {
+          "default": null
+        }
+      }
+    },
+    "taskItem": {
+      "content": "paragraph block*",
+      "attrs": {
+        "checked": {
+          "default": false
+        }
+      },
+      "defining": true
+    },
+    "table": {
+      "group": "block",
+      "content": "tableRow+",
+      "attrs": {
+        "block_id": {
+          "default": null
+        }
+      },
+      "isolating": true
+    },
+    "tableRow": {
+      "content": "(tableCell | tableHeader)*"
+    },
+    "tableHeader": {
+      "content": "block+",
+      "attrs": {
+        "colspan": {
+          "default": 1
+        },
+        "rowspan": {
+          "default": 1
+        },
+        "colwidth": {
+          "default": null
+        },
+        "align": {
+          "default": null
+        }
+      },
+      "isolating": true
+    },
+    "tableCell": {
+      "content": "block+",
+      "attrs": {
+        "colspan": {
+          "default": 1
+        },
+        "rowspan": {
+          "default": 1
+        },
+        "colwidth": {
+          "default": null
+        },
+        "align": {
+          "default": null
+        }
+      },
+      "isolating": true
+    },
+    "codeBlock": {
+      "group": "block",
+      "content": "text*",
+      "marks": "",
+      "code": true,
+      "attrs": {
+        "block_id": {
+          "default": null
+        },
+        "language": {
+          "default": null
+        }
+      },
+      "defining": true
     }
   },
   "marks": {
@@ -113,6 +185,7 @@
     },
     "italic": {},
     "strike": {},
+    "underline": {},
     "suggestion_insert": {
       "excludes": "suggestion_delete",
       "inclusive": false,

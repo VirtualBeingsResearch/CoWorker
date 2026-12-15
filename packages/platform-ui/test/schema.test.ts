@@ -47,10 +47,10 @@ const snapshotOf = (schema: ReturnType<typeof createPlatformDocSchema>) => ({
 })
 
 describe('the document schema', () => {
-  it('is the v2 snapshot', () => {
+  it('is the v3 snapshot', () => {
     const expected = JSON.parse(
       readFileSync(
-        path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'schema-v2.json'),
+        path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'schema-v3.json'),
         'utf8',
       ),
     )
@@ -67,8 +67,9 @@ describe('the document schema', () => {
     expect(snapshotOf(editor.schema)).toEqual(snapshotOf(server))
     expect(snapshotOf(getSchema(createPlatformDocSchemaExtensions()))).toEqual(snapshotOf(server))
     expect(editor.schema.marks.link).toBeDefined()
-    expect(editor.schema.marks.underline).toBeUndefined()
-    expect(editor.schema.nodes.table).toBeUndefined()
+    expect(editor.schema.marks.underline).toBeDefined()
+    expect(editor.schema.nodes.table).toBeDefined()
+    expect(editor.schema.nodes.taskList).toBeDefined()
   })
 
   it('knows which schema version a document needs', () => {

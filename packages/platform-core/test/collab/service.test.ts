@@ -9,11 +9,13 @@ import { PLATFORM_EVENT } from '../../src/events.js'
 import { ACCEPT_SUGGESTION } from '../../src/collab/module.js'
 import {
   blocksOf,
+  changeDocument,
   documentText,
   idOf,
   patchBlocks,
   readDocument,
 } from '../../src/collab/transform.js'
+import { createPlatformDocSchema } from '../../src/collab/schema.js'
 import {
   ADMIN,
   AGENT,
@@ -975,5 +977,82 @@ describe('renaming a document', () => {
         (hit) => hit.object_uri,
       ),
     ).toEqual([uri])
+  })
+})
+
+describe('a document from before blocks carried ids', () => {
+  it('writes nothing when read, and gives an old horizontal rule a stable id on the next write', async () => {
+    const doc = await make(h, '第一段。')
+    const yDoc = new Y.Doc()
+    Y.applyUpdate(yDoc, await h.docs.stateOf(doc.doc_id))
+    const schema = createPlatformDocSchema()
+    const changed = changeDocument(yDoc, ({ state }) => {
+      const tr = state.tr
+      tr.insert(state.doc.content.size, schema.nodes.horizontalRule!.create())
+      return tr.doc
+    })
+    h.docs.changed(doc.doc_id, changed.update!, actor(AGENT))
+    await h.docs.flush(doc.doc_id)
+    const before = (await h.docs.get(doc.doc_id))!
+    expect(before.schema_version).toBe(1)
+    const updateCount = async () =>
+      (await h.kernel.repos.docs.updatesAfter(doc.doc_id, 0)).length
+    const updates = await updateCount()
+    // Reading the projection writes nothing.
+    await h.module.projectObject(READER, uriOf(doc.doc_id), {})
+    expect(await updateCount()).toBe(updates)
+    expect((await h.docs.get(doc.doc_id))!.version).toBe(before.version)
+
+    // A writable operation migrates the rule first, and its id stays the same.
+    const [firstBlock] = await idsOf(h, doc.doc_id)
+    await h.docs.patch(actor(ADMIN), doc.doc_id, {
+      ops: [{ op: 'replace', block_id: firstBlock, markdown: '改了。' }],
+    })
+    const after = (await h.docs.get(doc.doc_id))!
+    expect(after.schema_version).toBe(3)
+    const rule = blocksOf(await read(h, doc.doc_id)).find(
+      (block) => block.node.type.name === 'horizontalRule',
+    )!
+    const ruleId = idOf(rule.node)
+    expect(ruleId).toMatch(/^blk_/)
+    const once = await h.module.projectObject(READER, uriOf(doc.doc_id), {})
+    const twice = await h.module.projectObject(READER, uriOf(doc.doc_id), {})
+    expect(once.body_markdown).toContain(`<!-- blk:${ruleId} -->`)
+    expect(twice.body_markdown).toBe(once.body_markdown)
+    // The id the projection named is the id a patch addresses.
+    await h.docs.patch(actor(ADMIN), doc.doc_id, {
+      ops: [{ op: 'delete', block_id: ruleId }],
+    })
+    expect(
+      blocksOf(await read(h, doc.doc_id)).some((block) => block.node.type.name === 'horizontalRule'),
+    ).toBe(false)
+  })
+})
+
+describe('a suggestion of text only', () => {
+  it('does not take or change a structure block', async () => {
+    const doc = await make(h, '第一段。')
+    const yDoc = new Y.Doc()
+    Y.applyUpdate(yDoc, await h.docs.stateOf(doc.doc_id))
+    const schema = createPlatformDocSchema()
+    const ruleId = 'blk_01HZX0RULE00000000000000AB'
+    const changed = changeDocument(yDoc, ({ state }) => {
+      const tr = state.tr
+      tr.insert(
+        state.doc.content.size,
+        schema.nodes.horizontalRule!.create({ block_id: ruleId }),
+      )
+      return tr.doc
+    })
+    h.docs.changed(doc.doc_id, changed.update!, actor(AGENT))
+    await h.docs.flush(doc.doc_id)
+    expect(
+      await outcome(() =>
+        h.docs.patch(actor(OTHER), doc.doc_id, {
+          mode: 'suggestion',
+          ops: [{ op: 'delete', block_id: ruleId }],
+        }),
+      ),
+    ).toBe('invalid_params {"ops":"suggestion_text_only"}')
   })
 })

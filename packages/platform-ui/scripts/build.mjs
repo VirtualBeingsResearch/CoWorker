@@ -12,7 +12,6 @@
  * beside the script), which is written out with it.
  */
 import { readFile, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
@@ -20,62 +19,45 @@ import { build } from 'esbuild'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
 const out = path.join(root, 'dist', 'web')
-const require = createRequire(import.meta.url)
-
-/** What the page is bundled from, and the licence each is under. */
-const BUNDLED = [
-  'react',
-  'react-dom',
-  '@tiptap/core',
-  '@tiptap/extension-bubble-menu',
-  '@tiptap/extension-link',
-  '@tiptap/extension-placeholder',
-  '@tiptap/extension-typography',
-  '@tiptap/pm',
-  '@tiptap/starter-kit',
-  'yjs',
-  'y-prosemirror',
-  '@hocuspocus/provider',
-]
 
 /** What the interface is built of, and of nothing else: permissive licences only. */
 const ALLOWED = /^(MIT|Apache-2\.0|ISC|BSD-2-Clause|BSD-3-Clause)$/
 
-/** What a package says of itself: found through whatever of it can be required, up to its own manifest. */
-async function packageOf(name) {
-  for (const entry of [`${name}/package.json`, name, `${name}/model`, `${name}/state`]) {
-    try {
-      let dir = path.dirname(
-        require.resolve(entry, {
-          paths: [root, path.resolve(root, '..', 'platform-core')],
-        }),
-      )
-      for (let up = 0; up < 6; up++) {
-        try {
-          const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'))
-          if (pkg['name'] === name) return pkg
-        } catch {
-          // Not this directory; the next one up may be the package's.
-        }
-        dir = path.join(dir, '..')
-      }
-    } catch {
-      // Nothing of the package can be required by this name; another entry may be.
+/**
+ * Every npm package that went into the bundle, read from the build's own
+ * manifest of inputs, so a package that arrives through another package is
+ * checked and named just as one listed directly would be.
+ */
+function packagesOf(metafile) {
+  const dirs = new Map()
+  for (const key of Object.keys(metafile.inputs)) {
+    const parts = path.resolve(root, key).split(path.sep)
+    const at = parts.lastIndexOf('node_modules')
+    if (at < 0) continue
+    const rest = parts.slice(at + 1)
+    let name = rest[0]
+    let count = 1
+    if (name.startsWith('@')) {
+      name = `${name}/${rest[1]}`
+      count = 2
     }
+    if (name.startsWith('@coworker/')) continue
+    dirs.set(name, parts.slice(0, at + 1 + count).join(path.sep))
   }
-  return undefined
+  return dirs
 }
 
-async function notices() {
+async function notices(metafile) {
   const lines = [
     '# Third-party notices',
     '',
     'The web client bundles the following packages. Each is under a permissive licence; the build stops if one is not.',
     '',
   ]
-  for (const name of BUNDLED) {
-    const pkg = await packageOf(name)
-    if (!pkg) throw new Error(`Nothing could be read of ${name}`)
+  for (const [name, dir] of [...packagesOf(metafile)].sort(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  )) {
+    const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'))
     const license = String(pkg['license'] ?? '')
     if (!ALLOWED.test(license))
       throw new Error(`${name} is under ${license || 'no stated licence'}`)
@@ -84,11 +66,12 @@ async function notices() {
   await writeFile(path.join(out, 'THIRD_PARTY_NOTICES.md'), `${lines.join('\n')}\n`)
 }
 
-await build({
+const built = await build({
   absWorkingDir: root,
   entryPoints: ['src/web/main.tsx'],
   outfile: path.join(out, 'app.js'),
   bundle: true,
+  metafile: true,
   format: 'esm',
   target: 'chrome120',
   minify: true,
@@ -101,5 +84,5 @@ await writeFile(
   path.join(out, 'index.html'),
   await readFile(path.join(root, 'src', 'web', 'index.html')),
 )
-await notices()
+await notices(built.metafile)
 process.stdout.write(`the web client is in ${path.relative(root, out)}\n`)

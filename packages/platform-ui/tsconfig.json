@@ -13,6 +13,7 @@
       "@coworker/platform-core/local": ["../platform-core/src/host/local.ts"],
       "@coworker/platform-core/oidc": ["../platform-core/src/auth/oidc/index.ts"],
       "@coworker/platform-core/doc-schema": ["../platform-core/src/collab/schema.ts"],
+      "@coworker/platform-core/doc-blocks": ["../platform-core/src/collab/blocks.ts"],
       "@coworker/platform-core/canonical-uri": ["../platform-core/src/canonicalUri.ts"],
       "@coworker/platform-core/oauth-client": ["../platform-core/src/auth/oauth-client.ts"],
       "@coworker/platform-storage-pg": ["../platform-storage-pg/src/index.ts"],

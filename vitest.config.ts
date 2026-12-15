@@ -24,6 +24,10 @@ Object.assign(alias, {
     root,
     'packages/platform-core/src/collab/schema.ts',
   ),
+  '@coworker/platform-core/doc-blocks': path.join(
+    root,
+    'packages/platform-core/src/collab/blocks.ts',
+  ),
   '@coworker/platform-core/canonical-uri': path.join(
     root,
     'packages/platform-core/src/canonicalUri.ts',

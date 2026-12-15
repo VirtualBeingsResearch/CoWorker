@@ -437,10 +437,20 @@ describe('an update that is only a suggestion', () => {
     const yDoc = live()
     expect(allowed(yDoc, (copy) => propose(copy, 0, 9, '补一句。'))).toBeNull()
     expect(allowed(yDoc, (copy) => proposeToGo(copy, 0, 0, 4))).toBeNull()
-    // A paragraph that is all proposal.
+    // A completely empty paragraph is not a text suggestion.
     expect(
       allowed(yDoc, (copy) =>
         copy.getXmlFragment(DOCUMENT_FRAGMENT).insert(2, [new Y.XmlElement('paragraph')]),
+      ),
+    ).toBe('more_than_a_suggestion')
+    // A paragraph whose every word is proposed is not there yet.
+    const paragraph = new Y.XmlElement('paragraph')
+    const words = new Y.XmlText()
+    words.insert(0, '建议新增的一段。', marks(SUGGESTION_INSERT, SUGGESTION))
+    paragraph.insert(0, [words])
+    expect(
+      allowed(yDoc, (copy) =>
+        copy.getXmlFragment(DOCUMENT_FRAGMENT).insert(2, [paragraph]),
       ),
     ).toBeNull()
     // Withdrawing a proposal of one's own.
@@ -535,6 +545,48 @@ describe('an update that is only a suggestion', () => {
     ).toBe('suggestion_with_formatting')
   })
 
+  it('refuses a suggestion that changes an attribute of a structure block', () => {
+    const taskDoc = seedYDocFromProseMirror(
+      schema.node('doc', null, [
+        schema.node('taskList', null, [
+          schema.node('taskItem', { checked: false }, [
+            schema.node('paragraph', null, [schema.text('一项')]),
+          ]),
+        ]),
+      ]),
+    )
+    const toggled = changeDocument(taskDoc, ({ state }) => {
+      const tr = state.tr
+      state.doc.descendants((node, pos) => {
+        if (node.type.name !== 'taskItem') return true
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: true })
+        return false
+      })
+      return tr.docChanged ? tr.doc : null
+    })
+    expect(suggestionOnlyViolation(taskDoc, toggled.update!, AUTHOR, schema)).toBe(
+      'more_than_a_suggestion',
+    )
+
+    const codeDoc = seedYDocFromProseMirror(
+      schema.node('doc', null, [
+        schema.node('codeBlock', { language: 'js' }, [schema.text('x')]),
+      ]),
+    )
+    const relanguaged = changeDocument(codeDoc, ({ state }) => {
+      const tr = state.tr
+      state.doc.descendants((node, pos) => {
+        if (node.type.name !== 'codeBlock') return true
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, language: 'ts' })
+        return false
+      })
+      return tr.docChanged ? tr.doc : null
+    })
+    expect(suggestionOnlyViolation(codeDoc, relanguaged.update!, AUTHOR, schema)).toBe(
+      'more_than_a_suggestion',
+    )
+  })
+
   it('reads nothing into an update it cannot read', () => {
     const yDoc = live()
     expect(suggestionOnlyViolation(yDoc, new Uint8Array([255, 1, 2, 3]), AUTHOR, schema)).toBe(
@@ -542,3 +594,46 @@ describe('an update that is only a suggestion', () => {
     )
   })
 })
+
+describe('suggesting structure through blocks', () => {
+  it('refuses task lists, tables, dividers and empty text as suggestions', () => {
+    const yDoc = document('第一段。')
+    const context = {
+      mode: 'suggestion' as const,
+      authorId: AUTHOR,
+      suggestionId: SUGGESTION,
+      createdAt: AT,
+    }
+    for (const markdown of [
+      '- [ ] 待办',
+      '| 列一 | 列二 |\n| --- | --- |\n| a | b |',
+      '---',
+    ])
+      expect(
+        outcome(() =>
+          patchBlocks(yDoc, [{ op: 'insert', where: 'end', markdown }], context, schema),
+        ),
+      ).toBe('invalid_params {"ops":"suggestion_text_only"}')
+    // A pure text block with proposed words is still a suggestion of text.
+    const made = patchBlocks(
+      yDoc,
+      [{ op: 'insert', where: 'end', markdown: '**建议**的一段。' }],
+      context,
+      schema,
+    )
+    expect(made.update).not.toBeNull()
+    const copy = makeCopy(yDoc)
+    Y.applyUpdate(copy, made.update!)
+    const doc = readDocument(copy, schema).doc
+    const last = blocksOf(doc).at(-1)!.node
+    expect(last.textContent).toBe('建议的一段。')
+    // Proposed words are plain: the formatting they were written with is not carried.
+    expect(last.firstChild?.marks.map((mark) => mark.type.name)).toEqual([SUGGESTION_INSERT])
+  })
+})
+
+function makeCopy(yDoc: Y.Doc): Y.Doc {
+  const copy = new Y.Doc()
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(yDoc))
+  return copy
+}

@@ -11,6 +11,11 @@ What the web page and the DeepSeek Harness panel bundle:
 | --- | --- | --- |
 | react, react-dom | MIT | the page itself |
 | @tiptap/core, @tiptap/pm, @tiptap/starter-kit | MIT | the schema every editor and the server read a document with |
+| @tiptap/extension-link, -underline, -list, -table, -bubble-menu, -placeholder, -typography, -code-block-lowlight, @tiptap/extensions | MIT | the editor's formats, blocks, menus and placeholders |
+| @floating-ui/dom, @floating-ui/core, @floating-ui/utils | MIT | placing the selection menu |
+| lowlight | MIT | decorating code blocks with syntax classes |
+| highlight.js | BSD-3-Clause | the grammars lowlight highlights code with |
+| devlop | MIT | a development helper used by lowlight |
 | prosemirror-model, -state, -view, -transform, -commands, -keymap, -history, -schema-list, -changeset, -dropcursor, -gapcursor, -inputrules | MIT | under `@tiptap/pm` |
 | yjs, y-protocols, lib0 | MIT | the document every collaborator holds the same of |
 | y-prosemirror | MIT | keeping ProseMirror and the Yjs document one document |

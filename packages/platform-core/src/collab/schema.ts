@@ -15,17 +15,22 @@
  *    marks that carry it are the only place its text is kept.
  */
 import { Extension, Mark, getSchema, type Attributes, type Extensions } from '@tiptap/core'
+import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import Link from '@tiptap/extension-link'
+import { TaskItem, TaskList } from '@tiptap/extension-list'
 import StarterKit from '@tiptap/starter-kit'
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
+import { Underline } from '@tiptap/extension-underline'
 import type { Node as PMNode, Schema } from '@tiptap/pm/model'
 import { EditorState, Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
+import { common, createLowlight } from 'lowlight'
 import * as Y from 'yjs'
 import { prosemirrorToYXmlFragment } from 'y-prosemirror'
 import { ulid } from '../ids.js'
 import { parseCanonicalUri } from '../canonicalUri.js'
 
 /** The highest document schema this build reads and writes. */
-export const DOC_SCHEMA_VERSION = 2
+export const DOC_SCHEMA_VERSION = 3
 /** The handshake parameter a client states the schema it can read with. */
 export const SCHEMA_VERSION_PARAM = 'doc_schema_version'
 /** The close code, reason and stateless message a client too old for the document is told with. */
@@ -89,6 +94,9 @@ export const BLOCK_TYPES = [
   'blockquote',
   'bulletList',
   'orderedList',
+  'horizontalRule',
+  'taskList',
+  'table',
 ] as const
 export type BlockType = (typeof BLOCK_TYPES)[number]
 
@@ -215,6 +223,10 @@ export const SuggestionDeleteMark = Mark.create({
 export const DOCUMENT_FRAGMENT = 'default'
 
 let cached: Schema | undefined
+const lowlight = createLowlight(common)
+
+/** The languages a code block can be marked with. */
+export const CODE_BLOCK_LANGUAGES: readonly string[] = lowlight.listLanguages()
 
 /**
  * Every extension that affects the document's schema, in one place. The
@@ -233,6 +245,7 @@ export function createPlatformDocSchemaExtensions(): Extensions {
       link: false,
       underline: false,
       trailingNode: false,
+      codeBlock: false,
     }),
     PlatformLink.configure({
       openOnClick: false,
@@ -244,6 +257,14 @@ export function createPlatformDocSchemaExtensions(): Extensions {
       isAllowedUri: (url) => isSafeDocLink(url),
       validate: (url) => isSafeDocLink(url),
     }),
+    Underline,
+    TaskList,
+    TaskItem.configure({ nested: true, onReadOnlyChecked: () => false }),
+    Table.configure({ resizable: false }),
+    TableRow,
+    TableHeader,
+    TableCell,
+    CodeBlockLowlight.configure({ lowlight }),
     BlockIdExtension,
     SuggestionInsertMark,
     SuggestionDeleteMark,

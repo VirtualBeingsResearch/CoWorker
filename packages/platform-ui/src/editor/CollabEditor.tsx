@@ -24,6 +24,7 @@ import { Placeholder } from '@tiptap/extension-placeholder'
 import { Typography } from '@tiptap/extension-typography'
 import {
   blockIdPlugin,
+  CODE_BLOCK_LANGUAGES,
   createPlatformDocSchema,
   createPlatformDocSchemaExtensions,
   DOC_SCHEMA_VERSION,
@@ -35,7 +36,10 @@ import {
   SUGGESTION_INSERT,
 } from '@coworker/platform-core/doc-schema'
 import { parseCanonicalUri } from '@coworker/platform-core/canonical-uri'
+import { blocksFromMarkdown } from '@coworker/platform-core/doc-blocks'
 import { setBlockType, toggleMark, wrapIn } from '@tiptap/pm/commands'
+import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
+import type { EditorView } from '@tiptap/pm/view'
 import { liftListItem } from '@tiptap/pm/schema-list'
 import {
   Plugin,
@@ -59,6 +63,7 @@ import type { PlatformClient } from '../client/client.js'
 import { bearerProtocol, PLATFORM_PROTOCOL } from '../client/protocol.js'
 import { safeHref } from '../models.js'
 import { tr } from '../strings.js'
+import { looksLikeMarkdown, sanitizePastedHtml } from './paste.js'
 
 /** What a toolbar button asks of the document: change it through the editor's state, or say that it could not. */
 export type Command = (
@@ -93,6 +98,21 @@ export interface EditorReport {
   unsaved: boolean
   /** The document needs a newer schema than this client reads, so it is shown read-only until the client is updated. */
   schemaUpgrade: boolean
+}
+
+export type TableAction =
+  | 'addRowBefore'
+  | 'addRowAfter'
+  | 'addColumnBefore'
+  | 'addColumnAfter'
+  | 'deleteRow'
+  | 'deleteColumn'
+  | 'deleteTable'
+
+export interface EditorContext {
+  inCodeBlock: boolean
+  language: string | null
+  inTable: boolean
 }
 
 /** The marks a revision suggestion is made of, as the page styles them. */
@@ -161,6 +181,14 @@ export interface EditorHandle {
   focusStart(): void
   /** Opens the editor for the link of the selection, or the link the cursor is in. */
   openLink(): void
+  /** What the cursor is in, for the controls that belong to one block. */
+  context(): EditorContext
+  toggleTaskList(): void
+  insertTable(): void
+  insertHorizontalRule(): void
+  tableAction(action: TableAction): void
+  setCodeLanguage(language: string): void
+  codeBlockText(): string | null
   stop(): void
 }
 
@@ -191,6 +219,7 @@ const toolActive = (state: EditorState, id: string): boolean => {
     case 'italic':
     case 'strike':
     case 'code':
+    case 'underline':
     case 'link':
       return markActive(state, id)
     case 'paragraph':
@@ -214,6 +243,12 @@ const toolActive = (state: EditorState, id: string): boolean => {
       return nodeActive(state, 'blockquote')
     case 'codeBlock':
       return nodeActive(state, 'codeBlock')
+    case 'taskList':
+      return nodeActive(state, 'taskList')
+    case 'table':
+      return nodeActive(state, 'table')
+    case 'hr':
+      return nodeActive(state, 'horizontalRule')
     default:
       return false
   }
@@ -302,6 +337,7 @@ export async function openEditor(
   /** Changes of this page's own that are on their way to the host, or with it, and not yet answered. */
   let ours = 0
   let unkept = false
+  let plainPaste = false
   let upgradeRequired = false
   let editorInstance: PlatformEditor | undefined
   const say = (next: EditorStateKind): void => {
@@ -439,7 +475,18 @@ export async function openEditor(
   slashMenu.hidden = true
   slashMenu.setAttribute('role', 'listbox')
   slashMenu.setAttribute('aria-label', tr('platform.ui.editor.slashLabel'))
-  const SLASH_IDS = ['h1', 'h2', 'h3', 'bullet', 'ordered', 'quote', 'codeBlock'] as const
+  const SLASH_IDS = [
+    'h1',
+    'h2',
+    'h3',
+    'bullet',
+    'ordered',
+    'taskList',
+    'quote',
+    'codeBlock',
+    'table',
+    'hr',
+  ] as const
   let slashRange: SlashMatch | null = null
   let slashIds: string[] = []
   let slashSelected = 0
@@ -474,6 +521,11 @@ export async function openEditor(
     element,
     content: doc as unknown as Content,
     editable,
+    editorProps: {
+      handlePaste: (view, event) => handlePaste(view, event),
+      transformPastedHTML: (html) =>
+        sanitizePastedHtml(html, (href) => safeHref(href) !== null),
+    },
     extensions: [
       ...createPlatformDocSchemaExtensions(),
       Placeholder.configure({ placeholder: () => tr('platform.ui.editor.placeholder') }),
@@ -628,8 +680,65 @@ export async function openEditor(
     hideSlash()
     slashDismissed = null
     editor.view.dispatch(editor.state.tr.delete(range.from, range.to))
-    runCommand(tool.command)
+    if (tool.action === 'taskList') toggleTaskList()
+    else if (tool.action === 'table') insertTable()
+    else if (tool.action === 'hr') insertHorizontalRule()
+    else runCommand(tool.command)
     editor.commands.focus()
+  }
+
+  function toggleTaskList(): void {
+    ;(editor.commands as unknown as { toggleTaskList: () => boolean }).toggleTaskList()
+  }
+
+  function insertTable(): void {
+    ;(
+      editor.commands as unknown as {
+        insertTable: (options: { rows: number; cols: number; withHeaderRow: boolean }) => boolean
+      }
+    ).insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+  }
+
+  function insertHorizontalRule(): void {
+    ;(editor.commands as unknown as { setHorizontalRule: () => boolean }).setHorizontalRule()
+  }
+
+  function tableAction(action: TableAction): void {
+    const commands = editor.commands as unknown as Record<string, () => boolean>
+    commands[action]?.()
+  }
+
+  function codeBlockNode(): { node: PMNode; pos: number } | null {
+    const { $from } = editor.state.selection
+    for (let depth = $from.depth; depth > 0; depth -= 1) {
+      const node = $from.node(depth)
+      if (node.type.name === 'codeBlock') return { node, pos: $from.before(depth) }
+    }
+    return null
+  }
+
+  function setCodeLanguage(language: string): void {
+    const found = codeBlockNode()
+    if (!found) return
+    editor.view.dispatch(
+      editor.state.tr.setNodeMarkup(found.pos, undefined, {
+        ...found.node.attrs,
+        language: language || null,
+      }),
+    )
+  }
+
+  function codeBlockText(): string | null {
+    return codeBlockNode()?.node.textContent ?? null
+  }
+
+  function contextOf(): EditorContext {
+    const found = codeBlockNode()
+    return {
+      inCodeBlock: !!found,
+      language: found ? (typeof found.node.attrs.language === 'string' ? found.node.attrs.language : null) : null,
+      inTable: nodeActive(editor.state, 'table'),
+    }
   }
 
   function refreshSlash(): void {
@@ -657,6 +766,18 @@ export async function openEditor(
 
   function handleEditorKeyDown(event: KeyboardEvent): boolean {
     if (event.isComposing) return false
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'v'
+    ) {
+      plainPaste = true
+      setTimeout(() => {
+        plainPaste = false
+      }, 300)
+      return false
+    }
     if (
       editable &&
       (event.ctrlKey || event.metaKey) &&
@@ -690,6 +811,30 @@ export async function openEditor(
       return true
     }
     return false
+  }
+
+  function handlePaste(view: EditorView, event: ClipboardEvent): boolean {
+    if (!editable) return false
+    const data = event.clipboardData
+    if (!data) return false
+    const plain = data.getData('text/plain')
+    if (plainPaste) {
+      plainPaste = false
+      if (!plain) return false
+      return view.pasteText(plain, event)
+    }
+    const types = [...data.types]
+    if (!types.includes('text/plain') || types.includes('text/html')) return false
+    if (!looksLikeMarkdown(plain)) return false
+    const { $from } = view.state.selection
+    for (let depth = $from.depth; depth > 0; depth -= 1)
+      if ($from.node(depth).type.name === 'codeBlock') return false
+    const nodes = blocksFromMarkdown(plain, view.state.schema)
+    if (!nodes.length) return false
+    view.dispatch(
+      view.state.tr.replaceSelection(Slice.maxOpen(Fragment.fromArray(nodes))).scrollIntoView(),
+    )
+    return true
   }
 
   function followLink(event: MouseEvent): void {
@@ -728,11 +873,19 @@ export async function openEditor(
   function runCommand(command: Command): void {
     void command(editor.state, editor.view.dispatch)
   }
+  const syncTaskBoxes = (): void => {
+    element
+      .querySelectorAll<HTMLInputElement>('ul[data-type="taskList"] input[type="checkbox"]')
+      .forEach((box) => {
+        box.disabled = !editable
+      })
+  }
   const listeners = new Set<() => void>()
   const notify = (): void => {
     for (const [id, button] of bubbleButtons)
       button.setAttribute('aria-pressed', String(toolActive(editor.state, id)))
     refreshSlash()
+    syncTaskBoxes()
     for (const listener of listeners) listener()
   }
   editor.on('transaction', notify)
@@ -740,6 +893,7 @@ export async function openEditor(
 
   const paint = (): void => {
     element.setAttribute('data-pw-editable', editable ? 'true' : 'false')
+    syncTaskBoxes()
     say(editable ? (provider.isSynced ? 'live' : 'connecting') : 'read-only')
   }
   paint()
@@ -783,6 +937,13 @@ export async function openEditor(
     openLink() {
       openLinkEditor()
     },
+    context: contextOf,
+    toggleTaskList,
+    insertTable,
+    insertHorizontalRule,
+    tableAction,
+    setCodeLanguage,
+    codeBlockText,
     stop() {
       stopped = true
       listeners.clear()
@@ -822,7 +983,7 @@ export interface Tool {
   /** Whether the button says whether the selection is already in this format. */
   toggle: boolean
   /** What the button opens instead of running a command of its own. */
-  action?: 'link'
+  action?: 'link' | 'taskList' | 'table' | 'hr'
 }
 
 /** The toolbar's buttons, each one a thing ProseMirror knows how to do. */
@@ -878,6 +1039,12 @@ export const TOOLS: Tool[] = [
     toggle: true,
   },
   {
+    id: 'underline',
+    label: 'platform.ui.editor.underline',
+    command: toggleMark(schema.marks.underline!),
+    toggle: true,
+  },
+  {
     id: 'link',
     label: 'platform.ui.editor.link',
     command: () => false,
@@ -897,6 +1064,13 @@ export const TOOLS: Tool[] = [
     toggle: true,
   },
   {
+    id: 'taskList',
+    label: 'platform.ui.editor.taskList',
+    command: () => false,
+    toggle: true,
+    action: 'taskList',
+  },
+  {
     id: 'quote',
     label: 'platform.ui.editor.quote',
     command: wrapIn(schema.nodes.blockquote!),
@@ -908,21 +1082,47 @@ export const TOOLS: Tool[] = [
     command: setBlockType(schema.nodes.codeBlock!),
     toggle: true,
   },
+  {
+    id: 'table',
+    label: 'platform.ui.editor.table',
+    command: () => false,
+    toggle: false,
+    action: 'table',
+  },
+  {
+    id: 'hr',
+    label: 'platform.ui.editor.hr',
+    command: () => false,
+    toggle: false,
+    action: 'hr',
+  },
 ]
 
 const toolById = new Map(TOOLS.map((tool) => [tool.id, tool]))
-const BUBBLE_TOOL_IDS = ['bold', 'italic', 'strike', 'code', 'link'] as const
+const BUBBLE_TOOL_IDS = ['bold', 'italic', 'underline', 'strike', 'code', 'link'] as const
 const TOOL_GROUPS: readonly (readonly string[])[] = [
   ['undo', 'redo'],
   ['paragraph', 'h1', 'h2', 'h3'],
   ['bold', 'italic', 'strike', 'code', 'link'],
-  ['bullet', 'ordered', 'quote', 'codeBlock'],
+  ['bullet', 'ordered', 'taskList', 'quote', 'codeBlock'],
+  ['table', 'hr'],
+]
+
+const TABLE_ACTIONS: readonly { id: TableAction; label: string }[] = [
+  { id: 'addRowBefore', label: 'platform.ui.editor.tableRowAbove' },
+  { id: 'addRowAfter', label: 'platform.ui.editor.tableRowBelow' },
+  { id: 'addColumnBefore', label: 'platform.ui.editor.tableColumnLeft' },
+  { id: 'addColumnAfter', label: 'platform.ui.editor.tableColumnRight' },
+  { id: 'deleteRow', label: 'platform.ui.editor.tableDeleteRow' },
+  { id: 'deleteColumn', label: 'platform.ui.editor.tableDeleteColumn' },
+  { id: 'deleteTable', label: 'platform.ui.editor.tableDeleteTable' },
 ]
 
 /** The strokes of the toolbar's icons, in a 24-unit box. */
 const TOOL_ICON_PATHS: Readonly<Record<string, readonly string[]>> = {
   bold: ['M7 5h6a3.5 3.5 0 010 7H7z', 'M7 12h7a3.5 3.5 0 010 7H7z'],
   italic: ['M10 5h8', 'M6 19h8', 'M14 5l-4 14'],
+  underline: ['M6 4v7a6 6 0 0012 0V4', 'M5 20h14'],
   strike: ['M5 12h14', 'M8 7c.5-1.5 2-2.5 4-2.5 2.5 0 4 1.2 4.5 3', 'M16 16.5c-.6 1.5-2 2.5-4 2.5-2.5 0-4.2-1.2-4.8-3'],
   code: ['M9 7l-5 5 5 5', 'M15 7l5 5-5 5'],
   link: [
@@ -937,6 +1137,17 @@ const TOOL_ICON_PATHS: Readonly<Record<string, readonly string[]>> = {
   ordered: ['M4 7h1.5V4', 'M4 10h3l-2 2', 'M4 16h3l-2 2', 'M8 7h11', 'M8 12h11', 'M8 17h11'],
   quote: ['M7 17H4v-4c0-2 .8-3.5 2.8-4.8', 'M17 17h-3v-4c0-2 .8-3.5 2.8-4.8'],
   codeBlock: ['M4 5h16v14H4z', 'M9 10l-2 2 2 2', 'M13 10l2 2-2 2'],
+  taskList: [
+    'M4 6l1.5 1.5L8 5',
+    'M4 12l1.5 1.5L8 11',
+    'M4 18l1.5 1.5L8 17',
+    'M11 6h9',
+    'M11 12h9',
+    'M11 18h9',
+  ],
+  table: ['M4 5h16v14H4z', 'M4 10h16', 'M4 15h16', 'M10 5v14'],
+  hr: ['M4 12h16'],
+  copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
   undo: ['M9 7L4 12l5 5', 'M4 12h10a5 5 0 015 5'],
   redo: ['M15 7l5 5-5 5', 'M20 12H10a5 5 0 00-5 5'],
 }
@@ -1032,6 +1243,11 @@ export function CollabEditor({
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
   const [schemaUpgrade, setSchemaUpgrade] = useState(false)
+  const [context, setContext] = useState<EditorContext>({
+    inCodeBlock: false,
+    language: null,
+    inTable: false,
+  })
   const latest = useRef(onReport)
   latest.current = onReport
   const openLink = useRef(onOpenLink)
@@ -1098,6 +1314,7 @@ export function CollabEditor({
     setActive(next)
     setCanUndo(handle.canUndo())
     setCanRedo(handle.canRedo())
+    setContext(handle.context())
   }, [])
   useLayoutEffect(() => {
     if (!opened) return
@@ -1148,6 +1365,9 @@ export function CollabEditor({
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
                       if (tool.action === 'link') editor.current?.openLink()
+                      else if (tool.action === 'taskList') editor.current?.toggleTaskList()
+                      else if (tool.action === 'table') editor.current?.insertTable()
+                      else if (tool.action === 'hr') editor.current?.insertHorizontalRule()
                       else editor.current?.run(tool.command)
                     }}
                   >
@@ -1157,6 +1377,80 @@ export function CollabEditor({
               })}
             </div>
           ))}
+          {context.inCodeBlock && (
+            <div
+              className="pw-editor-group pw-code-tools"
+              role="group"
+              aria-label={tr('platform.ui.editor.codeBlock')}
+              data-pw-code-tools
+            >
+              <span className="pw-editor-tool-sep" aria-hidden="true" />
+              <select
+                className="pw-code-language"
+                data-pw-code-language
+                aria-label={tr('platform.ui.editor.codeLanguage')}
+                value={context.language ?? ''}
+                onChange={(event) => editor.current?.setCodeLanguage(event.target.value)}
+              >
+                <option value="">{tr('platform.ui.editor.codePlain')}</option>
+                {CODE_BLOCK_LANGUAGES.map((language) => (
+                  <option key={language} value={language}>
+                    {language}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="pw-editor-tool"
+                data-pw-code-copy
+                title={tr('platform.ui.editor.codeCopy')}
+                aria-label={tr('platform.ui.editor.codeCopy')}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const text = editor.current?.codeBlockText()
+                  if (text == null) return
+                  if (navigator.clipboard?.writeText)
+                    void navigator.clipboard.writeText(text).catch(() => undefined)
+                  else {
+                    const area = document.createElement('textarea')
+                    area.value = text
+                    area.style.position = 'fixed'
+                    area.style.opacity = '0'
+                    document.body.appendChild(area)
+                    area.select()
+                    document.execCommand('copy')
+                    area.remove()
+                  }
+                }}
+              >
+                <ToolIcon name="copy" />
+              </button>
+            </div>
+          )}
+          {context.inTable && (
+            <div
+              className="pw-editor-group pw-table-tools"
+              role="group"
+              aria-label={tr('platform.ui.editor.tableTools')}
+              data-pw-table-tools
+            >
+              <span className="pw-editor-tool-sep" aria-hidden="true" />
+              {TABLE_ACTIONS.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className="pw-editor-tool pw-table-tool"
+                  data-pw-table-action={action.id}
+                  title={tr(action.label)}
+                  aria-label={tr(action.label)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => editor.current?.tableAction(action.id)}
+                >
+                  {tr(action.label)}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <div className="pw-editor-page" ref={holder} />

@@ -50,6 +50,7 @@ import {
   seedYDocFromProseMirror,
 } from './schema.js'
 import {
+  backfillBlockIds,
   changeDocument,
   documentText,
   patchBlocks,
@@ -773,7 +774,7 @@ export class DocService {
         block_ids: made.block_ids,
         suggestion_id: mode === 'suggestion' ? suggestion_id : null,
       }
-    })
+    }, true)
   }
 
   /**
@@ -789,8 +790,10 @@ export class DocService {
     decision: SuggestionDecision,
     input: DecideInput = {},
   ): Promise<DecisionResult | null> {
-    return this.withDoc(docId, (frame) =>
-      this.decideIn(frame, actor, docId, suggestionId, decision, input),
+    return this.withDoc(
+      docId,
+      (frame) => this.decideIn(frame, actor, docId, suggestionId, decision, input),
+      true,
     )
   }
 
@@ -998,13 +1001,65 @@ export class DocService {
     return frame
   }
 
+  /**
+   * Gives blocks made before they carried ids — an old horizontal rule — the
+   * ids they now need, and keeps the change as a new version. Only a writable
+   * frame is migrated: reading the document never writes it.
+   */
+  private async migrateFrame(frame: Frame): Promise<void> {
+    if (!backfillBlockIds(frame.yDoc).update) return
+    // What is only in memory has to be kept first: the backfill is written on top of it.
+    if (frame.dirty) await this.keep(frame)
+    const made = backfillBlockIds(frame.yDoc)
+    if (!made.update) return
+    const record = await this.require(frame.docId)
+    const version = record.version + 1
+    const text = documentText(made.doc)
+    const at = this.ctx.now().toISOString()
+    const required = requiredSchemaVersion(made.doc)
+    await this.ctx.after.run(async (schedule) => {
+      await this.ctx.repos.docs.appendUpdate({
+        doc_id: record.doc_id,
+        seq: version,
+        is_snapshot: false,
+        is_milestone: false,
+        payload: made.update!,
+        created_at: at,
+      })
+      const schemaVersion = await this.writeState(
+        record,
+        version,
+        text,
+        record.updated_by,
+        at,
+        required,
+      )
+      schedule(async () => {
+        Y.applyUpdate(frame.yDoc, made.update!, SERVER_ORIGIN)
+        frame.version = version
+        frame.persisted = made.vector
+        this.live?.onKept?.(record.doc_id, made.update!, version)
+        if (schemaVersion > record.schema_version)
+          this.live?.onSchemaUpgraded?.(record.doc_id, schemaVersion)
+        await this.fold(frame)
+      })
+    })
+  }
+
   /** Works on a document one thing at a time, with the document the server has of it. */
-  private withDoc<T>(docId: string, work: (frame: Frame) => Promise<T>): Promise<T> {
+  private withDoc<T>(
+    docId: string,
+    work: (frame: Frame) => Promise<T>,
+    writable = false,
+  ): Promise<T> {
     return this.locks.hold(docId, async () => {
       const frame = await this.open(docId)
       frame.usedAt = Date.now()
       try {
-        return await this.guarded(frame, () => work(frame))
+        return await this.guarded(frame, async () => {
+          if (writable) await this.migrateFrame(frame)
+          return work(frame)
+        })
       } finally {
         frame.staged = undefined
       }
@@ -1283,7 +1338,7 @@ export class DocService {
    * turn, and is not waited for again.
    */
   oneAtATime<T>(docId: string, work: (frame: Frame) => Promise<T>): Promise<T> {
-    return this.withDoc(docId, work)
+    return this.withDoc(docId, work, true)
   }
 
   // ---- Reading ------------------------------------------------------------

@@ -692,7 +692,7 @@ describeBrowser(
       await nick.keyboard.type('/')
       const slash = nick.locator('.pw-slash-menu')
       await watching(slash).toBeVisible()
-      await watching(slash.locator('.pw-slash-item')).toHaveCount(7)
+      await watching(slash.locator('.pw-slash-item')).toHaveCount(10)
       await nick.keyboard.type('标题')
       await watching(slash.locator('.pw-slash-item')).toHaveCount(3)
       await nick.keyboard.press('Enter')
@@ -729,6 +729,104 @@ describeBrowser(
       expect(
         await nick.locator('[data-pw-page="doc"]').getAttribute('data-pw-uri'),
       ).toBe(target)
+    }, 90_000)
+
+    it('adds task lists, tables, dividers and highlighted code blocks', async () => {
+      const first = await freshDoc('富文本块', '')
+      const page = await open(host().owner, hashOf.doc(space(), idOf(first)))
+      await settle(page, 'doc')
+      await live(page)
+      const editor = page.locator('.ProseMirror')
+      const toolbar = page.locator('.pw-editor-tools')
+      await editor.click()
+      await toolbar.locator('[data-pw-tool-id="taskList"]').click()
+      await watching(editor.locator('ul[data-type="taskList"] li')).toHaveCount(1)
+      await page.keyboard.type('待办一')
+      const item = editor.locator('ul[data-type="taskList"] li').first()
+      await watching(item).toContainText('待办一')
+      await item.locator('input[type="checkbox"]').check()
+      await watching(item).toHaveAttribute('data-checked', 'true')
+
+      const second = await freshDoc('表格与分割线', '')
+      const tablePage = await open(host().owner, hashOf.doc(space(), idOf(second)))
+      await settle(tablePage, 'doc')
+      await live(tablePage)
+      const tableEditor = tablePage.locator('.ProseMirror')
+      const tableBar = tablePage.locator('.pw-editor-tools')
+      await tableEditor.click()
+      await tableBar.locator('[data-pw-tool-id="table"]').click()
+      await watching(tableEditor.locator('table')).toHaveCount(1)
+      await watching(tablePage.locator('[data-pw-table-tools]')).toBeVisible()
+      const rows = await tableEditor.locator('table tr').count()
+      await tablePage.locator('[data-pw-table-action="addRowAfter"]').click()
+      await expect.poll(() => tableEditor.locator('table tr').count()).toBe(rows + 1)
+      await tablePage.locator('[data-pw-table-action="deleteTable"]').click()
+      await watching(tableEditor.locator('table')).toHaveCount(0)
+      await tableEditor.click()
+      await tablePage.keyboard.press('Control+End')
+      await tablePage.keyboard.press('Enter')
+      await tableBar.locator('[data-pw-tool-id="hr"]').click()
+      await watching(tableEditor.locator('hr')).toHaveCount(1)
+
+      const third = await freshDoc('代码块', '')
+      const codePage = await open(host().owner, hashOf.doc(space(), idOf(third)))
+      await settle(codePage, 'doc')
+      await live(codePage)
+      const codeEditor = codePage.locator('.ProseMirror')
+      await codeEditor.click()
+      await codePage.keyboard.type('/代码')
+      await watching(codePage.locator('.pw-slash-item')).toHaveCount(1)
+      await codePage.keyboard.press('Enter')
+      await watching(codeEditor.locator('pre code')).toHaveCount(1)
+      await codePage.keyboard.type('const value = 1')
+      const language = codePage.locator('[data-pw-code-language]')
+      await watching(language).toBeVisible()
+      await language.selectOption('javascript')
+      await watching(codeEditor.locator('.hljs-keyword')).toContainText('const')
+      await watching(codePage.locator('[data-pw-code-copy]')).toHaveCount(1)
+    }, 120_000)
+
+    it('pastes block Markdown from plain text and strips active content from HTML', async () => {
+      const uri = await freshDoc('粘贴', '')
+      const page = await open(host().owner, hashOf.doc(space(), idOf(uri)))
+      await settle(page, 'doc')
+      await live(page)
+      const editor = page.locator('.ProseMirror')
+      await editor.click()
+      const paste = (
+        text: string,
+        html?: string,
+      ): Promise<void> =>
+        editor.evaluate(
+          (element, payload) => {
+            const data = new DataTransfer()
+            data.setData('text/plain', payload.text)
+            if (payload.html !== undefined) data.setData('text/html', payload.html)
+            element.dispatchEvent(
+              new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+            )
+          },
+          { text, html },
+        )
+      await paste('# 粘贴标题\n\n- 项目一\n- 项目二')
+      await watching(editor.locator('h1')).toContainText('粘贴标题')
+      await watching(editor.locator('li')).toHaveCount(2)
+      await paste('普通的一行')
+      await watching(editor).toContainText('普通的一行')
+
+      await editor.click()
+      await page.keyboard.press('Control+End')
+      await paste(
+        '安全',
+        '<p>安全<script>window.__pwPasted = 1</script></p><img src="x" onerror="window.__pwPasted = 2"><a href="javascript:alert(1)" onclick="window.__pwPasted = 3">坏链接</a><style>p{color:red}</style>',
+      )
+      await watching(editor).toContainText('安全')
+      await watching(editor).toContainText('坏链接')
+      expect(await editor.locator('script, img, style').count()).toBe(0)
+      expect(await editor.locator('a[href^="javascript"]').count()).toBe(0)
+      expect(await page.evaluate(() => (window as unknown as { __pwPasted?: number }).__pwPasted)).toBe(
+        undefined,
+      )
     }, 90_000)
 
     it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {

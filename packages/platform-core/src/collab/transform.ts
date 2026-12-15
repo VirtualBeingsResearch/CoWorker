@@ -34,6 +34,7 @@ import {
 import {
   createPlatformDocSchema,
   DOCUMENT_FRAGMENT,
+  newBlockId,
   SUGGESTION_DELETE,
   SUGGESTION_INSERT,
   withOwnBlockIds,
@@ -69,6 +70,30 @@ export interface MadeChange {
  * remember for every change ever made to it.
  */
 const SERVER_CLIENT = 0x5352_5643
+
+/** The blocks that hold only text, line by line: a suggestion may add or take words out of them. */
+const PURE_TEXT_CONTAINERS = new Set([
+  'paragraph',
+  'heading',
+  'blockquote',
+  'bulletList',
+  'orderedList',
+  'listItem',
+])
+
+/** The blocks a suggestion of text may not bring in or take out. */
+const STRUCTURE_BLOCKS = new Set([
+  'horizontalRule',
+  'table',
+  'tableRow',
+  'tableHeader',
+  'tableCell',
+  'taskList',
+  'taskItem',
+  'platformImage',
+])
+
+const isStructureBlock = (name: string): boolean => STRUCTURE_BLOCKS.has(name)
 
 /** Reads a Yjs document as ProseMirror. */
 export function readDocument(yDoc: Y.Doc, schema: Schema = createPlatformDocSchema()): Editor {
@@ -153,6 +178,33 @@ export const blocksOf = (doc: PMNode): Array<{ node: PMNode; pos: number }> => {
   const blocks: Array<{ node: PMNode; pos: number }> = []
   doc.forEach((node, pos) => void blocks.push({ node, pos }))
   return blocks
+}
+
+/**
+ * Gives every block that carries a block id but has none one of its own, as a
+ * change kept for good. Old horizontal rules written before they had ids are
+ * what this is for; a document whose blocks all have ids is left alone.
+ */
+export function backfillBlockIds(
+  yDoc: Y.Doc,
+  schema: Schema = createPlatformDocSchema(),
+): MadeChange {
+  return changeDocument(
+    yDoc,
+    ({ state }) => {
+      const tr = state.tr
+      let changed = false
+      for (const block of blocksOf(state.doc)) {
+        if (!block.node.type.spec.attrs || !('block_id' in block.node.type.spec.attrs)) continue
+        const id = block.node.attrs.block_id
+        if (typeof id === 'string' && id.length > 0) continue
+        tr.setNodeMarkup(block.pos, undefined, { ...block.node.attrs, block_id: newBlockId() })
+        changed = true
+      }
+      return changed ? tr.doc : null
+    },
+    schema,
+  )
 }
 
 /** The id of a block, which a document's blocks all have. */
@@ -276,6 +328,15 @@ function markText(node: PMNode, mark: Mark): PMNode {
   return node.copy(Fragment.fromArray(children))
 }
 
+/** The same node with every mark of its text taken off: text proposed to be added is plain text. */
+function plainText(node: PMNode): PMNode {
+  if (node.isText) return node.text ? node.type.schema.text(node.text) : node
+  if (node.isInline || node.isAtom) return node
+  const children: PMNode[] = []
+  node.forEach((child) => void children.push(plainText(child)))
+  return node.copy(Fragment.fromArray(children))
+}
+
 /**
  * Patches blocks of a document: a block replaced by Markdown, Markdown put in
  * beside one, a block taken out.
@@ -322,10 +383,22 @@ export function patchBlocks(
       const now = (pos: number): number => tr.mapping.map(pos)
       const put = (pos: number, markdown: string, mark: Mark = added): void => {
         const nodes = blocksFromMarkdown(markdown, own)
+        if (suggested) {
+          if (
+            nodes.some(
+              (node) =>
+                isStructureBlock(node.type.name) ||
+                !node.textContent.trim(), // no words: not a text suggestion
+            )
+          )
+            throw new PlatformError('invalid_params', {
+              details: { ops: 'suggestion_text_only' },
+            })
+        }
         if (nodes.length)
           tr.insert(
             now(pos),
-            nodes.map((node) => (suggested ? markText(node, mark) : node)),
+            nodes.map((node) => (suggested ? markText(plainText(node), mark) : node)),
           )
       }
       // A document always has a block: its last one, taken out, is left empty and keeps its id.
@@ -349,6 +422,10 @@ export function patchBlocks(
         const { node, pos } = place(op.block_id)
         const end = pos + node.nodeSize
         named.add(op.block_id)
+        if (suggested && isStructureBlock(node.type.name))
+          throw new PlatformError('invalid_params', {
+            details: { ops: 'suggestion_text_only' },
+          })
         if (op.op === 'delete') {
           if (suggested) tr.addMark(now(pos + 1), now(pos + 1 + node.content.size), cut)
           else takeOut(pos, end, op.block_id)
@@ -408,7 +485,7 @@ const marksOf = (node: PMNode): unknown[] =>
 function shapeOf(node: PMNode, policy: SuggestionPolicy): unknown {
   if (node.isText) return { text: node.text, marks: marksOf(node) }
   if (node.isInline) return node.type.name
-  if (node.type.name !== 'doc' && !textUnder(node, policy).trim()) return null
+  if (node.type.name !== 'doc' && skippedShapeBlock(node, policy)) return null
   const content: unknown[] = []
   node.forEach((child) => {
     if (child.isText) {
@@ -431,6 +508,26 @@ function shapeOf(node: PMNode, policy: SuggestionPolicy): unknown {
     if (shape !== null) content.push(shape)
   })
   return { type: node.type.name, attrs: node.attrs, content }
+}
+
+/**
+ * A text container whose every word is proposed to be added is not there
+ * yet. An empty block, a structural block and an atomic one are always part
+ * of the document's shape, whether or not they have words.
+ */
+function skippedShapeBlock(node: PMNode, policy: SuggestionPolicy): boolean {
+  if (!PURE_TEXT_CONTAINERS.has(node.type.name)) return false
+  if (textUnder(node, policy).trim()) return false
+  let leaves = 0
+  let allProposed = true
+  node.descendants((child) => {
+    if (!child.isText || !child.text) return false
+    leaves += 1
+    const mark = suggestionMarkOf(child)
+    if (!mark || mark.type.name !== SUGGESTION_INSERT) allProposed = false
+    return false
+  })
+  return leaves > 0 && allProposed
 }
 
 /** Whether text proposed to be added carries a format beyond the suggestion itself. */
