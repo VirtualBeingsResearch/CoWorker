@@ -692,7 +692,7 @@ describeBrowser(
       await nick.keyboard.type('/')
       const slash = nick.locator('.pw-slash-menu')
       await watching(slash).toBeVisible()
-      await watching(slash.locator('.pw-slash-item')).toHaveCount(10)
+      await watching(slash.locator('.pw-slash-item')).toHaveCount(11)
       await nick.keyboard.type('标题')
       await watching(slash.locator('.pw-slash-item')).toHaveCount(3)
       await nick.keyboard.press('Enter')
@@ -827,6 +827,37 @@ describeBrowser(
       expect(await page.evaluate(() => (window as unknown as { __pwPasted?: number }).__pwPasted)).toBe(
         undefined,
       )
+    }, 90_000)
+
+    it('shows a live outline and inserts a drive image from the toolbar', async () => {
+      const uri = await freshDoc('大纲与图片', '# 一级标题\n\n## 二级标题\n\n正文一段。')
+      const page = await open(host().owner, hashOf.doc(space(), idOf(uri)))
+      await settle(page, 'doc')
+      await live(page)
+      await page.locator('[data-pw-page="doc"] [data-pw-outline]').click()
+      const items = page.locator('[data-pw-outline-nav] .pw-outline-item')
+      await watching(items).toHaveCount(2)
+      await watching(items.nth(0)).toContainText('一级标题')
+      await watching(items.nth(1)).toContainText('二级标题')
+      await watching(items.nth(0)).toHaveAttribute('aria-current', 'location')
+
+      const editor = page.locator('.ProseMirror')
+      await editor.click()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.press('Enter')
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlY8AAAAASUVORK5CYII=',
+        'base64',
+      )
+      await page.locator('[data-pw-image-input]').setInputFiles({
+        name: 'tiny.png',
+        mimeType: 'image/png',
+        buffer: png,
+      })
+      const figure = editor.locator('figure[data-platform-image]')
+      await watching(figure).toHaveCount(1)
+      await watching(figure.locator('img')).toHaveAttribute('src', /^blob:/)
+      await watching(figure.locator('img')).toHaveAttribute('alt', 'tiny')
     }, 90_000)
 
     it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {

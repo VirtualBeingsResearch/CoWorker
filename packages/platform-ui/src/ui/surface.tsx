@@ -96,7 +96,7 @@ class Versions {
   }
 }
 
-export type DrawerTab = 'backrefs' | 'discussion'
+export type DrawerTab = 'outline' | 'discussion' | 'backrefs'
 
 /**
  * Nothing, as the same thing every time. What a page holds before it has read
@@ -112,6 +112,7 @@ export interface DrawerPanel {
 }
 
 export interface DrawerOffer {
+  outline?: DrawerPanel
   backrefs?: DrawerPanel
   discussion?: DrawerPanel
 }
@@ -582,11 +583,11 @@ export function useNames(
  * a panel that was waiting for something to be read is given again once it
  * has been — and taken away when the page goes.
  */
-export function useDrawerPanels({ backrefs, discussion }: DrawerOffer): void {
+export function useDrawerPanels({ outline, backrefs, discussion }: DrawerOffer): void {
   const { setOffer } = useSurface()
   // Given as a panel itself changes, and at no other time.
   useEffect(() => {
-    setOffer({ backrefs, discussion })
+    setOffer({ outline, backrefs, discussion })
     return () => setOffer(null)
-  }, [backrefs, discussion, setOffer])
+  }, [outline, backrefs, discussion, setOffer])
 }

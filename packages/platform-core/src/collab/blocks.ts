@@ -12,6 +12,7 @@
  * go still in it, and does not yet have the text proposed to be added.
  */
 import type { Mark, Node as PMNode, Schema } from '@tiptap/pm/model'
+import { parseCanonicalUri } from '../canonicalUri.js'
 import {
   isSafeDocLink,
   SUGGESTION_DELETE,
@@ -42,6 +43,7 @@ export interface MarkdownBlock {
     | 'taskList'
     | 'horizontalRule'
     | 'table'
+    | 'image'
   /** For a heading: how many `#` it was written with. */
   level?: number
   text: string
@@ -52,6 +54,9 @@ export interface MarkdownBlock {
   /** For a table: the cells of its first row, then of the rows after it. */
   head?: string[]
   rows?: string[][]
+  /** For an image: where in the drive it is, and its caption. */
+  uri?: string
+  caption?: string | null
 }
 
 // ---- The pieces of a line ---------------------------------------------------
@@ -78,6 +83,7 @@ type RichBlock =
     }
   | { t: 'hr' }
   | { t: 'table'; head: Inline[][]; rows: Inline[][][] }
+  | { t: 'image'; uri: string; alt: string; caption: string | null }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*(.*)$/
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
@@ -88,6 +94,7 @@ const NUMBERED = /^( {0,3})(\d{1,9})[.)]\s+(.*)$/
 const TASK = /^\[( |x|X)\]\s+(.*)$/
 const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 const TABLE_ROW = /^\s*\|.*\|\s*$/
+const IMAGE = /^ {0,3}!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)\s*$/
 const COMMENT = /^<!--/
 const BLANK = /^\s*$/
 
@@ -107,6 +114,11 @@ const cellsOf = (line: string): string[] => {
   }
   cells.push(cell.trim())
   return cells
+}
+
+const isDriveImageUri = (uri: string): boolean => {
+  const parsed = parseCanonicalUri(uri)
+  return parsed?.kind === 'object' && parsed.module === 'drive' && !parsed.anchor
 }
 
 // ---- The marks of a line -----------------------------------------------------
@@ -311,6 +323,18 @@ function readBlocks(lines: string[], depth = 0): RichBlock[] {
     if (COMMENT.test(line)) {
       endParagraph()
       while (index < lines.length && !lines[index]!.includes('-->')) index += 1
+      index += 1
+      continue
+    }
+    const image = IMAGE.exec(line)
+    if (image && isDriveImageUri(image[2] ?? '')) {
+      endParagraph()
+      out.push({
+        t: 'image',
+        alt: image[1] ?? '',
+        uri: image[2]!,
+        caption: image[3] ?? null,
+      })
       index += 1
       continue
     }
@@ -545,6 +569,15 @@ function nodesFromBlock(block: RichBlock, schema: Schema): PMNode[] {
       if (!rows.length) rows.push(row([], true))
       return [schema.nodes.table!.create(null, rows)]
     }
+    case 'image':
+      return [
+        schema.nodes.platformImage!.create({
+          drive_uri: block.uri,
+          alt: block.alt || null,
+          caption: block.caption,
+          width: null,
+        }),
+      ]
   }
 }
 
@@ -588,6 +621,8 @@ const plainBlock = (block: RichBlock): string => {
         ...block.head.map((cell) => plainInline(cell)),
         ...block.rows.map((row) => row.map((cell) => plainInline(cell)).join(' ')),
       ].join('\n')
+    case 'image':
+      return block.alt
   }
 }
 
@@ -624,6 +659,13 @@ const legacyBlock = (block: RichBlock): MarkdownBlock => {
         text: block.head.map((cell) => plainInline(cell)).join(' | '),
         head: block.head.map((cell) => plainInline(cell)),
         rows: block.rows.map((row) => row.map((cell) => plainInline(cell))),
+      }
+    case 'image':
+      return {
+        kind: 'image',
+        text: block.alt,
+        uri: block.uri,
+        caption: block.caption,
       }
   }
 }
@@ -835,6 +877,15 @@ export function markdownOfBlock(block: PMNode, policy: SuggestionPolicy = AS_IT_
       const columns = Number(rows[0]!.split('|').length) - 2
       rows.splice(1, 0, `| ${Array.from({ length: Math.max(1, columns) }, () => '---').join(' | ')} |`)
       return rows.join('\n')
+    }
+    case 'platformImage': {
+      const uri = String(block.attrs.drive_uri ?? '')
+      const alt = String(block.attrs.alt ?? '')
+      const caption =
+        typeof block.attrs.caption === 'string' && block.attrs.caption
+          ? ` "${block.attrs.caption.replaceAll('"', '\\"')}"`
+          : ''
+      return `![${alt.replaceAll(']', '\\]')}](${uri}${caption})`
     }
     default:
       return escapeBlockStart(inlineMarkdown(block, policy))

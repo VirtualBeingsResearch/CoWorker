@@ -160,7 +160,11 @@ export function PlatformShell({ page }: { page: ReactNode }) {
     session,
   } = useSurface()
   // Only the panels the page put there are tabs; the first of them is the one shown first.
-  const tabs = (['backrefs', 'discussion'] as const).filter((tab) => offer?.[tab])
+  const tabs = (
+    offer?.outline
+      ? (['outline', 'discussion', 'backrefs'] as const)
+      : (['backrefs', 'discussion'] as const)
+  ).filter((tab) => offer?.[tab])
   const shown = tabs.includes(drawer.tab) ? drawer.tab : tabs[0]
   const [switching, setSwitching] = useState(false)
   const [creating, setCreating] = useState<
@@ -457,7 +461,13 @@ export function PlatformShell({ page }: { page: ReactNode }) {
                     className={`pw-drawer-tab${shown === tab ? ' is-on' : ''}`}
                     onClick={() => showDrawer(tab)}
                   >
-                    {tab === 'backrefs' ? <BackrefMark /> : <Comment />}
+                    {tab === 'outline' ? (
+                      <List />
+                    ) : tab === 'backrefs' ? (
+                      <BackrefMark />
+                    ) : (
+                      <Comment />
+                    )}
                     {offer?.[tab]?.label}
                   </button>
                 ))}

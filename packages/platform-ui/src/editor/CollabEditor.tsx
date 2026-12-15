@@ -63,7 +63,9 @@ import type { PlatformClient } from '../client/client.js'
 import { bearerProtocol, PLATFORM_PROTOCOL } from '../client/protocol.js'
 import { safeHref } from '../models.js'
 import { tr } from '../strings.js'
+import { createImageCache, IMAGE_MIME_TYPES } from './imageCache.js'
 import { looksLikeMarkdown, sanitizePastedHtml } from './paste.js'
+import { platformImageExtension } from './platformImage.js'
 
 /** What a toolbar button asks of the document: change it through the editor's state, or say that it could not. */
 export type Command = (
@@ -183,6 +185,7 @@ export interface EditorHandle {
   openLink(): void
   /** What the cursor is in, for the controls that belong to one block. */
   context(): EditorContext
+  insertImage(uri: string, alt: string): void
   toggleTaskList(): void
   insertTable(): void
   insertHorizontalRule(): void
@@ -320,6 +323,8 @@ export async function openEditor(
     accountId: string
     /** Where a click on a canonical platform link goes. */
     onOpenLink?: (uri: string) => void
+    /** Asks the page to pick a picture to put in at the cursor. */
+    requestImage?: () => void
     report(report: EditorReport): void
   },
 ): Promise<EditorHandle> {
@@ -395,6 +400,23 @@ export async function openEditor(
       if (ours === 0 || unkept) return
       unkept = true
       say(state)
+    },
+  })
+  const imageCache = createImageCache(async (uri) => {
+    const parsed = parseCanonicalUri(uri)
+    if (!parsed || parsed.kind !== 'object' || parsed.module !== 'drive' || parsed.anchor)
+      return null
+    return own.fetchFile(parsed.space_id, parsed.object_id)
+  })
+  const imageExtension = platformImageExtension({
+    loadImage: imageCache.load,
+    releaseImage: imageCache.release,
+    labels: {
+      loading: tr('platform.ui.editor.imageLoading'),
+      locked: tr('platform.ui.editor.imageLocked'),
+      missing: tr('platform.ui.editor.imageMissing'),
+      failed: tr('platform.ui.editor.imageFailed'),
+      retry: tr('platform.ui.editor.imageRetry'),
     },
   })
   ydoc.on('update', (_update, origin) => {
@@ -486,6 +508,7 @@ export async function openEditor(
     'codeBlock',
     'table',
     'hr',
+    'image',
   ] as const
   let slashRange: SlashMatch | null = null
   let slashIds: string[] = []
@@ -527,7 +550,7 @@ export async function openEditor(
         sanitizePastedHtml(html, (href) => safeHref(href) !== null),
     },
     extensions: [
-      ...createPlatformDocSchemaExtensions(),
+      ...createPlatformDocSchemaExtensions({ imageExtension }),
       Placeholder.configure({ placeholder: () => tr('platform.ui.editor.placeholder') }),
       // Chinese punctuation is written as it is typed; the quote pairs are not replaced.
       Typography.configure({
@@ -643,7 +666,8 @@ export async function openEditor(
     const matches = SLASH_IDS.filter((id) => {
       const tool = toolById.get(id)
       if (!tool) return false
-      return !q || id.toLowerCase().includes(q) || tr(tool.label).toLowerCase().includes(q)
+      const label = `${tr(tool.label)} ${id === 'image' ? tr('platform.ui.editor.slashImage') : ''}`.toLowerCase()
+      return !q || id.toLowerCase().includes(q) || label.includes(q)
     })
     slashIds = [...matches]
     slashSelected = 0
@@ -664,7 +688,7 @@ export async function openEditor(
       item.setAttribute('aria-selected', 'false')
       item.appendChild(iconNode(id))
       const label = document.createElement('span')
-      label.textContent = tr(tool.label)
+      label.textContent = tr(id === 'image' ? 'platform.ui.editor.slashImage' : tool.label)
       item.appendChild(label)
       item.addEventListener('mousedown', (event) => event.preventDefault())
       item.addEventListener('click', () => applySlash(id))
@@ -683,6 +707,7 @@ export async function openEditor(
     if (tool.action === 'taskList') toggleTaskList()
     else if (tool.action === 'table') insertTable()
     else if (tool.action === 'hr') insertHorizontalRule()
+    else if (tool.action === 'image') options.requestImage?.()
     else runCommand(tool.command)
     editor.commands.focus()
   }
@@ -701,6 +726,17 @@ export async function openEditor(
 
   function insertHorizontalRule(): void {
     ;(editor.commands as unknown as { setHorizontalRule: () => boolean }).setHorizontalRule()
+  }
+
+  function insertImage(uri: string, alt: string): void {
+    ;(
+      editor.commands as unknown as {
+        insertContent: (content: unknown) => boolean
+      }
+    ).insertContent({
+      type: 'platformImage',
+      attrs: { drive_uri: uri, alt: alt || null, caption: null, width: null },
+    })
   }
 
   function tableAction(action: TableAction): void {
@@ -938,6 +974,7 @@ export async function openEditor(
       openLinkEditor()
     },
     context: contextOf,
+    insertImage,
     toggleTaskList,
     insertTable,
     insertHorizontalRule,
@@ -955,6 +992,7 @@ export async function openEditor(
       provider.setAwarenessField('user', null)
       provider.destroy()
       editor.destroy()
+      imageCache.clear()
       bubble.remove()
       linkBox.remove()
       slashMenu.remove()
@@ -983,7 +1021,7 @@ export interface Tool {
   /** Whether the button says whether the selection is already in this format. */
   toggle: boolean
   /** What the button opens instead of running a command of its own. */
-  action?: 'link' | 'taskList' | 'table' | 'hr'
+  action?: 'link' | 'taskList' | 'table' | 'hr' | 'image'
 }
 
 /** The toolbar's buttons, each one a thing ProseMirror knows how to do. */
@@ -1096,6 +1134,13 @@ export const TOOLS: Tool[] = [
     toggle: false,
     action: 'hr',
   },
+  {
+    id: 'image',
+    label: 'platform.ui.editor.image',
+    command: () => false,
+    toggle: false,
+    action: 'image',
+  },
 ]
 
 const toolById = new Map(TOOLS.map((tool) => [tool.id, tool]))
@@ -1106,6 +1151,7 @@ const TOOL_GROUPS: readonly (readonly string[])[] = [
   ['bold', 'italic', 'strike', 'code', 'link'],
   ['bullet', 'ordered', 'taskList', 'quote', 'codeBlock'],
   ['table', 'hr'],
+  ['image'],
 ]
 
 const TABLE_ACTIONS: readonly { id: TableAction; label: string }[] = [
@@ -1147,6 +1193,7 @@ const TOOL_ICON_PATHS: Readonly<Record<string, readonly string[]>> = {
   ],
   table: ['M4 5h16v14H4z', 'M4 10h16', 'M4 15h16', 'M10 5v14'],
   hr: ['M4 12h16'],
+  image: ['M4 5h16v14H4z', 'M8 15l3-3 2 2 2-2 3 3', 'M8.5 9h.01'],
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
   undo: ['M9 7L4 12l5 5', 'M4 12h10a5 5 0 015 5'],
   redo: ['M15 7l5 5-5 5', 'M20 12H10a5 5 0 00-5 5'],
@@ -1219,6 +1266,7 @@ export function CollabEditor({
   variant = 'document',
   onReady,
   onOpenLink,
+  onUploadImage,
   onReport,
 }: {
   client: Platform
@@ -1232,9 +1280,12 @@ export function CollabEditor({
   onReady?: (handle: EditorHandle | null) => void
   /** Where a click on a canonical platform link goes. */
   onOpenLink?: (uri: string) => void
+  /** Puts a picked picture in the Space's drive and says where it is. */
+  onUploadImage?: (file: File) => Promise<{ uri: string; alt?: string } | null>
   onReport?: (report: EditorReport) => void
 }) {
   const holder = useRef<HTMLDivElement>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
   const editor = useRef<EditorHandle | null>(null)
   const [opened, setOpened] = useState(false)
   const [state, setState] = useState<EditorStateKind>('connecting')
@@ -1243,6 +1294,7 @@ export function CollabEditor({
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
   const [schemaUpgrade, setSchemaUpgrade] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
   const [context, setContext] = useState<EditorContext>({
     inCodeBlock: false,
     language: null,
@@ -1273,6 +1325,7 @@ export function CollabEditor({
       name,
       accountId,
       onOpenLink: (uri) => openLink.current?.(uri),
+      requestImage: () => imageInput.current?.click(),
       report: (found) => {
         if (!live) return
         setState(found.state)
@@ -1325,6 +1378,30 @@ export function CollabEditor({
     return unsubscribe
   }, [opened, refresh])
 
+  const pickImage = (files: FileList | null): void => {
+    const file = files?.[0]
+    if (!file) return
+    setUploadError(null)
+    if (!IMAGE_MIME_TYPES.has(file.type.toLowerCase())) {
+      setUploadError(tr('platform.ui.editor.imageType'))
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadError(tr('platform.ui.editor.imageTooLarge'))
+      return
+    }
+    if (!onUploadImage) return
+    void onUploadImage(file)
+      .then((uploaded) => {
+        if (uploaded)
+          editor.current?.insertImage(
+            uploaded.uri,
+            uploaded.alt ?? file.name.replace(/\.[^.]+$/, ''),
+          )
+      })
+      .catch(() => setUploadError(tr('platform.ui.common.notDone')))
+  }
+
   return (
     <div
       className={`pw-editor pw-editor-${variant}`}
@@ -1368,6 +1445,7 @@ export function CollabEditor({
                       else if (tool.action === 'taskList') editor.current?.toggleTaskList()
                       else if (tool.action === 'table') editor.current?.insertTable()
                       else if (tool.action === 'hr') editor.current?.insertHorizontalRule()
+                      else if (tool.action === 'image') imageInput.current?.click()
                       else editor.current?.run(tool.command)
                     }}
                   >
@@ -1453,7 +1531,26 @@ export function CollabEditor({
           )}
         </div>
       )}
+      {editable && (
+        <input
+          ref={imageInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="pw-visually-hidden"
+          data-pw-image-input
+          aria-label={tr('platform.ui.editor.image')}
+          onChange={(event) => {
+            pickImage(event.target.files)
+            event.target.value = ''
+          }}
+        />
+      )}
       <div className="pw-editor-page" ref={holder} />
+      {uploadError && (
+        <p className="pw-editor-upload-error" role="alert">
+          {uploadError}
+        </p>
+      )}
       {unsaved && (
         <p className="pw-editor-unsaved" role="status">
           {tr('platform.ui.editor.unsaved')}

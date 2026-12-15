@@ -366,6 +366,19 @@ export function WorkItem({ uri }: { uri: string }) {
               accountId={me.account.account_id}
               variant="embedded"
               onOpenLink={(target) => follow(target)}
+              onUploadImage={async (file) => {
+                const uploaded = await client.upload(
+                  spaceId,
+                  { name: file.name, parent_id: null, type: file.type },
+                  file,
+                )
+                return {
+                  uri:
+                    (uploaded.node as { uri?: string }).uri ??
+                    `obj:drive:${spaceId}:${uploaded.node.node_id}`,
+                  alt: file.name.replace(/\.[^.]+$/, ''),
+                }
+              }}
             />
           ) : (
             <p className="pw-muted">{tr('platform.ui.work.noBody')}</p>

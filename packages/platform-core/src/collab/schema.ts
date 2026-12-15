@@ -14,7 +14,15 @@
  *    `suggestion_delete` is proposed to go. A suggestion is its id, and the
  *    marks that carry it are the only place its text is kept.
  */
-import { Extension, Mark, getSchema, type Attributes, type Extensions } from '@tiptap/core'
+import {
+  Extension,
+  Mark,
+  Node,
+  getSchema,
+  mergeAttributes,
+  type Attributes,
+  type Extensions,
+} from '@tiptap/core'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import Link from '@tiptap/extension-link'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
@@ -30,7 +38,7 @@ import { ulid } from '../ids.js'
 import { parseCanonicalUri } from '../canonicalUri.js'
 
 /** The highest document schema this build reads and writes. */
-export const DOC_SCHEMA_VERSION = 3
+export const DOC_SCHEMA_VERSION = 4
 /** The handshake parameter a client states the schema it can read with. */
 export const SCHEMA_VERSION_PARAM = 'doc_schema_version'
 /** The close code, reason and stateless message a client too old for the document is told with. */
@@ -97,6 +105,7 @@ export const BLOCK_TYPES = [
   'horizontalRule',
   'taskList',
   'table',
+  'platformImage',
 ] as const
 export type BlockType = (typeof BLOCK_TYPES)[number]
 
@@ -187,6 +196,57 @@ const suggestionAttributes = {
 export const SUGGESTION_INSERT = 'suggestion_insert'
 export const SUGGESTION_DELETE = 'suggestion_delete'
 
+/** The kinds of image a document may hold. */
+export const IMAGE_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+] as const
+
+export type ImageLoadResult =
+  | { status: 'ok'; url: string }
+  | { status: 'forbidden' }
+  | { status: 'missing' }
+  | { status: 'failed' }
+
+export interface PlatformDocSchemaOptions {
+  /** The editor's image extension, which adds the node view the page draws; the schema is the same. */
+  imageExtension?: Extensions[number]
+}
+
+/**
+ * A picture in a document, pointing at a file in the Space's drive. It is
+ * never loaded by its address: its node view asks the page to fetch the bytes
+ * as the account, and draws the blob URL it gets back, or a lock when the
+ * account may not see it.
+ */
+export const PlatformImage = Node.create({
+  name: 'platformImage',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: false,
+
+  addAttributes() {
+    return {
+      drive_uri: { default: null },
+      alt: { default: null },
+      caption: { default: null },
+      width: { default: null },
+    }
+  },
+
+  parseHTML() {
+    return [{ tag: 'figure[data-platform-image]' }]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['figure', mergeAttributes({ 'data-platform-image': '' }, HTMLAttributes)]
+  },
+
+})
+
 /**
  * How an editor draws a suggestion: as a span named for what its words are
  * proposed to do, and styled by the page. It is said as a description and not
@@ -238,7 +298,9 @@ export const CODE_BLOCK_LANGUAGES: readonly string[] = lowlight.listLanguages()
  * schema are turned off here until the schema version that introduces them
  * is enabled. List keymap only adds keyboard behavior, and is kept.
  */
-export function createPlatformDocSchemaExtensions(): Extensions {
+export function createPlatformDocSchemaExtensions(
+  options: PlatformDocSchemaOptions = {},
+): Extensions {
   return [
     StarterKit.configure({
       undoRedo: false,
@@ -265,6 +327,7 @@ export function createPlatformDocSchemaExtensions(): Extensions {
     TableHeader,
     TableCell,
     CodeBlockLowlight.configure({ lowlight }),
+    options.imageExtension ?? PlatformImage,
     BlockIdExtension,
     SuggestionInsertMark,
     SuggestionDeleteMark,

@@ -161,6 +161,29 @@
         }
       },
       "defining": true
+    },
+    "platformImage": {
+      "group": "block",
+      "atom": true,
+      "attrs": {
+        "block_id": {
+          "default": null
+        },
+        "drive_uri": {
+          "default": null
+        },
+        "alt": {
+          "default": null
+        },
+        "caption": {
+          "default": null
+        },
+        "width": {
+          "default": null
+        }
+      },
+      "draggable": false,
+      "selectable": true
     }
   },
   "marks": {

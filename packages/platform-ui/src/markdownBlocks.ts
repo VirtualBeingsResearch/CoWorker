@@ -11,6 +11,7 @@
  *
  * What is not read as a structure is shown as the words it was written with.
  */
+import { parseCanonicalUri } from '@coworker/platform-core/canonical-uri'
 
 export type Inline =
   // `literal` is set for a letter a backslash took the mark off: it is never read as a mark.
@@ -19,7 +20,7 @@ export type Inline =
   | { t: 'strong'; in: Inline[] }
   | { t: 'em'; in: Inline[] }
   | { t: 'del'; in: Inline[] }
-  | { t: 'link'; href: string; in: Inline[] }
+  | { t: 'link'; href: string; in: Inline[]; driveUri?: string }
   | { t: 'break' }
 
 export type Block =
@@ -255,9 +256,13 @@ const CODE = /`+/
 const ESCAPE = /\\([\\`*_{}[\]()#+\-.!~|>])/
 // A link's words hold no bracket of their own: what is read is read once, however long the line.
 const LINK =
-  /!?\[(?:[^[\]\\]|\\.)*\]\(\s*(<[^>\s]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/
+  /!?\[(?:[^[\]\\]|\\.)*\]\(\s*(<[^>\s]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/
 // An address written as it is. It ends before what is written after it, and before the marks around it.
 const BARE = /https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]*_~]/
+const isDriveImageUri = (uri: string): boolean => {
+  const parsed = parseCanonicalUri(uri)
+  return parsed?.kind === 'object' && parsed.module === 'drive' && !parsed.anchor
+}
 
 /**
  * Reads a run of prose into its marks, wherever in the line each is. `links`
@@ -317,8 +322,13 @@ export function inlineOf(text: string, links = true): Inline[] {
           .replace(/^<|>$/g, '')
           .split(/\s+/)[0] ?? ''
       flush()
-      // A picture is its words: a page of the interface loads nothing from anywhere but its own host.
-      out.push({ t: 'link', href: image ? '' : href, in: inlineOf(label, false) })
+      // A picture is its words, and a drive picture keeps the address of its file for a controlled chip.
+      out.push({
+        t: 'link',
+        href: image ? '' : href,
+        in: inlineOf(label, false),
+        ...(image && isDriveImageUri(href) ? { driveUri: href } : {}),
+      })
       rest = rest.slice(whole.length)
       continue
     }

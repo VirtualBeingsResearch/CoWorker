@@ -198,6 +198,12 @@ function InlineView({ piece }: { piece: Inline }): ReactNode {
     case 'del':
       return <del>{prose(piece.in)}</del>
     case 'link': {
+      if (piece.driveUri)
+        return (
+          <span className="pw-md-image-chip" data-pw-drive-image={piece.driveUri}>
+            {prose(piece.in)}
+          </span>
+        )
       const href = safeHref(piece.href)
       // Not a link a page may follow: shown as its words, and marked so that a test can find it.
       if (!href)

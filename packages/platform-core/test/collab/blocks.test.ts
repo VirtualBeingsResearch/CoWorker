@@ -104,4 +104,19 @@ describe('Markdown and blocks', () => {
     expect(paragraph!.child(0).marks).toEqual([])
     expect(paragraph!.textContent).toBe('点我')
   })
+
+  it('reads and writes a drive image as a platform image block', () => {
+    const markdown = '![一张图](obj:drive:spc_1:n_1 "图注")'
+    const [image] = blocksFromMarkdown(markdown, schema)
+    expect(image!.type.name).toBe('platformImage')
+    expect(image!.attrs).toMatchObject({
+      drive_uri: 'obj:drive:spc_1:n_1',
+      alt: '一张图',
+      caption: '图注',
+    })
+    expect(markdownOfBlock(image!)).toBe(markdown)
+    // An address outside the drive is not an image of the platform.
+    const [paragraph] = blocksFromMarkdown('![x](https://example.test/a.png)', schema)
+    expect(paragraph!.type.name).toBe('paragraph')
+  })
 })

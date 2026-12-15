@@ -21,6 +21,7 @@ import { ShareDialog } from '../ui/dialogs.js'
 import { Discussion } from '../ui/discussion.js'
 import { Markdown, type Deciding } from '../ui/Markdown.js'
 import { HostMark, PageHead, useFollow } from '../ui/shell.js'
+import { DocOutline } from '../ui/outline.js'
 import { NONE, useDrawerPanels, useLoad, useSurface } from '../ui/surface.js'
 import { CollabEditor } from '../editor/CollabEditor.js'
 import { DocTitle } from '../editor/DocTitle.js'
@@ -37,7 +38,7 @@ const cardsText = (blocks: ReturnType<typeof blocksOf>): string =>
     .join('\n\n')
 
 export function Doc({ uri }: { uri: string }) {
-  const { client, space, me, go } = useSurface()
+  const { client, space, me, go, showDrawer } = useSurface()
   const follow = useFollow()
   const spaceId = space?.space_id ?? ''
   const doc = useLoad(spaceId, `doc:${uri}`, () => client.run<ProjectionView>(uri, 'doc.read'))
@@ -137,6 +138,10 @@ export function Doc({ uri }: { uri: string }) {
   useDrawerPanels(
     useMemo(
       () => ({
+        outline: {
+          label: tr('platform.ui.doc.outline'),
+          body: <DocOutline />,
+        },
         backrefs: {
           label: tr('platform.ui.drawer.backrefs', { n: incoming.length }),
           body: (
@@ -147,7 +152,7 @@ export function Doc({ uri }: { uri: string }) {
           ),
         },
         discussion: {
-          label: tr('platform.ui.work.discussionTab'),
+          label: tr('platform.ui.doc.discussionTab'),
           body: discussion,
         },
       }),
@@ -173,6 +178,9 @@ export function Doc({ uri }: { uri: string }) {
             <span className="pw-head-host">
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
+            <Button small data-pw-outline onClick={() => showDrawer('outline')}>
+              {tr('platform.ui.doc.outline')}
+            </Button>
             {said && said.frontmatter.open_suggestions ? (
               <span className="pw-head-optional">
                 <Chip tone="warn">
@@ -244,6 +252,19 @@ export function Doc({ uri }: { uri: string }) {
               body.current = handle
             }}
             onOpenLink={(target) => follow(target)}
+            onUploadImage={async (file) => {
+              const uploaded = await client.upload(
+                spaceId,
+                { name: file.name, parent_id: null, type: file.type },
+                file,
+              )
+              return {
+                uri:
+                  (uploaded.node as { uri?: string }).uri ??
+                  `obj:drive:${spaceId}:${uploaded.node.node_id}`,
+                alt: file.name.replace(/\.[^.]+$/, ''),
+              }
+            }}
           />
           {suggestOnly && (
             <form

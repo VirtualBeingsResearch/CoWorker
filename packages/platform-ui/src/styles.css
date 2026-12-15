@@ -2302,6 +2302,99 @@
   background: color-mix(in srgb, var(--cw-alias-amber) 18%, var(--cw-alias-panel));
   font-size: var(--cw-text-sm);
 }
+.pw-editor-upload-error {
+  margin: 0;
+  color: var(--cw-alias-danger);
+  font-size: var(--cw-text-sm);
+}
+.pw-image-node {
+  margin: 0 0 16px;
+}
+.pw-image-frame {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  overflow: hidden;
+  border: var(--cw-hairline-width) solid var(--pw-rule);
+  border-radius: 8px;
+  background: var(--cw-alias-field);
+}
+.pw-image-frame[data-state='ok'] {
+  display: block;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+.pw-image-frame img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 8px;
+}
+.pw-image-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+}
+.pw-image-retry {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--cw-alias-panel);
+  color: var(--cw-alias-text);
+  font-size: var(--cw-text-sm);
+}
+.pw-image-caption {
+  margin-top: 6px;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.pw-outline {
+  display: grid;
+  gap: 2px;
+}
+.pw-outline-item {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+  text-align: left;
+}
+.pw-outline-item:hover {
+  background: var(--cw-alias-field);
+  color: var(--cw-alias-text);
+}
+.pw-outline-item.is-on {
+  background: var(--cw-alias-selected);
+  color: var(--cw-alias-text);
+}
+.pw-outline-2 {
+  padding-left: 18px;
+}
+.pw-outline-3 {
+  padding-left: 32px;
+}
+.pw-outline-empty {
+  margin: 0;
+  font-size: var(--cw-text-sm);
+}
+.pw-md-image-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: var(--cw-hairline-width) solid var(--pw-rule);
+  border-radius: 6px;
+  background: var(--cw-alias-field);
+  font-size: 0.95em;
+}
 .pw-editor-page {
   padding: 0 0 40px;
   min-width: 0;
