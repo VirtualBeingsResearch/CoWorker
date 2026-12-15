@@ -2177,9 +2177,9 @@
   white-space: nowrap;
 }
 .pw-code-language {
-  height: 28px;
-  max-width: 140px;
-  padding: 0 6px;
+  height: 26px;
+  max-width: 112px;
+  padding: 0 5px;
   border: var(--cw-hairline-width) solid var(--pw-rule);
   border-radius: 6px;
   background: var(--cw-alias-field);
@@ -2188,21 +2188,23 @@
 }
 .pw-code-block {
   position: relative;
+  margin: 0 0 14px;
 }
 .pw-code-block-head {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 7px;
+  right: 7px;
   z-index: 2;
   display: flex;
   align-items: center;
   gap: 4px;
 }
-.pw-code-block pre {
-  padding-top: 42px;
+.pw .ProseMirror .pw-code-block pre {
+  margin: 0;
+  padding-top: 40px;
 }
 .pw-code-copy {
-  height: 28px;
+  height: 26px;
   padding: 0 8px;
   border: var(--cw-hairline-width) solid var(--pw-rule);
   border-radius: 6px;
