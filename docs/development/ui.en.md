@@ -17,6 +17,14 @@
 - **Treat an irreducible page as a design smell**: when a page cannot be composed from standard primitives and patterns without hand-rolled controls or bespoke CSS, review and simplify the interaction design into a shared pattern first rather than accumulating one-off styles or duplicate primitives in the host shell. The target steady state for host shells is near-zero private component CSS and zero hand-rolled base controls.
 - **Styling and runtime surface**: shared components and pages use CSS Modules and `--cw-*` semantic tokens, with `web.css` and `dsh-host.css` exposing the exact same set of semantic aliases. Host entries mount `PortalProvider`, `ToastProvider`, and input-modality wiring uniformly without per-surface control forks or custom portal containers.
 
+## Interaction contracts
+
+- **Feedback tiers**: transient success uses `Toast`; actionable validation or submission errors render inline next to the control or form without discarding user input; page-level failures render a status card with a retry action.
+- **High-risk confirmations**: irreversible actions go through the shared confirmation dialog — Cancel receives initial focus, and both submit actions and `Esc` are locked while pending.
+- **Async state distinction**: distinguish initial load, background refresh (no blank flash), true empty state (with a primary action), and empty filter results (with a clear-filters action).
+- **Keyboard, focus, and IME**: shortcuts such as `Enter` and `Esc` pass through the IME composition guard; dismissible or cancellable interactions respond to `Esc` (with each active component deciding its own dismiss granularity) and restore focus to the trigger on dismiss.
+- **Dirty state and drafts**: unsaved form edits are owned by the shared save bar (preserving the draft on failure), and text drafts stay isolated per target.
+
 ## Component showcase
 
 `npm --prefix web run demo` starts the dev server and opens `http://localhost:5173/ui.html`, displaying `@coworker/ui` L1 exports with toggles for Web/DSH themes, light/dark modes, and Chinese/English. The showcase is development-only and excluded from `vite build`.
