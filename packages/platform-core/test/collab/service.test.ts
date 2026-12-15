@@ -673,6 +673,27 @@ describe('a discussion anchor', () => {
     expect(await h.docs.passage(doc.doc_id, onThird)).toBeNull()
     expect(await h.docs.passage(doc.doc_id, null)).toBeNull()
   })
+
+  it('hangs a block with no words by its block alone, and becomes an orphan when the block goes', async () => {
+    const doc = await make(h, '第一段。\n\n---\n\n第三段。')
+    const [, rule] = await idsOf(h, doc.doc_id)
+    const anchor = await h.docs.anchor(doc.doc_id, { block_id: rule })
+    expect(anchor).toEqual({
+      block_id: rule,
+      quote_text: null,
+      yjs_rel_start_b64: null,
+      yjs_rel_end_b64: null,
+    })
+    expect(await h.docs.passage(doc.doc_id, anchor)).toEqual({
+      block_id: rule,
+      from: null,
+      to: null,
+    })
+    await h.docs.patch(actor(AGENT), doc.doc_id, {
+      ops: [{ op: 'delete', block_id: rule }],
+    })
+    expect(await h.docs.passage(doc.doc_id, anchor)).toBeNull()
+  })
 })
 
 describe('accepting a suggestion through a proposal', () => {

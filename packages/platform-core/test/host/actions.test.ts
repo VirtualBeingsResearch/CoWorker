@@ -622,6 +622,41 @@ describe('a document', () => {
     expect(closed['status']).toBe('resolved')
   })
 
+  it('anchors a comment to a passage and says where that passage is now', async () => {
+    const page = await make('First paragraph.\n\nSecond paragraph.')
+    const uri = String(page['uri'])
+    const read = await run(OTHER, uri, 'doc.read')
+    const firstBlock = blockId(read['body_markdown'])
+    const made = await run(OTHER, uri, 'doc.comment', {
+      text: 'A note on the opening words.',
+      anchor: { block_id: firstBlock, quote_text: 'First' },
+    })
+    expect(field(recordOf(made['thread']), 'anchor')).toMatchObject({
+      block_id: firstBlock,
+      quote_text: 'First',
+    })
+    const talked = listOf((await run(AGENT2, uri, 'doc.comments'))['threads'])
+    expect(field(talked[0], 'anchor')).toMatchObject({
+      block_id: firstBlock,
+      quote_text: 'First',
+    })
+    expect(field(talked[0], 'passage')).toMatchObject({
+      block_id: firstBlock,
+      from: 0,
+      to: 5,
+      status: 'attached',
+    })
+    // A block that is not there is refused before anything is said.
+    expect(
+      await codeOf(() =>
+        run(OTHER, uri, 'doc.comment', {
+          text: 'Lost.',
+          anchor: { block_id: 'blk_01HZX0GONE000000000000000' },
+        }),
+      ),
+    ).toBe('block_or_version_conflict')
+  })
+
   it('is linked from what names it, and from what it names', async () => {
     const uri = String((await make())['uri'])
     await run(NICK, `space:${SPACE}`, 'space.project.create', { project_key: 'core', name: 'Core' })

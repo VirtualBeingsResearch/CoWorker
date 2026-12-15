@@ -264,9 +264,26 @@ export interface ThreadView {
     status: 'open' | 'resolved'
     created_by: string
     created_at: string
-    anchor?: { block_id: string | null; quote_text: string | null } | null
+    anchor?: ThreadAnchorView | null
   }
   comments: CommentView[]
+  /** The anchor as the host keeps it, and where it falls in the document now. */
+  anchor?: ThreadAnchorView | null
+  passage?: ThreadPassageView | null
+}
+
+export interface ThreadAnchorView {
+  block_id: string | null
+  quote_text: string | null
+  yjs_rel_start_b64: string | null
+  yjs_rel_end_b64: string | null
+}
+
+export interface ThreadPassageView {
+  block_id: string
+  from: number | null
+  to: number | null
+  status: 'attached' | 'block_only' | 'orphaned'
 }
 
 export interface EdgeView {

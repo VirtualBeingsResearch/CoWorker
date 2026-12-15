@@ -23,13 +23,16 @@ const agoWords = () => ({
 export function Thread({
   thread,
   nameOf,
+  onAnchor,
   children,
 }: {
   thread: ThreadView
   nameOf: (id: string) => string
+  onAnchor?: (thread: ThreadView) => void
   children?: ReactNode
 }) {
   const said = thread.comments.filter((comment) => !comment.deleted_at)
+  const anchor = thread.anchor ?? thread.thread.anchor
   if (said.length === 0) return null
   return (
     <li
@@ -37,6 +40,27 @@ export function Thread({
       data-pw-thread={thread.thread.thread_id}
       data-pw-thread-status={thread.thread.status}
     >
+      {anchor && (
+        <div className="pw-thread-anchor-row">
+          {thread.passage?.status === 'orphaned' ? (
+            <span className="pw-thread-orphan" data-pw-thread-orphaned>
+              {tr('platform.ui.discussion.orphaned')}
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="pw-thread-anchor"
+              data-pw-thread-anchor
+              onClick={() => onAnchor?.(thread)}
+            >
+              {anchor.quote_text ?? tr('platform.ui.discussion.blockAnchor')}
+            </button>
+          )}
+          {thread.passage?.status === 'block_only' && anchor.quote_text && (
+            <span className="pw-muted">{tr('platform.ui.discussion.blockAnchor')}</span>
+          )}
+        </div>
+      )}
       {said.map((comment: CommentView) => (
         <article
           key={comment.comment_id}
@@ -64,18 +88,27 @@ export function Thread({
 export function Discussion({
   uri,
   load,
+  threads: given,
   say,
   resolve,
+  onAnchor,
 }: {
   uri: string
   load: () => Promise<{ threads: ThreadView[] }>
+  /** The threads when the page already read them; the load is a fallback. */
+  threads?: ThreadView[]
   /** Says something in a new thread. Absent when the account may only read. */
   say?: (text: string) => Promise<unknown>
   resolve?: (threadId: string) => Promise<unknown>
+  /** A thread was chosen in the list. */
+  onAnchor?: (thread: ThreadView) => void
 }) {
   const { space } = useSurface()
   const threads = useLoad(space?.space_id ?? '', `comments:${uri}`, load)
-  const said = useMemo(() => (threads.status === 'ready' ? threads.data.threads : []), [threads])
+  const said = useMemo(
+    () => given ?? (threads.status === 'ready' ? threads.data.threads : []),
+    [given, threads],
+  )
   const name = useNames(
     space?.space_id,
     said.flatMap((thread) => thread.comments.map((comment) => comment.author_id)),
@@ -102,7 +135,12 @@ export function Discussion({
       )}
       <ul className="pw-threads">
         {said.map((thread) => (
-          <Thread key={thread.thread.thread_id} thread={thread} nameOf={name}>
+          <Thread
+            key={thread.thread.thread_id}
+            thread={thread}
+            nameOf={name}
+            onAnchor={onAnchor}
+          >
             {resolve && thread.thread.status === 'open' && (
               <button
                 type="button"

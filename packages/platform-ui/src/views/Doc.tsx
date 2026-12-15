@@ -46,6 +46,11 @@ export function Doc({ uri }: { uri: string }) {
   const links = useLoad(spaceId, `links:${uri}`, () =>
     client.run<{ edges: EdgeView[]; external: unknown[] }>(uri, 'doc.links'),
   )
+  const comments = useLoad(spaceId, `comments:${uri}`, () =>
+    client.run<{ threads: ThreadView[] }>(uri, 'doc.comments'),
+  )
+  const threadList = comments.status === 'ready' ? comments.data.threads : undefined
+  const refreshComments = comments.again
   const open = useLoad(spaceId, `suggestions:${uri}`, () =>
     client.run<{ suggestions: SuggestionView[] }>(uri, 'doc.suggestion.list', { status: 'open' }),
   )
@@ -54,7 +59,16 @@ export function Doc({ uri }: { uri: string }) {
   const [where, setWhere] = useState<'end' | 'start'>('end')
   const [failure, setFailure] = useState<string | null>(null)
   const [sharing, setSharing] = useState(false)
-  const body = useRef<null | { focusStart(): void }>(null)
+  const body = useRef<null | {
+    focusStart(): void
+    focusAnchor?(blockId: string, from: number | null, to: number | null): void
+  }>(null)
+  const pendingAnchor = useRef<{
+    block_id: string
+    from?: number
+    to?: number
+    quote_text?: string
+  } | null>(null)
   const can = (action: string): boolean =>
     help.status === 'ready' && help.data.actions.some((one) => one.name === action)
   const editable = can('doc.patch_blocks')
@@ -124,7 +138,26 @@ export function Doc({ uri }: { uri: string }) {
       <Discussion
         uri={uri}
         load={() => client.run<{ threads: ThreadView[] }>(uri, 'doc.comments')}
-        say={canComment ? (text) => client.run(uri, 'doc.comment', { text }) : undefined}
+        threads={threadList}
+        say={
+          canComment
+            ? async (text) => {
+                const anchor = pendingAnchor.current
+                pendingAnchor.current = null
+                const sent = await client.run(uri, 'doc.comment', {
+                  text,
+                  ...(anchor ? { anchor } : {}),
+                })
+                refreshComments()
+                return sent
+              }
+            : undefined
+        }
+        onAnchor={(thread) => {
+          const passage = thread.passage
+          if (passage && passage.status !== 'orphaned')
+            body.current?.focusAnchor?.(passage.block_id, passage.from, passage.to)
+        }}
         resolve={
           canResolve
             ? (threadId) => client.run(uri, 'doc.comment.resolve', { thread_id: threadId })
@@ -132,7 +165,7 @@ export function Doc({ uri }: { uri: string }) {
         }
       />
     ),
-    [uri, client, canComment, canResolve],
+    [uri, client, canComment, canResolve, threadList, refreshComments],
   )
 
   useDrawerPanels(
@@ -265,6 +298,15 @@ export function Doc({ uri }: { uri: string }) {
                 alt: file.name.replace(/\.[^.]+$/, ''),
               }
             }}
+            onComment={
+              canComment
+                ? (anchor) => {
+                    pendingAnchor.current = anchor
+                    showDrawer('discussion')
+                  }
+                : undefined
+            }
+            comments={threadList}
           />
           {suggestOnly && (
             <form

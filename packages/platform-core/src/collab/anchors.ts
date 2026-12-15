@@ -143,6 +143,15 @@ export function anchorOf(edit: Editor, passage: Passage): ThreadAnchor {
     throw new PlatformError('block_or_version_conflict', {
       details: { block_id: passage.block_id },
     })
+  // A block with no words (a divider, a picture) hangs by its block alone:
+  // there is no text position to keep, and no neighbour's words to mistake it for.
+  if (!textblocksOf(block.node).length)
+    return {
+      block_id: passage.block_id,
+      quote_text: null,
+      yjs_rel_start_b64: null,
+      yjs_rel_end_b64: null,
+    }
   const words = wordsOf(block.node)
   const whole = (value: number | undefined): value is number =>
     value !== undefined && Number.isInteger(value) && value >= 0

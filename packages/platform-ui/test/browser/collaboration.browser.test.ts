@@ -860,6 +860,31 @@ describeBrowser(
       await watching(figure.locator('img')).toHaveAttribute('alt', 'tiny')
     }, 90_000)
 
+    it('anchors a comment to a selection, highlights it and moves the highlight with the words', async () => {
+      const uri = await freshDoc('批注', '第一段文字。\n\n第二段文字。')
+      const page = await open(host().owner, hashOf.doc(space(), idOf(uri)))
+      await settle(page, 'doc')
+      await live(page)
+      const paragraph = page.locator('.ProseMirror p').first()
+      await paragraph.click({ position: { x: 4, y: 10 } })
+      for (let at = 0; at < 3; at += 1) await page.keyboard.press('Shift+ArrowRight')
+      await watching(page.locator('[data-pw-annotate]')).toBeVisible()
+      await page.locator('[data-pw-annotate]').click()
+      const drawer = page.locator('.pw-discussion textarea')
+      await watching(drawer).toBeVisible()
+      await drawer.fill('这里需要补充。')
+      await page.locator('.pw-discussion [data-pw-comment-send]').click()
+      await watching(page.locator('.pw-comment-anchor')).toHaveCount(1)
+      await watching(page.locator('.pw-comment-anchor')).toContainText('第一段')
+      await watching(page.locator('[data-pw-thread-anchor]')).toContainText('第一段')
+
+      await paragraph.click()
+      await page.keyboard.press('Control+Home')
+      await page.keyboard.type('开头')
+      await watching(paragraph).toContainText('开头第一段文字。')
+      await watching(page.locator('.pw-comment-anchor')).toContainText('第一段')
+    }, 90_000)
+
     it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {
       const uri = await freshDoc('只能建议的页面', '原来的那一句。')
       // Whatever the member may do in the Space at large, here they may no more than suggest.

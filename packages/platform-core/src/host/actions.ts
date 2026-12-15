@@ -54,6 +54,7 @@ import type {
   DriveNodeRecord,
   ProposalAction,
   ProposalStatus,
+  ThreadAnchor,
   WorkItemRecord,
 } from '../storage/index.js'
 import { ENABLE_PLATFORM, enablePlatformFor, platformIsOn, platformOff } from './enablePlatform.js'
@@ -916,13 +917,45 @@ async function commentOn(
   actor: ActorContext,
   target: CanonicalUri,
   body: string,
+  anchor?: ThreadAnchor | null,
 ) {
   const uri = formatCanonicalUri(target)
   const thread = await scope.kernel.threads.open(actor, {
     space_id: target.space_id,
     object_uri: uri,
+    ...(anchor ? { anchor } : {}),
   })
   return { thread, comment: await scope.kernel.threads.comment(actor, thread.thread_id, body) }
+}
+
+/** A document's discussions, with the anchor as kept and where it falls in the document now. */
+async function docDiscussions(
+  scope: ActionScope,
+  actor: ActorContext,
+  target: ObjectUri,
+) {
+  const uri = formatCanonicalUri(target)
+  const threads = await scope.kernel.threads.listThreads(actor, uri)
+  return {
+    threads: await Promise.all(
+      threads.map(async (thread) => {
+        const found = await scope.modules.doc.docs.passage(target.object_id, thread.anchor)
+        return {
+          thread,
+          comments: await scope.kernel.threads.listComments(actor, thread.thread_id),
+          anchor: thread.anchor,
+          passage: thread.anchor
+            ? {
+                block_id: thread.anchor.block_id,
+                from: found?.from ?? null,
+                to: found?.to ?? null,
+                status: !found ? 'orphaned' : found.from === null ? 'block_only' : 'attached',
+              }
+            : null,
+        }
+      }),
+    ),
+  }
 }
 
 /** The discussions on an object, each with what was said in it. */
@@ -1476,8 +1509,30 @@ export function platformActions(): ActionCatalog {
       ['doc'],
       'doc.comment',
       ['comment'],
-      [string('text', true)],
-      (scope, actor, target, input) => commentOn(scope, actor, target, text(input, 'text', 10_000)),
+      [string('text', true), param('anchor', 'object')],
+      async (scope, actor, target, input) => {
+        const body = text(input, 'text', 10_000)
+        const asked = input['anchor']
+        if (asked === undefined || asked === null)
+          return commentOn(scope, actor, target, body)
+        if (!isRecord(asked)) throw PlatformError.invalid('anchor', 'not_an_object')
+        const blockId = asked['block_id']
+        if (typeof blockId !== 'string') throw PlatformError.invalid('anchor', 'not_a_block')
+        const from = whole(asked, 'from')
+        const to = whole(asked, 'to')
+        const quote = asked['quote_text']
+        if (quote !== undefined && typeof quote !== 'string')
+          throw PlatformError.invalid('anchor', 'not_a_string')
+        const anchor = await scope.modules.doc.docs.anchor(target.object_id, {
+          block_id: text({ block_id: blockId }, 'block_id', 128),
+          ...(from === undefined ? {} : { from }),
+          ...(to === undefined ? {} : { to }),
+          ...(typeof quote === 'string'
+            ? { quote_text: text({ quote_text: quote }, 'quote_text', 2_000) }
+            : {}),
+        })
+        return commentOn(scope, actor, target, body, anchor)
+      },
     ),
     write(
       ['doc'],
@@ -1494,7 +1549,7 @@ export function platformActions(): ActionCatalog {
         ),
     ),
     read(['doc'], 'doc.comments', [], (scope, actor, target) =>
-      discussions(scope, actor, formatCanonicalUri(target)),
+      docDiscussions(scope, actor, target),
     ),
     write(
       ['doc'],

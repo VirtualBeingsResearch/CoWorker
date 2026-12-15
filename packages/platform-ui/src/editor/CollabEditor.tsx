@@ -15,7 +15,7 @@
  * refuses a change, on its own. The page follows: a document the account may
  * only read is an editor nobody can type in.
  */
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { HocuspocusProvider } from '@hocuspocus/provider'
 import { Editor, Extension, type Content } from '@tiptap/core'
@@ -36,10 +36,14 @@ import {
   SUGGESTION_INSERT,
 } from '@coworker/platform-core/doc-schema'
 import { parseCanonicalUri } from '@coworker/platform-core/canonical-uri'
-import { blocksFromMarkdown } from '@coworker/platform-core/doc-blocks'
+import {
+  AS_IT_STANDS,
+  blocksFromMarkdown,
+  textUnder,
+} from '@coworker/platform-core/doc-blocks'
 import { setBlockType, toggleMark, wrapIn } from '@tiptap/pm/commands'
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
-import type { EditorView } from '@tiptap/pm/view'
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { liftListItem } from '@tiptap/pm/schema-list'
 import {
   Plugin,
@@ -51,10 +55,12 @@ import {
 import * as Y from 'yjs'
 import {
   initProseMirrorDoc,
+  relativePositionToAbsolutePosition,
   redo,
   undo,
   yCursorPlugin,
   ySyncPlugin,
+  ySyncPluginKey,
   yUndoPlugin,
   yUndoPluginKey,
 } from 'y-prosemirror'
@@ -63,6 +69,7 @@ import type { PlatformClient } from '../client/client.js'
 import { bearerProtocol, PLATFORM_PROTOCOL } from '../client/protocol.js'
 import { safeHref } from '../models.js'
 import { tr } from '../strings.js'
+import type { ThreadAnchorView, ThreadView } from '../types.js'
 import { createImageCache, IMAGE_MIME_TYPES } from './imageCache.js'
 import { looksLikeMarkdown, sanitizePastedHtml } from './paste.js'
 import { platformImageExtension } from './platformImage.js'
@@ -189,6 +196,10 @@ export interface EditorHandle {
   toggleTaskList(): void
   insertTable(): void
   insertHorizontalRule(): void
+  /** Puts the cursor on an anchored passage, or scrolls its block into view. */
+  focusAnchor(blockId: string, from: number | null, to: number | null): void
+  /** Draws the anchors of the document's threads on the text as it is now. */
+  setComments(comments: readonly ThreadView[]): void
   tableAction(action: TableAction): void
   setCodeLanguage(language: string): void
   codeBlockText(): string | null
@@ -325,6 +336,17 @@ export async function openEditor(
     onOpenLink?: (uri: string) => void
     /** Asks the page to pick a picture to put in at the cursor. */
     requestImage?: () => void
+    /** A selection the person wants to comment on; the page opens the discussion. */
+    onComment?: (anchor: {
+      block_id: string
+      from: number
+      to: number
+      quote_text?: string
+    }) => void
+    /** Whether the account may comment now; the action list may arrive after the editor opens. */
+    canComment?: () => boolean
+    /** Where the document's discussions hang, for drawing them on the text. */
+    comments?: readonly ThreadView[]
     report(report: EditorReport): void
   },
 ): Promise<EditorHandle> {
@@ -419,6 +441,95 @@ export async function openEditor(
       retry: tr('platform.ui.editor.imageRetry'),
     },
   })
+  const commentAnchors: { threadId: string; anchor: ThreadAnchorView }[] = []
+  const fillComments = (comments: readonly ThreadView[]): void => {
+    commentAnchors.length = 0
+    for (const thread of comments) {
+      const anchor = thread.anchor ?? thread.thread.anchor
+      if (!anchor) continue
+      commentAnchors.push({ threadId: thread.thread.thread_id, anchor })
+    }
+  }
+  fillComments(options.comments ?? [])
+  const decodePosition = (encoded: string): Y.RelativePosition | null => {
+    try {
+      const bytes = Uint8Array.from(atob(encoded), (letter) => letter.charCodeAt(0))
+      return Y.decodeRelativePosition(bytes)
+    } catch {
+      return null
+    }
+  }
+  const commentPlugin = new Plugin({
+    key: new PluginKey('pwCommentAnchors'),
+    state: {
+      init: () => 0,
+      apply: (transaction, value) =>
+        transaction.getMeta('pwCommentRefresh') ? value + 1 : value,
+    },
+    props: {
+      decorations(state) {
+        const sync = ySyncPluginKey.getState(state) as
+          | { binding?: { mapping?: Map<Y.XmlElement, PMNode> } }
+          | undefined
+        const currentMapping = sync?.binding?.mapping ?? mapping
+        const marks: Decoration[] = []
+        for (const { threadId, anchor } of commentAnchors) {
+          let placed = false
+          if (anchor.yjs_rel_start_b64 && anchor.yjs_rel_end_b64) {
+            const startRel = decodePosition(anchor.yjs_rel_start_b64)
+            const endRel = decodePosition(anchor.yjs_rel_end_b64)
+            if (startRel && endRel) {
+              const start = relativePositionToAbsolutePosition(
+                ydoc,
+                fragment,
+                startRel,
+                currentMapping,
+              )
+              const end = relativePositionToAbsolutePosition(
+                ydoc,
+                fragment,
+                endRel,
+                currentMapping,
+              )
+              if (
+                start !== null &&
+                end !== null &&
+                end > start &&
+                start >= 0 &&
+                end <= state.doc.content.size
+              ) {
+                marks.push(
+                  Decoration.inline(start, end, {
+                    class: 'pw-comment-anchor',
+                    'data-pw-anchor-thread': threadId,
+                  }),
+                )
+                placed = true
+              }
+            }
+          }
+          if (!placed && anchor.block_id)
+            state.doc.forEach((node, offset) => {
+              if (placed || String(node.attrs.block_id) !== String(anchor.block_id)) return
+              marks.push(
+                Decoration.node(offset, offset + node.nodeSize, {
+                  class: 'pw-comment-anchor-block',
+                  'data-pw-anchor-thread': threadId,
+                }),
+              )
+              placed = true
+            })
+        }
+        return DecorationSet.create(state.doc, marks)
+      },
+    },
+  })
+  const commentsExtension = Extension.create({
+    name: 'pwCommentAnchors',
+    addProseMirrorPlugins() {
+      return [commentPlugin]
+    },
+  })
   ydoc.on('update', (_update, origin) => {
     if (origin !== provider) ours += 1
   })
@@ -452,6 +563,7 @@ export async function openEditor(
     button.title = tr(tool.label)
     button.setAttribute('aria-label', tr(tool.label))
     button.setAttribute('aria-pressed', 'false')
+    button.hidden = !editable
     button.appendChild(iconNode(id))
     button.addEventListener('mousedown', (event) => event.preventDefault())
     button.addEventListener('click', () => {
@@ -462,6 +574,22 @@ export async function openEditor(
     bubbleButtons.set(id, button)
   }
   bubble.addEventListener('mousedown', (event) => event.preventDefault())
+  const annotateButton = document.createElement('button')
+  annotateButton.type = 'button'
+  annotateButton.className = 'pw-bubble-tool pw-bubble-comment'
+  annotateButton.dataset['pwAnnotate'] = ''
+  annotateButton.title = tr('platform.ui.editor.comment')
+  annotateButton.setAttribute('aria-label', tr('platform.ui.editor.comment'))
+  annotateButton.textContent = tr('platform.ui.editor.comment')
+  annotateButton.hidden = !(options.canComment?.() ?? !!options.onComment)
+  annotateButton.addEventListener('mousedown', (event) => event.preventDefault())
+  annotateButton.addEventListener('click', () => {
+    const anchor = annotationOfSelection()
+    if (!anchor) return
+    editor.view.dispatch(editor.state.tr.setMeta('pwBubbleMenu', 'hide'))
+    options.onComment?.(anchor)
+  })
+  bubble.appendChild(annotateButton)
 
   // The small editor for a link, and the block menu a slash opens. Both hang
   // in the same portal as the selection menu.
@@ -563,15 +691,23 @@ export async function openEditor(
         element: bubble,
         pluginKey: 'pwBubbleMenu',
         appendTo: () => editorPortalOf(element),
-        shouldShow: ({ state: shown, editor: instance }) =>
-          editable &&
-          !instance.view.composing &&
-          shown.selection instanceof TextSelection &&
-          !shown.selection.empty &&
-          !shown.selection.$from.parent.type.spec.code,
+        shouldShow: ({ state: shown, editor: instance }) => {
+          const mayComment = options.canComment?.() ?? !!options.onComment
+          annotateButton.hidden = !mayComment
+          const mayEdit = editable
+          for (const button of bubbleButtons.values()) button.hidden = !mayEdit
+          return (
+            (mayEdit || mayComment) &&
+            !instance.view.composing &&
+            shown.selection instanceof TextSelection &&
+            !shown.selection.empty &&
+            !shown.selection.$from.parent.type.spec.code
+          )
+        },
         options: { strategy: 'fixed', placement: 'top', offset: 8 },
       }),
       binding,
+      commentsExtension,
     ],
   })
   editorInstance = editor
@@ -737,6 +873,77 @@ export async function openEditor(
       type: 'platformImage',
       attrs: { drive_uri: uri, alt: alt || null, caption: null, width: null },
     })
+  }
+
+  function annotationOfSelection(): {
+    block_id: string
+    from: number
+    to: number
+    quote_text?: string
+  } | null {
+    const { selection, doc } = editor.state
+    if (selection.empty) return null
+    let block: PMNode | null = null
+    let blockPos = 0
+    let offset = 0
+    for (let index = 0; index < doc.childCount; index += 1) {
+      const node = doc.child(index)
+      if (selection.from >= offset && selection.to <= offset + node.nodeSize) {
+        block = node
+        blockPos = offset
+        break
+      }
+      offset += node.nodeSize
+    }
+    if (!block) return null
+    const words = textUnder(block, AS_IT_STANDS)
+    let from = 0
+    let to = words.length
+    if (block.isTextblock) {
+      from = Math.max(0, Math.min(words.length, selection.from - blockPos - 1))
+      to = Math.max(from, Math.min(words.length, selection.to - blockPos - 1))
+    }
+    return {
+      block_id: String(block.attrs.block_id),
+      from,
+      to,
+      ...(to > from ? { quote_text: words.slice(from, to) } : {}),
+    }
+  }
+
+  function focusAnchor(blockId: string, from: number | null, _to: number | null): void {
+    let target: PMNode | null = null
+    let targetPos = 0
+    let offset = 0
+    for (let index = 0; index < editor.state.doc.childCount; index += 1) {
+      const node = editor.state.doc.child(index)
+      if (String(node.attrs.block_id) === blockId) {
+        target = node
+        targetPos = offset
+        break
+      }
+      offset += node.nodeSize
+    }
+    if (!target) return
+    if (from !== null) {
+      const pos = target.isTextblock
+        ? targetPos + 1 + Math.max(0, Math.min(from, target.content.size))
+        : targetPos
+      editor.view.dispatch(
+        editor.state.tr
+          .setSelection(TextSelection.create(editor.state.doc, pos))
+          .scrollIntoView(),
+      )
+    }
+    const shown = [...editor.view.dom.querySelectorAll<HTMLElement>('[block_id]')].find(
+      (element) => element.getAttribute('block_id') === blockId,
+    )
+    shown?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
+  function setComments(comments: readonly ThreadView[]): void {
+    fillComments(comments)
+    editor.view.dispatch(editor.state.tr.setMeta('pwCommentRefresh', true))
   }
 
   function tableAction(action: TableAction): void {
@@ -975,6 +1182,8 @@ export async function openEditor(
     },
     context: contextOf,
     insertImage,
+    focusAnchor,
+    setComments,
     toggleTaskList,
     insertTable,
     insertHorizontalRule,
@@ -1267,6 +1476,8 @@ export function CollabEditor({
   onReady,
   onOpenLink,
   onUploadImage,
+  onComment,
+  comments,
   onReport,
 }: {
   client: Platform
@@ -1282,6 +1493,15 @@ export function CollabEditor({
   onOpenLink?: (uri: string) => void
   /** Puts a picked picture in the Space's drive and says where it is. */
   onUploadImage?: (file: File) => Promise<{ uri: string; alt?: string } | null>
+  /** A selection somebody wants commented on; the page opens the discussion with it. */
+  onComment?: (anchor: {
+    block_id: string
+    from: number
+    to: number
+    quote_text?: string
+  }) => void
+  /** The document's discussions, whose anchors are drawn on the text. */
+  comments?: readonly ThreadView[]
   onReport?: (report: EditorReport) => void
 }) {
   const holder = useRef<HTMLDivElement>(null)
@@ -1306,6 +1526,8 @@ export function CollabEditor({
   openLink.current = onOpenLink
   const ready = useRef(onReady)
   ready.current = onReady
+  const commenting = useRef(onComment)
+  commenting.current = onComment
 
   // Opened and closed with the element itself, and not a paint later: an
   // editor still watching its words while they are being taken off the page
@@ -1326,6 +1548,8 @@ export function CollabEditor({
       accountId,
       onOpenLink: (uri) => openLink.current?.(uri),
       requestImage: () => imageInput.current?.click(),
+      onComment: (anchor) => commenting.current?.(anchor),
+      canComment: () => !!commenting.current,
       report: (found) => {
         if (!live) return
         setState(found.state)
@@ -1357,6 +1581,11 @@ export function CollabEditor({
   useLayoutEffect(() => {
     editor.current?.setEditable(editable)
   }, [editable, opened])
+
+  useEffect(() => {
+    if (!opened) return
+    editor.current?.setComments(comments ?? [])
+  }, [opened, comments])
 
   // The buttons say what the selection is, as it moves and as anybody changes the document.
   const refresh = useCallback(() => {
