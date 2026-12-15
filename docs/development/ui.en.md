@@ -2,7 +2,30 @@
 
 [中文](ui.md) · English
 
-The Web console and DSH plugin import buttons and selection controls from `@coworker/ui/primitives`, and page headers, settings cards, and field rows from `@coworker/ui/patterns`. Pages own business state, API requests, and localized copy. Shared components receive labels, hints, and callbacks through props.
+The Web console, collaboration platform, and DSH plugin share primitives and reusable patterns from `@coworker/ui` (`@coworker/ui/primitives`, `@coworker/ui/patterns`, and dedicated subpaths). Thin host shells own business state, API transport, host integration, and localized copy; shared components receive data, labels, hints, and callbacks through props, slots, and context.
+
+## Layering and design-reduction principles
+
+To prevent the Web console, `packages/platform-ui`, and `packages/dsh-plugin` from drifting into duplicate controls, private stylesheets, or business-coupled monoliths, UI decomposition and evolution follow these rules:
+
+### Three-layer boundaries and dependency direction
+
+- **L1 primitives and generic patterns (`@coworker/ui/primitives`, `@coworker/ui/patterns`, shared icons, and hooks)**: zero business concepts, zero domain DTOs, and zero built-in copy (all strings pass through props). Every L1 runtime export is covered by the showcase (`ui-demo`). `primitives` and `hooks` never depend on `patterns`.
+- **L2 domain view subpaths (exported via dedicated subpaths, never re-exported from the top-level `@coworker/ui` barrel)**: compose L1 pieces, self-contained pure ViewModel types, and required frontend engines. L2 subpaths must not hard-import one another: cross-module embedding uses slots (such as an editor slot or call-bar slot), and cross-panel navigation uses host callbacks.
+- **L3 thin host shells (`web/`, `packages/platform-ui`, `packages/dsh-plugin`)**: own only routing, authentication/sessions, network and protocol transport (`PlatformClient`, DSH RPC, WebRTC state machines), host lifecycle, CSS/theme mounting, and locale catalog loading, injecting data, actions, and translation functions through adapters, props, and context.
+
+### Zero workspace dependencies and dependency inversion
+
+- The entire `packages/ui` package (both L1 and all L2 subpaths) never imports `@coworker/platform-core`, `@virtualbeings/im-proto`, `@coworker/i18n`, or any other workspace package, and never holds module-level mutable locale singletons.
+- Isomorphic document schemas, block plugins, and collaborative connection factories are injected via props by the owning shell; protocol DTOs cross the boundary through structurally compatible pure ViewModel types with zero cross-package runtime dependency.
+- Heavy frontend dependencies (such as the collaborative rich-text editor engine) stay isolated behind dedicated subpaths so that `sideEffects: ["**/*.css"]` keeps unrelated bundles (such as `web/`) free of unused code, styles, and third-party license notices.
+
+### Design-reduction principles
+
+- **Extract pure components first**: when refactoring platform and DSH surfaces, extract business-agnostic structures into L1 primitives and patterns (such as avatars, skeletons, kanban boards, comment threads, decision/approval cards, notice banners, step and token-exchange flows, navigation trees, profile cards, call control bars, and editor frames) instead of wrapping large business-bound blocks as black boxes.
+- **Decompose workflow-heavy pages too**: proposal approvals, room invitations and migration confirmations, workbench agent-collaboration approvals, node pairing, cross-host binding codes, host-retirement countdowns, and space imports reduce to a small set of recurring interaction patterns (decision cards, diff views, step/token exchange, notice banners, and bulk action bars) driven by shell-provided state, copy, and handlers.
+- **Treat an irreducible page as a design smell**: when a page cannot be composed from standard primitives and patterns without hand-rolled controls or bespoke CSS, review and simplify the interaction design into a shared pattern first rather than accumulating one-off styles or duplicate primitives in the host shell. The target steady state for host shells is near-zero private component CSS and zero hand-rolled base controls.
+- **Strict visual and infrastructure unification**: avoid per-surface forks of shared controls (such as separate `Button`, `Chip`, `Modal`, or custom portal containers). Every component uses CSS Modules, the six radii, hairline widths, `--cw-alias-*` semantic tokens, and `PortalProvider` / `ToastProvider` / input-modality wiring, while `web.css` and `dsh-host.css` expose the exact same set of semantic aliases.
 
 ## Themes and overlays
 
