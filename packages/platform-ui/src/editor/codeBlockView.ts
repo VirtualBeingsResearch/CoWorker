@@ -188,6 +188,8 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
             sync()
             return true
           },
+          stopEvent: (event) =>
+            event.target instanceof Node && head.contains(event.target),
           ignoreMutation: (mutation) => !code.contains(mutation.target),
           destroy: () => {
             editor.off('transaction', onTransaction)

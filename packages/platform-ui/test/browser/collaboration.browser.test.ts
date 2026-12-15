@@ -781,6 +781,14 @@ describeBrowser(
       await codePage.keyboard.type('const value = 1')
       const language = codePage.locator('[data-pw-code-language]')
       await watching(language).toBeVisible()
+      await language.click()
+      await expect
+        .poll(() =>
+          codePage.evaluate(
+            () => document.activeElement?.getAttribute('data-pw-code-language') !== null,
+          ),
+        )
+        .toBe(true)
       await watching(codeEditor.locator('.pw-code-block-head')).toBeVisible()
       await watching(codeEditor.locator('.pw-code-block-language-label')).toHaveText(
         /纯文本|Plain text/,
