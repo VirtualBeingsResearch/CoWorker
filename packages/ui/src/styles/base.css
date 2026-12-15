@@ -12,6 +12,8 @@
   --cw-control-md: 36px;
   --cw-text-sm: 13px;
   --cw-text-md: 14px;
+  --cw-font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --cw-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --cw-elevation-overlay: 0 0 0 var(--cw-hairline-width) var(--cw-alias-border), 0 2px 8px var(--cw-alias-shadow), 0 8px 28px var(--cw-alias-shadow);
   color: var(--cw-alias-text);
 }

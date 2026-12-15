@@ -10,9 +10,7 @@
  * shown, and reads it again when its count goes up.
  */
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -28,155 +26,39 @@ import {
 } from '../client/accounts.js'
 import type { PlatformClient } from '../client/client.js'
 import { EventsChannel, type ChannelState, type EventFrame, type Notice } from '../client/events.js'
-import { failureOf, type PlatformFailure } from '../client/protocol.js'
-import type { Bearer } from '../client/signIn.js'
+import { redirectUriOf, type Bearer } from '../client/signIn.js'
 import { spaceUri } from '../client/uri.js'
 import { hashOfPlace, placeOfHash, type Place } from '../models.js'
 import { SEARCH_EACH, type Found } from '../search.js'
+import { useI18n } from '@coworker/ui/i18n'
+import type { Locale } from '../strings.js'
+import type { AccountSaidView, HostCapabilities, MeView } from '../types.js'
 import {
-  getLocale,
-  setLocale as readIn,
-  subscribeLocale,
-  tr,
-  type Locale,
-  type Said,
-} from '../strings.js'
-import type { AccountSaidView, HostCapabilities, MeView, SpaceView } from '../types.js'
+  SurfaceContextProvider,
+  Versions,
+  type Addressing,
+  type DrawerOffer,
+  type DrawerTab,
+  type SettingsTab,
+  type SessionActions,
+  type SurfaceValue,
+  type VoiceCall,
+} from '@coworker/ui/platform'
 
-/** What the person may do, from the resource column, about the call that is going on. Absent where the column can only say that there is one. */
-export interface CallControls {
-  /** Which of the person's own media are being sent. */
-  on: { microphone: boolean; camera: boolean; screen: boolean }
-  /** Whether the person may send anything at all in this call. */
-  mayShare: boolean
-  /** Starts or stops one of them. */
-  toggle(kind: keyof CallControls['on']): void
-}
-
-/** A call that is going on, shown at the foot of the resource column for as long as it does. */
-export interface VoiceCall {
-  room: string
-  /** How many are in it. */
-  participants: number
-  /** The call's own controls, where the host around the page has the call. */
-  controls?: CallControls
-}
-
-/** What the account can do about its own session. Absent on a desktop, where the host's client owns the session. */
-export interface SessionActions {
-  signOut(): Promise<void>
-  /** Signs in again, as the same account or as another one. */
-  signInAgain(): Promise<void>
-}
-
-/** How the surface is told where it is, and says where it goes, where there is an address to say it in. */
-export interface Addressing {
-  read(): string
-  write(hash: string): void
-  listen(listener: () => void): () => void
-}
-
-/** Changes are counted, a page is told of the count it reads, and nothing else is told. */
-class Versions {
-  private readonly counts = new Map<string, number>()
-  private readonly listeners = new Set<() => void>()
-
-  readonly get = (scope: string): number => this.counts.get(scope) ?? 0
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
-
-  bump(scope: string): void {
-    if (!scope) return
-    this.counts.set(scope, (this.counts.get(scope) ?? 0) + 1)
-    for (const listener of [...this.listeners]) listener()
-  }
-}
-
-export type DrawerTab = 'outline' | 'discussion' | 'backrefs'
-
-/**
- * Nothing, as the same thing every time. What a page holds before it has read
- * is not a new nothing on every render: a list made afresh each time would
- * have everything that holds it worked out again each time, without end.
- */
-export const NONE: readonly never[] = []
-
-/** One panel of the drawer: what its tab is called, and what it shows. A page that has no panel for a tab offers none, and the tab is not shown. */
-export interface DrawerPanel {
-  label: string
-  body: ReactNode
-}
-
-export interface DrawerOffer {
-  outline?: DrawerPanel
-  backrefs?: DrawerPanel
-  discussion?: DrawerPanel
-}
-
-export type SettingsTab = 'profile' | 'devices' | 'security' | 'moves'
-
-export interface SurfaceValue {
-  settingsTab: SettingsTab
-  setSettingsTab: (tab: SettingsTab) => void
-  readonly mode: 'web' | 'desktop'
-  /** What is asked of the platform. Where the page is connected as several accounts, the one that owns what is asked answers. */
-  readonly client: Platform
-  /** Every account the page is connected as, where it is connected as several; `null` where it is one. */
-  readonly accounts: ConnectedAccountRegistry | null
-  /**
-   * Resolved once every account has been read once, where there are several;
-   * `null` where there is one. Nothing is asked of the platform before it, so
-   * that what is asked is answered by the account that owns it.
-   */
-  readonly ready: Promise<void> | null
-  readonly me: MeView
-  readonly capabilities: HostCapabilities | null
-  readonly channelState: ChannelState
-  readonly offline: boolean
-  readonly locale: Locale
-  readonly tr: (key: string, params?: Said) => string
-  readonly setLocale: (locale: Locale) => void
-  readonly space: SpaceView | null
-  readonly place: Place
-  readonly go: (place: Place) => void
-  readonly versions: Versions
-  readonly names: ReadonlyMap<string, AccountSaidView>
-  readonly nameOf: (accountId: string | null | undefined) => string
-  readonly learn: (spaceId: string, accountIds: string[]) => void
-  readonly drawer: { tab: DrawerTab; open: boolean }
-  readonly showDrawer: (tab: DrawerTab) => void
-  readonly hideDrawer: () => void
-  readonly offer: DrawerOffer | null
-  readonly setOffer: (offer: DrawerOffer | null) => void
-  /** Looks for what is typed in every Space of the account's, all at once, and answers what was found. */
-  readonly look: (q: string) => Promise<Found[]>
-  readonly call: VoiceCall | null
-  readonly leaveCall: (() => void) | null
-  /** Opens every conversation the host shows beside the chats of a Space. Absent where the host has none. */
-  readonly openConversations?: () => void
-  /** Gives a chat to the panel that shows chats. Absent where there is none. */
-  readonly openRoom?: (uri: string) => void
-  readonly session: SessionActions | null
-  /** Opens the node's own operations, where the host has a panel for them. */
-  readonly openNodeSettings?: () => void
-  /** Closes every dialog and panel the page has open; the shell asks for it when the person starts another thing. */
-  readonly dismiss: () => void
-  readonly dismissed: number
-  /** Whether the resource column is drawn over the page, which is how it is reached on a narrow screen. */
-  readonly menu: { open: boolean; toggle(): void; close(): void }
-}
-
-const Surface = createContext<SurfaceValue | null>(null)
-
-export const useSurface = (): SurfaceValue => {
-  const found = useContext(Surface)
-  if (!found) throw new Error('The platform interface is shown outside of its surface')
-  return found
-}
+export {
+  NONE,
+  useDrawerPanels,
+  useLoad,
+  useNames,
+  useSurface,
+  type DrawerOffer,
+  type DrawerPanel,
+  type DrawerTab,
+  type Loaded,
+  type SettingsTab,
+  type SurfaceValue,
+} from '@coworker/ui/platform'
+export type { Addressing, CallControls, SessionActions, VoiceCall } from '@coworker/ui/platform'
 
 export interface SurfaceProps {
   client: PlatformClient
@@ -185,7 +67,7 @@ export interface SurfaceProps {
   me: MeView
   capabilities: HostCapabilities | null
   mode: 'web' | 'desktop'
-  locale: Locale
+  locale?: Locale
   onLocale?: (locale: Locale) => void
   address?: Addressing
   openRoom?: (uri: string) => void
@@ -224,6 +106,7 @@ export function SurfaceProvider({
   openConversations,
   children,
 }: SurfaceProps) {
+  const { locale: reading, tr } = useI18n()
   const accounts = givenAccounts ?? null
   const [versions] = useState(() => new Versions())
   const [channelState, setChannelState] = useState<ChannelState>('closed')
@@ -239,8 +122,6 @@ export function SurfaceProvider({
   const [dismissed, setDismissed] = useState(0)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('profile')
   const [menuOpen, setMenuOpen] = useState(false)
-  // The third says what is read when the page is first drawn as markup, before anything is subscribed.
-  const reading = useSyncExternalStore(subscribeLocale, getLocale, getLocale)
   // Who the page is connected as, read again whenever it changes.
   const connected = useSyncExternalStore(
     accounts ? accounts.subscribe : subscribeToNothing,
@@ -383,7 +264,6 @@ export function SurfaceProvider({
 
   const setLocale = useCallback(
     (next: Locale) => {
-      readIn(next)
       onLocale?.(next)
     },
     [onLocale],
@@ -498,96 +378,7 @@ export function SurfaceProvider({
       toggle: () => setMenuOpen((before) => !before),
       close: () => setMenuOpen(false),
     },
+    redirectUri: (target) => redirectUriOf(target),
   }
-  return <Surface.Provider value={value}>{children}</Surface.Provider>
-}
-
-// ---- Reading what a page shows ----------------------------------------------
-
-export type Loaded<T> =
-  | { status: 'loading' }
-  | { status: 'ready'; data: T }
-  | { status: 'failed'; failure: PlatformFailure }
-
-/**
- * Reads what a page shows, when it is shown and whenever something in
- * `scope` is told to have changed, and forgets it when the page goes away.
- */
-export function useLoad<T>(
-  scope: string,
-  key: string,
-  load: (progress: (data: T) => void) => Promise<T>,
-): Loaded<T> & { again: () => void } {
-  const { versions, ready } = useSurface()
-  const count = (): number => versions.get(scope)
-  const version = useSyncExternalStore(versions.subscribe, count, count)
-  const latest = useRef(load)
-  latest.current = load
-  const [attempt, setAttempt] = useState(0)
-  const [state, setState] = useState<{ key: string; loaded: Loaded<T> } | null>(null)
-  key = `${scope}\u0000${key}`
-  const at = `${key}\u0000${version}\u0000${attempt}`
-  // What was read before stays on the page until what is read now has come: to
-  // be told that something changed is never to have the page go blank.
-  const shown = state?.key === key ? state.loaded : ({ status: 'loading' } as const)
-
-  useEffect(() => {
-    let live = true
-    // Space routes need the full directory. Inbox reads are already scoped to each session.
-    void (scope === 'inbox' ? Promise.resolve() : (ready ?? Promise.resolve())).then(() => {
-      if (!live) return
-      const progress = (data: T) => {
-        if (live) setState({ key, loaded: { status: 'ready', data } })
-      }
-      Promise.resolve()
-        .then(() => latest.current(progress))
-        .then(
-          (data): Loaded<T> => ({ status: 'ready', data }),
-          (error: unknown): Loaded<T> => ({ status: 'failed', failure: failureOf(error) }),
-        )
-        .then((loaded) => {
-          if (live) setState({ key, loaded })
-        })
-    })
-    return () => {
-      live = false
-    }
-  }, [at, ready])
-
-  const again = useCallback(() => setAttempt((count) => count + 1), [])
-  return { ...shown, again }
-}
-
-/** Asks for the names of the accounts a page shows, and says them as they come. */
-export function useNames(
-  spaceId: string | undefined,
-  accountIds: (string | null | undefined)[],
-): (accountId: string | null | undefined) => string {
-  const { learn, nameOf, names } = useSurface()
-  const key = (spaceId ?? '') + JSON.stringify(accountIds)
-  useEffect(() => {
-    if (spaceId)
-      learn(
-        spaceId,
-        accountIds.filter((id): id is string => typeof id === 'string'),
-      )
-  }, [key, spaceId, learn])
-  // A name is read again once it has been learnt.
-  void names
-  return nameOf
-}
-
-/**
- * Puts the panels of a page in the right-hand drawer, for as long as the page
- * that has them is shown. What the page worked out is given as it changes —
- * a panel that was waiting for something to be read is given again once it
- * has been — and taken away when the page goes.
- */
-export function useDrawerPanels({ outline, backrefs, discussion }: DrawerOffer): void {
-  const { setOffer } = useSurface()
-  // Given as a panel itself changes, and at no other time.
-  useEffect(() => {
-    setOffer({ outline, backrefs, discussion })
-    return () => setOffer(null)
-  }, [outline, backrefs, discussion, setOffer])
+  return <SurfaceContextProvider value={value}>{children}</SurfaceContextProvider>
 }

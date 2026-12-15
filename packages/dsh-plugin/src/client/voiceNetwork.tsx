@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { VoiceIceServer } from '../wire.js'
 import type { ImApi } from './api.js'
 import type { Translate } from './index.js'
-import { VoiceRoom, type VoiceRoomProps } from './voice/index.js'
+import { VoiceRoom, type VoiceRoomProps } from '@coworker/ui/voice'
 
 export function ConnectedVoiceRoom({
   api,

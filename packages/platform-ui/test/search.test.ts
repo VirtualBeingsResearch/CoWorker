@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { askedOf, partsOf, shown, wordsOf, type Found } from '../src/search.js'
-import { asksForSearch } from '../src/ui/shell.js'
+import { asksForSearch } from '@coworker/ui/platform'
 import type { SearchHitView, SpaceView } from '../src/types.js'
 
 const spaceOf = (space_id: string): SpaceView => ({

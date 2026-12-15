@@ -5,7 +5,7 @@
 ## Architecture and dependencies
 
 - **L1 primitives and generic patterns (`@coworker/ui/primitives`, `@coworker/ui/patterns`, shared icons, and hooks)**: zero business concepts, zero domain DTOs, and zero built-in copy (all strings pass through props). Every L1 runtime export is covered by the showcase (`ui-demo`). `primitives` and `hooks` never depend on `patterns`.
-- **L2 domain view subpaths (exported via dedicated subpaths, never re-exported from the top-level `@coworker/ui` barrel)**: compose L1 pieces, self-contained pure ViewModel types, and required frontend engines. L2 subpaths must not hard-import one another: cross-module embedding uses slots (such as an editor slot or call-bar slot), and cross-panel navigation uses host callbacks.
+- **L2 domain view subpaths (exported via dedicated subpaths, never re-exported from the top-level `@coworker/ui` barrel)**: currently `@coworker/ui/platform`, `@coworker/ui/collab-editor`, `@coworker/ui/im`, `@coworker/ui/voice`, and `@coworker/ui/node-admin` compose L1 pieces, self-contained pure ViewModel types, and required frontend engines. L2 subpaths must not hard-import one another: cross-module embedding uses slots (such as an editor slot or call-bar slot), and cross-panel navigation uses host callbacks.
 - **L3 thin host shells (`web/`, `packages/platform-ui`, `packages/dsh-plugin`)**: own only routing, authentication and sessions, network/protocol transport (`PlatformClient`, DSH RPC, WebRTC state machines), host lifecycle, theme/overlay mounting, and locale catalog loading, injecting data, actions, and translation functions through adapters, props, and context.
 - **Zero workspace dependencies and dependency inversion**: the entire `packages/ui` package (both L1 and all L2 subpaths) never imports `@coworker/platform-core`, `@virtualbeings/im-proto`, `@coworker/i18n`, or any other workspace package, and never holds module-level mutable locale singletons. Isomorphic document schemas, block plugins, and collaborative connection factories are injected via props by the owning shell; protocol DTOs cross the boundary through structurally compatible pure ViewModel types.
 - **Heavy-dependency isolation**: heavy frontend engines (such as the collaborative rich-text editor) stay isolated behind dedicated subpaths so that `sideEffects: ["**/*.css"]` keeps unrelated host bundles free of unused code, styles, and third-party license notices.
@@ -33,6 +33,7 @@
 
 ```bash
 pnpm test packages/ui/test packages/dsh-plugin/test/select-controls.browser.test.ts
+pnpm test packages/platform-ui/test --exclude '**/*.browser.test.ts'
 npm --prefix web test
 npm --prefix web run build
 pnpm --dir packages/dsh-plugin run build

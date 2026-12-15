@@ -15,6 +15,8 @@
       "@coworker/ui": ["../packages/ui/src/index.ts"],
       "@coworker/ui/primitives": ["../packages/ui/src/primitives/index.ts"],
       "@coworker/ui/patterns": ["../packages/ui/src/patterns/index.ts"],
+      "@coworker/ui/icons": ["../packages/ui/src/icons/index.tsx"],
+      "@coworker/ui/i18n": ["../packages/ui/src/i18n.tsx"],
       "@coworker/ui/portal": ["../packages/ui/src/hooks/portal.tsx"],
       "@coworker/ui/keyboard-composition": ["../packages/ui/src/hooks/keyboard-composition.ts"],
       "@coworker/ui/theme": ["../packages/ui/src/theme.ts"],

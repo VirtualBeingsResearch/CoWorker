@@ -13,23 +13,23 @@
  */
 import '@coworker/ui/theme/base.css'
 import '@coworker/ui/theme/web.css'
-import '../../src/styles.css'
 import '../../src/web/page.css'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { I18nProvider } from '@coworker/ui/i18n'
 import { ConnectedAccountRegistry } from '../../src/client/accounts.js'
 import { PlatformClient } from '../../src/client/client.js'
 import { remoteSession, type Page } from '../../src/client/connected.js'
 import { failureOf } from '../../src/client/protocol.js'
 import type { Bearer } from '../../src/client/signIn.js'
 import { PlatformInterface, type Addressing } from '../../src/index.js'
-import { setLocale } from '../../src/strings.js'
+import { translatorOf } from '../../src/strings.js'
 import type { HostCapabilities, MeView } from '../../src/types.js'
-import { Failure } from '../../src/ui/atoms.js'
+import { Failure } from '@coworker/ui/platform'
 
 const asked = new URLSearchParams(location.search)
 const locale = asked.get('locale') === 'en' ? 'en' : 'zh-CN'
-setLocale(locale)
+const tr = translatorOf(locale)
 document.documentElement.setAttribute('data-cw-theme', 'web')
 document.documentElement.setAttribute('lang', locale)
 
@@ -104,61 +104,65 @@ function Entry() {
   // Not let in: said on the page, as the page of a server says it.
   if (failure)
     return (
-      <div className="pw">
-        <Failure failure={failureOf(failure)} />
-      </div>
+      <I18nProvider locale={locale} tr={tr}>
+        <div className="pw">
+          <Failure failure={failureOf(failure)} />
+        </div>
+      </I18nProvider>
     )
   if (!me) return null
   return (
-    <PlatformInterface
-      client={client}
-      accounts={accounts}
-      me={me}
-      capabilities={capabilities}
-      mode="web"
-      locale={locale}
-      address={address}
-      openRoom={(uri) => {
-        hands.room = uri
-      }}
-      {...(asked.has('conversations')
-        ? { openConversations: () => void (hands.conversations = true) }
-        : {})}
-      call={
-        call
-          ? {
-              ...call,
-              ...(asked.has('controls')
-                ? {
-                    controls: {
-                      on: sent,
-                      mayShare: true,
-                      toggle: (kind) => {
-                        hands.toggled = [...(hands.toggled ?? []), kind]
-                        setSent((before) => ({ ...before, [kind]: !before[kind] }))
+    <I18nProvider locale={locale} tr={tr}>
+      <PlatformInterface
+        client={client}
+        accounts={accounts}
+        me={me}
+        capabilities={capabilities}
+        mode="web"
+        locale={locale}
+        address={address}
+        openRoom={(uri) => {
+          hands.room = uri
+        }}
+        {...(asked.has('conversations')
+          ? { openConversations: () => void (hands.conversations = true) }
+          : {})}
+        call={
+          call
+            ? {
+                ...call,
+                ...(asked.has('controls')
+                  ? {
+                      controls: {
+                        on: sent,
+                        mayShare: true,
+                        toggle: (kind) => {
+                          hands.toggled = [...(hands.toggled ?? []), kind]
+                          setSent((before) => ({ ...before, [kind]: !before[kind] }))
+                        },
                       },
-                    },
-                  }
-                : {}),
-            }
-          : null
-      }
-      onLeaveCall={() => {
-        hands.leftCall = true
-        setCall(null)
-      }}
-      session={
-        asked.has('session')
-          ? {
-              signOut: () => Promise.resolve(),
-              signInAgain: () => {
-                hands.signedInAgain = (hands.signedInAgain ?? 0) + 1
-                return Promise.resolve()
-              },
-            }
-          : undefined
-      }
-    />
+                    }
+                  : {}),
+              }
+            : null
+        }
+        onLeaveCall={() => {
+          hands.leftCall = true
+          setCall(null)
+        }}
+        session={
+          asked.has('session')
+            ? {
+                signOut: () => Promise.resolve(),
+                signInAgain: () => {
+                  hands.signedInAgain = (hands.signedInAgain ?? 0) + 1
+                  return Promise.resolve()
+                },
+              }
+            : undefined
+        }
+      />
+    </I18nProvider>
   )
 }
 

@@ -2,14 +2,14 @@
  * A chat of a Space, as markup: what was said, by whom and when, in the order
  * it was said — and a message's words as words, never as markup.
  */
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { extractObjectUris } from '../src/client/uri.js'
 import { chatOpened, type ChatStream } from '../src/models.js'
-import { setLocale } from '../src/strings.js'
+import { setLocale } from './support/i18n.js'
 import type { ChatMessageView, ChatPageView } from '../src/types.js'
-import { ObjectCard } from '../src/ui/cards.js'
-import { Timeline } from '../src/views/Room.js'
+import { ObjectCard } from '@coworker/ui/platform'
+import { Timeline } from '@coworker/ui/platform'
 
 const said = (
   seq: number,

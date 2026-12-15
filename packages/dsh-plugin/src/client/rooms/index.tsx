@@ -1,9 +1,9 @@
 import { Button, HoverCard, Input, Select } from '@coworker/ui/primitives'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { MembersIcon, PinIcon, SearchIcon, TopicIcon } from '../design/icons.js'
-import { ConversationAvatar } from '../conversationList.js'
+import { ConversationAvatar } from '@coworker/ui/im'
 import type { RoomDrafts } from '../conversations.js'
-import type { RoomShortcut } from '../conversationActions.js'
+import type { RoomShortcut } from '@coworker/ui/im'
 import { rejectedMigration } from '../inboxProjection.js'
 import {
   allowsRoomDm,
@@ -571,8 +571,12 @@ export function RoomDetail(props: DetailProps) {
                 size="sm"
                 className="cwr-icon-action"
                 aria-expanded={infoOpen}
-                aria-label={t(room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details')}
-                title={t(room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details')}
+                aria-label={t(
+                  room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details',
+                )}
+                title={t(
+                  room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details',
+                )}
                 onClick={() => {
                   setSearchOpen(false)
                   onToggleInfo()

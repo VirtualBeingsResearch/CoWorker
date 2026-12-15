@@ -1,0 +1,20 @@
+.spinner {
+  display: inline-block;
+  flex: none;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-width: 2px;
+  border-top-color: var(--cw-alias-accent);
+  border-radius: 50%;
+  corner-shape: round;
+  animation: turn 0.8s linear infinite;
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+}

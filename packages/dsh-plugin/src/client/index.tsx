@@ -29,9 +29,9 @@ import layout from './styles.module.css'
 import roomsLayout from './rooms/styles.module.css'
 import conversationLayout from './conversationLayout.module.css'
 import conversationListLayout from './conversationListStyles.module.css'
-import voiceLayout from './voice/styles.module.css'
+import { voiceScope } from '@coworker/ui/voice'
 import workbenchLayout from './workbench/styles.module.css'
-import governanceLayout from './governance.module.css'
+import { governanceScope } from '@coworker/ui/node-admin'
 import en from '../../locale/en.json' with { type: 'json' }
 import zh from '../../locale/zh.json' with { type: 'json' }
 import {
@@ -44,8 +44,7 @@ import {
   type HumanImPeer,
   type ImApi,
 } from './api.js'
-import { Pairing } from './pairing.js'
-import { GovernanceSettings } from './governance.js'
+import { Pairing, GovernanceSettings } from '@coworker/ui/node-admin'
 import { useOwnedSignal } from './useOwnedSignal.js'
 import {
   CreateRoom,
@@ -64,7 +63,13 @@ import { projectInbox } from './inboxProjection.js'
 import { SpaceAccessBanner } from './rooms/inbox.js'
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
 import { conversationLocale } from './conversationLocale.js'
-import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
+import {
+  ConversationAvatar,
+  ConversationList,
+  type ConversationActions,
+  type RoomShortcut,
+  type SecondaryPane,
+} from '@coworker/ui/im'
 import {
   conversationRows,
   dmKey,
@@ -75,7 +80,6 @@ import {
   savePluginDrafts,
   type ConversationRow,
 } from './conversations.js'
-import type { ConversationActions, RoomShortcut } from './conversationActions.js'
 import { useConversationPreferences } from './useConversationPreferences.js'
 import { useLocalRead } from './useLocalRead.js'
 import { hasUnreadDm } from './localRead.js'
@@ -90,13 +94,13 @@ import {
 } from './roomDm.js'
 import { useMessageExposure } from './messageExposure.js'
 import { useStickyMessageScroll } from './useStickyMessageScroll.js'
-import { VoiceCallBar, VoiceRoomRoster, type VoiceApi } from './voice/index.js'
+import { VoiceCallBar, VoiceRoomRoster, type VoiceApi } from '@coworker/ui/voice'
 import { callRoomOf, maySpeakIn, VoiceSessions } from './voice/sessions.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
 import { WorkbenchPanel, createWorkbenchApi } from './workbench/index.js'
-import { RelayPanel } from './relay.js'
-import { PeerRoutes } from './peerRoutes.js'
-import { IdentityBackupPanel } from './identityBackup.js'
+import { RelayPanel } from '@coworker/ui/node-admin'
+import { PeerRoutes } from '@coworker/ui/node-admin'
+import { IdentityBackupPanel } from '@coworker/ui/node-admin'
 import { extensionLocale } from './extensionLocale.js'
 import { createSurfaceLifecycle } from './lifecycle.js'
 import { HostedRoomsPanel } from './hostedRooms.js'
@@ -165,7 +169,7 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
   const [portal, setPortal] = useState<HTMLDivElement | null>(null)
   const scopes =
     slot === 'main'
-      ? `${layout.scope} ${roomsLayout.scope} ${conversationLayout.scope} ${conversationListLayout.scope} ${voiceLayout.scope} ${workbenchLayout.scope} ${governanceLayout.scope}`
+      ? `${layout.scope} ${roomsLayout.scope} ${conversationLayout.scope} ${conversationListLayout.scope} ${voiceScope} ${workbenchLayout.scope} ${governanceScope}`
       : layout.scope
   return (
     <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>
@@ -814,16 +818,23 @@ function ImWorkspace({
     readConversations(entries)
   }
   const actions: ConversationActions = {
-    alias: (row) =>
-      !isRoomConversation(row)
+    alias: (given) => {
+      const row = given as ConversationRow
+      return !isRoomConversation(row)
         ? (preferences.get(row.key)?.alias ?? '')
-        : (aliases[keyOf(row.room)] ?? ''),
-    saveAlias: (row, value) =>
-      isRoomConversation(row) ? setAlias(keyOf(row.room), value) : setDirectAlias(row.key, value),
-    pin: (row, value) => setPinned(row.key, value),
-    mute: (row, value) => setMuted(row.key, value),
-    read: markChatRead,
-    room: (row, next) => {
+        : (aliases[keyOf(row.room)] ?? '')
+    },
+    saveAlias: (given, value) => {
+      const row = given as ConversationRow
+      return isRoomConversation(row)
+        ? setAlias(keyOf(row.room), value)
+        : setDirectAlias(row.key, value)
+    },
+    pin: (given, value) => setPinned(given.key, value),
+    mute: (given, value) => setMuted(given.key, value),
+    read: (given) => markChatRead(given as ConversationRow),
+    room: (given, next) => {
+      const row = given as ConversationRow
       if (!isRoomConversation(row)) return
       openConversation(row.key)
       setRoomShortcut({ key: row.key, pane: next })

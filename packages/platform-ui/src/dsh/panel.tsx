@@ -12,16 +12,17 @@
  * on.
  */
 import { useEffect, useMemo, useState } from 'react'
-import '../styles.css'
 import { PlatformClient } from '../client/client.js'
 import { ConnectedAccountRegistry } from '../client/accounts.js'
 import { DEFAULT_REMOTE_CLIENT, remoteSession, type Page } from '../client/connected.js'
 import { isFailure, PlatformFailure } from '../client/protocol.js'
 import type { Bearer } from '../client/signIn.js'
-import { localeOf, setLocale, tr, type Locale } from '../strings.js'
+import { I18nProvider } from '@coworker/ui/i18n'
+import { localeOf, translatorOf, trIn, type Locale } from '../strings.js'
 import type { HostCapabilities, MeView } from '../types.js'
 import { PlatformInterface, type VoiceCall } from '../index.js'
-import { Failure, Skeleton } from '../ui/atoms.js'
+import { Failure } from '@coworker/ui/platform'
+import { Skeleton } from '@coworker/ui/primitives'
 
 export type { CallControls, VoiceCall } from '../index.js'
 
@@ -130,9 +131,11 @@ export function DshPlatform({
   const [unavailable, setUnavailable] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const reading = localeOf(locale)
+  const [activeLocale, setActiveLocale] = useState<Locale>(reading)
+  const tr = useMemo(() => translatorOf(activeLocale), [activeLocale])
 
   useEffect(() => {
-    setLocale(reading)
+    setActiveLocale(reading)
     onLocale?.(reading)
   }, [reading])
 
@@ -165,26 +168,27 @@ export function DshPlatform({
     }
   }, [client, accounts, attempt])
 
-  if (opened)
-    return (
-      <div className="pw-slot">
-        <PlatformInterface
-          client={client}
-          accounts={accounts}
-          me={opened.me}
-          capabilities={opened.capabilities}
-          mode="desktop"
-          locale={reading}
-          onLocale={onLocale}
-          openRoom={openRoom}
-          openConversations={openConversations}
-          openNodeSettings={openNodeSettings}
-          call={call}
-          onLeaveCall={onLeaveCall}
-        />
-      </div>
-    )
-  return (
+  const content = opened ? (
+    <div className="pw-slot">
+      <PlatformInterface
+        client={client}
+        accounts={accounts}
+        me={opened.me}
+        capabilities={opened.capabilities}
+        mode="desktop"
+        locale={activeLocale}
+        onLocale={(next: Locale) => {
+          setActiveLocale(next)
+          onLocale?.(next)
+        }}
+        openRoom={openRoom}
+        openConversations={openConversations}
+        openNodeSettings={openNodeSettings}
+        call={call}
+        onLeaveCall={onLeaveCall}
+      />
+    </div>
+  ) : (
     <div className="pw-slot">
       <div className="pw pw-opening" data-pw-mode="desktop">
         {failure ? (
@@ -198,7 +202,11 @@ export function DshPlatform({
         ) : unavailable ? (
           <Failure
             failure={
-              new PlatformFailure(503, 'platform_unavailable', tr('platform.ui.start.unavailable'))
+              new PlatformFailure(
+                503,
+                'platform_unavailable',
+                trIn(activeLocale, 'platform.ui.start.unavailable'),
+              )
             }
             again={() => {
               setUnavailable(false)
@@ -209,12 +217,18 @@ export function DshPlatform({
           <Skeleton rows={5} />
         )}
         <span className="pw-visually-hidden" role="status">
-          {tr('platform.ui.start.opening')}
+          {trIn(activeLocale, 'platform.ui.start.opening')}
         </span>
       </div>
     </div>
   )
+  return (
+    <I18nProvider locale={activeLocale} tr={tr}>
+      {content}
+    </I18nProvider>
+  )
 }
 
 /** What the panel's sidebar entry is called, in the language being read. */
-export const panelTitle = (): string => tr('platform.ui.title')
+export const panelTitle = (locale: Locale = 'zh-CN'): string =>
+  translatorOf(locale)('platform.ui.title')

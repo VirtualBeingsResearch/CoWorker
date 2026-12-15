@@ -29,7 +29,7 @@ function exportedNames(source: string) {
 function importedNames(source: string) {
   const names = new Set<string>()
   for (const statement of source.matchAll(
-    /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"]@coworker\/ui(?:\/(primitives|patterns))?['"]/g,
+    /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"]@coworker\/ui(?:\/(primitives|patterns|icons|i18n))?['"]/g,
   )) {
     for (const piece of (statement[1] ?? '').split(',')) {
       const entry = piece.trim()
@@ -52,6 +52,7 @@ describe('the shared UI showcase', () => {
     const missing = [
       ...exportedNames(read('packages/ui/src/primitives/index.ts')),
       ...exportedNames(read('packages/ui/src/patterns/index.ts')),
+      ...exportedNames(read('packages/ui/src/icons/index.tsx')),
     ]
       .filter((name) => !utilityExports.includes(name))
       .filter((name) => !imported.has(name))

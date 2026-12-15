@@ -9,24 +9,32 @@
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { setLocale } from '../src/strings.js'
+import { setLocale } from './support/i18n.js'
 import type { AccountSaidView, CommentView, ObjectCardView, ThreadView } from '../src/types.js'
-import { Avatar } from '../src/ui/atoms.js'
-import { ObjectCard } from '../src/ui/cards.js'
-import { Thread } from '../src/ui/discussion.js'
+import { Avatar } from '@coworker/ui/primitives'
+import { ObjectCard } from '@coworker/ui/platform'
+import { Thread } from '@coworker/ui/platform'
 
 const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
+const sharedSrc = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'ui',
+  'src',
+  'platform',
+)
 
 /** Everything the interface is made of, by name: its source and its styles, and not the words of the catalogs. */
-async function sourcesOf(dir: string): Promise<[string, string][]> {
+async function sourcesOf(dir: string, base = src): Promise<[string, string][]> {
   const out: [string, string][] = []
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const at = path.join(dir, entry.name)
-    if (entry.isDirectory()) out.push(...(await sourcesOf(at)))
+    if (entry.isDirectory()) out.push(...(await sourcesOf(at, base)))
     else if (/\.(ts|tsx|css)$/.test(entry.name) && !entry.name.endsWith('.d.ts'))
-      out.push([path.relative(src, at).split(path.sep).join('/'), await readFile(at, 'utf8')])
+      out.push([path.relative(base, at).split(path.sep).join('/'), await readFile(at, 'utf8')])
   }
   return out
 }
@@ -52,13 +60,19 @@ describe('what the interface says of a collaborator', () => {
     // `types.ts` says what the host answers — and the host does say of an
     // account whether it is a person or a partner. No page reads it, and
     // nothing else in the interface says it.
-    sources = (await sourcesOf(src)).filter(([name]) => name !== 'types.ts')
+    sources = [
+      ...(await sourcesOf(src)).map(([name, text]): [string, string] => [`platform:${name}`, text]),
+      ...(await sourcesOf(sharedSrc, sharedSrc)).map(([name, text]): [string, string] => [
+        `ui:${name}`,
+        text,
+      ]),
+    ].filter(([name]) => name !== 'platform:types.ts' && name !== 'ui:types.ts')
   })
 
   it('is read from the interface itself, and not from nothing', () => {
     expect(sources.length).toBeGreaterThan(20)
-    expect(sources.map(([name]) => name)).toContain('ui/shell.tsx')
-    expect(sources.map(([name]) => name)).toContain('styles.css')
+    expect(sources.map(([name]) => name)).toContain('ui:ui/shell.tsx')
+    expect(sources.map(([name]) => name)).toContain('ui:platform.module.css')
   })
 
   it.each([
@@ -97,11 +111,13 @@ describe('what is shown of a collaborator', () => {
     // ground is chosen from the id.
     const picture = (html: string): string =>
       html
-        .replace(/--cw-alias-([a-z-]+)\) 34%/, '--cw-alias-GROUND) 34%')
+        .replace(/data-cw-avatar="[^"]*"/, 'data-cw-avatar="GROUND"')
         .replace(new RegExp('aria-hidden="true">.</span>$'), 'aria-hidden="true">L</span>')
-    expect(picture(partner)).toBe(
-      '<span class="pw-avatar" style="width:24px;height:24px;font-size:11px;background:color-mix(in srgb, var(--cw-alias-GROUND) 34%, var(--cw-alias-panel))" aria-hidden="true">L</span>',
+    expect(partner).toMatch(
+      /^<span [^>]*style="width:24px;height:24px;font-size:11px"[^>]*aria-hidden="true">C<\/span>$/,
     )
+    expect(partner).toMatch(/data-cw-avatar="[a-z-]+"/)
+    expect(partner).not.toMatch(/agent|human|robot|android/i)
     expect(picture(person)).toBe(picture(partner))
     expect(person.endsWith('aria-hidden="true">N</span>')).toBe(true)
     expect(partner.endsWith('aria-hidden="true">C</span>')).toBe(true)
@@ -157,6 +173,7 @@ const shapeOf = (html: string): string[] =>
   [...html.matchAll(new RegExp('<article .*?</article>', 'g'))].map((one) =>
     one[0]
       .replace(/c_\d+|acc_\d+|Nick|coworker|style="[^"]*"/g, 'X')
+      .replace(/data-cw-avatar="[^"]*"/g, 'data-cw-avatar="X"')
       .replace(new RegExp('aria-hidden="true">.</span>'), 'aria-hidden="true">L</span>'),
   )
 
@@ -186,7 +203,7 @@ describe('the card of an address', () => {
     expect(html).toContain('>进行中<')
     expect(html).toContain('>任务<')
     expect(html).toContain('>P2<')
-    expect(html).toContain('pw-chip-success')
+    expect(html).toContain('data-cw-tone="success"')
     expect(html).not.toContain('platform.ui.')
   })
 
@@ -227,7 +244,7 @@ describe('the card of an address', () => {
         'in_progress',
         '进行中',
         'internal',
-        'pw-chip',
+        'data-cw-tone',
         '<button',
       ])
         expect(html, word).not.toContain(word)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { looksLikeMarkdown } from '../src/editor/paste.js'
+import { looksLikeMarkdown } from '@coworker/ui/collab-editor'
 
 describe('when a plain-text paste is Markdown', () => {
   it.each([

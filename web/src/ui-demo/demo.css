@@ -428,3 +428,22 @@
   gap: 8px;
 }
 
+.demo-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 8px;
+  inline-size: 100%;
+}
+
+.demo-icon-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 6px 8px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+  overflow-wrap: anywhere;
+}

@@ -45,6 +45,8 @@ beforeAll(async () => {
       ),
       '@coworker/ui/patterns': path.join(repo, 'packages/ui/src/patterns/index.ts'),
       '@coworker/ui/primitives': path.join(repo, 'packages/ui/src/primitives/index.ts'),
+      '@coworker/ui/icons': path.join(repo, 'packages/ui/src/icons/index.tsx'),
+      '@coworker/ui/voice': path.join(repo, 'packages/ui/src/voice/index.tsx'),
     },
     write: false,
   })

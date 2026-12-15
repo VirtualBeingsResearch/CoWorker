@@ -137,7 +137,7 @@ describeBrowser(
         '星图',
         '星图',
       ])
-      expect(await palette.locator('.pw-chip').allTextContents()).toEqual(
+      expect(await palette.locator('[data-cw-tone]').allTextContents()).toEqual(
         modules.map((module) => (module === 'doc' ? '协同文档' : '工作项')),
       )
       // The first is what Enter opens; a key down marks the next, until the document is the one marked…

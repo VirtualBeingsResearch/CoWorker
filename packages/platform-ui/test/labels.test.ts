@@ -5,8 +5,11 @@
  * something it is not.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { stateCalled, stateName, statesOf } from '../src/ui/labels.js'
-import { setLocale } from '../src/strings.js'
+import { stateCalled, stateName, statesOf } from '@coworker/ui/platform'
+import { translatorOf } from '../src/strings.js'
+import { getLocale, setLocale } from './support/i18n.js'
+
+const tr = () => translatorOf(getLocale())
 
 describe('the name of what the host calls something', () => {
   afterEach(() => {
@@ -15,7 +18,7 @@ describe('the name of what the host calls something', () => {
 
   it('is what a project calls a state it made up, and the page’s word for one it calls nothing', () => {
     setLocale('zh-CN')
-    const states = statesOf({
+    const states = statesOf(tr(), {
       initial: 'triage',
       states: [
         { id: 'triage', category: 'todo' },
@@ -35,32 +38,36 @@ describe('the name of what the host calls something', () => {
       { id: 'p2', category: 'todo', label: 'p2' },
     ])
     // An item's state is said as its project says it, and as the page does when it is not among them.
-    expect(stateCalled(states, 'qa')).toBe('质检')
-    expect(stateCalled(states, 'backlog')).toBe('待处理')
-    expect(stateCalled(states, 'elsewhere')).toBe('elsewhere')
+    expect(stateCalled(tr(), states, 'qa')).toBe('质检')
+    expect(stateCalled(tr(), states, 'backlog')).toBe('待处理')
+    expect(stateCalled(tr(), states, 'elsewhere')).toBe('elsewhere')
     // The page's own states, for a project that says nothing more of them.
-    expect(statesOf(undefined)).toEqual([])
+    expect(statesOf(tr(), undefined)).toEqual([])
     expect(
-      statesOf({ initial: 'todo', states: [{ id: 'todo', category: 'todo' }], transitions: {} }),
+      statesOf(tr(), {
+        initial: 'todo',
+        states: [{ id: 'todo', category: 'todo' }],
+        transitions: {},
+      }),
     ).toEqual([{ id: 'todo', category: 'todo', label: '待办' }])
   })
 
   it('is the page’s own word, in the language being read', () => {
     setLocale('zh-CN')
-    expect(stateName('in_progress')).toBe('进行中')
-    expect(stateName('p2')).toBe('P2')
-    expect(stateName('task')).toBe('任务')
+    expect(stateName(tr(), 'in_progress')).toBe('进行中')
+    expect(stateName(tr(), 'p2')).toBe('P2')
+    expect(stateName(tr(), 'task')).toBe('任务')
     setLocale('en')
-    expect(stateName('in_progress')).toBe('In progress')
-    expect(stateName('task')).toBe('Task')
+    expect(stateName(tr(), 'in_progress')).toBe('In progress')
+    expect(stateName(tr(), 'task')).toBe('Task')
   })
 
   it('is what the host wrote, when the page has no word for it', () => {
     for (const locale of ['zh-CN', 'en'] as const) {
       setLocale(locale)
-      expect(stateName('awaiting_design_review')).toBe('awaiting_design_review')
-      expect(stateName('')).toBe('')
-      expect(stateName('platform.ui.nav.inbox')).toBe('platform.ui.nav.inbox')
+      expect(stateName(tr(), 'awaiting_design_review')).toBe('awaiting_design_review')
+      expect(stateName(tr(), '')).toBe('')
+      expect(stateName(tr(), 'platform.ui.nav.inbox')).toBe('platform.ui.nav.inbox')
     }
   })
 })

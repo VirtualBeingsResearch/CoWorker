@@ -37,7 +37,7 @@ import type {
   ProjectInfoView,
   WorkItemView,
 } from '../src/types.js'
-import { placeOfUri } from '../src/ui/shell.js'
+import { placeOfUri } from '@coworker/ui/platform'
 
 describe('an address', () => {
   it('names a Space, a project, a proposal, or an object in one of the four modules', () => {

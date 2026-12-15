@@ -5,7 +5,7 @@
 ## 架构分层与依赖
 
 - **L1 基础原语与通用模式（`@coworker/ui/primitives`、`@coworker/ui/patterns`、共享图标与 Hooks）**：零业务概念、零领域 DTO、零内置文案（文案经 props 传入），运行时导出全部纳入组件演示站（`ui-demo`）。`primitives` 与 `hooks` 不反向依赖 `patterns`。
-- **L2 领域视图子路径（按子路径导出，不从顶层 `@coworker/ui` re-export）**：组合 L1 组件、自身纯 ViewModel 类型和必要的前端内核。各 L2 子路径之间禁止横向硬依赖：跨模块嵌套经插槽（如编辑器插槽、通话条插槽）注入，跨面板跳转经宿主回调完成。
+- **L2 领域视图子路径（按子路径导出，不从顶层 `@coworker/ui` re-export）**：当前包含 `@coworker/ui/platform`、`@coworker/ui/collab-editor`、`@coworker/ui/im`、`@coworker/ui/voice`、`@coworker/ui/node-admin`，组合 L1 组件、自身纯 ViewModel 类型和必要的前端内核。各 L2 子路径之间禁止横向硬依赖：跨模块嵌套经插槽（如编辑器插槽、通话条插槽）注入，跨面板跳转经宿主回调完成。
 - **L3 宿主薄壳（`web/`、`packages/platform-ui`、`packages/dsh-plugin`）**：只承担路由、认证与会话、网络/协议传输（`PlatformClient`、DSH RPC、WebRTC 状态机）、宿主生命周期、主题/浮层挂载与本地化 catalog 加载，通过 Adapter、Props 和 Context 向共享组件注入数据、动作与翻译函数。
 - **零工作区依赖与依赖倒置**：整个 `packages/ui`（涵盖 L1 与所有 L2 子路径）不导入 `@coworker/platform-core`、`@virtualbeings/im-proto`、`@coworker/i18n` 等其他工作区包，也不持有模块级可变国际化单例。前后端同构的文档 Schema、块插件与协同连接工厂由所属薄壳经 props 注入；协议 DTO 使用结构兼容的纯 ViewModel 类型承接。
 - **重依赖隔离**：协同富文本编辑器等重型前端依赖隔离在独立子路径下，配合 `sideEffects: ["**/*.css"]` 保证未引用该子路径的宿主产物不混入无关代码、样式或三方许可声明。
@@ -33,6 +33,7 @@
 
 ```bash
 pnpm test packages/ui/test packages/dsh-plugin/test/select-controls.browser.test.ts
+pnpm test packages/platform-ui/test --exclude '**/*.browser.test.ts'
 npm --prefix web test
 npm --prefix web run build
 pnpm --dir packages/dsh-plugin run build

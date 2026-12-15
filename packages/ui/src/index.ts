@@ -1,5 +1,6 @@
 export * from './primitives/index.js'
 export * from './patterns/index.js'
+export * from './i18n.js'
 export * from './hooks/portal.js'
 export { useStickyMessageScroll } from './hooks/stickyMessageScroll.js'
 export { useFileDrop, type FileDropOptions } from './hooks/fileDrop.js'

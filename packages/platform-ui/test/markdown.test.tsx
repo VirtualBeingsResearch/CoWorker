@@ -5,9 +5,9 @@
  * written with; nothing in it runs, nothing in it is loaded, and no link in
  * it is followed that a page may not go by.
  */
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
 import { describe, expect, it } from 'vitest'
-import { Markdown } from '../src/ui/Markdown.js'
+import { Markdown } from '@coworker/ui/platform'
 
 /** A document shown in the page's words, as a browser would read it. */
 const shown = (text: string): string => renderToStaticMarkup(<Markdown text={text} bare />)

@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { Chat } from '../../src/client/rooms/chat.js'
 import { Invitation } from '../../src/client/rooms/inbox.js'
 import type { RoomCall } from '../../src/client/rooms/types.js'
-import { VoiceDevices } from '../../src/client/voice/devices.js'
+import { VoiceDevices } from '@coworker/ui/voice'
 
 const t = (key: string) => key
 const room = {

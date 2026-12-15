@@ -9,15 +9,17 @@
  */
 import '@coworker/ui/theme/base.css'
 import '@coworker/ui/theme/web.css'
-import '../styles.css'
 import './page.css'
+import { useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { I18nProvider } from '@coworker/ui/i18n'
 import { PlatformClient } from '../client/client.js'
 import { isFailure } from '../client/protocol.js'
 import { pageAccounts } from '../client/connected.js'
 import type { Where } from '../client/signIn.js'
 import { PlatformInterface } from '../index.js'
-import { getLocale, localeOf, setLocale, tr, type Locale } from '../strings.js'
+import { localeOf, translatorOf, trIn, type Locale } from '../strings.js'
+import type { HostCapabilities, MeView } from '../types.js'
 
 /** The client the host was told about, said by the page's own `<head>`. */
 const DEFAULT_CLIENT = 'platform-web'
@@ -32,9 +34,9 @@ const where: Where = {
 }
 
 const kept = localStorage.getItem(LOCALE)
-setLocale(kept === 'en' || kept === 'zh-CN' ? kept : localeOf(navigator.language))
+let activeLocale: Locale = kept === 'en' || kept === 'zh-CN' ? kept : localeOf(navigator.language)
 document.documentElement.setAttribute('data-cw-theme', 'web')
-document.documentElement.setAttribute('lang', getLocale())
+document.documentElement.setAttribute('lang', activeLocale)
 
 // The page's own account, and one on each other platform the person signed in to from here.
 const registry = pageAccounts({
@@ -47,57 +49,67 @@ const registry = pageAccounts({
       ?.getAttribute('content')
       ?.trim() || DEFAULT_CLIENT,
 })
-const client = new PlatformClient(registry.home().session.bearer, { locale: getLocale })
+const client = new PlatformClient(registry.home().session.bearer, { locale: () => activeLocale })
 const root = createRoot(document.getElementById('platform-ui') ?? document.body)
 
 const said = (text: string): void => {
   root.render(<p className="pw pw-waiting">{text}</p>)
 }
 
+function WebInterface({ me, capabilities }: { me: MeView; capabilities: HostCapabilities | null }) {
+  const [locale, setLocaleState] = useState<Locale>(activeLocale)
+  const tr = useMemo(() => translatorOf(locale), [locale])
+  return (
+    <I18nProvider locale={locale} tr={tr}>
+      <PlatformInterface
+        client={client}
+        accounts={registry}
+        me={me}
+        capabilities={capabilities}
+        mode="web"
+        locale={locale}
+        onLocale={(next: Locale) => {
+          activeLocale = next
+          localStorage.setItem(LOCALE, next)
+          document.documentElement.setAttribute('lang', next)
+          setLocaleState(next)
+        }}
+        address={{
+          read: () => location.hash,
+          write: (hash) => {
+            if (location.hash !== hash) location.hash = hash
+          },
+          listen: (listener) => {
+            window.addEventListener('hashchange', listener)
+            return () => window.removeEventListener('hashchange', listener)
+          },
+        }}
+        session={{
+          // Signing out ends every account the page holds: a browser is left to somebody else.
+          signOut: async () => {
+            await registry
+              .home()
+              .session.signOut()
+              .catch(() => undefined)
+            for (const one of registry.all())
+              if (one.source === 'remote') await registry.disconnect(one.id)
+            localStorage.removeItem('coworker.platform.accounts')
+            location.reload()
+          },
+          signInAgain: () => registry.home().session.signInAgain?.() ?? Promise.resolve(),
+        }}
+      />
+    </I18nProvider>
+  )
+}
+
 async function start(): Promise<void> {
-  said(tr('platform.ui.start.opening'))
+  said(trIn(activeLocale, 'platform.ui.start.opening'))
   // Back from a provider with a code: for whichever account the page left to sign in to.
   await registry.resume()
   const me = await client.me()
   const capabilities = await client.capabilities().catch(() => null)
-  root.render(
-    <PlatformInterface
-      client={client}
-      accounts={registry}
-      me={me}
-      capabilities={capabilities}
-      mode="web"
-      locale={getLocale()}
-      onLocale={(locale: Locale) => {
-        localStorage.setItem(LOCALE, locale)
-        document.documentElement.setAttribute('lang', locale)
-      }}
-      address={{
-        read: () => location.hash,
-        write: (hash) => {
-          if (location.hash !== hash) location.hash = hash
-        },
-        listen: (listener) => {
-          window.addEventListener('hashchange', listener)
-          return () => window.removeEventListener('hashchange', listener)
-        },
-      }}
-      session={{
-        // Signing out ends every account the page holds: a browser is left to somebody else.
-        signOut: async () => {
-          await registry
-            .home()
-            .session.signOut()
-            .catch(() => undefined)
-          for (const one of registry.all())
-            if (one.source === 'remote') await registry.disconnect(one.id)
-          localStorage.removeItem('coworker.platform.accounts')
-          location.reload()
-        },
-        signInAgain: () => registry.home().session.signInAgain?.() ?? Promise.resolve(),
-      }}
-    />,
-  )
+  root.render(<WebInterface me={me} capabilities={capabilities} />)
 }
 
 start().catch((error: unknown) => {
@@ -105,7 +117,7 @@ start().catch((error: unknown) => {
   if (isFailure(error) && error.code === 'sign_in_begun') return
   said(
     isFailure(error)
-      ? `${tr('platform.ui.start.failed')} ${error.message}`
-      : `${tr('platform.ui.start.failed')} ${String(error)}`,
+      ? `${trIn(activeLocale, 'platform.ui.start.failed')} ${error.message}`
+      : `${trIn(activeLocale, 'platform.ui.start.failed')} ${String(error)}`,
   )
 })

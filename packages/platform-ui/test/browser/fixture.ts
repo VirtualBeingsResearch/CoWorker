@@ -155,7 +155,7 @@ export async function settle(page: Page, kind: string): Promise<void> {
     await page.waitForFunction(
       () =>
         !(window as unknown as { __pwPending: string[] }).__pwPending.length &&
-        !document.querySelector('.pw-skeleton, .pw-spinner'),
+        !document.querySelector('[data-cw-skeleton], [data-cw-spinner]'),
       undefined,
       IN_A_MOMENT,
     )
@@ -164,7 +164,7 @@ export async function settle(page: Page, kind: string): Promise<void> {
       requests: (window as unknown as { __pwPending: string[] }).__pwPending.map(
         (url) => new URL(url, location.href).pathname,
       ),
-      indicators: [...document.querySelectorAll('.pw-skeleton, .pw-spinner')].map(
+      indicators: [...document.querySelectorAll('[data-cw-skeleton], [data-cw-spinner]')].map(
         (one) => one.parentElement?.className ?? one.className,
       ),
     }))

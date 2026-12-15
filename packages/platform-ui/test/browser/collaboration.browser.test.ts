@@ -152,7 +152,10 @@ describeBrowser(
       const done = await page
         .locator('.pw-item-props select[data-pw-change="status"] option[value="done"]')
         .innerText()
-      await watching(page.locator('.pw-item-head .pw-chip').first()).toHaveText(done, IN_A_MOMENT)
+      await watching(page.locator('.pw-item-head [data-cw-tone]').first()).toHaveText(
+        done,
+        IN_A_MOMENT,
+      )
       await picture(page, '05-work-done')
 
       // The document it is linked to is a card on the page, and the card goes to it.
@@ -673,14 +676,14 @@ describeBrowser(
       })()`)) as Record<string, Record<string, string> | null>
       expect(styles['title']).toMatchObject({
         fontSize: '30px',
-        fontWeight: '700',
+        fontWeight: '500',
         letterSpacing: '-0.5px',
         borderTopWidth: '0px',
       })
       expect(styles['title']?.['backgroundColor']).toMatch(/rgba\(0, 0, 0, 0\)|transparent/)
       expect(styles['toolbar']).toMatchObject({ height: '42px', position: 'static' })
       expect(styles['tool']).toMatchObject({ width: '28px', height: '28px' })
-      expect(styles['block']).toMatchObject({ height: '28px', borderRadius: '6px' })
+      expect(styles['block']).toMatchObject({ height: '28px', borderRadius: '8px' })
       expect(styles['inlineCode']).toMatchObject({
         fontSize: '12.5px',
         padding: '1px 6px',
@@ -696,7 +699,7 @@ describeBrowser(
       expect(styles['codeFilename']).toMatchObject({
         width: '260px',
         height: '24px',
-        borderRadius: '6px',
+        borderRadius: '8px',
         fontSize: '11px',
       })
       expect(styles['codePre']).toMatchObject({ fontSize: '12.5px', padding: '12px 16px' })

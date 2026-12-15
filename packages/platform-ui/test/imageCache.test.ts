@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createImageCache, IMAGE_MIME_TYPES } from '../src/editor/imageCache.js'
+import { createImageCache, IMAGE_MIME_TYPES } from '@coworker/ui/collab-editor'
 
 const responseOf = (status: number, type: string): Response =>
   ({

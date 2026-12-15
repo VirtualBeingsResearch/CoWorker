@@ -8,9 +8,9 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'smol-toml'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import generated from '../src/strings.generated.json' with { type: 'json' }
-import { getLocale, hasWord, localeOf, setLocale, subscribeLocale, tr } from '../src/strings.js'
+import { hasWord, localeOf, translatorOf, trIn } from '../src/strings.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const catalogs = path.resolve(here, '..', '..', '..', 'packages', 'i18n', 'catalogs')
@@ -66,55 +66,40 @@ describe('the words of the interface', () => {
 })
 
 describe('saying a word', () => {
-  afterEach(() => {
-    setLocale('zh-CN')
-  })
-
   it('is said in the language being read', () => {
-    setLocale('zh-CN')
-    expect(getLocale()).toBe('zh-CN')
-    expect(tr('platform.ui.nav.inbox')).toBe('统一收件箱')
-    expect(tr('platform.ui.context.allAccounts', { n: 2 })).toBe('全部账号（2）')
-    expect(tr('platform.ui.context.unknown')).toContain('结果未知')
-    expect(tr('platform.ui.title')).toBe('搭档协作空间')
-    setLocale('en')
-    expect(getLocale()).toBe('en')
-    expect(tr('platform.ui.nav.inbox')).toBe('Inbox')
-    expect(tr('platform.ui.context.allAccounts', { n: 2 })).toBe('All accounts (2)')
-    expect(tr('platform.ui.context.unknown')).toContain('Check the result')
+    expect(trIn('zh-CN', 'platform.ui.nav.inbox')).toBe('统一收件箱')
+    expect(trIn('zh-CN', 'platform.ui.context.allAccounts', { n: 2 })).toBe('全部账号（2）')
+    expect(trIn('zh-CN', 'platform.ui.context.unknown')).toContain('结果未知')
+    expect(trIn('zh-CN', 'platform.ui.title')).toBe('搭档协作空间')
+    expect(trIn('en', 'platform.ui.nav.inbox')).toBe('Inbox')
+    expect(trIn('en', 'platform.ui.context.allAccounts', { n: 2 })).toBe('All accounts (2)')
+    expect(trIn('en', 'platform.ui.context.unknown')).toContain('Check the result')
   })
 
   it('falls back to the interface’s own language for a word the language being read has not', () => {
-    setLocale('en')
-    expect(tr('platform.ui.work.category.in_progress')).toBe('In progress')
-    expect(hasWord('platform.ui.work.category.in_progress')).toBe(true)
-    expect(hasWord('platform.ui.nope.notHere')).toBe(false)
+    expect(trIn('en', 'platform.ui.work.category.in_progress')).toBe('In progress')
+    expect(hasWord('en', 'platform.ui.work.category.in_progress')).toBe(true)
+    expect(hasWord('en', 'platform.ui.nope.notHere')).toBe(false)
   })
 
   it('is the key itself when there is no such word, so that it is seen and not mistaken for a translation', () => {
     for (const locale of ['zh-CN', 'en'] as const) {
-      setLocale(locale)
-      expect(tr('platform.ui.nope.notHere')).toBe('platform.ui.nope.notHere')
+      expect(trIn(locale, 'platform.ui.nope.notHere')).toBe('platform.ui.nope.notHere')
     }
   })
 
   it('fills a name from what is given, and leaves one nothing was given for as it is', () => {
-    setLocale('zh-CN')
-    expect(tr('platform.ui.call.count', { n: 3 })).toBe('3 人')
-    expect(tr('platform.ui.call.count')).toBe('{{n}} 人')
-    expect(tr('platform.ui.call.count', {})).toBe('{{n}} 人')
-    expect(tr('platform.ui.trust.host', { domain: 'a.test' })).toBe('Host: a.test')
-    expect(tr('platform.ui.trust.host', { domain: '<b onmouseover=alert(1)>', who: 'x' })).toBe(
-      'Host: <b onmouseover=alert(1)>',
-    )
+    expect(trIn('zh-CN', 'platform.ui.call.count', { n: 3 })).toBe('3 人')
+    expect(trIn('zh-CN', 'platform.ui.call.count')).toBe('{{n}} 人')
+    expect(trIn('zh-CN', 'platform.ui.call.count', {})).toBe('{{n}} 人')
+    expect(trIn('zh-CN', 'platform.ui.trust.host', { domain: 'a.test' })).toBe('Host: a.test')
+    expect(
+      trIn('zh-CN', 'platform.ui.trust.host', { domain: '<b onmouseover=alert(1)>', who: 'x' }),
+    ).toBe('Host: <b onmouseover=alert(1)>')
   })
 })
 
 describe('the language being read', () => {
-  afterEach(() => {
-    setLocale('zh-CN')
-  })
-
   it.each([
     ['en-US', 'en'],
     ['en-GB,en;q=0.9', 'en'],
@@ -128,18 +113,10 @@ describe('the language being read', () => {
     expect(localeOf(asked)).toBe(locale)
   })
 
-  it('tells every page that reads when it changes, and only when it does', () => {
-    setLocale('zh-CN')
-    const told: string[] = []
-    const stop = subscribeLocale(() => told.push(getLocale()))
-    setLocale('zh-CN')
-    expect(told).toEqual([])
-    setLocale('en')
-    setLocale('en')
-    setLocale('zh-CN')
-    expect(told).toEqual(['en', 'zh-CN'])
-    stop()
-    setLocale('en')
-    expect(told).toEqual(['en', 'zh-CN'])
+  it('gives a stable translator for each locale without owning an active locale', () => {
+    expect(translatorOf('zh-CN')).toBe(translatorOf('zh-CN'))
+    expect(translatorOf('en')).toBe(translatorOf('en'))
+    expect(translatorOf('zh-CN')('platform.ui.nav.inbox')).toBe('统一收件箱')
+    expect(translatorOf('en')('platform.ui.nav.inbox')).toBe('Inbox')
   })
 })

@@ -440,7 +440,39 @@ it('keeps primitive and hook modules independent of patterns and product code', 
     expect(source, file).not.toMatch(
       /from\s+['"](?:@coworker\/(?!ui\b)|@virtualbeings\/|[^'"]*\/i18n\/)/,
     )
-    if (/^(primitives|hooks)\//.test(file.slice(ui.length)))
+    if (/^(primitives|hooks|icons)\//.test(file.slice(ui.length)) || file === `${ui}i18n.tsx`)
       expect(source, file).not.toMatch(/from\s+['"][^'"]*patterns\//)
   }
+})
+
+const domainDirs = ['platform/', 'collab-editor/', 'im/', 'voice/', 'node-admin/'] as const
+const domainOf = (file: string): string | undefined =>
+  domainDirs.find((directory) => file.slice(ui.length).startsWith(directory))
+
+it('keeps every L2 domain self-contained and independent of host shells and networks', () => {
+  const domainFiles = uiFiles.filter((file) => /\.[cm]?tsx?$/.test(file) && domainOf(file))
+  expect(domainOf(`${ui}platform/index.tsx`)).toBe('platform/')
+  for (const file of domainFiles) {
+    const source = read(file)
+    const own = domainOf(file)
+    for (const other of domainDirs) {
+      if (other === own) continue
+      expect(source, `${file} must not import ${other}`).not.toMatch(
+        new RegExp(`from\\s+['"](?:\\.\\./)+${other.slice(0, -1)}/`),
+      )
+    }
+    expect(source, file).not.toMatch(
+      /from\s+['"](?:@coworker\/(?!ui\b)|@virtualbeings\/|[^'"]*\/i18n\/)/,
+    )
+    expect(source, file).not.toMatch(/from\s+['"][^'"]*(?:platform-ui|dsh-plugin)\//)
+    expect(source, file).not.toMatch(/from\s+['"][^'"]*strings(?:\.js)?['"]/)
+    expect(source, file).not.toMatch(
+      /\b(?:PlatformClient|ConnectedAccountRegistry|EventsChannel|ImApi|WorkbenchApi|VoiceSessions)\b/,
+    )
+  }
+})
+
+it('never exports domain layers from the top-level shared UI entry', () => {
+  const entry = read(`${ui}index.ts`)
+  expect(entry).not.toMatch(/platform|collab-editor|voice|node-admin|\/im\b/)
 })

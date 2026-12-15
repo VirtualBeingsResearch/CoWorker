@@ -5,7 +5,7 @@
  * own. Every place a person can be is shown in both languages, saying only
  * what the catalogs say.
  */
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   ConnectedAccountRegistry,
@@ -16,9 +16,9 @@ import { PlatformClient } from '../src/client/client.js'
 import { PlatformFailure } from '../src/client/protocol.js'
 import type { Bearer } from '../src/client/signIn.js'
 import { PlatformInterface, type PlatformInterfaceProps } from '../src/index.js'
-import { setLocale } from '../src/strings.js'
+import { setLocale } from './support/i18n.js'
 import type { HostCapabilities, MeView, SpaceView } from '../src/types.js'
-import { HostMark } from '../src/ui/shell.js'
+import { HostMark } from '@coworker/ui/platform'
 
 const SPACE: SpaceView = {
   uri: 'space:spc_1',
@@ -197,7 +197,9 @@ describe('the shell of the interface', () => {
     expect(pressing(tools, 'camera')).toBe('false')
     expect(pressing(tools, 'screen')).toBe('false')
     // …and only the one that is on is drawn as on.
-    expect(tools.match(/class="pw-call-\w+ is-on"/g)).toEqual(['class="pw-call-microphone is-on"'])
+    expect(tools.match(/pw-call-(?:microphone|camera|screen) is-on/g)).toEqual([
+      'pw-call-microphone is-on',
+    ])
     for (const word of ['麦克风', '摄像头', '共享屏幕']) expect(tools).toContain(word)
   })
 

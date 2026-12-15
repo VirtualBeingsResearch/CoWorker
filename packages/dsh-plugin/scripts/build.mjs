@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { copyRuntime } from './runtime-payload.mjs'
+import { writeThirdPartyNoticesFromMetafiles } from '../../../scripts/build/third-party-notices.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
@@ -11,7 +12,13 @@ const workspace = path.resolve(root, '../..')
 const dist = path.join(root, 'dist')
 const standalone = process.argv.includes('--standalone')
 const icon = await readFile(path.join(workspace, 'web/public/favicon.png'))
-const common = { absWorkingDir: root, bundle: true, legalComments: 'linked', write: false }
+const common = {
+  absWorkingDir: root,
+  bundle: true,
+  legalComments: 'linked',
+  write: false,
+  metafile: true,
+}
 
 const [host, client] = await Promise.all([
   build({
@@ -33,7 +40,7 @@ const [host, client] = await Promise.all([
     target: 'chrome120',
     format: 'cjs',
     jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'react-dom'],
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
     outfile: 'dist/client.js',
   }),
 ])
@@ -82,6 +89,16 @@ async function deployRuntime(directory) {
 }
 
 await mkdir(dist, { recursive: true })
+const noticesPath = path.join(dist, 'THIRD_PARTY_NOTICES.md')
+await writeThirdPartyNoticesFromMetafiles(
+  [host.metafile, client.metafile],
+  root,
+  noticesPath,
+  {
+    intro:
+      'The DeepSeek Harness plugin bundles the following packages. Each is under a permissive licence; the build stops if one is not.',
+  },
+)
 const bundle = standalone
   ? await mkdtemp(path.join(dist, 'standalone-'))
   : path.join(dist, 'bundle')
@@ -117,15 +134,7 @@ try {
     writeFile(path.join(bundle, 'dist', 'client.js'), clientCode),
     writeFile(path.join(bundle, 'dist', 'icon.png'), icon),
     writeFile(path.join(bundle, 'package.json'), `${JSON.stringify(bundleManifest, null, 2)}\n`),
-    copyFile(
-      path.join(workspace, 'packages/ui/THIRD_PARTY_NOTICES.md'),
-      path.join(bundle, 'THIRD_PARTY_NOTICES.md'),
-    ),
-    // What the platform's panel is built of, under its own licence note, beside the interface's.
-    copyFile(
-      path.join(workspace, 'packages/platform-ui/THIRD_PARTY_NOTICES.md'),
-      path.join(bundle, 'THIRD_PARTY_NOTICES.platform-ui.md'),
-    ),
+    copyFile(noticesPath, path.join(bundle, 'THIRD_PARTY_NOTICES.md')),
     ...['cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'README.md'].map((file) =>
       copyFile(path.join(root, file), path.join(bundle, file)),
     ),
