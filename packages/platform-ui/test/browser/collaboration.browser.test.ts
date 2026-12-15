@@ -531,6 +531,90 @@ describeBrowser(
       await watching(editor.locator('code')).toContainText('代码')
     }, 60_000)
 
+    it('shows the sticky formatting bar and selection menu, and takes Markdown shortcuts', async () => {
+      const uri = await freshDoc('工具栏与气泡', '格式测试')
+      const nick = await open(host().owner, hashOf.doc(space(), idOf(uri)))
+      await settle(nick, 'doc')
+      await live(nick)
+      const editor = nick.locator('.ProseMirror')
+      const toolbar = nick.locator('.pw-editor-tools')
+      await watching(toolbar).toHaveAttribute('role', 'toolbar')
+      for (const id of [
+        'undo',
+        'redo',
+        'paragraph',
+        'h1',
+        'h2',
+        'h3',
+        'bold',
+        'italic',
+        'strike',
+        'code',
+        'bullet',
+        'ordered',
+        'quote',
+        'codeBlock',
+      ])
+        await watching(toolbar.locator(`[data-pw-tool-id="${id}"]`)).toHaveCount(1)
+
+      // A text selection raises the floating menu, and formatting from either
+      // menu keeps the selection and the editor's focus.
+      await editor.click({ position: { x: 2, y: 12 } })
+      await nick.keyboard.press('Shift+End')
+      const bubble = nick.locator('.pw-portal .pw-bubble-menu')
+      await watching(bubble).toBeVisible()
+      await bubble.locator('[data-pw-bubble-tool-id="bold"]').click()
+      await watching(editor.locator('strong')).toContainText('格式测试')
+      await watching(toolbar.locator('[data-pw-tool-id="bold"]')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      await watching(bubble.locator('[data-pw-bubble-tool-id="bold"]')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      await toolbar.locator('[data-pw-tool-id="italic"]').click()
+      await watching(editor.locator('em')).toContainText('格式测试')
+      expect(
+        await nick.evaluate(() => document.activeElement?.classList.contains('ProseMirror')),
+      ).toBe(true)
+      // The arrow keys walk the bar's buttons.
+      await toolbar.locator('[data-pw-tool-id="bold"]').focus()
+      await nick.keyboard.press('ArrowRight')
+      expect(
+        await nick.evaluate(
+          () => (document.activeElement as HTMLElement | null)?.dataset['pwToolId'],
+        ),
+      ).toBe('italic')
+
+      // Typing Markdown starts a heading and a list; Tab nests a list item.
+      const typed = await freshDoc('Markdown 快捷输入', '')
+      const writing = await open(host().owner, hashOf.doc(space(), idOf(typed)))
+      await settle(writing, 'doc')
+      await live(writing)
+      const content = writing.locator('.ProseMirror')
+      await content.click()
+      await writing.keyboard.type('# 新标题')
+      await watching(content.locator('h1')).toContainText('新标题')
+      await writing.keyboard.press('Enter')
+      await writing.keyboard.type('- 项目一')
+      await watching(content.locator('li')).toContainText('项目一')
+      await writing.keyboard.press('Enter')
+      await writing.keyboard.type('项目二')
+      await writing.keyboard.press('Tab')
+      await watching(content.locator('ul ul li')).toContainText('项目二')
+
+      // An empty page says how to begin, without writing anything.
+      const blank = await freshDoc('空文档', '')
+      const other = await open(host().owner, hashOf.doc(space(), idOf(blank)))
+      await settle(other, 'doc')
+      await live(other)
+      await watching(other.locator('.ProseMirror p.is-editor-empty')).toHaveAttribute(
+        'data-placeholder',
+        '开始写点什么…',
+      )
+    }, 90_000)
+
     it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {
       const uri = await freshDoc('只能建议的页面', '原来的那一句。')
       // Whatever the member may do in the Space at large, here they may no more than suggest.

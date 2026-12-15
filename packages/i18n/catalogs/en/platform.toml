@@ -326,6 +326,7 @@ redo = "Redo"
 connecting = "Connecting to the document"
 unsaved = "The host did not keep that change: the Space is moving, or you may only read here."
 refused = "The host refused the connection to this document."
+placeholder = "Start writing…"
 
 [platform.ui.group]
 im = "Chats"

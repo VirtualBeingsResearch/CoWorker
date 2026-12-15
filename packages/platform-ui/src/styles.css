@@ -35,6 +35,15 @@
   color: var(--cw-alias-text);
   background: var(--cw-alias-bg);
 }
+.pw-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+.pw-portal > * {
+  pointer-events: auto;
+}
 .pw *,
 .pw *::before,
 .pw *::after {
@@ -754,9 +763,11 @@
 .pw-page-wide {
   max-width: none;
 }
-.pw-page[data-pw-page='doc'],
+.pw-page[data-pw-page='doc'] {
+  --pw-content: 760px;
+}
 .pw-page[data-pw-page='work'] {
-  --pw-content: 1040px;
+  --pw-content: 880px;
 }
 .pw-page[data-pw-page='settings'] {
   --pw-content: 1246px;
@@ -948,9 +959,9 @@
 }
 .pw-title {
   margin: 20px 0 12px;
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 600;
-  line-height: 32px;
+  line-height: 36px;
   overflow-wrap: anywhere;
 }
 .pw-title-sm {
@@ -2073,47 +2084,93 @@
 .pw-editor {
   position: relative;
   display: grid;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
 }
 .pw-editor-tools {
-  position: absolute;
-  top: -38px;
-  right: 0;
-  z-index: 5;
+  position: sticky;
+  top: 56px;
+  z-index: 7;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  width: max-content;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
   max-width: 100%;
-  gap: 0;
   padding: 4px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-sm);
+  border: var(--cw-hairline-width) solid var(--pw-rule);
+  border-radius: 10px;
   background: var(--cw-alias-panel);
-  box-shadow: 0 2px 8px var(--cw-alias-shadow);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease;
+  box-shadow: 0 1px 2px var(--cw-alias-shadow);
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
-.pw-editor:hover .pw-editor-tools,
-.pw-editor:focus-within .pw-editor-tools {
-  opacity: 1;
-  pointer-events: auto;
+.pw-editor-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.pw-editor-tool-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--pw-rule);
 }
 .pw-editor-tool {
-  padding: 4px 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: none;
   color: var(--cw-alias-muted);
-  font-size: 12px;
 }
-.pw-editor-tool:hover {
+.pw-editor-tool:hover:not(:disabled) {
   background: var(--cw-alias-field);
   color: var(--cw-alias-text);
 }
+.pw-editor-tool.is-active {
+  background: var(--cw-alias-selected);
+  color: var(--cw-alias-text);
+}
+.pw-bubble-menu {
+  z-index: 61;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: var(--cw-hairline-width) solid var(--pw-rule);
+  border-radius: 10px;
+  background: var(--cw-alias-panel);
+  box-shadow: var(--cw-elevation-overlay);
+}
+.pw-bubble-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--cw-alias-muted);
+}
+.pw-bubble-tool:hover,
+.pw-bubble-tool[aria-pressed='true'] {
+  background: var(--cw-alias-field);
+  color: var(--cw-alias-text);
+}
+.pw-bubble-tool[aria-pressed='true'] {
+  background: var(--cw-alias-selected);
+}
 .pw-editor-page {
-  padding: 0 0 32px;
+  padding: 0 0 40px;
+  min-width: 0;
 }
 .pw-editor-unsaved {
   padding: 6px 10px;
@@ -2125,12 +2182,23 @@
   caret-color: var(--cw-alias-accent);
 }
 .pw .ProseMirror {
-  min-height: 180px;
+  min-height: 240px;
   outline: none;
-  overflow-wrap: anywhere;
-  font-size: var(--cw-text-md);
-  line-height: 22px;
+  overflow-wrap: break-word;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--cw-alias-text);
+}
+.pw-editor-embedded .pw .ProseMirror,
+.pw .pw-editor-embedded .ProseMirror {
+  min-height: 120px;
+}
+.pw .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
   color: var(--cw-alias-muted);
+  pointer-events: none;
 }
 .pw .ProseMirror > :first-child {
   margin-top: 0;
@@ -2140,21 +2208,21 @@
 }
 .pw .ProseMirror h1 {
   margin: 28px 0 12px;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 600;
   line-height: 1.35;
   color: var(--cw-alias-text);
 }
 .pw .ProseMirror h2 {
-  margin: 26px 0 10px;
-  font-size: 18px;
+  margin: 24px 0 10px;
+  font-size: 20px;
   font-weight: 600;
-  line-height: 24px;
+  line-height: 1.4;
   color: var(--cw-alias-text);
 }
 .pw .ProseMirror h3 {
   margin: 20px 0 8px;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 600;
   line-height: 1.45;
   color: var(--cw-alias-text);
@@ -2163,7 +2231,7 @@
 .pw .ProseMirror h5,
 .pw .ProseMirror h6 {
   margin: 18px 0 8px;
-  font-size: var(--cw-text-md);
+  font-size: 15px;
   font-weight: 600;
   color: var(--cw-alias-text);
 }
@@ -2174,7 +2242,7 @@
 .pw .ProseMirror ul,
 .pw .ProseMirror ol {
   margin: 0 0 12px;
-  padding-left: 22px;
+  padding-left: 24px;
 }
 .pw .ProseMirror ul {
   list-style: disc;
@@ -2183,16 +2251,16 @@
   list-style: decimal;
 }
 .pw .ProseMirror li {
-  margin: 3px 0;
+  margin: 4px 0;
 }
 .pw .ProseMirror li p {
   margin: 0;
 }
 .pw .ProseMirror blockquote {
   margin: 0 0 14px;
-  padding: 2px 14px;
+  padding: 2px 16px;
   border-left: 3px solid var(--cw-alias-border);
-  color: var(--cw-alias-muted);
+  color: var(--cw-alias-text);
 }
 .pw .ProseMirror pre {
   margin: 0 0 14px;
@@ -2293,6 +2361,13 @@
   background: color-mix(in srgb, var(--cw-alias-peach) 40%, transparent);
   color: var(--cw-alias-muted);
   text-decoration: line-through;
+}
+@media (pointer: coarse) {
+  .pw-editor-tool,
+  .pw-bubble-tool {
+    width: 36px;
+    height: 36px;
+  }
 }
 .pw-suggestion {
   position: relative;
@@ -2784,17 +2859,8 @@
   .pw-crumb button {
     max-width: 180px;
   }
-  /* The formatting strip is drawn over the text while it is being changed. */
   .pw-editor-tools {
-    position: static;
-    display: none;
     width: 100%;
-    justify-content: flex-start;
-  }
-  .pw-editor:focus-within .pw-editor-tools {
-    display: flex;
-    opacity: 1;
-    pointer-events: auto;
   }
   .pw-page[data-pw-page='board'] .pw-toolbar {
     padding: 10px 12px 0;

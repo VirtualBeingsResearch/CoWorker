@@ -46,9 +46,9 @@ const isBlock = (node: PMNode): boolean => BLOCK_TYPES.includes(node.type.name a
  * has one another block already has, as a change that resolves the document
  * as it was when nothing had to change.
  */
-const ownBlockIds = (schema: Schema, doc: PMNode): Transaction | null => {
+const ownBlockIds = (schema: Schema, doc: PMNode, base?: Transaction): Transaction | null => {
   const seen = new Set<string>()
-  let tr = EditorState.create({ schema, doc }).tr
+  let tr = base ?? EditorState.create({ schema, doc }).tr
   doc.forEach((node, offset) => {
     if (!isBlock(node)) return
     const id = node.attrs.block_id
@@ -79,7 +79,8 @@ export const blockIdPlugin = new Plugin({
   // another's id, or split off one, never shares an id.
   appendTransaction(transactions, _oldState, newState) {
     if (!transactions.some((tr) => tr.docChanged)) return null
-    return ownBlockIds(newState.schema, newState.doc)
+    // Started from the new state so the selection the change left stays where it is.
+    return ownBlockIds(newState.schema, newState.doc, newState.tr)
   },
 })
 
@@ -162,8 +163,9 @@ let cached: Schema | undefined
  * list, so a change that touches the schema can only ever be made here.
  *
  * StarterKit v3 brings extensions the v1 schema did not have (undo/redo,
- * links, underline, trailing node, list keymap). They are turned off here
- * until the schema version that introduces them is enabled.
+ * links, underline, trailing node, list keymap). The ones that affect the
+ * schema are turned off here until the schema version that introduces them
+ * is enabled. List keymap only adds keyboard behavior, and is kept.
  */
 export function createPlatformDocSchemaExtensions(): Extensions {
   return [
@@ -172,7 +174,6 @@ export function createPlatformDocSchemaExtensions(): Extensions {
       link: false,
       underline: false,
       trailingNode: false,
-      listKeymap: false,
     }),
     BlockIdExtension,
     SuggestionInsertMark,

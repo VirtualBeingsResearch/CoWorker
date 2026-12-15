@@ -433,6 +433,7 @@ export function PlatformShell({ page }: { page: ReactNode }) {
             </div>
           )}
         </main>
+        <div className="pw-portal" />
         {drawerVisible && (
           <aside className="pw-drawer" aria-label={title}>
             <InspectorHeader

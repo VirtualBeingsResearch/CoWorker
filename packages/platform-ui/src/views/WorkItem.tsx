@@ -364,6 +364,7 @@ export function WorkItem({ uri }: { uri: string }) {
               editable={canUpdate}
               name={me.account.display_name}
               accountId={me.account.account_id}
+              variant="embedded"
             />
           ) : (
             <p className="pw-muted">{tr('platform.ui.work.noBody')}</p>

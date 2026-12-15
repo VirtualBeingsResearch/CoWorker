@@ -326,6 +326,7 @@ redo = "重做"
 connecting = "正在连接文档"
 unsaved = "宿主没有保存刚才的改动：空间正在迁移，或者你在这里只能读。"
 refused = "宿主拒绝了这个文档的连接。"
+placeholder = "开始写点什么…"
 
 [platform.ui.group]
 im = "沟通"

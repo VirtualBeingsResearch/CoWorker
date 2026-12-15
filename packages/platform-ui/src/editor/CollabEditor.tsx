@@ -15,9 +15,13 @@
  * refuses a change, on its own. The page follows: a document the account may
  * only read is an editor nobody can type in.
  */
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { HocuspocusProvider } from '@hocuspocus/provider'
 import { Editor, Extension, type Content } from '@tiptap/core'
+import { BubbleMenu } from '@tiptap/extension-bubble-menu'
+import { Placeholder } from '@tiptap/extension-placeholder'
+import { Typography } from '@tiptap/extension-typography'
 import {
   blockIdPlugin,
   createPlatformDocSchema,
@@ -28,7 +32,13 @@ import {
 } from '@coworker/platform-core/doc-schema'
 import { setBlockType, toggleMark, wrapIn } from '@tiptap/pm/commands'
 import { liftListItem } from '@tiptap/pm/schema-list'
-import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
+import {
+  Plugin,
+  PluginKey,
+  TextSelection,
+  type EditorState,
+  type Transaction,
+} from '@tiptap/pm/state'
 import * as Y from 'yjs'
 import {
   initProseMirrorDoc,
@@ -113,16 +123,87 @@ const desktopSocket = (token: string): unknown =>
     }
   }
 
+/** Where the editor's floating pieces hang: one mount point in the page's root, under the page's own tokens. */
+export function editorPortalOf(element: HTMLElement): HTMLElement {
+  const root = element.closest('.pw')
+  if (!root) return document.body
+  let portal = root.querySelector<HTMLElement>(':scope > .pw-portal')
+  if (!portal) {
+    portal = document.createElement('div')
+    portal.className = 'pw-portal'
+    root.appendChild(portal)
+  }
+  return portal
+}
+
 export interface EditorHandle {
   /** Whether the keyboard may change the document. Changes from everybody else are always taken. */
   setEditable(on: boolean): void
   /** Carries out one of the toolbar's commands in the document. */
   run(command: Command): void
+  /** Whether the toolbar button for `id` is switched on for the current selection. */
+  isActive(id: string): boolean
   /** Whether the document's own undo stack has something to take back. */
   canUndo(): boolean
   /** Whether the document's own undo stack has something to do again. */
   canRedo(): boolean
+  /** Told after every change of the editor's state. */
+  subscribe(listener: () => void): () => void
   stop(): void
+}
+
+const markActive = (state: EditorState, mark: string): boolean => {
+  const type = schema.marks[mark]
+  if (!type) return false
+  if (state.selection.empty) {
+    const marks = state.storedMarks ?? state.selection.$from.marks()
+    return marks.some((one) => one.type === type)
+  }
+  return state.doc.rangeHasMark(state.selection.from, state.selection.to, type)
+}
+
+const nodeActive = (state: EditorState, name: string, attrs?: Record<string, unknown>): boolean => {
+  const { $from } = state.selection
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const node = $from.node(depth)
+    if (node.type.name !== name) continue
+    if (!attrs) return true
+    return Object.entries(attrs).every(([key, value]) => node.attrs[key] === value)
+  }
+  return false
+}
+
+const toolActive = (state: EditorState, id: string): boolean => {
+  switch (id) {
+    case 'bold':
+    case 'italic':
+    case 'strike':
+    case 'code':
+      return markActive(state, id)
+    case 'paragraph':
+      return (
+        state.selection.$from.parent.type === schema.nodes.paragraph! &&
+        !nodeActive(state, 'bulletList') &&
+        !nodeActive(state, 'orderedList') &&
+        !nodeActive(state, 'blockquote')
+      )
+    case 'h1':
+      return nodeActive(state, 'heading', { level: 1 })
+    case 'h2':
+      return nodeActive(state, 'heading', { level: 2 })
+    case 'h3':
+      return nodeActive(state, 'heading', { level: 3 })
+    case 'bullet':
+      return nodeActive(state, 'bulletList')
+    case 'ordered':
+      return nodeActive(state, 'orderedList')
+    case 'quote':
+      return nodeActive(state, 'blockquote')
+    case 'codeBlock':
+      return nodeActive(state, 'codeBlock')
+    default:
+      return false
+  }
 }
 
 /**
@@ -208,6 +289,32 @@ export async function openEditor(
     filterTransaction: (transaction) =>
       !transaction.docChanged || editable || transaction.getMeta('y-sync$') !== undefined,
   })
+
+  // The floating format menu of a selection, shown for text selections while the
+  // editor may be written in. It is built here and hangs in the page's portal.
+  const bubble = document.createElement('div')
+  bubble.className = 'pw-bubble-menu'
+  bubble.setAttribute('role', 'toolbar')
+  bubble.setAttribute('aria-label', tr('platform.ui.editor.tools'))
+  const bubbleButtons = new Map<string, HTMLButtonElement>()
+  for (const id of BUBBLE_TOOL_IDS) {
+    const tool = toolById.get(id)
+    if (!tool) continue
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'pw-bubble-tool'
+    button.dataset['pwBubbleToolId'] = id
+    button.title = tr(tool.label)
+    button.setAttribute('aria-label', tr(tool.label))
+    button.setAttribute('aria-pressed', 'false')
+    button.appendChild(iconNode(id))
+    button.addEventListener('mousedown', (event) => event.preventDefault())
+    button.addEventListener('click', () => runCommand(tool.command))
+    bubble.appendChild(button)
+    bubbleButtons.set(id, button)
+  }
+  bubble.addEventListener('mousedown', (event) => event.preventDefault())
+
   // The document read once from Yjs, with the mapping that ties every Yjs type
   // to the ProseMirror node it is. That node is the editor's content directly;
   // going through JSON would break the mapping.
@@ -230,10 +337,43 @@ export async function openEditor(
     element,
     content: doc as unknown as Content,
     editable,
-    enableInputRules: false,
-    enablePasteRules: false,
-    extensions: [...createPlatformDocSchemaExtensions(), binding],
+    extensions: [
+      ...createPlatformDocSchemaExtensions(),
+      Placeholder.configure({ placeholder: () => tr('platform.ui.editor.placeholder') }),
+      // Chinese punctuation is written as it is typed; the quote pairs are not replaced.
+      Typography.configure({
+        openDoubleQuote: false,
+        closeDoubleQuote: false,
+        openSingleQuote: false,
+        closeSingleQuote: false,
+      }),
+      BubbleMenu.configure({
+        element: bubble,
+        pluginKey: 'pwBubbleMenu',
+        appendTo: () => editorPortalOf(element),
+        shouldShow: ({ state: shown, editor: instance }) =>
+          editable &&
+          !instance.view.composing &&
+          shown.selection instanceof TextSelection &&
+          !shown.selection.empty &&
+          !shown.selection.$from.parent.type.spec.code,
+        options: { strategy: 'fixed', placement: 'top', offset: 8 },
+      }),
+      binding,
+    ],
   })
+  function runCommand(command: Command): void {
+    void command(editor.state, editor.view.dispatch)
+  }
+  const listeners = new Set<() => void>()
+  const notify = (): void => {
+    for (const [id, button] of bubbleButtons)
+      button.setAttribute('aria-pressed', String(toolActive(editor.state, id)))
+    for (const listener of listeners) listener()
+  }
+  editor.on('transaction', notify)
+  notify()
+
   const paint = (): void => {
     element.setAttribute('data-pw-editable', editable ? 'true' : 'false')
     say(editable ? (provider.isSynced ? 'live' : 'connecting') : 'read-only')
@@ -244,9 +384,12 @@ export async function openEditor(
       if (on === editable) return
       editable = on
       editor.setEditable(on, false)
+      if (!on) editor.view.dispatch(editor.state.tr.setMeta('pwBubbleMenu', 'hide'))
+      notify()
       paint()
     },
-    run: (command) => void command(editor.state, editor.view.dispatch),
+    run: runCommand,
+    isActive: (id) => toolActive(editor.state, id),
     canUndo: () => {
       const manager = yUndoPluginKey.getState(editor.state)?.undoManager as
         | Y.UndoManager
@@ -259,11 +402,20 @@ export async function openEditor(
         | undefined
       return !!manager && manager.redoStack.length > 0
     },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
     stop() {
       stopped = true
+      listeners.clear()
+      editor.off('transaction', notify)
       provider.setAwarenessField('user', null)
       provider.destroy()
       editor.destroy()
+      bubble.remove()
       ydoc.destroy()
     },
   }
@@ -282,43 +434,175 @@ function list(kind: NonNullable<(typeof schema)['nodes'][string]>): Command {
   }
 }
 
+export interface Tool {
+  id: string
+  label: string
+  command: Command
+  /** Whether the button says whether the selection is already in this format. */
+  toggle: boolean
+}
+
 /** The toolbar's buttons, each one a thing ProseMirror knows how to do. */
-export const TOOLS: { id: string; label: string; command: Command }[] = [
-  { id: 'bold', label: 'platform.ui.editor.bold', command: toggleMark(schema.marks.bold!) },
-  { id: 'italic', label: 'platform.ui.editor.italic', command: toggleMark(schema.marks.italic!) },
-  { id: 'strike', label: 'platform.ui.editor.strike', command: toggleMark(schema.marks.strike!) },
-  { id: 'code', label: 'platform.ui.editor.code', command: toggleMark(schema.marks.code!) },
+export const TOOLS: Tool[] = [
+  { id: 'undo', label: 'platform.ui.editor.undo', command: undo, toggle: false },
+  { id: 'redo', label: 'platform.ui.editor.redo', command: redo, toggle: false },
   {
     id: 'paragraph',
     label: 'platform.ui.editor.paragraph',
     command: setBlockType(schema.nodes.paragraph!),
+    toggle: true,
   },
   {
     id: 'h1',
     label: 'platform.ui.editor.h1',
     command: setBlockType(schema.nodes.heading!, { level: 1 }),
+    toggle: true,
   },
   {
     id: 'h2',
     label: 'platform.ui.editor.h2',
     command: setBlockType(schema.nodes.heading!, { level: 2 }),
+    toggle: true,
   },
   {
     id: 'h3',
     label: 'platform.ui.editor.h3',
     command: setBlockType(schema.nodes.heading!, { level: 3 }),
+    toggle: true,
   },
-  { id: 'bullet', label: 'platform.ui.editor.bullet', command: list(schema.nodes.bulletList!) },
-  { id: 'ordered', label: 'platform.ui.editor.ordered', command: list(schema.nodes.orderedList!) },
-  { id: 'quote', label: 'platform.ui.editor.quote', command: wrapIn(schema.nodes.blockquote!) },
+  {
+    id: 'bold',
+    label: 'platform.ui.editor.bold',
+    command: toggleMark(schema.marks.bold!),
+    toggle: true,
+  },
+  {
+    id: 'italic',
+    label: 'platform.ui.editor.italic',
+    command: toggleMark(schema.marks.italic!),
+    toggle: true,
+  },
+  {
+    id: 'strike',
+    label: 'platform.ui.editor.strike',
+    command: toggleMark(schema.marks.strike!),
+    toggle: true,
+  },
+  {
+    id: 'code',
+    label: 'platform.ui.editor.code',
+    command: toggleMark(schema.marks.code!),
+    toggle: true,
+  },
+  {
+    id: 'bullet',
+    label: 'platform.ui.editor.bullet',
+    command: list(schema.nodes.bulletList!),
+    toggle: true,
+  },
+  {
+    id: 'ordered',
+    label: 'platform.ui.editor.ordered',
+    command: list(schema.nodes.orderedList!),
+    toggle: true,
+  },
+  {
+    id: 'quote',
+    label: 'platform.ui.editor.quote',
+    command: wrapIn(schema.nodes.blockquote!),
+    toggle: true,
+  },
   {
     id: 'codeBlock',
     label: 'platform.ui.editor.codeBlock',
     command: setBlockType(schema.nodes.codeBlock!),
+    toggle: true,
   },
-  { id: 'undo', label: 'platform.ui.editor.undo', command: undo },
-  { id: 'redo', label: 'platform.ui.editor.redo', command: redo },
 ]
+
+const toolById = new Map(TOOLS.map((tool) => [tool.id, tool]))
+const BUBBLE_TOOL_IDS = ['bold', 'italic', 'strike', 'code'] as const
+const TOOL_GROUPS: readonly (readonly string[])[] = [
+  ['undo', 'redo'],
+  ['paragraph', 'h1', 'h2', 'h3'],
+  ['bold', 'italic', 'strike', 'code'],
+  ['bullet', 'ordered', 'quote', 'codeBlock'],
+]
+
+/** The strokes of the toolbar's icons, in a 24-unit box. */
+const TOOL_ICON_PATHS: Readonly<Record<string, readonly string[]>> = {
+  bold: ['M7 5h6a3.5 3.5 0 010 7H7z', 'M7 12h7a3.5 3.5 0 010 7H7z'],
+  italic: ['M10 5h8', 'M6 19h8', 'M14 5l-4 14'],
+  strike: ['M5 12h14', 'M8 7c.5-1.5 2-2.5 4-2.5 2.5 0 4 1.2 4.5 3', 'M16 16.5c-.6 1.5-2 2.5-4 2.5-2.5 0-4.2-1.2-4.8-3'],
+  code: ['M9 7l-5 5 5 5', 'M15 7l5 5-5 5'],
+  paragraph: ['M13 5h-2a4 4 0 000 8h2', 'M11 5v14', 'M15 5v14'],
+  h1: ['M5 5v14', 'M13 5v14', 'M5 12h8', 'M16 9l2-2v12'],
+  h2: ['M5 5v14', 'M13 5v14', 'M5 12h8', 'M16 9.5c.5-1 1.5-1.5 2.5-1.5 1.5 0 2.5 1 2.5 2.3 0 1.2-.8 2-2 3.2L16 17h5'],
+  h3: ['M5 5v14', 'M13 5v14', 'M5 12h8', 'M16.2 8h4l-2.2 3.3c1.4 0 2.5.9 2.5 2.4 0 1.5-1.2 2.5-2.8 2.5-1.2 0-2.1-.5-2.7-1.4'],
+  bullet: ['M5 7h.01', 'M9 7h10', 'M5 12h.01', 'M9 12h10', 'M5 17h.01', 'M9 17h10'],
+  ordered: ['M4 7h1.5V4', 'M4 10h3l-2 2', 'M4 16h3l-2 2', 'M8 7h11', 'M8 12h11', 'M8 17h11'],
+  quote: ['M7 17H4v-4c0-2 .8-3.5 2.8-4.8', 'M17 17h-3v-4c0-2 .8-3.5 2.8-4.8'],
+  codeBlock: ['M4 5h16v14H4z', 'M9 10l-2 2 2 2', 'M13 10l2 2-2 2'],
+  undo: ['M9 7L4 12l5 5', 'M4 12h10a5 5 0 015 5'],
+  redo: ['M15 7l5 5-5 5', 'M20 12H10a5 5 0 00-5 5'],
+}
+
+function iconNode(name: string): SVGSVGElement {
+  const namespace = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(namespace, 'svg')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('width', '16')
+  svg.setAttribute('height', '16')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.7')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  for (const d of TOOL_ICON_PATHS[name] ?? []) {
+    const path = document.createElementNS(namespace, 'path')
+    path.setAttribute('d', d)
+    svg.appendChild(path)
+  }
+  return svg
+}
+
+function ToolIcon({ name }: { name: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width={16}
+      height={16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {(TOOL_ICON_PATHS[name] ?? []).map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  )
+}
+
+/** Moves the focus from one toolbar button to the next with the arrow keys. */
+function toolbarKeys(event: ReactKeyboardEvent<HTMLDivElement>): void {
+  if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
+  const buttons = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+  )
+  const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  if (at < 0) return
+  let next = at
+  if (event.key === 'ArrowRight') next = (at + 1) % buttons.length
+  if (event.key === 'ArrowLeft') next = (at - 1 + buttons.length) % buttons.length
+  if (event.key === 'Home') next = 0
+  if (event.key === 'End') next = buttons.length - 1
+  event.preventDefault()
+  buttons[next]?.focus()
+}
 
 /** The editor of one document, and the toolbar over it while the account may write in it. */
 export function CollabEditor({
@@ -327,6 +611,7 @@ export function CollabEditor({
   editable,
   name,
   accountId,
+  variant = 'document',
   onReport,
 }: {
   client: Platform
@@ -334,6 +619,8 @@ export function CollabEditor({
   editable: boolean
   name: string
   accountId: string
+  /** A page of its own, or the body inside a piece of work. */
+  variant?: 'document' | 'embedded'
   onReport?: (report: EditorReport) => void
 }) {
   const holder = useRef<HTMLDivElement>(null)
@@ -341,6 +628,9 @@ export function CollabEditor({
   const [opened, setOpened] = useState(false)
   const [state, setState] = useState<EditorStateKind>('connecting')
   const [unsaved, setUnsaved] = useState(false)
+  const [active, setActive] = useState<Readonly<Record<string, boolean>>>({})
+  const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
   const latest = useRef(onReport)
   latest.current = onReport
 
@@ -389,22 +679,65 @@ export function CollabEditor({
     editor.current?.setEditable(editable)
   }, [editable, opened])
 
+  // The buttons say what the selection is, as it moves and as anybody changes the document.
+  const refresh = useCallback(() => {
+    const handle = editor.current
+    if (!handle) return
+    const next: Record<string, boolean> = {}
+    for (const tool of TOOLS) next[tool.id] = tool.toggle ? handle.isActive(tool.id) : false
+    setActive(next)
+    setCanUndo(handle.canUndo())
+    setCanRedo(handle.canRedo())
+  }, [])
+  useLayoutEffect(() => {
+    if (!opened) return
+    const handle = editor.current
+    if (!handle) return
+    const unsubscribe = handle.subscribe(refresh)
+    refresh()
+    return unsubscribe
+  }, [opened, refresh])
+
   return (
-    <div className="pw-editor" data-pw-editor-state={state}>
+    <div
+      className={`pw-editor pw-editor-${variant}`}
+      data-pw-editor-state={state}
+      data-pw-variant={variant}
+    >
       {editable && (
-        <div className="pw-editor-tools" role="toolbar" aria-label={tr('platform.ui.editor.tools')}>
-          {TOOLS.map((tool) => (
-            <button
-              key={tool.id}
-              type="button"
-              className="pw-editor-tool"
-              data-pw-tool-id={tool.id}
-              title={tr(tool.label)}
-              aria-label={tr(tool.label)}
-              onClick={() => editor.current?.run(tool.command)}
-            >
-              {tr(tool.label)}
-            </button>
+        <div
+          className="pw-editor-tools"
+          role="toolbar"
+          aria-label={tr('platform.ui.editor.tools')}
+          aria-orientation="horizontal"
+          onKeyDown={toolbarKeys}
+        >
+          {TOOL_GROUPS.map((group, at) => (
+            <div className="pw-editor-group" role="group" key={at}>
+              {at > 0 && <span className="pw-editor-tool-sep" aria-hidden="true" />}
+              {group.map((id) => {
+                const tool = toolById.get(id)
+                if (!tool) return null
+                const disabled = id === 'undo' ? !canUndo : id === 'redo' ? !canRedo : false
+                const pressed = tool.toggle ? !!active[id] : undefined
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`pw-editor-tool${pressed ? ' is-active' : ''}`}
+                    data-pw-tool-id={id}
+                    title={tr(tool.label)}
+                    aria-label={tr(tool.label)}
+                    aria-pressed={pressed}
+                    disabled={disabled}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => editor.current?.run(tool.command)}
+                  >
+                    <ToolIcon name={id} />
+                  </button>
+                )
+              })}
+            </div>
           ))}
         </div>
       )}
