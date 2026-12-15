@@ -119,7 +119,7 @@ describe('a document', () => {
       object_uri: uri,
       module: 'doc',
       version: 1,
-      etag: 'v1',
+      etag: `v1:${doc.updated_at}`,
       mode: 'full',
       truncated: false,
     })
@@ -900,5 +900,80 @@ describe('accepting a suggestion through a proposal', () => {
     expect(decided.status).toBe('approved')
     expect(await textOf(h, doc.doc_id)).toBe('第一段：新。\n\n第二段：实时编辑。')
     expect(await fromDatabase(h, doc.doc_id)).toBe('第一段：新。\n\n第二段：实时编辑。')
+  })
+})
+
+describe('renaming a document', () => {
+  it('keeps the history version, changes the ETag, and searches the new title and whole text', async () => {
+    const doc = await make(h, '原来的正文，记着几个字。')
+    const uri = uriOf(doc.doc_id)
+    await new Promise((done) => setTimeout(done, 5))
+    const before = await h.module.projectObject(READER, uri, {})
+    const renamed = await h.docs.rename(actor(ADMIN), doc.doc_id, '  新的标题  ')
+    expect(renamed).toMatchObject({ title: '新的标题', version: 1, updated_by: ADMIN.account_id })
+    const after = await h.module.projectObject(READER, uri, {})
+    expect(after).toMatchObject({ version: 1, frontmatter: { title: '新的标题' } })
+    expect(after.etag).not.toBe(before.etag)
+    expect(after.etag).toBe(`v1:${renamed.updated_at}`)
+    const found = await h.kernel.search.search(READER_ACTOR, { space_id: SPACE, q: '新的标题' })
+    expect(found.hits.map((hit) => hit.object_uri)).toEqual([uri])
+    const entries = await h.kernel.repos.audit.list(SPACE, { target_uri: uri })
+    expect(entries[0]).toMatchObject({ action: 'doc.rename', actor_id: ADMIN.account_id })
+    expect(h.told(PLATFORM_EVENT.DOC_UPDATED).at(-1)?.payload).toEqual({
+      doc_id: doc.doc_id,
+      title: '新的标题',
+    })
+
+    // Whoever may only suggest does not rename; an empty or too long title is refused.
+    expect(await outcome(() => h.docs.rename(actor(OTHER), doc.doc_id, '别人的'))).toBe(
+      'permission_denied {"action":"edit"}',
+    )
+    expect(await outcome(() => h.docs.rename(actor(ADMIN), doc.doc_id, '   '))).toBe(
+      'invalid_params {"title":"empty"}',
+    )
+    expect(await outcome(() => h.docs.rename(actor(ADMIN), doc.doc_id, 'x'.repeat(201)))).toBe(
+      'invalid_params {"title":"too_long"}',
+    )
+    const body = await h.docs.createOwned(actor(AGENT), {
+      space_id: SPACE,
+      kind: 'work_item_body',
+      title: '工作项正文',
+      markdown: '正文。',
+    })
+    expect(await outcome(() => h.docs.rename(actor(ADMIN), body.doc_id, '不许改名'))).toBe(
+      'invalid_params {"kind":"kept_by_a_module"}',
+    )
+  })
+
+  it('searches the new title and text written by an editor before the edit was kept', async () => {
+    const doc = await make(h, '原来的一句话。')
+    const uri = uriOf(doc.doc_id)
+    const liveCopy = new Y.Doc()
+    Y.applyUpdate(liveCopy, await h.docs.stateOf(doc.doc_id))
+    const first = idOf(blocksOf(readDocument(liveCopy).doc)[0]!.node)
+    const liveEdit = patchBlocks(
+      liveCopy,
+      [{ op: 'replace', block_id: first, markdown: '刚输入的一句话。' }],
+      {
+        mode: 'direct',
+        authorId: AGENT.account_id,
+        suggestionId: 'unused-for-live-edit',
+        createdAt: doc.updated_at,
+      },
+    )
+    h.docs.changed(doc.doc_id, liveEdit.update!, actor(AGENT))
+    const renamed = await h.docs.rename(actor(ADMIN), doc.doc_id, '刚落盘之前改的名')
+    expect(renamed.version).toBe(1)
+    expect((await h.docs.get(doc.doc_id))!.version).toBe(1)
+    expect(
+      (
+        await h.kernel.search.search(READER_ACTOR, { space_id: SPACE, q: '刚落盘之前改的名' })
+      ).hits.map((hit) => hit.object_uri),
+    ).toEqual([uri])
+    expect(
+      (await h.kernel.search.search(READER_ACTOR, { space_id: SPACE, q: '刚输入的一句话' })).hits.map(
+        (hit) => hit.object_uri,
+      ),
+    ).toEqual([uri])
   })
 })

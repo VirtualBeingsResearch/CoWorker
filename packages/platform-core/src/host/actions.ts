@@ -1479,6 +1479,20 @@ export function platformActions(): ActionCatalog {
       [string('text', true)],
       (scope, actor, target, input) => commentOn(scope, actor, target, text(input, 'text', 10_000)),
     ),
+    write(
+      ['doc'],
+      'doc.rename',
+      ['edit'],
+      [string('title', true)],
+      async (scope, actor, target, input) =>
+        docSummary(
+          await scope.modules.doc.docs.rename(
+            actor,
+            target.object_id,
+            text(input, 'title', 10_000),
+          ),
+        ),
+    ),
     read(['doc'], 'doc.comments', [], (scope, actor, target) =>
       discussions(scope, actor, formatCanonicalUri(target)),
     ),

@@ -10,7 +10,7 @@
  * document itself; every editor open on it, this one included, is given the
  * change.
  */
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { blocksOf } from '../markdownBlocks.js'
 import { agoOf } from '../models.js'
 import { tr } from '../strings.js'
@@ -23,6 +23,7 @@ import { Markdown, type Deciding } from '../ui/Markdown.js'
 import { HostMark, PageHead } from '../ui/shell.js'
 import { NONE, useDrawerPanels, useLoad, useSurface } from '../ui/surface.js'
 import { CollabEditor } from '../editor/CollabEditor.js'
+import { DocTitle } from '../editor/DocTitle.js'
 
 /** The suggestions as the host wrote them in the document, as blocks again — to be read once more where they are shown apart from it. */
 const cardsText = (blocks: ReturnType<typeof blocksOf>): string =>
@@ -51,6 +52,7 @@ export function Doc({ uri }: { uri: string }) {
   const [where, setWhere] = useState<'end' | 'start'>('end')
   const [failure, setFailure] = useState<string | null>(null)
   const [sharing, setSharing] = useState(false)
+  const body = useRef<null | { focusStart(): void }>(null)
   const can = (action: string): boolean =>
     help.status === 'ready' && help.data.actions.some((one) => one.name === action)
   const editable = can('doc.patch_blocks')
@@ -188,9 +190,12 @@ export function Doc({ uri }: { uri: string }) {
       {doc.status === 'loading' && <Skeleton rows={8} />}
       {said && (
         <>
-          <h1 className="pw-title">
-            {said.frontmatter.title || tr('platform.ui.common.untitled')}
-          </h1>
+          <DocTitle
+            title={said.frontmatter.title ?? ''}
+            canRename={can('doc.rename')}
+            save={(next) => client.run(uri, 'doc.rename', { title: next }).then(() => doc.again())}
+            enterBody={() => body.current?.focusStart()}
+          />
           <p className="pw-doc-meta" data-pw-doc-meta>
             {said.frontmatter.updated_at && (
               <span>
@@ -234,6 +239,9 @@ export function Doc({ uri }: { uri: string }) {
             name={me.account.display_name}
             accountId={me.account.account_id}
             variant="document"
+            onReady={(handle) => {
+              body.current = handle
+            }}
           />
           {suggestOnly && (
             <form

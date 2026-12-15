@@ -149,6 +149,8 @@ export interface EditorHandle {
   canRedo(): boolean
   /** Told after every change of the editor's state. */
   subscribe(listener: () => void): () => void
+  /** Puts the keyboard in the first line of the document. */
+  focusStart(): void
   stop(): void
 }
 
@@ -408,6 +410,9 @@ export async function openEditor(
         listeners.delete(listener)
       }
     },
+    focusStart() {
+      editor.commands.focus('start')
+    },
     stop() {
       stopped = true
       listeners.clear()
@@ -612,6 +617,7 @@ export function CollabEditor({
   name,
   accountId,
   variant = 'document',
+  onReady,
   onReport,
 }: {
   client: Platform
@@ -621,6 +627,8 @@ export function CollabEditor({
   accountId: string
   /** A page of its own, or the body inside a piece of work. */
   variant?: 'document' | 'embedded'
+  /** The handle, once the editor is open, and `null` as it is closed. */
+  onReady?: (handle: EditorHandle | null) => void
   onReport?: (report: EditorReport) => void
 }) {
   const holder = useRef<HTMLDivElement>(null)
@@ -633,6 +641,8 @@ export function CollabEditor({
   const [canRedo, setCanRedo] = useState(false)
   const latest = useRef(onReport)
   latest.current = onReport
+  const ready = useRef(onReady)
+  ready.current = onReady
 
   // Opened and closed with the element itself, and not a paint later: an
   // editor still watching its words while they are being taken off the page
@@ -661,6 +671,7 @@ export function CollabEditor({
         if (!live) return made.stop()
         handle = made
         editor.current = made
+        ready.current?.(made)
         setOpened(true)
       })
       .catch(() => {
@@ -670,6 +681,7 @@ export function CollabEditor({
       live = false
       editor.current = null
       handle?.stop()
+      if (handle) ready.current?.(null)
     }
     // `editable` is followed below as it changes; opening is for a document.
   }, [client, uri, name, accountId])

@@ -446,10 +446,10 @@ describe('a document', () => {
       object_uri: uri,
       module: 'doc',
       version: 1,
-      etag: 'v1',
       mode: 'full',
       truncated: false,
     })
+    expect(String(read['etag'])).toMatch(/^v1:/)
     expect(String(read['body_markdown'])).toContain('First paragraph.')
     expect(field(recordOf(read['frontmatter']), 'title')).toBe('Spec')
     const ids = [...String(read['body_markdown']).matchAll(/<!-- blk:([A-Za-z0-9_-]+) -->/g)].map(
@@ -494,6 +494,35 @@ describe('a document', () => {
     expect(
       await codeOf(() => run(OTHER, uri, 'doc.patch_blocks', { ops: [{ op: 'delete' }] })),
     ).toBe('invalid_params')
+  })
+
+  it('is renamed without moving its history version', async () => {
+    const uri = String((await make('One.'))['uri'])
+    const renamed = await run(OTHER, uri, 'doc.rename', { title: '  A better name  ' })
+    expect(renamed).toMatchObject({ uri, title: 'A better name', version: 1 })
+    const read = await run(AGENT2, uri, 'doc.read')
+    expect(read).toMatchObject({ version: 1, frontmatter: { title: 'A better name' } })
+    expect(String(read['etag'])).toMatch(/^v1:/)
+    expect(await codeOf(() => run(OTHER, uri, 'doc.rename', { title: '   ' }))).toBe(
+      'invalid_params',
+    )
+    expect(await codeOf(() => run(OTHER, uri, 'doc.rename', { title: 'x'.repeat(201) }))).toBe(
+      'invalid_params',
+    )
+    // A member who may only suggest does not rename.
+    await run(NICK, `space:${SPACE}`, 'space.grant.set', {
+      object_uri: uri,
+      principal_type: 'account',
+      principal_id: OTHER.account_id,
+      override_mode: 'restrict',
+      permission: 'suggest',
+    })
+    expect(await codeOf(() => run(OTHER, uri, 'doc.rename', { title: 'Not mine' }))).toBe(
+      'permission_denied',
+    )
+    expect((await run(OTHER, uri, 'doc.read'))['frontmatter']).toMatchObject({
+      title: 'A better name',
+    })
   })
 
   it('takes a suggestion from whoever may only suggest, and the suggestion is decided', async () => {

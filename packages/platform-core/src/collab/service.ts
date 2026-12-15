@@ -41,7 +41,7 @@ import { searchTokens } from '../tokenizer.js'
 import { objectUri, spaceUri } from '../uri.js'
 import * as Y from 'yjs'
 import { anchorOf, findPassage, type FoundPassage, type Passage } from './anchors.js'
-import { blocksFromMarkdown } from './blocks.js'
+import { AS_IT_STANDS, blocksFromMarkdown } from './blocks.js'
 import { KeyedMutex } from './mutex.js'
 import { projectDocument, type ProjectionBody } from './projection.js'
 import { createPlatformDocSchema, seedYDocFromProseMirror } from './schema.js'
@@ -534,6 +534,65 @@ export class DocService {
       })
     })
     return record
+  }
+
+  /**
+   * Renames a document. The version is the history's and is left alone; the
+   * title and the search tokens built from the title and the latest whole text
+   * are kept together, in the document's own turn, so a change an editor has
+   * not yet had kept is still in what the title is searchable with.
+   */
+  async rename(actor: ActorContext, docId: string, title: string): Promise<DocumentRecord> {
+    const before = await this.require(docId)
+    if (before.kind !== 'page' && before.kind !== 'template')
+      throw PlatformError.invalid('kind', 'kept_by_a_module')
+    await this.need(actor, before, 'edit')
+    const trimmed = title.trim()
+    if (!trimmed) throw PlatformError.invalid('title', 'empty')
+    if (trimmed.length > TITLE_MAX) throw PlatformError.invalid('title', 'too_long')
+    return this.oneAtATime(docId, async (frame) => {
+      const current = await this.require(docId)
+      if (current.kind !== 'page' && current.kind !== 'template')
+        throw PlatformError.invalid('kind', 'kept_by_a_module')
+      if (!(await this.may(actor, current, 'edit')))
+        throw new PlatformError('permission_denied', { details: { action: 'edit' } })
+      if (current.title === trimmed) return current
+      // The whole text in memory, never the cached prefix: what an editor has
+      // written a moment ago is part of what a search for the title finds.
+      const text = documentText(readDocument(frame.yDoc).doc, AS_IT_STANDS)
+      const at = this.ctx.now().toISOString()
+      const record: DocumentRecord = {
+        ...current,
+        title: trimmed,
+        updated_by: actor.account_id,
+        updated_at: at,
+      }
+      await this.ctx.after.run(async (schedule) => {
+        const written = await this.ctx.repos.docs.setDocumentTitle(
+          current.doc_id,
+          trimmed,
+          actor.account_id,
+          at,
+          searchTokens(`${trimmed}\n${text}`),
+        )
+        if (!written) throw new PlatformError('not_found')
+        await this.ctx.audit.record({
+          actor,
+          space_id: current.space_id,
+          action: 'doc.rename',
+          target_uri: docUri(current),
+          before: JSON.stringify({ title: current.title }),
+          after: JSON.stringify({ title: trimmed }),
+        })
+        schedule(() =>
+          this.tell(actor, record, PLATFORM_EVENT.DOC_UPDATED, {
+            doc_id: current.doc_id,
+            title: trimmed,
+          }),
+        )
+      })
+      return record
+    })
   }
 
   // ---- What the server changes -------------------------------------------
@@ -1246,7 +1305,7 @@ export class DocService {
       object_uri: uri,
       module: 'doc',
       version: record.version,
-      etag: `v${record.version}`,
+      etag: `v${record.version}:${record.updated_at}`,
       frontmatter: {
         uri,
         title: record.title,

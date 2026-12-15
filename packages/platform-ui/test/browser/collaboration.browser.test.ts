@@ -615,6 +615,71 @@ describeBrowser(
       )
     }, 90_000)
 
+    it('renames a document in place without moving its version, and saves on a pause or Enter', async () => {
+      const uri = await freshDoc('原标题', '正文第一行。')
+      const titleOf = (): Promise<string> =>
+        run(host().owner, uri, 'doc.read').then(
+          (answer) => (answer['frontmatter'] as Word)['title'] as string,
+        )
+      const versionOf = (): Promise<number> =>
+        run(host().owner, uri, 'doc.read').then(
+          (answer) => (answer['frontmatter'] as Word)['version'] as number,
+        )
+      const nick = await open(host().owner, hashOf.doc(space(), idOf(uri)))
+      await settle(nick, 'doc')
+      await live(nick)
+      const title = nick.locator('[data-pw-doc-title]')
+      await watching(title).toHaveValue('原标题')
+
+      // A pause in writing keeps the title; the version stays the history's.
+      await title.fill('暂停保存的标题')
+      await expect.poll(titleOf, IN_A_MOMENT).toBe('暂停保存的标题')
+      expect(await versionOf()).toBe(1)
+
+      // Enter keeps it and moves the keyboard into the first line of the text.
+      await title.fill('回车保存的标题')
+      await title.press('Enter')
+      await expect.poll(titleOf, IN_A_MOMENT).toBe('回车保存的标题')
+      await watching(nick.locator('.ProseMirror')).toBeFocused()
+      expect(await versionOf()).toBe(1)
+
+      // Another account's rename is taken while this field is not being written in.
+      await run(host().peer, uri, 'doc.rename', { title: '别人改的名' })
+      await watching(title).toHaveValue('别人改的名')
+      // While the field has the focus, the remote name does not overwrite it; leaving takes the newer name.
+      await title.focus()
+      await run(host().peer, uri, 'doc.rename', { title: '聚焦时远端改名' })
+      await new Promise((done) => setTimeout(done, 500))
+      expect(await title.inputValue()).toBe('别人改的名')
+      await title.blur()
+      await watching(title).toHaveValue('聚焦时远端改名')
+
+      // An empty title shows only the placeholder and goes back to the last valid one.
+      await watching(title).toHaveAttribute('placeholder', '无标题文档')
+      await title.fill('')
+      await title.blur()
+      await watching(title).toHaveValue('聚焦时远端改名')
+
+      // A rename the host refuses goes back to the last kept title and says why inline.
+      const alex = await open(host().peer, hashOf.doc(space(), idOf(uri)), {
+        expected: (status) => status === 403,
+      })
+      await settle(alex, 'doc')
+      const theirs = alex.locator('[data-pw-doc-title]')
+      await watching(theirs).toHaveValue('聚焦时远端改名')
+      await run(host().owner, `space:${space()}`, 'space.grant.set', {
+        object_uri: uri,
+        principal_type: 'account',
+        principal_id: host().peer.account_id,
+        permission: 'view',
+        override_mode: 'restrict',
+      })
+      await theirs.fill('改不动的标题')
+      await theirs.blur()
+      await watching(theirs).toHaveValue('聚焦时远端改名')
+      await watching(alex.locator('.pw-title-error')).toHaveCount(1)
+    }, 90_000)
+
     it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {
       const uri = await freshDoc('只能建议的页面', '原来的那一句。')
       // Whatever the member may do in the Space at large, here they may no more than suggest.

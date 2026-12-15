@@ -411,17 +411,23 @@ export class SqlDocStore {
     )
   }
 
-  /** Sets a document's title and who last changed it, whatever its version. */
+  /** Sets a document's title and who last changed it, whatever its version. The search tokens are rebuilt with it when given. */
   async setDocumentTitle(
     docId: string,
     title: string,
     updatedBy: string,
     updatedAt: string,
+    searchTokens?: string,
   ): Promise<boolean> {
     return (
       (await this.q.write(
         DOCUMENTS.update(
-          { title, updated_by: updatedBy, updated_at: updatedAt },
+          {
+            title,
+            updated_by: updatedBy,
+            updated_at: updatedAt,
+            ...(searchTokens === undefined ? {} : { search_tokens: searchTokens }),
+          },
           { doc_id: docId },
         ),
       )) > 0

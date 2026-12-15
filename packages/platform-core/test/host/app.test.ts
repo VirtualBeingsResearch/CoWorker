@@ -487,7 +487,7 @@ describe('signed in', () => {
       { token: await token() },
     )
     expect(answer.status).toBe(200)
-    expect(answer.headers.get('etag')).toBe('"v1"')
+    expect(answer.headers.get('etag')).toMatch(/^"v1:/)
     const projection = recordOf(answer.body)
     expect(projection).toMatchObject({
       object_uri: uri,
