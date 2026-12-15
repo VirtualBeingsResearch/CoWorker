@@ -331,16 +331,14 @@ export function Doc({ uri }: { uri: string }) {
             onDecideSuggestion={(id, decision) => deciding.decide(id, decision)}
             onOpenDiscussion={() => showDrawer('discussion')}
           />
-          <section className="pw-section" aria-label={tr('platform.ui.suggestion.title')}>
-            <h2 className="pw-section-title">
-              {tr('platform.ui.suggestion.open', { n: String(waiting.length) })}
-            </h2>
-            {waiting.length === 0 ? (
-              <p className="pw-muted">{tr('platform.ui.suggestion.none')}</p>
-            ) : (
+          {waiting.length > 0 && (
+            <section className="pw-section" aria-label={tr('platform.ui.suggestion.title')}>
+              <h2 className="pw-section-title">
+                {tr('platform.ui.suggestion.open', { n: String(waiting.length) })}
+              </h2>
               <Markdown text={cardsText(cards)} deciding={deciding} />
-            )}
-          </section>
+            </section>
+          )}
           {outgoing.length > 0 && (
             <section className="pw-section" aria-label={tr('platform.ui.doc.linked')}>
               <h2 className="pw-section-title">{tr('platform.ui.doc.linked')}</h2>
