@@ -1,8 +1,17 @@
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parseArgs, passedCount } from '../acceptance-single-machine.js'
 
 describe('single-machine acceptance runner', () => {
+  it('locates the installed Vitest CLI through its package metadata', () => {
+    const require = createRequire(import.meta.url)
+    const packageFile = require.resolve('vitest/package.json')
+    const { bin } = require(packageFile) as { bin: { vitest: string } }
+    expect(existsSync(path.resolve(path.dirname(packageFile), bin.vitest))).toBe(true)
+  })
+
   it('requires an explicit mode and both executable inputs for the standalone stage', () => {
     expect(parseArgs(['--software-only'])).toEqual({ kind: 'software' })
     expect(parseArgs(['--', '--software-only'])).toEqual({ kind: 'software' })

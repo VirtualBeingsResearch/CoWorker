@@ -51,11 +51,11 @@
     "@coworker/platform-storage-sqlite": "workspace:*",
     "@coworker/platform-ui": "workspace:*",
     "@coworker/ui": "workspace:*",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "@virtualbeings/im-proto": "workspace:*",
     "esbuild": "^0.28.2",
-    "ws": "^8.23.0"
+    "ws": "^8.23.2"
   }
 }

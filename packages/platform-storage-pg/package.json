@@ -16,7 +16,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/client-s3": "^3.1190.0",
     "@coworker/platform-core": "workspace:*",
     "@virtualbeings/im-proto": "workspace:*",
     "pg": "^8.23.1"

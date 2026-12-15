@@ -18,11 +18,11 @@
     "@coworker/platform-core": "workspace:*",
     "@coworker/platform-storage-pg": "workspace:*",
     "@coworker/platform-storage-sqlite": "workspace:*",
-    "hono": "^4.7.10"
+    "hono": "^4.13.27"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
-    "openid-client": "^6.3.2",
+    "openid-client": "^6.9.1",
     "pg": "^8.23.1"
   }
 }

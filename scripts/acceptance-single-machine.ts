@@ -6,7 +6,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const vitest = createRequire(import.meta.url).resolve('vitest/vitest.mjs')
+const require = createRequire(import.meta.url)
+const vitestPackage = require('vitest/package.json') as { bin: { vitest: string } }
+const vitest = path.resolve(
+  path.dirname(require.resolve('vitest/package.json')),
+  vitestPackage.bin.vitest,
+)
 const usage = `Usage: pnpm run acceptance:single-machine --dsh-node <path> --dsh-bundle <unpacked directory>
        pnpm run acceptance:single-machine --software-only`
 const dshCase =
