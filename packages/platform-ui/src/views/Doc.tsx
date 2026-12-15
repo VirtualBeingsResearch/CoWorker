@@ -232,6 +232,7 @@ export function Doc({ uri }: { uri: string }) {
             uri={uri}
             editable={editable && !suggestOnly}
             name={me.account.display_name}
+            accountId={me.account.account_id}
           />
           {suggestOnly && (
             <form

@@ -14,7 +14,7 @@
  *    `suggestion_delete` is proposed to go. A suggestion is its id, and the
  *    marks that carry it are the only place its text is kept.
  */
-import { Extension, Mark, getSchema } from '@tiptap/core'
+import { Extension, Mark, getSchema, type Extensions } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import type { Node as PMNode, Schema } from '@tiptap/pm/model'
 import { EditorState, Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
@@ -69,10 +69,9 @@ export const withOwnBlockIds = (schema: Schema, doc: PMNode): PMNode | null =>
 
 /**
  * Gives every block its id as soon as the block is made, in any editor that
- * mounts it — a browser's, which builds its view by hand and not through an
- * extension's list of plugins. Without it a block typed in a browser has no
- * id until a patch is made to the document, and nothing can name it: not a
- * comment, not a reference, not the anchor a projection writes above it.
+ * mounts it. Without it a block typed in a browser has no id until a patch
+ * is made to the document, and nothing can name it: not a comment, not a
+ * reference, not the anchor a projection writes above it.
  */
 export const blockIdPlugin = new Plugin({
   key: new PluginKey('blockId'),
@@ -102,9 +101,8 @@ export const BlockIdExtension = Extension.create({
     ]
   },
 
-  addProseMirrorPlugins() {
-    return [blockIdPlugin]
-  },
+  // The plugin that gives ids to new blocks is added by each editor beside
+  // the Yjs sync plugin, after it, so that the order is the editor's to keep.
 })
 
 /** What every suggestion mark says: which suggestion it is part of, and who proposed it. */
@@ -158,9 +156,33 @@ export const DOCUMENT_FRAGMENT = 'default'
 
 let cached: Schema | undefined
 
+/**
+ * Every extension that affects the document's schema, in one place. The
+ * server builds its schema from this list and an editor spreads the same
+ * list, so a change that touches the schema can only ever be made here.
+ *
+ * StarterKit v3 brings extensions the v1 schema did not have (undo/redo,
+ * links, underline, trailing node, list keymap). They are turned off here
+ * until the schema version that introduces them is enabled.
+ */
+export function createPlatformDocSchemaExtensions(): Extensions {
+  return [
+    StarterKit.configure({
+      undoRedo: false,
+      link: false,
+      underline: false,
+      trailingNode: false,
+      listKeymap: false,
+    }),
+    BlockIdExtension,
+    SuggestionInsertMark,
+    SuggestionDeleteMark,
+  ]
+}
+
 /** The schema, made once: making it is not cheap, and it never differs. */
 export function createPlatformDocSchema(): Schema {
-  cached ??= getSchema([StarterKit, BlockIdExtension, SuggestionInsertMark, SuggestionDeleteMark])
+  cached ??= getSchema(createPlatformDocSchemaExtensions())
   return cached
 }
 

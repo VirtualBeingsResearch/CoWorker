@@ -1,0 +1,145 @@
+{
+  "nodes": {
+    "paragraph": {
+      "group": "block",
+      "content": "inline*",
+      "attrs": {
+        "block_id": {
+          "default": null
+        }
+      }
+    },
+    "blockquote": {
+      "group": "block",
+      "content": "block+",
+      "attrs": {
+        "block_id": {
+          "default": null
+        }
+      },
+      "defining": true
+    },
+    "bulletList": {
+      "group": "block list",
+      "content": "listItem+",
+      "attrs": {
+        "block_id": {
+          "default": null
+        }
+      }
+    },
+    "codeBlock": {
+      "group": "block",
+      "content": "text*",
+      "marks": "",
+      "code": true,
+      "attrs": {
+        "block_id": {
+          "default": null
+        },
+        "language": {
+          "default": null
+        }
+      },
+      "defining": true
+    },
+    "doc": {
+      "content": "block+"
+    },
+    "hardBreak": {
+      "group": "inline",
+      "inline": true,
+      "selectable": false,
+      "linebreakReplacement": true
+    },
+    "heading": {
+      "group": "block",
+      "content": "inline*",
+      "attrs": {
+        "block_id": {
+          "default": null
+        },
+        "level": {
+          "default": 1
+        }
+      },
+      "defining": true
+    },
+    "horizontalRule": {
+      "group": "block"
+    },
+    "listItem": {
+      "content": "paragraph block*",
+      "defining": true
+    },
+    "orderedList": {
+      "group": "block list",
+      "content": "listItem+",
+      "attrs": {
+        "block_id": {
+          "default": null
+        },
+        "start": {
+          "default": 1
+        },
+        "type": {
+          "default": null
+        }
+      }
+    },
+    "text": {
+      "group": "inline"
+    }
+  },
+  "marks": {
+    "bold": {},
+    "code": {
+      "excludes": "_",
+      "code": true
+    },
+    "italic": {},
+    "strike": {},
+    "suggestion_insert": {
+      "excludes": "suggestion_delete",
+      "inclusive": false,
+      "attrs": {
+        "suggestionId": {
+          "default": null
+        },
+        "authorId": {
+          "default": null
+        },
+        "createdAt": {
+          "default": null
+        },
+        "linkedUri": {
+          "default": null
+        },
+        "replacesBlockId": {
+          "default": null
+        }
+      }
+    },
+    "suggestion_delete": {
+      "excludes": "suggestion_insert",
+      "inclusive": false,
+      "attrs": {
+        "suggestionId": {
+          "default": null
+        },
+        "authorId": {
+          "default": null
+        },
+        "createdAt": {
+          "default": null
+        },
+        "linkedUri": {
+          "default": null
+        },
+        "replacesBlockId": {
+          "default": null
+        }
+      }
+    }
+  }
+}

@@ -498,6 +498,39 @@ describeBrowser(
       ])
     }, 90_000)
 
+    it('opens a document without writing a change of its own, and formats with the keyboard', async () => {
+      const uri = await freshDoc('快捷键与只读打开', '起点')
+      const versionOf = (): Promise<number> =>
+        run(host().owner, uri, 'doc.read').then(
+          (answer) => (answer['frontmatter'] as Word)['version'] as number,
+        )
+      const before = await versionOf()
+      const nick = await open(host().owner, hashOf.doc(space(), idOf(uri)))
+      await settle(nick, 'doc')
+      await live(nick)
+      const editor = nick.locator('.ProseMirror')
+      await watching(editor).toContainText('起点')
+      // Opening the page and reading the document writes nothing to it.
+      await new Promise((done) => setTimeout(done, 1200))
+      expect(await versionOf()).toBe(before)
+      expect(await nick.locator('.pw-editor-unsaved').count()).toBe(0)
+
+      // The base formats answer their own shortcuts without the toolbar.
+      await editor.click()
+      await nick.keyboard.press('Control+End')
+      await nick.keyboard.press('Control+b')
+      await nick.keyboard.insertText('粗体')
+      await watching(editor.locator('strong')).toContainText('粗体')
+      await nick.keyboard.press('Control+b')
+      await nick.keyboard.press('Control+i')
+      await nick.keyboard.insertText('斜体')
+      await watching(editor.locator('em')).toContainText('斜体')
+      await nick.keyboard.press('Control+i')
+      await nick.keyboard.press('Control+e')
+      await nick.keyboard.insertText('代码')
+      await watching(editor.locator('code')).toContainText('代码')
+    }, 60_000)
+
     it('lets whoever may only suggest write in the box under the page, and in no part of it', async () => {
       const uri = await freshDoc('只能建议的页面', '原来的那一句。')
       // Whatever the member may do in the Space at large, here they may no more than suggest.

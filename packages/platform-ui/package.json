@@ -26,9 +26,9 @@
     "@coworker/platform-core": "workspace:*",
     "@coworker/ui": "workspace:*",
     "@hocuspocus/provider": "^3.1.0",
-    "@tiptap/core": "^2.11.5",
-    "@tiptap/pm": "^2.11.5",
-    "@tiptap/starter-kit": "^2.11.5",
+    "@tiptap/core": "3.35.2",
+    "@tiptap/pm": "3.35.2",
+    "@tiptap/starter-kit": "3.35.2",
     "y-prosemirror": "^1.2.15",
     "yjs": "^13.6.24"
   },

@@ -2,11 +2,11 @@
  * The editor of a collaborative document: the same document, at the same
  * time, in the hands of everybody who may change it.
  *
- * It is built of the MIT-licensed pieces the server is built of — TipTap
- * Core's StarterKit for the schema, y-prosemirror to keep ProseMirror and a
- * Yjs document the same document, Hocuspocus to carry changes — and of the
- * platform's own schema, read from the platform itself: the one schema every
- * editor and the server read a document with. An editor and the server
+ * It is built of the MIT-licensed pieces the server is built of — TipTap's
+ * Editor and StarterKit for the schema, y-prosemirror to keep ProseMirror
+ * and a Yjs document the same document, Hocuspocus to carry changes — and of
+ * the platform's own schema, read from the platform itself: the one schema
+ * every editor and the server read a document with. An editor and the server
  * therefore make the same change for the same block, and a comment's block,
  * a patch's block and an editor's block are the same block.
  *
@@ -17,18 +17,18 @@
  */
 import { useLayoutEffect, useRef, useState } from 'react'
 import { HocuspocusProvider } from '@hocuspocus/provider'
+import { Editor, Extension, type Content } from '@tiptap/core'
 import {
   blockIdPlugin,
   createPlatformDocSchema,
+  createPlatformDocSchemaExtensions,
   DOCUMENT_FRAGMENT,
   SUGGESTION_DELETE,
   SUGGESTION_INSERT,
 } from '@coworker/platform-core/doc-schema'
-import { baseKeymap, setBlockType, toggleMark, wrapIn } from '@tiptap/pm/commands'
-import { keymap } from '@tiptap/pm/keymap'
+import { setBlockType, toggleMark, wrapIn } from '@tiptap/pm/commands'
 import { liftListItem } from '@tiptap/pm/schema-list'
-import { EditorState, Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
-import { EditorView } from '@tiptap/pm/view'
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
 import * as Y from 'yjs'
 import {
   initProseMirrorDoc,
@@ -37,6 +37,7 @@ import {
   yCursorPlugin,
   ySyncPlugin,
   yUndoPlugin,
+  yUndoPluginKey,
 } from 'y-prosemirror'
 import type { Platform } from '../client/accounts.js'
 import type { PlatformClient } from '../client/client.js'
@@ -44,10 +45,28 @@ import { bearerProtocol, PLATFORM_PROTOCOL } from '../client/protocol.js'
 import { tr } from '../strings.js'
 
 /** What a toolbar button asks of the document: change it through the editor's state, or say that it could not. */
-export type Command = (state: EditorState, dispatch?: (transaction: Transaction) => void) => boolean
+export type Command = (
+  state: Editor['state'],
+  dispatch?: (transaction: Transaction) => void,
+) => boolean
 
 /** The schema, made once for a page: making it is not cheap, and it never differs. */
 const schema = createPlatformDocSchema()
+
+/**
+ * The editor uses this page's one schema instance, and the Yjs binding is
+ * built from the same instance: a node made here and a node read from Yjs
+ * are the same kind of node, never two equal copies.
+ */
+class PlatformEditor extends Editor {}
+// The base class keeps this method private in its typings. Defining it here
+// makes the editor and the Yjs binding share this page's one schema instance.
+Object.defineProperty(PlatformEditor.prototype, 'createSchema', {
+  value(this: Editor): void {
+    this.extensionManager.schema = schema
+    this.schema = schema
+  },
+})
 
 export type EditorStateKind = 'connecting' | 'live' | 'read-only' | 'refused' | 'offline'
 
@@ -67,6 +86,25 @@ interface ReadonlyRecord {
   readonly [mark: string]: string
 }
 
+/** A colour for the cursor of an account, picked from the id alone. Every colour is a six-digit hex, as y-prosemirror expects. */
+const CURSOR_COLORS = [
+  '#2563eb',
+  '#db2777',
+  '#059669',
+  '#d97706',
+  '#7c3aed',
+  '#0891b2',
+  '#dc2626',
+  '#65a30d',
+  '#4f46e5',
+  '#b45309',
+] as const
+export function cursorColorOf(accountId: string): string {
+  let hash = 0
+  for (const letter of accountId) hash = (hash * 31 + letter.charCodeAt(0)) >>> 0
+  return CURSOR_COLORS[hash % CURSOR_COLORS.length]!
+}
+
 /** The socket a desktop host lets in: the handshake offers the platform's subprotocol and the token beside it. */
 const desktopSocket = (token: string): unknown =>
   class {
@@ -80,6 +118,10 @@ export interface EditorHandle {
   setEditable(on: boolean): void
   /** Carries out one of the toolbar's commands in the document. */
   run(command: Command): void
+  /** Whether the document's own undo stack has something to take back. */
+  canUndo(): boolean
+  /** Whether the document's own undo stack has something to do again. */
+  canRedo(): boolean
   stop(): void
 }
 
@@ -96,6 +138,7 @@ export async function openEditor(
     editable: boolean
     /** What the others in the document see at this account's cursor. */
     name: string
+    accountId: string
     report(report: EditorReport): void
   },
 ): Promise<EditorHandle> {
@@ -154,7 +197,10 @@ export async function openEditor(
     if (origin !== provider) ours += 1
   })
   // A cursor is a name and a colour, the same for everybody; never a kind.
-  provider.setAwarenessField('user', { name: options.name })
+  provider.setAwarenessField('user', {
+    name: options.name,
+    color: cursorColorOf(options.accountId),
+  })
 
   const readOnly = new Plugin({
     key: new PluginKey('pwReadOnly'),
@@ -162,29 +208,31 @@ export async function openEditor(
     filterTransaction: (transaction) =>
       !transaction.docChanged || editable || transaction.getMeta('y-sync$') !== undefined,
   })
+  // The document read once from Yjs, with the mapping that ties every Yjs type
+  // to the ProseMirror node it is. That node is the editor's content directly;
+  // going through JSON would break the mapping.
   const { doc, mapping } = initProseMirrorDoc(fragment, schema)
-  const view = new EditorView(element, {
-    state: EditorState.create({
-      schema,
-      doc,
-      plugins: [
+  const binding = Extension.create({
+    name: 'pwYjsBinding',
+    addProseMirrorPlugins() {
+      return [
         ySyncPlugin(fragment, { mapping }),
+        yUndoPlugin(),
+        yCursorPlugin(provider.awareness as Parameters<typeof yCursorPlugin>[0]),
         // A block made here is given its id as it is made, so that it can be named
         // by a comment, a patch or a reference from the moment it exists.
         blockIdPlugin,
-        yCursorPlugin(provider.awareness as Parameters<typeof yCursorPlugin>[0]),
-        yUndoPlugin(),
-        keymap(baseKeymap),
-        keymap({ 'Mod-z': undo, 'Mod-y': redo, 'Mod-Shift-z': redo }),
         readOnly,
-      ],
-    }),
-    editable: () => editable,
-    // Nothing is applied once the editor is closed: a change still on its way from somebody else is not for this page any more.
-    dispatchTransaction: (transaction) => {
-      if (stopped) return
-      view.updateState(view.state.apply(transaction))
+      ]
     },
+  })
+  const editor = new PlatformEditor({
+    element,
+    content: doc as unknown as Content,
+    editable,
+    enableInputRules: false,
+    enablePasteRules: false,
+    extensions: [...createPlatformDocSchemaExtensions(), binding],
   })
   const paint = (): void => {
     element.setAttribute('data-pw-editable', editable ? 'true' : 'false')
@@ -195,14 +243,27 @@ export async function openEditor(
     setEditable(on) {
       if (on === editable) return
       editable = on
-      view.setProps({ editable: () => on })
+      editor.setEditable(on, false)
       paint()
     },
-    run: (command) => void command(view.state, view.dispatch),
+    run: (command) => void command(editor.state, editor.view.dispatch),
+    canUndo: () => {
+      const manager = yUndoPluginKey.getState(editor.state)?.undoManager as
+        | Y.UndoManager
+        | undefined
+      return !!manager && manager.undoStack.length > 0
+    },
+    canRedo: () => {
+      const manager = yUndoPluginKey.getState(editor.state)?.undoManager as
+        | Y.UndoManager
+        | undefined
+      return !!manager && manager.redoStack.length > 0
+    },
     stop() {
       stopped = true
+      provider.setAwarenessField('user', null)
       provider.destroy()
-      view.destroy()
+      editor.destroy()
       ydoc.destroy()
     },
   }
@@ -265,12 +326,14 @@ export function CollabEditor({
   uri,
   editable,
   name,
+  accountId,
   onReport,
 }: {
   client: Platform
   uri: string
   editable: boolean
   name: string
+  accountId: string
   onReport?: (report: EditorReport) => void
 }) {
   const holder = useRef<HTMLDivElement>(null)
@@ -296,6 +359,7 @@ export function CollabEditor({
       uri,
       editable,
       name,
+      accountId,
       report: (found) => {
         if (!live) return
         setState(found.state)
@@ -318,7 +382,7 @@ export function CollabEditor({
       handle?.stop()
     }
     // `editable` is followed below as it changes; opening is for a document.
-  }, [client, uri, name])
+  }, [client, uri, name, accountId])
 
   // Whether the keyboard may write is asked of the host again whenever the page is told the Space changed; the view follows.
   useLayoutEffect(() => {
