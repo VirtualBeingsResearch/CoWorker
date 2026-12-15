@@ -56,8 +56,10 @@ export function ConversationRowControls({
   const menu = useRef<MenuHandle>(null)
   const aliasInput = useRef<HTMLInputElement>(null)
   const aliasAction = useRef<HTMLButtonElement>(null)
-  const press = useRef<{ timer: number; pointerId: number; x: number; y: number }>()
-  const heldPointer = useRef<number>()
+  const press = useRef<{ timer: number; pointerId: number; x: number; y: number } | undefined>(
+    undefined,
+  )
+  const heldPointer = useRef<number | undefined>(undefined)
   const [alias, setAlias] = useState<string>()
   const focusActions = useRef<'first' | 'last' | false>('first')
   const editingAlias = alias !== undefined

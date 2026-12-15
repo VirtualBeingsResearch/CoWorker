@@ -123,7 +123,7 @@ export function WorkbenchPanel({
   const [failures, setFailures] = useState<ReadonlyMap<ActionTarget, string>>(new Map())
   const [statusFailure, setStatusFailure] = useState<string>()
   const [refreshing, setRefreshing] = useState(false)
-  const scope = useRef<PanelScope>()
+  const scope = useRef<PanelScope | undefined>(undefined)
   const instanceSelect = useRef<HTMLInputElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const addName = useRef<HTMLInputElement>(null)
@@ -443,7 +443,7 @@ function LocalAdminTokenButton({
   disabled: boolean
   t: Translate
 }) {
-  const copying = useRef<AbortController>()
+  const copying = useRef<AbortController | undefined>(undefined)
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState<'copied' | 'clipboardUnavailable' | 'copyFailed'>()
   const [manualToken, setManualToken] = useState<string>()
@@ -596,7 +596,7 @@ function WorkbenchInstancePanel({
   const disconnectButton = useRef<HTMLButtonElement>(null)
   const remoteUrlField = useRef<HTMLInputElement>(null)
   const remoteHeading = useRef<HTMLHeadingElement>(null)
-  const bindingFocus = useRef<HTMLElement>()
+  const bindingFocus = useRef<HTMLElement | undefined>(undefined)
 
   function forgetBindingFocus(event: FocusEvent<HTMLElement>) {
     if (event.target === bindingFocus.current && event.relatedTarget) {

@@ -119,7 +119,7 @@ export function ConversationList({
   callMembers?: ReactNode
   /** Opens the collaboration space this panel's conversations are beside. Absent where there is none. */
   openSpace?: () => void
-  searchRef: RefObject<HTMLInputElement>
+  searchRef: RefObject<HTMLInputElement | null>
   t: Translate
   locale: string
 }) {
