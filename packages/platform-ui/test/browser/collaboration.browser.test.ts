@@ -665,6 +665,7 @@ describeBrowser(
           quote: read('.ProseMirror blockquote', ['borderLeftWidth', 'borderRadius', 'padding']),
           tableHeader: read('.ProseMirror th', ['fontSize', 'padding']),
           codeHead: read('.pw-code-block-head', ['height', 'padding']),
+          codeFilename: read('.pw-code-filename', ['width', 'height', 'borderRadius', 'fontSize']),
           codePre: read('.pw-code-block pre', ['fontSize', 'padding']),
           taskBox: read('.ProseMirror ul[data-type="taskList"] input[type="checkbox"]', ['width', 'height', 'borderRadius']),
           gutter: document.querySelector('.pw-code-gutter'),
@@ -692,6 +693,12 @@ describeBrowser(
       })
       expect(styles['tableHeader']).toMatchObject({ fontSize: '12px', padding: '9px 12px' })
       expect(styles['codeHead']).toMatchObject({ height: '36px', padding: '0px 12px' })
+      expect(styles['codeFilename']).toMatchObject({
+        width: '260px',
+        height: '24px',
+        borderRadius: '6px',
+        fontSize: '11px',
+      })
       expect(styles['codePre']).toMatchObject({ fontSize: '12.5px', padding: '12px 16px' })
       expect(styles['taskBox']).toMatchObject({
         width: '16px',
@@ -877,10 +884,20 @@ describeBrowser(
       await watching(language).toHaveValue('')
       await watching(language.locator('option:checked')).toHaveText(/纯文本|Plain text/)
       await watching(codeEditor.locator('.pw-code-gutter')).toHaveCount(0)
+      const filename = codePage.locator('[data-pw-code-filename]')
+      await watching(filename).toBeVisible()
+      await filename.fill('retry-backoff.ts')
+      await expect
+        .poll(
+          async () => said(await run(host().owner, third, 'doc.read'), 'body_markdown'),
+          IN_A_MOMENT,
+        )
+        .toContain('filename="retry-backoff.ts"')
       await language.selectOption('javascript')
       await watching(codeEditor.locator('.hljs-keyword')).toContainText('const')
       await watching(language).toHaveValue('javascript')
       await watching(language.locator('option:checked')).toHaveText('JavaScript')
+      await watching(filename).toHaveValue('retry-backoff.ts')
       await watching(codePage.locator('[data-pw-code-copy]')).toHaveCount(1)
       await picture(codePage, 'code-block-style')
     }, 120_000)

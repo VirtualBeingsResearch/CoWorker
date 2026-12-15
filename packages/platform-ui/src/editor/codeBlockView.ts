@@ -1,19 +1,23 @@
 /*
  * A code block with its own tools: the language whose highlighting is
- * drawn, and a way to copy the code. The tools belong to the block they act
- * on, and sit inside its top edge rather than at the end of the page toolbar.
+ * drawn, the file it is written in, and a way to copy the code. The tools
+ * belong to the block they act on, and sit inside its top edge rather than
+ * at the end of the page toolbar.
  */
 import { CODE_BLOCK_LANGUAGES, PlatformCodeBlock } from '@coworker/platform-core/doc-schema'
 
 export interface CodeBlockToolsOptions {
   labels: {
     language: string
+    filename: string
     plain: string
     copy: string
   }
-  /** Whether the account may change the language here (not read-only, not suggesting). */
+  /** Whether the account may change the code block's own fields here (not read-only, not suggesting). */
   mayChangeLanguage: () => boolean
 }
+
+const FILENAME_MAX = 200
 
 const DISPLAY_LANGUAGES: Record<string, string> = {
   bash: 'Bash',
@@ -82,6 +86,8 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         head.className = 'pw-code-block-head'
         head.contentEditable = 'false'
         head.dataset['pwCodeTools'] = ''
+        const meta = document.createElement('span')
+        meta.className = 'pw-code-block-meta'
         const actions = document.createElement('span')
         actions.className = 'pw-code-block-actions'
         const languageBox = document.createElement('span')
@@ -102,6 +108,16 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
           language.appendChild(option)
         }
         languageBox.appendChild(language)
+        const filename = document.createElement('input')
+        filename.type = 'text'
+        filename.className = 'pw-code-filename'
+        filename.dataset['pwCodeFilename'] = ''
+        filename.maxLength = FILENAME_MAX
+        filename.spellcheck = false
+        filename.placeholder = options.labels.filename
+        filename.setAttribute('aria-label', options.labels.filename)
+        filename.title = options.labels.filename
+        meta.append(languageBox, filename)
         const copy = document.createElement('button')
         copy.type = 'button'
         copy.className = 'pw-btn pw-btn-sm pw-code-copy'
@@ -115,7 +131,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         copyLabel.textContent = options.labels.copy
         copy.append(copyIcon, copyLabel)
         actions.append(copy)
-        head.append(languageBox, actions)
+        head.append(meta, actions)
         const body = document.createElement('div')
         body.className = 'pw-code-block-body'
         const pre = document.createElement('pre')
@@ -124,13 +140,35 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         body.appendChild(pre)
         dom.append(head, body)
 
+        const filenameOf = (): string =>
+          typeof current.attrs.filename === 'string' ? current.attrs.filename : ''
         const sync = (): void => {
           const value = typeof current.attrs.language === 'string' ? current.attrs.language : ''
           if (language.value !== value) language.value = value
+          const named = filenameOf()
+          if (document.activeElement !== filename && filename.value !== named)
+            filename.value = named
           const disabled = !options.mayChangeLanguage()
           if (language.disabled !== disabled) language.disabled = disabled
+          if (filename.disabled !== disabled) filename.disabled = disabled
           const className = value ? `language-${value}` : ''
           if (code.className !== className) code.className = className
+        }
+        const setFilename = (next: string): void => {
+          if (!options.mayChangeLanguage()) {
+            sync()
+            return
+          }
+          const value = next.replace(/[\r\n]+/g, ' ').slice(0, FILENAME_MAX)
+          if (value === filenameOf()) return
+          const pos = getPos()
+          if (typeof pos !== 'number') return
+          editor.view.dispatch(
+            editor.state.tr.setNodeMarkup(pos, undefined, {
+              ...current.attrs,
+              filename: value || null,
+            }),
+          )
         }
         language.addEventListener('change', () => {
           if (!options.mayChangeLanguage()) {
@@ -145,6 +183,25 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
               language: language.value || null,
             }),
           )
+        })
+        filename.addEventListener('input', () => {
+          const value = filename.value.replace(/[\r\n]+/g, ' ').slice(0, FILENAME_MAX)
+          if (value !== filename.value) filename.value = value
+          setFilename(value)
+        })
+        filename.addEventListener('blur', () => {
+          const value = filename.value.trim()
+          if (value !== filename.value) filename.value = value
+          setFilename(value)
+        })
+        filename.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            filename.blur()
+          } else if (event.key === 'Escape') {
+            filename.value = filenameOf()
+            filename.blur()
+          }
         })
         copy.addEventListener('click', () => {
           const text = current.textContent

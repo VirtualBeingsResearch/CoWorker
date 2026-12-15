@@ -395,14 +395,14 @@ one being shown first) and by time, with the words marked and the module named; 
 and Escape closes. A piece of work is listed once: its body is a document of the same title, and opens with it.
 
 **The document editor.** A body is a block-level collaborative editor: headings, paragraphs, lists, task lists,
-quotations, code blocks (highlighted, with a language choice and copy), tables, dividers, drive images, and bold,
+quotations, code blocks (highlighted, with a language choice, a file name and copy), tables, dividers, drive images, and bold,
 italic, underline, strikethrough, inline code and links. The title above the body can be changed in place; that
 updates the title and the search index only and leaves the collaborative history version alone. The top toolbar
 carries undo/redo, block kinds, inline marks, links, lists, tables and images; `/` inserts blocks, a plain-text
 paste of multi-line block Markdown is read as blocks, and pasted HTML keeps only the elements the schema can hold.
 The **Outline** tab at the right lists h1–h3 headings as they change, scrolls smoothly to one and marks the heading
 reached while scrolling; **Discussion** holds document and selection comments, and **Back-references** lists what
-links to the document. Documents carry a schema version (now v4): a page client of an older schema opens a newer
+links to the document. Documents carry a schema version (now v5): a page client of an older schema opens a newer
 document read-only and is told `schema_upgrade_required`, and a write that introduces a newer block raises the
 version monotonically on the server. Someone who may edit can switch **edit/suggest mode** at the top; someone who
 may only suggest is held in suggest mode, where typing and deleting become red/green suggested revisions for

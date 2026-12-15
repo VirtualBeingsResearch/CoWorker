@@ -47,10 +47,10 @@ const snapshotOf = (schema: ReturnType<typeof createPlatformDocSchema>) => ({
 })
 
 describe('the document schema', () => {
-  it('is the v4 snapshot', () => {
+  it('is the v5 snapshot', () => {
     const expected = JSON.parse(
       readFileSync(
-        path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'schema-v4.json'),
+        path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'schema-v5.json'),
         'utf8',
       ),
     )
@@ -75,9 +75,7 @@ describe('the document schema', () => {
 
   it('knows which schema version a document needs', () => {
     const schema = createPlatformDocSchema()
-    const plain = schema.node('doc', null, [
-      schema.node('paragraph', null, [schema.text('plain')]),
-    ])
+    const plain = schema.node('doc', null, [schema.node('paragraph', null, [schema.text('plain')])])
     expect(requiredSchemaVersion(plain)).toBe(1)
     const linked = schema.node('doc', null, [
       schema.node('paragraph', null, [
@@ -94,5 +92,11 @@ describe('the document schema', () => {
       }),
     ])
     expect(requiredSchemaVersion(pictured)).toBe(4)
+    const named = schema.node('doc', null, [
+      schema.node('codeBlock', { language: 'ts', filename: 'retry-backoff.ts' }, [
+        schema.text('const x = 1'),
+      ]),
+    ])
+    expect(requiredSchemaVersion(named)).toBe(5)
   })
 })

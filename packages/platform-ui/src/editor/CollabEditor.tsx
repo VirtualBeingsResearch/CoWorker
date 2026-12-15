@@ -556,6 +556,7 @@ export async function openEditor(
   const codeBlockExtension = platformCodeBlockExtension({
     labels: {
       language: tr('platform.ui.editor.codeLanguage'),
+      filename: tr('platform.ui.editor.codeFilename'),
       plain: tr('platform.ui.editor.codePlain'),
       copy: tr('platform.ui.editor.copy'),
     },

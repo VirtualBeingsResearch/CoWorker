@@ -158,6 +158,9 @@
         },
         "language": {
           "default": null
+        },
+        "filename": {
+          "default": null
         }
       },
       "defining": true

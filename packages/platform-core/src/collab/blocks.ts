@@ -13,11 +13,7 @@
  */
 import type { Mark, Node as PMNode, Schema } from '@tiptap/pm/model'
 import { parseCanonicalUri } from '../canonicalUri.js'
-import {
-  isSafeDocLink,
-  SUGGESTION_DELETE,
-  SUGGESTION_INSERT,
-} from './schema.js'
+import { isSafeDocLink, SUGGESTION_DELETE, SUGGESTION_INSERT } from './schema.js'
 
 /** How the text under a suggestion's marks is counted: `true` keeps it. */
 export type SuggestionPolicy = (kind: 'insert' | 'delete', suggestionId: string) => boolean
@@ -49,6 +45,8 @@ export interface MarkdownBlock {
   text: string
   /** For code: the word after the opening fence, such as `txt` or `ts`. */
   language?: string
+  /** For code: the file the code is written in, when it names one. */
+  filename?: string
   /** For a list: its items. */
   items?: string[]
   /** For a table: the cells of its first row, then of the rows after it. */
@@ -73,7 +71,7 @@ type Inline =
 type RichBlock =
   | { t: 'heading'; level: number; in: Inline[] }
   | { t: 'paragraph'; in: Inline[] }
-  | { t: 'code'; text: string; lang: string }
+  | { t: 'code'; text: string; lang: string; filename: string }
   | { t: 'quote'; blocks: RichBlock[] }
   | {
       t: 'list'
@@ -119,6 +117,31 @@ const cellsOf = (line: string): string[] => {
 const isDriveImageUri = (uri: string): boolean => {
   const parsed = parseCanonicalUri(uri)
   return parsed?.kind === 'object' && parsed.module === 'drive' && !parsed.anchor
+}
+
+const FILENAME_INFO = /(?:^|\s)filename=("(?:[^"\\]|\\.)*"|\S+)/
+
+/** The language and filename a fenced code block's info string names. */
+const codeInfoOf = (info: string): { lang: string; filename: string } => {
+  const trimmed = info.trim()
+  const first = trimmed.split(/\s+/)[0] ?? ''
+  const named = FILENAME_INFO.exec(trimmed)
+  let filename = ''
+  if (named) {
+    const raw = named[1]!
+    if (raw.startsWith('"')) {
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        if (typeof parsed === 'string') filename = parsed
+      } catch {
+        filename = ''
+      }
+    } else filename = raw
+  }
+  return {
+    lang: first.startsWith('filename=') ? '' : first,
+    filename: filename.replace(/[\r\n]+/g, ' ').trim(),
+  }
 }
 
 // ---- The marks of a line -----------------------------------------------------
@@ -252,7 +275,7 @@ const letterOf = (token: Token | undefined, first: boolean): string | undefined 
 function emphasise(inl: Inline[]): Inline[] {
   const tokens = tokensOf(inl)
   const open: { at: number; char: string; kind: Kind }[] = []
-  for (let at = 0; at < tokens.length; ) {
+  for (let at = 0; at < tokens.length;) {
     const token = tokens[at]!
     if (token.t !== 'run') {
       at += 1
@@ -268,9 +291,7 @@ function emphasise(inl: Inline[]): Inline[] {
     const after = sideOf(letterOf(tokens[at + 1], true)) ?? INLINE
     const closes = at > 0 && !before.space && !after.word
     const opens = at < tokens.length - 1 && !after.space && !before.word
-    const under = closes
-      ? open.findLastIndex((one) => one.char === char && one.kind === kind)
-      : -1
+    const under = closes ? open.findLastIndex((one) => one.char === char && one.kind === kind) : -1
     if (under !== -1) {
       const from = open[under]!.at
       open.length = under
@@ -278,9 +299,7 @@ function emphasise(inl: Inline[]): Inline[] {
       tokens.splice(
         from,
         at - from + 1,
-        kind === 'both'
-          ? { t: 'strong', in: [{ t: 'em', in: inside }] }
-          : { t: kind, in: inside },
+        kind === 'both' ? { t: 'strong', in: [{ t: 'em', in: inside }] } : { t: kind, in: inside },
       )
       at = from + 1
       continue
@@ -342,7 +361,7 @@ function readBlocks(lines: string[], depth = 0): RichBlock[] {
     if (fence) {
       endParagraph()
       const mark = fence[1]!
-      const lang = (fence[2] ?? '').trim().split(/\s+/)[0] ?? ''
+      const { lang, filename } = codeInfoOf(fence[2] ?? '')
       const body: string[] = []
       index += 1
       while (index < lines.length) {
@@ -354,7 +373,7 @@ function readBlocks(lines: string[], depth = 0): RichBlock[] {
         body.push(inner)
         index += 1
       }
-      out.push({ t: 'code', text: body.join('\n'), lang })
+      out.push({ t: 'code', text: body.join('\n'), lang, filename })
       continue
     }
     const heading = HEADING.exec(line)
@@ -419,9 +438,7 @@ function readBlocks(lines: string[], depth = 0): RichBlock[] {
         }
         if (other.exec(at) && here) break
         if (taken.length === 0 || (!/^\s/.test(at) && /^(#{1,6}\s|```|~~~|>)/.test(at))) break
-        taken[taken.length - 1]!.lines.push(
-          at.replace(new RegExp(`^ {0,${indent + width}}`), ''),
-        )
+        taken[taken.length - 1]!.lines.push(at.replace(new RegExp(`^ {0,${indent + width}}`), ''))
         index += 1
       }
       out.push({
@@ -459,7 +476,11 @@ function readBlocks(lines: string[], depth = 0): RichBlock[] {
 
 const markWith = (marks: readonly Mark[], mark: Mark): readonly Mark[] => mark.addToSet(marks)
 
-function inlineNodes(inline: readonly Inline[], schema: Schema, marks: readonly Mark[] = []): PMNode[] {
+function inlineNodes(
+  inline: readonly Inline[],
+  schema: Schema,
+  marks: readonly Mark[] = [],
+): PMNode[] {
   const out: PMNode[] = []
   for (const piece of inline) {
     if (piece.t === 'text') {
@@ -508,15 +529,13 @@ function nodesFromBlocks(blocks: readonly RichBlock[], schema: Schema): PMNode[]
 function nodesFromBlock(block: RichBlock, schema: Schema): PMNode[] {
   switch (block.t) {
     case 'heading':
-      return [
-        schema.nodes.heading!.create({ level: block.level }, inlineNodes(block.in, schema)),
-      ]
+      return [schema.nodes.heading!.create({ level: block.level }, inlineNodes(block.in, schema))]
     case 'paragraph':
       return [schema.nodes.paragraph!.create(null, inlineNodes(block.in, schema))]
     case 'code':
       return [
         schema.nodes.codeBlock!.create(
-          { language: block.lang || null },
+          { language: block.lang || null, filename: block.filename || null },
           block.text ? [schema.text(block.text)] : [],
         ),
       ]
@@ -545,13 +564,11 @@ function nodesFromBlock(block: RichBlock, schema: Schema): PMNode[] {
           inside.unshift(schema.nodes.paragraph!.create())
         return itemType.create(task ? { checked: item.done === true } : null, inside)
       })
-      if (!items.length) items.push(itemType.create(task ? { checked: false } : null, [schema.nodes.paragraph!.create()]))
-      return [
-        container.create(
-          block.ordered && !task ? { start: block.start } : null,
-          items,
-        ),
-      ]
+      if (!items.length)
+        items.push(
+          itemType.create(task ? { checked: false } : null, [schema.nodes.paragraph!.create()]),
+        )
+      return [container.create(block.ordered && !task ? { start: block.start } : null, items)]
     }
     case 'table': {
       const row = (cells: Inline[][], header: boolean) =>
@@ -637,6 +654,7 @@ const legacyBlock = (block: RichBlock): MarkdownBlock => {
         kind: 'codeBlock',
         text: block.text,
         ...(block.lang ? { language: block.lang } : {}),
+        ...(block.filename ? { filename: block.filename } : {}),
       }
     case 'quote':
       return { kind: 'blockquote', text: block.blocks.map(plainBlock).join('\n') }
@@ -645,7 +663,9 @@ const legacyBlock = (block: RichBlock): MarkdownBlock => {
     case 'list': {
       const task = block.items.some((item) => item.done !== null)
       const items = block.items.map((item) =>
-        item.blocks.map((inner) => (inner.t === 'paragraph' ? plainInline(inner.in) : plainBlock(inner))).join(' '),
+        item.blocks
+          .map((inner) => (inner.t === 'paragraph' ? plainInline(inner.in) : plainBlock(inner)))
+          .join(' '),
       )
       return {
         kind: task ? 'taskList' : block.ordered ? 'orderedList' : 'bulletList',
@@ -723,13 +743,12 @@ const markSignature = (marks: readonly Mark[]): string =>
 
 const nonSuggestionMarks = (node: PMNode): Mark[] =>
   node.marks
-    .filter(
-      (mark) => mark.type.name !== SUGGESTION_INSERT && mark.type.name !== SUGGESTION_DELETE,
+    .filter((mark) => mark.type.name !== SUGGESTION_INSERT && mark.type.name !== SUGGESTION_DELETE)
+    .sort((left, right) =>
+      left.type.name < right.type.name ? -1 : left.type.name > right.type.name ? 1 : 0,
     )
-    .sort((left, right) => (left.type.name < right.type.name ? -1 : left.type.name > right.type.name ? 1 : 0))
 
-const escapeText = (text: string): string =>
-  text.replace(/([\\`*[\]~])/g, '\\$1')
+const escapeText = (text: string): string => text.replace(/([\\`*[\]~])/g, '\\$1')
 
 const escapeBlockStart = (text: string): string =>
   /^(#{1,6}\s|[-+*]\s|\d+[.)]\s|>|```|~~~|\|)/.test(text) ? `\\${text}` : text
@@ -806,13 +825,7 @@ function listMarkdown(node: PMNode, policy: SuggestionPolicy, indent = ''): stri
   let number = Number(node.attrs.start ?? 1)
   for (const item of node.children) {
     const done = item.attrs.checked === true
-    const marker = task
-      ? done
-        ? '- [x] '
-        : '- [ ] '
-      : ordered
-        ? `${number}. `
-        : '- '
+    const marker = task ? (done ? '- [x] ' : '- [ ] ') : ordered ? `${number}. ` : '- '
     if (ordered) number += 1
     const children: PMNode[] = []
     item.forEach((child) => void children.push(child))
@@ -825,7 +838,9 @@ function listMarkdown(node: PMNode, policy: SuggestionPolicy, indent = ''): stri
     lines.push(`${indent}${marker}${firstText}`)
     for (const child of children.slice(1)) {
       const rendered =
-        child.type.name === 'bulletList' || child.type.name === 'orderedList' || child.type.name === 'taskList'
+        child.type.name === 'bulletList' ||
+        child.type.name === 'orderedList' ||
+        child.type.name === 'taskList'
           ? listMarkdown(child, policy, '')
           : markdownOfBlock(child, policy)
       if (!rendered) continue
@@ -849,7 +864,11 @@ export function markdownOfBlock(block: PMNode, policy: SuggestionPolicy = AS_IT_
       const longest = Math.max(2, ...(code.match(/~+/g) ?? []).map((run) => run.length))
       const fence = '~'.repeat(longest + 1)
       const language = typeof block.attrs.language === 'string' ? block.attrs.language : ''
-      return `${fence}${language}\n${code}\n${fence}`
+      const filename = typeof block.attrs.filename === 'string' ? block.attrs.filename : ''
+      const info = [language, filename ? `filename=${JSON.stringify(filename)}` : '']
+        .filter(Boolean)
+        .join(' ')
+      return `${fence}${info}\n${code}\n${fence}`
     }
     case 'bulletList':
     case 'orderedList':
@@ -875,7 +894,11 @@ export function markdownOfBlock(block: PMNode, policy: SuggestionPolicy = AS_IT_
       })
       if (!rows.length) return ''
       const columns = Number(rows[0]!.split('|').length) - 2
-      rows.splice(1, 0, `| ${Array.from({ length: Math.max(1, columns) }, () => '---').join(' | ')} |`)
+      rows.splice(
+        1,
+        0,
+        `| ${Array.from({ length: Math.max(1, columns) }, () => '---').join(' | ')} |`,
+      )
       return rows.join('\n')
     }
     case 'platformImage': {

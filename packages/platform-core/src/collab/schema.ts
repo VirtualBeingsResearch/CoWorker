@@ -38,7 +38,7 @@ import { ulid } from '../ids.js'
 import { parseCanonicalUri } from '../canonicalUri.js'
 
 /** The highest document schema this build reads and writes. */
-export const DOC_SCHEMA_VERSION = 4
+export const DOC_SCHEMA_VERSION = 5
 /** The handshake parameter a client states the schema it can read with. */
 export const SCHEMA_VERSION_PARAM = 'doc_schema_version'
 /** The close code, reason and stateless message a client too old for the document is told with. */
@@ -87,6 +87,10 @@ export function requiredSchemaVersion(doc: PMNode): number {
         break
       case 'platformImage':
         version = Math.max(version, 4)
+        break
+      case 'codeBlock':
+        if (typeof node.attrs.filename === 'string' && node.attrs.filename)
+          version = Math.max(version, 5)
         break
     }
     return true
@@ -197,12 +201,7 @@ export const SUGGESTION_INSERT = 'suggestion_insert'
 export const SUGGESTION_DELETE = 'suggestion_delete'
 
 /** The kinds of image a document may hold. */
-export const IMAGE_MIME_TYPES = [
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-] as const
+export const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const
 
 export type ImageLoadResult =
   | { status: 'ok'; url: string }
@@ -246,7 +245,6 @@ export const PlatformImage = Node.create({
   renderHTML({ HTMLAttributes }) {
     return ['figure', mergeAttributes({ 'data-platform-image': '' }, HTMLAttributes)]
   },
-
 })
 
 /**
@@ -290,7 +288,22 @@ const lowlight = createLowlight(common)
 /** The languages a code block can be marked with. */
 export const CODE_BLOCK_LANGUAGES: readonly string[] = lowlight.listLanguages()
 /** The code block extension, before a page gives it the node view that carries its tools. */
-export const PlatformCodeBlock = CodeBlockLowlight.configure({ lowlight })
+export const PlatformCodeBlock = CodeBlockLowlight.configure({ lowlight }).extend({
+  addAttributes() {
+    return {
+      ...((this.parent?.() ?? {}) as Attributes),
+      filename: {
+        default: null,
+        parseHTML: (element: { getAttribute(name: string): string | null }) =>
+          element.getAttribute('data-filename'),
+        renderHTML: (attributes: Attributes) =>
+          typeof attributes['filename'] === 'string' && attributes['filename']
+            ? { 'data-filename': attributes['filename'] }
+            : {},
+      },
+    }
+  },
+})
 
 /**
  * Every extension that affects the document's schema, in one place. The

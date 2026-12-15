@@ -122,7 +122,9 @@ function readBlocks(lines: string[], depth = 0): Block[] {
     if (fence) {
       endParagraph()
       const mark = fence[1]!
-      const lang = (fence[2] ?? '').trim().split(/\s+/)[0] ?? ''
+      const info = (fence[2] ?? '').trim()
+      const first = info.split(/\s+/)[0] ?? ''
+      const lang = first.startsWith('filename=') ? '' : first
       const body: string[] = []
       index += 1
       while (index < lines.length) {
@@ -135,11 +137,7 @@ function readBlocks(lines: string[], depth = 0): Block[] {
         index += 1
       }
       const text = body.join('\n')
-      out.push(
-        lang === 'suggestion'
-          ? suggestionOf(text, (fence[2] ?? '').trim())
-          : { t: 'code', text, lang },
-      )
+      out.push(lang === 'suggestion' ? suggestionOf(text, info) : { t: 'code', text, lang })
       continue
     }
 

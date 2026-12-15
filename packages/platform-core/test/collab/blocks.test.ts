@@ -70,6 +70,24 @@ describe('Markdown and blocks', () => {
     expect(paragraph!.textContent).toBe('不是 *斜体* 也不是 [链接](url)')
   })
 
+  it('keeps the file of a code block in its fence info', () => {
+    const markdown = '~~~typescript filename="retry-backoff.ts"\nconst x = 1\n~~~'
+    const [code] = blocksFromMarkdown(markdown, schema)
+    expect(code!.type.name).toBe('codeBlock')
+    expect(code!.attrs).toMatchObject({
+      language: 'typescript',
+      filename: 'retry-backoff.ts',
+    })
+    expect(markdownOfBlock(code!)).toBe(markdown)
+    const [plain] = blocksFromMarkdown('~~~ts filename=retry-backoff.ts\nx\n~~~', schema)
+    expect(plain!.attrs.filename).toBe('retry-backoff.ts')
+    const [unnamed] = blocksFromMarkdown('~~~ts\nx\n~~~', schema)
+    expect(unnamed!.attrs.filename).toBeNull()
+    const [namedOnly] = blocksFromMarkdown('~~~filename="space name.ts"\nx\n~~~', schema)
+    expect(namedOnly!.attrs).toMatchObject({ language: null, filename: 'space name.ts' })
+    expect(markdownOfBlock(namedOnly!)).toBe('~~~filename="space name.ts"\nx\n~~~')
+  })
+
   it('closes and merges the marks left after suggestions are filtered', () => {
     const bold = schema.marks.bold!.create()
     const insert = schema.marks[SUGGESTION_INSERT]!.create({

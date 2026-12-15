@@ -134,6 +134,13 @@ describe('a document', () => {
     expect(blocksOf('```js{x:1}\ncode\n```')).toEqual([
       { t: 'code', text: 'code', lang: 'js{x:1}' },
     ])
+    // The filename a code block carries in its fence is not its language.
+    expect(blocksOf('```ts filename="retry-backoff.ts"\ncode\n```')).toEqual([
+      { t: 'code', text: 'code', lang: 'ts' },
+    ])
+    expect(blocksOf('```filename="retry-backoff.ts"\ncode\n```')).toEqual([
+      { t: 'code', text: 'code', lang: '' },
+    ])
   })
 
   it('reads what the host writes a revision suggestion as', () => {
