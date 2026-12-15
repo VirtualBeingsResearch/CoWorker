@@ -781,9 +781,16 @@ describeBrowser(
       await codePage.keyboard.type('const value = 1')
       const language = codePage.locator('[data-pw-code-language]')
       await watching(language).toBeVisible()
+      await watching(codeEditor.locator('.pw-code-block-head')).toBeVisible()
+      await watching(codeEditor.locator('.pw-code-block-language-label')).toHaveText(
+        /纯文本|Plain text/,
+      )
+      await watching(codeEditor.locator('[data-pw-code-gutter]')).toHaveText('1')
       await language.selectOption('javascript')
       await watching(codeEditor.locator('.hljs-keyword')).toContainText('const')
+      await watching(codeEditor.locator('.pw-code-block-language-label')).toHaveText('JavaScript')
       await watching(codePage.locator('[data-pw-code-copy]')).toHaveCount(1)
+      await picture(codePage, 'code-block-style')
     }, 120_000)
 
     it('pastes block Markdown from plain text and strips active content from HTML', async () => {

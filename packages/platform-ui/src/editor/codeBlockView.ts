@@ -18,6 +18,60 @@ export interface CodeBlockToolsOptions {
   mayChangeLanguage: () => boolean
 }
 
+const DISPLAY_LANGUAGES: Record<string, string> = {
+  bash: 'Bash',
+  c: 'C',
+  cpp: 'C++',
+  csharp: 'C#',
+  css: 'CSS',
+  dockerfile: 'Dockerfile',
+  go: 'Go',
+  html: 'HTML',
+  ini: 'INI',
+  java: 'Java',
+  javascript: 'JavaScript',
+  json: 'JSON',
+  kotlin: 'Kotlin',
+  less: 'Less',
+  lua: 'Lua',
+  makefile: 'Makefile',
+  markdown: 'Markdown',
+  objectivec: 'Objective-C',
+  perl: 'Perl',
+  php: 'PHP',
+  powershell: 'PowerShell',
+  python: 'Python',
+  r: 'R',
+  ruby: 'Ruby',
+  rust: 'Rust',
+  scala: 'Scala',
+  scss: 'SCSS',
+  shell: 'Shell',
+  sql: 'SQL',
+  swift: 'Swift',
+  typescript: 'TypeScript',
+  xml: 'XML',
+  yaml: 'YAML',
+}
+
+const displayLanguage = (name: string, plain: string): string =>
+  name ? (DISPLAY_LANGUAGES[name.toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1)) : plain
+
+const icon = (path: string): SVGSVGElement => {
+  const found = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  found.setAttribute('viewBox', '0 0 24 24')
+  found.setAttribute('fill', 'none')
+  found.setAttribute('stroke', 'currentColor')
+  found.setAttribute('stroke-width', '1.7')
+  found.setAttribute('stroke-linecap', 'round')
+  found.setAttribute('stroke-linejoin', 'round')
+  found.setAttribute('aria-hidden', 'true')
+  const shape = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  shape.setAttribute('d', path)
+  found.appendChild(shape)
+  return found
+}
+
 export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
   return PlatformCodeBlock.extend({
     addNodeView() {
@@ -29,6 +83,16 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         head.className = 'pw-code-block-head'
         head.contentEditable = 'false'
         head.dataset['pwCodeTools'] = ''
+        const title = document.createElement('span')
+        title.className = 'pw-code-block-title'
+        const mark = document.createElement('span')
+        mark.className = 'pw-code-block-icon'
+        mark.appendChild(icon('M8 6l-4 6 4 6M16 6l4 6-4 6M13 4l-2 16'))
+        const name = document.createElement('span')
+        name.className = 'pw-code-block-language-label'
+        title.append(mark, name)
+        const actions = document.createElement('span')
+        actions.className = 'pw-code-block-actions'
         const language = document.createElement('select')
         language.className = 'pw-code-language'
         language.dataset['pwCodeLanguage'] = ''
@@ -38,30 +102,50 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         plain.value = ''
         plain.textContent = options.labels.plain
         language.appendChild(plain)
-        for (const name of CODE_BLOCK_LANGUAGES) {
+        for (const languageName of CODE_BLOCK_LANGUAGES) {
           const option = document.createElement('option')
-          option.value = name
-          option.textContent = name
+          option.value = languageName
+          option.textContent = displayLanguage(languageName, options.labels.plain)
           language.appendChild(option)
         }
         const copy = document.createElement('button')
         copy.type = 'button'
         copy.className = 'pw-code-copy'
         copy.dataset['pwCodeCopy'] = ''
-        copy.textContent = options.labels.copy
         copy.title = options.labels.copy
         copy.setAttribute('aria-label', options.labels.copy)
-        head.append(language, copy)
+        const copyIcon = document.createElement('span')
+        copyIcon.className = 'pw-code-copy-icon'
+        copyIcon.appendChild(icon('M9 9h11v11H9zM5 15H4V4h11v1'))
+        const copyLabel = document.createElement('span')
+        copyLabel.textContent = options.labels.copy
+        copy.append(copyIcon, copyLabel)
+        actions.append(language, copy)
+        head.append(title, actions)
+        const body = document.createElement('div')
+        body.className = 'pw-code-block-body'
+        const gutter = document.createElement('div')
+        gutter.className = 'pw-code-gutter'
+        gutter.dataset['pwCodeGutter'] = ''
+        gutter.setAttribute('aria-hidden', 'true')
         const pre = document.createElement('pre')
         const code = document.createElement('code')
         pre.appendChild(code)
-        dom.append(head, pre)
+        body.append(gutter, pre)
+        dom.append(head, body)
 
         const sync = (): void => {
           const value = typeof current.attrs.language === 'string' ? current.attrs.language : ''
-          language.value = value
-          language.disabled = !options.mayChangeLanguage()
-          code.className = value ? `language-${value}` : ''
+          if (language.value !== value) language.value = value
+          const disabled = !options.mayChangeLanguage()
+          if (language.disabled !== disabled) language.disabled = disabled
+          const label = displayLanguage(value, options.labels.plain)
+          if (name.textContent !== label) name.textContent = label
+          const className = value ? `language-${value}` : ''
+          if (code.className !== className) code.className = className
+          const lines = current.textContent.split('\n').length
+          const numbers = Array.from({ length: lines }, (_, at) => String(at + 1)).join('\n')
+          if (gutter.textContent !== numbers) gutter.textContent = numbers
         }
         language.addEventListener('change', () => {
           if (!options.mayChangeLanguage()) {

@@ -2177,41 +2177,114 @@
   white-space: nowrap;
 }
 .pw-code-language {
-  height: 26px;
-  max-width: 112px;
-  padding: 0 5px;
+  height: 28px;
+  max-width: 120px;
+  padding: 0 6px;
   border: var(--cw-hairline-width) solid var(--pw-rule);
   border-radius: 6px;
-  background: var(--cw-alias-field);
+  background: var(--cw-alias-panel);
   color: var(--cw-alias-text);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .pw-code-block {
-  position: relative;
   margin: 0 0 14px;
+  overflow: hidden;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: 8px;
+  background: var(--cw-alias-field);
 }
 .pw-code-block-head {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-bottom: var(--cw-hairline-width) solid var(--cw-alias-border);
+  background: var(--cw-alias-field);
+}
+.pw-code-block-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--cw-alias-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.pw-code-block-icon {
+  display: inline-flex;
+  color: var(--cw-alias-muted);
+}
+.pw-code-block-icon svg,
+.pw-code-copy-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.pw-code-block-language-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pw-code-block-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+}
+.pw-code-block-body {
+  display: flex;
+  align-items: stretch;
+  background: var(--cw-alias-field);
+}
+.pw-code-gutter {
+  flex: none;
+  padding: 12px 10px 12px 12px;
+  border-right: var(--cw-hairline-width) solid var(--cw-alias-border);
+  color: var(--cw-alias-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-align: right;
+  white-space: pre;
+  user-select: none;
 }
 .pw .ProseMirror .pw-code-block pre {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  padding-top: 40px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre;
+}
+.pw .ProseMirror .pw-code-block pre code {
+  padding: 0;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre;
 }
 .pw-code-copy {
-  height: 26px;
-  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
   border: var(--cw-hairline-width) solid var(--pw-rule);
   border-radius: 6px;
-  background: var(--cw-alias-field);
+  background: var(--cw-alias-panel);
   color: var(--cw-alias-text);
-  font-size: 12px;
+  font-size: 12.5px;
   white-space: nowrap;
+}
+.pw-code-copy-icon {
+  display: inline-flex;
 }
 .pw-bubble-menu {
   z-index: 61;
