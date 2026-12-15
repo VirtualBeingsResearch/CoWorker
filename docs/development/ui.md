@@ -63,4 +63,4 @@ pnpm --dir packages/dsh-plugin run build
 
 样式与覆盖守卫（`invariants.test.ts`、`component-boundaries.test.ts`、`ui-demo.test.ts`）同样约束演示站源码。
 
-浏览器回归使用已安装的 Chromium 和与宿主兼容的 React 18，覆盖选择控件、原生开关、浮层、窄屏表格和通话栏。样式守卫覆盖共享组件、DSH 客户端 CSS Modules 和全部 Web 样式表。配色定义、图表刻度和装饰形状的例外按声明记录。发布构建从共享包复制完整的第三方许可。
+DSH `0.3` 宿主通过 `@deepseek-ai/dsh-client-ui-react` 向浏览器模块表提供 **React 19**（含 `react`、`react/jsx-runtime`、`react-dom`、`react-dom/client` 和 `@tanstack/react-virtual`），与 Web 管理台（`web/`）一致。当前工作区内的浏览器回归使用已安装的 Chromium 和 `@coworker/ui` 的 React 18 开发依赖（`peerDependencies` 同时兼容 React 18 与 19），覆盖选择控件、原生开关、浮层、窄屏表格和通话栏。样式守卫覆盖共享组件、DSH 客户端 CSS Modules 和全部 Web 样式表。配色定义、图表刻度和装饰形状的例外按声明记录。发布构建从共享包复制完整的第三方许可。
