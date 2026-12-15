@@ -18,7 +18,7 @@
     "@coworker/platform-core": "workspace:*",
     "@coworker/platform-storage-pg": "workspace:*",
     "@coworker/platform-storage-sqlite": "workspace:*",
-    "hono": "^4.13.27"
+    "hono": "^5.0.3"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",

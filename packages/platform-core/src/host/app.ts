@@ -168,7 +168,7 @@ function present<T>(value: T | null | undefined): T | undefined {
 
 /** The parameters of a query that are numbers, read as such. */
 function numbersOf(
-  query: Record<string, string>,
+  query: Record<string, string | undefined>,
   names: readonly string[],
 ): Record<string, number> {
   const out: Record<string, number> = {}
@@ -184,7 +184,7 @@ function numbersOf(
 
 /** The parameters of a query that are lists, written as names separated by commas. */
 function listsOf(
-  query: Record<string, string>,
+  query: Record<string, string | undefined>,
   names: readonly string[],
 ): Record<string, string[]> {
   const out: Record<string, string[]> = {}
@@ -1010,7 +1010,7 @@ export function createPlatformApp(deps: PlatformAppDependencies): Hono<PlatformE
   }
 
   /** Reads a query flag that says `true` or `false`. Anything else is refused. */
-  const flagOf = (query: Record<string, string>, name: string): boolean | undefined => {
+  const flagOf = (query: Record<string, string | undefined>, name: string): boolean | undefined => {
     const value = present(query[name])
     if (value === undefined) return undefined
     if (value !== 'true' && value !== 'false') throw PlatformError.invalid(name, 'not_a_boolean')

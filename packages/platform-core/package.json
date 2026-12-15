@@ -53,7 +53,7 @@
   },
   "dependencies": {
     "@coworker/i18n": "workspace:*",
-    "@hocuspocus/server": "^3.4.4",
+    "@hocuspocus/server": "^4.10.0",
     "@hono/node-server": "^2.1.12",
     "@tiptap/core": "3.35.2",
     "@tiptap/extension-code-block-lowlight": "3.35.2",
@@ -64,7 +64,7 @@
     "@tiptap/pm": "3.35.2",
     "@tiptap/starter-kit": "3.35.2",
     "@virtualbeings/im-proto": "workspace:*",
-    "hono": "^4.13.27",
+    "hono": "^5.0.3",
     "jose": "^6.3.1",
     "lowlight": "3.3.0",
     "oidc-provider": "^9.16.1",
@@ -74,7 +74,7 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
-    "@hocuspocus/provider": "^3.4.4",
+    "@hocuspocus/provider": "^4.10.0",
     "@types/oidc-provider": "^9.16.1",
     "@types/ws": "^8.18.2"
   }

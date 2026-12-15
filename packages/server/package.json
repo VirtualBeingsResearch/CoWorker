@@ -29,7 +29,7 @@
     "@coworker/platform-storage-sqlite": "workspace:*",
     "@hono/node-server": "^2.1.12",
     "@virtualbeings/im-proto": "workspace:*",
-    "hono": "^4.13.27",
+    "hono": "^5.0.3",
     "ws": "^8.23.2",
     "zod": "^4.6.7"
   },

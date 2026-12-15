@@ -540,14 +540,18 @@ describe('a Space that is leaving its host', () => {
       expect(third.answer).toEqual({ kind: 'authenticated', scope: 'read-write' })
       await third.editor.synced()
       third.editor.write((copy) => wordsOf(copy, 0).insert(0, '又写的。'))
-      // The server says it kept it — after it shows it, as it shows every editor.
+      // Hocuspocus 4 may send the save status before or after the update it echoes back.
+      let saved = false
+      let echoed = false
       for (;;) {
         const answer = await third.editor.next()
         if (answer.kind === 'closed') throw new Error(`The editor was let go: ${answer.reason}`)
         if (answer.kind === 'status') {
           expect(answer.saved).toBe(true)
-          break
+          saved = true
         }
+        if (answer.kind === 'update') echoed = true
+        if (saved && echoed) break
       }
       await until(
         async () => (await a.platform.modules.doc.docs.get(page.doc_id))!.version > page.version,

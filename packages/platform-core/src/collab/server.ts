@@ -28,24 +28,19 @@ import type {
   afterUnloadDocumentPayload,
   beforeHandleMessagePayload,
   beforeUnloadDocumentPayload,
-  Connection,
   connectedPayload,
   Document,
   onAuthenticatePayload,
   onLoadDocumentPayload,
   onStoreDocumentPayload,
 } from '@hocuspocus/server'
-import { Hocuspocus, IncomingMessage, MessageType } from '@hocuspocus/server'
+import { Hocuspocus, IncomingMessage, MessageType, isTransactionOrigin } from '@hocuspocus/server'
 import { PlatformError } from '../errors.js'
 import { objectUri, parseObjectUri } from '../uri.js'
 import * as Y from 'yjs'
-import { WebSocketServer } from 'ws'
+import { WebSocketServer, type RawData } from 'ws'
 import { SERVER_ORIGIN, type DocAccess, type DocService } from './service.js'
-import {
-  SCHEMA_UPGRADE_CODE,
-  SCHEMA_UPGRADE_REQUIRED,
-  SCHEMA_VERSION_PARAM,
-} from './schema.js'
+import { SCHEMA_UPGRADE_CODE, SCHEMA_UPGRADE_REQUIRED, SCHEMA_VERSION_PARAM } from './schema.js'
 import { suggestionOnlyViolation } from './transform.js'
 
 export const COLLAB_PATH = '/ws/collab'
@@ -53,6 +48,26 @@ export const COLLAB_PATH = '/ws/collab'
 /** The name of a platform document's Yjs document. */
 export const collabDocumentName = (spaceId: string, docId: string): string =>
   objectUri('doc', spaceId, docId)
+
+/** Hocuspocus 4 hands hooks a web-standard Request; the upgrade request arrives as Node's. */
+function webRequestOf(request: HttpRequest): Request {
+  const headers = new Headers()
+  for (const [name, value] of Object.entries(request.headers)) {
+    if (Array.isArray(value)) {
+      for (const each of value) headers.append(name, each)
+    } else if (value !== undefined) {
+      headers.set(name, value)
+    }
+  }
+  const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
+  return new Request(url, { method: request.method, headers })
+}
+
+function bytesOf(data: RawData): Uint8Array {
+  if (Array.isArray(data)) return new Uint8Array(Buffer.concat(data))
+  if (data instanceof ArrayBuffer) return new Uint8Array(data)
+  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+}
 
 /** The two sync messages that carry an update: the answer to a sync step, and an update. */
 const SYNC_STEP2 = 1
@@ -257,7 +272,9 @@ export class CollabServer {
       // What the server put on the copy is kept already. It is not an editor's.
       if (origin === SERVER_ORIGIN) return
       const who =
-        origin && typeof origin === 'object' ? whoOf((origin as Connection).context) : null
+        isTransactionOrigin(origin) && origin.source === 'connection'
+          ? whoOf(origin.connection.context)
+          : null
       this.options.docs.changed(named.docId, update, who?.actor)
     })
     return Promise.resolve()
@@ -319,9 +336,14 @@ export class CollabServer {
       // Anything else on this port is someone else's to answer.
       if (path !== COLLAB_PATH) return
       if (this.options.mayUpgrade && !this.options.mayUpgrade(request)) return void socket.destroy()
-      this.sockets.handleUpgrade(request, socket, head, (ws) =>
-        this.hocuspocus.handleConnection(ws, request),
-      )
+      this.sockets.handleUpgrade(request, socket, head, (ws) => {
+        const connection = this.hocuspocus.handleConnection(ws, webRequestOf(request))
+        ws.on('message', (data) => connection.handleMessage(bytesOf(data)))
+        ws.on('close', (code, reason) =>
+          connection.handleClose({ code, reason: reason.toString() }),
+        )
+        ws.on('pong', () => connection.touch())
+      })
     }
     httpServer.on('upgrade', upgrade)
     return () => {
