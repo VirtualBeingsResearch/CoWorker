@@ -3,10 +3,7 @@
  * drawn, and a way to copy the code. The tools belong to the block they act
  * on, and sit inside its top edge rather than at the end of the page toolbar.
  */
-import {
-  CODE_BLOCK_LANGUAGES,
-  PlatformCodeBlock,
-} from '@coworker/platform-core/doc-schema'
+import { CODE_BLOCK_LANGUAGES, PlatformCodeBlock } from '@coworker/platform-core/doc-schema'
 
 export interface CodeBlockToolsOptions {
   labels: {
@@ -55,7 +52,9 @@ const DISPLAY_LANGUAGES: Record<string, string> = {
 }
 
 const displayLanguage = (name: string, plain: string): string =>
-  name ? (DISPLAY_LANGUAGES[name.toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1)) : plain
+  name
+    ? (DISPLAY_LANGUAGES[name.toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1))
+    : plain
 
 const icon = (path: string): SVGSVGElement => {
   const found = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -83,18 +82,12 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         head.className = 'pw-code-block-head'
         head.contentEditable = 'false'
         head.dataset['pwCodeTools'] = ''
-        const title = document.createElement('span')
-        title.className = 'pw-code-block-title'
-        const mark = document.createElement('span')
-        mark.className = 'pw-code-block-icon'
-        mark.appendChild(icon('M8 6l-4 6 4 6M16 6l4 6-4 6M13 4l-2 16'))
-        const name = document.createElement('span')
-        name.className = 'pw-code-block-language-label'
-        title.append(mark, name)
         const actions = document.createElement('span')
         actions.className = 'pw-code-block-actions'
+        const languageBox = document.createElement('span')
+        languageBox.className = 'pw-code-language'
         const language = document.createElement('select')
-        language.className = 'pw-select pw-code-language'
+        language.className = 'pw-code-language-select'
         language.dataset['pwCodeLanguage'] = ''
         language.setAttribute('aria-label', options.labels.language)
         language.title = options.labels.language
@@ -108,6 +101,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
           option.textContent = displayLanguage(languageName, options.labels.plain)
           language.appendChild(option)
         }
+        languageBox.appendChild(language)
         const copy = document.createElement('button')
         copy.type = 'button'
         copy.className = 'pw-btn pw-btn-sm pw-code-copy'
@@ -120,18 +114,14 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         const copyLabel = document.createElement('span')
         copyLabel.textContent = options.labels.copy
         copy.append(copyIcon, copyLabel)
-        actions.append(language, copy)
-        head.append(title, actions)
+        actions.append(copy)
+        head.append(languageBox, actions)
         const body = document.createElement('div')
         body.className = 'pw-code-block-body'
-        const gutter = document.createElement('div')
-        gutter.className = 'pw-code-gutter'
-        gutter.dataset['pwCodeGutter'] = ''
-        gutter.setAttribute('aria-hidden', 'true')
         const pre = document.createElement('pre')
         const code = document.createElement('code')
         pre.appendChild(code)
-        body.append(gutter, pre)
+        body.appendChild(pre)
         dom.append(head, body)
 
         const sync = (): void => {
@@ -139,13 +129,8 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
           if (language.value !== value) language.value = value
           const disabled = !options.mayChangeLanguage()
           if (language.disabled !== disabled) language.disabled = disabled
-          const label = displayLanguage(value, options.labels.plain)
-          if (name.textContent !== label) name.textContent = label
           const className = value ? `language-${value}` : ''
           if (code.className !== className) code.className = className
-          const lines = current.textContent.split('\n').length
-          const numbers = Array.from({ length: lines }, (_, at) => String(at + 1)).join('\n')
-          if (gutter.textContent !== numbers) gutter.textContent = numbers
         }
         language.addEventListener('change', () => {
           if (!options.mayChangeLanguage()) {
@@ -188,8 +173,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
             sync()
             return true
           },
-          stopEvent: (event) =>
-            event.target instanceof Node && head.contains(event.target),
+          stopEvent: (event) => event.target instanceof Node && head.contains(event.target),
           ignoreMutation: (mutation) => !code.contains(mutation.target),
           destroy: () => {
             editor.off('transaction', onTransaction)

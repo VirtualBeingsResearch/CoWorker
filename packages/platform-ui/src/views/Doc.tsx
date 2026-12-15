@@ -20,6 +20,7 @@ import { ObjectCards } from '../ui/cards.js'
 import { ShareDialog } from '../ui/dialogs.js'
 import { Discussion } from '../ui/discussion.js'
 import { Markdown, type Deciding } from '../ui/Markdown.js'
+import { ChevronDown, List, Pencil } from '../ui/icons.js'
 import { HostMark, PageHead, useFollow } from '../ui/shell.js'
 import { DocOutline } from '../ui/outline.js'
 import { NONE, useDrawerPanels, useLoad, useSurface } from '../ui/surface.js'
@@ -58,6 +59,7 @@ export function Doc({ uri }: { uri: string }) {
   const [manualSuggest, setManualSuggest] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [sharing, setSharing] = useState(false)
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null)
   const body = useRef<null | {
     focusStart(): void
     focusAnchor?(blockId: string, from: number | null, to: number | null): void
@@ -188,6 +190,7 @@ export function Doc({ uri }: { uri: string }) {
       <PageHead
         crumbs={[
           { label: space?.name ?? '', go: () => go({ view: 'overview', space_id: spaceId }) },
+          { label: tr('platform.ui.group.doc') },
           { label: said?.frontmatter.title ?? tr('platform.ui.common.loading') },
         ]}
         right={
@@ -200,19 +203,6 @@ export function Doc({ uri }: { uri: string }) {
             <span className="pw-head-host">
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
-            <Button small data-pw-outline onClick={() => showDrawer('outline')}>
-              {tr('platform.ui.doc.outline')}
-            </Button>
-            {canEdit && (
-              <Button
-                small
-                data-pw-suggest-toggle
-                aria-pressed={manualSuggest}
-                onClick={() => setManualSuggest((before) => !before)}
-              >
-                {tr(manualSuggest ? 'platform.ui.doc.editMode' : 'platform.ui.doc.suggestMode')}
-              </Button>
-            )}
             {said && said.frontmatter.open_suggestions ? (
               <span className="pw-head-optional">
                 <Chip tone="warn">
@@ -223,49 +213,53 @@ export function Doc({ uri }: { uri: string }) {
               </span>
             ) : null}
             <Button small variant="primary" data-pw-share onClick={() => setSharing(true)}>
-              {tr('platform.ui.share.title')}
+              {tr('platform.ui.share.short')}
             </Button>
           </>
         }
       />
+      <div className="pw-doc-toolbar" ref={setToolbarHost} />
+      <div className="pw-doc-body">
       {doc.status === 'loading' && <Skeleton rows={8} />}
       {said && (
         <>
-          <DocTitle
-            title={said.frontmatter.title ?? ''}
-            canRename={can('doc.rename')}
-            save={(next) => client.run(uri, 'doc.rename', { title: next }).then(() => doc.again())}
-            enterBody={() => body.current?.focusStart()}
-          />
-          <p className="pw-doc-meta" data-pw-doc-meta>
-            {said.frontmatter.updated_at && (
-              <span>
-                {tr('platform.ui.doc.updatedAt', {
-                  time: agoOf(said.frontmatter.updated_at, Date.now(), agoWords()),
-                })}
-              </span>
-            )}
-            {said.frontmatter.updated_by && (
-              <>
-                <span className="pw-doc-meta-sep" aria-hidden="true">
-                  ·
-                </span>
+          <div className="pw-doc-head">
+            <DocTitle
+              title={said.frontmatter.title ?? ''}
+              canRename={can('doc.rename')}
+              save={(next) => client.run(uri, 'doc.rename', { title: next }).then(() => doc.again())}
+              enterBody={() => body.current?.focusStart()}
+            />
+            <p className="pw-doc-meta" data-pw-doc-meta>
+              {said.frontmatter.updated_at && (
                 <span>
-                  {said.frontmatter.updated_by.replace(/^@/, '').split('@')[0] ||
-                    said.frontmatter.updated_by}
+                  {tr('platform.ui.doc.updatedAt', {
+                    time: agoOf(said.frontmatter.updated_at, Date.now(), agoWords()),
+                  })}
                 </span>
-              </>
-            )}
-            {(said.frontmatter.access_tags ?? []).length > 0 && (
-              <span className="pw-doc-tags">
-                {(said.frontmatter.access_tags ?? []).map((tag) => (
-                  <span key={tag} className="pw-pill" data-pw-tag={tag}>
-                    #{tag}
+              )}
+              {said.frontmatter.updated_by && (
+                <>
+                  <span className="pw-doc-meta-sep" aria-hidden="true">
+                    ·
                   </span>
-                ))}
-              </span>
-            )}
-          </p>
+                  <span>
+                    {said.frontmatter.updated_by.replace(/^@/, '').split('@')[0] ||
+                      said.frontmatter.updated_by}
+                  </span>
+                </>
+              )}
+              {(said.frontmatter.access_tags ?? []).length > 0 && (
+                <span className="pw-doc-tags">
+                  {(said.frontmatter.access_tags ?? []).map((tag) => (
+                    <span key={tag} className="pw-pill" data-pw-tag={tag}>
+                      #{tag}
+                    </span>
+                  ))}
+                </span>
+              )}
+            </p>
+          </div>
           {space?.moving?.state === 'leaving' && (
             <div className="pw-banner pw-banner-warn" role="status" data-pw-state="moving">
               {tr('platform.ui.state.movingDocument')}
@@ -298,6 +292,33 @@ export function Doc({ uri }: { uri: string }) {
             name={me.account.display_name}
             accountId={me.account.account_id}
             variant="document"
+            toolbarHost={toolbarHost}
+            toolbarEnd={
+              <>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="pw-editor-mode"
+                    data-pw-suggest-toggle
+                    aria-pressed={manualSuggest}
+                    onClick={() => setManualSuggest((before) => !before)}
+                  >
+                    <Pencil size={12} />
+                    {tr(manualSuggest ? 'platform.ui.doc.suggestMode' : 'platform.ui.doc.editMode')}
+                    <ChevronDown size={12} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="pw-editor-outline"
+                  data-pw-outline
+                  onClick={() => showDrawer('outline')}
+                >
+                  <List size={13} />
+                  {tr('platform.ui.doc.outline')}
+                </button>
+              </>
+            }
             onReady={(handle) => {
               body.current = handle
             }}
@@ -352,6 +373,7 @@ export function Doc({ uri }: { uri: string }) {
           {failure}
         </p>
       )}
+      </div>
       {sharing && <ShareDialog uri={uri} close={() => setSharing(false)} />}
     </div>
   )

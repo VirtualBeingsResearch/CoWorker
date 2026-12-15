@@ -539,13 +539,10 @@ describeBrowser(
       const editor = nick.locator('.ProseMirror')
       const toolbar = nick.locator('.pw-editor-tools')
       await watching(toolbar).toHaveAttribute('role', 'toolbar')
+      await watching(nick.locator('.pw-doc-toolbar .pw-editor-tools')).toHaveCount(1)
       for (const id of [
         'undo',
         'redo',
-        'paragraph',
-        'h1',
-        'h2',
-        'h3',
         'bold',
         'italic',
         'strike',
@@ -556,6 +553,9 @@ describeBrowser(
         'codeBlock',
       ])
         await watching(toolbar.locator(`[data-pw-tool-id="${id}"]`)).toHaveCount(1)
+      const blockType = toolbar.locator('[data-pw-block-type]')
+      await watching(blockType).toHaveCount(1)
+      await watching(blockType).toHaveValue('paragraph')
 
       // A text selection raises the floating menu, and formatting from either
       // menu keeps the selection and the editor's focus.
@@ -573,8 +573,13 @@ describeBrowser(
         'aria-pressed',
         'true',
       )
+      await watching(bubble.locator('[data-pw-bubble-block-type]')).toHaveCount(1)
       await toolbar.locator('[data-pw-tool-id="italic"]').click()
       await watching(editor.locator('em')).toContainText('格式测试')
+      await blockType.selectOption('h1')
+      await watching(editor.locator('h1')).toContainText('格式测试')
+      await blockType.selectOption('paragraph')
+      await watching(editor.locator('h1')).toHaveCount(0)
       expect(
         await nick.evaluate(() => document.activeElement?.classList.contains('ProseMirror')),
       ).toBe(true)
@@ -611,8 +616,89 @@ describeBrowser(
       await live(other)
       await watching(other.locator('.ProseMirror p.is-editor-empty')).toHaveAttribute(
         'data-placeholder',
-        '开始写点什么…',
+        '开始写作，或键入 / 插入标题、表格、待办清单与代码块…',
       )
+    }, 90_000)
+
+    it('styles the document page to the editor draft', async () => {
+      const uri = await freshDoc(
+        '样式对齐',
+        [
+          '## 章节',
+          '',
+          '正文 `obj:doc:space_01:doc_9f` 段落。',
+          '',
+          '> 引用提示块。',
+          '',
+          '| 传输通道 | 触发条件 |',
+          '| --- | --- |',
+          '| Direct HTTPS | 默认优先通道 |',
+          '',
+          '### 参考实现',
+          '',
+          '```typescript',
+          'const backoffMs = 1',
+          '```',
+          '',
+          '- [x] 已完成',
+          '- [ ] 未完成',
+        ].join('\n'),
+      )
+      const page = await open(host().owner, hashOf.doc(space(), idOf(uri)))
+      await settle(page, 'doc')
+      await live(page)
+      const styles = (await page.evaluate(`(() => {
+        const read = (selector, properties) => {
+          const element = document.querySelector(selector)
+          if (!element) return null
+          const style = getComputedStyle(element)
+          const out = {}
+          for (const property of properties) out[property] = style[property]
+          return out
+        }
+        return {
+          title: read('[data-pw-doc-title]', ['fontSize', 'fontWeight', 'letterSpacing', 'borderTopWidth', 'backgroundColor']),
+          toolbar: read('.pw-doc-toolbar .pw-editor-tools', ['height', 'position', 'backgroundColor']),
+          tool: read('.pw-editor-tool', ['width', 'height']),
+          block: read('[data-pw-block-type]', ['height', 'borderRadius']),
+          inlineCode: read('.ProseMirror code', ['fontSize', 'padding', 'borderRadius']),
+          quote: read('.ProseMirror blockquote', ['borderLeftWidth', 'borderRadius', 'padding']),
+          tableHeader: read('.ProseMirror th', ['fontSize', 'padding']),
+          codeHead: read('.pw-code-block-head', ['height', 'padding']),
+          codePre: read('.pw-code-block pre', ['fontSize', 'padding']),
+          taskBox: read('.ProseMirror ul[data-type="taskList"] input[type="checkbox"]', ['width', 'height', 'borderRadius']),
+          gutter: document.querySelector('.pw-code-gutter'),
+        }
+      })()`)) as Record<string, Record<string, string> | null>
+      expect(styles['title']).toMatchObject({
+        fontSize: '30px',
+        fontWeight: '700',
+        letterSpacing: '-0.5px',
+        borderTopWidth: '0px',
+      })
+      expect(styles['title']?.['backgroundColor']).toMatch(/rgba\(0, 0, 0, 0\)|transparent/)
+      expect(styles['toolbar']).toMatchObject({ height: '42px', position: 'static' })
+      expect(styles['tool']).toMatchObject({ width: '28px', height: '28px' })
+      expect(styles['block']).toMatchObject({ height: '28px', borderRadius: '6px' })
+      expect(styles['inlineCode']).toMatchObject({
+        fontSize: '12.5px',
+        padding: '1px 6px',
+        borderRadius: '4px',
+      })
+      expect(styles['quote']).toMatchObject({
+        borderLeftWidth: '3px',
+        borderRadius: '8px',
+        padding: '10px 14px',
+      })
+      expect(styles['tableHeader']).toMatchObject({ fontSize: '12px', padding: '9px 12px' })
+      expect(styles['codeHead']).toMatchObject({ height: '36px', padding: '0px 12px' })
+      expect(styles['codePre']).toMatchObject({ fontSize: '12.5px', padding: '12px 16px' })
+      expect(styles['taskBox']).toMatchObject({
+        width: '16px',
+        height: '16px',
+        borderRadius: '4px',
+      })
+      expect(styles['gutter']).toBeNull()
     }, 90_000)
 
     it('renames a document in place without moving its version, and saves on a pause or Enter', async () => {
@@ -726,9 +812,7 @@ describeBrowser(
       // A click on a canonical platform link opens that page inside the interface.
       await editor.locator('a').click()
       await settle(nick, 'doc')
-      expect(
-        await nick.locator('[data-pw-page="doc"]').getAttribute('data-pw-uri'),
-      ).toBe(target)
+      expect(await nick.locator('[data-pw-page="doc"]').getAttribute('data-pw-uri')).toBe(target)
     }, 90_000)
 
     it('adds task lists, tables, dividers and highlighted code blocks', async () => {
@@ -790,13 +874,13 @@ describeBrowser(
         )
         .toBe(true)
       await watching(codeEditor.locator('.pw-code-block-head')).toBeVisible()
-      await watching(codeEditor.locator('.pw-code-block-language-label')).toHaveText(
-        /纯文本|Plain text/,
-      )
-      await watching(codeEditor.locator('[data-pw-code-gutter]')).toHaveText('1')
+      await watching(language).toHaveValue('')
+      await watching(language.locator('option:checked')).toHaveText(/纯文本|Plain text/)
+      await watching(codeEditor.locator('.pw-code-gutter')).toHaveCount(0)
       await language.selectOption('javascript')
       await watching(codeEditor.locator('.hljs-keyword')).toContainText('const')
-      await watching(codeEditor.locator('.pw-code-block-language-label')).toHaveText('JavaScript')
+      await watching(language).toHaveValue('javascript')
+      await watching(language.locator('option:checked')).toHaveText('JavaScript')
       await watching(codePage.locator('[data-pw-code-copy]')).toHaveCount(1)
       await picture(codePage, 'code-block-style')
     }, 120_000)
@@ -808,10 +892,7 @@ describeBrowser(
       await live(page)
       const editor = page.locator('.ProseMirror')
       await editor.click()
-      const paste = (
-        text: string,
-        html?: string,
-      ): Promise<void> =>
+      const paste = (text: string, html?: string): Promise<void> =>
         editor.evaluate(
           (element, payload) => {
             const data = new DataTransfer()
@@ -839,9 +920,9 @@ describeBrowser(
       await watching(editor).toContainText('坏链接')
       expect(await editor.locator('script, img, style').count()).toBe(0)
       expect(await editor.locator('a[href^="javascript"]').count()).toBe(0)
-      expect(await page.evaluate(() => (window as unknown as { __pwPasted?: number }).__pwPasted)).toBe(
-        undefined,
-      )
+      expect(
+        await page.evaluate(() => (window as unknown as { __pwPasted?: number }).__pwPasted),
+      ).toBe(undefined)
     }, 90_000)
 
     it('shows a live outline and inserts a drive image from the toolbar', async () => {
@@ -1004,7 +1085,9 @@ describeBrowser(
           await watching(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true')
         }
         await watching(page.locator('[data-pw-suggest-box]')).toHaveCount(0)
-        await watching(page.locator('[data-pw-suggest-banner]')).toHaveCount(role === 'suggest' ? 1 : 0)
+        await watching(page.locator('[data-pw-suggest-banner]')).toHaveCount(
+          role === 'suggest' ? 1 : 0,
+        )
         if (role === 'suggest') {
           await watching(page.locator('[data-pw-suggest-toggle]')).toHaveCount(0)
           await watching(page.locator('[data-pw-tool-id="bold"]')).toHaveCount(0)
@@ -1046,9 +1129,11 @@ describeBrowser(
       const saved = await run(host().owner, uri, 'doc.read').then((answer) =>
         said(answer, 'body_markdown'),
       )
-      await expect.poll(async () => {
-        return run(host().owner, uri, 'doc.read').then((answer) => said(answer, 'body_markdown'))
-      }, IN_A_MOMENT).toContain('~~~suggestion')
+      await expect
+        .poll(async () => {
+          return run(host().owner, uri, 'doc.read').then((answer) => said(answer, 'body_markdown'))
+        }, IN_A_MOMENT)
+        .toContain('~~~suggestion')
       expect(saved).toContain('原文两个词。')
     }, 90_000)
   },

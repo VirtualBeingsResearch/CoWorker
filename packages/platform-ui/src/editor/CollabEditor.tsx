@@ -16,7 +16,8 @@
  * only read is an editor nobody can type in.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { HocuspocusProvider } from '@hocuspocus/provider'
 import { Editor, Extension, type Content } from '@tiptap/core'
 import { BubbleMenu } from '@tiptap/extension-bubble-menu'
@@ -188,6 +189,8 @@ export interface EditorHandle {
   subscribe(listener: () => void): () => void
   /** Puts the keyboard in the first line of the document. */
   focusStart(): void
+  /** Puts the keyboard back where it was in the document. */
+  focus(): void
   /** Opens the editor for the link of the selection, or the link the cursor is in. */
   openLink(): void
   /** What the cursor is in, for the controls that belong to one block. */
@@ -270,6 +273,14 @@ const toolActive = (state: EditorState, id: string): boolean => {
     default:
       return false
   }
+}
+
+/** The block type the cursor is in, as the toolbar's block selector names it. */
+const blockTypeIn = (state: EditorState): string => {
+  if (nodeActive(state, 'heading', { level: 1 })) return 'h1'
+  if (nodeActive(state, 'heading', { level: 2 })) return 'h2'
+  if (nodeActive(state, 'heading', { level: 3 })) return 'h3'
+  return 'paragraph'
 }
 
 interface SlashMatch {
@@ -546,7 +557,7 @@ export async function openEditor(
     labels: {
       language: tr('platform.ui.editor.codeLanguage'),
       plain: tr('platform.ui.editor.codePlain'),
-      copy: tr('platform.ui.editor.codeCopy'),
+      copy: tr('platform.ui.editor.copy'),
     },
     mayChangeLanguage: () => editable && !suggesting,
   })
@@ -695,14 +706,40 @@ export async function openEditor(
     bubble.appendChild(button)
     bubbleButtons.set(id, button)
   }
-  bubble.addEventListener('mousedown', (event) => event.preventDefault())
+  const bubbleBlock = document.createElement('span')
+  bubbleBlock.className = 'pw-editor-block pw-bubble-block'
+  const bubbleBlockSelect = document.createElement('select')
+  bubbleBlockSelect.className = 'pw-editor-block-select'
+  bubbleBlockSelect.dataset['pwBubbleBlockType'] = ''
+  bubbleBlockSelect.setAttribute('aria-label', tr('platform.ui.editor.blockType'))
+  for (const id of BLOCK_TOOL_IDS) {
+    const tool = toolById.get(id)
+    if (!tool) continue
+    const option = document.createElement('option')
+    option.value = id
+    option.textContent = tr(tool.label)
+    bubbleBlockSelect.appendChild(option)
+  }
+  bubbleBlockSelect.addEventListener('change', () => {
+    const tool = toolById.get(bubbleBlockSelect.value)
+    if (tool) runCommand(tool.command)
+  })
+  bubbleBlock.append(bubbleBlockSelect, iconNode('chevron'))
+  bubble.insertBefore(bubbleBlock, bubble.firstChild)
+  const bubbleBlockSep = document.createElement('span')
+  bubbleBlockSep.className = 'pw-editor-tool-sep'
+  bubble.insertBefore(bubbleBlockSep, bubbleBlock.nextSibling)
+  bubble.addEventListener('mousedown', (event) => {
+    if (event.target instanceof Element && event.target.closest('select')) return
+    event.preventDefault()
+  })
   const annotateButton = document.createElement('button')
   annotateButton.type = 'button'
   annotateButton.className = 'pw-bubble-tool pw-bubble-comment'
   annotateButton.dataset['pwAnnotate'] = ''
   annotateButton.title = tr('platform.ui.editor.comment')
   annotateButton.setAttribute('aria-label', tr('platform.ui.editor.comment'))
-  annotateButton.textContent = tr('platform.ui.editor.comment')
+  annotateButton.append(iconNode('comment'), document.createTextNode(tr('platform.ui.editor.comment')))
   annotateButton.hidden = !(options.canComment?.() ?? !!options.onComment)
   annotateButton.addEventListener('mousedown', (event) => event.preventDefault())
   annotateButton.addEventListener('click', () => {
@@ -825,6 +862,8 @@ export async function openEditor(
           const mayComment = options.canComment?.() ?? !!options.onComment
           annotateButton.hidden = !mayComment
           const mayEdit = editable && !suggesting
+          bubbleBlock.hidden = !mayEdit
+          bubbleBlockSep.hidden = !mayEdit
           for (const button of bubbleButtons.values()) button.hidden = !mayEdit
           return (
             (mayEdit || mayComment) &&
@@ -1469,6 +1508,7 @@ export async function openEditor(
   const notify = (): void => {
     for (const [id, button] of bubbleButtons)
       button.setAttribute('aria-pressed', String(toolActive(editor.state, id)))
+    bubbleBlockSelect.value = blockTypeIn(editor.state)
     refreshSlash()
     syncTaskBoxes()
     for (const listener of listeners) listener()
@@ -1519,6 +1559,9 @@ export async function openEditor(
     },
     focusStart() {
       editor.commands.focus('start')
+    },
+    focus() {
+      editor.commands.focus()
     },
     openLink() {
       openLinkEditor()
@@ -1698,11 +1741,11 @@ export const TOOLS: Tool[] = [
 ]
 
 const toolById = new Map(TOOLS.map((tool) => [tool.id, tool]))
-const BUBBLE_TOOL_IDS = ['bold', 'italic', 'underline', 'strike', 'code', 'link'] as const
+const BUBBLE_TOOL_IDS = ['bold', 'italic', 'strike', 'code', 'link', 'underline'] as const
+const BLOCK_TOOL_IDS = ['paragraph', 'h1', 'h2', 'h3'] as const
 const TOOL_GROUPS: readonly (readonly string[])[] = [
   ['undo', 'redo'],
-  ['paragraph', 'h1', 'h2', 'h3'],
-  ['bold', 'italic', 'strike', 'code', 'link'],
+  ['bold', 'italic', 'strike', 'code', 'link', 'underline'],
   ['bullet', 'ordered', 'taskList', 'quote', 'codeBlock'],
   ['table', 'hr'],
   ['image'],
@@ -1751,6 +1794,8 @@ const TOOL_ICON_PATHS: Readonly<Record<string, readonly string[]>> = {
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
   undo: ['M9 7L4 12l5 5', 'M4 12h10a5 5 0 015 5'],
   redo: ['M15 7l5 5-5 5', 'M20 12H10a5 5 0 00-5 5'],
+  chevron: ['M6 9l6 6 6-6'],
+  comment: ['M4 5h16v11H9l-5 4z', 'M12 8v4', 'M10 10h4'],
 }
 
 function iconNode(name: string): SVGSVGElement {
@@ -1830,6 +1875,8 @@ export function CollabEditor({
   onDecideSuggestion,
   onOpenDiscussion,
   onReport,
+  toolbarHost,
+  toolbarEnd,
 }: {
   client: Platform
   uri: string
@@ -1862,6 +1909,10 @@ export function CollabEditor({
   onDecideSuggestion?: (id: string, decision: 'accept' | 'reject') => void
   onOpenDiscussion?: () => void
   onReport?: (report: EditorReport) => void
+  /** Where a document page draws its format bar, above the reading surface. */
+  toolbarHost?: HTMLElement | null
+  /** The page's own controls at the end of the format bar: its mode and its outline. */
+  toolbarEnd?: ReactNode
 }) {
   const holder = useRef<HTMLDivElement>(null)
   const imageInput = useRef<HTMLInputElement>(null)
@@ -2017,6 +2068,136 @@ export function CollabEditor({
       .catch(() => setUploadError(tr('platform.ui.common.notDone')))
   }
 
+  const blockType = active['h1'] ? 'h1' : active['h2'] ? 'h2' : active['h3'] ? 'h3' : 'paragraph'
+  const status =
+    variant !== 'document'
+      ? null
+      : unsaved
+        ? { tone: 'warn', label: tr('platform.ui.editor.unsavedShort') }
+        : state === 'live'
+          ? { tone: 'ok', label: tr('platform.ui.editor.synced') }
+          : state === 'connecting'
+            ? { tone: 'idle', label: tr('platform.ui.editor.connectingShort') }
+            : { tone: 'warn', label: tr('platform.ui.editor.offlineShort') }
+
+  const tools = editable ? (
+    <div
+      className="pw-editor-tools"
+      role="toolbar"
+      aria-label={tr('platform.ui.editor.tools')}
+      aria-orientation="horizontal"
+      onKeyDown={toolbarKeys}
+    >
+      {TOOL_GROUPS.map((group, at) => {
+        const shown = group.filter((id) => !suggestMode || id === 'undo' || id === 'redo')
+        if (!shown.length) return null
+        return (
+          <div className="pw-editor-group" role="group" key={at}>
+            {at > 0 && <span className="pw-editor-tool-sep" aria-hidden="true" />}
+            {at === 1 && !suggestMode && (
+              <>
+                <span className="pw-editor-block">
+                  <select
+                    className="pw-editor-block-select"
+                    data-pw-block-type
+                    aria-label={tr('platform.ui.editor.blockType')}
+                    value={blockType}
+                    onChange={(event) => {
+                      const tool = toolById.get(event.target.value)
+                      if (!tool) return
+                      editor.current?.run(tool.command)
+                      editor.current?.focus()
+                    }}
+                  >
+                    {BLOCK_TOOL_IDS.map((id) => {
+                      const tool = toolById.get(id)
+                      return (
+                        <option key={id} value={id}>
+                          {tool ? tr(tool.label) : id}
+                        </option>
+                      )
+                    })}
+                  </select>
+                  <ToolIcon name="chevron" />
+                </span>
+                <span className="pw-editor-tool-sep" aria-hidden="true" />
+              </>
+            )}
+            {shown.map((id) => {
+              const tool = toolById.get(id)
+              if (!tool) return null
+              const disabled = id === 'undo' ? !canUndo : id === 'redo' ? !canRedo : false
+              const pressed = tool.toggle ? !!active[id] : undefined
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`pw-editor-tool${pressed ? ' is-active' : ''}`}
+                  data-pw-tool-id={id}
+                  title={tr(tool.label)}
+                  aria-label={tr(tool.label)}
+                  aria-pressed={pressed}
+                  disabled={disabled}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    if (tool.action === 'link') editor.current?.openLink()
+                    else if (tool.action === 'taskList') editor.current?.toggleTaskList()
+                    else if (tool.action === 'table') editor.current?.insertTable()
+                    else if (tool.action === 'hr') editor.current?.insertHorizontalRule()
+                    else if (tool.action === 'image') imageInput.current?.click()
+                    else editor.current?.run(tool.command)
+                  }}
+                >
+                  <ToolIcon name={id} />
+                </button>
+              )
+            })}
+          </div>
+        )
+      })}
+      {!suggestMode && context.inTable && (
+        <div
+          className="pw-editor-group pw-table-tools"
+          role="group"
+          aria-label={tr('platform.ui.editor.tableTools')}
+          data-pw-table-tools
+        >
+          <span className="pw-editor-tool-sep" aria-hidden="true" />
+          {TABLE_ACTIONS.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className="pw-editor-tool pw-table-tool"
+              data-pw-table-action={action.id}
+              title={tr(action.label)}
+              aria-label={tr(action.label)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => editor.current?.tableAction(action.id)}
+            >
+              {tr(action.label)}
+            </button>
+          ))}
+        </div>
+      )}
+      {(status || toolbarEnd) && (
+        <span className="pw-editor-end">
+          {status && (
+            <span
+              className="pw-editor-status"
+              data-pw-editor-status={state}
+              data-tone={status.tone}
+              title={status.label}
+            >
+              <span className="pw-editor-status-dot" aria-hidden="true" />
+              {status.label}
+            </span>
+          )}
+          {toolbarEnd}
+        </span>
+      )}
+    </div>
+  ) : null
+
   return (
     <div
       className={`pw-editor pw-editor-${variant}`}
@@ -2028,78 +2209,7 @@ export function CollabEditor({
           {tr('platform.ui.editor.schemaUpgrade')}
         </p>
       )}
-      {editable && (
-        <div
-          className="pw-editor-tools"
-          role="toolbar"
-          aria-label={tr('platform.ui.editor.tools')}
-          aria-orientation="horizontal"
-          onKeyDown={toolbarKeys}
-        >
-          {TOOL_GROUPS.map((group, at) => {
-            const shown = group.filter((id) => !suggestMode || id === 'undo' || id === 'redo')
-            if (!shown.length) return null
-            return (
-            <div className="pw-editor-group" role="group" key={at}>
-              {at > 0 && <span className="pw-editor-tool-sep" aria-hidden="true" />}
-              {shown.map((id) => {
-                const tool = toolById.get(id)
-                if (!tool) return null
-                const disabled = id === 'undo' ? !canUndo : id === 'redo' ? !canRedo : false
-                const pressed = tool.toggle ? !!active[id] : undefined
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`pw-editor-tool${pressed ? ' is-active' : ''}`}
-                    data-pw-tool-id={id}
-                    title={tr(tool.label)}
-                    aria-label={tr(tool.label)}
-                    aria-pressed={pressed}
-                    disabled={disabled}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      if (tool.action === 'link') editor.current?.openLink()
-                      else if (tool.action === 'taskList') editor.current?.toggleTaskList()
-                      else if (tool.action === 'table') editor.current?.insertTable()
-                      else if (tool.action === 'hr') editor.current?.insertHorizontalRule()
-                      else if (tool.action === 'image') imageInput.current?.click()
-                      else editor.current?.run(tool.command)
-                    }}
-                  >
-                    <ToolIcon name={id} />
-                  </button>
-                )
-              })}
-            </div>
-            )
-          })}
-          {!suggestMode && context.inTable && (
-            <div
-              className="pw-editor-group pw-table-tools"
-              role="group"
-              aria-label={tr('platform.ui.editor.tableTools')}
-              data-pw-table-tools
-            >
-              <span className="pw-editor-tool-sep" aria-hidden="true" />
-              {TABLE_ACTIONS.map((action) => (
-                <button
-                  key={action.id}
-                  type="button"
-                  className="pw-editor-tool pw-table-tool"
-                  data-pw-table-action={action.id}
-                  title={tr(action.label)}
-                  aria-label={tr(action.label)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => editor.current?.tableAction(action.id)}
-                >
-                  {tr(action.label)}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {variant === 'document' && toolbarHost && tools ? createPortal(tools, toolbarHost) : tools}
       {editable && (
         <input
           ref={imageInput}

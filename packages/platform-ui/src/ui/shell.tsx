@@ -548,7 +548,9 @@ export function PageHead({
                 {crumb.label}
               </button>
             ) : (
-              <span aria-current="page">{crumb.label}</span>
+              <span aria-current={at === crumbs.length - 1 ? 'page' : undefined}>
+                {crumb.label}
+              </span>
             )}
           </span>
         ))}

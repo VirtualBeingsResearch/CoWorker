@@ -52,6 +52,8 @@ export const Link = (p: Props) =>
     p,
     <path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.5 1.5M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1.5-1.5" />,
   )
+export const Pencil = (p: Props) =>
+  line(p, <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />)
 export const Backref = (p: Props) => line(p, <path d="M9 7L4 12l5 5M4 12h11a5 5 0 005-5V6" />)
 export const Comment = (p: Props) => line(p, <path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5" />)
 export const Bell = (p: Props) =>
