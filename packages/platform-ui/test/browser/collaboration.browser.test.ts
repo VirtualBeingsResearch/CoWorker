@@ -958,7 +958,11 @@ describeBrowser(
       await alex.locator('.pw-suggest-insert').click()
       await watching(alex.locator('[data-pw-suggest-review]')).toBeVisible()
       await watching(alex.locator('[data-pw-suggest-withdraw]')).toBeVisible()
+      await watching(alex.locator('[data-pw-suggest-withdraw]')).toBeEnabled()
       await picture(alex, '14-suggest-only')
+      await alex.locator('[data-pw-suggest-withdraw]').click()
+      await watching(alex.locator('.pw-suggest-insert')).toHaveCount(0, IN_A_MOMENT)
+      await expect.poll(kept, IN_A_MOMENT).not.toContain('~~~suggestion')
     }, 60_000)
 
     it('keeps each permission level to what it may do in the editor', async () => {
