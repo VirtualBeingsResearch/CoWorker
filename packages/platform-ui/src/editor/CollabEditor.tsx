@@ -371,13 +371,12 @@ export async function openEditor(
   const token = desktop ? await own.bearer.token() : ''
   let editable = options.editable
   let state: EditorStateKind = 'connecting'
-  // Set as the editor is closed, and before anything of it is taken apart.
-  let stopped = false
   /** Changes of this page's own that are on their way to the host, or with it, and not yet answered. */
   let ours = 0
   let unkept = false
   let plainPaste = false
   let upgradeRequired = false
+  // eslint-disable-next-line prefer-const -- it is made when the editor is, after closures over it exist.
   let editorInstance: PlatformEditor | undefined
   const say = (next: EditorStateKind): void => {
     state = next
@@ -1527,7 +1526,6 @@ export async function openEditor(
     setCodeLanguage,
     codeBlockText,
     stop() {
-      stopped = true
       listeners.clear()
       editor.off('transaction', notify)
       element.removeEventListener('click', followLink)
