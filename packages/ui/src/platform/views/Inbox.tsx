@@ -240,7 +240,12 @@ export function Inbox() {
                   data-pw-read={item.read_at ? 'true' : 'false'}
                 >
                   <Avatar name={item.actor_id ?? item.event_type} id={item.actor_id ?? 'none'} />
-                  <button type="button" className="pw-notice-body" onClick={() => open(item)}>
+                  <button
+                    type="button"
+                    className="pw-notice-body"
+                    data-cw-notice-body
+                    onClick={() => open(item)}
+                  >
                     <span className="pw-notice-title">{item.title || item.event_type}</span>
                     <span className="pw-muted pw-notice-meta">
                       {space?.name ?? tr('platform.ui.inbox.noSpace')}

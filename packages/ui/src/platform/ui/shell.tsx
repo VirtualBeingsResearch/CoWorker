@@ -453,9 +453,14 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
           <aside className="pw-drawer" data-cw-drawer aria-label={title}>
             <InspectorHeader
               className="pw-drawer-head"
+              data-cw-drawer-head
               title={title}
               close={
-                <IconButton aria-label={tr('platform.ui.common.close')} onClick={dismiss}>
+                <IconButton
+                  aria-label={tr('platform.ui.common.close')}
+                  data-cw-drawer-close
+                  onClick={dismiss}
+                >
                   <Close />
                 </IconButton>
               }
@@ -484,7 +489,12 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
                 ))}
               </div>
             )}
-            <div className="pw-drawer-body" role="tabpanel" data-pw-drawer-panel={shown}>
+            <div
+              className="pw-drawer-body"
+              data-cw-drawer-body
+              role="tabpanel"
+              data-pw-drawer-panel={shown}
+            >
               {shown ? offer?.[shown]?.body : null}
             </div>
           </aside>
@@ -536,7 +546,7 @@ export function PageHead({
   const tr = useTr()
   const { menu, space, me, place, offer, showDrawer } = useSurface()
   return (
-    <header className="pw-head">
+    <header className="pw-head" data-cw-head>
       <button
         type="button"
         className="pw-icon pw-menu"
@@ -613,7 +623,9 @@ function SpaceSwitcher({ open, toggle }: { open: boolean; toggle: () => void }) 
     >
       <Avatar name={name} id={space?.space_id ?? 'none'} size={40} />
       <span className="pw-switch-text">
-        <span className="pw-switch-name">{name}</span>
+        <span className="pw-switch-name" data-cw-switch-name>
+          {name}
+        </span>
         <span className="pw-muted pw-switch-host" data-cw-account-switch-host>
           {space ? space.host_domain : me.account.home_domain}
         </span>
@@ -744,6 +756,7 @@ function SpaceList({
                     ? ' is-on'
                     : ''
                 }${one.moving ? ' is-moving' : ''}`}
+                data-cw-space
                 {...(away
                   ? { 'aria-disabled': 'true', 'data-pw-space-away': one.space_id }
                   : {
@@ -851,7 +864,7 @@ export function AddAccount({ close }: { close: () => void }) {
           />
         )}
       </Field>
-      <p className="pw-muted pw-account-needs">
+      <p className="pw-muted pw-account-needs" data-cw-account-needs>
         {tr('platform.ui.account.needs', { redirect: here.back, origin: here.origin })}
       </p>
       {/* What the page itself refused is said here as the page's own words; what a platform refused is said as the platform did. */}
@@ -1049,7 +1062,11 @@ function ToolsBadge({ here, go }: { here: boolean; go: (place: Place) => void })
       onClick={() => go({ view: 'inbox' })}
     >
       <Inbox /> {tr('platform.ui.nav.inbox')}
-      {unread > 0 && <span className="pw-badge">{badgeOf(unread)}</span>}
+      {unread > 0 && (
+        <span className="pw-badge" data-cw-badge>
+          {badgeOf(unread)}
+        </span>
+      )}
     </button>
   )
 }

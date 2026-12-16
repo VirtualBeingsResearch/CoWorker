@@ -154,6 +154,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                     <button
                       type="button"
                       className="pw-work-card"
+                      data-cw-work-card
                       data-pw-uri={item.uri}
                       data-pw-item={item.item_id}
                       draggable={can('work.transition')}
@@ -165,7 +166,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                       onDragEnd={() => setDragging(null)}
                       onClick={() => follow(item.uri)}
                     >
-                      <span className="pw-work-card-top">
+                      <span className="pw-work-card-top" data-cw-work-card-top>
                         <span
                           className={`pw-priority pw-priority-${item.priority}`}
                           aria-hidden="true"

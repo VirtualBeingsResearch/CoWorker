@@ -49,7 +49,7 @@ function Said({ parts }: { parts: Part[] }) {
     <>
       {parts.map((part, at) =>
         part.match ? (
-          <mark key={at} className="pw-palette-word">
+          <mark key={at} className="pw-palette-word" data-cw-palette-word>
             {part.text}
           </mark>
         ) : (

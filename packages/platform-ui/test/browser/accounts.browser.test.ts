@@ -61,15 +61,15 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
     // account is there, and starts a sign-in.
     const nick = await open(host().owner, hash, { more: { session: 'yes' } })
     await settle(nick, 'overview')
-    await nick.locator('.pw-switch').click()
+    await nick.locator('[data-cw-account-switch]').click()
     await nick.locator('[data-pw-switch-account]').click()
     await watching.poll(async () => (await handed(nick)).signedInAgain, IN_A_MOMENT).toBe(1)
     // A page whose host owns the session — a desktop's — offers no such way.
     const alex = await open(host().peer, hash)
     await settle(alex, 'overview')
-    await alex.locator('.pw-switch').click()
+    await alex.locator('[data-cw-account-switch]').click()
     await watching(alex.locator('[data-pw-switch-account]')).toHaveCount(0)
-    await watching(alex.locator('.pw-switch[aria-expanded="true"]')).toHaveCount(1)
+    await watching(alex.locator('[data-cw-account-switch][aria-expanded="true"]')).toHaveCount(1)
   }, 60_000)
   /** The other platform, which answers this page's origin; the suite is skipped where it was not opened. */
   const there = (): MoveHost => {
@@ -106,7 +106,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
   it('lists the Spaces of the page’s own account and of another platform’s under their own accounts, and goes to either’s', async () => {
     const page = await connected(hashOf.overview(space()), await keptOn())
     await settle(page, 'overview')
-    await page.locator('.pw-switch').click()
+    await page.locator('[data-cw-account-switch]').click()
     await watching(page.locator('[data-pw-account]')).toHaveCount(2, IN_A_MOMENT)
     // Who the account is on each: the page's own host's — a node's own, here — and the other platform's.
     await watching(page.locator('[data-pw-account="page"] [data-pw-account-name]')).toHaveText(
@@ -120,35 +120,37 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
     await watching(page.locator('[data-pw-account="remote"] [data-pw-account-name]')).toHaveText(
       `${otherOwner.handle}@${otherOwner.home_domain}`,
     )
-    await watching(page.locator('[data-pw-account="remote"] .pw-space')).toHaveText(/开源协作/)
-    await watching(page.locator('[data-pw-account="page"] .pw-space')).toHaveText(
+    await watching(page.locator('[data-pw-account="remote"] [data-cw-space]')).toHaveText(
+      /开源协作/,
+    )
+    await watching(page.locator('[data-pw-account="page"] [data-cw-space]')).toHaveText(
       /Core Engineering Space/,
     )
     await watching(page.locator('[data-pw-switch-account]')).toHaveText('连接平台')
     await picture(page, '13-two-platforms')
     // The list closes on the Space gone to, which is the other platform's — read with that account.
-    await page.locator('[data-pw-account="remote"] .pw-space').click()
+    await page.locator('[data-pw-account="remote"] [data-cw-space]').click()
     await settle(page, 'overview')
-    await watching(page.locator('.pw-switch[aria-expanded="false"]')).toHaveCount(1)
-    await watching(page.locator('.pw-switch-name')).toHaveText('开源协作')
-    await watching(page.locator('.pw-switch-host')).toHaveText('oss.test')
-    await watching(page.locator('.pw-tree-row', { hasText: '发布清单' })).toHaveCount(
+    await watching(page.locator('[data-cw-account-switch][aria-expanded="false"]')).toHaveCount(1)
+    await watching(page.locator('[data-cw-switch-name]')).toHaveText('开源协作')
+    await watching(page.locator('[data-cw-account-switch-host]')).toHaveText('oss.test')
+    await watching(page.locator('[data-cw-tree-row]', { hasText: '发布清单' })).toHaveCount(
       1,
       IN_A_MOMENT,
     )
     // A page of that Space is written with that platform's session.
     const fold = page.locator('[data-pw-group="doc"]')
     await fold.click()
-    await watching(page.locator('.pw-tree-row', { hasText: '发布清单' })).toHaveCount(0)
+    await watching(page.locator('[data-cw-tree-row]', { hasText: '发布清单' })).toHaveCount(0)
     await fold.click()
     await byRow(page, 'doc', '发布清单')
-    await watching(page.locator('.pw-tree-row[aria-current="page"]')).toHaveCount(1)
+    await watching(page.locator('[data-cw-tree-row][aria-current="page"]')).toHaveCount(1)
     await live(page)
     // …and the page's own host's Space is where it was.
-    await page.locator('.pw-switch').click()
-    await page.locator('[data-pw-account="page"] .pw-space').click()
+    await page.locator('[data-cw-account-switch]').click()
+    await page.locator('[data-pw-account="page"] [data-cw-space]').click()
     await settle(page, 'overview')
-    await watching(page.locator('.pw-switch-host')).toHaveText('a.test')
+    await watching(page.locator('[data-cw-account-switch-host]')).toHaveText('a.test')
   }, 90_000)
 
   it('brings the notices of both platforms together, and marks one where it came from', async () => {
@@ -177,7 +179,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
     const page = await connected(hashOf.inbox(), await keptOn())
     await settle(page, 'inbox')
     // The count beside the inbox is every account's.
-    const badge = page.locator('[data-pw-tool="inbox"] .pw-badge')
+    const badge = page.locator('[data-pw-tool="inbox"] [data-cw-badge]')
     await watching(badge).toHaveText(String(here + 1), IN_A_MOMENT)
     const told = ((await on.call('GET', '/platform/v1/inbox?limit=200', { token })).body as Word)[
       'items'
@@ -186,7 +188,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
     const notice = page.locator(`[data-pw-inbox-id="${said(noticeOfIt ?? {}, 'inbox_id')}"]`)
     await watching(notice).toHaveAttribute('data-pw-read', 'false')
     // Opened, it is read where it came from — and nowhere else.
-    await notice.locator('.pw-notice-body').click()
+    await notice.locator('[data-cw-notice-body]').click()
     await watching(notice).toHaveAttribute('data-pw-read', 'true', IN_A_MOMENT)
     await watching(badge).toHaveText(String(here), IN_A_MOMENT)
     expect(await unreadThere()).toBe(0)
@@ -249,7 +251,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
     expect(draft).toContain(`obj:doc:${otherSpaceId}:`)
     await box.press('Enter')
     await watching(
-      page.locator('.pw-drawer [data-pw-uri]').filter({ hasText: '发布清单' }),
+      page.locator('[data-cw-drawer] [data-pw-uri]').filter({ hasText: '发布清单' }),
     ).toHaveCount(1)
     await watching(box).toHaveValue('')
     expect(on.host.rooms.peek(room, node, otherOwner.account_id)?.messages.at(-1)).toMatchObject({
@@ -267,7 +269,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
         `proposal:${otherSpaceId}:${said(proposal, 'proposal_id')}`,
     )
     await page
-      .locator(`[data-pw-inbox-id="${said(notice ?? {}, 'inbox_id')}"] .pw-notice-body`)
+      .locator(`[data-pw-inbox-id="${said(notice ?? {}, 'inbox_id')}"] [data-cw-notice-body]`)
       .click()
     await watching(page.locator('[data-pw-reviewer]')).toHaveAttribute(
       'data-pw-reviewer',
@@ -285,7 +287,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
     expect(writes).toEqual([`${thereAt()}:im.send`, `${thereAt()}:proposal.approve`])
     await page.locator('[data-pw-tool="settings"]').click()
     await page.locator('[data-pw-settings-account]').selectOption(thereAt())
-    await watching(page.locator('.pw-profile')).toContainText(otherOwner.home_domain)
+    await watching(page.locator('[data-cw-profile]')).toContainText(otherOwner.home_domain)
     await picture(page, '16-remote-account')
   }, 90000)
 
@@ -298,17 +300,17 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
       clock: now,
     })
     await settle(page, 'overview')
-    await page.locator('.pw-switch').click()
+    await page.locator('[data-cw-account-switch]').click()
     await watching(page.locator('[data-pw-account="remote"]')).toHaveAttribute(
       'data-pw-account-state',
       'live',
       IN_A_MOMENT,
     )
-    await watching(page.locator('[data-pw-account="remote"] .pw-space')).toHaveCount(1)
+    await watching(page.locator('[data-pw-account="remote"] [data-cw-space]')).toHaveCount(1)
     // The list reads again as it is opened: by then the session has run out, and it is said of where the account is listed.
     await page.clock.setFixedTime(new Date(now.getTime() + 4_000))
-    await page.locator('.pw-switch').click()
-    await page.locator('.pw-switch').click()
+    await page.locator('[data-cw-account-switch]').click()
+    await page.locator('[data-cw-account-switch]').click()
     const account = page.locator('[data-pw-account="remote"]')
     await watching(account).toHaveAttribute('data-pw-account-state', 'expired', IN_A_MOMENT)
     await watching(account.locator('[data-pw-account-expired]')).toHaveText('会话已失效')
@@ -335,7 +337,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
       resource: `${thereAt()}/platform/v1`,
     })
     // Nothing was left to sign in to on the page's own host.
-    expect(await page.locator('.pw-switch-host').textContent()).toBe('a.test')
+    expect(await page.locator('[data-cw-account-switch-host]').textContent()).toBe('a.test')
   }, 90_000)
 
   it('says of a platform that is not reached while the page is open, and reads it again when asked', async () => {
@@ -343,7 +345,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
     const page = await connected(hashOf.overview(space()), await keptOn(), (status) => status === 0)
     await settle(page, 'overview')
     await page.context().setOffline(true)
-    await page.locator('.pw-switch').click()
+    await page.locator('[data-cw-account-switch]').click()
     const account = page.locator('[data-pw-account="remote"]')
     await watching(account).toHaveAttribute('data-pw-account-state', 'failed', IN_A_MOMENT)
     await watching(account.locator('[data-pw-account-failed]')).toHaveText('连不上')
@@ -354,18 +356,18 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
     await account.locator('[data-pw-account-retry]').click()
     await watching(account).toHaveAttribute('data-pw-account-state', 'live', IN_A_MOMENT)
     await watching(account.locator('[data-pw-account-retry]')).toHaveCount(0)
-    await account.locator('.pw-space').click()
+    await account.locator('[data-cw-space]').click()
     await settle(page, 'overview')
-    await watching(page.locator('.pw-switch-host')).toHaveText('oss.test')
+    await watching(page.locator('[data-cw-account-switch-host]')).toHaveText('oss.test')
   }, 90_000)
 
   it('starts a remote sign-in with the selected client and this page as the return address', async () => {
     const page = await connected(hashOf.overview(space()))
     await settle(page, 'overview')
-    await page.locator('.pw-switch').click()
+    await page.locator('[data-cw-account-switch]').click()
     await page.locator('[data-pw-switch-account]').click()
     // What that platform has to have taken is said in the dialog: this page, to come back to.
-    await watching(page.locator('.pw-account-needs')).toContainText(`${host().url}/`)
+    await watching(page.locator('[data-cw-account-needs]')).toContainText(`${host().url}/`)
     // An address a token could be sent elsewhere than to the platform is refused here, and said so.
     const address = page.locator('[data-pw-account-address]')
     await address.fill('http://oss.org')

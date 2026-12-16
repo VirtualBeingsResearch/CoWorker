@@ -73,7 +73,9 @@ export function Thread({
           <Avatar name={nameOf(comment.author_id)} id={comment.author_id} />
           <div className="pw-comment-body">
             <header className="pw-comment-head">
-              <span className="pw-comment-who">{nameOf(comment.author_id)}</span>
+              <span className="pw-comment-who" data-cw-comment-who>
+                {nameOf(comment.author_id)}
+              </span>
               <time className="pw-muted" dateTime={comment.created_at} title={comment.created_at}>
                 {agoOf(comment.created_at, Date.now(), agoWords(tr))}
               </time>

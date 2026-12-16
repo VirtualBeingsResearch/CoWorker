@@ -119,7 +119,7 @@ export function Settings() {
           {tab === 'profile' && (
             <>
               <section className="pw-card-block" data-pw-settings="profile">
-                <div className="pw-profile">
+                <div className="pw-profile" data-cw-profile>
                   <Avatar name={view.account.display_name} id={view.account.account_id} size={56} />
                   <div>
                     <h2 className="pw-title pw-title-sm">{view.account.display_name}</h2>
@@ -385,7 +385,7 @@ function Moves({
           return (
             <li key={space.space_id} className="pw-notice" data-pw-move={space.space_id}>
               <Avatar name={space.name} id={space.space_id} />
-              <span className="pw-notice-body">
+              <span className="pw-notice-body" data-cw-notice-body>
                 <span className="pw-notice-title">{space.name}</span>
                 <span className="pw-muted pw-notice-meta">
                   {tr('platform.ui.trust.host', { domain: space.host_domain })} ·{' '}

@@ -27,17 +27,17 @@ describeBrowser(
       await settle(page, 'doc')
       // A page of its own: three columns filling the page, and nothing of the desktop's about it.
       await watching(page.locator('.pw')).toHaveAttribute('data-pw-mode', 'web')
-      await watching(page.locator('.pw-menu')).toBeHidden()
+      await watching(page.locator('[data-cw-menu]')).toBeHidden()
       expect((await page.locator('.pw').boundingBox())?.height).toBe(DESK.height)
 
-      const column = page.locator('.pw-column')
+      const column = page.locator('[data-cw-column]')
       await column.evaluate((node) => node.setAttribute('data-pw-kept', 'yes'))
       const before = await column.boundingBox()
-      const call = page.locator('.pw-call')
+      const call = page.locator('[data-cw-call]')
       await watching(call).toContainText('设计评审')
       const callBefore = await call.boundingBox()
       // The inbox and the rest are at the foot of the column, on the page's last row.
-      const tools = await page.locator('.pw-tools').boundingBox()
+      const tools = await page.locator('[data-cw-tools]').boundingBox()
       expect(tools ? tools.y + tools.height : 0).toBeCloseTo(DESK.height, 0)
 
       // 文档 → 看板 → 收件箱 → 账号设置 → 群聊 → 文档. The column is the same
@@ -74,8 +74,8 @@ describeBrowser(
       await picture(page, '01-shell')
 
       // Hanging up takes the call down, and moves nothing.
-      await page.locator('.pw-call-hang').click()
-      await watching(page.locator('.pw-call')).toHaveCount(0)
+      await page.locator('[data-cw-call-hang]').click()
+      await watching(page.locator('[data-cw-call]')).toHaveCount(0)
       expect((await handed(page)).leftCall).toBe(true)
       expect(await column.boundingBox()).toEqual(before)
     }, 60_000)
@@ -133,7 +133,7 @@ describeBrowser(
         module === 'doc' ? '星图巡检手册' : '星图巡检：校准透镜',
       )
       await watching(found).toContainText(titles)
-      expect(await palette.locator('mark.pw-palette-word').allTextContents()).toEqual([
+      expect(await palette.locator('mark[data-cw-palette-word]').allTextContents()).toEqual([
         '星图',
         '星图',
       ])
@@ -198,7 +198,7 @@ describeBrowser(
         [
           'work',
           async (page) => {
-            await page.locator('.pw-work-card', { hasText: '修复多跳' }).click()
+            await page.locator('[data-cw-work-card]', { hasText: '修复多跳' }).click()
             await settle(page, 'work')
           },
         ],
@@ -209,7 +209,7 @@ describeBrowser(
           await look(page)
           await settle(page, kind)
           // A wide reading surface opens the context panel; the board keeps every lane available.
-          await watching(page.locator('.pw-drawer')).toHaveCount(
+          await watching(page.locator('[data-cw-drawer]')).toHaveCount(
             size !== PHONE && kind !== 'board' ? 1 : 0,
           )
           expect(await fits(page), `${kind} at ${size.width}`).toBe(true)
@@ -217,20 +217,20 @@ describeBrowser(
         if (size === PHONE) {
           // One column. The resource column is drawn over the page when asked
           // for, and goes away when the person goes somewhere.
-          await watching(page.locator('.pw-menu')).toBeVisible()
-          await watching(page.locator('.pw-column')).toBeHidden()
+          await watching(page.locator('[data-cw-menu]')).toBeVisible()
+          await watching(page.locator('[data-cw-column]')).toBeHidden()
           await page.locator('[data-pw-menu-toggle]').click()
-          await watching(page.locator('.pw-column')).toBeVisible()
+          await watching(page.locator('[data-cw-column]')).toBeVisible()
           await page.locator('[data-pw-tool="inbox"]').click()
           await settle(page, 'inbox')
-          await watching(page.locator('.pw-column')).toBeHidden()
+          await watching(page.locator('[data-cw-column]')).toBeHidden()
         } else {
           // The drawer opens beside the page, and shuts again.
           await page.locator('[data-pw-open-drawer]').click()
-          await watching(page.locator('.pw-drawer')).toBeVisible()
-          await watching(page.locator('.pw-drawer-body')).toBeVisible()
-          await page.locator('.pw-drawer-head button').click()
-          await watching(page.locator('.pw-drawer')).toHaveCount(0)
+          await watching(page.locator('[data-cw-drawer]')).toBeVisible()
+          await watching(page.locator('[data-cw-drawer-body]')).toBeVisible()
+          await page.locator('[data-cw-drawer-close]').click()
+          await watching(page.locator('[data-cw-drawer]')).toHaveCount(0)
         }
         await picture(page, `02-${size.width}`)
         await page.close()
@@ -254,8 +254,8 @@ describeBrowser(
           await settle(page, kind)
           expect(await fits(page), `${kind} at ${width}`).toBe(true)
           // The resource column and its tools never run past the column into the page.
-          const column = await page.locator('.pw-column').boundingBox()
-          const tools = await page.locator('.pw-tools').boundingBox()
+          const column = await page.locator('[data-cw-column]').boundingBox()
+          const tools = await page.locator('[data-cw-tools]').boundingBox()
           expect(
             tools ? tools.x + tools.width : 0,
             `column overflow at ${width}`,
@@ -272,17 +272,17 @@ describeBrowser(
         })
         try {
           await settle(page, 'doc')
-          const main = page.locator('.pw-main')
+          const main = page.locator('[data-cw-main]')
           const before = await main.boundingBox()
           await page.locator('[data-pw-open-drawer]').click()
-          await watching(page.locator('.pw-drawer')).toBeVisible()
-          const drawer = await page.locator('.pw-drawer').boundingBox()
+          await watching(page.locator('[data-cw-drawer]')).toBeVisible()
+          const drawer = await page.locator('[data-cw-drawer]').boundingBox()
           expect(drawer?.width, `drawer width at ${width}`).toBeLessThanOrEqual(380)
           // Drawn over the page, and not beside it: the reading column keeps its room.
           expect(await main.boundingBox(), `main moved at ${width}`).toEqual(before)
           expect(await fits(page), `overflow at ${width}`).toBe(true)
-          await page.locator('.pw-drawer-head button').click()
-          await watching(page.locator('.pw-drawer')).toHaveCount(0)
+          await page.locator('[data-cw-drawer-close]').click()
+          await watching(page.locator('[data-cw-drawer]')).toHaveCount(0)
         } finally {
           await page.close()
         }
@@ -306,8 +306,8 @@ describeBrowser(
             await settle(page, kind)
             expect(await fits(page), `${kind} at ${width}`).toBe(true)
             if (width === 768) {
-              const column = await page.locator('.pw-column').boundingBox()
-              const tools = await page.locator('.pw-tools').boundingBox()
+              const column = await page.locator('[data-cw-column]').boundingBox()
+              const tools = await page.locator('[data-cw-tools]').boundingBox()
               expect(
                 tools ? tools.x + tools.width : 0,
                 `column overflow at ${width}`,
@@ -324,12 +324,12 @@ describeBrowser(
       })
       try {
         await settle(page, 'doc')
-        await watching(page.locator('.pw-menu')).toBeVisible()
-        await watching(page.locator('.pw-column')).toBeHidden()
+        await watching(page.locator('[data-cw-menu]')).toBeVisible()
+        await watching(page.locator('[data-cw-column]')).toBeHidden()
         await page.locator('[data-pw-menu-toggle]').click()
-        await watching(page.locator('.pw-column')).toBeVisible()
-        const column = await page.locator('.pw-column').boundingBox()
-        const tools = await page.locator('.pw-tools').boundingBox()
+        await watching(page.locator('[data-cw-column]')).toBeVisible()
+        const column = await page.locator('[data-cw-column]').boundingBox()
+        const tools = await page.locator('[data-cw-tools]').boundingBox()
         expect(tools ? tools.x + tools.width : 0).toBeLessThanOrEqual(
           (column ? column.x + column.width : 0) + 0.5,
         )
@@ -344,14 +344,14 @@ describeBrowser(
       try {
         await settle(page, 'doc')
         const menu = page.locator('[data-pw-menu-toggle]')
-        const column = page.locator('.pw-column')
+        const column = page.locator('[data-cw-column]')
         await watching(menu).toBeHidden()
         await watching(column).toBeVisible()
         await page.locator('[data-pw-open-drawer]').click()
-        const drawer = page.locator('.pw-drawer')
+        const drawer = page.locator('[data-cw-drawer]')
         await watching(drawer).toBeVisible()
         expect((await drawer.boundingBox())?.width).toBeLessThanOrEqual(360)
-        await page.locator('.pw-drawer-head button').click()
+        await page.locator('[data-cw-drawer-close]').click()
 
         // DSH's own sidebar and other panels can leave a small slot inside a wide window.
         const shell = page.locator('.pw')
@@ -388,7 +388,9 @@ describeBrowser(
       ] as const) {
         await page.goto(await pageFor(host(), host().owner, hash))
         await settle(page, kind)
-        await watching(page.locator('.pw-head .pw-trust')).toContainText(`Host: ${domain}`)
+        await watching(page.locator('[data-cw-head] [data-cw-trust]')).toContainText(
+          `Host: ${domain}`,
+        )
         expect(await read(page)).not.toContain('E2EE')
       }
 
@@ -427,7 +429,7 @@ describeBrowser(
       const [person, partner] = await shape()
       expect(person).toBe(partner)
       expect(
-        (await page.locator('[data-pw-comment] .pw-comment-who').allInnerTexts()).sort(),
+        (await page.locator('[data-pw-comment] [data-cw-comment-who]').allInnerTexts()).sort(),
       ).toEqual(['coworker', 'nick'])
       // ... and no mark anywhere in the page that would tell the two apart.
       const html = await page.content()

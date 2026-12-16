@@ -170,8 +170,8 @@ describe('what is shown of a collaborator', () => {
     expect(shapes[1]).toBe(shapes[0])
     expect(html).not.toMatch(/robot|android|🤖|机器人|\bAI\b|human|agent|data-pw-kind/i)
     // The same words, read as they were written.
-    expect(html).toContain('<span>Nick</span>')
-    expect(html).toContain('<span>coworker</span>')
+    expect(html).toContain('<span data-cw-comment-who="true">Nick</span>')
+    expect(html).toContain('<span data-cw-comment-who="true">coworker</span>')
     expect(html).toContain('<strong>done</strong> by <em>Friday</em>, see ')
     // The same discussion with the kinds the other way around is the same page, to the letter.
     const turned = (one: AccountSaidView): AccountSaidView => ({
