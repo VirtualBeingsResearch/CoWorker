@@ -29,8 +29,7 @@ import layout from './styles.module.css'
 import conversationLayout from './conversationLayout.module.css'
 import conversationListLayout from './conversationListStyles.module.css'
 import { voiceScope } from '@coworker/ui/voice'
-import workbenchLayout from './workbench/styles.module.css'
-import { governanceScope } from '@coworker/ui/node-admin'
+import { governanceScope, workbenchScope } from '@coworker/ui/node-admin'
 import en from '../../locale/en.json' with { type: 'json' }
 import zh from '../../locale/zh.json' with { type: 'json' }
 import {
@@ -169,7 +168,7 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
   const [portal, setPortal] = useState<HTMLDivElement | null>(null)
   const scopes =
     slot === 'main'
-      ? `${layout.scope} ${roomsScope} ${conversationLayout.scope} ${conversationListLayout.scope} ${voiceScope} ${workbenchLayout.scope} ${governanceScope}`
+      ? `${layout.scope} ${roomsScope} ${conversationLayout.scope} ${conversationListLayout.scope} ${voiceScope} ${workbenchScope} ${governanceScope}`
       : layout.scope
   return (
     <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>

@@ -86,6 +86,7 @@ PLATFORM_UI_BROWSER_REQUIRED=1 pnpm test packages/platform-ui/test/browser
 ```
 
 共享 UI、平台领域视图、Markdown/Search 与 Adapter 纯测试位于 `packages/ui/test`；
+共享组件的浏览器回归位于 `packages/ui/test/browser`。
 `packages/platform-ui/test` 保留账号、传输、schema 装配等宿主测试与 `test/browser/` 全链路验收。
 
 PowerShell 中对应的验收命令为：

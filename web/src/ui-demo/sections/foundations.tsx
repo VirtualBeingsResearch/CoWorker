@@ -1,5 +1,13 @@
 import { useState } from 'react'
-import { I18nProvider, useFileDrop, useI18n, useTr } from '@coworker/ui'
+import {
+  I18nProvider,
+  THEME_STORAGE_KEY,
+  installWebTheme,
+  readTheme,
+  useFileDrop,
+  useI18n,
+  useTr,
+} from '@coworker/ui'
 import { Avatar, Field, Input, Skeleton, Spinner, Tag } from '@coworker/ui/primitives'
 import { MediaDevicePicker } from '@coworker/ui/patterns'
 import {
@@ -300,6 +308,17 @@ export function FoundationsSection() {
             outputUnsupported: text('此浏览器不支持扬声器选择', 'Speaker selection is unsupported'),
           }}
         />
+      </Demo>
+      <Demo
+        title={['主题运行时', 'Theme runtime']}
+        caption={[
+          '宿主通过 installWebTheme 应用主题；偏好以 THEME_STORAGE_KEY 持久化，readTheme 读取当前值。',
+          'Hosts apply themes through installWebTheme; readTheme reads the preference stored under THEME_STORAGE_KEY.',
+        ]}
+      >
+        <p className="demo-caption">
+          {THEME_STORAGE_KEY}: {readTheme(window)} · {typeof installWebTheme}
+        </p>
       </Demo>
     </>
   )

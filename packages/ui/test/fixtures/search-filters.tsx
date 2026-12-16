@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { FilterBar } from '../../../ui/src/patterns/FilterBar.js'
-import { SearchField } from '../../../ui/src/primitives/SearchField.js'
+import { FilterBar } from '../../src/patterns/FilterBar.js'
+import { SearchField } from '../../src/primitives/SearchField.js'
 
 function Fixture() {
   const [query, setQuery] = useState('')

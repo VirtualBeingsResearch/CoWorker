@@ -86,6 +86,7 @@ PLATFORM_UI_BROWSER_REQUIRED=1 pnpm test packages/platform-ui/test/browser
 ```
 
 Shared UI, platform domain views, Markdown/Search, and pure adapter tests live in `packages/ui/test`;
+shared-component browser regressions live in `packages/ui/test/browser`.
 `packages/platform-ui/test` keeps host tests for accounts, transport, schema assembly, and the full `test/browser/` acceptance suite.
 
 The equivalent acceptance command in PowerShell is:

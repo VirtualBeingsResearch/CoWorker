@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { expect, it } from 'vitest'
 
-const repo = fileURLToPath(new URL('../../..', import.meta.url))
-const requireCore = createRequire(new URL('../../core/package.json', import.meta.url))
+const repo = fileURLToPath(new URL('../../../..', import.meta.url))
+const requireCore = createRequire(new URL('../../../core/package.json', import.meta.url))
 const { chromium } = requireCore('playwright')
 
 it.skipIf(!existsSync(chromium.executablePath()))(

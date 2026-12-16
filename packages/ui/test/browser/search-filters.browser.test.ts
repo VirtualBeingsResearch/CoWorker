@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
-const requireCore = createRequire(new URL('../../core/package.json', import.meta.url))
-const requireUi = createRequire(new URL('../../ui/package.json', import.meta.url))
+const requireCore = createRequire(new URL('../../../core/package.json', import.meta.url))
+const requireUi = createRequire(new URL('../../package.json', import.meta.url))
 const { chromium } = requireCore('playwright')
 const ready = existsSync(chromium.executablePath())
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
@@ -14,7 +14,7 @@ let code: string
 beforeAll(async () => {
   if (!ready) return
   const result = await build({
-    entryPoints: [fileURLToPath(new URL('./fixtures/search-filters.tsx', import.meta.url))],
+    entryPoints: [fileURLToPath(new URL('../fixtures/search-filters.tsx', import.meta.url))],
     bundle: true,
     jsx: 'automatic',
     outfile: 'search-filters.js',
