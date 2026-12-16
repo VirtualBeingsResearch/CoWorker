@@ -104,7 +104,9 @@ describe('the search palette', () => {
     expect(field).toContain('placeholder="搜索工作项、文档、消息…"')
     expect(field).toContain('data-pw-search-text')
     // Escape is written as the keyboard writes it, and said to no one twice.
-    expect(html).toContain('<kbd class="pw-kbd" aria-hidden="true">ESC</kbd>')
+    expect(html).toContain(
+      '<kbd class="pw-kbd" data-cw-shortcut="true" aria-hidden="true">ESC</kbd>',
+    )
     expect(html).toContain('data-pw-search-body="idle"')
   })
 

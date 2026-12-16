@@ -9,6 +9,8 @@
 - **L3 宿主薄壳（`web/`、`packages/platform-ui`、`packages/dsh-plugin`）**：只承担路由、认证与会话、网络/协议传输（`PlatformClient`、DSH RPC、WebRTC 状态机）、宿主生命周期、主题/浮层挂载与本地化 catalog 加载，通过 Adapter、Props 和 Context 向共享组件注入数据、动作与翻译函数。
 - **零工作区依赖与依赖倒置**：整个 `packages/ui`（涵盖 L1 与所有 L2 子路径）不导入 `@coworker/platform-core`、`@virtualbeings/im-proto`、`@coworker/i18n` 等其他工作区包，也不持有模块级可变国际化单例。前后端同构的文档 Schema、块插件与协同连接工厂由所属薄壳经 props 注入；协议 DTO 使用结构兼容的纯 ViewModel 类型承接。
 - **重依赖隔离**：协同富文本编辑器等重型前端依赖隔离在独立子路径下，配合 `sideEffects: ["**/*.css"]` 保证未引用该子路径的宿主产物不混入无关代码、样式或三方许可声明。
+- **宿主注入契约**：文案通过 `I18nProvider`、`useTr` 与 `useI18n` 注入，不在共享包中持有语言单例；平台界面通过 `SurfaceContextProvider` 提供 `SurfaceValue`，并由宿主装配 `renderCollabEditor`、`renderDocumentTitle` 与 `callBar` 插槽；协同编辑器通过 `CollabEditorRuntime` 接收 schema、块插件、URI 解析与连接工厂。IM、语音与节点治理只依赖结构兼容的 ViewModel 和回调，网络、RPC、WebRTC 状态机与本地目录仍归属宿主薄壳。
+- **构建与许可声明**：`web`、`platform-ui` 与 `dsh-plugin` 的三方许可声明由各自构建脚本按实际 bundle metafile/module graph 生成；宿主构建禁止混入未引用子路径的重型依赖。
 
 ## 设计归约原则
 
@@ -34,6 +36,7 @@
 ```bash
 pnpm test packages/ui/test packages/dsh-plugin/test/select-controls.browser.test.ts
 pnpm test packages/platform-ui/test --exclude '**/*.browser.test.ts'
+PLATFORM_UI_BROWSER_REQUIRED=1 pnpm test packages/platform-ui/test/browser
 npm --prefix web test
 npm --prefix web run build
 pnpm --dir packages/dsh-plugin run build

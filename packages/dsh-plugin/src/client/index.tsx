@@ -26,7 +26,6 @@ import {
 import { PortalProvider } from '@coworker/ui/portal'
 import '@coworker/ui/theme/dsh-host.css'
 import layout from './styles.module.css'
-import conversationLayout from './conversationLayout.module.css'
 import { voiceScope } from '@coworker/ui/voice'
 import { governanceScope, workbenchScope } from '@coworker/ui/node-admin'
 import en from '../../locale/en.json' with { type: 'json' }
@@ -63,6 +62,7 @@ import {
   ConversationList,
   RoomInfoPanel,
   SpaceAccessBanner,
+  conversationLayoutScope,
   conversationListScope,
   roomsScope,
   type ConversationActions,
@@ -168,7 +168,7 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
   const [portal, setPortal] = useState<HTMLDivElement | null>(null)
   const scopes =
     slot === 'main'
-    ? `${layout.scope} ${roomsScope} ${conversationLayout.scope} ${conversationListScope} ${voiceScope} ${workbenchScope} ${governanceScope}`
+      ? `${layout.scope} ${roomsScope} ${conversationLayoutScope} ${conversationListScope} ${voiceScope} ${workbenchScope} ${governanceScope}`
       : layout.scope
   return (
     <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>

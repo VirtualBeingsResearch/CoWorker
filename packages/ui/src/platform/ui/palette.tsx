@@ -192,7 +192,7 @@ export function Palette({
             onKeyDown={onKey}
             data-pw-search-text
           />
-          <kbd className="pw-kbd" aria-hidden="true">
+          <kbd className="pw-kbd" data-cw-shortcut aria-hidden="true">
             ESC
           </kbd>
         </div>

@@ -1,3 +1,5 @@
+import conversationLayoutCss from './conversationLayout.module.css'
+export const conversationLayoutScope = conversationLayoutCss.scope
 import conversationListCss from './conversationList.module.css'
 export const conversationListScope = conversationListCss.scope
 export {

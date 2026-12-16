@@ -19,7 +19,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           import { createRoot } from 'react-dom/client'
           import { ConversationRowControls } from './packages/ui/src/im/conversationActions.tsx'
           import { conversationLocale } from './packages/dsh-plugin/src/client/conversationLocale.ts'
-          import layout from './packages/dsh-plugin/src/client/conversationLayout.module.css'
+          import layout from './packages/ui/src/im/conversationLayout.module.css'
           import './packages/ui/src/styles/web.css'
 
           const strings = {

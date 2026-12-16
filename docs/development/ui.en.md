@@ -9,6 +9,8 @@
 - **L3 thin host shells (`web/`, `packages/platform-ui`, `packages/dsh-plugin`)**: own only routing, authentication and sessions, network/protocol transport (`PlatformClient`, DSH RPC, WebRTC state machines), host lifecycle, theme/overlay mounting, and locale catalog loading, injecting data, actions, and translation functions through adapters, props, and context.
 - **Zero workspace dependencies and dependency inversion**: the entire `packages/ui` package (both L1 and all L2 subpaths) never imports `@coworker/platform-core`, `@virtualbeings/im-proto`, `@coworker/i18n`, or any other workspace package, and never holds module-level mutable locale singletons. Isomorphic document schemas, block plugins, and collaborative connection factories are injected via props by the owning shell; protocol DTOs cross the boundary through structurally compatible pure ViewModel types.
 - **Heavy-dependency isolation**: heavy frontend engines (such as the collaborative rich-text editor) stay isolated behind dedicated subpaths so that `sideEffects: ["**/*.css"]` keeps unrelated host bundles free of unused code, styles, and third-party license notices.
+- **Host injection contracts**: copy is injected through `I18nProvider`, `useTr`, and `useI18n`, with no locale singleton in the shared package; platform surfaces receive `SurfaceValue` through `SurfaceContextProvider`, and hosts assemble the `renderCollabEditor`, `renderDocumentTitle`, and `callBar` slots; the collaborative editor receives schemas, block plugins, URI parsing, and connection factories through `CollabEditorRuntime`. IM, voice, and node-governance views depend only on structurally compatible ViewModels and callbacks, while network, RPC, WebRTC state machines, and local catalogs remain in the host shell.
+- **Build and license notices**: third-party notices for `web`, `platform-ui`, and `dsh-plugin` are generated from each bundle's actual metafile/module graph; host bundles must not include unreferenced heavy subpaths.
 
 ## Design-reduction principles
 
@@ -34,6 +36,7 @@
 ```bash
 pnpm test packages/ui/test packages/dsh-plugin/test/select-controls.browser.test.ts
 pnpm test packages/platform-ui/test --exclude '**/*.browser.test.ts'
+PLATFORM_UI_BROWSER_REQUIRED=1 pnpm test packages/platform-ui/test/browser
 npm --prefix web test
 npm --prefix web run build
 pnpm --dir packages/dsh-plugin run build
