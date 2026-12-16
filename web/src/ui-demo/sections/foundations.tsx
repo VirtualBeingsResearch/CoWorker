@@ -8,8 +8,8 @@ import {
   useI18n,
   useTr,
 } from '@coworker/ui'
-import { Avatar, Field, Input, Skeleton, Spinner, Tag } from '@coworker/ui/primitives'
-import { MediaDevicePicker } from '@coworker/ui/patterns'
+import { Avatar, Button, Field, Input, Skeleton, Spinner, Tag } from '@coworker/ui/primitives'
+import { CallBar, MediaDevicePicker, ParticipantGrid } from '@coworker/ui/patterns'
 import {
   Alert,
   ArchiveIcon,
@@ -319,6 +319,29 @@ export function FoundationsSection() {
         <p className="demo-caption">
           {THEME_STORAGE_KEY}: {readTheme(window)} · {typeof installWebTheme}
         </p>
+      </Demo>
+      <Demo
+        title={['通话控制条与参与者网格', 'Call bar and participant grid']}
+        caption={[
+          'CallBar 与 ParticipantGrid 只接收标签和控件；语音面板以既有类名组合它们。',
+          'CallBar and ParticipantGrid take labels and controls; the voice panel composes them with its existing class names.',
+        ]}
+      >
+        <CallBar
+          ariaLabel={text('正在进行的通话', 'Active call')}
+          roomLabel={text('正在进行的通话', 'Active call')}
+          roomTitle={text('设计评审', 'Design review')}
+          onOpenRoom={() => undefined}
+          controls={
+            <Button size="sm" variant="danger">
+              {text('离开', 'Leave')}
+            </Button>
+          }
+        />
+        <ParticipantGrid label={text('参与者', 'Participants')}>
+          <li>Alice</li>
+          <li>Bob</li>
+        </ParticipantGrid>
       </Demo>
     </>
   )

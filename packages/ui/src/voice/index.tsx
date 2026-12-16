@@ -1,6 +1,7 @@
 import voiceCss from './styles.module.css'
 export const voiceScope = voiceCss.scope
 import { Button } from '../primitives/index.js'
+import { CallBar, ParticipantGrid } from '../patterns/index.js'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import {
   CamIcon,
@@ -331,7 +332,7 @@ function VoiceRoomPanel({
           )}
           {!call.peers.length && <p className="cwim-voice-muted">{t('voice.empty')}</p>}
           <div className="cwim-voice-stage">
-            <ul className="cwim-voice-participants" aria-label={t('voice.roster')}>
+            <ParticipantGrid label={t('voice.roster')} className="cwim-voice-participants">
               <li className="cwim-voice-tile">
                 <ParticipantStatus
                   name={t('voice.you')}
@@ -357,7 +358,7 @@ function VoiceRoomPanel({
                     t={t}
                   />
                 ))}
-            </ul>
+            </ParticipantGrid>
             <VoiceTextOverlay input={textOverlay} label={t('voice.recentText')} />
           </div>
         </>
@@ -394,21 +395,27 @@ export function VoiceCallBar({
   if (!snapshot) return null
   const { session, call } = snapshot
   return (
-    <div className="cwim-voice-call-bar" role="group" aria-label={t('conversations.activeCall')}>
-      <Button variant="ghost" size="sm" className="cwim-voice-call-room" onClick={openRoom}>
-        {t('conversations.activeCall')}
-        {' · '}
-        <bdi title={roomTitle}>{roomTitle}</bdi>
-      </Button>
-      <div className="cwim-voice-call-row">
-        <CallStatus call={call} t={t} />
+    <CallBar
+      ariaLabel={t('conversations.activeCall')}
+      roomLabel={t('conversations.activeCall')}
+      roomTitle={roomTitle}
+      onOpenRoom={openRoom}
+      className="cwim-voice-call-bar"
+      roomClassName="cwim-voice-call-room"
+      rowClassName="cwim-voice-call-row"
+      controlsClassName="cwim-voice-call-controls"
+      errorClassName="cwim-voice-error"
+      status={<CallStatus call={call} t={t} />}
+      meta={
         <span className="cwim-visually-hidden">
           {t('voice.participantCount', {
             count: String(call.peers.length + 1),
             limit: String(MAX_PARTICIPANTS),
           })}
         </span>
-        <div className="cwim-voice-call-controls">
+      }
+      controls={
+        <>
           {canSpeak &&
             call.canSpeak &&
             mediaKinds.map((kind) => (
@@ -434,14 +441,10 @@ export function VoiceCallBar({
           <span className="cwim-voice-call-signal" aria-hidden="true">
             <SignalIcon />
           </span>
-        </div>
-      </div>
-      {call.error && (
-        <p className="cwim-voice-error" role="alert">
-          {t(`voice.${call.error}`)}
-        </p>
-      )}
-    </div>
+        </>
+      }
+      error={call.error ? t(`voice.${call.error}`) : undefined}
+    />
   )
 }
 
