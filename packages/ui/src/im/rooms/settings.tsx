@@ -1,4 +1,4 @@
-import { Button, DisclosureRow, Input, JsonTree, Select, Textarea } from '@coworker/ui/primitives'
+import { Button, DisclosureRow, Input, JsonTree, Select, Textarea } from '../../primitives/index.js'
 import { useRef, useState, type Ref } from 'react'
 import { Board } from './board.js'
 import { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from './confirmKeys.js'
@@ -206,6 +206,7 @@ export function Migration({
   saveAttempt,
   trackSend,
   wasRejected,
+  newRoomId,
   t,
   action,
 }: {
@@ -217,6 +218,7 @@ export function Migration({
   saveAttempt: (attempt: MigrationAttempt) => void
   trackSend: (sending: boolean) => void
   wasRejected: (nodeId: string, roomId: string) => boolean
+  newRoomId: () => string
   t: RoomTranslate
   action: RoomAction
 }) {
@@ -232,7 +234,7 @@ export function Migration({
 
   async function submit(nodeId: string) {
     if (running.current || activeState === 'migrated') return
-    const roomId = !rejected && attempt?.nodeId === nodeId ? attempt.roomId : crypto.randomUUID()
+    const roomId = !rejected && attempt?.nodeId === nodeId ? attempt.roomId : newRoomId()
     const request = { nodeId, roomId }
     running.current = true
     saveAttempt({ ...request, status: activeState })

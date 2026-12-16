@@ -1,10 +1,9 @@
-import { KeyValueList } from '@coworker/ui/patterns'
-import { Button, Tag, type TagTone } from '@coworker/ui/primitives'
+import { ConfirmAction, Feedback, KeyValueList } from '../patterns/index.js'
+import { Button, Tag, type TagTone } from '../primitives/index.js'
 import { useEffect, useRef, useState } from 'react'
-import type { Translate } from './index.js'
-import { hostedRoomState, type HostedRoom } from './hostedRoomsState.js'
-import { KINDS, type FormatDate, type RoomCall } from './rooms/types.js'
-import { Confirm, Feedback, useRoomScope } from './rooms/ui.js'
+import type { FormatDate, HostedRoom, RoomCall, Translate } from './model.js'
+import { hostedRoomState, useOwnedSignal } from './model.js'
+import { KINDS } from './model.js'
 
 const hostedRoomTones = {
   active: 'success',
@@ -64,7 +63,7 @@ export function HostedRoomsPanel({
   t: Translate
 }) {
   const statusRef = useRef<HTMLParagraphElement>(null)
-  const owner = useRoomScope()
+  const owner = useOwnedSignal()
   const running = useRef(false)
   const [list, setList] = useState<ListState>({ loading: true, failed: false })
   const [revision, setRevision] = useState(0)
@@ -201,10 +200,11 @@ export function HostedRoomsPanel({
                 />
                 {state === 'active' && (
                   <div className="cwr-row">
-                    <Confirm
-                      t={t}
+                    <ConfirmAction
                       label={t(rowPending ? 'rooms.working' : 'hostedRooms.retire')}
                       question={t('hostedRooms.retirementConfirm')}
+                      cancelLabel={t('rooms.cancel')}
+                      confirmLabel={t('rooms.confirm')}
                       action={() => void retire(room.room_id)}
                       disabled={list.loading || list.failed || busy || needsRefresh}
                     />

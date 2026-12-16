@@ -26,7 +26,6 @@ import {
 import { PortalProvider } from '@coworker/ui/portal'
 import '@coworker/ui/theme/dsh-host.css'
 import layout from './styles.module.css'
-import roomsLayout from './rooms/styles.module.css'
 import conversationLayout from './conversationLayout.module.css'
 import conversationListLayout from './conversationListStyles.module.css'
 import { voiceScope } from '@coworker/ui/voice'
@@ -57,15 +56,16 @@ import {
   useRoomDirectory,
   type RoomsPanelProps,
 } from './rooms/index.js'
-import { RoomInfoPanel } from './rooms/infoPanel.js'
 import { keyOf, type MigrationAttempt, type RoomAction, type RoomOutcome } from './rooms/types.js'
 import { projectInbox } from './inboxProjection.js'
-import { SpaceAccessBanner } from './rooms/inbox.js'
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
 import { conversationLocale } from './conversationLocale.js'
 import {
   ConversationAvatar,
   ConversationList,
+  RoomInfoPanel,
+  SpaceAccessBanner,
+  roomsScope,
   type ConversationActions,
   type RoomShortcut,
   type SecondaryPane,
@@ -103,7 +103,7 @@ import { PeerRoutes } from '@coworker/ui/node-admin'
 import { IdentityBackupPanel } from '@coworker/ui/node-admin'
 import { extensionLocale } from './extensionLocale.js'
 import { createSurfaceLifecycle } from './lifecycle.js'
-import { HostedRoomsPanel } from './hostedRooms.js'
+import { HostedRoomsPanel } from '@coworker/ui/node-admin'
 import { hostedRoomsLocale } from './hostedRoomsLocale.js'
 import { PlatformIcon, PlatformPanel, PLATFORM_PANEL } from './platformPanel.js'
 import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
@@ -169,7 +169,7 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
   const [portal, setPortal] = useState<HTMLDivElement | null>(null)
   const scopes =
     slot === 'main'
-      ? `${layout.scope} ${roomsLayout.scope} ${conversationLayout.scope} ${conversationListLayout.scope} ${voiceScope} ${workbenchLayout.scope} ${governanceScope}`
+      ? `${layout.scope} ${roomsScope} ${conversationLayout.scope} ${conversationListLayout.scope} ${voiceScope} ${workbenchLayout.scope} ${governanceScope}`
       : layout.scope
   return (
     <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { I18nProvider, useFileDrop, useI18n, useTr } from '@coworker/ui'
 import { Avatar, Field, Input, Skeleton, Spinner, Tag } from '@coworker/ui/primitives'
+import { MediaDevicePicker } from '@coworker/ui/patterns'
 import {
   Alert,
   ArchiveIcon,
@@ -270,6 +271,35 @@ export function FoundationsSection() {
         ]}
       >
         <DropSample />
+      </Demo>
+      <Demo
+        title={['设备选择', 'Media devices']}
+        caption={[
+          'MediaDevicePicker 只接收标签与选择回调；语音面板把它映射为通话设备文案。',
+          'MediaDevicePicker takes labels and a selection callback; the voice panel maps them to call-device copy.',
+        ]}
+      >
+        <MediaDevicePicker
+          canSpeak
+          selected={{}}
+          disabled={false}
+          changing={false}
+          choose={() => undefined}
+          labels={{
+            title: text('设备', 'Devices'),
+            microphone: text('麦克风', 'Microphone'),
+            camera: text('摄像头', 'Camera'),
+            speaker: text('扬声器', 'Speaker'),
+            defaultDevice: text('系统默认', 'System default'),
+            unnamedDevice: (index) => text(`设备 ${index}`, `Device ${index}`),
+            unavailable: text('不可用', 'Unavailable'),
+            listFailed: text('无法读取设备列表', 'Could not list devices'),
+            loading: text('正在读取设备', 'Reading devices'),
+            changing: text('正在切换设备', 'Changing devices'),
+            permissionHelp: text('需要授予设备权限', 'Device permission is required'),
+            outputUnsupported: text('此浏览器不支持扬声器选择', 'Speaker selection is unsupported'),
+          }}
+        />
       </Demo>
     </>
   )

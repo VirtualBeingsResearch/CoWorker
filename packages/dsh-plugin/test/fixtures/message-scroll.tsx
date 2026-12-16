@@ -2,12 +2,9 @@ import type { ComposerDocument } from '@coworker/ui/patterns'
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import layout from '../../src/client/conversationLayout.module.css'
-import { Chat } from '../../src/client/rooms/chat.js'
-import { RoomInfoPanel } from '../../src/client/rooms/infoPanel.js'
+import { Chat, RoomInfoPanel, RoomSettings, roomsScope } from '@coworker/ui/im'
 import { RoomDetail } from '../../src/client/rooms/index.js'
 import { roomEn, roomZh } from '../../src/client/rooms/locales.js'
-import { RoomSettings } from '../../src/client/rooms/settings.js'
-import styles from '../../src/client/rooms/styles.module.css'
 import type {
   RoomCall,
   RoomMessage,
@@ -136,7 +133,7 @@ function ChannelFixture({ locale }: { locale: string }) {
     return call<T>(method, payload, signal)
   }
   return (
-    <div className={`${layout.scope} ${styles.scope}`}>
+    <div className={`${layout.scope} ${roomsScope}`}>
       <div style={{ position: 'relative', display: 'flex' }}>
         <div
           className="cwi-main"

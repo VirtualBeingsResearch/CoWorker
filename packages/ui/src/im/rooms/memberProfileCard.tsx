@@ -1,6 +1,6 @@
-import { Button, Modal } from '@coworker/ui/primitives'
+import { Button, Modal } from '../../primitives/index.js'
 import { useId, useRef } from 'react'
-import type { RoomDmScope } from '../roomDm.js'
+import type { RoomDmScope } from './roomDm.js'
 import type { DirectRecipient, MemberProfile } from './memberProfile.js'
 import type { RoomTranslate } from './types.js'
 

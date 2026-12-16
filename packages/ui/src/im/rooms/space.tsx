@@ -1,4 +1,4 @@
-import { Button, Checkbox, Input, Select } from '@coworker/ui/primitives'
+import { Button, Checkbox, Input, Select } from '../../primitives/index.js'
 import { useEffect, useRef, useState } from 'react'
 import { rosterHidden, rosterMembers, rosterNames, type ProfileSource } from './memberProfile.js'
 import { MemberProfileButton } from './memberProfileCard.js'
@@ -72,6 +72,7 @@ export function SpaceOverview({
   t,
   localNodeId,
   format,
+  newRoomId,
 }: {
   room: RoomView
   rooms: RoomView[]
@@ -80,6 +81,7 @@ export function SpaceOverview({
   t: RoomTranslate
   localNodeId: string
   format: FormatDate
+  newRoomId: () => string
 }) {
   const [preview, setPreview] = useState<string[] | null>(null)
   const canManage = !room.archived && room.role !== 'member'
@@ -173,6 +175,7 @@ export function SpaceOverview({
               action={action}
               t={t}
               canCreate={room.host_node_id === localNodeId}
+              newRoomId={newRoomId}
             />
             <ExternalChildForm room={room} action={action} t={t} />
           </>
@@ -288,12 +291,14 @@ function ChildForm({
   t,
   action,
   canCreate,
+  newRoomId,
 }: {
   room: RoomView
   rooms: RoomView[]
   t: RoomTranslate
   action: RoomAction
   canCreate: boolean
+  newRoomId: () => string
 }) {
   const [kind, setKind] = useState<Exclude<RoomKind, 'space'>>('group')
   const [name, setName] = useState('')
@@ -324,7 +329,7 @@ function ChildForm({
                 kind: selected.kind,
                 name: selected.name,
               }
-            : { room_id: crypto.randomUUID(), kind, name: name.trim() }
+            : { room_id: newRoomId(), kind, name: name.trim() }
           void action(selected ? 'space.room.attach' : 'space.room.create', {
             ...params,
             access_tags: ids,

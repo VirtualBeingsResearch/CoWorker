@@ -1,6 +1,6 @@
-import { Button, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitives'
+import { Button, SegmentedTabPanel, SegmentedTabs } from '../../primitives/index.js'
 import { useId, useState } from 'react'
-import { CloseIcon, MembersIcon } from '../design/icons.js'
+import { CloseIcon, MembersIcon } from '../../icons/index.js'
 import { Confirm } from './ui.js'
 import { RoomSettings, leaveConfirmKey } from './settings.js'
 import type { RoomAction, RoomPeer, RoomTranslate, RoomView } from './types.js'
@@ -119,7 +119,13 @@ export function RoomInfoPanel({
               )}
             </div>
           </dl>
-          <Button type="button" variant="ghost" size="sm" className="cwi-info-row" onClick={onMembers}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="cwi-info-row"
+            onClick={onMembers}
+          >
             <MembersIcon />
             {t('rooms.members', { count: room.member_count })}
           </Button>
@@ -168,7 +174,13 @@ export function RoomInfoPanel({
       </SegmentedTabPanel>
       <footer className="cwi-info-footer">
         {showInvite && (
-          <Button type="button" variant="ghost" size="sm" className="cwi-info-row" onClick={onInvite}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="cwi-info-row"
+            onClick={onInvite}
+          >
             <MembersIcon />
             {t('rooms.info.invite')}
           </Button>

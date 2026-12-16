@@ -1,7 +1,9 @@
 /** Pure conversation view models shared with the host's IM runtime. */
-export type Translate = (key: string, args?: Record<string, string | number>) => string
+import type { ComposerDocument } from '../patterns/composerDocument.js'
+import type { RoomKind } from './rooms/types.js'
+import type { RoomDmScope } from './rooms/roomDm.js'
 
-export type RoomKind = 'group' | 'channel' | 'voice' | 'space'
+export type Translate = (key: string, args?: Record<string, string | number>) => string
 
 export interface ConversationPeer {
   nodeId: string
@@ -22,13 +24,6 @@ export interface ConversationRoomRef {
   eviction_at?: number
   parent_space?: { room_id: string; host_node_id: string }
   visible_rooms?: readonly { room_id: string; host_node_id: string }[]
-}
-
-export interface RoomDmScope {
-  roomId: string
-  hostNodeId: string
-  peerNodeId: string
-  actorId: string
 }
 
 export type ConversationKind = 'direct' | 'room-dm' | RoomKind
@@ -56,6 +51,16 @@ export function isRoomConversation(
 ): row is Extract<ConversationRow, { kind: RoomKind }> {
   return row.kind !== 'direct' && row.kind !== 'room-dm'
 }
+
+export type RoomDrafts = {
+  drafts: ReadonlyMap<string, ComposerDocument>
+  setDraft: (key: string, value: ComposerDocument) => void
+}
+
+export const dmKey = (nodeId: string, actor: string) => JSON.stringify(['dm', nodeId, actor])
+export const roomKey = (key: string) => JSON.stringify(['room', key])
+export const threadKey = (key: string, threadId: string) =>
+  JSON.stringify(['thread', key, threadId])
 
 const keyOf = (room: { room_id: string; host_node_id: string }): string =>
   `${room.host_node_id}/${room.room_id}`

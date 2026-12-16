@@ -4,10 +4,10 @@
  */
 import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
 import { afterEach, describe, expect, it } from 'vitest'
-import { extractObjectUris } from '../src/client/uri.js'
-import { chatOpened, type ChatStream } from '../src/models.js'
+import { extractObjectUris } from '@coworker/ui/platform/uri'
+import { chatOpened, type ChatStream } from '@coworker/ui/platform/models'
 import { setLocale } from './support/i18n.js'
-import type { ChatMessageView, ChatPageView } from '../src/types.js'
+import type { ChatMessageView, ChatPageView } from '@coworker/ui/platform/types'
 import { ObjectCard } from '@coworker/ui/platform'
 import { Timeline } from '@coworker/ui/platform'
 

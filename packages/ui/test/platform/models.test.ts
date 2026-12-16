@@ -5,7 +5,14 @@
  * it was answered.
  */
 import { describe, expect, it } from 'vitest'
-import { MODULES, objectUri, parseUri, projectUri, spaceOf, spaceUri } from '../src/client/uri.js'
+import {
+  MODULES,
+  objectUri,
+  parseUri,
+  projectUri,
+  spaceOf,
+  spaceUri,
+} from '@coworker/ui/platform/uri'
 import {
   addressOf,
   agoOf,
@@ -29,14 +36,14 @@ import {
   tagIdOf,
   withoutBlockMarks,
   type Place,
-} from '../src/models.js'
+} from '@coworker/ui/platform/models'
 import type {
   ChatMessageView,
   ChatPageView,
   InboxItemView,
   ProjectInfoView,
   WorkItemView,
-} from '../src/types.js'
+} from '@coworker/ui/platform/types'
 import { placeOfUri } from '@coworker/ui/platform'
 
 describe('an address', () => {

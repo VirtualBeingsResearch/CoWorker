@@ -4,9 +4,9 @@
  * which keys open it.
  */
 import { describe, expect, it } from 'vitest'
-import { askedOf, partsOf, shown, wordsOf, type Found } from '../src/search.js'
+import { askedOf, partsOf, shown, wordsOf, type Found } from '@coworker/ui/platform/search'
 import { asksForSearch } from '@coworker/ui/platform'
-import type { SearchHitView, SpaceView } from '../src/types.js'
+import type { SearchHitView, SpaceView } from '@coworker/ui/platform/types'
 
 const spaceOf = (space_id: string): SpaceView => ({
   uri: `space:${space_id}`,

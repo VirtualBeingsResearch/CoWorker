@@ -1,4 +1,4 @@
-import { Button, Input, Select } from '@coworker/ui/primitives'
+import { Button, Input, Select } from '../../primitives/index.js'
 import { useState } from 'react'
 import { Confirm, Feedback, Label } from './ui.js'
 import {

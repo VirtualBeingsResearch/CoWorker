@@ -1,25 +1,25 @@
-import { useRef, useState } from 'react';
-import { Button, Input, Modal, Select } from '@coworker/ui/primitives';
-import { ConfirmDialog } from '@coworker/ui/patterns';
-import { useText } from '../text';
-import { useToast } from '@coworker/ui/primitives';
-import { Demo, Row } from '../ui';
+import { useRef, useState } from 'react'
+import { Button, Input, Modal, Select } from '@coworker/ui/primitives'
+import { ConfirmAction, ConfirmDialog, Feedback } from '@coworker/ui/patterns'
+import { useText } from '../text'
+import { useToast } from '@coworker/ui/primitives'
+import { Demo, Row } from '../ui'
 
 export function DialogsSection() {
-  const text = useText();
-  const notify = useToast();
-  const [open, setOpen] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const firstField = useRef<HTMLInputElement>(null);
+  const text = useText()
+  const notify = useToast()
+  const [open, setOpen] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const firstField = useRef<HTMLInputElement>(null)
 
   function confirmRemove() {
-    setBusy(true);
+    setBusy(true)
     setTimeout(() => {
-      setBusy(false);
-      setConfirming(false);
-      notify({ message: text('已移除访问密钥', 'Access key removed') });
-    }, 800);
+      setBusy(false)
+      setConfirming(false)
+      notify({ message: text('已移除访问密钥', 'Access key removed') })
+    }, 800)
   }
 
   return (
@@ -41,9 +41,9 @@ export function DialogsSection() {
           >
             <form
               onSubmit={(event) => {
-                event.preventDefault();
-                setOpen(false);
-                notify({ message: text('设置已保存', 'Settings saved') });
+                event.preventDefault()
+                setOpen(false)
+                notify({ message: text('设置已保存', 'Settings saved') })
               }}
             >
               <div className="demo-stage-col">
@@ -93,10 +93,31 @@ export function DialogsSection() {
             onDismiss={() => setConfirming(false)}
             onConfirm={confirmRemove}
           >
-            <p className="demo-caption">{text('移除后该设备需要重新配对。', 'The device must pair again afterwards.')}</p>
+            <p className="demo-caption">
+              {text('移除后该设备需要重新配对。', 'The device must pair again afterwards.')}
+            </p>
           </ConfirmDialog>
         )}
       </Demo>
+      <Demo
+        title={['ConfirmAction', 'ConfirmAction']}
+        caption={[
+          '用于行内二次确认；取消默认获得焦点，提交时禁用重复操作。',
+          'Inline confirmation beside its trigger; the cancel action takes focus and the submit locks while disabled.',
+        ]}
+      >
+        <ConfirmAction
+          label={text('归档此房间', 'Archive this room')}
+          question={text(
+            '归档后将在列表中隐藏，继续吗？',
+            'Archiving hides it from the list. Continue?',
+          )}
+          cancelLabel={text('取消', 'Cancel')}
+          confirmLabel={text('归档', 'Archive')}
+          action={() => undefined}
+        />
+        <Feedback text={text('已保存', 'Saved')} />
+      </Demo>
     </>
-  );
+  )
 }

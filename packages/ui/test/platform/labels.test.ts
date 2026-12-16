@@ -6,10 +6,9 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { stateCalled, stateName, statesOf } from '@coworker/ui/platform'
-import { translatorOf } from '../src/strings.js'
-import { getLocale, setLocale } from './support/i18n.js'
+import { getLocale, setLocale, translatorFor } from './support/i18n.js'
 
-const tr = () => translatorOf(getLocale())
+const tr = () => translatorFor(getLocale())
 
 describe('the name of what the host calls something', () => {
   afterEach(() => {

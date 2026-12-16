@@ -12,17 +12,28 @@ import { fileURLToPath } from 'node:url'
 import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { setLocale } from './support/i18n.js'
-import type { AccountSaidView, CommentView, ObjectCardView, ThreadView } from '../src/types.js'
+import type {
+  AccountSaidView,
+  CommentView,
+  ObjectCardView,
+  ThreadView,
+} from '@coworker/ui/platform/types'
 import { Avatar } from '@coworker/ui/primitives'
 import { ObjectCard } from '@coworker/ui/platform'
 import { Thread } from '@coworker/ui/platform'
 
-const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
+const src = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  '..',
+  'platform-ui',
+  'src',
+)
 const sharedSrc = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
   '..',
-  'ui',
   'src',
   'platform',
 )

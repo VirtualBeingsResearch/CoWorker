@@ -5,7 +5,13 @@
  * without losing a letter of it.
  */
 import { describe, expect, it } from 'vitest'
-import { blocksOf, inlineOf, suggestionOf, type Block, type Inline } from '../src/markdownBlocks.js'
+import {
+  blocksOf,
+  inlineOf,
+  suggestionOf,
+  type Block,
+  type Inline,
+} from '@coworker/ui/platform/markdown-blocks'
 
 /** A run of prose as the words and marks it was read as. */
 const said = (inl: Inline[]): string =>

@@ -1,9 +1,23 @@
 import { Button, HoverCard, Input, Select } from '@coworker/ui/primitives'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { MembersIcon, PinIcon, SearchIcon, TopicIcon } from '../design/icons.js'
-import { ConversationAvatar } from '@coworker/ui/im'
+import {
+  Chat,
+  ConversationAvatar,
+  EvictionNotice,
+  Extensions,
+  Inbox,
+  Invitation,
+  MemberList,
+  MemberProfileCard,
+  Migration,
+  RoomSettings,
+  SpaceOverview,
+  useRetirementCountdown,
+  type InboxRow,
+  type RoomShortcut,
+} from '@coworker/ui/im'
 import type { RoomDrafts } from '../conversations.js'
-import type { RoomShortcut } from '@coworker/ui/im'
 import { rejectedMigration } from '../inboxProjection.js'
 import {
   allowsRoomDm,
@@ -12,18 +26,12 @@ import {
   type RoomDmMessage,
   type RoomDmScope,
 } from '../roomDm.js'
-import { Chat } from './chat.js'
-import { EvictionNotice, useRetirementCountdown } from './eviction.js'
-import { Inbox, Invitation, type InboxRow } from './inbox.js'
 import {
   memberProfile,
   rosterNames,
   type DirectRecipient,
   type ProfileSource,
 } from './memberProfile.js'
-import { MemberProfileCard } from './memberProfileCard.js'
-import { Extensions, Migration, RoomSettings } from './settings.js'
-import { MemberList, SpaceOverview } from './space.js'
 import {
   KINDS,
   keyOf,
@@ -634,6 +642,7 @@ export function RoomDetail(props: DetailProps) {
               <Migration
                 hostRef={migrationHost}
                 peers={destinations}
+                newRoomId={() => crypto.randomUUID()}
                 remote={room.host_node_id !== localActor.nodeId}
                 feedback={migration.feedback}
                 attempt={props.migrationAttempt}
@@ -759,6 +768,7 @@ export function RoomDetail(props: DetailProps) {
             {...{ room, rooms, select: open, t, action }}
             localNodeId={localActor.nodeId}
             format={props.format}
+            newRoomId={() => crypto.randomUUID()}
           />
         )
       ) : (

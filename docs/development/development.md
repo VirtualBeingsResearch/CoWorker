@@ -79,10 +79,14 @@ docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3
 界面测试分两层。日常改动可先跑快速回归；浏览器验收启用必需模式，缺少 Chromium 时失败而非跳过。CI 的 `ts_runtime` 同样启用必需模式。
 
 ```bash
+pnpm test packages/ui/test
 pnpm test packages/platform-ui/test --exclude '**/*.browser.test.ts'
 pnpm run browser:install chromium
 PLATFORM_UI_BROWSER_REQUIRED=1 pnpm test packages/platform-ui/test/browser
 ```
+
+共享 UI、平台领域视图、Markdown/Search 与 Adapter 纯测试位于 `packages/ui/test`；
+`packages/platform-ui/test` 保留账号、传输、schema 装配等宿主测试与 `test/browser/` 全链路验收。
 
 PowerShell 中对应的验收命令为：
 

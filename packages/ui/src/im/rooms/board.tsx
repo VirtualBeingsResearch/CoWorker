@@ -1,5 +1,5 @@
-import { Button, Input, Select } from '@coworker/ui/primitives'
-import { useState } from 'react'
+import { Button, Input, Select } from '../../primitives/index.js'
+import { useId, useRef, useState } from 'react'
 import { succeeded, type RoomAction, type RoomTranslate, type RoomView } from './types.js'
 import { Confirm, Label } from './ui.js'
 
@@ -43,6 +43,8 @@ export function Board({
   const [title, setTitle] = useState('')
   const [link, setLink] = useState('')
   const [expanded, setExpanded] = useState<string>()
+  const id = useId()
+  const sequence = useRef(0)
   const entries = Object.entries(slot.entries)
   const cards = entries.flatMap(([key, entry]) => {
     const card = cardOf(entry.data)
@@ -151,7 +153,7 @@ export function Board({
           onSubmit={(event) => {
             event.preventDefault()
             if (!title.trim()) return
-            void update(crypto.randomUUID(), {
+            void update(`${id}-${sequence.current++}`, {
               title: title.trim(),
               status: 'todo',
               ...(link ? { message_id: link } : {}),

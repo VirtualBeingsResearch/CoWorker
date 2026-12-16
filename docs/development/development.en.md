@@ -79,10 +79,14 @@ docker compose -p coworker-platform -f docker-compose.platform.yaml --profile s3
 There are two UI test layers. Run the fast regression cases first; for browser acceptance, use required mode so a missing Chromium fails rather than skips. The CI `ts_runtime` job also enables required mode.
 
 ```bash
+pnpm test packages/ui/test
 pnpm test packages/platform-ui/test --exclude '**/*.browser.test.ts'
 pnpm run browser:install chromium
 PLATFORM_UI_BROWSER_REQUIRED=1 pnpm test packages/platform-ui/test/browser
 ```
+
+Shared UI, platform domain views, Markdown/Search, and pure adapter tests live in `packages/ui/test`;
+`packages/platform-ui/test` keeps host tests for accounts, transport, schema assembly, and the full `test/browser/` acceptance suite.
 
 The equivalent acceptance command in PowerShell is:
 

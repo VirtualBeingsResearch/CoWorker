@@ -1,4 +1,4 @@
-import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
+import { useCompositionGuard } from '../../hooks/keyboard-composition.js'
 import {
   AttachmentChip,
   AttachmentPicker,
@@ -16,8 +16,8 @@ import {
   type InlineRichEditorHandle,
   type MessageMention,
   type PendingAttachment,
-} from '@coworker/ui/patterns'
-import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '@coworker/ui/primitives'
+} from '../../patterns/index.js'
+import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '../../primitives/index.js'
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   ArrowUpIcon,
@@ -26,9 +26,9 @@ import {
   MembersIcon,
   PlusIcon,
   ReadIcon,
-} from '../design/icons.js'
-import { roomKey, threadKey, type RoomDrafts } from '../conversations.js'
-import { useStickyMessageScroll } from '../useStickyMessageScroll.js'
+} from '../../icons/index.js'
+import { roomKey, threadKey, type RoomDrafts } from '../model.js'
+import { useStickyMessageScroll } from '../../hooks/stickyMessageScroll.js'
 import {
   messageAuthor,
   rosterHidden,

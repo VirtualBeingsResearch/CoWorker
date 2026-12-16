@@ -47,6 +47,32 @@ export interface ImAdminApi {
   pair(code: string, signal: AbortSignal): Promise<HumanImPeer>
 }
 
+export type RoomKind = 'group' | 'channel' | 'voice' | 'space'
+
+export const KINDS = ['group', 'channel', 'voice', 'space'] as const
+
+export type RoomCall = <T>(method: string, payload: unknown, signal: AbortSignal) => Promise<T>
+
+export type FormatDate = (value: string | number) => string
+
+export type HostedRoom = {
+  room_id: string
+  host_node_id: string
+  kind: RoomKind
+  name: string
+  owner_member_id: string
+  member_count: number
+  eviction_at?: number
+  archived: boolean
+  migration?: { new_host_node_id: string; new_room_id: string }
+}
+
+export function hostedRoomState(room: HostedRoom) {
+  if (room.migration) return 'migrated'
+  if (room.archived) return 'archived'
+  return room.eviction_at === undefined ? 'active' : 'retiring'
+}
+
 const MAX_PAIRING_BYTES = 16 * 1024
 const encoder = new TextEncoder()
 

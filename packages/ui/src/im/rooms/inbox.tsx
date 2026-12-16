@@ -1,4 +1,4 @@
-import { Button, Input, Select, Textarea } from '@coworker/ui/primitives'
+import { Button, Input, Select, Textarea } from '../../primitives/index.js'
 import { useState } from 'react'
 import {
   eventTicket,
@@ -7,8 +7,8 @@ import {
   spaceAccessChange,
   type ActiveInvite,
   type InboxEntry as InboxEntryModel,
-} from '../inboxProjection.js'
-import type { AcknowledgeInbox } from '../useRoomNoticeExposure.js'
+} from './inboxProjection.js'
+import type { AcknowledgeInbox } from './types.js'
 import { useRetirementCountdown } from './eviction.js'
 import { ChoiceChecklist, Feedback, Label, RoomSection, useOperation } from './ui.js'
 import {

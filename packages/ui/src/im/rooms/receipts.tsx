@@ -1,4 +1,4 @@
-import { Button } from '@coworker/ui/primitives'
+import { Button } from '../../primitives/index.js'
 import { useId, useState, type ReactNode } from 'react'
 import { Tags } from './space.js'
 import {

@@ -10,3 +10,4 @@ export {
   type RoomShortcut,
 } from './conversationActions.js'
 export * from './model.js'
+export * from './rooms/index.js'
