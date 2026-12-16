@@ -1,3 +1,5 @@
+import conversationListCss from './conversationList.module.css'
+export const conversationListScope = conversationListCss.scope
 export {
   ConversationAvatar,
   ConversationList,
