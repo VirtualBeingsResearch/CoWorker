@@ -5,9 +5,14 @@
  * written with; nothing in it runs, nothing in it is loaded, and no link in
  * it is followed that a page may not go by.
  */
-import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
+import { renderWithI18n } from './support/i18n.js'
 import { describe, expect, it } from 'vitest'
 import { Markdown } from '@coworker/ui/platform'
+
+/** Class names are styling detail; these tests assert the structure, data hooks, and content. */
+const unclassed = (html: string): string => html.replace(/ class="[^"]*"/g, '')
+const renderToStaticMarkup = (node: Parameters<typeof renderWithI18n>[0]) =>
+  unclassed(renderWithI18n(node))
 
 /** A document shown in the page's words, as a browser would read it. */
 const shown = (text: string): string => renderToStaticMarkup(<Markdown text={text} bare />)
@@ -245,7 +250,7 @@ describe('a document as text', () => {
     expect(
       shown('**bold** and *italic* and __also__ and _this_ and ~~gone~~ and *a* and **b**.'),
     ).toBe(
-      '<div class="pw-md"><p><strong>bold</strong> and <em>italic</em> and <strong>also</strong> and <em>this</em> and <del>gone</del> and <em>a</em> and <strong>b</strong>.</p></div>',
+      '<div><p><strong>bold</strong> and <em>italic</em> and <strong>also</strong> and <em>this</em> and <del>gone</del> and <em>a</em> and <strong>b</strong>.</p></div>',
     )
     // The last letter is the host's own word, whatever it is.
     expect(shown('**<img src=x onerror=alert(1)>**')).toContain(
@@ -255,10 +260,10 @@ describe('a document as text', () => {
 
   it('keeps the words of a tag, and does not keep the tag', () => {
     expect(shown('<script>alert(1)</script>')).toBe(
-      '<div class="pw-md"><p>&lt;script&gt;alert(1)&lt;/script&gt;</p></div>',
+      '<div><p>&lt;script&gt;alert(1)&lt;/script&gt;</p></div>',
     )
     expect(shown('a <b onmouseover="alert(1)">bold</b> c')).toBe(
-      '<div class="pw-md"><p>a &lt;b onmouseover=&quot;alert(1)&quot;&gt;bold&lt;/b&gt; c</p></div>',
+      '<div><p>a &lt;b onmouseover=&quot;alert(1)&quot;&gt;bold&lt;/b&gt; c</p></div>',
     )
   })
 
@@ -302,11 +307,9 @@ describe('a document as text', () => {
       '![pixel](https://evil.example/p.png)\n\n![pixel](https://evil.example/p.png "a title")',
     )
     const notALink =
-      '<span class="pw-md-not-a-link" data-pw-refused-link="true" title="这个链接不是可以打开的地址，已按文字显示。">'
+      '<span data-pw-refused-link="true" title="这个链接不是可以打开的地址，已按文字显示。">'
     // Its address is not even shown: a page of the interface loads nothing from anywhere but its own host.
-    expect(html).toBe(
-      `<div class="pw-md"><p>${notALink}pixel</span></p><p>${notALink}pixel</span></p></div>`,
-    )
+    expect(html).toBe(`<div><p>${notALink}pixel</span></p><p>${notALink}pixel</span></p></div>`)
     expect(html).not.toContain('src=')
     expect(html).not.toContain('evil.example')
   })
@@ -314,11 +317,9 @@ describe('a document as text', () => {
   it('keeps code as code, whatever is in it', () => {
     const html = shown('```\n<script>alert(1)</script>\n```\n\n`<img src=x onerror=alert(1)>`')
     expect(html).toContain(
-      '<pre class="pw-md-code" data-pw-lang=""><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>',
+      '<pre data-pw-lang=""><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>',
     )
-    expect(html).toContain(
-      '<code class="pw-md-inline-code">&lt;img src=x onerror=alert(1)&gt;</code>',
-    )
+    expect(html).toContain('<code>&lt;img src=x onerror=alert(1)&gt;</code>')
     expectOnlyText(html)
   })
 
@@ -362,9 +363,9 @@ describe('a revision suggestion', () => {
 
   it('shows what the text is and what it would be, and whose suggestion it is', () => {
     const html = shown(SUGGESTION)
-    expect(html).toContain('<aside class="pw-suggestion" data-pw-suggestion="sug_1"')
-    expect(html).toContain('<div class="pw-diff-line pw-diff-del" data-pw-diff="del">')
-    expect(html).toContain('<div class="pw-diff-line pw-diff-add" data-pw-diff="add">')
+    expect(html).toContain('<aside data-pw-suggestion="sug_1"')
+    expect(html).toContain('<div data-pw-diff="del">')
+    expect(html).toContain('<div data-pw-diff="add">')
     expect(html).toContain('the line that is')
     expect(html).toContain('the line it would be')
     expect(html).toContain('a.test')
@@ -384,7 +385,7 @@ describe('a revision suggestion', () => {
         '```',
       ].join('\n'),
     )
-    expect(html).toContain('<div class="pw-diff-line pw-diff-add" data-pw-diff="add">')
+    expect(html).toContain('<div data-pw-diff="add">')
     expect(html).toContain('brand new words')
     expect(html).not.toContain('data-pw-diff="del"')
     expectOnlyText(html)
@@ -434,12 +435,12 @@ describe("the host's own notes", () => {
         text={'<!-- blk:abc123 -->\nfirst\n\n<!-- body_doc:obj:doc:spc_1:d_1 -->\nsecond'}
       />,
     )
-    expect(html).toBe('<div class="pw-md"><p>first</p><p>second</p></div>')
+    expect(html).toBe('<div><p>first</p><p>second</p></div>')
     // A note that is never ended takes nothing with it that is shown: what follows it is not shown either.
     expect(
       renderToStaticMarkup(
         <Markdown text={'<!-- blk:abc123 -->\n<!-- <script>alert(1)</script>'} />,
       ),
-    ).toBe('<div class="pw-md"></div>')
+    ).toBe('<div></div>')
   })
 })

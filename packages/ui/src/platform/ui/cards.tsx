@@ -79,7 +79,7 @@ export function ObjectCard({
           )}
         </button>
       ) : (
-        <span className="pw-card-body pw-card-locked" data-pw-uri={uri}>
+        <span className="pw-card-body pw-card-locked" data-pw-uri={uri} data-cw-locked>
           <span className="pw-card-title">
             {card?.state === 'forbidden'
               ? tr('platform.ui.card.forbidden')

@@ -241,6 +241,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
     <div
       ref={root}
       className="pw"
+      data-cw-shell
       data-pw-mode={mode}
       data-pw-drawer={drawerVisible ? 'open' : 'closed'}
       onKeyDown={(event) => {
@@ -266,7 +267,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
             onClick={menu.close}
           />
         )}
-        <nav className="pw-column" aria-label={tr('platform.ui.nav.resources')}>
+        <nav className="pw-column" data-cw-column aria-label={tr('platform.ui.nav.resources')}>
           <div className="pw-column-scroll">
             {notDone && <Failure failure={new PlatformFailure(0, 'not_done', notDone)} />}
             {place.view === 'settings' && !switching ? (
@@ -315,10 +316,15 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
               </>
             )}
           </div>
-          <div className="pw-tools">
+          <div className="pw-tools" data-cw-tools>
             {callBar ??
               (call && (
-                <div className="pw-call" role="region" aria-label={tr('platform.ui.call.in')}>
+                <div
+                  className="pw-call"
+                  data-cw-call
+                  role="region"
+                  aria-label={tr('platform.ui.call.in')}
+                >
                   <span className="pw-call-signal" aria-hidden="true">
                     <Signal />
                   </span>
@@ -342,6 +348,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
                           aria-label={tr(CALL_WORD[kind])}
                           className={`pw-call-${kind}${call.controls?.on[kind] ? ' is-on' : ''}`}
                           aria-pressed={call.controls?.on[kind]}
+                          data-cw-on={call.controls?.on[kind] ? 'true' : 'false'}
                           data-pw-call-toggle={kind}
                           onClick={() => call.controls?.toggle(kind)}
                         >
@@ -352,6 +359,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
                   <IconButton
                     aria-label={tr('platform.ui.call.leave')}
                     className="pw-call-hang"
+                    data-cw-call-hang
                     onClick={leaveCall ?? undefined}
                   >
                     <HangUp />
@@ -405,6 +413,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
             <button
               type="button"
               className="pw-tool pw-tool-account"
+              data-cw-tool-account
               onClick={() => go({ view: 'settings' })}
               aria-current={here({ view: 'settings' }) ? 'page' : undefined}
               data-pw-account-tool
@@ -422,7 +431,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
             </button>
           </div>
         </nav>
-        <main className="pw-main" id="pw-main">
+        <main className="pw-main" data-cw-main id="pw-main">
           {place.space_id &&
           accounts &&
           (!space || accounts.inSpace(place.space_id)?.state === 'expired') ? (
@@ -441,7 +450,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
         </main>
         <div className="pw-portal" />
         {drawerVisible && (
-          <aside className="pw-drawer" aria-label={title}>
+          <aside className="pw-drawer" data-cw-drawer aria-label={title}>
             <InspectorHeader
               className="pw-drawer-head"
               title={title}
@@ -938,7 +947,7 @@ function ResourceTree({
   }, [loaded, space, spaceId])
 
   return (
-    <div className="pw-tree" aria-label={tr('platform.ui.nav.resources')}>
+    <div className="pw-tree" data-cw-tree aria-label={tr('platform.ui.nav.resources')}>
       <button
         type="button"
         className={`pw-tree-home${here({ view: 'overview' }) ? ' is-on' : ''}`}
@@ -992,6 +1001,7 @@ function ResourceTree({
                     key={row.key}
                     type="button"
                     className={`pw-tree-row${on ? ' is-on' : ''}`}
+                    data-cw-tree-row
                     aria-current={on ? 'page' : undefined}
                     onClick={() => follow(row.uri)}
                   >
@@ -1288,6 +1298,7 @@ function SettingsNav() {
             key={one}
             type="button"
             className={`pw-tree-row${tab === one ? ' is-on' : ''}`}
+            data-cw-tree-row
             aria-current={tab === one ? 'page' : undefined}
             data-pw-settings-tab={one}
             onClick={() => setTab(one)}
@@ -1303,6 +1314,7 @@ function SettingsNav() {
         <button
           type="button"
           className={`pw-tree-row${tab === 'moves' ? ' is-on' : ''}`}
+          data-cw-tree-row
           aria-current={tab === 'moves' ? 'page' : undefined}
           data-pw-settings-tab="moves"
           onClick={() => setTab('moves')}
@@ -1313,6 +1325,7 @@ function SettingsNav() {
           <button
             type="button"
             className="pw-tree-row"
+            data-cw-tree-row
             data-pw-node-settings
             onClick={openNodeSettings}
           >
@@ -1322,6 +1335,7 @@ function SettingsNav() {
         <button
           type="button"
           className="pw-tree-row"
+          data-cw-tree-row
           data-pw-back
           onClick={() =>
             go(space ? { view: 'overview', space_id: space.space_id } : { view: 'inbox' })

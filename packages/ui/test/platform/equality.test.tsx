@@ -9,7 +9,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
+import { renderWithI18n } from './support/i18n.js'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { setLocale } from './support/i18n.js'
 import type {
@@ -21,6 +21,11 @@ import type {
 import { Avatar } from '@coworker/ui/primitives'
 import { ObjectCard } from '@coworker/ui/platform'
 import { Thread } from '@coworker/ui/platform'
+
+/** Class names are styling detail; these tests assert the structure, data hooks, and content. */
+const unclassed = (html: string): string => html.replace(/ class="[^"]*"/g, '')
+const renderToStaticMarkup = (node: Parameters<typeof renderWithI18n>[0]) =>
+  unclassed(renderWithI18n(node))
 
 const src = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -165,8 +170,8 @@ describe('what is shown of a collaborator', () => {
     expect(shapes[1]).toBe(shapes[0])
     expect(html).not.toMatch(/robot|android|🤖|机器人|\bAI\b|human|agent|data-pw-kind/i)
     // The same words, read as they were written.
-    expect(html).toContain('<span class="pw-comment-who">Nick</span>')
-    expect(html).toContain('<span class="pw-comment-who">coworker</span>')
+    expect(html).toContain('<span>Nick</span>')
+    expect(html).toContain('<span>coworker</span>')
     expect(html).toContain('<strong>done</strong> by <em>Friday</em>, see ')
     // The same discussion with the kinds the other way around is the same page, to the letter.
     const turned = (one: AccountSaidView): AccountSaidView => ({
@@ -203,10 +208,8 @@ describe('the card of an address', () => {
     }
     const html = renderToStaticMarkup(<ObjectCard uri={uri} card={card} />)
     expect(html).toContain('data-pw-card="ok"')
-    expect(html).toContain(
-      '<button type="button" class="pw-card-body" data-pw-uri="obj:work:spc_1:w_1">',
-    )
-    expect(html).toContain('<span class="pw-card-title">Ship it</span>')
+    expect(html).toContain('<button type="button" data-pw-uri="obj:work:spc_1:w_1">')
+    expect(html).toContain('<span>Ship it</span>')
     // The subtitle is its first line, as words.
     expect(html).toContain('>done by Friday<')
     expect(html).not.toContain('<strong>')
@@ -222,7 +225,7 @@ describe('the card of an address', () => {
     const html = renderToStaticMarkup(
       <ObjectCard uri={uri} card={{ object_uri: uri, state: 'ok', subtitle: 'x' }} />,
     )
-    expect(html).toContain('<span class="pw-card-title">未命名</span>')
+    expect(html).toContain('<span>未命名</span>')
   })
 
   it.each([
@@ -246,8 +249,8 @@ describe('the card of an address', () => {
       setLocale('zh-CN')
       const html = renderToStaticMarkup(<ObjectCard uri={secret} card={card} />)
       expect(html).toContain(`data-pw-card="${state}"`)
-      expect(html).toContain('pw-card-locked')
-      expect(html).toContain(`<span class="pw-card-title">${zh}</span>`)
+      expect(html).toContain('data-cw-locked')
+      expect(html).toContain(`<span>${zh}</span>`)
       for (const word of [
         'The secret plan',
         'by Friday',
@@ -290,7 +293,7 @@ describe('the card of an address', () => {
     setLocale('zh-CN')
     const html = renderToStaticMarkup(<ObjectCard uri="obj:doc:spc_1:d_none" />)
     expect(html).toContain('data-pw-card="missing"')
-    expect(html).toContain('pw-card-locked')
-    expect(html).toContain('<span class="pw-card-title">不存在或已删除</span>')
+    expect(html).toContain('data-cw-locked')
+    expect(html).toContain('<span>不存在或已删除</span>')
   })
 })

@@ -5,7 +5,7 @@
  * own. Every place a person can be is shown in both languages, saying only
  * what the catalogs say.
  */
-import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
+import { renderWithI18n } from './support/i18n.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   ConnectedAccountRegistry,
@@ -19,6 +19,11 @@ import { PlatformInterface, type PlatformInterfaceProps } from '../src/index.js'
 import { setLocale } from './support/i18n.js'
 import type { HostCapabilities, MeView, SpaceView } from '../src/types.js'
 import { HostMark } from '@coworker/ui/platform'
+
+/** Class names are styling detail; these tests assert the structure, data hooks, and content. */
+const unclassed = (html: string): string => html.replace(/ class="[^"]*"/g, '')
+const renderToStaticMarkup = (node: Parameters<typeof renderWithI18n>[0]) =>
+  unclassed(renderWithI18n(node))
 
 const SPACE: SpaceView = {
   uri: 'space:spc_1',
@@ -101,31 +106,31 @@ describe('the shell of the interface', () => {
     const html = shown()
     expect(
       html.startsWith(
-        '<div class="pw" data-pw-mode="web" data-pw-drawer="closed" data-pw-menu="closed">',
+        '<div data-cw-shell="true" data-pw-mode="web" data-pw-drawer="closed" data-pw-menu="closed">',
       ),
     ).toBe(true)
-    expect(html).toContain('<nav class="pw-column"')
-    expect(html).toContain('<main class="pw-main"')
-    expect(html).not.toContain('class="pw-drawer"')
+    expect(html).toContain('<nav data-cw-column')
+    expect(html).toContain('<main data-cw-main')
+    expect(html).not.toContain('data-cw-drawer')
     // The resource column is the same element for as long as the interface is shown.
-    expect(html.match(/<nav class="pw-column"/g)).toHaveLength(1)
+    expect(html.match(/<nav data-cw-column/g)).toHaveLength(1)
   })
 
   it('ends the resource column in the global tools: the inbox, the settings, what can be created, and the account', () => {
     setLocale('zh-CN')
     const html = shown()
-    const column = html.slice(html.indexOf('<nav class="pw-column"'), html.indexOf('</nav>'))
-    const tools = column.slice(column.indexOf('<div class="pw-tools">'))
+    const column = html.slice(html.indexOf('<nav data-cw-column'), html.indexOf('</nav>'))
+    const tools = column.slice(column.indexOf('<div data-cw-tools'))
     const foot = [
       'data-pw-tool="inbox"',
       'data-pw-tool="settings"',
       'data-pw-tool="create"',
-      'pw-tool-account',
+      'data-cw-tool-account',
     ].map((mark) => tools.indexOf(mark))
     expect(foot.every((at) => at >= 0)).toBe(true)
     expect(foot).toEqual([...foot].sort((a, b) => a - b))
     // After what the Space holds, and after a call, which comes before all of them.
-    expect(column.indexOf('class="pw-tree"')).toBeLessThan(column.indexOf('<div class="pw-tools">'))
+    expect(column.indexOf('data-cw-tree')).toBeLessThan(column.indexOf('<div data-cw-tools'))
     expect(tools).toContain('统一收件箱')
     expect(tools).toContain('账号与节点设置')
     expect(html.match(/data-pw-tool="inbox"/g)).toHaveLength(1)
@@ -142,21 +147,21 @@ describe('the shell of the interface', () => {
     })
     expect(
       html.startsWith(
-        '<div class="pw" data-pw-mode="desktop" data-pw-drawer="closed" data-pw-menu="closed">',
+        '<div data-cw-shell="true" data-pw-mode="desktop" data-pw-drawer="closed" data-pw-menu="closed">',
       ),
     ).toBe(true)
-    expect(html).toContain('<nav class="pw-column"')
-    expect(html).toContain('<main class="pw-main"')
-    expect(html.match(/<nav class="pw-column"/g)).toHaveLength(1)
-    const column = html.slice(html.indexOf('<nav class="pw-column"'), html.indexOf('</nav>'))
-    const tools = column.slice(column.indexOf('<div class="pw-tools">'))
+    expect(html).toContain('<nav data-cw-column')
+    expect(html).toContain('<main data-cw-main')
+    expect(html.match(/<nav data-cw-column/g)).toHaveLength(1)
+    const column = html.slice(html.indexOf('<nav data-cw-column'), html.indexOf('</nav>'))
+    const tools = column.slice(column.indexOf('<div data-cw-tools'))
     // The call is above every tool, and the tools are the same ones.
-    expect(tools.indexOf('class="pw-call"')).toBeLessThan(tools.indexOf('data-pw-tool="inbox"'))
+    expect(tools.indexOf('data-cw-call')).toBeLessThan(tools.indexOf('data-pw-tool="inbox"'))
     expect(tools).toContain('设计评审')
     expect(tools).toContain('3 人')
-    expect(tools).toContain('pw-call-hang')
+    expect(tools).toContain('data-cw-call-hang')
     expect(column).toContain('data-pw-tool="settings"')
-    expect(column).toContain('pw-tool-account')
+    expect(column).toContain('data-cw-tool-account')
     // With no address to be read from, it opens at the first Space.
     expect(html).toContain('data-pw-page="overview"')
   })
@@ -165,8 +170,8 @@ describe('the shell of the interface', () => {
   const toolsOf = (call: NonNullable<PlatformInterfaceProps['call']>): string => {
     setLocale('zh-CN')
     const html = shown({ mode: 'desktop', address: undefined, call, onLeaveCall: () => undefined })
-    const column = html.slice(html.indexOf('<nav class="pw-column"'), html.indexOf('</nav>'))
-    return column.slice(column.indexOf('<div class="pw-tools">'))
+    const column = html.slice(html.indexOf('<nav data-cw-column'), html.indexOf('</nav>'))
+    return column.slice(column.indexOf('<div data-cw-tools'))
   }
   const toggles = (tools: string): string[] =>
     [...tools.matchAll(/data-pw-call-toggle="(\w+)"/g)].map((found) => found[1]!)
@@ -187,7 +192,7 @@ describe('the shell of the interface', () => {
     // The microphone, the camera and the screen, in that order, and the way out after them.
     expect(toggles(tools)).toEqual(['microphone', 'camera', 'screen'])
     expect(tools.indexOf('data-pw-call-toggle="screen"')).toBeLessThan(
-      tools.indexOf('pw-call-hang'),
+      tools.indexOf('data-cw-call-hang'),
     )
     for (const kind of ['microphone', 'camera', 'screen']) {
       expect(tools, kind).toContain(`data-pw-call-toggle="${kind}"`)
@@ -197,9 +202,7 @@ describe('the shell of the interface', () => {
     expect(pressing(tools, 'camera')).toBe('false')
     expect(pressing(tools, 'screen')).toBe('false')
     // …and only the one that is on is drawn as on.
-    expect(tools.match(/pw-call-(?:microphone|camera|screen) is-on/g)).toEqual([
-      'pw-call-microphone is-on',
-    ])
+    expect(tools.match(/data-cw-on="true"/g)).toEqual(['data-cw-on="true"'])
     for (const word of ['麦克风', '摄像头', '共享屏幕']) expect(tools).toContain(word)
   })
 
@@ -207,7 +210,7 @@ describe('the shell of the interface', () => {
     // A host that only says there is a call.
     const said = toolsOf({ room: '设计评审', participants: 2 })
     expect(toggles(said)).toEqual([])
-    expect(said).toContain('pw-call-hang')
+    expect(said).toContain('data-cw-call-hang')
     expect(said).not.toContain('麦克风')
     // …and a call the person may listen to and send nothing in.
     const listening = toolsOf({
@@ -220,7 +223,7 @@ describe('the shell of the interface', () => {
       },
     })
     expect(toggles(listening)).toEqual([])
-    expect(listening).toContain('pw-call-hang')
+    expect(listening).toContain('data-cw-call-hang')
   })
 
   it('shows, beside the inbox and whatever Space is shown, the way to every conversation the host has — and no way where it has none', () => {
@@ -231,14 +234,14 @@ describe('the shell of the interface', () => {
       openConversations: () => undefined,
     })
     const column = withThem.slice(
-      withThem.indexOf('<nav class="pw-column"'),
+      withThem.indexOf('<nav data-cw-column'),
       withThem.indexOf('</nav>'),
     )
     expect(column).toContain('data-pw-conversations')
     expect(column).toContain('全部会话')
     // With the tools at the foot, right after the inbox — not among the rows of one Space, which not everyone has.
-    const tools = column.indexOf('class="pw-tools"')
-    expect(tools).toBeGreaterThan(column.indexOf('pw-tree-row'))
+    const tools = column.indexOf('data-cw-tools')
+    expect(tools).toBeGreaterThan(column.indexOf('data-cw-tree-row'))
     expect(column.indexOf('data-pw-conversations')).toBeGreaterThan(
       column.indexOf('data-pw-tool="inbox"'),
     )
@@ -254,7 +257,7 @@ describe('the shell of the interface', () => {
     setLocale('zh-CN')
     expect(shown()).toContain('Host: a.test')
     expect(renderToStaticMarkup(<HostMark domain="a.test" />)).toBe(
-      '<span class="pw-trust" title="这里显示内容所倚靠的安全级别：空间自己的端到端加密，或保管它的宿主。"><span class="pw-trust-mark" aria-hidden="true">◌</span>Host: a.test</span>',
+      '<span data-cw-trust="true" title="这里显示内容所倚靠的安全级别：空间自己的端到端加密，或保管它的宿主。"><span data-cw-trust-mark="true" aria-hidden="true">◌</span>Host: a.test</span>',
     )
     // Said in the open only where a Space is locked by its own end-to-end encryption.
     expect(renderToStaticMarkup(<HostMark domain="a.test" encrypted />)).toContain('✓')
@@ -268,7 +271,7 @@ describe('the shell of the interface', () => {
     expect(html).toContain('还没有空间')
     expect(html).toContain('创建协作空间')
     expect(html).toContain('data-pw-page="inbox"')
-    expect(html).not.toContain('class="pw-tree"')
+    expect(html).not.toContain('data-cw-tree')
     // With no Space to show a tree of, the host's conversations are still one row away.
     const withThem = shown({
       me: { ...ME, spaces: [] },

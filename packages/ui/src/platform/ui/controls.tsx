@@ -119,8 +119,8 @@ export function Failure({ failure, again }: { failure: PlatformFailure; again?: 
 export function TrustMark({ domain, encrypted }: { domain: string; encrypted?: boolean }) {
   const tr = useTr()
   return (
-    <span className="pw-trust" title={tr('platform.ui.trust.title')}>
-      <span className="pw-trust-mark" aria-hidden="true">
+    <span className="pw-trust" data-cw-trust title={tr('platform.ui.trust.title')}>
+      <span className="pw-trust-mark" data-cw-trust-mark aria-hidden="true">
         {encrypted ? '✓' : '◌'}
       </span>
       {encrypted ? tr('platform.ui.trust.encrypted') : tr('platform.ui.trust.host', { domain })}
