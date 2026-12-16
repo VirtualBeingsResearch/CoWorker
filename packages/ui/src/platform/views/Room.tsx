@@ -260,6 +260,7 @@ export function Timeline({
     <div className="pw-chat-scroll">
       <div
         className="pw-chat-timeline"
+        data-cw-chat-timeline
         role="log"
         aria-label={tr('platform.ui.room.messages')}
         ref={box}
@@ -366,6 +367,7 @@ function Composer({ say }: { say: (text: string) => Promise<void> }) {
       )}
       <form
         className="pw-say pw-chat-say"
+        data-cw-chat-say
         onSubmit={(event) => {
           event.preventDefault()
           send()

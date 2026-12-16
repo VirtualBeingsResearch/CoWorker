@@ -59,7 +59,7 @@ export function ObjectCard({
   const tr = useTr()
   const readable = card?.state === 'ok'
   return (
-    <li className="pw-card" data-pw-card={card?.state ?? 'missing'}>
+    <li className="pw-card" data-cw-card data-pw-card={card?.state ?? 'missing'}>
       <span className="pw-card-mark">{readable ? markOf(uri) : <Lock />}</span>
       {readable ? (
         <button type="button" className="pw-card-body" onClick={() => go?.(uri)} data-pw-uri={uri}>

@@ -89,7 +89,7 @@ describeBrowser(
           })
           try {
             await page.goto(`${homeUrl}${hashOf.overview(space())}`)
-            const switcher = page.locator('.pw-switch')
+            const switcher = page.locator('[data-cw-account-switch]')
             await switcher.click(IN_A_MOMENT)
             await page.locator('[data-pw-switch-account]').click(IN_A_MOMENT)
             await page.locator('[data-pw-account-address]').fill(origin, IN_A_MOMENT)

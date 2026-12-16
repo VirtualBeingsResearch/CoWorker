@@ -47,7 +47,7 @@ describeBrowser('platform UI chat', ({ host, open, space, freshDoc, run }) => {
     const page = await open(host().owner, hashOf.overview(space()))
     await page.clock.install()
     await byRow(page, 'room', '设计评审')
-    const timeline = page.locator('.pw-chat-timeline')
+    const timeline = page.locator('[data-cw-chat-timeline]')
     await watching(timeline).toContainText('Is the review still on at three?')
     // Who said it, as the host calls them.
     await watching(timeline).toContainText(host().peer.handle)
@@ -105,7 +105,7 @@ describeBrowser('platform UI chat', ({ host, open, space, freshDoc, run }) => {
     await page.getByRole('dialog').getByRole('button', { name: 'Core', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: '创建', exact: true }).click()
     await settle(page, 'work')
-    await watching(page.locator('.pw-item-head')).toContainText(words)
+    await watching(page.locator('[data-cw-item-head]')).toContainText(words)
     await watching(cardOf(page, `obj:im:${space()}:${room}`)).toHaveCount(1)
   }, 60_000)
 
@@ -127,7 +127,7 @@ describeBrowser('platform UI chat', ({ host, open, space, freshDoc, run }) => {
     })
     await box.fill(words)
     await box.press('Enter')
-    await watching(page.locator('.pw-chat-say [role="alert"]')).toContainText('结果未知')
+    await watching(page.locator('[data-cw-chat-say] [role="alert"]')).toContainText('结果未知')
     await watching(box).toHaveValue(words)
     await watching(page.locator('[data-pw-chat-send]')).toBeDisabled()
     expect(

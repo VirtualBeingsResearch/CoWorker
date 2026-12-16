@@ -320,7 +320,7 @@ export function WorkItem({
           </>
         }
       />
-      <div className="pw-item-head">
+      <div className="pw-item-head" data-cw-item-head>
         <h1 className="pw-title">
           {said.key} {said.title}
         </h1>

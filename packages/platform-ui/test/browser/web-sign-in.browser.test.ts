@@ -98,7 +98,7 @@ describeBrowser(
         })
 
         await page.goto(`${home}${hashOf.overview(space())}`)
-        const switcher = page.locator('.pw-switch')
+        const switcher = page.locator('[data-cw-account-switch]')
         await switcher.click()
         await page.locator('[data-pw-switch-account]').click()
         await page.locator('[data-pw-account-address]').fill(origin)
@@ -157,9 +157,12 @@ describeBrowser(
         ).toBe(authorization?.get('code_challenge'))
         await watching(remoteAccount).toHaveAttribute('data-pw-account-state', 'live', IN_A_MOMENT)
         await remoteAccount.getByText(REMOTE_NAME, { exact: true }).click()
-        await watching(page.locator('.pw-switch-host')).toHaveText('oauth.test')
+        await watching(page.locator('[data-cw-account-switch-host]')).toHaveText('oauth.test')
         await page.reload()
-        await watching(page.locator('.pw-switch-host')).toHaveText('oauth.test', IN_A_MOMENT)
+        await watching(page.locator('[data-cw-account-switch-host]')).toHaveText(
+          'oauth.test',
+          IN_A_MOMENT,
+        )
         expect(new URL(page.url()).hash).toBe(hashOf.overview(remoteSpace))
         const reloaded = await readSessions()
         expect(reloaded.home === homeToken && reloaded.remote === remoteToken).toBe(true)

@@ -540,6 +540,7 @@ export function PageHead({
       <button
         type="button"
         className="pw-icon pw-menu"
+        data-cw-menu
         aria-label={tr('platform.ui.nav.resources')}
         aria-expanded={menu.open}
         data-pw-menu-toggle
@@ -605,6 +606,7 @@ function SpaceSwitcher({ open, toggle }: { open: boolean; toggle: () => void }) 
     <button
       type="button"
       className="pw-switch"
+      data-cw-account-switch
       onClick={toggle}
       aria-expanded={open}
       aria-label={tr('platform.ui.space.switch')}
@@ -612,7 +614,7 @@ function SpaceSwitcher({ open, toggle }: { open: boolean; toggle: () => void }) 
       <Avatar name={name} id={space?.space_id ?? 'none'} size={40} />
       <span className="pw-switch-text">
         <span className="pw-switch-name">{name}</span>
-        <span className="pw-muted pw-switch-host">
+        <span className="pw-muted pw-switch-host" data-cw-account-switch-host>
           {space ? space.host_domain : me.account.home_domain}
         </span>
       </span>

@@ -87,9 +87,9 @@ export const fits = (page: Page): Promise<boolean> =>
 
 /** Goes to a row of the resource column — opening the column first where it is drawn over the page. */
 export async function byRow(page: Page, kind: string, row: string): Promise<void> {
-  if (await page.locator('.pw-menu').isVisible())
+  if (await page.locator('[data-cw-menu]').isVisible())
     await page.locator('[data-pw-menu-toggle]').click()
-  await page.locator('.pw-tree-row', { hasText: row }).click()
+  await page.locator('[data-cw-tree-row]', { hasText: row }).click()
   await settle(page, kind)
 }
 
@@ -102,7 +102,7 @@ export async function writeAtEnd(page: Page, text: string): Promise<void> {
 
 /** The card of an address, wherever cards are shown on the page. */
 export const cardOf = (page: Page, uri: string): ReturnType<Page['locator']> =>
-  page.locator('li.pw-card').filter({ has: page.locator(`[data-pw-uri="${uri}"]`) })
+  page.locator('li[data-cw-card]').filter({ has: page.locator(`[data-pw-uri="${uri}"]`) })
 
 /** Another platform's session, as the page's browser kept it before the page was opened. */
 export interface Held {
