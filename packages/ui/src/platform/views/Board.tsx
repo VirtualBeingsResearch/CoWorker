@@ -238,7 +238,9 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
               onClick={() => follow(item.uri)}
             >
               <span className={`pw-priority pw-priority-${item.priority}`} aria-hidden="true" />
-              <span className="pw-muted pw-row-key">{item.item_key}</span>
+              <span className="pw-muted pw-row-key" data-cw-row-key>
+                {item.item_key}
+              </span>
               <span className="pw-row-title">{item.title}</span>
               <Tag tone="neutral">{stateCalled(tr, states, item.status)}</Tag>
               <span className="pw-faces">
@@ -314,8 +316,8 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
           </>
         }
       />
-      <div className="pw-toolbar">
-        <label className="pw-check">
+      <div className="pw-toolbar" data-cw-toolbar>
+        <label className="pw-check" data-cw-check>
           <input
             type="checkbox"
             checked={mine}

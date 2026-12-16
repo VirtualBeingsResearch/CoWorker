@@ -186,7 +186,7 @@ export function DocTitle({
         }}
       />
       {error && (
-        <p className="pw-title-error" role="alert">
+        <p className="pw-title-error" data-cw-title-error role="alert">
           {error}
         </p>
       )}

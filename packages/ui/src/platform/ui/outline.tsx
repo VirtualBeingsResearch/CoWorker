@@ -69,6 +69,7 @@ export function DocOutline() {
           key={`${at}-${heading.text}`}
           type="button"
           className={`pw-outline-item pw-outline-${heading.level}${at === active ? ' is-on' : ''}`}
+          data-cw-outline-item
           aria-current={at === active ? 'location' : undefined}
           data-pw-outline-item={at}
           onClick={() => heading.element.scrollIntoView({ behavior: 'smooth', block: 'start' })}

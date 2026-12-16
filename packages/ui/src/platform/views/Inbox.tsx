@@ -194,7 +194,7 @@ export function Inbox() {
             )}
           </button>
         ))}
-        <label className="pw-check pw-tabs-right">
+        <label className="pw-check pw-tabs-right" data-cw-check>
           <input
             type="checkbox"
             checked={unreadOnly}

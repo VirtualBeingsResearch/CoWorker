@@ -208,8 +208,10 @@ describe('the card of an address', () => {
     }
     const html = renderToStaticMarkup(<ObjectCard uri={uri} card={card} />)
     expect(html).toContain('data-pw-card="ok"')
-    expect(html).toContain('<button type="button" data-pw-uri="obj:work:spc_1:w_1">')
-    expect(html).toContain('<span>Ship it</span>')
+    expect(html).toContain(
+      '<button type="button" data-cw-card-body="true" data-pw-uri="obj:work:spc_1:w_1">',
+    )
+    expect(html).toContain('<span data-cw-card-title="true">Ship it</span>')
     // The subtitle is its first line, as words.
     expect(html).toContain('>done by Friday<')
     expect(html).not.toContain('<strong>')
@@ -225,7 +227,7 @@ describe('the card of an address', () => {
     const html = renderToStaticMarkup(
       <ObjectCard uri={uri} card={{ object_uri: uri, state: 'ok', subtitle: 'x' }} />,
     )
-    expect(html).toContain('<span>未命名</span>')
+    expect(html).toContain('<span data-cw-card-title="true">未命名</span>')
   })
 
   it.each([
@@ -250,7 +252,7 @@ describe('the card of an address', () => {
       const html = renderToStaticMarkup(<ObjectCard uri={secret} card={card} />)
       expect(html).toContain(`data-pw-card="${state}"`)
       expect(html).toContain('data-cw-locked')
-      expect(html).toContain(`<span>${zh}</span>`)
+      expect(html).toContain(`<span data-cw-card-title="true">${zh}</span>`)
       for (const word of [
         'The secret plan',
         'by Friday',
@@ -294,6 +296,6 @@ describe('the card of an address', () => {
     const html = renderToStaticMarkup(<ObjectCard uri="obj:doc:spc_1:d_none" />)
     expect(html).toContain('data-pw-card="missing"')
     expect(html).toContain('data-cw-locked')
-    expect(html).toContain('<span>不存在或已删除</span>')
+    expect(html).toContain('<span data-cw-card-title="true">不存在或已删除</span>')
   })
 })

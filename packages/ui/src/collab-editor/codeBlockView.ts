@@ -86,8 +86,10 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         let current = node
         const dom = document.createElement('div')
         dom.className = 'pw-code-block'
+        dom.dataset['cwCodeBlock'] = ''
         const head = document.createElement('div')
         head.className = 'pw-code-block-head'
+        head.dataset['cwCodeBlockHead'] = ''
         head.contentEditable = 'false'
         head.dataset['pwCodeTools'] = ''
         const meta = document.createElement('span')
@@ -115,6 +117,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         const filename = document.createElement('input')
         filename.type = 'text'
         filename.className = 'pw-code-filename'
+        filename.dataset['cwCodeFilename'] = ''
         filename.dataset['pwCodeFilename'] = ''
         filename.maxLength = FILENAME_MAX
         filename.spellcheck = false

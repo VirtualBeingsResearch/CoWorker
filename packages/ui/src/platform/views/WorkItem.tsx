@@ -121,7 +121,11 @@ export function WorkItem({
           body: (
             <div className="pw-stack">
               {said && (
-                <aside className="pw-item-props" aria-label={tr('platform.ui.work.properties')}>
+                <aside
+                  className="pw-item-props"
+                  data-cw-item-props
+                  aria-label={tr('platform.ui.work.properties')}
+                >
                   <h2 className="pw-section-title">{tr('platform.ui.work.properties')}</h2>
                   <dl className="pw-facts">
                     <dt>{tr('platform.ui.work.assignees')}</dt>

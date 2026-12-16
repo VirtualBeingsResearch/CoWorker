@@ -228,7 +228,7 @@ export function Doc({
           </>
         }
       />
-      <div className="pw-doc-toolbar" ref={setToolbarHost} />
+      <div className="pw-doc-toolbar" data-cw-doc-toolbar ref={setToolbarHost} />
       <div className="pw-doc-body">
         {doc.status === 'loading' && <Skeleton rows={8} />}
         {said && (

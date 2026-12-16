@@ -133,7 +133,7 @@ export function Discussion({
       .finally(() => setBusy(false))
   }
   return (
-    <div className="pw-discussion" data-pw-discussion={uri}>
+    <div className="pw-discussion" data-cw-discussion data-pw-discussion={uri}>
       {threads.status === 'loading' && <Skeleton rows={2} />}
       {threads.status === 'failed' && <Failure failure={threads.failure} again={threads.again} />}
       {threads.status === 'ready' && said.length === 0 && (

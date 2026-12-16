@@ -448,7 +448,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
             </div>
           )}
         </main>
-        <div className="pw-portal" />
+        <div className="pw-portal" data-cw-portal />
         {drawerVisible && (
           <aside className="pw-drawer" data-cw-drawer aria-label={title}>
             <InspectorHeader
@@ -1135,7 +1135,7 @@ export function CreateSpace({ close }: { close: () => void }) {
         <fieldset className="pw-destinations" disabled={busy}>
           <legend>{tr('platform.ui.context.destination')}</legend>
           {accounts.all().map((one) => (
-            <label key={one.id} className="pw-check">
+            <label key={one.id} className="pw-check" data-cw-check>
               <input
                 type="radio"
                 name="destination"
@@ -1164,7 +1164,7 @@ export function CreateSpace({ close }: { close: () => void }) {
           </li>
         ))}
       </ul>
-      <label className="pw-check">
+      <label className="pw-check" data-cw-check>
         <input
           type="checkbox"
           checked={visible}

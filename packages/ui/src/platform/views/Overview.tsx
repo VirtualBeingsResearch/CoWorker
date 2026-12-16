@@ -262,6 +262,7 @@ export function Overview({ spaceId }: { spaceId: string }) {
                     <button
                       type="button"
                       className="pw-tile"
+                      data-cw-tile
                       data-pw-uri={row.uri}
                       onClick={() => follow(row.uri)}
                     >
@@ -277,7 +278,7 @@ export function Overview({ spaceId }: { spaceId: string }) {
                         )}
                       </span>
                       <span className="pw-tile-body">
-                        <span className="pw-tile-title">
+                        <span className="pw-tile-title" data-cw-tile-title>
                           {row.title || tr('platform.ui.common.untitled')}
                         </span>
                         <span className="pw-muted pw-tile-note">{row.note ?? ''}</span>

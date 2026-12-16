@@ -62,8 +62,16 @@ export function ObjectCard({
     <li className="pw-card" data-cw-card data-pw-card={card?.state ?? 'missing'}>
       <span className="pw-card-mark">{readable ? markOf(uri) : <Lock />}</span>
       {readable ? (
-        <button type="button" className="pw-card-body" onClick={() => go?.(uri)} data-pw-uri={uri}>
-          <span className="pw-card-title">{card.title || tr('platform.ui.common.untitled')}</span>
+        <button
+          type="button"
+          className="pw-card-body"
+          data-cw-card-body
+          onClick={() => go?.(uri)}
+          data-pw-uri={uri}
+        >
+          <span className="pw-card-title" data-cw-card-title>
+            {card.title || tr('platform.ui.common.untitled')}
+          </span>
           {card.subtitle && plain(card.subtitle).trim() !== card.title && (
             <span className="pw-muted pw-card-subtitle">{plain(card.subtitle)}</span>
           )}
@@ -79,8 +87,13 @@ export function ObjectCard({
           )}
         </button>
       ) : (
-        <span className="pw-card-body pw-card-locked" data-pw-uri={uri} data-cw-locked>
-          <span className="pw-card-title">
+        <span
+          className="pw-card-body pw-card-locked"
+          data-cw-card-body
+          data-pw-uri={uri}
+          data-cw-locked
+        >
+          <span className="pw-card-title" data-cw-card-title>
             {card?.state === 'forbidden'
               ? tr('platform.ui.card.forbidden')
               : tr('platform.ui.card.missing')}

@@ -254,8 +254,8 @@ export const PlatformImage = Node.create({
  * makes the same schema and is asked for none of it.
  */
 const drawnAs =
-  (mark: string): (() => ['span', { class: string }, 0]) =>
-  () => ['span', { class: `pw-${mark}` }, 0]
+  (mark: string): (() => ['span', { class: string; [key: string]: string }, 0]) =>
+  () => ['span', { class: `pw-${mark}`, [`data-cw-${mark}`]: '' }, 0]
 
 /** Text proposed to be added. It never sits on text proposed to go. */
 export const SuggestionInsertMark = Mark.create({

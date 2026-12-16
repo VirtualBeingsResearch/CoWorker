@@ -456,7 +456,7 @@ export function NewProposal({
           <p className="pw-muted">{tr('platform.ui.proposal.noReviewers')}</p>
         )}
         {allowed.map((member) => (
-          <label key={member.account_id} className="pw-check">
+          <label key={member.account_id} className="pw-check" data-cw-check>
             <input
               type="checkbox"
               checked={reviewers.includes(member.account_id)}

@@ -117,7 +117,7 @@ describeBrowser(
       await dialog.locator('textarea').fill('都核对过了。')
       await watching(dialog.locator('[data-pw-proposal-status]')).toHaveValue('done')
       await dialog
-        .locator('label.pw-check', { hasText: host().owner.handle })
+        .locator('label[data-cw-check]', { hasText: host().owner.handle })
         .locator('input')
         .check()
       await dialog.locator('[data-pw-proposal-ask]').click()
@@ -150,16 +150,16 @@ describeBrowser(
       await expect.poll(() => statusOf(made.uri), IN_A_MOMENT).toBe('done')
       await watching(page.locator('[data-pw-approval]')).toHaveCount(0, IN_A_MOMENT)
       const done = await page
-        .locator('.pw-item-props select[data-pw-change="status"] option[value="done"]')
+        .locator('[data-cw-item-props] select[data-pw-change="status"] option[value="done"]')
         .innerText()
-      await watching(page.locator('.pw-item-head [data-cw-tone]').first()).toHaveText(
+      await watching(page.locator('[data-cw-item-head] [data-cw-tone]').first()).toHaveText(
         done,
         IN_A_MOMENT,
       )
       await picture(page, '05-work-done')
 
       // The document it is linked to is a card on the page, and the card goes to it.
-      await cardOf(page, host().filled.pageUri).locator('.pw-card-body').click()
+      await cardOf(page, host().filled.pageUri).locator('[data-cw-card-body]').click()
       await settle(page, 'doc')
       expect(await page.locator('[data-pw-page="doc"]').getAttribute('data-pw-uri')).toBe(
         host().filled.pageUri,
@@ -184,10 +184,10 @@ describeBrowser(
       const nick = await open(host().owner, hash)
       const alex = await open(host().peer, hash)
       await Promise.all([settle(nick, 'board'), settle(alex, 'board')])
-      await nick.locator('.pw-work-card').first().waitFor()
+      await nick.locator('[data-cw-work-card]').first().waitFor()
 
       // The same work in four layouts.
-      expect((await nick.locator('.pw-work-card-top').allInnerTexts()).join(' ')).toContain(
+      expect((await nick.locator('[data-cw-work-card-top]').allInnerTexts()).join(' ')).toContain(
         'CORE-1',
       )
       for (const layout of ['list', 'table', 'timeline', 'board']) {
@@ -197,7 +197,7 @@ describeBrowser(
 
       // Dropped on another column, as a person drops it.
       const inColumn = (page: Page, column: string): ReturnType<Page['locator']> =>
-        page.locator(`[data-pw-column="${column}"] .pw-work-card[data-pw-uri="${made.uri}"]`)
+        page.locator(`[data-pw-column="${column}"] [data-cw-work-card][data-pw-uri="${made.uri}"]`)
       await watching(inColumn(nick, 'backlog')).toBeVisible()
       const transfer = await nick.evaluateHandle(() => new DataTransfer())
       await inColumn(nick, 'backlog').dispatchEvent('dragstart', { dataTransfer: transfer })
@@ -229,7 +229,7 @@ describeBrowser(
       // It is where it was put when the page is opened again, and in the same order.
       const order = async (): Promise<string[]> => {
         await alex.locator('[data-pw-layout-pick="list"]').click()
-        return alex.locator('.pw-row-key').allInnerTexts()
+        return alex.locator('[data-cw-row-key]').allInnerTexts()
       }
       await alex.reload()
       await settle(alex, 'board')
@@ -241,15 +241,15 @@ describeBrowser(
       expect(await order()).toEqual(before)
 
       // A view is saved with what it shows, and shows it again on a page opened anew.
-      await alex.locator('.pw-toolbar input[type="checkbox"]').check()
+      await alex.locator('[data-cw-toolbar] input[type="checkbox"]').check()
       await alex.locator('[data-pw-save-view]').click()
-      await alex.locator('.pw-toolbar input:not([type="checkbox"])').fill('我的')
-      await alex.locator('.pw-toolbar form button[type="submit"]').click()
+      await alex.locator('[data-cw-toolbar] input:not([type="checkbox"])').fill('我的')
+      await alex.locator('[data-cw-toolbar] form button[type="submit"]').click()
       await watching(alex.locator('[data-pw-view]', { hasText: '我的' })).toBeVisible()
       await alex.reload()
       await settle(alex, 'board')
       await alex.locator('[data-pw-view]', { hasText: '我的' }).click()
-      await watching(alex.locator('.pw-toolbar input[type="checkbox"]')).toBeChecked()
+      await watching(alex.locator('[data-cw-toolbar] input[type="checkbox"]')).toBeChecked()
     }, 90_000)
 
     it('shows a card to whoever may open it, and says only that there is one to whoever may not (TC-UI-07)', async () => {
@@ -270,15 +270,17 @@ describeBrowser(
       const nick = await open(host().owner, hashOf.work(space(), made.item_id))
       await settle(nick, 'work')
       await watching(cardOf(nick, kept)).toHaveAttribute('data-pw-card', 'ok')
-      await watching(cardOf(nick, kept).locator('.pw-card-title')).toHaveText('只有主人能看')
+      await watching(cardOf(nick, kept).locator('[data-cw-card-title]')).toHaveText('只有主人能看')
 
       // The member who may not read it is not told of the link at all: the host
       // leaves such a link out, and no card that would name it ever comes.
       const theirs = await open(sam, hashOf.work(space(), made.item_id))
       await settle(theirs, 'work')
       await watching(cardOf(theirs, kept)).toHaveCount(0)
-      expect(await theirs.locator('.pw-main').innerText()).not.toContain('只有主人能看')
-      await watching(theirs.locator('.pw-tree-row', { hasText: '只有主人能看' })).toHaveCount(0)
+      expect(await theirs.locator('[data-cw-main]').innerText()).not.toContain('只有主人能看')
+      await watching(theirs.locator('[data-cw-tree-row]', { hasText: '只有主人能看' })).toHaveCount(
+        0,
+      )
       // Asked about the page itself, the host says only that it may not be seen.
       const asked = await host().host.call('POST', '/platform/v1/objects/resolve-cards', {
         token: await host().host.token(sam),
@@ -332,7 +334,7 @@ describeBrowser(
 
       const page = await open(host().owner, hashOf.overview(space()))
       await settle(page, 'overview')
-      const badge = page.locator('[data-pw-tool="inbox"] .pw-badge')
+      const badge = page.locator('[data-pw-tool="inbox"] [data-cw-badge]')
       const before = await unread()
       expect(before).toBeGreaterThan(0)
       await watching(badge).toHaveText(String(before), IN_A_MOMENT)
@@ -357,7 +359,7 @@ describeBrowser(
       const notice = page.locator(`[data-pw-inbox-id="${noticeId}"]`)
       await watching(notice).toHaveAttribute('data-pw-read', 'false')
       // Opened, it is read: here, and the count beside it says so.
-      await notice.locator('.pw-notice-body').click()
+      await notice.locator('[data-cw-notice-body]').click()
       await watching(notice).toHaveAttribute('data-pw-read', 'true', IN_A_MOMENT)
       await watching(badge).toHaveText(String(before - 1), IN_A_MOMENT)
       expect(await unread()).toBe(before - 1)
@@ -405,12 +407,12 @@ describeBrowser(
       const nick = await open(host().owner, hashOf.overview(space()))
       await settle(nick, 'overview')
       const tile = (page: Page, name: string): ReturnType<Page['locator']> =>
-        page.locator('.pw-tile .pw-tile-title', { hasText: name })
+        page.locator('[data-cw-tile] [data-cw-tile-title]', { hasText: name })
       for (const name of ['设计评审', '后端同步', 'im-proto 网络规范', '多跳中继', 'Core', 'specs'])
         await watching(tile(nick, name), name).toHaveCount(1)
       // As the 前端 Tag sees it: its chat is there and the other Tag's is not;
       // the other three modules still are.
-      await nick.locator('.pw-head select').selectOption('frontend')
+      await nick.locator('[data-cw-head] select').selectOption('frontend')
       await watching(tile(nick, '后端同步')).toHaveCount(0)
       for (const name of ['设计评审', 'im-proto 网络规范', 'Core', 'specs'])
         await watching(tile(nick, name), name).toHaveCount(1)
@@ -486,7 +488,7 @@ describeBrowser(
       await watching(dialog.locator('[data-pw-proposal-status]')).toHaveValue('shipped')
       await dialog.locator('[data-pw-proposal-title]').fill('镜头都检查过了')
       await dialog
-        .locator('label.pw-check', { hasText: host().peer.handle })
+        .locator('label[data-cw-check]', { hasText: host().peer.handle })
         .locator('input')
         .check()
       await dialog.locator('[data-pw-proposal-ask]').click()
@@ -516,7 +518,7 @@ describeBrowser(
       // Opening the page and reading the document writes nothing to it.
       await new Promise((done) => setTimeout(done, 1200))
       expect(await versionOf()).toBe(before)
-      expect(await nick.locator('.pw-editor-unsaved').count()).toBe(0)
+      expect(await nick.locator('[data-cw-editor-unsaved]').count()).toBe(0)
 
       // The base formats answer their own shortcuts without the toolbar.
       await editor.click()
@@ -540,9 +542,9 @@ describeBrowser(
       await settle(nick, 'doc')
       await live(nick)
       const editor = nick.locator('.ProseMirror')
-      const toolbar = nick.locator('.pw-editor-tools')
+      const toolbar = nick.locator('[data-cw-editor-tools]')
       await watching(toolbar).toHaveAttribute('role', 'toolbar')
-      await watching(nick.locator('.pw-doc-toolbar .pw-editor-tools')).toHaveCount(1)
+      await watching(nick.locator('[data-cw-doc-toolbar] [data-cw-editor-tools]')).toHaveCount(1)
       for (const id of [
         'undo',
         'redo',
@@ -564,7 +566,7 @@ describeBrowser(
       // menu keeps the selection and the editor's focus.
       await editor.click({ position: { x: 2, y: 12 } })
       await nick.keyboard.press('Shift+End')
-      const bubble = nick.locator('.pw-portal .pw-bubble-menu')
+      const bubble = nick.locator('[data-cw-portal] [data-cw-bubble-menu]')
       await watching(bubble).toBeVisible()
       await bubble.locator('[data-pw-bubble-tool-id="bold"]').click()
       await watching(editor.locator('strong')).toContainText('格式测试')
@@ -661,17 +663,17 @@ describeBrowser(
         }
         return {
           title: read('[data-pw-doc-title]', ['fontSize', 'fontWeight', 'letterSpacing', 'borderTopWidth', 'backgroundColor']),
-          toolbar: read('.pw-doc-toolbar .pw-editor-tools', ['height', 'position', 'backgroundColor']),
-          tool: read('.pw-editor-tool', ['width', 'height']),
+          toolbar: read('[data-cw-doc-toolbar] [data-cw-editor-tools]', ['height', 'position', 'backgroundColor']),
+          tool: read('[data-cw-editor-tool]', ['width', 'height']),
           block: read('[data-pw-block-type]', ['height', 'borderRadius']),
           inlineCode: read('.ProseMirror code', ['fontSize', 'padding', 'borderRadius']),
           quote: read('.ProseMirror blockquote', ['borderLeftWidth', 'borderRadius', 'padding']),
           tableHeader: read('.ProseMirror th', ['fontSize', 'padding']),
-          codeHead: read('.pw-code-block-head', ['height', 'padding']),
-          codeFilename: read('.pw-code-filename', ['width', 'height', 'borderRadius', 'fontSize']),
-          codePre: read('.pw-code-block pre', ['fontSize', 'padding']),
+          codeHead: read('[data-cw-code-block-head]', ['height', 'padding']),
+          codeFilename: read('[data-cw-code-filename]', ['width', 'height', 'borderRadius', 'fontSize']),
+          codePre: read('[data-cw-code-block] pre', ['fontSize', 'padding']),
           taskBox: read('.ProseMirror ul[data-type="taskList"] input[type="checkbox"]', ['width', 'height', 'borderRadius']),
-          gutter: document.querySelector('.pw-code-gutter'),
+          gutter: document.querySelector('[data-cw-code-gutter]'),
         }
       })()`)) as Record<string, Record<string, string> | null>
       expect(styles['title']).toMatchObject({
@@ -773,7 +775,7 @@ describeBrowser(
       await theirs.fill('改不动的标题')
       await theirs.blur()
       await watching(theirs).toHaveValue('聚焦时远端改名')
-      await watching(alex.locator('.pw-title-error')).toHaveCount(1)
+      await watching(alex.locator('[data-cw-title-error]')).toHaveCount(1)
     }, 90_000)
 
     it('inserts blocks from the slash menu and adds, checks and follows a link', async () => {
@@ -786,11 +788,11 @@ describeBrowser(
 
       await editor.click()
       await nick.keyboard.type('/')
-      const slash = nick.locator('.pw-slash-menu')
+      const slash = nick.locator('[data-cw-slash-menu]')
       await watching(slash).toBeVisible()
-      await watching(slash.locator('.pw-slash-item')).toHaveCount(11)
+      await watching(slash.locator('[data-cw-slash-item]')).toHaveCount(11)
       await nick.keyboard.type('标题')
-      await watching(slash.locator('.pw-slash-item')).toHaveCount(3)
+      await watching(slash.locator('[data-cw-slash-item]')).toHaveCount(3)
       await nick.keyboard.press('Enter')
       await watching(editor.locator('h1')).toHaveCount(1)
       await nick.keyboard.type('新标题')
@@ -800,10 +802,10 @@ describeBrowser(
       await nick.keyboard.type('打开目标')
       for (let at = 0; at < 4; at += 1) await nick.keyboard.press('Shift+ArrowLeft')
       await nick.keyboard.press('Control+k')
-      const linkBox = nick.locator('.pw-link-editor')
+      const linkBox = nick.locator('[data-cw-link-editor]')
       await watching(linkBox).toBeVisible()
       const canonical = `obj:doc:${space()}:${idOf(target)}`
-      await linkBox.locator('.pw-link-input').fill(canonical)
+      await linkBox.locator('[data-cw-link-input]').fill(canonical)
       await linkBox.locator('[data-pw-link-apply]').click()
       await watching(editor.locator('a')).toHaveAttribute('href', canonical)
       await watching(nick.locator('[data-pw-tool-id="link"]')).toHaveAttribute(
@@ -813,9 +815,9 @@ describeBrowser(
       // An address outside the allowed protocols is refused inline.
       await nick.locator('[data-pw-tool-id="link"]').click()
       await watching(linkBox).toBeVisible()
-      await linkBox.locator('.pw-link-input').fill('javascript:alert(1)')
+      await linkBox.locator('[data-cw-link-input]').fill('javascript:alert(1)')
       await linkBox.locator('[data-pw-link-apply]').click()
-      await watching(linkBox.locator('.pw-link-error')).toContainText('不能作为链接')
+      await watching(linkBox.locator('[data-cw-link-error]')).toContainText('不能作为链接')
       await watching(editor.locator('a')).toHaveAttribute('href', canonical)
       await nick.keyboard.press('Escape')
       await watching(linkBox).toHaveCount(0)
@@ -831,7 +833,7 @@ describeBrowser(
       await settle(page, 'doc')
       await live(page)
       const editor = page.locator('.ProseMirror')
-      const toolbar = page.locator('.pw-editor-tools')
+      const toolbar = page.locator('[data-cw-editor-tools]')
       await editor.click()
       await toolbar.locator('[data-pw-tool-id="taskList"]').click()
       await watching(editor.locator('ul[data-type="taskList"] li')).toHaveCount(1)
@@ -846,7 +848,7 @@ describeBrowser(
       await settle(tablePage, 'doc')
       await live(tablePage)
       const tableEditor = tablePage.locator('.ProseMirror')
-      const tableBar = tablePage.locator('.pw-editor-tools')
+      const tableBar = tablePage.locator('[data-cw-editor-tools]')
       await tableEditor.click()
       await tableBar.locator('[data-pw-tool-id="table"]').click()
       await watching(tableEditor.locator('table')).toHaveCount(1)
@@ -869,7 +871,7 @@ describeBrowser(
       const codeEditor = codePage.locator('.ProseMirror')
       await codeEditor.click()
       await codePage.keyboard.type('/代码')
-      await watching(codePage.locator('.pw-slash-item')).toHaveCount(1)
+      await watching(codePage.locator('[data-cw-slash-item]')).toHaveCount(1)
       await codePage.keyboard.press('Enter')
       await watching(codeEditor.locator('pre code')).toHaveCount(1)
       await codePage.keyboard.type('const value = 1')
@@ -883,10 +885,10 @@ describeBrowser(
           ),
         )
         .toBe(true)
-      await watching(codeEditor.locator('.pw-code-block-head')).toBeVisible()
+      await watching(codeEditor.locator('[data-cw-code-block-head]')).toBeVisible()
       await watching(language).toHaveValue('')
       await watching(language.locator('option:checked')).toHaveText(/纯文本|Plain text/)
-      await watching(codeEditor.locator('.pw-code-gutter')).toHaveCount(0)
+      await watching(codeEditor.locator('[data-cw-code-gutter]')).toHaveCount(0)
       const filename = codePage.locator('[data-pw-code-filename]')
       await watching(filename).toBeVisible()
       await filename.fill('retry-backoff.ts')
@@ -951,7 +953,7 @@ describeBrowser(
       await settle(page, 'doc')
       await live(page)
       await page.locator('[data-pw-page="doc"] [data-pw-outline]').click()
-      const items = page.locator('[data-pw-outline-nav] .pw-outline-item')
+      const items = page.locator('[data-pw-outline-nav] [data-cw-outline-item]')
       await watching(items).toHaveCount(2)
       await watching(items.nth(0)).toContainText('一级标题')
       await watching(items.nth(1)).toContainText('二级标题')
@@ -986,19 +988,19 @@ describeBrowser(
       for (let at = 0; at < 3; at += 1) await page.keyboard.press('Shift+ArrowRight')
       await watching(page.locator('[data-pw-annotate]')).toBeVisible()
       await page.locator('[data-pw-annotate]').click()
-      const drawer = page.locator('.pw-discussion textarea')
+      const drawer = page.locator('[data-cw-discussion] textarea')
       await watching(drawer).toBeVisible()
       await drawer.fill('这里需要补充。')
-      await page.locator('.pw-discussion [data-pw-comment-send]').click()
-      await watching(page.locator('.pw-comment-anchor')).toHaveCount(1)
-      await watching(page.locator('.pw-comment-anchor')).toContainText('第一段')
+      await page.locator('[data-cw-discussion] [data-pw-comment-send]').click()
+      await watching(page.locator('[data-cw-comment-anchor]')).toHaveCount(1)
+      await watching(page.locator('[data-cw-comment-anchor]')).toContainText('第一段')
       await watching(page.locator('[data-pw-thread-anchor]')).toContainText('第一段')
 
       await paragraph.click()
       await page.keyboard.press('Control+Home')
       await page.keyboard.type('开头')
       await watching(paragraph).toContainText('开头第一段文字。')
-      await watching(page.locator('.pw-comment-anchor')).toContainText('第一段')
+      await watching(page.locator('[data-cw-comment-anchor]')).toContainText('第一段')
     }, 90_000)
 
     it('switches the page into suggest mode by hand and reviews suggestions where they are', async () => {
@@ -1013,26 +1015,26 @@ describeBrowser(
       await editor.click()
       await page.keyboard.press('Control+End')
       await page.keyboard.insertText('建议句。')
-      await watching(page.locator('.pw-suggest-insert')).toContainText('建议句。')
-      await page.locator('.pw-suggest-insert').click()
+      await watching(page.locator('[data-cw-suggest-insert]')).toContainText('建议句。')
+      await page.locator('[data-cw-suggest-insert]').click()
       const review = page.locator('[data-pw-suggest-review]')
       await watching(review).toBeVisible()
       await watching(review.locator('[data-pw-suggest-accept]')).toBeVisible()
       await watching(review.locator('[data-pw-suggest-discuss]')).toBeVisible()
       await watching(review.locator('[data-pw-suggest-accept]')).toBeEnabled()
       await review.locator('[data-pw-suggest-accept]').click()
-      await watching(page.locator('.pw-suggest-insert')).toHaveCount(0, IN_A_MOMENT)
+      await watching(page.locator('[data-cw-suggest-insert]')).toHaveCount(0, IN_A_MOMENT)
       await watching(editor).toContainText('一句原文。建议句。')
       // A proposal turned down is gone again, and the text as it was stands.
       await editor.click()
       await page.keyboard.press('Control+End')
       await page.keyboard.insertText('不采纳的建议。')
-      await watching(page.locator('.pw-suggest-insert')).toContainText('不采纳的建议。')
-      await page.locator('.pw-suggest-insert').click()
+      await watching(page.locator('[data-cw-suggest-insert]')).toContainText('不采纳的建议。')
+      await page.locator('[data-cw-suggest-insert]').click()
       await watching(review.locator('[data-pw-suggest-reject]')).toBeVisible()
       await watching(review.locator('[data-pw-suggest-reject]')).toBeEnabled()
       await review.locator('[data-pw-suggest-reject]').click()
-      await watching(page.locator('.pw-suggest-insert')).toHaveCount(0, IN_A_MOMENT)
+      await watching(page.locator('[data-cw-suggest-insert]')).toHaveCount(0, IN_A_MOMENT)
       await watching(editor).not.toContainText('不采纳的建议。')
       await picture(page, '15-suggest-in-place')
     }, 90_000)
@@ -1053,31 +1055,31 @@ describeBrowser(
       const kept = (): Promise<string> =>
         run(host().owner, uri, 'doc.read').then((answer) => said(answer, 'body_markdown'))
 
-      const editor = alex.locator('.pw-editor')
+      const editor = alex.locator('[data-cw-editor]')
       await watching(editor).toHaveAttribute('data-pw-editor-state', 'live')
       await watching(alex.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true')
       await watching(alex.locator('[data-pw-suggest-banner]')).toBeVisible()
       await watching(alex.locator('[data-pw-suggest-box]')).toHaveCount(0)
-      await watching(alex.locator('.pw-editor-tools')).not.toHaveCount(0)
+      await watching(alex.locator('[data-cw-editor-tools]')).not.toHaveCount(0)
       await watching(alex.locator('[data-pw-tool-id="bold"]')).toHaveCount(0)
 
       // What they type goes into the page as proposed words, not into the text as it stands.
       await alex.locator('.ProseMirror').click()
       await alex.keyboard.press('Control+End')
       await alex.keyboard.insertText('建议加上的一句。')
-      await watching(alex.locator('.pw-suggest-insert')).toContainText('建议加上的一句。')
+      await watching(alex.locator('[data-cw-suggest-insert]')).toContainText('建议加上的一句。')
       await expect.poll(kept, IN_A_MOMENT).toContain('建议加上的一句。')
       const saved = await kept()
       expect(saved).toContain('~~~suggestion')
       await watching(alex.locator('[data-pw-suggestion]')).toHaveCount(1, IN_A_MOMENT)
       // The suggestion is reviewed where it was made; its author may take it back.
-      await alex.locator('.pw-suggest-insert').click()
+      await alex.locator('[data-cw-suggest-insert]').click()
       await watching(alex.locator('[data-pw-suggest-review]')).toBeVisible()
       await watching(alex.locator('[data-pw-suggest-withdraw]')).toBeVisible()
       await watching(alex.locator('[data-pw-suggest-withdraw]')).toBeEnabled()
       await picture(alex, '14-suggest-only')
       await alex.locator('[data-pw-suggest-withdraw]').click()
-      await watching(alex.locator('.pw-suggest-insert')).toHaveCount(0, IN_A_MOMENT)
+      await watching(alex.locator('[data-cw-suggest-insert]')).toHaveCount(0, IN_A_MOMENT)
       await expect.poll(kept, IN_A_MOMENT).not.toContain('~~~suggestion')
     }, 60_000)
 
@@ -1093,12 +1095,12 @@ describeBrowser(
         })
         const page = await open(host().peer, hashOf.doc(space(), idOf(uri)))
         await settle(page, 'doc')
-        const editor = page.locator('.pw-editor')
+        const editor = page.locator('[data-cw-editor]')
         const readOnly = role === 'view' || role === 'comment' || role === 'approve'
         if (readOnly) {
           await watching(editor).toHaveAttribute('data-pw-editor-state', 'read-only')
           await watching(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false')
-          await watching(page.locator('.pw-editor-tools')).toHaveCount(0)
+          await watching(page.locator('[data-cw-editor-tools]')).toHaveCount(0)
         } else {
           await live(page)
           await watching(editor).toHaveAttribute('data-pw-editor-state', 'live')
@@ -1132,7 +1134,7 @@ describeBrowser(
       await page.keyboard.press('Shift+ArrowRight')
       await page.keyboard.press('Shift+ArrowRight')
       await page.keyboard.press('Backspace')
-      await watching(page.locator('.pw-suggest-delete')).toContainText('原文')
+      await watching(page.locator('[data-cw-suggest-delete]')).toContainText('原文')
       await watching(paragraph).toContainText('原文两个词。')
 
       await page.keyboard.press('Control+End')
@@ -1145,7 +1147,7 @@ describeBrowser(
       })
       await watching(page.locator('.ProseMirror h1')).toHaveCount(0)
       await watching(page.locator('.ProseMirror ul')).toHaveCount(0)
-      await watching(page.locator('.pw-suggest-insert')).toContainText('# 标题 - 项')
+      await watching(page.locator('[data-cw-suggest-insert]')).toContainText('# 标题 - 项')
       const saved = await run(host().owner, uri, 'doc.read').then((answer) =>
         said(answer, 'body_markdown'),
       )

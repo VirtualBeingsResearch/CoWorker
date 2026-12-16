@@ -112,6 +112,7 @@ export function editorPortalOf(element: HTMLElement): HTMLElement {
   if (!portal) {
     portal = document.createElement('div')
     portal.className = 'pw-portal'
+    portal.dataset['cwPortal'] = ''
     root.appendChild(portal)
   }
   return portal
@@ -465,6 +466,7 @@ export async function openEditor(
                 marks.push(
                   Decoration.inline(start, end, {
                     class: 'pw-comment-anchor',
+                    'data-cw-comment-anchor': '',
                     'data-pw-anchor-thread': threadId,
                   }),
                 )
@@ -478,6 +480,7 @@ export async function openEditor(
               marks.push(
                 Decoration.node(offset, offset + node.nodeSize, {
                   class: 'pw-comment-anchor-block',
+                  'data-cw-comment-anchor-block': '',
                   'data-pw-anchor-thread': threadId,
                 }),
               )
@@ -631,6 +634,7 @@ export async function openEditor(
   // editor may be written in. It is built here and hangs in the page's portal.
   const bubble = document.createElement('div')
   bubble.className = 'pw-bubble-menu'
+  bubble.dataset['cwBubbleMenu'] = ''
   bubble.setAttribute('role', 'toolbar')
   bubble.setAttribute('aria-label', tr('platform.ui.editor.tools'))
   const bubbleButtons = new Map<string, HTMLButtonElement>()
@@ -705,11 +709,13 @@ export async function openEditor(
   // in the same portal as the selection menu.
   const linkBox = document.createElement('div')
   linkBox.className = 'pw-link-editor'
+  linkBox.dataset['cwLinkEditor'] = ''
   linkBox.hidden = true
   const linkRow = document.createElement('div')
   linkRow.className = 'pw-link-row'
   const linkInput = document.createElement('input')
   linkInput.className = 'pw-link-input'
+  linkInput.dataset['cwLinkInput'] = ''
   linkInput.type = 'url'
   linkInput.placeholder = tr('platform.ui.editor.linkPlaceholder')
   linkInput.setAttribute('aria-label', tr('platform.ui.editor.linkPlaceholder'))
@@ -725,6 +731,7 @@ export async function openEditor(
   linkRemove.textContent = tr('platform.ui.editor.linkRemove')
   const linkError = document.createElement('p')
   linkError.className = 'pw-link-error'
+  linkError.dataset['cwLinkError'] = ''
   linkError.setAttribute('role', 'alert')
   linkRow.append(linkInput, linkApply, linkRemove)
   linkBox.append(linkRow, linkError)
@@ -732,6 +739,7 @@ export async function openEditor(
 
   const slashMenu = document.createElement('div')
   slashMenu.className = 'pw-slash-menu'
+  slashMenu.dataset['cwSlashMenu'] = ''
   slashMenu.hidden = true
   slashMenu.setAttribute('role', 'listbox')
   slashMenu.setAttribute('aria-label', tr('platform.ui.editor.slashLabel'))
@@ -1125,6 +1133,7 @@ export async function openEditor(
       const item = document.createElement('button')
       item.type = 'button'
       item.className = 'pw-slash-item'
+      item.dataset['cwSlashItem'] = ''
       item.dataset['pwSlashId'] = id
       item.setAttribute('role', 'option')
       item.setAttribute('aria-selected', 'false')
@@ -2052,6 +2061,7 @@ export function CollabEditor({
   const tools = editable ? (
     <div
       className="pw-editor-tools"
+      data-cw-editor-tools
       role="toolbar"
       aria-label={tr('platform.ui.editor.tools')}
       aria-orientation="horizontal"
@@ -2102,6 +2112,7 @@ export function CollabEditor({
                   key={id}
                   type="button"
                   className={`pw-editor-tool${pressed ? ' is-active' : ''}`}
+                  data-cw-editor-tool
                   data-pw-tool-id={id}
                   title={tr(tool.label)}
                   aria-label={tr(tool.label)}
@@ -2137,6 +2148,7 @@ export function CollabEditor({
               key={action.id}
               type="button"
               className="pw-editor-tool pw-table-tool"
+              data-cw-editor-tool
               data-pw-table-action={action.id}
               title={tr(action.label)}
               aria-label={tr(action.label)}
@@ -2170,6 +2182,7 @@ export function CollabEditor({
   return (
     <div
       className={`pw-editor pw-editor-${variant}`}
+      data-cw-editor
       data-pw-editor-state={state}
       data-pw-variant={variant}
     >
@@ -2200,12 +2213,12 @@ export function CollabEditor({
         </p>
       )}
       {unsaved && (
-        <p className="pw-editor-unsaved" role="status">
+        <p className="pw-editor-unsaved" data-cw-editor-unsaved role="status">
           {tr('platform.ui.editor.unsaved')}
         </p>
       )}
       {state === 'refused' && (
-        <p className="pw-editor-unsaved" role="status">
+        <p className="pw-editor-unsaved" data-cw-editor-unsaved role="status">
           {tr('platform.ui.editor.refused')}
         </p>
       )}

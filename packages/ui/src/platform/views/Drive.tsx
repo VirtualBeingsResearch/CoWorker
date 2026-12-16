@@ -155,6 +155,7 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
       {can('drive.update') && (
         <form
           className="pw-toolbar"
+          data-cw-toolbar
           data-pw-new-folder
           onSubmit={(event) => {
             event.preventDefault()
