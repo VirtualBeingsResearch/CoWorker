@@ -236,8 +236,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await prejoin.getByRole('listitem').count()).toBe(3)
       const textSlot = page.locator('.cwr-voice-text-slot')
       await waiting(() => textSlot.isVisible()).toBe(false)
-      await waiting(() => page.getByRole('button', { name: 'rooms.search.title' }).isVisible())
-        .toBe(false)
+      await waiting(() =>
+        page.getByRole('button', { name: 'rooms.search.title' }).isVisible(),
+      ).toBe(false)
       const textToggle = page.getByRole('button', { name: 'voice.openText', exact: true })
       await textToggle.click()
       await waiting(() => textSlot.isVisible()).toBe(true)
@@ -246,8 +247,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.getByRole('button', { name: 'voice.closeText', exact: true }).click()
       await waiting(() => textSlot.isVisible()).toBe(false)
       await textToggle.click()
-      await waiting(() => textDraft.textContent())
-        .toBe('Keep this draft while I check the voice room')
+      await waiting(() => textDraft.textContent()).toBe(
+        'Keep this draft while I check the voice room',
+      )
       await page.getByRole('button', { name: 'voice.closeText', exact: true }).click()
       const joinStudio = page.getByRole('button', { name: 'voice.join', exact: true })
       await joinStudio.waitFor({ state: 'visible' })
@@ -291,8 +293,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
 
       await selectRoom('Lounge')
       await page.getByRole('heading', { name: 'Lounge' }).waitFor()
-      await waiting(() => page.getByRole('button', { name: 'voice.join', exact: true }).isDisabled())
-        .toBe(true)
+      await waiting(() =>
+        page.getByRole('button', { name: 'voice.join', exact: true }).isDisabled(),
+      ).toBe(true)
       expect(await bar.isVisible()).toBe(true)
       await page.evaluate(() => (window as unknown as FixtureState).voiceFixture.failCapture())
       await mute.click()
@@ -313,13 +316,12 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await bar.waitFor({ state: 'detached' })
       await sidebarRoster.waitFor({ state: 'detached' })
       await waiting(readTracks).toEqual(['ended', 'ended'])
-      await waiting(async () => (await readEvents()).at(-1))
-        .toMatchObject({
-          roomId: 'voice',
-          sessionId: studioSession,
-          joined: false,
-          muted: true,
-        })
+      await waiting(async () => (await readEvents()).at(-1)).toMatchObject({
+        roomId: 'voice',
+        sessionId: studioSession,
+        joined: false,
+        muted: true,
+      })
 
       await page.getByRole('button', { name: 'voice.join', exact: true }).click()
       await bar.waitFor()
@@ -327,12 +329,11 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await back.click()
       await leave.click()
       await bar.waitFor({ state: 'detached' })
-      await waiting(async () => (await readEvents()).at(-1))
-        .toMatchObject({
-          roomId: 'lounge',
-          joined: false,
-          muted: true,
-        })
+      await waiting(async () => (await readEvents()).at(-1)).toMatchObject({
+        roomId: 'lounge',
+        joined: false,
+        muted: true,
+      })
       await selectRoom('Studio')
       const join = page.getByRole('button', { name: 'voice.join', exact: true })
       await page.evaluate(() => (window as unknown as FixtureState).voiceFixture.failJoin())
@@ -373,12 +374,11 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
       await bar.waitFor({ state: 'detached' })
       await waiting(readTracks).toEqual(['ended', 'ended', 'ended', 'ended'])
-      await waiting(async () => (await readEvents()).at(-1))
-        .toMatchObject({
-          roomId: 'voice',
-          sessionId: retriedSession,
-          joined: false,
-        })
+      await waiting(async () => (await readEvents()).at(-1)).toMatchObject({
+        roomId: 'voice',
+        sessionId: retriedSession,
+        joined: false,
+      })
 
       await selectRoom('Studio')
       await join.click()
@@ -416,13 +416,12 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.evaluate(() => document.dispatchEvent(new Event('dispose-plugin')))
       await bar.waitFor({ state: 'detached' })
       await waiting(readTracks).toEqual(['ended', 'ended', 'ended', 'ended', 'ended'])
-      await waiting(async () => (await readEvents()).at(-1))
-        .toMatchObject({
-          roomId: 'voice',
-          sessionId: keptSession,
-          joined: false,
-          muted: true,
-        })
+      await waiting(async () => (await readEvents()).at(-1)).toMatchObject({
+        roomId: 'voice',
+        sessionId: keptSession,
+        joined: false,
+        muted: true,
+      })
       expect(pageErrors).toEqual([])
     } finally {
       await browser.close()
