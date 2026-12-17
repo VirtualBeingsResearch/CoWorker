@@ -55,7 +55,7 @@ export interface BrowserDriver {
 
 export interface BrowserSession {
   session_id: string
-  /** Thread that opened the session and alone may use it: the main loop or a bubble. */
+  /** Thread that opened the session and alone may use it: main, a sprite, or a bubble. */
   owner: string
   url: string
   created_at: number
@@ -298,6 +298,12 @@ async function runWithTimeout<T>(
 
 export interface BrowserToolsOptions {
   /**
+   * Owner for top-level calls from the runtime this tool set belongs to.
+   * Defaults to the main thread; an explicit ToolContext.owner (a bubble)
+   * still takes precedence so its sessions stay isolated from its parent.
+   */
+  defaultOwner?: string
+  /**
    * Longest side a screenshot may have before it is scaled down for the model
    * (Python's `agent.image_max_dimension`). `full_resolution` bypasses it.
    */
@@ -315,8 +321,11 @@ export function createBrowserTools(
 ): Tool[] {
   const imageMaxDimension = options.imageMaxDimension ?? DEFAULT_IMAGE_MAX_DIMENSION
 
-  /** The thread a call runs for: the main loop names no owner, a bubble names itself. */
-  const ownerOf = (ctx: ToolContext): string => ctx.owner ?? MAIN_THREAD
+  /**
+   * The thread a call runs for: a bubble names itself; top-level calls use
+   * their tool set's owner, defaulting to the main thread.
+   */
+  const ownerOf = (ctx: ToolContext): string => ctx.owner ?? options.defaultOwner ?? MAIN_THREAD
   /**
    * The session a call names when the calling thread opened it, `undefined`
    * when there is none. A bubble inherits the main thread's session ids with

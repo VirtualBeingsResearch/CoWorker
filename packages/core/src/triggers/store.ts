@@ -27,6 +27,8 @@ export interface TriggerUpsertInput {
   maxActive?: number
   /** Overrides the store's workspace root for a `file` trigger. */
   workspaceRoot?: string
+  /** Treat that root as an advisory base rather than a watch boundary. */
+  allowOutsideWorkspace?: boolean
   /** Overrides the store's blocked watch paths for a `file` trigger. */
   blockedPaths?: readonly string[]
 }
@@ -35,6 +37,7 @@ export interface TriggerUpsertInput {
 export interface TriggerStoreOptions {
   maxActivePerRuntime?: number
   workspaceRoot?: string | null
+  allowOutsideWorkspace?: boolean
   blockedPaths?: readonly string[]
   dataDir?: string | null
   logsDirs?: readonly string[]
@@ -195,6 +198,7 @@ export class TriggerStore {
   private readonly listeners = new Set<() => void>()
   private readonly maxActivePerRuntime: number
   private readonly workspaceRoot: string | null
+  private readonly allowOutsideWorkspace: boolean
   private readonly blockedPaths: readonly string[]
   private readonly dataDir: string | null
   private readonly logsDirs: readonly string[]
@@ -206,6 +210,7 @@ export class TriggerStore {
         ? Math.trunc(options.maxActivePerRuntime)
         : DEFAULT_TRIGGER_CONFIG.maxActivePerRuntime
     this.workspaceRoot = options.workspaceRoot?.trim() || null
+    this.allowOutsideWorkspace = options.allowOutsideWorkspace ?? false
     this.blockedPaths = options.blockedPaths ?? []
     this.dataDir = options.dataDir?.trim() || null
     this.logsDirs = options.logsDirs ?? []
@@ -414,6 +419,7 @@ export class TriggerStore {
     // localized validation and the same initial schedule.
     const validation = validateTriggerSpecForCreate(trigger, now, {
       workspaceRoot: input.workspaceRoot?.trim() || this.workspaceRoot || undefined,
+      allowOutsideWorkspace: input.allowOutsideWorkspace ?? this.allowOutsideWorkspace,
       blockedPaths: input.blockedPaths ?? this.blockedPaths,
       dataDir: this.dataDir ?? undefined,
       logsDirs: this.logsDirs,

@@ -204,11 +204,13 @@ export interface AgentRuntimeOptions {
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   interactionLog?: InteractionLogger
-  /** Root of the workspace `file` triggers may watch; defaults to the process cwd. */
+  /** Root used to resolve relative paths and start tools; defaults to the process cwd. */
   workspaceRoot?: string
+  /** Treat workspaceRoot as an advisory base for file tools and file triggers. */
+  allowOutsideWorkspace?: boolean
   /** Runner whose finished jobs feed `code_job_done` lifecycle triggers. */
   codeRunner?: CodeJobRunner | null
-  /** Paths this runtime's file watcher must not observe (sprite state and peers). */
+  /** Additional paths this runtime's file watcher must not observe. */
   blockedPaths?: readonly string[]
   /** Runtime data directory, used to recognize self-triggering files. */
   dataDir?: string
@@ -391,6 +393,7 @@ export class AgentRuntime {
       this.fileWatchSource = new FileWatchTriggerSource({
         workspaceRoot: this.workspaceRoot,
         sink: this.triggerEngine,
+        allowOutsideWorkspace: options.allowOutsideWorkspace,
         blockedPaths: options.blockedPaths,
         dataDir: options.dataDir,
         logsDirs: options.logsDirs,

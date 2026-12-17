@@ -14,7 +14,7 @@ Requirements:
 - Node.js 24+ (CI and Dev Container use Node 24; runtime `node:sqlite` requires Node ≥ 24)
 - [pnpm](https://pnpm.io/) 10.19+ (`corepack enable` or `npm install -g pnpm@10.19.0`)
 - Stable Rust for bridge or Tauri changes
-- Go 1.27.4+ for Relay changes
+- Go 1.27.5+ for Relay changes
 - Optional: Python 3.13+ and [uv](https://docs.astral.sh/uv/) if running local offline Chroma (`uv sync --extra chroma`) or editing container dependencies
 
 Install the TypeScript monorepo dependencies and build packages:

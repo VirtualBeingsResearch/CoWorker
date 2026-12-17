@@ -1360,14 +1360,6 @@ export async function createRuntimeFromConfig(
     // A conversation an active bubble owns cannot be handed to a sprite.
     bubbleStore: bubbles.store,
     handoffMatcher,
-    // The host's own mind and state stay out of every sprite's reach.
-    hostPrivatePaths: [
-      path.join(config.dataDir, 'thinking.md'),
-      identityDir,
-      path.join(memoryDbPath, 'short_term_snapshot.json'),
-      path.join(memoryDbPath, 'alarms.json'),
-      path.join(config.dataDir, 'tasks.json'),
-    ],
     // The same channel rules the main line's prompt carries.
     channelInstructions: () => channels.agentInstructions(),
     maxActiveSprites:
@@ -1377,6 +1369,16 @@ export async function createRuntimeFromConfig(
     hostName: identity.name,
     locale: effectiveLocale,
     browserSessions,
+    persons,
+    webSearchConfig: () => liveWebSearchConfig,
+    // Channel-backed tools need the live channel instance; their native-name
+    // guard must consult this sprite's registry, not the main line's.
+    toolFactory: (context) => [
+      createClientTool(
+        openaiChannel,
+        () => new Set(context.runtime.tools.definitions().map((definition) => definition.name)),
+      ),
+    ],
     skills: skillsLoader,
     palaces: palacesLoader,
     skillsDir: resolvedSkillsDir,

@@ -1,4 +1,4 @@
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 ARG RELAY_VERSION=dev
 ARG RELAY_COMMIT=unknown
 ARG RELAY_BUILD_DATE=unknown
@@ -13,11 +13,11 @@ RUN ldflags="-s -w \
     && CGO_ENABLED=0 go build -trimpath -ldflags="$ldflags" -o /out/coworker-relay ./cmd/coworker-relay
 
 # Pin the runtime to the current Alpine 3.24 patch; packages still upgrade at
-# build time because the image can ship an older (vulnerable) OpenSSL than the
-# branch's package index, and the scan must see the fixed libcrypto3/libssl3
-# (e.g. CVE-2026-14456).
+# build time because the image can ship older (vulnerable) OpenSSL or BusyBox
+# packages than the branch's package index. Naming the BusyBox packages also
+# invalidates a cached upgrade layer so security rebuilds see the current fixes.
 FROM alpine:3.24.4
-RUN apk upgrade --no-cache --available \
+RUN apk upgrade --no-cache --available busybox busybox-binsh ssl_client \
     && apk add --no-cache ca-certificates \
     && addgroup -S relay \
     && adduser -S -G relay relay

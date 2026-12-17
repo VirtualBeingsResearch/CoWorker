@@ -153,9 +153,11 @@ export function createAlarmTools(
   options?: {
     engine?: TriggerEngine
     supportedKinds?: readonly TriggerKind[]
-    /** Workspace boundary for `file` triggers created through this tool. */
+    /** Workspace root for `file` triggers created through this tool. */
     workspaceRoot?: string
-    /** Paths a sprite must not watch; see `SpriteManager.blockedWatchPaths`. */
+    /** Treat that workspace as an advisory base rather than a watch boundary. */
+    allowOutsideWorkspace?: boolean
+    /** Additional paths this runtime must not watch. */
     blockedPaths?: readonly string[]
   },
 ): Tool[] {
@@ -221,6 +223,7 @@ export function createAlarmTools(
         const policy = parsePolicy(args['policy'])
         validateTriggerSpecForCreate(trigger, new Date(), {
           workspaceRoot: options?.workspaceRoot,
+          allowOutsideWorkspace: options?.allowOutsideWorkspace,
           blockedPaths: options?.blockedPaths,
           triggerConfig,
         })
@@ -233,6 +236,7 @@ export function createAlarmTools(
             tags,
             maxActive: options?.engine?.config.maxActivePerRuntime,
             workspaceRoot: options?.workspaceRoot,
+            allowOutsideWorkspace: options?.allowOutsideWorkspace,
             blockedPaths: options?.blockedPaths,
           })
           if (webhookToken) {
