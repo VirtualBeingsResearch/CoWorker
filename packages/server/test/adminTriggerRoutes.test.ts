@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AlarmStore, SpriteManager } from '@coworker/core'
 import { createHarness, mountApp } from './helpers/runtimeHarness.js'
@@ -260,5 +262,25 @@ describe('admin trigger API', () => {
       ).status,
     ).toBe(409)
     expect((await post('/api/admin/alarms/whatever/test?sprite=spr_arch')).status).toBe(409)
+  })
+
+  it('accepts a sprite file trigger outside its suggested working directory', async () => {
+    const { post, sprites, harness } = await boot({ sprites: true })
+    const sprite = sprites!.create({
+      name: 'Path Hint Sprite',
+      role: 'Watches an outside file',
+      workspacePath: path.join(harness.tmp, 'suggested-work'),
+    })
+    const watched = path.join(harness.tmp, 'outside.txt')
+    writeFileSync(watched, 'before')
+
+    const created = await post(`/api/admin/alarms?sprite=${sprite.manifest.id}`, {
+      message: 'an outside file changed',
+      trigger: { kind: 'file', paths: [watched], events: ['modify'] },
+    })
+    expect(created.status).toBe(200)
+    expect(
+      ((await created.json()) as { alarm: { trigger: { paths: string[] } } }).alarm.trigger,
+    ).toMatchObject({ kind: 'file', paths: [watched] })
   })
 })

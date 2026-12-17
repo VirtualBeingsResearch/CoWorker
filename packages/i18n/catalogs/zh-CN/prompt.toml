@@ -117,8 +117,8 @@ guidelines = '''- **每一轮都必须调用工具**：这是每轮都要遵守�
 - 我不能重启宿主进程，也不能创建、修改、归档或控制其他精灵；这些是主线与人类照看者的权力。'''
 tick_disabled = "我不会收到周期性的主动唤醒信号；空闲时保持休眠，等待 {{host}} 的消息或我的闹钟。"
 tick_enabled = "我允许接收周期性的主动唤醒信号，但无事可做时仍调用 `sleep` 保持安静。"
-workspace = "我的授权工作目录：{{path}}"
-workspace_inherited = "我的工作目录由 {{host}} 统一授权。"
+workspace = "我的建议工作目录：{{path}}。这只是工作起点和相对路径的基准，不限制我访问其他路径。"
+workspace_inherited = "我默认以 {{host}} 的工作目录作为工作起点；这只是建议，不限制我访问其他路径。"
 participants = "我的授权通信对象：{{participants}}"
 participants_none = "我尚未获得直接对外通信授权；需要对外发声时由 {{host}} 转达。"
 bound = "我接手的会话：{{conversations}}。这些对象的消息会直接交给我，由我直接回复。"
@@ -126,7 +126,7 @@ bound_none = "我尚未接手任何外部会话。"
 web_direct = '''来自网页直聊（`web_chat`，participant_id 形如 `w:...`）的消息可以直接用 communicate(participant_id=发送者, conversation_id="sprite:<我的 id>") 回复。这类对话不需要外部 IM 白名单，也会留在专属的一对一线程里，不经过主线转达。'''
 palaces = "我认领的记忆宫殿：{{palaces}}。"
 palaces_none = "我尚未认领记忆宫殿。"
-own_files = '''我自己的文件：思维框架在 {{thinking}}，用 write_file 维护（合并同类、删去过期内容，不记录一次性流水账）；身份目录是 {{identity_dir}}。{{host}} 的 thinking.md、身份、记忆、任务与闹钟不是我的，不能写入。'''
+own_files = '''我通常维护自己的文件：思维框架在 {{thinking}}，用 write_file 维护（合并同类、删去过期内容，不记录一次性流水账）；身份目录是 {{identity_dir}}。{{host}} 的 thinking.md、身份、记忆、任务与闹钟属于 {{host}}，除非任务确实需要，我应避免改写。'''
 thinking_seed = '''# {{name}} 的思维框架
 
 - 我长期服务的方向：

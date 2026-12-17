@@ -111,7 +111,7 @@ export interface SpriteSystemPromptBuilderOptions {
   identityDirectory: string
   /** The sprite's own `thinking.md`. */
   thinkingPath: string
-  /** Authorized working directory shown in the authorization block. */
+  /** Suggested working directory shown in the authorization block. */
   workspacePath: string
   skills?: MarkdownAssetLoader | null
   palaces?: MarkdownAssetLoader | null
@@ -251,7 +251,7 @@ export class SpriteSystemPromptBuilder extends SystemPromptBuilder {
 
     const guidelines = [
       '[GUIDELINES]',
-      tr('sprite.prompt.guidelines', { main: MAIN_PARTICIPANT_ID }),
+      tr('sprite.prompt.guidelines', { host: hostName, main: MAIN_PARTICIPANT_ID }),
     ]
     guidelines.push(
       manifest.allow_tick

@@ -1533,10 +1533,6 @@ export function createAdminRouter(options: {
       ? workspaceRoot
       : resolveSpriteWorkspace(subject.manifest.workspace_path, workspaceRoot)
 
-  /** Paths a subject must not watch: a sprite sees neither host state nor peers. */
-  const subjectBlockedWatchPaths = (subject: AdminSubject): string[] =>
-    subject.kind === 'sprite' && sprites ? sprites.blockedWatchPaths(subject.spriteId) : []
-
   /** Guardrails that will execute this subject's trigger sources. */
   const subjectTriggerConfig = (subject: AdminSubject) =>
     subject.runtime?.triggerEngine?.config ?? loadTriggerRuntimeConfig()
@@ -1545,13 +1541,15 @@ export function createAdminRouter(options: {
     subject: AdminSubject,
   ): {
     workspaceRoot: string
-    blockedPaths: string[]
+    allowOutsideWorkspace: boolean
     dataDir: string
     logsDirs: string[]
     triggerConfig: ReturnType<typeof subjectTriggerConfig>
   } => ({
     workspaceRoot: subjectWorkspaceRoot(subject),
-    blockedPaths: subjectBlockedWatchPaths(subject),
+    // A sprite's workspace is advisory: file triggers may watch any path the
+    // process user can access, just like its file tools.
+    allowOutsideWorkspace: subject.kind === 'sprite',
     dataDir: config.dataDir,
     logsDirs: [...new Set([logsDir, subject.logsDir])],
     triggerConfig: subjectTriggerConfig(subject),
@@ -3216,7 +3214,7 @@ export function createAdminRouter(options: {
           policy,
           tags,
           workspaceRoot: watchOptions.workspaceRoot,
-          blockedPaths: watchOptions.blockedPaths,
+          allowOutsideWorkspace: watchOptions.allowOutsideWorkspace,
         })
         audit(c, 'alarm.create', record.id)
         return c.json({

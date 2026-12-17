@@ -40,6 +40,11 @@ export interface TriggerSpecValidationOptions {
   /** Workspace the runtime may watch. Boundary checks run only when set. */
   workspaceRoot?: string
   /**
+   * Treat `workspaceRoot` as the base for relative paths without enforcing it
+   * as a watch boundary. Sprites use this for an advisory working directory.
+   */
+  allowOutsideWorkspace?: boolean
+  /**
    * Paths this runtime must not observe, such as the main line's state files
    * and the directories of other sprites.
    */
@@ -488,8 +493,8 @@ export function isDeniedWorkspaceWatchPath(
   for (const blocked of options.blockedPaths ?? []) {
     const trimmed = blocked?.trim()
     if (!trimmed) continue
-    // A sprite must not watch the host's private state or another sprite's
-    // directory. Canonicalizing catches a symlinked shortcut into it.
+    // Canonicalizing catches a symlinked shortcut into an additionally denied
+    // location.
     if (isWithinPath(path.resolve(trimmed), canonical)) return true
     if (isWithinPath(canonicalPath(trimmed), canonical)) return true
   }
@@ -497,9 +502,9 @@ export function isDeniedWorkspaceWatchPath(
 }
 
 /**
- * Resolves one `file` trigger path against the workspace root and enforces the
- * workspace boundary and the self-trigger denylist. Returns the absolute path
- * the watcher should use.
+ * Resolves one `file` trigger path against the workspace root, applies the
+ * workspace boundary unless it is advisory, and applies the self-trigger
+ * denylist. Returns the absolute path the watcher should use.
  */
 export function resolveWorkspaceWatchPath(
   rawPath: string,
@@ -518,8 +523,9 @@ export function resolveWorkspaceWatchPath(
   const workspaceRoot = path.resolve(root)
   const resolved = path.resolve(workspaceRoot, requested)
   if (
-    !isWithinPath(workspaceRoot, resolved) ||
-    !isWithinPath(canonicalPath(workspaceRoot), canonicalPath(resolved))
+    !options.allowOutsideWorkspace &&
+    (!isWithinPath(workspaceRoot, resolved) ||
+      !isWithinPath(canonicalPath(workspaceRoot), canonicalPath(resolved)))
   ) {
     throw new TriggerValidationError(
       tr('tool_result.trigger_validation.file_path_outside_workspace', { path: requested }),

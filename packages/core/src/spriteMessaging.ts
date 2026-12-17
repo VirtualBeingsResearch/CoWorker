@@ -681,7 +681,6 @@ export function createSpriteCommunicateAdapter(options: {
       )
     },
     listConnections() {
-      const peers = spriteConnectionSummaries(options.registry.list())
       const main: ConnectionSummary = {
         participant_id: MAIN_PARTICIPANT_ID,
         channel: 'sprite',
@@ -691,7 +690,31 @@ export function createSpriteCommunicateAdapter(options: {
         last_sent_at: null,
         last_received_at: null,
       }
-      return mergeConnections([main, ...peers], options.host.external.listConnections?.() ?? [])
+      const manifest = currentManifest()
+      if (!manifest || manifest.status === 'archived') return []
+      // Keep discovery aligned with what communicate actually allows: main,
+      // active peers other than self, and external contacts this sprite may
+      // reach through its allow-list, a handed-over conversation, or a
+      // remembered direct Web Chat thread. Host control addresses always stay
+      // hidden, even when a wildcard covers them in the allow-list.
+      const peers = spriteConnectionSummaries(
+        options.registry
+          .list()
+          .filter((peer) => peer.id !== options.spriteId && peer.status !== 'archived'),
+      )
+      const external = (options.host.external.listConnections?.() ?? []).filter((connection) => {
+        const participant = connection.participant_id.trim()
+        if (
+          !participant ||
+          isHostControlParticipant(participant) ||
+          parseInternalAddress(participant)
+        ) {
+          return false
+        }
+        if (spriteMayMessage(manifest, participant)) return true
+        return options.resolveWebChatReply?.(participant, null)?.allowed === true
+      })
+      return mergeConnections([main, ...peers], external)
     },
   }
 }

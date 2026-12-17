@@ -20,6 +20,7 @@ import {
   InboxWatcher,
   MockLLMProvider,
   prepareBubbleWorkspace,
+  rememberSpriteWebChatParticipant,
   ShortTermMemory,
   SpriteManager,
   SystemPromptBuilder,
@@ -28,6 +29,7 @@ import {
   tr,
   type AgentState,
   type Bubble,
+  type ConnectionSummary,
   type LLMCompleteRequest,
   type SpriteHandle,
 } from '../src/index.js'
@@ -142,6 +144,7 @@ async function harness(
     root?: string
     startLoops?: boolean
     externalExtraSupported?: boolean
+    externalConnections?: ConnectionSummary[]
     brain?: Brain
     requests?: LLMCompleteRequest[]
   } = {},
@@ -184,6 +187,7 @@ async function harness(
           return 'sent'
         },
         supportsMessageExtra: () => externalExtraSupported,
+        listConnections: () => options.externalConnections ?? [],
       },
     },
   })
@@ -668,6 +672,68 @@ describe('internal sprite communicate routing', () => {
     await expect(
       adapter.send({ participant_id: `sprite:${sprite.manifest.id}`, message: 'still there?' }),
     ).rejects.toThrow(/archived|归档/i)
+  })
+
+  it('lists only the connections a sprite can actually reach', async () => {
+    const externalConnections: ConnectionSummary[] = [
+      { participant_id: 'wecom:group:allowed', channel: 'wecom', active: true },
+      { participant_id: 'wecom:group:denied', channel: 'wecom', active: true },
+      { participant_id: 'wecom:single:bound', channel: 'wecom', active: true },
+      { participant_id: 'wecom:single:stranger', channel: 'wecom', active: true },
+      { participant_id: 'w:guest', channel: 'stream', active: true },
+      { participant_id: 'w:stranger', channel: 'stream', active: true },
+      // Matches telegram:* in the allow-list, but a control address is never reachable.
+      { participant_id: 'telegram:control', channel: 'telegram', active: true },
+    ]
+    const h = await harness({ externalConnections })
+    const self = h.manager.create({
+      name: 'Scoped Scout',
+      role: 'Checks what it can reach',
+      authorizedParticipants: ['wecom:group:allowed', 'telegram:*'],
+    })
+    const peer = h.manager.create({ name: 'Reachable Peer' })
+    const retired = h.manager.create({ name: 'Archived Peer' })
+    const selfId = self.manifest.id
+    await h.manager.transferParticipant(
+      selfId,
+      { participant_id: 'wecom:single:bound' },
+      {
+        announce: false,
+      },
+    )
+    rememberSpriteWebChatParticipant(h.dataDir, selfId, 'w:guest')
+    await h.manager.archive(retired.manifest.id)
+    // Even if a host connection list mistakenly contains internal addresses or
+    // this sprite itself, those rows are not its outbound connections.
+    externalConnections.push(
+      { participant_id: `sprite:${selfId}`, channel: 'sprite', active: true },
+      { participant_id: 'main', channel: 'sprite', active: true },
+      { participant_id: `sprite:${peer.manifest.id}`, channel: 'sprite', active: true },
+    )
+
+    const tool = self.runtime.tools.get('list_connections')
+    expect(tool).toBeDefined()
+    const result = await tool!.execute({}, {})
+    const listed = typeof result === 'string' ? result : result.content
+    for (const visible of [
+      'main',
+      `sprite:${peer.manifest.id}`,
+      'wecom:group:allowed',
+      'wecom:single:bound',
+      'w:guest',
+    ]) {
+      expect(listed).toContain(visible)
+    }
+    for (const hidden of [
+      `sprite:${selfId}`,
+      `sprite:${retired.manifest.id}`,
+      'wecom:group:denied',
+      'wecom:single:stranger',
+      'w:stranger',
+      'telegram:control',
+    ]) {
+      expect(listed).not.toContain(hidden)
+    }
   })
 
   it('routes sprite to main with source=sprite and sprite to a peer', async () => {

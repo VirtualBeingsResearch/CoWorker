@@ -151,14 +151,14 @@ data/sprites/<sprite_id>/
 └── logs/                      # 精灵交互日志与其派生泡泡的日志/状态
 ```
 
-- **短期记忆、记忆树、`thinking.md`、任务、触发器与泡泡**：100% 独立持久化，互不污染。精灵与主线共享工作区，所以 `write_file` 带误写保护：主线的 `thinking.md`、身份、短期记忆快照、触发器与任务文件，以及其他精灵的目录都拒绝写入并在报错里指回精灵自己的目录；自己的 `thinking.md` 与身份目录照常可写。这是防止误写，不是安全边界（`execute_code` 仍可写任意路径）。
+- **短期记忆、记忆树、`thinking.md`、任务、触发器与泡泡**：100% 独立持久化，互不污染。精灵的 `workspace_path` 只是建议工作目录、相对路径基点和系统提示中的工作起点，不是文件操作的硬边界：`read_file`、`write_file` 等文件工具按运行进程用户的权限访问任意路径，提示词会建议精灵优先维护自己的 `thinking.md` 与身份目录、尽量不改写宿主的身份/记忆/任务/闹钟和其他精灵的目录，但不再因此拒绝写入。这是行为提示，不是安全边界；隔离依靠运行进程的最小权限账户或容器。
 - **长期记忆同库分域**：共享底层 `MemoryEngine`（file / sqlite / chroma），通过 `owner` 命名空间隔离（主线沿用 `AGENT_USER_ID`，共享域为 `shared`，精灵为 `sprite:<id>`）：
   - 精灵通过 `createScopedView` 默认读写自身域，可显式写入 `shared` 域，自动回忆覆盖自身域与认领宫殿对应的共享域；
   - 主线可通过 `query_memory` / `manage_memory` 的可选 `owner` / `scope` 参数按需检索精灵域或读写共享域。
 
 ### 3.4 通信与对外信任边界
 
-- **内部协作复用 `communicate`**：主线地址为 `main`，精灵地址为 `sprite:<id>`。主线 ↔ 精灵与精灵 ↔ 精灵统一经 `spriteMessaging.ts` 进程内直投并唤醒目标，主线入站标注 `source='sprite'`，`list_connections` 同步展示活跃/休眠精灵。
+- **内部协作复用 `communicate`**：主线地址为 `main`，精灵地址为 `sprite:<id>`。主线 ↔ 精灵与精灵 ↔ 精灵统一经 `spriteMessaging.ts` 进程内直投并唤醒目标，主线入站标注 `source='sprite'`，主线的 `list_connections` 同步展示活跃/休眠精灵。每个精灵的 `list_connections` 只展示它实际能联系的对象：`main`、其他未归档精灵，以及命中其通信白名单、接手会话或已记住的 Web 直聊对象的外部连接；不展示自身、归档精灵、未授权联系人或宿主控制地址。
 - **Web Chat 前台直聊**：网页端通过 `GET /api/chat/sprites` 列出全部非归档精灵，并用统一的 `POST /messages`（`target: "sprite:<id>"`）与 `GET /sse/:participant_id` 直接对话。这是与 `/profile`、`/messages`、`/sse` 相同的第一方前台通道，按通信令牌鉴权（本地未配置实例保持开放），不占用、也不污染 `authorized_participants` / `bound_participants`。直聊参与者记录在精灵目录的 `web_chat_participants.json`（最多 200 个最近的 ID），重启后仍可回复。
 - **出站归属协议**：顶层 `actor` / `actor_name` 说明“谁在说话”（`main`、`sprite:<id>`、`bubble:<id>` 及显示名），顶层 `conversation_id` 说明“属于哪个会话”（主线为 `null`，精灵直聊为 `sprite:<id>`）。`extra` 只承载信道级事件或元数据（`handoff`、`connection_status`、桌面 `request_id`），不再注入 `extra.sprite`；Web Chat 前端只按顶层 `conversation_id` 分流，并从顶层 `actor` / `actor_name` 读取说话者。
 - **外部 IM 默认幕后 + 授权署名**：
@@ -189,7 +189,7 @@ data/sprites/<sprite_id>/
 
 - **独立存储与引擎**：每个精灵在 `data/sprites/<id>/alarms.json` 维护自己的统一触发器（v2 格式，启动时兼容旧版顶层数组）。加载精灵时创建独立的 `TriggerStore` 与 `TriggerEngine`；主线与各精灵的 `set_alarm`、`list_alarms`、`cancel_alarm` 以及 `/api/admin/alarms?sprite=<id>` 只作用于该对象，互不覆盖。
 - **转交会话的消息观察隔离**：消息、未回复与静默触发器通过所属运行时的 `InboxWatcher` 只读观察入站事件。已转交给精灵的会话由精灵接收，因此只会唤醒精灵自己的触发器；主线和其他精灵看不到这条消息，也不会误撤防自己的 `no_reply`。
-- **工作区与路径边界**：`file` 触发器相对该精灵的工作区解析路径，拒绝越出工作区、黑名单中的自身状态/日志路径，以及宿主或同伴精灵目录；归档后不保留任何监听。
+- **工作区与路径提示**：`file` 触发器相对该精灵的建议工作目录解析路径，也允许指向该目录之外的绝对路径或 `..` 路径；宿主和同伴精灵目录不再被硬拦截。仍保留防止自触发循环的状态、日志、依赖目录保护；归档后不保留任何监听。
 - **Webhook 与归档拆除**：Webhook 回调由接收路由按摘要匹配到所属运行时的引擎，只有活跃精灵参与路由。归档精灵会停止循环、取消其泡泡、关闭 watcher/Webhook 源并释放运行态，原回调地址随即返回 `404`；唤醒后从 `alarms.json` 重新挂载。
 - **策略与唤醒**：精灵触发器与主线共用同一策略门控（`max_fires`、`expires_at`/`on_expire`、`cooldown_seconds`、`debounce_ms`、`active_window`）和本地化唤醒格式。命中后消息进入精灵 inbox 并唤醒休眠精灵，沿用该精灵自己的上下文、记忆域与模型。
 

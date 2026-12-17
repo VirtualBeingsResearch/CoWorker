@@ -39,7 +39,6 @@ import {
   spriteAlarmsPath,
   spriteBubbleStateDir,
   spriteDirectory,
-  spritesRoot,
   spriteIdentityDir,
   spriteLogsDir,
   spriteNameProblem,
@@ -74,7 +73,7 @@ import { createPersonaTools, type PersonStore } from './persona.js'
 import { createBrowserTools, type BrowserSessionStore } from './tools/browserTools.js'
 import { createAlarmTools, AlarmStore } from './tools/alarmTools.js'
 import { createBubbleTools } from './tools/bubbleTools.js'
-import { createFileTools, type FileWriteDenial } from './tools/builtin.js'
+import { createFileTools } from './tools/builtin.js'
 import { createCommunicateTools } from './tools/communicateTools.js'
 import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
 import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
@@ -179,13 +178,6 @@ export interface SpriteManagerOptions {
   bubbleStore?: BubbleStore | null
   /** Decides which participants are told when a conversation changes hands. */
   handoffMatcher?: BubbleHandoffMatcher
-  /**
-   * Files and directories of the host that no sprite may write: the main
-   * line's `thinking.md`, identity, memory snapshot, tasks, and alarms. A
-   * sprite that shares the host workspace is otherwise one habitual
-   * `write_file('data/thinking.md')` away from editing its host's mind.
-   */
-  hostPrivatePaths?: string[]
   /** The channels' stable instructions, the same the main line's prompt carries. */
   channelInstructions?: () => string[]
   /** Start the passive event loop immediately; tests may turn this off. */
@@ -1457,12 +1449,11 @@ export class SpriteManager {
       ...createAlarmTools(context.alarms, {
         engine: runtime.triggerEngine ?? undefined,
         workspaceRoot: context.workspaceRoot,
-        blockedPaths: this.blockedWatchPaths(context.manifest.id),
+        allowOutsideWorkspace: true,
       }),
       ...createTaskTools(context.tasks),
       ...createFileTools(context.workspaceRoot, {
-        extraRoots: [context.directory],
-        writeDenied: this.spriteWriteDenials(context.manifest.id),
+        allowOutsideWorkspace: true,
       }),
       ...(runtime.codeRunner
         ? createCodeTools(runtime.codeRunner, context.workspaceRoot, {
@@ -1509,35 +1500,6 @@ export class SpriteManager {
     ]
   }
 
-  /** Files and directories of the host and of other sprites that no sprite may write. */
-  private spriteWriteDenials(spriteId: string): FileWriteDenial[] {
-    const hint = tr('sprite.write_denied_hint', {
-      path: spriteDirectory(this.dataDir, spriteId),
-    })
-    const denials: FileWriteDenial[] = [
-      // Every sprite's directory but its own.
-      { path: spritesRoot(this.dataDir), except: spriteDirectory(this.dataDir, spriteId), hint },
-    ]
-    for (const denied of this.options.hostPrivatePaths ?? []) denials.push({ path: denied, hint })
-    return denials
-  }
-
-  /**
-   * Paths a sprite's file watcher must not observe: the host's private state
-   * and every other sprite's directory, mirroring the write guard. Works for
-   * archived sprites too, because it resolves their manifests from disk.
-   */
-  blockedWatchPaths(spriteId: string): string[] {
-    const id = spriteId.trim()
-    const paths: string[] = []
-    for (const manifest of this.list()) {
-      if (manifest.id === id) continue
-      paths.push(spriteDirectory(this.dataDir, manifest.id))
-    }
-    paths.push(...(this.options.hostPrivatePaths ?? []))
-    return paths
-  }
-
   private instantiate(
     manifest: SpriteManifest,
     seed: { seedContext?: WireMessage[] } = {},
@@ -1549,7 +1511,7 @@ export class SpriteManager {
     const spriteLogs = spriteLogsDir(this.dataDir, id)
     const alarms = new AlarmStore(spriteAlarmsPath(this.dataDir, id), {
       workspaceRoot: workspacePath,
-      blockedPaths: this.blockedWatchPaths(id),
+      allowOutsideWorkspace: true,
       dataDir: this.dataDir,
       logsDirs: [spriteLogs],
     })
@@ -1619,8 +1581,8 @@ export class SpriteManager {
       usageStats,
       interactionLog,
       workspaceRoot: workspacePath,
+      allowOutsideWorkspace: true,
       codeRunner,
-      blockedPaths: this.blockedWatchPaths(id),
       dataDir: this.dataDir,
       logsDirs: [spriteLogs],
       // Pure event/alarm-driven: no idle tick unless the manifest opts in.

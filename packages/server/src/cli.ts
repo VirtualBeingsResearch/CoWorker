@@ -1360,14 +1360,6 @@ export async function createRuntimeFromConfig(
     // A conversation an active bubble owns cannot be handed to a sprite.
     bubbleStore: bubbles.store,
     handoffMatcher,
-    // The host's own mind and state stay out of every sprite's reach.
-    hostPrivatePaths: [
-      path.join(config.dataDir, 'thinking.md'),
-      identityDir,
-      path.join(memoryDbPath, 'short_term_snapshot.json'),
-      path.join(memoryDbPath, 'alarms.json'),
-      path.join(config.dataDir, 'tasks.json'),
-    ],
     // The same channel rules the main line's prompt carries.
     channelInstructions: () => channels.agentInstructions(),
     maxActiveSprites:
