@@ -6,7 +6,7 @@ import {
   hasUnreadDm,
   markConversationRead,
   noteIncomingDm,
-} from '../src/client/localRead.js'
+} from '@coworker/ui/im'
 
 const timestamp = '2026-12-07T09:30:00.000Z'
 

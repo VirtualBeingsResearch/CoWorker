@@ -9,7 +9,7 @@ import {
   conversationLayoutScope,
   roomsScope,
 } from '@coworker/ui/im'
-import { RoomDetail } from '../../src/client/rooms/index.js'
+import { RoomDetail } from '@coworker/ui/im'
 import { roomEn, roomZh } from '../../src/client/rooms/locales.js'
 import type {
   RoomCall,

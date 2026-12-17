@@ -30,7 +30,7 @@ async function load(): Promise<Plugin> {
     stdin: {
       contents: `
         export { apply } from './src/client/index.tsx'
-        export { askedRoom, answeredRoom } from './src/client/roomRequest.ts'
+        export { askedRoom, answeredRoom } from '@coworker/ui/im'
       `,
       resolveDir: here,
       loader: 'ts',

@@ -5,10 +5,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import type { HumanImMessage, HumanImPeer } from '../src/client/api.js'
 import { conversationLocale } from '../src/client/conversationLocale.js'
-import {
-  createConversationPreferenceStore,
-  type ConversationPreferences,
-} from '../src/client/conversationPreferences.js'
+import { createConversationPreferenceStore, type ConversationPreferences } from '@coworker/ui/im'
 import {
   conversationRows,
   conversationSections,
@@ -18,7 +15,7 @@ import {
   resolveConversation,
   roomKey,
   threadKey,
-} from '../src/client/conversations.js'
+} from '@coworker/ui/im'
 import {
   decodeLocalRead,
   DM_HISTORY_LIMIT,
@@ -27,7 +24,7 @@ import {
   noteIncomingDm,
   pruneDmHistory,
   type LocalRead,
-} from '../src/client/localRead.js'
+} from '@coworker/ui/im'
 import { roomDmKey, type RoomDmMessage, type RoomDmRoom, type RoomDmScope } from '@coworker/ui/im'
 import { keyOf, type InboxRow, type RoomMessage, type RoomView } from '@coworker/ui/im'
 

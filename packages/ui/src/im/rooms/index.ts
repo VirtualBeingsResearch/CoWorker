@@ -1,6 +1,9 @@
 import roomsCss from './styles.module.css'
 
 export { roomClass } from './classes.js'
+export { useRoomDirectory } from './directory.js'
+export { useRoomDateFormat } from './dateFormat.js'
+export { useRoomNoticeExposure } from './noticeExposure.js'
 export { Board } from './board.js'
 export { RoomAttachments } from './attachments.js'
 export { Chat } from './chat.js'

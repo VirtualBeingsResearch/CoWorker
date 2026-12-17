@@ -1,9 +1,24 @@
 /** Pure conversation view models shared with the host's IM runtime. */
 import type { ComposerDocument } from '../patterns/composerDocument.js'
-import type { RoomKind } from './rooms/types.js'
+import type { RoomKind, RoomView } from './rooms/types.js'
 import type { RoomDmScope } from './rooms/roomDm.js'
 
 export type Translate = (key: string, args?: Record<string, string | number>) => string
+
+export interface HumanImIdentity {
+  nodeId: string
+  actorId: string
+  endpoint: string
+  pairingCode: string
+}
+
+export interface HumanImPeer {
+  nodeId: string
+  name: string
+  endpoint: string
+  actors: string[]
+  canHost?: boolean
+}
 
 export interface ConversationPeer {
   nodeId: string
@@ -42,8 +57,8 @@ export type ConversationRow = {
   muted: boolean
 } & (
   | { kind: 'direct'; peer: ConversationPeer; actor: string }
-  | { kind: 'room-dm'; room: ConversationRoomRef; scope: RoomDmScope }
-  | { kind: RoomKind; room: ConversationRoomRef }
+  | { kind: 'room-dm'; room: RoomView; scope: RoomDmScope }
+  | { kind: RoomKind; room: RoomView }
 )
 
 export function isRoomConversation(

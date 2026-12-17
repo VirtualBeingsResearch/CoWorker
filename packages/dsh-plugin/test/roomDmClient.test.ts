@@ -1,12 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createImApi, errorCode, type ConnectionRpc } from '../src/client/api.js'
-import { conversationRows, dmKey } from '../src/client/conversations.js'
-import {
-  hasUnreadDm,
-  markLocalRead,
-  noteIncomingDm,
-  type LocalRead,
-} from '../src/client/localRead.js'
+import { conversationRows, dmKey } from '@coworker/ui/im'
+import { hasUnreadDm, markLocalRead, noteIncomingDm, type LocalRead } from '@coworker/ui/im'
 import {
   canOpenRoomDm,
   projectRoomDmThreads,

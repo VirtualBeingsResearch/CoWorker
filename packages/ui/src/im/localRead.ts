@@ -1,4 +1,4 @@
-import type { HumanImMessage } from './api.js'
+import type { HumanImMessage } from './rooms/types.js'
 
 const MAX_PENDING = 100
 export const DM_HISTORY_LIMIT = 100

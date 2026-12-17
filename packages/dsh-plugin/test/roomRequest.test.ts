@@ -11,7 +11,7 @@ import {
   roomIn,
   roomOpener,
   subscribeToRoom,
-} from '../src/client/roomRequest.js'
+} from '@coworker/ui/im'
 
 afterEach(() => {
   answeredRoom()

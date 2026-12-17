@@ -16,4 +16,13 @@ export {
   type RoomShortcut,
 } from './conversationActions.js'
 export * from './model.js'
+export * from './conversationPreferences.js'
+export * from './localRead.js'
+export * from './conversationRows.js'
+export * from './roomRequest.js'
+export * from './drafts.js'
+export * from './useRoomAliases.js'
+export * from './useConversationPreferences.js'
+export * from './useLocalRead.js'
+export * from './workspace.js'
 export * from './rooms/index.js'
