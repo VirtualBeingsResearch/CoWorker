@@ -12,6 +12,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboard
 import { failureOf, type PlatformFailure } from '../failure.js'
 import { partsOf, shown, type Found, type Part } from '../search.js'
 import { useI18n, type Translate } from '../../i18n.js'
+import { useCompositionGuard } from '../../hooks/keyboard-composition.js'
 import type { SearchHitView } from '../types.js'
 import { MenuSurface, Tag, Skeleton } from '../../primitives/index.js'
 import { Failure } from './controls.js'
@@ -78,6 +79,7 @@ export function Palette({
   const label = useId()
   const list = useId()
   const field = useRef<HTMLInputElement>(null)
+  const { guards, guardsCancel } = useCompositionGuard(field)
   const found = reading.status === 'ready' ? shown(reading.found, space?.space_id) : []
   const at = Math.min(marked, Math.max(found.length - 1, 0))
   const optionOf = (index: number): string => `${list}-${index}`
@@ -123,7 +125,7 @@ export function Palette({
     const kept = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.stopPropagation()
-        close()
+        if (!guardsCancel()) close()
       }
       // Tab stays inside: nothing behind the palette is reached while it is open.
       if (event.key === 'Tab') {
@@ -136,7 +138,7 @@ export function Palette({
       document.removeEventListener('keydown', kept, true)
       before?.focus?.()
     }
-  }, [close])
+  }, [close, guardsCancel])
 
   const openFound = (one: Found | undefined): void => {
     if (!one) return
@@ -146,7 +148,7 @@ export function Palette({
 
   const onKey = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
     // A key that is writing a word in another script is the input's own, not the palette's.
-    if (event.nativeEvent.isComposing) return
+    if (guards(event.nativeEvent)) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       if (found.length) {

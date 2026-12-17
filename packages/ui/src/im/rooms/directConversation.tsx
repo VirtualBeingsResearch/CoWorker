@@ -1,0 +1,218 @@
+/*
+ * A direct conversation: its history, composer and send feedback.
+ *
+ * Loading and sending belong to the host; this view owns only the polling
+ * lifecycle, draft limits and the shape of what it shows.
+ */
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { ChatComposer } from '../../patterns/Chat.js'
+import { composerDocumentToText, type ComposerDocument } from '../../patterns/composerDocument.js'
+import type { Translate } from '../../i18n.js'
+import { dmKey } from '../model.js'
+import { ROOM_DM_MAX_BYTES, roomDmKey, type RoomDmScope } from './roomDm.js'
+import { Timeline } from './timeline.js'
+import type { HumanImMessage } from './types.js'
+
+const POLL_MS = 5_000
+const MAX_MESSAGE_BYTES = 8 * 1024
+const MAX_MESSAGE_LENGTH = 8_000
+const encoder = new TextEncoder()
+
+function useOwnedSignal(): RefObject<AbortController | null> {
+  const scope = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    scope.current = controller
+    return () => {
+      scope.current = null
+      controller.abort()
+    }
+  }, [])
+  return scope
+}
+
+function useConversationRead(
+  load: (signal: AbortSignal) => Promise<HumanImMessage[]>,
+  refresh: number,
+  sending: boolean,
+  errorOf: (failure: unknown) => string,
+) {
+  const [data, setData] = useState<HumanImMessage[]>()
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(true)
+  useEffect(() => {
+    if (sending) return
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let running = false
+    function schedule() {
+      if (document.visibilityState !== 'hidden') timer = setTimeout(() => void read(false), POLL_MS)
+    }
+    async function read(showBusy: boolean) {
+      if (signal.aborted || running || document.visibilityState === 'hidden') return
+      running = true
+      if (showBusy) setBusy(true)
+      try {
+        const next = await load(signal)
+        if (!signal.aborted) {
+          setData(next)
+          setError(undefined)
+        }
+      } catch (failure) {
+        if (!signal.aborted) setError(errorOf(failure))
+      } finally {
+        running = false
+        if (!signal.aborted) {
+          setBusy(false)
+          schedule()
+        }
+      }
+    }
+    function visibilityChanged() {
+      clearTimeout(timer)
+      if (document.visibilityState !== 'hidden') void read(false)
+    }
+    document.addEventListener('visibilitychange', visibilityChanged, { signal })
+    void read(true)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [errorOf, load, refresh, sending])
+  return { data, setData, error, busy }
+}
+
+export function DirectConversation({
+  nodeId,
+  actor,
+  authorName = actor,
+  privateScope,
+  draft,
+  setDraft,
+  sending,
+  sendError,
+  send,
+  t,
+  locale,
+  refresh,
+  readVisible,
+  onRead,
+  onReceived,
+  load,
+  errorOf,
+}: {
+  nodeId: string
+  actor: string
+  authorName?: string
+  privateScope?: RoomDmScope
+  draft: ComposerDocument
+  setDraft: (value: ComposerDocument) => void
+  sending: boolean
+  sendError: string | undefined
+  send: (text: string) => Promise<HumanImMessage | undefined>
+  t: Translate
+  locale: string
+  refresh: number
+  readVisible: boolean
+  onRead: (id: string) => void
+  onReceived: (messages: readonly HumanImMessage[], historyKey: string) => void
+  load: (signal: AbortSignal) => Promise<HumanImMessage[]>
+  errorOf: (failure: unknown) => string
+}) {
+  const scope = useOwnedSignal()
+  const inputHint = useId()
+  const historyKey = privateScope ? roomDmKey(privateScope) : dmKey(nodeId, actor)
+  const draftText = composerDocumentToText(draft)
+  const tooLong = privateScope
+    ? encoder.encode(draftText).length > ROOM_DM_MAX_BYTES
+    : draftText.length > MAX_MESSAGE_LENGTH || encoder.encode(draftText).length > MAX_MESSAGE_BYTES
+  const { data, setData, error, busy } = useConversationRead(load, refresh, sending, errorOf)
+  useEffect(() => {
+    if (data) onReceived(data, historyKey)
+  }, [data, onReceived, historyKey])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const signal = scope.current?.signal
+    if (!signal || sending || tooLong || !draftText.trim()) return
+    const sent = await send(draftText)
+    if (sent && !signal.aborted) {
+      setData((rows) => [
+        ...(rows ?? []).filter((row) => row.direction !== sent.direction || row.id !== sent.id),
+        sent,
+      ])
+    }
+  }
+
+  const isDenied = (code: string | undefined) => code === 'dm_not_allowed' || code === 'forbidden'
+  if (privateScope && (isDenied(error) || isDenied(sendError))) {
+    return (
+      <p className="cwim-error" role="alert">
+        {t('rooms.dm.notAllowed')}
+      </p>
+    )
+  }
+  const roomDmError = (code: string) => {
+    if (code === 'operation_pending') return t('rooms.dm.busy')
+    if (code === 'upstream_unreachable' || code === 'unavailable') return t('rooms.dm.unreachable')
+    return t('chat.sendFailed', { reason: t(`error.${code}`) })
+  }
+
+  return (
+    <>
+      {error && (
+        <p className="cwim-error" role="alert">
+          {privateScope
+            ? t('rooms.dm.loadFailed')
+            : t('chat.refreshFailed', { reason: t(`error.${error}`) })}
+        </p>
+      )}
+      <Timeline
+        messages={data ?? []}
+        busy={busy}
+        failed={Boolean(error)}
+        {...{ actor: authorName, t, locale, readVisible, onRead }}
+      />
+      <ChatComposer
+        className="cwim-compose cwim-dm-compose"
+        surfaceClassName="cwim-composer-surface"
+        actionsClassName="cwim-composer-actions"
+        onSubmit={(event) => void submit(event)}
+        editor={{
+          value: draft,
+          maxLength: MAX_MESSAGE_LENGTH + 1,
+          readOnly: sending,
+          submitShortcut: 'enter',
+          'aria-label': t('chat.message'),
+          placeholder: t('chat.message'),
+          'aria-invalid': tooLong || sendError === 'invalid_message',
+          'aria-describedby': inputHint,
+          onChange: setDraft,
+        }}
+        send={{
+          disabled: sending || !draftText.trim() || tooLong,
+          children: t(sending ? 'chat.sending' : 'chat.send'),
+        }}
+      >
+        {tooLong && (
+          <p className="cwim-error" role="alert">
+            {t(privateScope ? 'rooms.dm.tooLong' : 'chat.tooLong')}
+          </p>
+        )}
+        {sendError && (
+          <p className="cwim-error" role="alert">
+            {privateScope
+              ? roomDmError(sendError)
+              : sendError === 'unavailable'
+                ? t('chat.sendUnconfirmed')
+                : t('chat.sendFailed', { reason: t(`error.${sendError}`) })}
+          </p>
+        )}
+        <p id={inputHint} className="cwim-muted cwim-composer-hint">
+          {t(privateScope ? 'rooms.dm.help' : 'chat.deliveryHelp')}
+        </p>
+      </ChatComposer>
+    </>
+  )
+}

@@ -10,6 +10,7 @@ export function ConfirmAction({
   cancelLabel,
   confirmLabel,
   disabled,
+  pending = false,
   destructive = false,
 }: {
   label: string
@@ -18,6 +19,8 @@ export function ConfirmAction({
   cancelLabel: string
   confirmLabel: string
   disabled?: boolean
+  /** Locks both actions and Escape while the request they start is still running. */
+  pending?: boolean
   destructive?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -35,7 +38,7 @@ export function ConfirmAction({
         ref={trigger}
         className={destructive ? confirmCss.danger : undefined}
         onClick={() => setOpen(true)}
-        disabled={disabled}
+        disabled={disabled || pending}
       >
         {label}
       </Button>
@@ -50,7 +53,12 @@ export function ConfirmAction({
       role="group"
       aria-labelledby={id}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || event.defaultPrevented || guardComposition(event.nativeEvent))
+        if (
+          event.key !== 'Escape' ||
+          event.defaultPrevented ||
+          pending ||
+          guardComposition(event.nativeEvent)
+        )
           return
         event.preventDefault()
         event.stopPropagation()
@@ -58,7 +66,7 @@ export function ConfirmAction({
       }}
     >
       <p id={id}>{question}</p>
-      <Button type="button" ref={cancel} onClick={dismiss}>
+      <Button type="button" ref={cancel} onClick={dismiss} disabled={pending}>
         {cancelLabel}
       </Button>
       <Button
@@ -68,7 +76,7 @@ export function ConfirmAction({
           dismiss()
           action()
         }}
-        disabled={disabled}
+        disabled={disabled || pending}
       >
         {confirmLabel}
       </Button>

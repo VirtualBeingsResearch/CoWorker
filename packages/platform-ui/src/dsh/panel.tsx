@@ -11,7 +11,7 @@
  * column: the conversations that are no Space's, and the call that is going
  * on.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { PlatformClient } from '../client/client.js'
 import { ConnectedAccountRegistry } from '../client/accounts.js'
 import { DEFAULT_REMOTE_CLIENT, remoteSession, type Page } from '../client/connected.js'
@@ -50,6 +50,8 @@ export interface DshPlatformProps {
   /** The call that is going on, with what the person may do about it from the column. */
   call?: VoiceCall | null
   onLeaveCall?: () => void
+  /** Host-specific call controls rendered in the platform column. */
+  callBar?: ReactNode
 }
 
 /** A token is asked for again this long before it runs out. */
@@ -92,6 +94,7 @@ export function DshPlatform({
   openNodeSettings,
   call = null,
   onLeaveCall,
+  callBar,
 }: DshPlatformProps) {
   const bearer = useMemo(() => desktopSession(bootstrap), [bootstrap])
   const client = useMemo(
@@ -186,6 +189,7 @@ export function DshPlatform({
         openNodeSettings={openNodeSettings}
         call={call}
         onLeaveCall={onLeaveCall}
+        callBar={callBar}
       />
     </div>
   ) : (

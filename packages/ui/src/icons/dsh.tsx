@@ -20,51 +20,6 @@ function Icon({ size = 16, children, ...rest }: DshIconProps) {
 
 const round = { strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 
-export function SearchIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <path
-        d="M11.9529 6.493C11.9529 3.5297 9.5506 1.1274 6.5873 1.1274C3.6239 1.1274 1.2217 3.5297 1.2217 6.493C1.2217 9.4564 3.6239 11.8586 6.5873 11.8586C9.5506 11.8586 11.9529 9.4564 11.9529 6.493Z"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
-      <path d="M10.2991 10.3933L14.7783 14.8725" stroke="currentColor" strokeWidth="1" {...round} />
-    </Icon>
-  )
-}
-
-export function PlusIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M8 2L8 14" stroke="currentColor" strokeWidth="1" {...round} />
-      <path d="M2 8L14 8" stroke="currentColor" strokeWidth="1" {...round} />
-    </Icon>
-  )
-}
-
-export function CloseIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M2.5 2.5L13.5 13.5" stroke="currentColor" strokeWidth="1" {...round} />
-      <path d="M13.5 2.5L2.5 13.5" stroke="currentColor" strokeWidth="1" {...round} />
-    </Icon>
-  )
-}
-
-export function ChevronDownIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <path
-        d="M4 6L7.2929 9.2929C7.6834 9.6834 8.3166 9.6834 8.7071 9.2929L12 6"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
-    </Icon>
-  )
-}
-
 export function ChevronUpIcon(props: DshIconProps) {
   return (
     <Icon {...props}>
@@ -121,40 +76,6 @@ export function TopicIcon(props: DshIconProps) {
   )
 }
 
-export function FolderIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <path
-        d="M2.50439 2.1106L5.43389 2.1106C5.67769 2.1106 5.91319 2.1997 6.09589 2.3611L7.71649 3.7927C7.89919 3.9541 8.13469 4.0432 8.37849 4.0432L13.4958 4.0432C14.0481 4.0432 14.4958 4.4909 14.4958 5.0432L14.4958 12.8894C14.4958 13.4417 14.0481 13.8894 13.4958 13.8894L2.50439 13.8894C1.95209 13.8894 1.50439 13.4417 1.50439 12.8894L1.50439 4.0432L1.50439 3.1106C1.50439 2.5583 1.95209 2.1106 2.50439 2.1106Z"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
-      <path d="M3.63501 7.6661L12.3647 7.6661" stroke="currentColor" strokeWidth="1" {...round} />
-    </Icon>
-  )
-}
-
-export function InboxIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <path
-        d="M2.5 2.5C1.9477 2.5 1.5 2.9477 1.5 3.5L1.5 4.5C1.5 5.0523 1.9477 5.5 2.5 5.5L13.5 5.5C14.0523 5.5 14.5 5.0523 14.5 4.5L14.5 3.5C14.5 2.9477 14.0523 2.5 13.5 2.5L2.5 2.5Z"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
-      <path
-        d="M2.5 5.5L2.5 13.5C2.5 13.7652 2.6054 14.0196 2.7929 14.2071C2.9804 14.3946 3.2348 14.5 3.5 14.5L12.5 14.5C12.7652 14.5 13.0196 14.3946 13.2071 14.2071C13.3946 14.0196 13.5 13.7652 13.5 13.5L13.5 5.5"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
-      <path d="M6.5 9.5L9.5 9.5" stroke="currentColor" strokeWidth="1" {...round} />
-    </Icon>
-  )
-}
-
 export function SpeakerIcon(props: DshIconProps) {
   return (
     <Icon {...props}>
@@ -172,20 +93,6 @@ export function SpeakerIcon(props: DshIconProps) {
       />
       <path
         d="M12.01 3.7C15 5.79 15 10.21 12.01 12.3"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
-    </Icon>
-  )
-}
-
-export function MicIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <rect x="5.5" y="2" width="5" height="8" rx="2.5" stroke="currentColor" strokeWidth="1" />
-      <path
-        d="M2.35 8.675C3.075 11.3 5.2 13.125 8 13.125C10.8 13.125 12.925 11.3 13.65 8.675M8 13.125L8 15"
         stroke="currentColor"
         strokeWidth="1"
         {...round}
@@ -216,23 +123,6 @@ export function MicOffIcon(props: DshIconProps) {
   )
 }
 
-export function CamIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <rect
-        x="2.7"
-        y="5.2"
-        width="7.1"
-        height="5.6"
-        rx="1.3"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-      <path d="M11.2 8L14 5.8L14 10.2L11.2 8Z" fill="currentColor" />
-    </Icon>
-  )
-}
-
 export function CamOffIcon(props: DshIconProps) {
   return (
     <Icon {...props}>
@@ -247,46 +137,6 @@ export function CamOffIcon(props: DshIconProps) {
       />
       <path d="M11.2 8L14 5.8L14 10.2L11.2 8Z" fill="currentColor" />
       <path d="M2 3L13 13.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-    </Icon>
-  )
-}
-
-export function ScreenIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <rect
-        x="2.7"
-        y="3.7"
-        width="10.6"
-        height="7.1"
-        rx="0.8"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-      <path d="M8 11L8 13" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M5.5 13.5L10.5 13.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </Icon>
-  )
-}
-
-export function HangupIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <path
-        d="M3 9.5C3 8.3 5.2 7.2 8 7.2C10.8 7.2 13 8.3 13 9.5C13 9.9 12.8 10.3 12.4 10.4L10.9 10.9C10.5 11 10 10.8 9.9 10.3L9.7 9.4C9.2 9.3 8.6 9.2 8 9.2C7.4 9.2 6.8 9.3 6.3 9.4L6.1 10.3C6 10.8 5.5 11 5.1 10.9L3.6 10.4C3.2 10.3 3 9.9 3 9.5Z"
-        fill="currentColor"
-      />
-    </Icon>
-  )
-}
-
-export function SignalIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <rect x="2" y="11" width="2.2" height="2.5" rx="0.6" fill="currentColor" />
-      <rect x="5.3" y="9" width="2.2" height="4.5" rx="0.6" fill="currentColor" />
-      <rect x="8.6" y="6.5" width="2.2" height="7" rx="0.6" fill="currentColor" />
-      <rect x="11.9" y="3.5" width="2.2" height="10" rx="0.6" fill="currentColor" />
     </Icon>
   )
 }
@@ -427,34 +277,6 @@ export function ArchiveIcon(props: DshIconProps) {
   )
 }
 
-export function GearIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <path
-        d="M9.75 8.00011C9.75 7.03361 8.9665 6.25011 8 6.25011C7.0335 6.25011 6.25 7.03361 6.25 8.00011C6.25 8.96661 7.0335 9.75011 8 9.75011C8.9665 9.75011 9.75 8.96661 9.75 8.00011Z"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
-      <path
-        d="M12.9205 7.99951C12.9205 8.05491 12.9505 8.10501 13.0106 8.20531L13.9849 9.83011C14.045 9.93031 14.0751 9.98041 14.0751 10.0358C14.0751 10.0911 14.045 10.1413 13.9849 10.2415L13.0037 11.8777C12.9468 11.9726 12.9184 12.0201 12.8725 12.0461C12.8267 12.072 12.7713 12.072 12.6607 12.072L10.6704 12.072C10.5598 12.072 10.5045 12.072 10.4586 12.098C10.4128 12.1239 10.3843 12.1714 10.3274 12.2662L9.33831 13.9142C9.28131 14.009 9.25291 14.0564 9.20701 14.0823C9.16121 14.1083 9.10591 14.1083 8.99531 14.1083L7.00491 14.1083C6.89431 14.1083 6.83901 14.1083 6.79311 14.0823C6.74731 14.0564 6.71881 14.009 6.66191 13.9142L5.67271 12.2662C5.61581 12.1714 5.58741 12.1239 5.54151 12.098C5.49571 12.072 5.44041 12.072 5.32981 12.072L3.33951 12.072C3.22881 12.072 3.17351 12.072 3.12761 12.0461C3.08181 12.0201 3.05331 11.9726 2.99641 11.8777L2.01521 10.2415C1.95511 10.1413 1.92511 10.0911 1.92511 10.0358C1.92511 9.98041 1.95511 9.93031 2.01521 9.83011L2.98951 8.20531C3.04961 8.10501 3.07971 8.05491 3.07971 7.99951C3.07971 7.94411 3.04961 7.89401 2.98951 7.79381L2.01531 6.17011C1.95511 6.06991 1.92511 6.01981 1.92511 5.96441C1.92511 5.90901 1.95511 5.85891 2.01521 5.75861L2.99641 4.12241C3.05331 4.02751 3.08181 3.98011 3.12761 3.95411C3.17351 3.92811 3.22881 3.92811 3.33951 3.92811L5.32981 3.92811C5.44041 3.92811 5.49571 3.92811 5.54151 3.90221C5.58741 3.87621 5.61581 3.82881 5.67271 3.73401L6.66191 2.08601C6.71881 1.99121 6.74731 1.94381 6.79311 1.91781C6.83901 1.89191 6.89431 1.89191 7.00491 1.89191L8.99531 1.89191C9.10591 1.89191 9.16121 1.89191 9.20701 1.91781C9.25291 1.94381 9.28131 1.99121 9.33831 2.08601L10.3274 3.73401C10.3843 3.82881 10.4128 3.87621 10.4586 3.90221C10.5045 3.92811 10.5598 3.92811 10.6704 3.92811L12.6607 3.92811C12.7713 3.92811 12.8267 3.92811 12.8725 3.95411C12.9184 3.98011 12.9468 4.02751 13.0037 4.12241L13.9849 5.75861C14.045 5.85891 14.0751 5.90901 14.0751 5.96441C14.0751 6.01981 14.045 6.06991 13.9849 6.17011L13.0107 7.79381C12.9505 7.89401 12.9205 7.94411 12.9205 7.99951Z"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
-    </Icon>
-  )
-}
-
-export function ClockIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1" />
-      <path d="M8 4L8 8.5L11 10" stroke="currentColor" strokeWidth="1" {...round} />
-    </Icon>
-  )
-}
-
 export function BubbleIcon(props: DshIconProps) {
   return (
     <Icon {...props}>
@@ -568,24 +390,19 @@ export function ArrowUpIcon(props: DshIconProps) {
   )
 }
 
-export function CopyIcon(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <rect
-        x="6.65"
-        y="6.65"
-        width="7.2"
-        height="7.2"
-        rx="1.35"
-        stroke="currentColor"
-        strokeWidth="1.3"
-      />
-      <path
-        d="M10.5 2.5L4.5 2.5C3.4 2.5 2.5 3.4 2.5 4.5L2.5 10.5"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-      />
-    </Icon>
-  )
-}
+export {
+  Search as SearchIcon,
+  Plus as PlusIcon,
+  Close as CloseIcon,
+  ChevronDown as ChevronDownIcon,
+  Folder as FolderIcon,
+  Inbox as InboxIcon,
+  Mic as MicIcon,
+  Camera as CamIcon,
+  Screen as ScreenIcon,
+  HangUp as HangupIcon,
+  Signal as SignalIcon,
+  Clock as ClockIcon,
+  Copy as CopyIcon,
+  Settings as GearIcon,
+} from './platform.js'

@@ -6,6 +6,7 @@ const root = new URL('../src/', import.meta.url)
 const clients = [
   new URL('../../../web/src/', import.meta.url),
   new URL('../../dsh-plugin/src/client/', import.meta.url),
+  new URL('../../platform-ui/src/', import.meta.url),
 ]
 
 function sourceFiles(directory: URL) {

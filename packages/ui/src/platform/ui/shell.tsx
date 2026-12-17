@@ -25,7 +25,7 @@
  * in progress above all — is never taken down and put up again.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { InspectorHeader } from '../../patterns/index.js'
+import { InspectorHeader } from '../../patterns/InspectorHeader.js'
 import type { PlatformAccount } from '../adapter.js'
 import { failureOf, PlatformFailure } from '../failure.js'
 import { parseUri } from '../uri.js'

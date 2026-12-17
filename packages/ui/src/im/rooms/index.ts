@@ -3,6 +3,8 @@ import roomsCss from './styles.module.css'
 export { Board } from './board.js'
 export { RoomAttachments } from './attachments.js'
 export { Chat } from './chat.js'
+export { CreateRoom, RoomDetail } from './detail.js'
+export { DirectConversation } from './directConversation.js'
 export { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from './confirmKeys.js'
 export { EvictionNotice, useRetirementCountdown } from './eviction.js'
 export { Inbox, Invitation, SpaceAccessBanner } from './inbox.js'
@@ -47,6 +49,7 @@ export {
 } from './roomDm.js'
 export { Extensions, Migration, RoomSettings } from './settings.js'
 export { MemberList, SpaceOverview, Tags } from './space.js'
+export { Timeline } from './timeline.js'
 export { ChildSpaceBinding, CrossHostManagement } from './spaceManagement.js'
 export {
   KINDS,

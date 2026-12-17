@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import portalCss from './portal.module.css'
 import { Editor, Extension, type Content } from '@tiptap/core'
 import { BubbleMenu } from '@tiptap/extension-bubble-menu'
 import { Placeholder } from '@tiptap/extension-placeholder'
@@ -108,10 +109,10 @@ export function cursorColorOf(accountId: string): string {
 export function editorPortalOf(element: HTMLElement): HTMLElement {
   const root = element.closest('.pw')
   if (!root) return document.body
-  let portal = root.querySelector<HTMLElement>(':scope > .pw-portal')
+  let portal = root.querySelector<HTMLElement>(':scope > [data-cw-portal]')
   if (!portal) {
     portal = document.createElement('div')
-    portal.className = 'pw-portal'
+    portal.className = portalCss.portal ?? ''
     portal.dataset['cwPortal'] = ''
     root.appendChild(portal)
   }

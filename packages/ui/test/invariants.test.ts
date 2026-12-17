@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 const repo = new URL('../../../', import.meta.url)
 const ui = 'packages/ui/src/'
 const plugin = 'packages/dsh-plugin/src/client/'
+const platform = 'packages/platform-ui/src/'
 const web = 'web/src/'
 
 function read(file: string) {
@@ -19,8 +20,9 @@ function files(directory: string) {
 const uiFiles = files(ui)
 const componentCss = uiFiles.filter((file) => file.endsWith('.module.css'))
 const pluginModules = files(plugin).filter((file) => file.endsWith('.module.css'))
+const platformCss = files(platform).filter((file) => file.endsWith('.css'))
 const webCss = files(web).filter((file) => file.endsWith('.css'))
-const guardedCss = [...componentCss, ...pluginModules, ...webCss]
+const guardedCss = [...componentCss, ...pluginModules, ...platformCss, ...webCss]
 
 type Block = { head: string; context: string[]; declarations: [string, string][] }
 
@@ -309,7 +311,7 @@ it('discovers Web stylesheets beyond the shared controls', () => {
   for (const retired of ['styles.css', 'admin/admin.css', 'admin/attention/attention.css'])
     expect(webCss).not.toContain(`${web}${retired}`)
   expect(componentCss.length).toBeGreaterThan(0)
-  expect(pluginModules.length).toBeGreaterThan(0)
+  expect(platformCss.length).toBeGreaterThan(0)
 })
 
 it('enforces page and component styles and uses each exception exactly once', () => {
@@ -459,6 +461,9 @@ it('keeps every L2 domain self-contained and independent of host shells and netw
       if (other === own) continue
       expect(source, `${file} must not import ${other}`).not.toMatch(
         new RegExp(`from\\s+['"](?:\\.\\./)+${other.slice(0, -1)}/`),
+      )
+      expect(source, `${file} must not import @coworker/ui/${other}`).not.toMatch(
+        new RegExp(`from\\s+['"]@coworker/ui/${other.slice(0, -1)}(?:['"/])`),
       )
     }
     expect(source, file).not.toMatch(

@@ -57,6 +57,7 @@ export function Confirm({
   action,
   t,
   disabled,
+  pending = false,
   destructive = false,
 }: {
   label: string
@@ -64,6 +65,7 @@ export function Confirm({
   action: () => void
   t: RoomTranslate
   disabled?: boolean
+  pending?: boolean
   destructive?: boolean
 }) {
   return (
@@ -74,6 +76,7 @@ export function Confirm({
       cancelLabel={t('rooms.cancel')}
       confirmLabel={t('rooms.confirm')}
       disabled={disabled}
+      pending={pending}
       destructive={destructive}
     />
   )
