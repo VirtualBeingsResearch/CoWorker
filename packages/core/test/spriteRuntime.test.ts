@@ -13,15 +13,23 @@ import {
 } from '@coworker/memory'
 import {
   Brain,
+  BrowserSessionStore,
   Identity,
+  InboxWatcher,
   MockLLMProvider,
+  PersonStore,
   SpriteManager,
   SpriteSystemPromptBuilder,
+  ToolRegistry,
+  createBrowserTools,
   createMemoryTools,
   spriteDirectory,
   spriteIdentityDir,
   spriteThinkingPath,
+  type BrowserDriver,
+  type BrowserPage,
   type LLMCompleteRequest,
+  type SpriteManagerOptions,
 } from '../src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -66,6 +74,7 @@ function createManager(options: {
   maxActiveSprites?: number
   locale?: 'zh-CN' | 'en'
   startLoops?: boolean
+  managerOptions?: Partial<SpriteManagerOptions>
 }): SpriteManager {
   const manager = new SpriteManager({
     dataDir: options.dataDir,
@@ -76,9 +85,58 @@ function createManager(options: {
     maxActiveSprites: options.maxActiveSprites,
     locale: options.locale ?? 'zh-CN',
     startLoops: options.startLoops ?? true,
+    ...options.managerOptions,
   })
   cleanups.push(async () => manager.stopAll())
   return manager
+}
+
+function createTestBrowserStore(root: string): BrowserSessionStore {
+  let currentUrl = ''
+  const page: BrowserPage = {
+    get url() {
+      return currentUrl
+    },
+    async goto(url) {
+      currentUrl = url
+    },
+    async title() {
+      return 'Example'
+    },
+    screenshot: async () => Buffer.alloc(0),
+    locator: () => ({
+      click: async () => {},
+      fill: async () => {},
+      selectOption: async () => undefined,
+      hover: async () => {},
+      press: async () => {},
+      innerText: async () => '',
+      innerHTML: async () => '',
+    }),
+    evaluate: (async () => undefined) as unknown as BrowserPage['evaluate'],
+    innerText: async () => '',
+    content: async () => '',
+  }
+  const driver: BrowserDriver = {
+    async launch() {
+      return {
+        async newContext() {
+          return {
+            pages: [page],
+            async newPage() {
+              return page
+            },
+            async close() {},
+          }
+        },
+        async close() {},
+      }
+    },
+  }
+  return new BrowserSessionStore({
+    screenshotsDir: path.join(root, 'browser-screenshots'),
+    driver,
+  })
 }
 
 function readJson<T>(file: string): T {
@@ -383,6 +441,193 @@ describe('sprite runtime host', () => {
     expect(english).toContain('shared namespace')
     expect(english).not.toContain('<heartbeat>')
     expect(english).not.toContain('[INSTINCTS]')
+  })
+
+  it('installs every non-forbidden runtime tool with sprite-scoped dependencies', async () => {
+    const dataDir = tempDir()
+    const memory = await createMemory(dataDir)
+    const brain = createBrain([])
+    const browserSessions = createTestBrowserStore(dataDir)
+    cleanups.push(() => browserSessions.stop())
+    const persons = new PersonStore(path.join(dataDir, 'persons.json'))
+    const manager = createManager({
+      dataDir,
+      memory,
+      brain,
+      startLoops: false,
+      managerOptions: {
+        browserSessions,
+        persons,
+        webSearchConfig: { strategy: 'fixed', provider: 'tavily', tavilyApiKey: 'test-key' },
+        messaging: {
+          mainInbox: new InboxWatcher(),
+          external: { send: async () => 'sent', supportsMessageExtra: () => false },
+        },
+      },
+    })
+    const sprite = manager.create({
+      name: 'Full Kit',
+      role: 'Uses every available tool',
+      workspacePath: path.join(dataDir, 'full-kit'),
+    })
+
+    const withVision = sprite.runtime.tools
+      .definitions({ modelHasVision: true })
+      .map((definition) => definition.name)
+    const withoutVision = sprite.runtime.tools
+      .definitions({ modelHasVision: false })
+      .map((definition) => definition.name)
+    expect([...new Set([...withVision, ...withoutVision])].sort()).toEqual(
+      [
+        'communicate',
+        'list_connections',
+        'sleep',
+        'breathe',
+        'switch_model',
+        'get_context',
+        'clear_short_term_memory',
+        'manage_pinned_context',
+        'get_skill',
+        'persona',
+        'query_memory',
+        'manage_memory',
+        'set_alarm',
+        'list_alarms',
+        'cancel_alarm',
+        'task_create',
+        'task_get',
+        'task_list',
+        'task_update',
+        'read_file',
+        'write_file',
+        'list_directory',
+        'find_files',
+        'grep_files',
+        'execute_code',
+        'get_code_result',
+        'kill_code_job',
+        'search_web',
+        'fetch_url',
+        'view_image',
+        'visual_analyze',
+        'browser_open',
+        'browser_screenshot',
+        'browser_action',
+        'browser_get_content',
+        'browser_close',
+        'browser_view',
+        'browser_list_sessions',
+        'bubble_spawn',
+        'bubble_check',
+        'bubble_cancel',
+        'bubble_control',
+        'bubble_inspect',
+        'bubble_wait',
+        'bubble_wait_input',
+        'bubble_done',
+      ].sort(),
+    )
+    expect(withVision).toContain('view_image')
+    expect(withVision).toContain('browser_view')
+    expect(withVision).not.toContain('visual_analyze')
+    expect(withoutVision).toContain('visual_analyze')
+    expect(withoutVision).not.toContain('view_image')
+    for (const forbidden of [
+      'restart_self',
+      'sprite',
+      'sprite_delete',
+      'sprite_spawn',
+      'sprite_sleep',
+      'sprite_wake',
+    ]) {
+      expect(withVision).not.toContain(forbidden)
+      expect(withoutVision).not.toContain(forbidden)
+    }
+  })
+
+  it('isolates sprite browser sessions from main and siblings and closes them on archive', async () => {
+    const dataDir = tempDir()
+    const memory = await createMemory(dataDir)
+    const brain = createBrain([])
+    const browserSessions = createTestBrowserStore(dataDir)
+    cleanups.push(() => browserSessions.stop())
+    const manager = createManager({
+      dataDir,
+      memory,
+      brain,
+      startLoops: false,
+      managerOptions: { browserSessions },
+    })
+    const first = manager.create({ name: 'First Browser' })
+    const second = manager.create({ name: 'Second Browser' })
+    const mainTools = new ToolRegistry()
+    mainTools.registerMany(createBrowserTools(browserSessions))
+    const sessionId = (content: string): string => {
+      const match = /session_id=([0-9a-f]+)/.exec(content)
+      if (!match?.[1]) throw new Error(`No browser session id in: ${content}`)
+      return match[1]
+    }
+
+    const mainId = sessionId(
+      (await mainTools.invoke('m1', 'browser_open', { url: 'https://main.example' })).content,
+    )
+    const firstId = sessionId(
+      (
+        await first.runtime.tools.invoke('f1', 'browser_open', {
+          url: 'https://first.example',
+        })
+      ).content,
+    )
+    // A Bubble's explicit owner still wins over its parent Sprite's default,
+    // so the Bubble's own cleanup only reclaims the page it opened.
+    const bubbleOwner = 'bbl_sprite_tool_scope'
+    const bubbleId = sessionId(
+      (
+        await first.runtime.tools.invoke(
+          'f-bubble',
+          'browser_open',
+          { url: 'https://bubble.example' },
+          { owner: bubbleOwner },
+        )
+      ).content,
+    )
+    expect(browserSessions.get(bubbleId)?.owner).toBe(bubbleOwner)
+    await browserSessions.closeByOwner(bubbleOwner)
+    const secondId = sessionId(
+      (
+        await second.runtime.tools.invoke('s1', 'browser_open', {
+          url: 'https://second.example',
+        })
+      ).content,
+    )
+
+    expect(browserSessions.all().map((session) => session.owner)).toEqual([
+      'main',
+      `sprite:${first.manifest.id}`,
+      `sprite:${second.manifest.id}`,
+    ])
+    const mainList = await mainTools.invoke('m2', 'browser_list_sessions', {})
+    const firstList = await first.runtime.tools.invoke('f2', 'browser_list_sessions', {})
+    const secondList = await second.runtime.tools.invoke('s2', 'browser_list_sessions', {})
+    expect(mainList.content).toContain(mainId)
+    expect(mainList.content).not.toContain(firstId)
+    expect(firstList.content).toContain(firstId)
+    expect(firstList.content).not.toContain(mainId)
+    expect(firstList.content).not.toContain(secondId)
+    expect(secondList.content).toContain(secondId)
+    expect(secondList.content).not.toContain(firstId)
+
+    const crossClose = await first.runtime.tools.invoke('f3', 'browser_close', {
+      session_id: secondId,
+    })
+    expect(crossClose.is_error).toBe(true)
+    expect(browserSessions.get(secondId)?.owner).toBe(`sprite:${second.manifest.id}`)
+
+    await manager.archive(first.manifest.id)
+    expect(browserSessions.all().map((session) => session.owner)).toEqual([
+      'main',
+      `sprite:${second.manifest.id}`,
+    ])
   })
 
   it('lets main-line memory tools target sprite and shared namespaces while keeping the default', async () => {

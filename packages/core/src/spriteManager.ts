@@ -70,17 +70,20 @@ import {
   type SpriteMessagingRegistry,
   type SpriteWebChatReply,
 } from './spriteMessaging.js'
-import type { BrowserSessionStore } from './tools/browserTools.js'
+import { createPersonaTools, type PersonStore } from './persona.js'
+import { createBrowserTools, type BrowserSessionStore } from './tools/browserTools.js'
 import { createAlarmTools, AlarmStore } from './tools/alarmTools.js'
 import { createBubbleTools } from './tools/bubbleTools.js'
 import { createFileTools, type FileWriteDenial } from './tools/builtin.js'
 import { createCommunicateTools } from './tools/communicateTools.js'
 import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
-import { CodeJobRunner } from './tools/codeTools.js'
+import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
 import { createMemoryTools } from './tools/memoryTools.js'
 import type { Tool } from './tools/registry.js'
 import { ToolRegistry } from './tools/registry.js'
 import { createSystemTools } from './tools/systemTools.js'
+import { createVisionTools } from './tools/visionTools.js'
+import { createWebTools, type WebSearchProviderConfig } from './tools/webTools.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import { UsageStatsStore } from './usageStats.js'
 import type { WebhookTriggerSource } from './triggers/webhookSource.js'
@@ -158,6 +161,12 @@ export interface SpriteManagerOptions {
   bubbleMaxConcurrent?: number
   codeHardTimeoutMs?: number
   imageMaxDimension?: number
+  /** Shared persona store; its tool is installed only when personas are enabled. */
+  persons?: PersonStore | null
+  /** Live web-search configuration shared with the main line's tools. */
+  webSearchConfig?: WebSearchProviderConfig | (() => WebSearchProviderConfig)
+  /** Fetch implementation used by sprite web tools; defaults to `globalThis.fetch`. */
+  fetchImpl?: typeof fetch
   interactionLogRotationBytes?: number
   /** Extra sprite tools; host-level power tools are still filtered out. */
   toolFactory?: SpriteToolFactory | null
@@ -1293,6 +1302,19 @@ export class SpriteManager {
       await entry.runtime.stopLoop()
     } finally {
       entry.runtime.bubbles?.cancelAll()
+      entry.runtime.codeRunner?.killAll()
+      if (this.options.browserSessions) {
+        try {
+          const closed = await this.options.browserSessions.closeByOwner(
+            spriteParticipantId(entry.manifest.id),
+          )
+          if (closed > 0) {
+            log.info(`Sprite ${entry.manifest.id} closed ${closed} browser session(s)`)
+          }
+        } catch (err) {
+          log.warn(`Sprite ${entry.manifest.id} browser cleanup failed:`, err)
+        }
+      }
       entry.runtime.syncModelState()
       entry.subconscious?.saveState()
       entry.runtime.close()
@@ -1426,6 +1448,7 @@ export class SpriteManager {
         onPreCompress: (compressing, fullSnapshot) =>
           runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
       }),
+      ...(this.options.persons ? createPersonaTools(this.options.persons) : []),
       ...createMemoryTools(context.memory, {
         shortTerm: runtime.shortTerm,
         brain: context.brain,
@@ -1441,6 +1464,28 @@ export class SpriteManager {
         extraRoots: [context.directory],
         writeDenied: this.spriteWriteDenials(context.manifest.id),
       }),
+      ...(runtime.codeRunner
+        ? createCodeTools(runtime.codeRunner, context.workspaceRoot, {
+            inbox: runtime.inboxWatcher,
+          })
+        : []),
+      ...createWebTools(
+        this.options.webSearchConfig ?? {},
+        this.options.fetchImpl ?? globalThis.fetch,
+        { inbox: runtime.inboxWatcher },
+      ),
+      ...createVisionTools({
+        brain: context.brain,
+        inbox: runtime.inboxWatcher,
+        workspaceRoot: context.workspaceRoot,
+        imageMaxDimension: this.options.imageMaxDimension,
+      }),
+      ...(this.options.browserSessions
+        ? createBrowserTools(this.options.browserSessions, {
+            imageMaxDimension: this.options.imageMaxDimension,
+            defaultOwner: spriteParticipantId(manifest.id),
+          })
+        : []),
       ...createBubbleTools({
         store: context.bubbles.store,
         shortTerm: runtime.shortTerm,
@@ -1569,6 +1614,7 @@ export class SpriteManager {
       enforceToolRequired: true,
       alarms,
       tasks,
+      persons: this.options.persons ?? undefined,
       bubbles,
       usageStats,
       interactionLog,

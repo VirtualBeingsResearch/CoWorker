@@ -1377,6 +1377,16 @@ export async function createRuntimeFromConfig(
     hostName: identity.name,
     locale: effectiveLocale,
     browserSessions,
+    persons,
+    webSearchConfig: () => liveWebSearchConfig,
+    // Channel-backed tools need the live channel instance; their native-name
+    // guard must consult this sprite's registry, not the main line's.
+    toolFactory: (context) => [
+      createClientTool(
+        openaiChannel,
+        () => new Set(context.runtime.tools.definitions().map((definition) => definition.name)),
+      ),
+    ],
     skills: skillsLoader,
     palaces: palacesLoader,
     skillsDir: resolvedSkillsDir,

@@ -126,8 +126,8 @@ stateDiagram-v2
 
 - **泡泡升格**（`sprite(action='promote')` 或管理端 `POST /api/admin/bubbles/:bubble_id/promote`）：将 `running`、`waiting`、`done`、`timeout`、`error` 或 `interrupted` 状态的普通泡泡升格为精灵，沉淀其上下文与结果作为初始短期记忆（泡泡自己的 `[BUBBLE MODE]` 身份不带入），合并宫殿并可选继承其独立工作区；`transfer_participant=true` 时把泡泡正在处理的参与者会话真正交给精灵（见 3.4）。原泡泡标记为 `promoted` 并关联 `promoted_sprite_id`（保留 worktree 不被清理，禁止再次 `resume`）。潜意识泡泡与 `cancelled` 泡泡不可升格。
 - **直接创建**（`sprite(action='create')` 或管理端 `POST /api/admin/sprites`）：跳过泡泡试用期直接创建精灵。
-- **权力边界**：仅主线与人类照看者有权创建、升格、修改、归档、唤醒或授权精灵；精灵的工具表过滤 `restart_self` 与 `sprite` 工具，禁止二级繁殖；活跃精灵数量受 `AGENT__MAX_ACTIVE_SPRITES`（默认 `5`）约束。
-- **一个 `sprite` 工具**：`list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` / `transfer` / `release` 都是同一个工具的 `action`，描述里讲清各自适用场景；泡泡与精灵的工具表里保留它只是为了与主线的提示词前缀一致，调用会被拦截。
+- **权力边界**：仅主线与人类照看者有权创建、升格、修改、归档、唤醒或授权精灵。精灵运行时过滤固定黑名单 `restart_self`、`sprite` 及旧名 `sprite_delete` / `sprite_spawn` / `sprite_sleep` / `sprite_wake`，其余宿主启用的工具都会装入：包括 `execute_code` 等代码工具、Web、视觉、浏览器、人物，以及宿主注入的 `call_client_tool`。需要运行时上下文的工具按精灵自身作用域构造：代码任务绑定精灵的工作区，浏览器会话绑定精灵的会话所有者；Web 工具读取宿主的实时搜索配置。精灵因此不能二级繁殖；浏览器会话在归档时关闭，代码任务在归档时终止。活跃精灵数量受 `AGENT__MAX_ACTIVE_SPRITES`（默认 `5`）约束。
+- **一个 `sprite` 工具**：`list` / `create` / `promote` / `update` / `archive` / `unarchive` / `authorize` / `transfer` / `release` 都是同一个工具的 `action`，描述里讲清各自适用场景；该工具只在主线运行时注册，精灵的工具表不包含它，直接调用也会被拦截。`full` 模式泡泡为了复用提示词前缀缓存仍保留它的 schema，但调用会被拒绝；`fresh` / `participant` 模式会隐藏被拦截的工具。
 - **命名规则**：显示名像给真实生命取名一样对待——不与现有精灵重名（忽略大小写与空白），不与主线自己的名字相同，不能是地址或保留字（`main`、`*:control`、`sprite:*`、`bubble:*`），最长 32 个字符；可附 `name_meaning` 记下名字的寓意，写进精灵的身份认知。主线与精灵的沟通一律走 `communicate`，地址为 `sprite:<id>`。
 
 ### 3.2 状态机、事件驱动与分层提示词
