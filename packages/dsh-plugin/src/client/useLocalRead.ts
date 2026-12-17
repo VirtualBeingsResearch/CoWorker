@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { HumanImMessage } from './api.js'
 import { dmKey } from './conversations.js'
-import { roomDmKey, type RoomDmMessage } from './roomDm.js'
+import { roomDmKey, type RoomDmMessage } from '@coworker/ui/im'
 import {
   decodeLocalRead,
   encodeLocalRead,

@@ -7,11 +7,11 @@ import {
 } from '@coworker/ui/patterns/composerDocument'
 import type { HumanImMessage, HumanImPeer } from './api.js'
 import type { ConversationPreferences } from './conversationPreferences.js'
-import { followRoom, migrationRoutes } from './inboxProjection.js'
+import { followRoom, migrationRoutes } from '@coworker/ui/im'
 import { hasUnreadDm, type LocalRead } from './localRead.js'
-import { canOpenRoomDm, roomDmKey, type RoomDmMessage, type RoomDmScope } from './roomDm.js'
-import { rosterNames } from './rooms/memberProfile.js'
-import { keyOf, type InboxRow, type RoomKind, type RoomView } from './rooms/types.js'
+import { canOpenRoomDm, roomDmKey, type RoomDmMessage, type RoomDmScope } from '@coworker/ui/im'
+import { rosterNames } from '@coworker/ui/im'
+import { keyOf, type InboxRow, type RoomKind, type RoomView } from '@coworker/ui/im'
 
 type Translate = (key: string, args?: Record<string, string | number>) => string
 

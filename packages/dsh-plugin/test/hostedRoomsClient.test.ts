@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hostedRoomState, type HostedRoom } from '../src/client/hostedRoomsState.js'
+import { hostedRoomState, type HostedRoom } from '@coworker/ui/node-admin'
 import { hostedRoomsLocale } from '../src/client/hostedRoomsLocale.js'
 
 const room: HostedRoom = {

@@ -1,7 +1,7 @@
 import { VoiceAudioOutput } from './audioOutput.js'
 import { VoiceCall, type CallError, type CallSnapshot } from './call.js'
 import { memberKey, type VoiceApi, type VoiceIdentity } from './protocol.js'
-import type { RoomView } from '../rooms/types.js'
+import type { RoomView } from '@coworker/ui/im'
 
 export interface ActiveVoiceSession {
   call: VoiceCall

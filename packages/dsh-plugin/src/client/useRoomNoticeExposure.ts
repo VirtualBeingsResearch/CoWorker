@@ -1,6 +1,5 @@
 import { useEffect, type RefObject } from 'react'
-import { isForeground } from './messageExposure.js'
-import type { RoomOutcome } from './rooms/types.js'
+import { isForeground, type RoomOutcome } from '@coworker/ui/im'
 
 export type AcknowledgeInbox = (ids: readonly string[], signal: AbortSignal) => Promise<RoomOutcome>
 

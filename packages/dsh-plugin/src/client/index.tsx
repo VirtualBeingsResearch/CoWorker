@@ -1,12 +1,7 @@
 import {
-  ChatComposer,
-  JumpToBottomButton,
   MasterDetailLayout,
   MasterDetailPane,
-  MessageBubble,
-  TimelineFeed,
   composerDocumentsEqual,
-  composerDocumentToText,
   emptyComposerDocument,
   isComposerDocumentEmpty,
   type ComposerDocument,
@@ -20,12 +15,10 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type FormEvent,
   type ReactNode,
 } from 'react'
 import { PortalProvider } from '@coworker/ui/portal'
 import '@coworker/ui/theme/dsh-host.css'
-import layout from './styles.module.css'
 import { voiceScope } from '@coworker/ui/voice'
 import { governanceScope, workbenchScope } from '@coworker/ui/node-admin'
 import en from '../../locale/en.json' with { type: 'json' }
@@ -53,17 +46,19 @@ import {
   useRoomDirectory,
   type RoomsPanelProps,
 } from './rooms/index.js'
-import { keyOf, type MigrationAttempt, type RoomAction, type RoomOutcome } from './rooms/types.js'
-import { projectInbox } from './inboxProjection.js'
+import { keyOf, type MigrationAttempt, type RoomAction, type RoomOutcome } from '@coworker/ui/im'
+import { projectInbox } from '@coworker/ui/im'
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './useRoomNoticeExposure.js'
 import { conversationLocale } from './conversationLocale.js'
 import {
   ConversationAvatar,
   ConversationList,
+  DirectConversation,
   RoomInfoPanel,
   SpaceAccessBanner,
   conversationLayoutScope,
   conversationListScope,
+  hostScope,
   roomsScope,
   type ConversationActions,
   type RoomShortcut,
@@ -87,12 +82,9 @@ import {
   canOpenRoomDm,
   projectRoomDmThreads,
   roomDmKey,
-  ROOM_DM_MAX_BYTES,
   type RoomDmMessage,
   type RoomDmScope,
-} from './roomDm.js'
-import { useMessageExposure } from './messageExposure.js'
-import { useStickyMessageScroll } from './useStickyMessageScroll.js'
+} from '@coworker/ui/im'
 import { VoiceCallBar, VoiceRoomRoster, type VoiceApi } from '@coworker/ui/voice'
 import { callRoomOf, maySpeakIn, VoiceSessions } from './voice/sessions.js'
 import { ConnectedVoiceRoom } from './voiceNetwork.js'
@@ -121,9 +113,6 @@ const voiceApiFor = (api: ImApi): VoiceApi => ({
   pollRoomVoice: (roomId, hostNodeId, cursor, signal) =>
     api.invoke('pollRoomVoice', { roomId, hostNodeId, cursor }, signal),
 })
-const MAX_MESSAGE_BYTES = 8 * 1024
-const MAX_MESSAGE_LENGTH = 8_000
-const encoder = new TextEncoder()
 
 export type Translate = (key: string, args?: Record<string, string | number>) => string
 type PageProps = { t: Translate }
@@ -168,8 +157,8 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
   const [portal, setPortal] = useState<HTMLDivElement | null>(null)
   const scopes =
     slot === 'main'
-      ? `${layout.scope} ${roomsScope} ${conversationLayoutScope} ${conversationListScope} ${voiceScope} ${workbenchScope} ${governanceScope}`
-      : layout.scope
+      ? `${hostScope} ${roomsScope} ${conversationLayoutScope} ${conversationListScope} ${voiceScope} ${workbenchScope} ${governanceScope}`
+      : hostScope
   return (
     <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>
       <style>{__COWORKER_UI_CSS__}</style>
@@ -301,6 +290,7 @@ export function apply(ctx: ClientContext): void {
                 sessions={voiceSessions}
                 openRoom={openRoom}
                 openConversations={openConversations}
+                t={t}
               />
             </CoworkerUi>
           )),
@@ -1088,7 +1078,7 @@ function ImWorkspace({
                   </div>
                 </div>
               </header>
-              <Conversation
+              <ConversationSource
                 key={selected.key}
                 nodeId={
                   selected.kind === 'room-dm' ? selected.scope.peerNodeId : selected.peer.nodeId
@@ -1186,6 +1176,7 @@ function ImWorkspace({
                   })()}
                   <RoomDetail
                     {...roomProps}
+                    newRoomId={() => crypto.randomUUID()}
                     room={row.room}
                     inbox={inbox}
                     migrationAttempt={migrationAttempts.get(row.key)}
@@ -1288,6 +1279,7 @@ function ImWorkspace({
                 ) : (
                   <CreateRoom
                     {...roomProps}
+                    newRoomId={() => crypto.randomUUID()}
                     open={openRoom}
                     reload={directory.refresh}
                     done={() => setSecondary('chat')}
@@ -1331,48 +1323,21 @@ function ImWorkspace({
   )
 }
 
-function Conversation({
+function ConversationSource({
   api,
   nodeId,
   actor,
-  authorName = actor,
   privateScope,
-  draft,
-  setDraft,
-  sending,
-  sendError,
-  send,
-  t,
-  locale,
-  refresh,
-  readVisible,
-  onRead,
-  onReceived,
+  ...rest
 }: {
   api: ImApi
   nodeId: string
   actor: string
-  authorName?: string
   privateScope?: RoomDmScope
-  draft: ComposerDocument
-  setDraft: (value: ComposerDocument) => void
-  sending: boolean
-  sendError: ErrorCode | undefined
-  send: (text: string) => Promise<HumanImMessage | undefined>
-  t: Translate
-  locale: string
-  refresh: number
-  readVisible: boolean
-  onRead: (id: string) => void
-  onReceived: (messages: readonly HumanImMessage[], historyKey: string) => void
-}) {
-  const scope = useOwnedSignal()
-  const inputHint = useId()
-  const historyKey = privateScope ? roomDmKey(privateScope) : dmKey(nodeId, actor)
-  const draftText = composerDocumentToText(draft)
-  const tooLong = privateScope
-    ? encoder.encode(draftText).length > ROOM_DM_MAX_BYTES
-    : draftText.length > MAX_MESSAGE_LENGTH || encoder.encode(draftText).length > MAX_MESSAGE_BYTES
+} & Omit<
+  Parameters<typeof DirectConversation>[0],
+  'nodeId' | 'actor' | 'privateScope' | 'load' | 'errorOf'
+>) {
   const { hostNodeId, roomId } = privateScope ?? {}
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -1383,196 +1348,14 @@ function Conversation({
     },
     [api, nodeId, actor, roomId, hostNodeId],
   )
-  const { data, setData, error, busy } = useRead(load, refresh, { poll: true, paused: sending })
-  useEffect(() => {
-    if (data) onReceived(data, historyKey)
-  }, [data, onReceived, historyKey])
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const signal = scope.current?.signal
-    if (!signal || sending || tooLong || !draftText.trim()) return
-    const sent = await send(draftText)
-    if (sent && !signal.aborted) {
-      setData((rows) => [
-        ...(rows ?? []).filter((row) => row.direction !== sent.direction || row.id !== sent.id),
-        sent,
-      ])
-    }
-  }
-
-  const isDenied = (code: ErrorCode | undefined) =>
-    code === 'dm_not_allowed' || code === 'forbidden'
-  if (privateScope && (isDenied(error) || isDenied(sendError))) {
-    return (
-      <p className="cwim-error" role="alert">
-        {t('rooms.dm.notAllowed')}
-      </p>
-    )
-  }
-  const roomDmError = (code: ErrorCode) => {
-    if (code === 'operation_pending') return t('rooms.dm.busy')
-    if (code === 'upstream_unreachable' || code === 'unavailable') return t('rooms.dm.unreachable')
-    return t('chat.sendFailed', { reason: t(`error.${code}`) })
-  }
-
   return (
-    <>
-      {error && (
-        <p className="cwim-error" role="alert">
-          {privateScope
-            ? t('rooms.dm.loadFailed')
-            : t('chat.refreshFailed', { reason: t(`error.${error}`) })}
-        </p>
-      )}
-      <Timeline
-        messages={data ?? []}
-        busy={busy}
-        failed={Boolean(error)}
-        {...{ actor: authorName, t, locale, readVisible, onRead }}
-      />
-      <ChatComposer
-        className="cwim-compose cwim-dm-compose"
-        surfaceClassName="cwim-composer-surface"
-        actionsClassName="cwim-composer-actions"
-        onSubmit={(event) => void submit(event)}
-        editor={{
-          value: draft,
-          maxLength: MAX_MESSAGE_LENGTH + 1,
-          readOnly: sending,
-          submitShortcut: 'enter',
-          'aria-label': t('chat.message'),
-          placeholder: t('chat.message'),
-          'aria-invalid': tooLong || sendError === 'invalid_message',
-          'aria-describedby': inputHint,
-          onChange: setDraft,
-        }}
-        send={{
-          disabled: sending || !draftText.trim() || tooLong,
-          children: t(sending ? 'chat.sending' : 'chat.send'),
-        }}
-      >
-        {tooLong && (
-          <p className="cwim-error" role="alert">
-            {t(privateScope ? 'rooms.dm.tooLong' : 'chat.tooLong')}
-          </p>
-        )}
-        {sendError && (
-          <p className="cwim-error" role="alert">
-            {privateScope
-              ? roomDmError(sendError)
-              : sendError === 'unavailable'
-                ? t('chat.sendUnconfirmed')
-                : t('chat.sendFailed', { reason: t(`error.${sendError}`) })}
-          </p>
-        )}
-        <p id={inputHint} className="cwim-muted cwim-composer-hint">
-          {t(privateScope ? 'rooms.dm.help' : 'chat.deliveryHelp')}
-        </p>
-      </ChatComposer>
-    </>
-  )
-}
-
-function Timeline({
-  messages,
-  busy,
-  failed,
-  actor,
-  t,
-  locale,
-  readVisible,
-  onRead,
-}: {
-  messages: HumanImMessage[]
-  busy: boolean
-  failed: boolean
-  actor: string
-  t: Translate
-  locale: string
-  readVisible: boolean
-  onRead: (id: string) => void
-}) {
-  const title = useId()
-  const { viewport, onScroll, atBottom, scrollToBottom } = useStickyMessageScroll(messages, {
-    threshold: 48,
-  })
-  useMessageExposure(
-    viewport,
-    '[data-cwi-received]',
-    JSON.stringify(messages.filter((row) => row.direction === 'inbound').map((row) => row.id)),
-    readVisible,
-    (target) => {
-      const id = target.dataset.cwiReceived
-      if (id) onRead(id)
-    },
-  )
-  const timestamp = useMemo(() => {
-    const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
-    try {
-      return new Intl.DateTimeFormat(locale, options)
-    } catch {
-      return new Intl.DateTimeFormat(undefined, options)
-    }
-  }, [locale])
-
-  return (
-    <div className="cwim-timeline">
-      <h3 id={title}>{t('chat.recent')}</h3>
-      <TimelineFeed
-        ref={viewport}
-        aria-labelledby={title}
-        aria-relevant="additions text"
-        tabIndex={0}
-        className="cwim-message-log"
-        onScroll={onScroll}
-      >
-        {messages.length ? (
-          <ol>
-            {messages.map((row) => (
-              <li
-                key={`${row.direction}:${row.id}`}
-                data-cwi-received={
-                  row.direction === 'inbound' && row.status === 'received' ? row.id : undefined
-                }
-                className={`cwim-message cwim-${row.direction}`}
-              >
-                <MessageBubble
-                  align={row.direction === 'outbound' ? 'end' : 'start'}
-                  surfaceClassName="cwim-bubble"
-                  header={
-                    <div className="cwim-message-byline">
-                      <strong>
-                        <bdi>{row.direction === 'outbound' ? t('chat.fromYou') : actor}</bdi>
-                      </strong>
-                      <time dateTime={row.timestamp}>
-                        {timestamp.format(Date.parse(row.timestamp))}
-                      </time>
-                    </div>
-                  }
-                  text={row.text}
-                  copyLabel={t('chat.copyMessage')}
-                  copiedLabel={t('chat.copied')}
-                  copyCodeLabel={t('chat.copyCode')}
-                  copiedCodeLabel={t('chat.copied')}
-                  footer={
-                    <span className={`cwim-message-status cwim-status-${row.status}`}>
-                      {t(`status.${row.status}`)}
-                    </span>
-                  }
-                />
-              </li>
-            ))}
-          </ol>
-        ) : (
-          !failed && (
-            <p className="cwim-muted cwim-timeline-empty">
-              {t(busy ? 'chat.loading' : 'chat.empty')}
-            </p>
-          )
-        )}
-      </TimelineFeed>
-      {!atBottom && <JumpToBottomButton label={t('chat.jumpToLatest')} onClick={scrollToBottom} />}
-    </div>
+    <DirectConversation
+      {...rest}
+      nodeId={nodeId}
+      actor={actor}
+      privateScope={privateScope}
+      load={load}
+      errorOf={errorCode}
+    />
   )
 }

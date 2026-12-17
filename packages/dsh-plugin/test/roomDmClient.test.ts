@@ -13,10 +13,10 @@ import {
   roomDmKey,
   type RoomDmMessage,
   type RoomDmRoom,
-} from '../src/client/roomDm.js'
+} from '@coworker/ui/im'
 import { roomEn, roomZh } from '../src/client/rooms/locales.js'
-import { memberProfile } from '../src/client/rooms/memberProfile.js'
-import type { ActorMember } from '../src/client/rooms/types.js'
+import { memberProfile } from '@coworker/ui/im'
+import type { ActorMember } from '@coworker/ui/im'
 
 const ownId = 'human@local'
 const scope = { roomId: 'room', hostNodeId: 'host-a', peerNodeId: 'sender', actorId: 'human' }

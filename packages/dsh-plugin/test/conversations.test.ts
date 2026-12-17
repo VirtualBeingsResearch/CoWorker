@@ -28,13 +28,8 @@ import {
   pruneDmHistory,
   type LocalRead,
 } from '../src/client/localRead.js'
-import {
-  roomDmKey,
-  type RoomDmMessage,
-  type RoomDmRoom,
-  type RoomDmScope,
-} from '../src/client/roomDm.js'
-import { keyOf, type InboxRow, type RoomMessage, type RoomView } from '../src/client/rooms/types.js'
+import { roomDmKey, type RoomDmMessage, type RoomDmRoom, type RoomDmScope } from '@coworker/ui/im'
+import { keyOf, type InboxRow, type RoomMessage, type RoomView } from '@coworker/ui/im'
 
 const peer = {
   nodeId: 'paired',

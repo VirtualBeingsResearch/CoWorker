@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { memberProfile, rosterMembers, rosterNames } from '../src/client/rooms/memberProfile.js'
-import type { ActorMember, RoomMessage, RoomView } from '../src/client/rooms/types.js'
+import { memberProfile, rosterMembers, rosterNames } from '@coworker/ui/im'
+import type { ActorMember, RoomMessage, RoomView } from '@coworker/ui/im'
 
 function member(actor: string, node_id: string, role: ActorMember['role'] = 'member'): ActorMember {
   return {

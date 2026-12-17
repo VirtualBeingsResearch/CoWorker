@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { projectInbox, rejectedMigration } from '../src/client/inboxProjection.js'
-import type { InboxRow, RoomInvite, RoomView } from '../src/client/rooms/types.js'
+import { projectInbox, rejectedMigration } from '@coworker/ui/im'
+import type { InboxRow, RoomInvite, RoomView } from '@coworker/ui/im'
 
 const room = (host: string, name = host): RoomView =>
   ({ host_node_id: host, room_id: 'shared', name }) as RoomView

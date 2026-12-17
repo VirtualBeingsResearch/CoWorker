@@ -5,7 +5,7 @@ import {
   type RoomDmMessage,
   type RoomDmPreviews,
   type RoomDmScope,
-} from './roomDm.js'
+} from '@coworker/ui/im'
 
 export type { HumanImIdentity, HumanImMessage, HumanImPeer }
 

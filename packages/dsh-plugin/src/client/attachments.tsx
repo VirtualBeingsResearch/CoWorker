@@ -1,6 +1,6 @@
 import { RoomAttachments as SharedRoomAttachments } from '@coworker/ui/im'
 import { MAX_ROOM_FILE_BYTES, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH } from '../wire.js'
-import type { RoomsPanelProps } from './rooms/types.js'
+import type { RoomsPanelProps } from '@coworker/ui/im'
 import type { Translate } from './index.js'
 
 export const uploadRoomAttachment: NonNullable<RoomsPanelProps['uploadAttachment']> = async ({

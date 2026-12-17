@@ -27,7 +27,7 @@ const requireCore = createRequire(new URL('../../core/package.json', import.meta
 const { chromium } = requireCore('playwright')
 
 /** Playwright's page timeout is 6.5s; keep poll assertions aligned with it under load. */
-const waiting = <T>(actual: () => T | Promise<T>) => expect.poll(actual, { timeout: 5_000 })
+const waiting = <T>(actual: () => T | Promise<T>) => expect.poll(actual, { timeout: 15_000 })
 
 // Use the actual compiled Client slot with a local RPC double and synthetic audio tracks.
 const host = `

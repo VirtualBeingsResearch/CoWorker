@@ -15,7 +15,9 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { RoomView } from '@virtualbeings/im-proto/node'
 import { DshPlatform, type PlatformSession, type VoiceCall } from '@coworker/platform-ui/dsh'
+import { VoiceCallBar } from '@coworker/ui/voice'
 import type { ImApi } from './api.js'
+import type { Translate } from './index.js'
 import { callShownAs } from './voice/column.js'
 import { maySpeakIn, type VoiceSessions } from './voice/sessions.js'
 
@@ -36,7 +38,7 @@ const ROOMS_MS = 6_000
 function useCall(
   sessions: VoiceSessions,
   api: ImApi,
-): { call: VoiceCall | null; leave: (() => void) | null } {
+): { call: VoiceCall | null; leave: (() => void) | null; roomUri: string | undefined } {
   const snapshot = useSyncExternalStore(sessions.subscribe, sessions.getSnapshot)
   const roomId = snapshot?.session.call.roomId
   const hostNodeId = snapshot?.session.call.hostNodeId
@@ -66,8 +68,14 @@ function useCall(
     // As the room allows: a call the person may no longer send in sends nothing.
     if (call && room) call.setSpeakPermission(maySpeakIn(room))
   }, [call, room])
-  if (!snapshot) return { call: null, leave: null }
-  return { call: callShownAs(snapshot, room?.name), leave: () => sessions.leave() }
+  if (!snapshot) return { call: null, leave: null, roomUri: undefined }
+  return {
+    call: callShownAs(snapshot, room?.name),
+    leave: () => sessions.leave(),
+    roomUri: room
+      ? `obj:im:${room.parent_space?.room_id ?? room.room_id}:${room.room_id}`
+      : undefined,
+  }
 }
 
 export interface PlatformPanelProps {
@@ -80,6 +88,7 @@ export interface PlatformPanelProps {
   openRoom: (uri: string) => void
   /** Opens the conversation panel: for every conversation that is no Space's, and for the node's own pages. */
   openConversations: () => void
+  t: Translate
 }
 
 export function PlatformPanel({
@@ -88,8 +97,9 @@ export function PlatformPanel({
   sessions,
   openRoom,
   openConversations,
+  t,
 }: PlatformPanelProps) {
-  const { call, leave } = useCall(sessions, api)
+  const { call, leave, roomUri } = useCall(sessions, api)
   return (
     <DshPlatform
       bootstrap={() => platformBootstrap(api)}
@@ -99,6 +109,17 @@ export function PlatformPanel({
       openNodeSettings={openConversations}
       call={call}
       onLeaveCall={leave ?? undefined}
+      callBar={
+        call ? (
+          <VoiceCallBar
+            sessions={sessions}
+            roomTitle={call.room}
+            canSpeak={call.controls?.mayShare ?? false}
+            openRoom={() => (roomUri ? openRoom(roomUri) : openConversations())}
+            t={t}
+          />
+        ) : undefined
+      }
     />
   )
 }

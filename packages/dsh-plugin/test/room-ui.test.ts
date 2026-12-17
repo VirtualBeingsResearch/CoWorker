@@ -1,9 +1,5 @@
 import { expect, it } from 'vitest'
-import {
-  deleteConfirmKey,
-  deleteLabelKey,
-  leaveConfirmKey,
-} from '../src/client/rooms/confirmKeys.js'
+import { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from '@coworker/ui/im'
 import { roomEn, roomZh } from '../src/client/rooms/locales.js'
 
 it('distinguishes the Space directory empty state from a tag preview with no matches', () => {
