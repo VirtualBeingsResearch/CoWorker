@@ -473,7 +473,7 @@ describe('a host with a public address', () => {
         expect(english.page.response.status).toBe(200)
         expect(html).toContain('<html lang="en">')
         expect(html).toContain('Sign in')
-        expect(html).toContain('no way to sign in yet')
+        expect(html).toContain('This host has not been initialized yet')
         // With no way in, nothing is offered.
         expect(html).not.toContain('<form')
         // And nothing on the page is kept, or framed, or loads anything from anywhere.

@@ -5,10 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import {
-  blocksFromMarkdown,
-  markdownOfBlock,
-} from '@coworker/platform-core/doc-blocks'
+import { blocksFromMarkdown, markdownOfBlock } from '@coworker/platform-core/doc-blocks'
 import { createPlatformDocSchema } from '@coworker/platform-core/doc-schema'
 import { blocksOf, type Block } from '../src/markdownBlocks.js'
 
@@ -80,9 +77,7 @@ describe('the two Markdown readers', () => {
     const page = blocksOf(markdown)
     const server = blocksFromMarkdown(markdown, schema)
     expect(server.map(kindOfCore)).toEqual(page.map((block) => block.t))
-    expect(server.map((node) => markdownOfBlock(node)).join('\n\n')).toBe(
-      canonicalOf(markdown),
-    )
+    expect(server.map((node) => markdownOfBlock(node)).join('\n\n')).toBe(canonicalOf(markdown))
     expect(page.map(textOfBlock).join('').replace(/\s+/g, '')).toBe(
       server
         .map((node) => node.textContent)

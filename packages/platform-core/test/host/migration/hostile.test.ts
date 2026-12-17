@@ -429,7 +429,7 @@ describe('a bundle a host is given', () => {
       // wrong with it, and nothing else.
       const honest = await b.call('POST', '/platform/v1/spaces/imports', {
         token,
-        body: new Blob([whole.bytes]).stream(),
+        body: new Blob([whole.bytes as unknown as BlobPart]).stream(),
         headers,
       })
       expect(honest.status, JSON.stringify(honest.body)).toBe(201)

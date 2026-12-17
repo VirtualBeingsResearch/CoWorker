@@ -707,81 +707,86 @@ export class DocService {
     for (const op of input.ops)
       if ('markdown' in op && Buffer.byteLength(op.markdown, 'utf8') > OP_MARKDOWN_MAX)
         throw PlatformError.invalid('ops', 'markdown_too_long')
-    return this.withDoc(docId, async (frame) => {
-      const suggestion_id = newSuggestionId()
-      const made = await this.settled(frame, () =>
-        patchBlocks(frame.yDoc, input.ops, {
-          mode,
-          authorId: actor.account_id,
-          suggestionId: suggestion_id,
-          createdAt: this.ctx.now().toISOString(),
-          linkedUri: input.linked_uri ?? null,
-        }),
-      )
-      // Read once everything not kept yet is kept: the version is the one this change is written on.
-      const record = await this.require(docId)
-      this.checkVersion(record, input.expected_version)
-      const version = await this.commit(actor, frame, record, made, {
-        // A decided suggestion is kept for good, to diff against.
-        milestone: mode === 'suggestion',
-        alongside: async (writtenAt) => {
-          if (mode === 'suggestion') await this.indexSuggestions(actor, record, made.doc, writtenAt)
-          await this.ctx.audit.record({
-            actor,
-            space_id: record.space_id,
-            action: 'doc.patch_blocks',
-            target_uri: docUri(record),
-            after: JSON.stringify({
+    return this.withDoc(
+      docId,
+      async (frame) => {
+        const suggestion_id = newSuggestionId()
+        const made = await this.settled(frame, () =>
+          patchBlocks(frame.yDoc, input.ops, {
+            mode,
+            authorId: actor.account_id,
+            suggestionId: suggestion_id,
+            createdAt: this.ctx.now().toISOString(),
+            linkedUri: input.linked_uri ?? null,
+          }),
+        )
+        // Read once everything not kept yet is kept: the version is the one this change is written on.
+        const record = await this.require(docId)
+        this.checkVersion(record, input.expected_version)
+        const version = await this.commit(actor, frame, record, made, {
+          // A decided suggestion is kept for good, to diff against.
+          milestone: mode === 'suggestion',
+          alongside: async (writtenAt) => {
+            if (mode === 'suggestion')
+              await this.indexSuggestions(actor, record, made.doc, writtenAt)
+            await this.ctx.audit.record({
+              actor,
+              space_id: record.space_id,
+              action: 'doc.patch_blocks',
+              target_uri: docUri(record),
+              after: JSON.stringify({
+                mode,
+                ops: input.ops.length,
+                block_ids: made.block_ids,
+                suggestion_id: mode === 'suggestion' ? suggestion_id : null,
+                version: record.version + 1,
+              }),
+            })
+            // What the words that were written name is linked to the document, and so is the object a suggestion is about.
+            const written = input.ops
+              .flatMap((op) => ('markdown' in op ? [op.markdown] : []))
+              .join('\n')
+            if (written)
+              await this.ctx.references.index({
+                space_id: record.space_id,
+                source_uri: docUri(record),
+                text: written,
+                relation: 'mentions',
+                created_by: actor.account_id,
+              })
+            if (input.linked_uri)
+              await this.ctx.references.index({
+                space_id: record.space_id,
+                source_uri: docUri(record),
+                text: input.linked_uri,
+                relation: 'implements',
+                created_by: actor.account_id,
+              })
+          },
+          told: {
+            event_type:
+              mode === 'suggestion'
+                ? PLATFORM_EVENT.DOC_SUGGESTION_CREATED
+                : PLATFORM_EVENT.DOC_UPDATED,
+            payload: (kept) => ({
+              doc_id: docId,
+              version: kept,
               mode,
-              ops: input.ops.length,
               block_ids: made.block_ids,
               suggestion_id: mode === 'suggestion' ? suggestion_id : null,
-              version: record.version + 1,
             }),
-          })
-          // What the words that were written name is linked to the document, and so is the object a suggestion is about.
-          const written = input.ops
-            .flatMap((op) => ('markdown' in op ? [op.markdown] : []))
-            .join('\n')
-          if (written)
-            await this.ctx.references.index({
-              space_id: record.space_id,
-              source_uri: docUri(record),
-              text: written,
-              relation: 'mentions',
-              created_by: actor.account_id,
-            })
-          if (input.linked_uri)
-            await this.ctx.references.index({
-              space_id: record.space_id,
-              source_uri: docUri(record),
-              text: input.linked_uri,
-              relation: 'implements',
-              created_by: actor.account_id,
-            })
-        },
-        told: {
-          event_type:
-            mode === 'suggestion'
-              ? PLATFORM_EVENT.DOC_SUGGESTION_CREATED
-              : PLATFORM_EVENT.DOC_UPDATED,
-          payload: (kept) => ({
-            doc_id: docId,
-            version: kept,
-            mode,
-            block_ids: made.block_ids,
-            suggestion_id: mode === 'suggestion' ? suggestion_id : null,
-          }),
-        },
-      })
-      if (version === null) return null
-      return {
-        doc_id: docId,
-        version,
-        block_ids: made.block_ids,
-        suggestion_id: mode === 'suggestion' ? suggestion_id : null,
-      }
-    }, true)
+          },
+        })
+        if (version === null) return null
+        return {
+          doc_id: docId,
+          version,
+          block_ids: made.block_ids,
+          suggestion_id: mode === 'suggestion' ? suggestion_id : null,
+        }
+      },
+      true,
+    )
   }
 
   /**

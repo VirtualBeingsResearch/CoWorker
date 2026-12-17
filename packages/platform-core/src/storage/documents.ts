@@ -407,9 +407,7 @@ export class SqlDocStore {
         DOCUMENTS.update(
           {
             version: state.version,
-            ...(state.schema_version === undefined
-              ? {}
-              : { schema_version: state.schema_version }),
+            ...(state.schema_version === undefined ? {} : { schema_version: state.schema_version }),
             plain_text_cache: state.plain_text_cache,
             search_tokens: state.search_tokens,
             updated_by: state.updated_by,

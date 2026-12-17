@@ -178,7 +178,11 @@ describe('the live connection', () => {
         return true
       })
       if (from < 0) return null
-      return state.tr.addMark(from, to, schema.marks.link!.create({ href: 'https://example.test/' })).doc
+      return state.tr.addMark(
+        from,
+        to,
+        schema.marks.link!.create({ href: 'https://example.test/' }),
+      ).doc
     })
     h.docs.changed(doc.doc_id, made.update!, actor(ADMIN))
     await h.docs.flush(doc.doc_id)

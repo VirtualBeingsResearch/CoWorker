@@ -179,7 +179,10 @@ export const file = (name: string, data: Uint8Array | string): Entry => ({
 export const packed = async (
   files: ReadonlyMap<string, Buffer>,
   order: readonly string[],
-): Promise<Buffer> => zstd(tarOf(order.map((name) => file(name, files.get(name)!))))
+): Promise<Uint8Array<ArrayBuffer>> =>
+  zstd(tarOf(order.map((name) => file(name, files.get(name)!)))) as unknown as Promise<
+    Uint8Array<ArrayBuffer>
+  >
 
 /**
  * The manifest of a bundle written again — by a key that is nobody's, saying

@@ -449,9 +449,7 @@ describe('an update that is only a suggestion', () => {
     words.insert(0, '建议新增的一段。', marks(SUGGESTION_INSERT, SUGGESTION))
     paragraph.insert(0, [words])
     expect(
-      allowed(yDoc, (copy) =>
-        copy.getXmlFragment(DOCUMENT_FRAGMENT).insert(2, [paragraph]),
-      ),
+      allowed(yDoc, (copy) => copy.getXmlFragment(DOCUMENT_FRAGMENT).insert(2, [paragraph])),
     ).toBeNull()
     // Withdrawing a proposal of one's own.
     const own = live()
@@ -569,9 +567,7 @@ describe('an update that is only a suggestion', () => {
     )
 
     const codeDoc = seedYDocFromProseMirror(
-      schema.node('doc', null, [
-        schema.node('codeBlock', { language: 'js' }, [schema.text('x')]),
-      ]),
+      schema.node('doc', null, [schema.node('codeBlock', { language: 'js' }, [schema.text('x')])]),
     )
     const relanguaged = changeDocument(codeDoc, ({ state }) => {
       const tr = state.tr

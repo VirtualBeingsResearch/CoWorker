@@ -929,11 +929,7 @@ async function commentOn(
 }
 
 /** A document's discussions, with the anchor as kept and where it falls in the document now. */
-async function docDiscussions(
-  scope: ActionScope,
-  actor: ActorContext,
-  target: ObjectUri,
-) {
+async function docDiscussions(scope: ActionScope, actor: ActorContext, target: ObjectUri) {
   const uri = formatCanonicalUri(target)
   const threads = await scope.kernel.threads.listThreads(actor, uri)
   return {
@@ -1513,8 +1509,7 @@ export function platformActions(): ActionCatalog {
       async (scope, actor, target, input) => {
         const body = text(input, 'text', 10_000)
         const asked = input['anchor']
-        if (asked === undefined || asked === null)
-          return commentOn(scope, actor, target, body)
+        if (asked === undefined || asked === null) return commentOn(scope, actor, target, body)
         if (!isRecord(asked)) throw PlatformError.invalid('anchor', 'not_an_object')
         const blockId = asked['block_id']
         if (typeof blockId !== 'string') throw PlatformError.invalid('anchor', 'not_a_block')

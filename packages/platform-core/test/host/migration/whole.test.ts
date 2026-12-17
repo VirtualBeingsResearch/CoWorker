@@ -160,7 +160,7 @@ const moved = async (from: StoreKind, to: StoreKind): Promise<void> => {
     const tokenB = await b.token(there)
     const staged = await b.call('POST', '/platform/v1/spaces/imports', {
       token: tokenB,
-      body: new Blob([first.bytes]).stream(),
+      body: new Blob([first.bytes as unknown as BlobPart]).stream(),
     })
     answered(staged, 201, 'the bundle was not taken in')
     expect(staged.body).toMatchObject({

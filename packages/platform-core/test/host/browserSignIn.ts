@@ -79,7 +79,7 @@ export async function begin(origin: string, web: WebClient = WEB_CLIENT): Promis
     config[client.customFetch] = async (url, init) => {
       const headers = new Headers(init?.headers)
       headers.set('Origin', clientAt.origin)
-      const response = await fetch(url, { ...init, headers })
+      const response = await fetch(url, { ...init, headers } as unknown as RequestInit)
       const allowed = response.headers.get('access-control-allow-origin')
       if (allowed !== clientAt.origin && allowed !== '*')
         throw new Error('The provider did not allow the browser origin')

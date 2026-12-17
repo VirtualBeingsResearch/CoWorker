@@ -80,13 +80,18 @@ export function mountWebClient(
     // A file a browser could open as a page of its own — a drawing, another
     // page — is handed over to be saved, and nothing in it runs here.
     const handed = handedOver(file, index)
-    return new Response(c.req.method === 'HEAD' ? null : bytes, {
-      status: 200,
-      headers: {
-        ...webHeaders({ bytes, type: asset.type }, handed ? SANDBOX_POLICY : policy, cache),
-        ...(handed ? handedOverHeaders(file) : {}),
+    return new Response(
+      c.req.method === 'HEAD'
+        ? null
+        : (bytes as unknown as ConstructorParameters<typeof Response>[0]),
+      {
+        status: 200,
+        headers: {
+          ...webHeaders({ bytes, type: asset.type }, handed ? SANDBOX_POLICY : policy, cache),
+          ...(handed ? handedOverHeaders(file) : {}),
+        },
       },
-    })
+    )
   }
 
   app.get('/', (c) => {

@@ -994,9 +994,9 @@ describe('renaming a document', () => {
       ).hits.map((hit) => hit.object_uri),
     ).toEqual([uri])
     expect(
-      (await h.kernel.search.search(READER_ACTOR, { space_id: SPACE, q: '刚输入的一句话' })).hits.map(
-        (hit) => hit.object_uri,
-      ),
+      (
+        await h.kernel.search.search(READER_ACTOR, { space_id: SPACE, q: '刚输入的一句话' })
+      ).hits.map((hit) => hit.object_uri),
     ).toEqual([uri])
   })
 })
@@ -1016,8 +1016,7 @@ describe('a document from before blocks carried ids', () => {
     await h.docs.flush(doc.doc_id)
     const before = (await h.docs.get(doc.doc_id))!
     expect(before.schema_version).toBe(1)
-    const updateCount = async () =>
-      (await h.kernel.repos.docs.updatesAfter(doc.doc_id, 0)).length
+    const updateCount = async () => (await h.kernel.repos.docs.updatesAfter(doc.doc_id, 0)).length
     const updates = await updateCount()
     // Reading the projection writes nothing.
     await h.module.projectObject(READER, uriOf(doc.doc_id), {})
@@ -1045,7 +1044,9 @@ describe('a document from before blocks carried ids', () => {
       ops: [{ op: 'delete', block_id: ruleId }],
     })
     expect(
-      blocksOf(await read(h, doc.doc_id)).some((block) => block.node.type.name === 'horizontalRule'),
+      blocksOf(await read(h, doc.doc_id)).some(
+        (block) => block.node.type.name === 'horizontalRule',
+      ),
     ).toBe(false)
   })
 })
@@ -1059,10 +1060,7 @@ describe('a suggestion of text only', () => {
     const ruleId = 'blk_01HZX0RULE00000000000000AB'
     const changed = changeDocument(yDoc, ({ state }) => {
       const tr = state.tr
-      tr.insert(
-        state.doc.content.size,
-        schema.nodes.horizontalRule!.create({ block_id: ruleId }),
-      )
+      tr.insert(state.doc.content.size, schema.nodes.horizontalRule!.create({ block_id: ruleId }))
       return tr.doc
     })
     h.docs.changed(doc.doc_id, changed.update!, actor(AGENT))

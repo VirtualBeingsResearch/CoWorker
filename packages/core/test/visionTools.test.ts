@@ -586,7 +586,7 @@ describe('downloading a video stops at the source size limit (T5)', () => {
     const clip = Buffer.alloc(1024, 3)
     const invoke = stubFetch(async () => {
       const isImage = String(vi.mocked(fetch).mock.calls.at(-1)![0]).endsWith('.png')
-      return new Response(isImage ? png : clip, {
+      return new Response((isImage ? png : clip) as unknown as BodyInit, {
         status: 200,
         headers: { 'content-type': isImage ? 'image/png' : 'video/mp4' },
       })

@@ -509,7 +509,7 @@ async function advertiseThroughProxy(
         if (response) return void res.writeHead(response).end()
         const upstream = await fetch(runtime.identity().endpoint, {
           method: 'POST',
-          body: raw,
+          body: raw as unknown as BodyInit,
           headers: {
             'x-im-node-id': from,
             'x-im-timestamp': String(req.headers['x-im-timestamp']),

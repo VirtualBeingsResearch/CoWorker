@@ -89,7 +89,7 @@ async function loadAsset(filePath: string): Promise<StaticAsset | null> {
 async function sendStaticFile(filePath: string, cacheControl: string): Promise<Response> {
   const asset = await loadAsset(filePath)
   if (!asset) return new Response('Not Found', { status: 404 })
-  return new Response(asset.bytes, {
+  return new Response(asset.bytes as unknown as ConstructorParameters<typeof Response>[0], {
     status: 200,
     headers: {
       'content-type': asset.contentType,

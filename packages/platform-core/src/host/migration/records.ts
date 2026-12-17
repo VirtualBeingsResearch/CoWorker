@@ -248,8 +248,7 @@ export function paramsOf(table: Table, carried: unknown): SqlParam[] {
   const out: SqlParam[] = []
   for (const column of table.columns) {
     const { name, type } = column
-    if (!Object.hasOwn(row, name))
-      throw new BundleFault('not_this_schema', { table: table.name })
+    if (!Object.hasOwn(row, name)) throw new BundleFault('not_this_schema', { table: table.name })
     const value = row[name]
     const where = { table: table.name, column: name }
     if (holdsDocument(column)) {

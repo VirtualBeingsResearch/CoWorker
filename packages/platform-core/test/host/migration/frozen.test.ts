@@ -58,7 +58,7 @@ const takenIn = async (
 ): Promise<Row> => {
   const staged = await host.call('POST', '/platform/v1/spaces/imports', {
     token,
-    body: new Blob([bytes]).stream(),
+    body: new Blob([bytes as unknown as BlobPart]).stream(),
     headers: { 'content-type': BUNDLE_MEDIA_TYPE },
   })
   expect(staged.status, JSON.stringify(staged.body)).toBe(201)

@@ -386,9 +386,7 @@ export function patchBlocks(
         if (suggested) {
           if (
             nodes.some(
-              (node) =>
-                isStructureBlock(node.type.name) ||
-                !node.textContent.trim(), // no words: not a text suggestion
+              (node) => isStructureBlock(node.type.name) || !node.textContent.trim(), // no words: not a text suggestion
             )
           )
             throw new PlatformError('invalid_params', {
@@ -467,9 +465,7 @@ export function patchBlocks(
  */
 const marksOf = (node: PMNode): unknown[] =>
   node.marks
-    .filter(
-      (mark) => mark.type.name !== SUGGESTION_INSERT && mark.type.name !== SUGGESTION_DELETE,
-    )
+    .filter((mark) => mark.type.name !== SUGGESTION_INSERT && mark.type.name !== SUGGESTION_DELETE)
     .map((mark) => ({
       name: mark.type.name,
       attrs: Object.fromEntries(
@@ -478,9 +474,7 @@ const marksOf = (node: PMNode): unknown[] =>
         ),
       ),
     }))
-    .sort((left, right) =>
-      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
-    )
+    .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
 
 function shapeOf(node: PMNode, policy: SuggestionPolicy): unknown {
   if (node.isText) return { text: node.text, marks: marksOf(node) }
@@ -497,8 +491,7 @@ function shapeOf(node: PMNode, policy: SuggestionPolicy): unknown {
         previous &&
         typeof previous === 'object' &&
         'text' in previous &&
-        JSON.stringify((previous as unknown as { marks: unknown }).marks) ===
-          JSON.stringify(marks)
+        JSON.stringify((previous as unknown as { marks: unknown }).marks) === JSON.stringify(marks)
       )
         (previous as { text: string }).text += child.text
       else content.push({ text: child.text, marks })
