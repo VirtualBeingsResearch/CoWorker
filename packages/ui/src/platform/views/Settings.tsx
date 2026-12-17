@@ -6,6 +6,7 @@
  * What is shown is what the host answers about the account that is asking.
  * Nothing here reaches another account's devices, tokens or logins.
  */
+import { pwClass } from '../classes.js'
 import { useState, type FormEvent } from 'react'
 import { useTr, type Translate } from '../../i18n.js'
 
@@ -64,14 +65,14 @@ export function Settings() {
   }
 
   return (
-    <div className="pw-page pw-page-wide" data-pw-page="settings">
+    <div className={pwClass('pw-page pw-page-wide')} data-pw-page="settings">
       <PageHead
         crumbs={[{ label: tr('platform.ui.nav.settings') }]}
         right={
           <>
             {accounts && accounts.all().length > 1 ? (
               <select
-                className="pw-select"
+                className={pwClass('pw-select')}
                 data-pw-settings-account
                 aria-label={tr('platform.ui.context.account')}
                 value={key}
@@ -87,7 +88,10 @@ export function Settings() {
                 ))}
               </select>
             ) : (
-              <span className="pw-account-chip" data-pw-account={view.account.account_id}>
+              <span
+                className={pwClass('pw-account-chip')}
+                data-pw-account={view.account.account_id}
+              >
                 <Avatar name={view.account.display_name} id={view.account.account_id} size={20} />
                 {view.account.handle}@{view.account.home_domain}
               </span>
@@ -99,7 +103,7 @@ export function Settings() {
               </Button>
             )}
             <select
-              className="pw-select"
+              className={pwClass('pw-select')}
               aria-label={tr('platform.ui.settings.language')}
               data-pw-locale
               value={locale}
@@ -112,22 +116,22 @@ export function Settings() {
         }
       />
       {adding && <AddAccount close={() => setAdding(false)} />}
-      <div className="pw-settings">
-        <div className="pw-settings-body" key={key}>
+      <div className={pwClass('pw-settings')}>
+        <div className={pwClass('pw-settings-body')} key={key}>
           {host.status === 'failed' && <Failure failure={host.failure} again={host.again} />}
           {again.status === 'failed' && <Failure failure={again.failure} again={again.again} />}
           {tab === 'profile' && (
             <>
-              <section className="pw-card-block" data-pw-settings="profile">
-                <div className="pw-profile" data-cw-profile>
+              <section className={pwClass('pw-card-block')} data-pw-settings="profile">
+                <div className={pwClass('pw-profile')} data-cw-profile>
                   <Avatar name={view.account.display_name} id={view.account.account_id} size={56} />
                   <div>
-                    <h2 className="pw-title pw-title-sm">{view.account.display_name}</h2>
-                    <p className="pw-muted">
+                    <h2 className={pwClass('pw-title pw-title-sm')}>{view.account.display_name}</h2>
+                    <p className={pwClass('pw-muted')}>
                       {view.account.handle} · {view.account.home_domain} ·{' '}
                       {view.account.home_platform_node_id ?? ''}
                     </p>
-                    <p className="pw-muted" data-pw-account-status>
+                    <p className={pwClass('pw-muted')} data-pw-account-status>
                       {view.account.status === 'active'
                         ? tr('platform.ui.settings.active')
                         : view.account.status}
@@ -137,22 +141,22 @@ export function Settings() {
               </section>
               {/* Every platform the page is connected on. One whose session ran out is signed in to again by itself; another platform is forgotten by itself. */}
               {accounts && (
-                <section className="pw-card-block" data-pw-settings="platforms">
-                  <div className="pw-form-row">
+                <section className={pwClass('pw-card-block')} data-pw-settings="platforms">
+                  <div className={pwClass('pw-form-row')}>
                     <h3>{tr('platform.ui.account.platforms')}</h3>
                     <Button size="sm" onClick={() => setAdding(true)}>
                       {tr('platform.ui.space.addAccount')}
                     </Button>
                   </div>
-                  <ul className="pw-people">
+                  <ul className={pwClass('pw-people')}>
                     {accounts.all().map((one) => (
-                      <li key={one.id} className="pw-person" data-pw-connected={one.id}>
-                        <span className="pw-person-name">
+                      <li key={one.id} className={pwClass('pw-person')} data-pw-connected={one.id}>
+                        <span className={pwClass('pw-person-name')}>
                           {one.me
                             ? `${one.me.account.handle}@${one.me.account.home_domain}`
                             : one.origin}
                         </span>
-                        <span className="pw-muted">
+                        <span className={pwClass('pw-muted')}>
                           {one.source === 'desktop' ? tr('platform.ui.account.local') : one.origin}
                         </span>
                         {one.state === 'expired' && (
@@ -191,23 +195,23 @@ export function Settings() {
                   </ul>
                 </section>
               )}
-              <section className="pw-card-block">
+              <section className={pwClass('pw-card-block')}>
                 <h3>{tr('platform.ui.settings.identities')}</h3>
                 {again.status === 'loading' && <Skeleton rows={2} />}
                 {view.identities.length === 0 && (
-                  <p className="pw-muted">{tr('platform.ui.settings.noIdentities')}</p>
+                  <p className={pwClass('pw-muted')}>{tr('platform.ui.settings.noIdentities')}</p>
                 )}
-                <ul className="pw-people">
+                <ul className={pwClass('pw-people')}>
                   {view.identities.map((identity: IdentityView) => (
                     <li
                       key={identity.identity_id}
-                      className="pw-person"
+                      className={pwClass('pw-person')}
                       data-pw-identity={identity.identity_id}
                     >
-                      <span className="pw-person-name">
+                      <span className={pwClass('pw-person-name')}>
                         {identity.verified_email ?? identity.subject}
                       </span>
-                      <span className="pw-muted">{identity.issuer}</span>
+                      <span className={pwClass('pw-muted')}>{identity.issuer}</span>
                       <Tag tone={identity.email_verified ? 'success' : 'warning'}>
                         {identity.email_verified
                           ? tr('platform.ui.settings.verified')
@@ -217,10 +221,10 @@ export function Settings() {
                   ))}
                 </ul>
               </section>
-              <section className="pw-card-block">
+              <section className={pwClass('pw-card-block')}>
                 <h3>{tr('platform.ui.settings.host')}</h3>
                 {kind && (
-                  <dl className="pw-facts">
+                  <dl className={pwClass('pw-facts')}>
                     <dt>{tr('platform.ui.settings.hostKind')}</dt>
                     <dd>{tr(`platform.ui.host.${kind.kind}`)}</dd>
                     <dt>{tr('platform.ui.settings.storage')}</dt>
@@ -245,7 +249,7 @@ export function Settings() {
             </>
           )}
           {tab === 'devices' && (
-            <section className="pw-card-block" data-pw-settings="devices">
+            <section className={pwClass('pw-card-block')} data-pw-settings="devices">
               <h3>{tr('platform.ui.settings.devices')}</h3>
               <Markdown text={tr('platform.ui.settings.devicesWhy')} bare />
               {again.status === 'loading' && <Skeleton rows={3} />}
@@ -253,7 +257,7 @@ export function Settings() {
                 <EmptyState message={tr('platform.ui.settings.noDevices')} />
               )}
               {view.devices.length > 0 && (
-                <table className="pw-table">
+                <table className={pwClass('pw-table')}>
                   <thead>
                     <tr>
                       <th>{tr('platform.ui.settings.deviceName')}</th>
@@ -267,10 +271,10 @@ export function Settings() {
                     {view.devices.map((device: DeviceView) => (
                       <tr key={device.device_id} data-pw-device={device.device_id}>
                         <td>{device.name ?? device.platform ?? device.device_id}</td>
-                        <td className="pw-muted" title={device.device_id}>
+                        <td className={pwClass('pw-muted')} title={device.device_id}>
                           {device.device_id.slice(0, 12)}…
                         </td>
-                        <td className="pw-muted">
+                        <td className={pwClass('pw-muted')}>
                           {agoOf(device.last_seen_at, Date.now(), agoWords(tr))}
                         </td>
                         <td>
@@ -300,7 +304,7 @@ export function Settings() {
           )}
           {tab === 'security' && (
             <>
-              <section className="pw-card-block" data-pw-settings="security">
+              <section className={pwClass('pw-card-block')} data-pw-settings="security">
                 <h3>{tr('platform.ui.settings.security')}</h3>
                 <Markdown
                   text={tr(
@@ -311,7 +315,7 @@ export function Settings() {
                   bare
                 />
                 {session && local && (
-                  <div className="pw-form-row">
+                  <div className={pwClass('pw-form-row')}>
                     <Button variant="danger" size="sm" data-pw-sign-out onClick={signOut}>
                       <OutMark /> {tr('platform.ui.settings.signOut')}
                     </Button>
@@ -335,7 +339,7 @@ export function Settings() {
           )}
           {tab === 'moves' && <Moves spaces={view.spaces} account={current} />}
           {failure && (
-            <p className="pw-error" role="alert">
+            <p className={pwClass('pw-error')} role="alert">
               {failure}
             </p>
           )}
@@ -374,25 +378,27 @@ function Moves({
   })
   const mine = spaces.filter((space) => space.role === 'owner')
   return (
-    <section className="pw-card-block" data-pw-settings="moves">
+    <section className={pwClass('pw-card-block')} data-pw-settings="moves">
       <h3>{tr('platform.ui.migration.title')}</h3>
       <Markdown text={tr('platform.ui.migration.what')} bare />
       {states.status === 'loading' && <Skeleton rows={3} />}
-      {mine.length === 0 && <p className="pw-muted">{tr('platform.ui.migration.none')}</p>}
-      <ul className="pw-notices">
+      {mine.length === 0 && (
+        <p className={pwClass('pw-muted')}>{tr('platform.ui.migration.none')}</p>
+      )}
+      <ul className={pwClass('pw-notices')}>
         {spaces.map((space) => {
           const state = states.status === 'ready' ? states.data[space.space_id] : undefined
           return (
-            <li key={space.space_id} className="pw-notice" data-pw-move={space.space_id}>
+            <li key={space.space_id} className={pwClass('pw-notice')} data-pw-move={space.space_id}>
               <Avatar name={space.name} id={space.space_id} />
-              <span className="pw-notice-body" data-cw-notice-body>
-                <span className="pw-notice-title">{space.name}</span>
-                <span className="pw-muted pw-notice-meta">
+              <span className={pwClass('pw-notice-body')} data-cw-notice-body>
+                <span className={pwClass('pw-notice-title')}>{space.name}</span>
+                <span className={pwClass('pw-muted pw-notice-meta')}>
                   {tr('platform.ui.trust.host', { domain: space.host_domain })} ·{' '}
                   {tr(`platform.ui.role.${space.role}`)}
                 </span>
               </span>
-              <span className="pw-notice-actions">
+              <span className={pwClass('pw-notice-actions')}>
                 <Tag
                   tone={
                     state?.state === 'gone'
@@ -488,11 +494,11 @@ function LocalPasswordCard({
   }
 
   return (
-    <section className="pw-card-block pw-card-framed" data-pw-settings="password">
-      <header className="pw-card-head">
+    <section className={pwClass('pw-card-block pw-card-framed')} data-pw-settings="password">
+      <header className={pwClass('pw-card-head')}>
         <div>
           <h3>{tr('platform.ui.settings.passwordTitle')}</h3>
-          <p className="pw-muted pw-small">
+          <p className={pwClass('pw-muted pw-small')}>
             {tr(
               hasPassword
                 ? 'platform.ui.settings.passwordHintChange'
@@ -508,14 +514,17 @@ function LocalPasswordCard({
           )}
         </Tag>
       </header>
-      <form className="pw-card-content pw-stack" onSubmit={(event) => void submit(event)}>
-        <div className="pw-password-grid">
+      <form
+        className={pwClass('pw-card-content pw-stack')}
+        onSubmit={(event) => void submit(event)}
+      >
+        <div className={pwClass('pw-password-grid')}>
           {hasPassword && (
             <Field label={tr('platform.ui.settings.passwordCurrent')}>
               {(a11y) => (
                 <input
                   {...a11y}
-                  className="pw-input"
+                  className={pwClass('pw-input')}
                   type="password"
                   autoComplete="current-password"
                   value={currentPassword}
@@ -529,7 +538,7 @@ function LocalPasswordCard({
             {(a11y) => (
               <input
                 {...a11y}
-                className="pw-input"
+                className={pwClass('pw-input')}
                 type="password"
                 autoComplete="new-password"
                 minLength={10}
@@ -544,7 +553,7 @@ function LocalPasswordCard({
             {(a11y) => (
               <input
                 {...a11y}
-                className="pw-input"
+                className={pwClass('pw-input')}
                 type="password"
                 autoComplete="new-password"
                 minLength={10}
@@ -555,15 +564,15 @@ function LocalPasswordCard({
               />
             )}
           </Field>
-          <div className="pw-grid-action">
+          <div className={pwClass('pw-grid-action')}>
             <Button type="submit" variant="primary" disabled={busy}>
               {tr('platform.ui.settings.passwordSave')}
             </Button>
           </div>
         </div>
-        {notice && <p className="pw-muted pw-small">{notice}</p>}
+        {notice && <p className={pwClass('pw-muted pw-small')}>{notice}</p>}
         {error && (
-          <p className="pw-error" role="alert">
+          <p className={pwClass('pw-error')} role="alert">
             {error}
           </p>
         )}
@@ -642,21 +651,21 @@ function HostInvitesCard({
   const invites = loaded.status === 'ready' ? loaded.data.invites : []
 
   return (
-    <section className="pw-card-block pw-card-framed" data-pw-settings="invites">
-      <header className="pw-card-head">
+    <section className={pwClass('pw-card-block pw-card-framed')} data-pw-settings="invites">
+      <header className={pwClass('pw-card-head')}>
         <div>
           <h3>{tr('platform.ui.settings.invitesTitle')}</h3>
-          <p className="pw-muted pw-small">{tr('platform.ui.settings.invitesHint')}</p>
+          <p className={pwClass('pw-muted pw-small')}>{tr('platform.ui.settings.invitesHint')}</p>
         </div>
         <Tag>{tr('platform.ui.settings.invitesAdminOnly')}</Tag>
       </header>
-      <div className="pw-card-content pw-stack">
-        <form className="pw-invite-grid" onSubmit={(event) => void create(event)}>
+      <div className={pwClass('pw-card-content pw-stack')}>
+        <form className={pwClass('pw-invite-grid')} onSubmit={(event) => void create(event)}>
           <Field label={tr('platform.ui.settings.inviteRole')}>
             {(a11y) => (
               <select
                 {...a11y}
-                className="pw-select"
+                className={pwClass('pw-select')}
                 value={hostRole}
                 onChange={(event) => setHostRole(event.target.value as 'member' | 'admin')}
               >
@@ -670,7 +679,7 @@ function HostInvitesCard({
               {(a11y) => (
                 <select
                   {...a11y}
-                  className="pw-select"
+                  className={pwClass('pw-select')}
                   value={spaceId}
                   onChange={(event) => setSpaceId(event.target.value)}
                 >
@@ -688,7 +697,7 @@ function HostInvitesCard({
             {(a11y) => (
               <input
                 {...a11y}
-                className="pw-input"
+                className={pwClass('pw-input')}
                 type="number"
                 min={1}
                 max={100}
@@ -701,27 +710,27 @@ function HostInvitesCard({
             {(a11y) => (
               <input
                 {...a11y}
-                className="pw-input"
+                className={pwClass('pw-input')}
                 maxLength={120}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
               />
             )}
           </Field>
-          <div className="pw-grid-action">
+          <div className={pwClass('pw-grid-action')}>
             <Button type="submit" variant="primary" disabled={busy} data-pw-create-invite>
               {tr('platform.ui.settings.inviteCreate')}
             </Button>
           </div>
         </form>
         {createdUrl && (
-          <div className="pw-invite-banner" data-pw-created-invite>
-            <div className="pw-invite-banner-copy">
-              <span className="pw-small pw-muted">
+          <div className={pwClass('pw-invite-banner')} data-pw-created-invite>
+            <div className={pwClass('pw-invite-banner-copy')}>
+              <span className={pwClass('pw-small pw-muted')}>
                 {tr('platform.ui.settings.inviteOnceNotice')}
               </span>
               <input
-                className="pw-input pw-invite-url"
+                className={pwClass('pw-input pw-invite-url')}
                 readOnly
                 value={createdUrl}
                 onFocus={(e) => e.target.select()}
@@ -733,16 +742,16 @@ function HostInvitesCard({
           </div>
         )}
         {error && (
-          <p className="pw-error" role="alert">
+          <p className={pwClass('pw-error')} role="alert">
             {error}
           </p>
         )}
         {loaded.status === 'loading' && <Skeleton rows={2} />}
         {loaded.status === 'ready' && invites.length === 0 && (
-          <p className="pw-muted pw-small">{tr('platform.ui.settings.inviteEmpty')}</p>
+          <p className={pwClass('pw-muted pw-small')}>{tr('platform.ui.settings.inviteEmpty')}</p>
         )}
         {invites.length > 0 && (
-          <ul className="pw-invite-list">
+          <ul className={pwClass('pw-invite-list')}>
             {invites.map((invite) => {
               const st = inviteState(tr, invite)
               const active =
@@ -752,10 +761,10 @@ function HostInvitesCard({
               return (
                 <li
                   key={invite.invite_id}
-                  className="pw-invite-row"
+                  className={pwClass('pw-invite-row')}
                   data-pw-invite={invite.invite_id}
                 >
-                  <div className="pw-invite-meta">
+                  <div className={pwClass('pw-invite-meta')}>
                     <Tag tone={invite.host_role === 'admin' ? 'accent' : 'neutral'}>
                       {tr(
                         invite.host_role === 'admin'
@@ -763,7 +772,7 @@ function HostInvitesCard({
                           : 'platform.ui.settings.inviteRoleMember',
                       )}
                     </Tag>
-                    <span className="pw-person-name">
+                    <span className={pwClass('pw-person-name')}>
                       {invite.note ||
                         tr(
                           invite.host_role === 'admin'
@@ -771,7 +780,7 @@ function HostInvitesCard({
                             : 'platform.ui.settings.inviteRoleMember',
                         )}
                     </span>
-                    <span className="pw-muted pw-small">
+                    <span className={pwClass('pw-muted pw-small')}>
                       {tr('platform.ui.settings.inviteUsage', {
                         used: String(invite.used_count),
                         max: String(invite.max_uses),

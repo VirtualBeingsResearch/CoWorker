@@ -41,17 +41,14 @@ export {
 } from './composerDocument.js'
 export {
   parseChatMarkdown,
-  safeChatHref,
   type ChatBlock,
   type ChatInline,
   type MessageMention,
   type ParseChatMarkdownOptions,
 } from './chatMarkdown.js'
-export {
-  ChatCodeBlock,
-  ChatMessageContent,
-  type ChatMessageContentProps,
-} from './ChatMessageContent.js'
+export { safeChatHref } from './chatHref.js'
+export { ChatMessageContent, type ChatMessageContentProps } from './ChatMessageContent.js'
+export { ChatCodeBlock } from './chatCodeBlock.js'
 export { MetricCard, StatGrid, TimelineFeed } from './Data.js'
 export { CodeEditorField } from './CodeEditorField.js'
 export { DataTable, type DataTableColumn } from './DataTable.js'

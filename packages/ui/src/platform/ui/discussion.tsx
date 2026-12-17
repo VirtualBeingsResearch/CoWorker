@@ -3,6 +3,7 @@
  * something with. The same piece is under a document and under a piece of
  * work, and everybody in it is shown the same way.
  */
+import { pwClass } from '../classes.js'
 import { useMemo, useState, type ReactNode } from 'react'
 import { agoOf } from '../models.js'
 import { useTr, type Translate } from '../../i18n.js'
@@ -39,20 +40,20 @@ export function Thread({
   if (said.length === 0) return null
   return (
     <li
-      className="pw-thread"
+      className={pwClass('pw-thread')}
       data-pw-thread={thread.thread.thread_id}
       data-pw-thread-status={thread.thread.status}
     >
       {anchor && (
-        <div className="pw-thread-anchor-row">
+        <div className={pwClass('pw-thread-anchor-row')}>
           {thread.passage?.status === 'orphaned' ? (
-            <span className="pw-thread-orphan" data-pw-thread-orphaned>
+            <span className={pwClass('pw-thread-orphan')} data-pw-thread-orphaned>
               {tr('platform.ui.discussion.orphaned')}
             </span>
           ) : (
             <button
               type="button"
-              className="pw-thread-anchor"
+              className={pwClass('pw-thread-anchor')}
               data-pw-thread-anchor
               onClick={() => onAnchor?.(thread)}
             >
@@ -60,23 +61,27 @@ export function Thread({
             </button>
           )}
           {thread.passage?.status === 'block_only' && anchor.quote_text && (
-            <span className="pw-muted">{tr('platform.ui.discussion.blockAnchor')}</span>
+            <span className={pwClass('pw-muted')}>{tr('platform.ui.discussion.blockAnchor')}</span>
           )}
         </div>
       )}
       {said.map((comment: CommentView) => (
         <article
           key={comment.comment_id}
-          className="pw-comment"
+          className={pwClass('pw-comment')}
           data-pw-comment={comment.comment_id}
         >
           <Avatar name={nameOf(comment.author_id)} id={comment.author_id} />
-          <div className="pw-comment-body">
-            <header className="pw-comment-head">
-              <span className="pw-comment-who" data-cw-comment-who>
+          <div className={pwClass('pw-comment-body')}>
+            <header className={pwClass('pw-comment-head')}>
+              <span className={pwClass('pw-comment-who')} data-cw-comment-who>
                 {nameOf(comment.author_id)}
               </span>
-              <time className="pw-muted" dateTime={comment.created_at} title={comment.created_at}>
+              <time
+                className={pwClass('pw-muted')}
+                dateTime={comment.created_at}
+                title={comment.created_at}
+              >
                 {agoOf(comment.created_at, Date.now(), agoWords(tr))}
               </time>
             </header>
@@ -133,19 +138,19 @@ export function Discussion({
       .finally(() => setBusy(false))
   }
   return (
-    <div className="pw-discussion" data-cw-discussion data-pw-discussion={uri}>
+    <div className={pwClass('pw-discussion')} data-cw-discussion data-pw-discussion={uri}>
       {threads.status === 'loading' && <Skeleton rows={2} />}
       {threads.status === 'failed' && <Failure failure={threads.failure} again={threads.again} />}
       {threads.status === 'ready' && said.length === 0 && (
         <EmptyState message={tr('platform.ui.discussion.empty')} />
       )}
-      <ul className="pw-threads">
+      <ul className={pwClass('pw-threads')}>
         {said.map((thread) => (
           <Thread key={thread.thread.thread_id} thread={thread} nameOf={name} onAnchor={onAnchor}>
             {resolve && thread.thread.status === 'open' && (
               <button
                 type="button"
-                className="pw-link-button"
+                className={pwClass('pw-link-button')}
                 onClick={() => void resolve(thread.thread.thread_id).catch(() => undefined)}
               >
                 {tr('platform.ui.discussion.resolve')}
@@ -156,7 +161,7 @@ export function Discussion({
       </ul>
       {say && (
         <form
-          className="pw-say"
+          className={pwClass('pw-say')}
           onSubmit={(event) => {
             event.preventDefault()
             send()
@@ -182,7 +187,7 @@ export function Discussion({
         </form>
       )}
       {failure && (
-        <p className="pw-error" role="alert">
+        <p className={pwClass('pw-error')} role="alert">
           {failure.message}
         </p>
       )}

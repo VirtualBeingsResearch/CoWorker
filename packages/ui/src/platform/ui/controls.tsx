@@ -1,3 +1,4 @@
+import { pwClass } from '../classes.js'
 import { useId, type ReactNode } from 'react'
 import { Button, EmptyState, IconButton, Modal } from '../../primitives/index.js'
 import { Alert, Close, Move, Retry } from '../../icons/index.js'
@@ -12,7 +13,7 @@ export function Failure({ failure, again }: { failure: PlatformFailure; again?: 
   const tr = useTr()
   if (failure.code === 'response_lost')
     return (
-      <p className="pw-error" role="alert">
+      <p className={pwClass('pw-error')} role="alert">
         {tr('platform.ui.context.unknown')}
       </p>
     )
@@ -29,7 +30,7 @@ export function Failure({ failure, again }: { failure: PlatformFailure; again?: 
   switch (failure.kind) {
     case 'offline':
       return (
-        <div className="pw-state pw-state-warn" role="alert">
+        <div className={pwClass('pw-state pw-state-warn')} role="alert">
           <Alert />
           <span>{tr('platform.ui.state.offline')}</span>
           {again && (
@@ -41,26 +42,26 @@ export function Failure({ failure, again }: { failure: PlatformFailure; again?: 
       )
     case 'auth':
       return (
-        <div className="pw-state" role="alert">
+        <div className={pwClass('pw-state')} role="alert">
           <span>{tr('platform.ui.state.signedOut')}</span>
         </div>
       )
     case 'forbidden':
       return (
-        <div className="pw-state" role="alert">
+        <div className={pwClass('pw-state')} role="alert">
           <span>{tr('platform.ui.state.forbidden')}</span>
         </div>
       )
     case 'missing':
       return (
-        <div className="pw-state" role="alert">
+        <div className={pwClass('pw-state')} role="alert">
           <span>{tr('platform.ui.state.missing')}</span>
         </div>
       )
     case 'moving': {
       const who = typeof failure.details['by'] === 'string' ? String(failure.details['by']) : null
       return (
-        <div className="pw-state pw-state-warn" role="status" data-pw-state="moving">
+        <div className={pwClass('pw-state pw-state-warn')} role="status" data-pw-state="moving">
           <Move />
           <span>{tr('platform.ui.state.moving', { who: who ?? '' })}</span>
         </div>
@@ -74,7 +75,7 @@ export function Failure({ failure, again }: { failure: PlatformFailure; again?: 
             (to as Record<string, unknown>)['domain'])
           : undefined
       return (
-        <div className="pw-state pw-state-warn" role="status" data-pw-state="gone">
+        <div className={pwClass('pw-state pw-state-warn')} role="status" data-pw-state="gone">
           <Move />
           <span>{tr('platform.ui.state.gone', { host: host ? String(host) : '' })}</span>
         </div>
@@ -82,7 +83,7 @@ export function Failure({ failure, again }: { failure: PlatformFailure; again?: 
     }
     case 'conflict':
       return (
-        <div className="pw-state pw-state-warn" role="alert">
+        <div className={pwClass('pw-state pw-state-warn')} role="alert">
           <Alert />
           <span>{tr('platform.ui.state.conflict')}</span>
           {again && (
@@ -94,17 +95,17 @@ export function Failure({ failure, again }: { failure: PlatformFailure; again?: 
       )
     case 'invalid':
       return (
-        <div className="pw-state pw-state-warn" role="alert">
+        <div className={pwClass('pw-state pw-state-warn')} role="alert">
           <Alert />
           <span>{failure.message || tr('platform.ui.state.invalid')}</span>
         </div>
       )
     default:
       return (
-        <div className="pw-state" role="alert">
+        <div className={pwClass('pw-state')} role="alert">
           <Alert />
           <span>{failure.message || tr('platform.ui.state.failed')}</span>
-          <span className="pw-muted">{failure.code}</span>
+          <span className={pwClass('pw-muted')}>{failure.code}</span>
           {again && (
             <Button size="sm" variant="ghost" onClick={again}>
               <Retry /> {tr('platform.ui.state.again')}
@@ -119,8 +120,8 @@ export function Failure({ failure, again }: { failure: PlatformFailure; again?: 
 export function TrustMark({ domain, encrypted }: { domain: string; encrypted?: boolean }) {
   const tr = useTr()
   return (
-    <span className="pw-trust" data-cw-trust title={tr('platform.ui.trust.title')}>
-      <span className="pw-trust-mark" data-cw-trust-mark aria-hidden="true">
+    <span className={pwClass('pw-trust')} data-cw-trust title={tr('platform.ui.trust.title')}>
+      <span className={pwClass('pw-trust-mark')} data-cw-trust-mark aria-hidden="true">
         {encrypted ? '✓' : '◌'}
       </span>
       {encrypted ? tr('platform.ui.trust.encrypted') : tr('platform.ui.trust.host', { domain })}
@@ -151,9 +152,9 @@ export function PlatformDialog({
       role="dialog"
       onDismiss={close}
       dismissOnBackdrop
-      className={wide ? 'pw-dialog pw-dialog-wide' : 'pw-dialog'}
+      className={pwClass(wide ? 'pw-dialog pw-dialog-wide' : 'pw-dialog')}
     >
-      <header className="pw-dialog-head">
+      <header className={pwClass('pw-dialog-head')}>
         <h2 id={label}>{title}</h2>
         <IconButton
           aria-label={tr('platform.ui.common.close')}
@@ -163,8 +164,8 @@ export function PlatformDialog({
           <Close />
         </IconButton>
       </header>
-      <div className="pw-dialog-body">{children}</div>
-      {footer ? <footer className="pw-dialog-foot">{footer}</footer> : null}
+      <div className={pwClass('pw-dialog-body')}>{children}</div>
+      {footer ? <footer className={pwClass('pw-dialog-foot')}>{footer}</footer> : null}
     </Modal>
   )
 }

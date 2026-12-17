@@ -2,6 +2,7 @@
  * What is asked for in front of everything else: who else may see or change a
  * thing, a new piece of work, and a change asked of somebody else to approve.
  */
+import { pwClass } from '../classes.js'
 import { useMemo, useState } from 'react'
 import { PlatformFailure } from '../failure.js'
 import { spaceUri } from '../uri.js'
@@ -33,7 +34,7 @@ export const NotDone = ({ failure }: { failure: PlatformFailure | Error | null }
   failure instanceof PlatformFailure && failure.code === 'response_lost' ? (
     <Failure failure={failure} />
   ) : failure ? (
-    <p className="pw-error" role="alert">
+    <p className={pwClass('pw-error')} role="alert">
       {failure instanceof Error ? failure.message : String(failure)}
     </p>
   ) : null
@@ -117,10 +118,10 @@ export function ShareDialog({ uri, close }: { uri: string; close: () => void }) 
         </>
       }
     >
-      <section className="pw-share-link">
-        <p className="pw-muted">{tr('platform.ui.share.link')}</p>
-        <div className="pw-share-row">
-          <code className="pw-share-address">
+      <section className={pwClass('pw-share-link')}>
+        <p className={pwClass('pw-muted')}>{tr('platform.ui.share.link')}</p>
+        <div className={pwClass('pw-share-row')}>
+          <code className={pwClass('pw-share-address')}>
             {typeof location !== 'undefined' ? location.href : uri}
           </code>
           <Button
@@ -135,16 +136,16 @@ export function ShareDialog({ uri, close }: { uri: string; close: () => void }) 
           </Button>
         </div>
       </section>
-      <section className="pw-share-list">
+      <section className={pwClass('pw-share-list')}>
         <h3>{tr('platform.ui.share.who')}</h3>
         {grants.status === 'loading' && <Spinner label={tr('platform.ui.common.loading')} />}
         {grants.status === 'failed' && <Failure failure={grants.failure} again={grants.again} />}
         {grants.status === 'ready' && mine.length === 0 && (
-          <p className="pw-muted">{tr('platform.ui.share.inherits')}</p>
+          <p className={pwClass('pw-muted')}>{tr('platform.ui.share.inherits')}</p>
         )}
         {mine.map((grant) => (
-          <div key={grant.grant_id} className="pw-share-grant">
-            <span className="pw-share-principal">
+          <div key={grant.grant_id} className={pwClass('pw-share-grant')}>
+            <span className={pwClass('pw-share-principal')}>
               {grant.principal_type === 'account' ? (
                 <>
                   <Avatar name={name(grant.principal_id)} id={grant.principal_id} size={20} />
@@ -164,7 +165,7 @@ export function ShareDialog({ uri, close }: { uri: string; close: () => void }) 
           </div>
         ))}
         <h3>{tr('platform.ui.share.add')}</h3>
-        <div className="pw-share-row">
+        <div className={pwClass('pw-share-row')}>
           <select
             value={who}
             onChange={(event) => setWho(event.target.value)}
@@ -192,7 +193,7 @@ export function ShareDialog({ uri, close }: { uri: string; close: () => void }) 
             {tr('platform.ui.common.addSimple')}
           </Button>
         </div>
-        <p className="pw-muted pw-small">{tr('platform.ui.share.legend')}</p>
+        <p className={pwClass('pw-muted pw-small')}>{tr('platform.ui.share.legend')}</p>
       </section>
       <NotDone failure={failure} />
     </PlatformDialog>
@@ -280,7 +281,7 @@ export function NewWorkItem({
           />
         )}
       </Field>
-      <div className="pw-form-row">
+      <div className={pwClass('pw-form-row')}>
         <Field label={tr('platform.ui.work.typeLabel')}>
           {(props) => (
             <select
@@ -449,14 +450,14 @@ export function NewProposal({
           </select>
         )}
       </Field>
-      <fieldset className="pw-field">
+      <fieldset className={pwClass('pw-field')}>
         <legend>{tr('platform.ui.proposal.reviewers')}</legend>
         {members.status === 'loading' && <Spinner label={tr('platform.ui.common.loading')} />}
         {allowed.length === 0 && members.status === 'ready' && (
-          <p className="pw-muted">{tr('platform.ui.proposal.noReviewers')}</p>
+          <p className={pwClass('pw-muted')}>{tr('platform.ui.proposal.noReviewers')}</p>
         )}
         {allowed.map((member) => (
-          <label key={member.account_id} className="pw-check" data-cw-check>
+          <label key={member.account_id} className={pwClass('pw-check')} data-cw-check>
             <input
               type="checkbox"
               checked={reviewers.includes(member.account_id)}

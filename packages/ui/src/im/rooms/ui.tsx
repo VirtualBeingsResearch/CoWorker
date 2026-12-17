@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { ConfirmAction, SettingsRow, SettingsSection } from '../../patterns/index.js'
 import { Checkbox } from '../../primitives/index.js'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
@@ -101,7 +102,7 @@ export function RoomSection({
   return card ? (
     <SettingsSection aria-labelledby={id}>{content}</SettingsSection>
   ) : (
-    <section className="cwr-section" aria-labelledby={id}>
+    <section className={roomClass('cwr-section')} aria-labelledby={id}>
       {content}
     </section>
   )
@@ -127,7 +128,7 @@ export function ChoiceChecklist({
   return (
     <fieldset disabled={disabled}>
       <legend>{label}</legend>
-      <div className="cwr-stack" style={{ maxBlockSize: '12rem', overflowY: 'auto' }}>
+      <div className={roomClass('cwr-stack')} style={{ maxBlockSize: '12rem', overflowY: 'auto' }}>
         {options.map((option) => (
           <Check
             key={option.value}
@@ -161,7 +162,7 @@ export function Check({
   disabled?: boolean
 }) {
   return (
-    <label className="cwr-check">
+    <label className={roomClass('cwr-check')}>
       <Checkbox
         checked={checked}
         onChange={(event) => change(event.currentTarget.checked)}

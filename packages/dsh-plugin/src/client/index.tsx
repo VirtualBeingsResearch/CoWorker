@@ -1,3 +1,4 @@
+import { roomClass } from '@coworker/ui/im'
 import {
   MasterDetailLayout,
   MasterDetailPane,
@@ -160,12 +161,12 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
       ? `${hostScope} ${roomsScope} ${conversationLayoutScope} ${conversationListScope} ${voiceScope} ${workbenchScope} ${governanceScope}`
       : hostScope
   return (
-    <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>
+    <div data-cw-theme="dsh" data-cw-slot={slot} className={roomClass(`cw-ui-root ${scopes}`)}>
       <style>{__COWORKER_UI_CSS__}</style>
       <PortalProvider container={portal}>
         <ToastProvider>{children}</ToastProvider>
       </PortalProvider>
-      <div ref={setPortal} className="cw-portal-root" />
+      <div ref={setPortal} className={roomClass('cw-portal-root')} />
     </div>
   )
 }
@@ -248,14 +249,14 @@ export function apply(ctx: ClientContext): void {
       }
     }
     return (
-      <div className="cwim cwim-bundle-settings">
-        <p className="cwim-muted">{translate('settings.description')}</p>
-        <div className="cwim-button-group">
+      <div className={roomClass('cwim cwim-bundle-settings')}>
+        <p className={roomClass('cwim-muted')}>{translate('settings.description')}</p>
+        <div className={roomClass('cwim-button-group')}>
           <Button onClick={() => open('pairing')}>{translate('nav.pairing')}</Button>
           <Button onClick={() => open('workbench')}>{translate('nav.workbench')}</Button>
         </div>
         {navigationFailed && (
-          <p className="cwim-error" role="alert">
+          <p className={roomClass('cwim-error')} role="alert">
             {translate('settings.navigationFailed')}
           </p>
         )}
@@ -435,11 +436,11 @@ function ImPage({
           openSpace={openSpace}
         />
       ) : (
-        <section className="cwim" aria-label={t('title')}>
-          <div className="cwim-page">
-            <header className="cwim-topbar">
+        <section className={roomClass('cwim')} aria-label={t('title')}>
+          <div className={roomClass('cwim-page')}>
+            <header className={roomClass('cwim-topbar')}>
               <h1>{t('conversations.title')}</h1>
-              <div className="cwi-actions" aria-label={t('conversations.tools')}>
+              <div className={roomClass('cwi-actions')} aria-label={t('conversations.tools')}>
                 {snapshot.error && (
                   <Button
                     onClick={() => setSecondary('chat')}
@@ -465,13 +466,13 @@ function ImPage({
               <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
             ) : snapshot.error ? (
               <>
-                <p className="cwim-error" role="alert">
+                <p className={roomClass('cwim-error')} role="alert">
                   {t('refreshFailed', { reason: t(`error.${snapshot.error}`) })}
                 </p>
                 <IdentityBackupPanel api={api} t={t} restore onRestored={reloadPeers} />
               </>
             ) : (
-              <p className="cwim-muted" role="status">
+              <p className={roomClass('cwim-muted')} role="status">
                 {t('loading')}
               </p>
             )}
@@ -955,7 +956,7 @@ function ImWorkspace({
   return (
     <MasterDetailLayout
       as="section"
-      className="cwim cwi-shell"
+      className={roomClass('cwim cwi-shell')}
       data-mobile-view={mobileView}
       data-has-call={showCallBar || undefined}
       data-info-open={infoRoom ? '' : undefined}
@@ -1000,22 +1001,22 @@ function ImWorkspace({
         notices={
           <>
             {snapshot.error && (
-              <p className="cwim-error" role="status">
+              <p className={roomClass('cwim-error')} role="status">
                 {t('refreshFailed', { reason: t(`error.${snapshot.error}`) })}
               </p>
             )}
             {directory.failed && (
-              <p className="cwim-error" role="status">
+              <p className={roomClass('cwim-error')} role="status">
                 {t('rooms.err.unreachable')}
               </p>
             )}
             {roomDmPreview.error && (
-              <p className="cwim-muted" role="status">
+              <p className={roomClass('cwim-muted')} role="status">
                 {t('rooms.dm.loadFailed')}
               </p>
             )}
             {preview.error && (
-              <p className="cwim-muted" role="status">
+              <p className={roomClass('cwim-muted')} role="status">
                 {t('conversations.previewFailed')}
               </p>
             )}
@@ -1023,13 +1024,13 @@ function ImWorkspace({
         }
         onRefresh={refreshAll}
       />
-      <MasterDetailPane className="cwi-main">
-        <div className="cwi-mobile-bar">
+      <MasterDetailPane className={roomClass('cwi-main')}>
+        <div className={roomClass('cwi-mobile-bar')}>
           <Button
             ref={backRef}
             variant="ghost"
             size="sm"
-            className="cwi-back"
+            className={roomClass('cwi-back')}
 
             onClick={() => {
               returningToList.current = true
@@ -1040,17 +1041,17 @@ function ImWorkspace({
             {t('conversations.back')}
           </Button>
         </div>
-        <div className="cwi-main-scroll" hidden={Boolean(pane)}>
+        <div className={roomClass('cwi-main-scroll')} hidden={Boolean(pane)}>
           {selected && !isRoomConversation(selected) ? (
-            <section className="cwi-direct" aria-label={selected.title}>
-              <header className="cwi-chat-header cwi-direct-header">
-                <div className="cwi-chat-heading">
+            <section className={roomClass('cwi-direct')} aria-label={selected.title}>
+              <header className={roomClass('cwi-chat-header cwi-direct-header')}>
+                <div className={roomClass('cwi-chat-heading')}>
                   <ConversationAvatar {...selected} />
-                  <div className="cwi-chat-identity">
+                  <div className={roomClass('cwi-chat-identity')}>
                     <h2 ref={directHeadingRef} tabIndex={-1}>
                       <bdi>{selected.title}</bdi>
                     </h2>
-                    <p className="cwim-muted">
+                    <p className={roomClass('cwim-muted')}>
                       {t(selected.kind === 'room-dm' ? 'rooms.dm.detail' : 'conversations.direct')}
                       {(selected.kind === 'room-dm' || selected.subtitle !== selected.title) && (
                         <>
@@ -1059,7 +1060,7 @@ function ImWorkspace({
                           {selected.kind === 'room-dm' ? (
                             <button
                               type="button"
-                              className="cwi-action cwi-room-dm-source"
+                              className={roomClass('cwi-action cwi-room-dm-source')}
                               aria-label={t('rooms.dm.back', { room: selected.subtitle })}
                               onClick={() => {
                                 const key = roomKey(keyOf(selected.room))
@@ -1103,7 +1104,7 @@ function ImWorkspace({
             !selected &&
             (directory.loading || privateChatUnavailable || selection ? (
               <div
-                className="cwi-placeholder cwim-muted"
+                className={roomClass('cwi-placeholder cwim-muted')}
                 role="status"
                 ref={privateChatUnavailable ? unavailablePrivateRef : undefined}
                 tabIndex={privateChatUnavailable ? -1 : undefined}
@@ -1117,8 +1118,16 @@ function ImWorkspace({
                 )}
               </div>
             ) : (
-              <section className="cwi-placeholder cwi-empty-state" aria-labelledby={emptyTitle}>
-                <svg className="cwi-empty-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+              <section
+                className={roomClass('cwi-placeholder cwi-empty-state')}
+                aria-labelledby={emptyTitle}
+              >
+                <svg
+                  className={roomClass('cwi-empty-mark')}
+                  viewBox="0 0 48 48"
+                  fill="none"
+                  aria-hidden="true"
+                >
                   <path
                     d="M24 6.5a16.5 16.5 0 0 0-9.1 30.3l-1.2 5.1 7.6-2.5c.9.2 1.8.3 2.7.3A16.6 16.6 0 1 0 24 6.5Z"
                     stroke="currentColor"
@@ -1133,7 +1142,10 @@ function ImWorkspace({
                   />
                 </svg>
                 <h2 id={emptyTitle}>{t('conversations.select')}</h2>
-                <nav className="cwi-empty-actions" aria-label={t('conversations.tools')}>
+                <nav
+                  className={roomClass('cwi-empty-actions')}
+                  aria-label={t('conversations.tools')}
+                >
                   <Button variant="primary" onClick={() => openFromEmpty('create')}>
                     {t('rooms.create')}
                   </Button>
@@ -1151,9 +1163,9 @@ function ImWorkspace({
             (row) =>
               isRoomConversation(row) && (
                 <div
-                  className={
-                    row.kind === 'group' || row.kind === 'channel' ? 'cwr cwr-chat-frame' : 'cwr'
-                  }
+                  className={roomClass(
+                    row.kind === 'group' || row.kind === 'channel' ? 'cwr cwr-chat-frame' : 'cwr',
+                  )}
                   key={row.key}
                   ref={keyOf(row.room) === exposedRoom ? roomNoticeSurface : undefined}
                   data-cwim-room-focus={row.kind === 'space' ? '' : undefined}
@@ -1211,9 +1223,14 @@ function ImWorkspace({
           )}
         </div>
         {pane && (
-          <div className="cwi-main-scroll" key={pane} ref={secondarySurface} tabIndex={-1}>
+          <div
+            className={roomClass('cwi-main-scroll')}
+            key={pane}
+            ref={secondarySurface}
+            tabIndex={-1}
+          >
             {pane === 'pairing' ? (
-              <div className="cwim-page">
+              <div className={roomClass('cwim-page')}>
                 <GovernanceSettings
                   nodeId={identity.nodeId}
                   actorId={identity.actorId}
@@ -1261,7 +1278,7 @@ function ImWorkspace({
             ) : pane === 'workbench' ? (
               <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
             ) : (
-              <div className="cwr cwr-stack">
+              <div className={roomClass('cwr cwr-stack')}>
                 {pane === 'inbox' ? (
                   <Inbox
                     entries={inboxProjection.entries}
@@ -1291,7 +1308,11 @@ function ImWorkspace({
         )}
       </MasterDetailPane>
       {infoRoom && (
-        <MasterDetailPane as="aside" className="cwi-info-pane" aria-label={t('rooms.info.title')}>
+        <MasterDetailPane
+          as="aside"
+          className={roomClass('cwi-info-pane')}
+          aria-label={t('rooms.info.title')}
+        >
           <RoomInfoPanel
             room={infoRoom}
             t={t}
@@ -1309,7 +1330,7 @@ function ImWorkspace({
         </MasterDetailPane>
       )}
       {activeVoiceRow?.kind === 'voice' && activeVoice && (
-        <div className="cwi-call-bar">
+        <div className={roomClass('cwi-call-bar')}>
           <VoiceCallBar
             sessions={voiceSessions}
             roomTitle={activeVoiceRow.title}

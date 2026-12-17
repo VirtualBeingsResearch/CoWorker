@@ -4,6 +4,7 @@
  * The shell supplies transport, drafts and the two heavy slots (voice and
  * attachments); nothing here reaches a host client or browser storage.
  */
+import { roomClass } from './classes.js'
 import { Button, HoverCard, Input, Select } from '../../primitives/index.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { MembersIcon, PinIcon, SearchIcon, TopicIcon } from '../../icons/index.js'
@@ -70,7 +71,7 @@ export function CreateRoom({
   return (
     <RoomSection title={t('rooms.create')}>
       <form
-        className="cwr-card cwr-stack"
+        className={roomClass('cwr-card cwr-stack')}
         onSubmit={(event) => {
           event.preventDefault()
           if (!name.trim()) return
@@ -99,7 +100,7 @@ export function CreateRoom({
             onChange={(event) => setName(event.currentTarget.value)}
           />
         </Label>
-        <div className="cwr-grid">
+        <div className={roomClass('cwr-grid')}>
           <Label title={t('rooms.kind')}>
             <Select
               value={kind}
@@ -123,7 +124,7 @@ export function CreateRoom({
             />
           </Label>
         </div>
-        <div className="cwr-row">
+        <div className={roomClass('cwr-row')}>
           <Button type="submit" variant="primary" disabled={op.pending || !name.trim()}>
             {t(op.pending ? 'rooms.working' : 'rooms.create')}
           </Button>
@@ -355,20 +356,20 @@ export function RoomDetail(props: DetailProps) {
   )
   return (
     <section
-      className={
+      className={roomClass(
         voiceRoom && !room.archived
           ? 'cwr-stack cwr-voice-room'
           : compactChat
             ? 'cwr-stack cwr-chat-room'
-            : 'cwr-stack'
-      }
+            : 'cwr-stack',
+      )}
       aria-labelledby={heading}
     >
       <header
-        className={chatPane ? 'cwr-chat-header cwi-chat-header' : 'cwr-room-header'}
+        className={roomClass(chatPane ? 'cwr-chat-header cwi-chat-header' : 'cwr-room-header')}
         ref={roomHeader}
       >
-        <div className="cwr-row cwr-header">
+        <div className={roomClass('cwr-row cwr-header')}>
           {compactChat && !chatPane && (
             <Button
               ref={backButton}
@@ -384,28 +385,33 @@ export function RoomDetail(props: DetailProps) {
               {t(room.kind === 'channel' ? 'rooms.chat.backToPosts' : 'rooms.chat.backToChat')}
             </Button>
           )}
-          <div className={chatPane ? 'cwi-chat-heading' : 'cwr-row cwr-room-title'}>
+          <div className={roomClass(chatPane ? 'cwi-chat-heading' : 'cwr-row cwr-room-title')}>
             {chatPane ? (
-              <div className="cwi-chat-identity">
-                <div className="cwr-chat-title-row">
-                  <span className="cwr-chat-glyph" aria-hidden="true">
+              <div className={roomClass('cwi-chat-identity')}>
+                <div className={roomClass('cwr-chat-title-row')}>
+                  <span className={roomClass('cwr-chat-glyph')} aria-hidden="true">
                     {room.kind === 'channel' ? '📢' : <TopicIcon />}
                   </span>
                   <h3 id={heading} ref={roomHeading} tabIndex={-1}>
                     <bdi title={title}>{title}</bdi>
                   </h3>
-                  <span className="cwr-kind-pill">{t(`rooms.kind.${room.kind}`)}</span>
+                  <span className={roomClass('cwr-kind-pill')}>{t(`rooms.kind.${room.kind}`)}</span>
                 </div>
-                <p className="cwim-muted cwr-chat-hostline">
+                <p className={roomClass('cwim-muted cwr-chat-hostline')}>
                   {t('rooms.host')}:{' '}
                   <HoverCard content={<bdi>{room.host_node_id}</bdi>}>
                     {(trigger) => (
-                      <Button {...trigger} variant="ghost" size="sm" className="cwr-host-preview">
+                      <Button
+                        {...trigger}
+                        variant="ghost"
+                        size="sm"
+                        className={roomClass('cwr-host-preview')}
+                      >
                         <bdi>{hostLabel}</bdi>
                       </Button>
                     )}
                   </HoverCard>
-                  <span className="cwr-chat-members">
+                  <span className={roomClass('cwr-chat-members')}>
                     <MembersIcon />
                     {t('rooms.members', { count: room.member_count })}
                   </span>
@@ -414,11 +420,11 @@ export function RoomDetail(props: DetailProps) {
             ) : (
               <>
                 <ConversationAvatar kind={room.kind} title={title} />
-                <div className="cwr-room-name">
+                <div className={roomClass('cwr-room-name')}>
                   <h3 id={heading} ref={roomHeading} tabIndex={-1}>
                     <bdi>{title}</bdi>
                   </h3>
-                  <p className="cwim-muted">
+                  <p className={roomClass('cwim-muted')}>
                     {t(`rooms.kind.${room.kind}`)}
                     <span aria-hidden="true"> · </span>
                     {t('rooms.yourRole', { role: t(`rooms.role.${room.role}`) })}
@@ -428,7 +434,7 @@ export function RoomDetail(props: DetailProps) {
             )}
           </div>
           {chatPane ? (
-            <div className="cwi-chat-actions">
+            <div className={roomClass('cwi-chat-actions')}>
               {unreadPrivate && showPrivate && (
                 <Button
                   type="button"
@@ -440,7 +446,11 @@ export function RoomDetail(props: DetailProps) {
                   }}
                 >
                   {t('rooms.dm.tab')}
-                  <span className="cwr-dm-unread" role="img" aria-label={t('rooms.dm.unread')} />
+                  <span
+                    className={roomClass('cwr-dm-unread')}
+                    role="img"
+                    aria-label={t('rooms.dm.unread')}
+                  />
                 </Button>
               )}
               <Button
@@ -448,7 +458,7 @@ export function RoomDetail(props: DetailProps) {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="cwr-icon-action"
+                className={roomClass('cwr-icon-action')}
                 aria-expanded={searchOpen}
                 aria-label={t('rooms.search.title')}
                 title={t('rooms.search.title')}
@@ -461,7 +471,7 @@ export function RoomDetail(props: DetailProps) {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="cwr-icon-action"
+                className={roomClass('cwr-icon-action')}
                 aria-expanded={infoOpen}
                 aria-label={t(
                   room.kind === 'channel' ? 'rooms.chat.channelDetails' : 'rooms.chat.details',
@@ -482,11 +492,16 @@ export function RoomDetail(props: DetailProps) {
           )}
         </div>
         {!chatPane && (
-          <p className="cwim-muted cwr-room-identity">
+          <p className={roomClass('cwim-muted cwr-room-identity')}>
             {t('rooms.host')}:{' '}
             <HoverCard content={<bdi>{room.host_node_id}</bdi>}>
               {(trigger) => (
-                <Button {...trigger} variant="ghost" size="sm" className="cwr-host-preview">
+                <Button
+                  {...trigger}
+                  variant="ghost"
+                  size="sm"
+                  className={roomClass('cwr-host-preview')}
+                >
                   <bdi>{hostLabel}</bdi>
                 </Button>
               )}
@@ -503,7 +518,7 @@ export function RoomDetail(props: DetailProps) {
             type="button"
             variant="ghost"
             size="sm"
-            className="cwr-chat-migrate"
+            className={roomClass('cwr-chat-migrate')}
             onClick={() => {
               setPane('manage')
               requestAnimationFrame(() => {
@@ -549,17 +564,17 @@ export function RoomDetail(props: DetailProps) {
                 }
               />
             ) : (
-              <p className="cwim-muted">{t('rooms.eviction.noHost')}</p>
+              <p className={roomClass('cwim-muted')}>{t('rooms.eviction.noHost')}</p>
             )}
           </div>
         )}
         {room.archived && (
-          <p className="cwim-muted" role="status">
+          <p className={roomClass('cwim-muted')} role="status">
             {t('rooms.eviction.archived')}
           </p>
         )}
         {!room.reachable && (
-          <p className="cwim-muted" role="status">
+          <p className={roomClass('cwim-muted')} role="status">
             {t('rooms.unreachable')}
           </p>
         )}
@@ -568,7 +583,7 @@ export function RoomDetail(props: DetailProps) {
             type="button"
             variant="ghost"
             size="sm"
-            className="cwr-chat-announcement"
+            className={roomClass('cwr-chat-announcement')}
             aria-label={`${t('rooms.settings.announcement')}: ${room.announcement.content}`}
             onClick={() => {
               setSearchOpen(false)
@@ -584,20 +599,25 @@ export function RoomDetail(props: DetailProps) {
           <aside
             ref={compactChat ? announcement : undefined}
             tabIndex={compactChat ? -1 : undefined}
-            className="cwr-card"
+            className={roomClass('cwr-card')}
           >
             <strong>{t('rooms.settings.announcement')}</strong>
-            <p className="cwr-text" dir="auto">
+            <p className={roomClass('cwr-text')} dir="auto">
               {room.announcement.content}
             </p>
           </aside>
         )}
         {shortcutDenied && (
-          <p className="cwim-muted" role="status">
+          <p className={roomClass('cwim-muted')} role="status">
             {t('rooms.err.forbidden')}
           </p>
         )}
-        <nav className="cwr-room-tabs" ref={roomTabs} hidden={chatPane} aria-labelledby={heading}>
+        <nav
+          className={roomClass('cwr-room-tabs')}
+          ref={roomTabs}
+          hidden={chatPane}
+          aria-labelledby={heading}
+        >
           {(compactChat || (voiceRoom && !room.archived)
             ? menu.filter((item) => item.pane !== 'main')
             : menu
@@ -616,7 +636,11 @@ export function RoomDetail(props: DetailProps) {
             >
               {item.label}
               {item.pane === 'private' && unreadPrivate && (
-                <span className="cwr-dm-unread" role="img" aria-label={t('rooms.dm.unread')} />
+                <span
+                  className={roomClass('cwr-dm-unread')}
+                  role="img"
+                  aria-label={t('rooms.dm.unread')}
+                />
               )}
             </Button>
           ))}
@@ -657,7 +681,10 @@ export function RoomDetail(props: DetailProps) {
         )
       ) : (
         <div
-          className={compactChat ? 'cwr-chat-slot' : voiceRoom ? 'cwr-voice-text-slot' : undefined}
+          className={roomClass(
+            compactChat ? 'cwr-chat-slot' : voiceRoom ? 'cwr-voice-text-slot' : undefined,
+          )}
+          data-cw-voice-text-slot={voiceRoom ? '' : undefined}
           ref={voiceRoom ? voiceTextRef : undefined}
           tabIndex={voiceRoom ? -1 : undefined}
           hidden={activePane !== 'main' || (voiceRoom && !room.archived && !voiceTextOpen)}
@@ -686,23 +713,23 @@ export function RoomDetail(props: DetailProps) {
         />
       )}
       {activePane === 'private' && (
-        <section className="cwr-stack" aria-labelledby={`${heading}-private`}>
+        <section className={roomClass('cwr-stack')} aria-labelledby={`${heading}-private`}>
           <h4 id={`${heading}-private`} ref={privateHeading} tabIndex={-1}>
             {t('rooms.dm.tab')}
           </h4>
           {props.privateChatsFailed && (
-            <p className="cwim-error" role="alert">
+            <p className={roomClass('cwim-error')} role="alert">
               {t('rooms.dm.loadFailed')}
             </p>
           )}
           {props.privateChats.length ? (
-            <ul className="cwr-list">
+            <ul className={roomClass('cwr-list')}>
               {props.privateChats.map((preview) => (
                 <li key={roomDmKey(preview)}>
                   <Button
                     type="button"
                     variant="ghost"
-                    className="cwr-nav-button"
+                    className={roomClass('cwr-nav-button')}
                     onClick={() =>
                       openPrivate({
                         roomId: preview.roomId,
@@ -712,7 +739,7 @@ export function RoomDetail(props: DetailProps) {
                       })
                     }
                   >
-                    <span className="cwr-row">
+                    <span className={roomClass('cwr-row')}>
                       <strong>
                         <bdi>{privateName(preview)}</bdi>
                       </strong>
@@ -721,14 +748,14 @@ export function RoomDetail(props: DetailProps) {
                       </small>
                       {props.hasUnreadPrivateChat(preview) && (
                         <span
-                          className="cwr-dm-unread"
+                          className={roomClass('cwr-dm-unread')}
                           role="img"
                           aria-label={t('rooms.dm.unread')}
                         />
                       )}
                       <time dateTime={preview.timestamp}>{props.format(preview.timestamp)}</time>
                     </span>
-                    <small className="cwr-dm-preview" dir="auto">
+                    <small className={roomClass('cwr-dm-preview')} dir="auto">
                       {preview.text}
                     </small>
                   </Button>
@@ -737,14 +764,14 @@ export function RoomDetail(props: DetailProps) {
             </ul>
           ) : (
             !props.privateChatsFailed && (
-              <div className="cwr-stack">
-                <p className="cwim-muted">
+              <div className={roomClass('cwr-stack')}>
+                <p className={roomClass('cwim-muted')}>
                   {t(props.privateChatsBusy ? 'rooms.dm.loading' : 'rooms.dm.empty')}
                 </p>
                 {!props.privateChatsBusy && (
                   <Button
                     type="button"
-                    className="cwr-dm-back"
+                    className={roomClass('cwr-dm-back')}
                     onClick={() => {
                       setPane('members')
                       requestAnimationFrame(() =>

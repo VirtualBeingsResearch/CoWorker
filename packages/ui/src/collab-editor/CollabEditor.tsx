@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import './editor.css'
 import portalCss from './portal.module.css'
 import { Editor, Extension, type Content } from '@tiptap/core'
 import { BubbleMenu } from '@tiptap/extension-bubble-menu'

@@ -3,6 +3,7 @@
  * read from the editor itself, so it follows every change as it is made;
  * choosing one scrolls to it, and the one at the top of the view is marked.
  */
+import { pwClass } from '../classes.js'
 import { useEffect, useRef, useState } from 'react'
 import { useTr } from '../../i18n.js'
 
@@ -18,7 +19,9 @@ function useDocOutline(): { headings: Heading[]; active: number } {
   const headingsRef = useRef<Heading[]>([])
 
   useEffect(() => {
-    const root = document.querySelector<HTMLElement>('.pw-page[data-pw-page="doc"] .ProseMirror')
+    const root = document.querySelector<HTMLElement>(
+      `.${pwClass('pw-page')}[data-pw-page="doc"] .ProseMirror`,
+    )
     if (!root) return
     const read = (): void => {
       const found: Heading[] = []
@@ -61,14 +64,22 @@ export function DocOutline() {
   const tr = useTr()
   const { headings, active } = useDocOutline()
   if (!headings.length)
-    return <p className="pw-muted pw-outline-empty">{tr('platform.ui.doc.outlineEmpty')}</p>
+    return (
+      <p className={pwClass('pw-muted pw-outline-empty')}>{tr('platform.ui.doc.outlineEmpty')}</p>
+    )
   return (
-    <nav className="pw-outline" aria-label={tr('platform.ui.doc.outline')} data-pw-outline-nav>
+    <nav
+      className={pwClass('pw-outline')}
+      aria-label={tr('platform.ui.doc.outline')}
+      data-pw-outline-nav
+    >
       {headings.map((heading, at) => (
         <button
           key={`${at}-${heading.text}`}
           type="button"
-          className={`pw-outline-item pw-outline-${heading.level}${at === active ? ' is-on' : ''}`}
+          className={pwClass(
+            `pw-outline-item pw-outline-${heading.level}${at === active ? ' is-on' : ''}`,
+          )}
           data-cw-outline-item
           aria-current={at === active ? 'location' : undefined}
           data-pw-outline-item={at}

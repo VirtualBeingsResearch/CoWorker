@@ -6,6 +6,7 @@
  * column is moved to a state of that column the workflow lets it go to; the
  * workflow is the project's, and nothing is moved that it does not allow.
  */
+import { pwClass } from '../classes.js'
 import { useMemo, useState, type DragEvent } from 'react'
 import { agoOf } from '../models.js'
 import { boardOf } from '../models.js'
@@ -119,11 +120,11 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
     if (held.length === 0) return <EmptyState message={tr('platform.ui.work.empty')} />
     if (layout === 'board')
       return (
-        <div className="pw-board" data-pw-layout="board">
+        <div className={pwClass('pw-board')} data-pw-layout="board">
           {columns.map((column) => (
             <section
               key={column.category}
-              className="pw-column-board"
+              className={pwClass('pw-column-board')}
               data-pw-column={column.category}
               aria-label={tr(`platform.ui.work.category.${column.category}`)}
               onDragOver={(event) => event.preventDefault()}
@@ -133,14 +134,14 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                 setDragging(null)
               }}
             >
-              <header className="pw-column-head">
+              <header className={pwClass('pw-column-head')}>
                 <span>
                   {tr(`platform.ui.work.category.${column.category}`)} ({column.items.length})
                 </span>
                 {can('work.create') && (
                   <button
                     type="button"
-                    className="pw-link-button"
+                    className={pwClass('pw-link-button')}
                     aria-label={tr('platform.ui.work.new')}
                     onClick={() => setAdding(true)}
                   >
@@ -148,12 +149,12 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                   </button>
                 )}
               </header>
-              <ul className="pw-cards-in-column">
+              <ul className={pwClass('pw-cards-in-column')}>
                 {column.items.map((item) => (
                   <li key={item.item_id}>
                     <button
                       type="button"
-                      className="pw-work-card"
+                      className={pwClass('pw-work-card')}
                       data-cw-work-card
                       data-pw-uri={item.uri}
                       data-pw-item={item.item_id}
@@ -166,21 +167,21 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                       onDragEnd={() => setDragging(null)}
                       onClick={() => follow(item.uri)}
                     >
-                      <span className="pw-work-card-top" data-cw-work-card-top>
+                      <span className={pwClass('pw-work-card-top')} data-cw-work-card-top>
                         <span
-                          className={`pw-priority pw-priority-${item.priority}`}
+                          className={pwClass(`pw-priority pw-priority-${item.priority}`)}
                           aria-hidden="true"
                         />
-                        <span className="pw-muted">{item.item_key}</span>
+                        <span className={pwClass('pw-muted')}>{item.item_key}</span>
                         <Tag tone="neutral">{priorityName(tr, item.priority)}</Tag>
                       </span>
-                      <span className="pw-work-card-title">{item.title}</span>
-                      <span className="pw-work-card-meta">
-                        <span className="pw-muted">
+                      <span className={pwClass('pw-work-card-title')}>{item.title}</span>
+                      <span className={pwClass('pw-work-card-meta')}>
+                        <span className={pwClass('pw-muted')}>
                           {stateName(tr, item.status_category)} ·{' '}
                           {agoOf(item.updated_at, Date.now(), agoWords(tr))}
                         </span>
-                        <span className="pw-faces">
+                        <span className={pwClass('pw-faces')}>
                           {item.assignee_ids.map((id) => (
                             <Avatar key={id} name={name(id)} id={id} size={20} />
                           ))}
@@ -200,7 +201,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
         : [...held].sort((a, b) => (a.item_key < b.item_key ? -1 : 1))
     if (layout === 'table')
       return (
-        <table className="pw-table" data-pw-layout="table">
+        <table className={pwClass('pw-table')} data-pw-layout="table">
           <thead>
             <tr>
               <th>{tr('platform.ui.work.key')}</th>
@@ -213,9 +214,13 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
           <tbody>
             {sorted.map((item) => (
               <tr key={item.item_id} data-pw-uri={item.uri}>
-                <td className="pw-muted">{item.item_key}</td>
+                <td className={pwClass('pw-muted')}>{item.item_key}</td>
                 <td>
-                  <button type="button" className="pw-link-button" onClick={() => follow(item.uri)}>
+                  <button
+                    type="button"
+                    className={pwClass('pw-link-button')}
+                    onClick={() => follow(item.uri)}
+                  >
                     {item.title}
                   </button>
                 </td>
@@ -228,28 +233,31 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
         </table>
       )
     return (
-      <ul className={`pw-rows pw-rows-${layout}`} data-pw-layout={layout}>
+      <ul className={pwClass(`pw-rows pw-rows-${layout}`)} data-pw-layout={layout}>
         {sorted.map((item) => (
           <li key={item.item_id}>
             <button
               type="button"
-              className="pw-row"
+              className={pwClass('pw-row')}
               data-pw-uri={item.uri}
               onClick={() => follow(item.uri)}
             >
-              <span className={`pw-priority pw-priority-${item.priority}`} aria-hidden="true" />
-              <span className="pw-muted pw-row-key" data-cw-row-key>
+              <span
+                className={pwClass(`pw-priority pw-priority-${item.priority}`)}
+                aria-hidden="true"
+              />
+              <span className={pwClass('pw-muted pw-row-key')} data-cw-row-key>
                 {item.item_key}
               </span>
-              <span className="pw-row-title">{item.title}</span>
+              <span className={pwClass('pw-row-title')}>{item.title}</span>
               <Tag tone="neutral">{stateCalled(tr, states, item.status)}</Tag>
-              <span className="pw-faces">
+              <span className={pwClass('pw-faces')}>
                 {item.assignee_ids.map((id) => (
                   <Avatar key={id} name={name(id)} id={id} size={20} />
                 ))}
               </span>
               {layout === 'timeline' && (
-                <span className="pw-muted pw-row-time">
+                <span className={pwClass('pw-muted pw-row-time')}>
                   <Clock /> {agoOf(item.updated_at, Date.now(), agoWords(tr))}
                 </span>
               )}
@@ -268,7 +276,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
     )
 
   return (
-    <div className="pw-page pw-page-wide" data-pw-page="board">
+    <div className={pwClass('pw-page pw-page-wide')} data-pw-page="board">
       <PageHead
         crumbs={[
           { label: space?.name ?? '', go: () => go({ view: 'overview', space_id: spaceId }) },
@@ -277,14 +285,18 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
         right={
           <>
             {cycle && (
-              <span className="pw-head-optional">
+              <span className={pwClass('pw-head-optional')}>
                 <Tag tone="accent">{cycle.name}</Tag>
               </span>
             )}
-            <span className="pw-head-host">
+            <span className={pwClass('pw-head-host')}>
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
-            <div className="pw-segmented" role="tablist" aria-label={tr('platform.ui.work.layout')}>
+            <div
+              className={pwClass('pw-segmented')}
+              role="tablist"
+              aria-label={tr('platform.ui.work.layout')}
+            >
               {LAYOUTS.map((one) => (
                 <button
                   key={one}
@@ -292,7 +304,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                   role="tab"
                   aria-selected={layout === one}
                   data-pw-layout-pick={one}
-                  className={`pw-segment${layout === one ? ' is-on' : ''}`}
+                  className={pwClass(`pw-segment${layout === one ? ' is-on' : ''}`)}
                   onClick={() => setLayout(one)}
                 >
                   {one === 'board' ? (
@@ -316,8 +328,8 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
           </>
         }
       />
-      <div className="pw-toolbar" data-cw-toolbar>
-        <label className="pw-check" data-cw-check>
+      <div className={pwClass('pw-toolbar')} data-cw-toolbar>
+        <label className={pwClass('pw-check')} data-cw-check>
           <input
             type="checkbox"
             checked={mine}
@@ -326,7 +338,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
           {tr('platform.ui.work.mine')}
         </label>
         <select
-          className="pw-select"
+          className={pwClass('pw-select')}
           aria-label={tr('platform.ui.work.statusLabel')}
           data-pw-status-filter
           value={status}
@@ -344,12 +356,12 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
           ))}
         </select>
         {views.status === 'ready' && views.data.views.length > 0 && (
-          <span className="pw-pills">
+          <span className={pwClass('pw-pills')}>
             {views.data.views.map((view) => (
               <button
                 key={view.view_id}
                 type="button"
-                className="pw-pill pw-pill-button"
+                className={pwClass('pw-pill pw-pill-button')}
                 data-pw-view={view.view_id}
                 onClick={() => apply(view)}
               >
@@ -360,7 +372,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
         )}
         {saving ? (
           <form
-            className="pw-form-row"
+            className={pwClass('pw-form-row')}
             onSubmit={(event) => {
               event.preventDefault()
               save()
@@ -381,7 +393,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
         ) : (
           <button
             type="button"
-            className="pw-link-button"
+            className={pwClass('pw-link-button')}
             data-pw-save-view
             onClick={() => setSaving(true)}
           >
@@ -390,7 +402,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
         )}
       </div>
       {failure && (
-        <p className="pw-error" role="alert">
+        <p className={pwClass('pw-error')} role="alert">
           {failure}
         </p>
       )}

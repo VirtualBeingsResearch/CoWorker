@@ -1,3 +1,4 @@
+import { pwClass } from '../classes.js'
 import { useState } from 'react'
 import type { PlatformApi } from '../adapter.js'
 import { failureOf, type PlatformFailure } from '../failure.js'
@@ -86,7 +87,7 @@ export function Decisions({
             suggestionId={action['suggestion_id']}
           />
         ) : (
-          <span key={index} className="pw-muted" data-pw-change-preview>
+          <span key={index} className={pwClass('pw-muted')} data-pw-change-preview>
             {action['type'] === 'work.transition' && typeof action['status'] === 'string'
               ? `${tr('platform.ui.proposal.moveTo')} → ${stateCalled(tr, [], action['status'])}`
               : [action['type'], action['suggestion_id']]

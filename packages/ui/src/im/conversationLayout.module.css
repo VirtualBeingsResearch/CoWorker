@@ -251,7 +251,6 @@
     justify-items: start;
   }
   :global(.cwi-main) {
-    container: cow-im-main / inline-size;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -334,9 +333,6 @@
     display: grid;
     gap: 16px;
     align-content: start;
-  }
-  :global(.cwi-info-scroll) > :global(.cwr-stack) {
-    margin-inline-end: 4px;
   }
   :global(.cwi-info-section) {
     display: grid;
@@ -422,22 +418,6 @@
     block-size: var(--cw-hairline-width);
     background: color-mix(in srgb, var(--cw-alias-text) 8%, transparent);
   }
-  :global(.cwi-info-footer) :global(.cwr-danger)[data-cw-button] {
-    justify-content: start;
-    gap: 10px;
-    min-block-size: 40px;
-    padding: 0 4px;
-    border: 0;
-    background: transparent;
-    color: var(--cw-alias-danger);
-    font-size: 14px;
-    line-height: 22px;
-  }
-  @media (hover: hover) {
-    :global(.cwi-info-footer) :global(.cwr-danger)[data-cw-button]:hover {
-      background: color-mix(in srgb, var(--cw-alias-danger) 8%, transparent);
-    }
-  }
   :global(.cwi-shell)[data-has-call] {
     grid-template-rows: minmax(0, 1fr) auto;
   }
@@ -451,9 +431,6 @@
     border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);
     background: var(--dsw-specific-sidebar-fill, var(--cw-alias-panel));
   }
-  :global(.cwi-main-scroll) > :global(.cwr)[hidden] {
-    display: none;
-  }
   :global(.cwi-mobile-bar) {
     display: none;
   }
@@ -465,47 +442,6 @@
   }
   :global(.cwi-main-scroll)[hidden] {
     display: none;
-  }
-  :global(.cwi-main-scroll) > :global(.cwr) {
-    padding: 14px clamp(12px, 3%, 24px) 18px;
-  }
-  :global(.cwi-main-scroll)
-    > :global(.cwr-chat-frame):not([hidden]):has(:global(.cwr-chat-slot):not([hidden])) {
-    display: flex;
-    flex-direction: column;
-    block-size: 100%;
-    min-block-size: 20rem;
-    padding-block-start: 0;
-  }
-  :global(.cwr-chat-room):has(> :global(.cwr-chat-slot):not([hidden])),
-  :global(.cwr-chat-slot):not([hidden]) {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 0;
-    min-block-size: 0;
-    min-inline-size: 0;
-  }
-  :global(.cwr-chat-slot) :global(.cwr-chat-log) {
-    min-block-size: 6rem;
-  }
-  @container cow-im-main (min-width: 640px) {
-    :global(.cwr-chat-slot) :global(.cwr-channel-split) {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-rows: minmax(0, 1fr);
-      gap: 12px;
-    }
-    :global(.cwr-chat-slot) :global(.cwr-channel-split) > :global(.cwr-chat-main) {
-      display: flex;
-    }
-    :global(.cwr-chat-slot) :global(.cwr-channel-split) > :global(.cwr-chat-thread) {
-      border-inline-start: var(--cw-hairline-width) solid var(--cw-alias-border);
-      padding-inline-start: 12px;
-    }
-  }
-  :global(.cwr-chat-header) {
-    display: grid;
-    gap: 6px;
   }
   :global(.cwi-chat-header) {
     flex: none;
@@ -548,36 +484,8 @@
     margin-inline-start: auto;
     min-inline-size: 0;
   }
-  :global(.cwr-chat-header) :global(.cwr-chat-migrate) {
-    justify-self: start;
-  }
-  :global(.cwr-chat-announcement) {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-inline-size: 0;
-    max-inline-size: 100%;
-    justify-self: start;
-    text-align: start;
-  }
-  :global(.cwr-chat-announcement) strong {
-    flex: none;
-  }
-  :global(.cwr-chat-announcement) bdi {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   :global(.cwi-main-scroll) > :global(.cwim-page) {
     padding: 14px clamp(12px, 3%, 24px) 22px;
-  }
-  :global(.cwi-main-scroll)
-    > :global(.cwr)
-    > :global(.cwr-stack)
-    > header:not(:global(.cwi-chat-header))
-    h3 {
-    font-size: 1.16em;
   }
   :global(.cwi-placeholder):global(.cwi-empty-state) {
     gap: 16px;
@@ -663,11 +571,6 @@
   :global(.cwi-direct) :global(.cwim-dm-compose) {
     flex: 0 0 auto;
   }
-  @container cow-im-main (max-width: 480px) {
-    :global(.cwr-chat-header) :global(.cwi-chat-actions) {
-      flex: 0 1 100%;
-    }
-  }
   @container cow-im (max-width: 660px) {
     :global(.cwi-list-pane),
     :global(.cwi-main) {
@@ -724,3 +627,5 @@
     }
   }
 }
+
+

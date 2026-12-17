@@ -8,6 +8,7 @@
  * closed. What was found is said and never drawn: a title is text, whoever
  * wrote it.
  */
+import { pwClass } from '../classes.js'
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { failureOf, type PlatformFailure } from '../failure.js'
 import { partsOf, shown, type Found, type Part } from '../search.js'
@@ -51,7 +52,7 @@ function Said({ parts }: { parts: Part[] }) {
     <>
       {parts.map((part, at) =>
         part.match ? (
-          <mark key={at} className="pw-palette-word" data-cw-palette-word>
+          <mark key={at} className={pwClass('pw-palette-word')} data-cw-palette-word>
             {part.text}
           </mark>
         ) : (
@@ -147,18 +148,18 @@ export function Palette({
       closeLabel={tr('platform.ui.common.close')}
       commands={[]}
       onDismiss={close}
-      className="pw-palette"
+      className={pwClass('pw-palette')}
       showHeader={false}
       query={typed}
       onQueryChange={setTyped}
       searchRef={field}
       searchIcon={<SearchMark />}
       searchExtra={
-        <kbd className="pw-kbd" data-cw-shortcut aria-hidden="true">
+        <kbd className={pwClass('pw-kbd')} data-cw-shortcut aria-hidden="true">
           ESC
         </kbd>
       }
-      searchRowClassName="pw-palette-ask"
+      searchRowClassName={pwClass('pw-palette-ask')}
       searchInputProps={{
         role: 'combobox',
         'aria-expanded': found.length > 0,
@@ -172,16 +173,16 @@ export function Palette({
       onSearchKeyDown={onKey}
       dialogProps={{ 'data-pw-search': true }}
     >
-      <div className="pw-palette-body" data-pw-search-body={reading.status}>
+      <div className={pwClass('pw-palette-body')} data-pw-search-body={reading.status}>
         {reading.status === 'idle' && (
-          <p className="pw-palette-note pw-muted">{tr('platform.ui.search.hint')}</p>
+          <p className={pwClass('pw-palette-note pw-muted')}>{tr('platform.ui.search.hint')}</p>
         )}
         {reading.status === 'asking' && <Skeleton rows={3} />}
         {reading.status === 'failed' && (
           <Failure failure={reading.failure} again={() => setAgain((count) => count + 1)} />
         )}
         {reading.status === 'ready' && found.length === 0 && (
-          <p className="pw-palette-note" role="status">
+          <p className={pwClass('pw-palette-note')} role="status">
             {tr('platform.ui.search.none', { q: asked })}
           </p>
         )}
@@ -198,17 +199,17 @@ export function Palette({
                   role="option"
                   id={optionOf(index)}
                   aria-selected={index === at}
-                  className={`pw-palette-hit${index === at ? ' is-marked' : ''}`}
+                  className={pwClass(`pw-palette-hit${index === at ? ' is-marked' : ''}`)}
                   data-pw-search-hit={one.hit.module}
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => setMarked(index)}
                   onClick={() => openFound(one)}
                 >
-                  <span className="pw-palette-hit-text">
-                    <span className="pw-palette-hit-title">
+                  <span className={pwClass('pw-palette-hit-text')}>
+                    <span className={pwClass('pw-palette-hit-title')}>
                       <Said parts={partsOf(one.hit.title, asked)} />
                     </span>
-                    <span className="pw-palette-hit-sub pw-muted">
+                    <span className={pwClass('pw-palette-hit-sub pw-muted')}>
                       {[one.space.name, whenOf(locale, one.hit.updated_at)]
                         .filter(Boolean)
                         .join(' · ')}

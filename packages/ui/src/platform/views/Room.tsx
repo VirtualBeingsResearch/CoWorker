@@ -13,6 +13,7 @@
  * given to it, by its address; where there is none, the page says where the
  * chat is.
  */
+import { pwClass } from '../classes.js'
 import {
   useCallback,
   useEffect,
@@ -250,23 +251,25 @@ export function Timeline({
   }, [stream.messages])
   if (stream.messages.length === 0)
     return (
-      <div className="pw-chat-scroll">
+      <div className={pwClass('pw-chat-scroll')}>
         <EmptyState message={tr('platform.ui.room.empty')} />
       </div>
     )
   // Whether anything was said before what is shown: the host answers the newest, and a chat may stand further back.
   const earlier = stream.messages[0]!.seq > 1
   return (
-    <div className="pw-chat-scroll">
+    <div className={pwClass('pw-chat-scroll')}>
       <div
-        className="pw-chat-timeline"
+        className={pwClass('pw-chat-timeline')}
         data-cw-chat-timeline
         role="log"
         aria-label={tr('platform.ui.room.messages')}
         ref={box}
         onScroll={scrolled}
       >
-        {earlier && <p className="pw-chat-note pw-muted">{tr('platform.ui.room.earlier')}</p>}
+        {earlier && (
+          <p className={pwClass('pw-chat-note pw-muted')}>{tr('platform.ui.room.earlier')}</p>
+        )}
         {stream.messages.map((message, at) => {
           const before = stream.messages[at - 1]
           const day = dayOf(message.at, locale)
@@ -277,20 +280,20 @@ export function Timeline({
             <div key={message.seq} data-pw-chat-seq={message.seq}>
               {actions?.(message)}
               {day && day !== (before ? dayOf(before.at, locale) : '') && (
-                <p className="pw-chat-day pw-muted">{day}</p>
+                <p className={pwClass('pw-chat-day pw-muted')}>{day}</p>
               )}
               {!goesOn(before, message) && (
-                <div className="pw-chat-who">
+                <div className={pwClass('pw-chat-who')}>
                   <Avatar name={named} id={message.actor_id} />
-                  <span className="pw-chat-name">{named}</span>
-                  {own && <span className="pw-muted">{tr('platform.ui.room.you')}</span>}
-                  <time className="pw-muted pw-small" dateTime={message.at}>
+                  <span className={pwClass('pw-chat-name')}>{named}</span>
+                  {own && <span className={pwClass('pw-muted')}>{tr('platform.ui.room.you')}</span>}
+                  <time className={pwClass('pw-muted pw-small')} dateTime={message.at}>
                     {timeOf(message.at, locale)}
                   </time>
                 </div>
               )}
               <p
-                className={`pw-chat-text${own ? ' pw-chat-mine' : ''}`}
+                className={pwClass(`pw-chat-text${own ? ' pw-chat-mine' : ''}`)}
                 data-pw-chat-message={message.message_id ?? message.seq}
                 data-pw-mine={own ? 'true' : undefined}
                 title={momentOf(message.at)}
@@ -298,7 +301,7 @@ export function Timeline({
                 {message.text}
               </p>
               {refs.length > 0 && renderCards && (
-                <div className="pw-chat-cards" data-pw-chat-cards>
+                <div className={pwClass('pw-chat-cards')} data-pw-chat-cards>
                   {renderCards(refs)}
                 </div>
               )}
@@ -309,7 +312,7 @@ export function Timeline({
       {away && (
         <button
           type="button"
-          className="pw-btn pw-btn-default pw-btn-sm pw-chat-new"
+          className={pwClass('pw-btn pw-btn-default pw-btn-sm pw-chat-new')}
           onClick={toEnd}
         >
           {tr('platform.ui.room.newMessages')}
@@ -366,7 +369,7 @@ function Composer({ say }: { say: (text: string) => Promise<void> }) {
         />
       )}
       <form
-        className="pw-say pw-chat-say"
+        className={pwClass('pw-say pw-chat-say')}
         data-cw-chat-say
         onSubmit={(event) => {
           event.preventDefault()
@@ -393,7 +396,7 @@ function Composer({ say }: { say: (text: string) => Promise<void> }) {
         >
           ＋ {tr('platform.ui.context.insert')}
         </Button>
-        <span className="pw-muted pw-small pw-sender">
+        <span className={pwClass('pw-muted pw-small pw-sender')}>
           {me.account.handle}@{me.account.home_domain} · {space?.host_domain}
         </span>
         <Button
@@ -406,7 +409,7 @@ function Composer({ say }: { say: (text: string) => Promise<void> }) {
           {tr('platform.ui.room.send')}
         </Button>
         {failure && (
-          <p className="pw-error" role="alert">
+          <p className={pwClass('pw-error')} role="alert">
             {uncertain
               ? tr('platform.ui.context.unknown')
               : failure.kind === 'offline'
@@ -472,7 +475,7 @@ export function Room({ uri }: { uri: string }) {
               backrefs: {
                 label: tr('platform.ui.context.related', { n: related.length }),
                 body: (
-                  <div className="pw-stack">
+                  <div className={pwClass('pw-stack')}>
                     <RoomLinks uris={related} loading={!graph && !linkError} />
                     {linkError && <Failure failure={linkError} again={links.again} />}
                   </div>
@@ -481,7 +484,7 @@ export function Room({ uri }: { uri: string }) {
               discussion: {
                 label: tr('platform.ui.context.roomInfo'),
                 body: (
-                  <dl className="pw-facts">
+                  <dl className={pwClass('pw-facts')}>
                     <dt>{tr('platform.ui.group.im')}</dt>
                     <dd>{details.name}</dd>
                     <dt>{tr('platform.ui.overview.host')}</dt>
@@ -508,7 +511,7 @@ export function Room({ uri }: { uri: string }) {
     if (sealed && known) openRoom?.(uri)
   }, [sealed, openRoom, uri, known])
   const page = (inside: ReactNode) => (
-    <div className="pw-page pw-page-chat" data-pw-page="room" data-pw-uri={uri}>
+    <div className={pwClass('pw-page pw-page-chat')} data-pw-page="room" data-pw-uri={uri}>
       {inside}
     </div>
   )
@@ -600,7 +603,7 @@ export function Room({ uri }: { uri: string }) {
         actions={(message) =>
           live &&
           !space?.moving && (
-            <div className="pw-message-actions">
+            <div className={pwClass('pw-message-actions')}>
               {projects.length > 0 && (
                 <Button size="sm" onClick={() => setPicked(message)}>
                   {tr('platform.ui.context.convert')}
@@ -632,7 +635,7 @@ export function Room({ uri }: { uri: string }) {
         (!space?.moving && room?.permissions?.includes('comment') ? (
           <Composer say={chat.say} />
         ) : (
-          <p className="pw-chat-note pw-muted">{tr('platform.ui.room.readOnly')}</p>
+          <p className={pwClass('pw-chat-note pw-muted')}>{tr('platform.ui.room.readOnly')}</p>
         ))}
     </>,
   )

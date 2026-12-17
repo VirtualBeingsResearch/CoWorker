@@ -5,7 +5,7 @@
  */
 import { parseUri } from './uri.js'
 import { parseCanonicalUri } from './canonicalUri.js'
-import { safeChatHref } from '../patterns/chatMarkdown.js'
+import { safeChatHref } from '../patterns/chatHref.js'
 import type {
   ChatMessageView,
   ChatPageView,

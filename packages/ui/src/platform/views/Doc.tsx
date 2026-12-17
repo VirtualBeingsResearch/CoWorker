@@ -10,6 +10,7 @@
  * document itself; every editor open on it, this one included, is given the
  * change.
  */
+import { pwClass } from '../classes.js'
 import { useMemo, useRef, useState } from 'react'
 import { blocksOf } from '../markdownBlocks.js'
 import { agoOf } from '../models.js'
@@ -179,7 +180,7 @@ export function Doc({
         backrefs: {
           label: tr('platform.ui.drawer.backrefs', { n: incoming.length }),
           body: (
-            <div className="pw-stack">
+            <div className={pwClass('pw-stack')}>
               <ObjectCards uris={incoming.map((edge) => edge.other_uri)} compact />
               {incoming.length === 0 && <EmptyState message={tr('platform.ui.doc.noBackrefs')} />}
             </div>
@@ -196,7 +197,7 @@ export function Doc({
 
   if (doc.status === 'failed') return <Failure failure={doc.failure} again={doc.again} />
   return (
-    <div className="pw-page" data-pw-page="doc" data-pw-uri={uri}>
+    <div className={pwClass('pw-page')} data-pw-page="doc" data-pw-uri={uri}>
       <PageHead
         crumbs={[
           { label: space?.name ?? '', go: () => go({ view: 'overview', space_id: spaceId }) },
@@ -206,15 +207,15 @@ export function Doc({
         right={
           <>
             {said && (
-              <span className="pw-head-optional">
+              <span className={pwClass('pw-head-optional')}>
                 <Tag tone="neutral">v{said.version}</Tag>
               </span>
             )}
-            <span className="pw-head-host">
+            <span className={pwClass('pw-head-host')}>
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
             {said && said.frontmatter.open_suggestions ? (
-              <span className="pw-head-optional">
+              <span className={pwClass('pw-head-optional')}>
                 <Tag tone="warning">
                   {tr('platform.ui.doc.openSuggestions', {
                     n: String(said.frontmatter.open_suggestions),
@@ -228,12 +229,12 @@ export function Doc({
           </>
         }
       />
-      <div className="pw-doc-toolbar" data-cw-doc-toolbar ref={setToolbarHost} />
-      <div className="pw-doc-body">
+      <div className={pwClass('pw-doc-toolbar')} data-cw-doc-toolbar ref={setToolbarHost} />
+      <div className={pwClass('pw-doc-body')}>
         {doc.status === 'loading' && <Skeleton rows={8} />}
         {said && (
           <>
-            <div className="pw-doc-head">
+            <div className={pwClass('pw-doc-head')}>
               {renderDocumentTitle?.({
                 title: said.frontmatter.title ?? '',
                 canRename: can('doc.rename'),
@@ -241,7 +242,7 @@ export function Doc({
                   client.run(uri, 'doc.rename', { title: next }).then(() => doc.again()),
                 enterBody: () => body.current?.focusStart(),
               })}
-              <p className="pw-doc-meta" data-pw-doc-meta>
+              <p className={pwClass('pw-doc-meta')} data-pw-doc-meta>
                 {said.frontmatter.updated_at && (
                   <span>
                     {tr('platform.ui.doc.updatedAt', {
@@ -251,7 +252,7 @@ export function Doc({
                 )}
                 {said.frontmatter.updated_by && (
                   <>
-                    <span className="pw-doc-meta-sep" aria-hidden="true">
+                    <span className={pwClass('pw-doc-meta-sep')} aria-hidden="true">
                       ·
                     </span>
                     <span>
@@ -261,9 +262,9 @@ export function Doc({
                   </>
                 )}
                 {(said.frontmatter.access_tags ?? []).length > 0 && (
-                  <span className="pw-doc-tags">
+                  <span className={pwClass('pw-doc-tags')}>
                     {(said.frontmatter.access_tags ?? []).map((tag) => (
-                      <span key={tag} className="pw-pill" data-pw-tag={tag}>
+                      <span key={tag} className={pwClass('pw-pill')} data-pw-tag={tag}>
                         #{tag}
                       </span>
                     ))}
@@ -272,13 +273,17 @@ export function Doc({
               </p>
             </div>
             {space?.moving?.state === 'leaving' && (
-              <div className="pw-banner pw-banner-warn" role="status" data-pw-state="moving">
+              <div
+                className={pwClass('pw-banner pw-banner-warn')}
+                role="status"
+                data-pw-state="moving"
+              >
                 {tr('platform.ui.state.movingDocument')}
               </div>
             )}
             {suggestMode && (
               <div
-                className="pw-banner pw-banner-warn pw-suggest-banner"
+                className={pwClass('pw-banner pw-banner-warn pw-suggest-banner')}
                 role="status"
                 data-pw-suggest-banner
               >
@@ -309,7 +314,7 @@ export function Doc({
                   {canEdit && (
                     <button
                       type="button"
-                      className="pw-editor-mode"
+                      className={pwClass('pw-editor-mode')}
                       data-pw-suggest-toggle
                       aria-pressed={manualSuggest}
                       onClick={() => setManualSuggest((before) => !before)}
@@ -323,7 +328,7 @@ export function Doc({
                   )}
                   <button
                     type="button"
-                    className="pw-editor-outline"
+                    className={pwClass('pw-editor-outline')}
                     data-pw-outline
                     onClick={() => showDrawer('outline')}
                   >
@@ -362,23 +367,26 @@ export function Doc({
               onOpenDiscussion: () => showDrawer('discussion'),
             })}
             {waiting.length > 0 && (
-              <section className="pw-section" aria-label={tr('platform.ui.suggestion.title')}>
-                <h2 className="pw-section-title">
+              <section
+                className={pwClass('pw-section')}
+                aria-label={tr('platform.ui.suggestion.title')}
+              >
+                <h2 className={pwClass('pw-section-title')}>
                   {tr('platform.ui.suggestion.open', { n: String(waiting.length) })}
                 </h2>
                 <Markdown text={cardsText(cards)} deciding={deciding} />
               </section>
             )}
             {outgoing.length > 0 && (
-              <section className="pw-section" aria-label={tr('platform.ui.doc.linked')}>
-                <h2 className="pw-section-title">{tr('platform.ui.doc.linked')}</h2>
+              <section className={pwClass('pw-section')} aria-label={tr('platform.ui.doc.linked')}>
+                <h2 className={pwClass('pw-section-title')}>{tr('platform.ui.doc.linked')}</h2>
                 <ObjectCards uris={outgoing.map((edge) => edge.other_uri)} />
               </section>
             )}
           </>
         )}
         {failure && (
-          <p className="pw-error" role="alert">
+          <p className={pwClass('pw-error')} role="alert">
             {failure}
           </p>
         )}

@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { Button, Checkbox, Input, Select } from '../../primitives/index.js'
 import { useEffect, useRef, useState } from 'react'
 import { rosterHidden, rosterMembers, rosterNames, type ProfileSource } from './memberProfile.js'
@@ -23,7 +24,7 @@ import {
 export function Tags({ tags, ids, t }: { tags: RoomTag[]; ids: string[]; t: RoomTranslate }) {
   const selected = tags.filter((tag) => ids.includes(tag.tag_id))
   return selected.length ? (
-    <ul className="cwr-tags">
+    <ul className={roomClass('cwr-tags')}>
       {selected.map((tag) => (
         <li key={tag.tag_id} title={tag.description}>
           <bdi>{tag.name}</bdi>
@@ -31,7 +32,7 @@ export function Tags({ tags, ids, t }: { tags: RoomTag[]; ids: string[]; t: Room
       ))}
     </ul>
   ) : (
-    <p className="cwim-muted">{t('rooms.space.noTags')}</p>
+    <p className={roomClass('cwim-muted')}>{t('rooms.space.noTags')}</p>
   )
 }
 
@@ -48,7 +49,7 @@ function TagSelect({
 }) {
   if (!tags.length) return null
   return (
-    <fieldset className="cwr-tag-select">
+    <fieldset className={roomClass('cwr-tag-select')}>
       <legend>{title}</legend>
       {tags.map((tag) => (
         <Check
@@ -89,9 +90,9 @@ export function SpaceOverview({
   const previewing = canPreview && preview !== null
   const children = room.visible_rooms.filter((child) => !previewing || matchesTags(child, preview))
   return (
-    <div className="cwr-stack">
+    <div className={roomClass('cwr-stack')}>
       {room.description && (
-        <p className="cwr-text" dir="auto">
+        <p className={roomClass('cwr-text')} dir="auto">
           {room.description}
         </p>
       )}
@@ -100,7 +101,7 @@ export function SpaceOverview({
       </RoomSection>
       <RoomSection title={t('rooms.space.rooms')}>
         {canPreview && (
-          <div className="cwr-card cwr-stack">
+          <div className={roomClass('cwr-card cwr-stack')}>
             {previewing && (
               <TagSelect
                 title={t('rooms.space.preview')}
@@ -111,32 +112,34 @@ export function SpaceOverview({
             )}
             <Button
               type="button"
-              className="cwr-start"
+              className={roomClass('cwr-start')}
               aria-expanded={previewing}
               onClick={() => setPreview(previewing ? null : [])}
             >
               {t(previewing ? 'rooms.space.previewOff' : 'rooms.space.preview')}
             </Button>
             {previewing && (
-              <p className="cwim-muted" role="status">
+              <p className={roomClass('cwim-muted')} role="status">
                 {t('rooms.space.previewCount', { count: children.length })}
               </p>
             )}
           </div>
         )}
         {children.length === 0 && (
-          <p className="cwim-muted">{t(previewing ? 'rooms.space.none' : 'rooms.space.noRooms')}</p>
+          <p className={roomClass('cwim-muted')}>
+            {t(previewing ? 'rooms.space.none' : 'rooms.space.noRooms')}
+          </p>
         )}
-        <ul className="cwr-list">
+        <ul className={roomClass('cwr-list')}>
           {children.map((child) => {
             const joined = rooms.some((entry) => keyOf(entry) === keyOf(child))
             return (
-              <li key={keyOf(child)} className="cwr-card">
-                <div className="cwr-row cwr-space-room-heading">
+              <li key={keyOf(child)} className={roomClass('cwr-card')}>
+                <div className={roomClass('cwr-row cwr-space-room-heading')}>
                   <strong>
                     <bdi>{child.name}</bdi>
                   </strong>
-                  <span className="cwim-muted">{t(`rooms.kind.${child.kind}`)}</span>
+                  <span className={roomClass('cwim-muted')}>{t(`rooms.kind.${child.kind}`)}</span>
                   {joined && !previewing && (
                     <Button
                       type="button"
@@ -148,7 +151,7 @@ export function SpaceOverview({
                   )}
                 </div>
                 {!joined && !previewing && (
-                  <p className="cwim-muted">
+                  <p className={roomClass('cwim-muted')}>
                     {t(
                       child.host_node_id === room.host_node_id
                         ? 'rooms.space.syncLocalChild'
@@ -166,7 +169,7 @@ export function SpaceOverview({
             )
           })}
         </ul>
-        <p className="cwim-muted">{t('rooms.space.tagVisibility')}</p>
+        <p className={roomClass('cwim-muted')}>{t('rooms.space.tagVisibility')}</p>
         {canManage && !previewing && (
           <>
             <ChildForm
@@ -212,7 +215,7 @@ function ChildAccess({
     <details>
       <summary>{t('rooms.space.access')}</summary>
       <form
-        className="cwr-stack"
+        className={roomClass('cwr-stack')}
         onSubmit={async (event) => {
           event.preventDefault()
           if (pending || !draft) return
@@ -232,7 +235,7 @@ function ChildAccess({
           }
         }}
       >
-        <fieldset className="cwr-stack" disabled={pending}>
+        <fieldset className={roomClass('cwr-stack')} disabled={pending}>
           <legend>{t('rooms.space.access')}</legend>
           <TagSelect
             title={t('rooms.space.manageTags')}
@@ -251,8 +254,8 @@ function ChildAccess({
               setFeedback(undefined)
             }}
           />
-          {!ids.length && <p className="cwim-muted">{t('rooms.space.everyone')}</p>}
-          <Button className="cwr-start" type="submit" disabled={!draft}>
+          {!ids.length && <p className={roomClass('cwim-muted')}>{t('rooms.space.everyone')}</p>}
+          <Button className={roomClass('cwr-start')} type="submit" disabled={!draft}>
             {t(pending ? 'rooms.working' : 'rooms.save')}
           </Button>
         </fieldset>
@@ -315,10 +318,10 @@ function ChildForm({
   const selected = attachable.find((entry) => keyOf(entry) === existing)
   if (!canCreate && !attachable.length) return null
   return (
-    <details className="cwr-card">
+    <details className={roomClass('cwr-card')}>
       <summary>{t(canCreate ? 'rooms.space.createChild' : 'rooms.space.attachChild')}</summary>
       <form
-        className="cwr-stack"
+        className={roomClass('cwr-stack')}
         onSubmit={(event) => {
           event.preventDefault()
           if (!selected && (!canCreate || !name.trim() || existing)) return
@@ -356,7 +359,7 @@ function ChildForm({
           </Label>
         )}
         {canCreate && !existing && (
-          <div className="cwr-grid">
+          <div className={roomClass('cwr-grid')}>
             <Label title={t('rooms.name')}>
               <Input
                 value={name}
@@ -407,10 +410,10 @@ function ExternalChildForm({
   const [match, setMatch] = useState<'any' | 'all'>('any')
   const [pending, setPending] = useState(false)
   return (
-    <details className="cwr-card">
+    <details className={roomClass('cwr-card')}>
       <summary>{t('rooms.management.attachExternal')}</summary>
       <form
-        className="cwr-stack"
+        className={roomClass('cwr-stack')}
         onSubmit={async (event) => {
           event.preventDefault()
           if (pending) return
@@ -441,7 +444,7 @@ function ExternalChildForm({
           }
         }}
       >
-        <div className="cwr-grid">
+        <div className={roomClass('cwr-grid')}>
           <Label title={t('rooms.management.childId')}>
             <Input name="room" required maxLength={160} spellCheck={false} readOnly={pending} />
           </Label>
@@ -462,7 +465,7 @@ function ExternalChildForm({
             />
           </Label>
         </div>
-        <div className="cwr-grid">
+        <div className={roomClass('cwr-grid')}>
           <Label title={t('rooms.name')}>
             <Input name="name" required maxLength={120} readOnly={pending} />
           </Label>
@@ -505,10 +508,10 @@ function TagForm({
   const [color, setColor] = useState(tag?.color ?? '')
   const [description, setDescription] = useState(tag?.description ?? '')
   return (
-    <details className="cwr-card">
+    <details className={roomClass('cwr-card')}>
       <summary>{tag ? <bdi>{tag.name}</bdi> : t('rooms.space.tagCreate')}</summary>
       <form
-        className="cwr-stack"
+        className={roomClass('cwr-stack')}
         onSubmit={(event) => {
           event.preventDefault()
           if (!name.trim()) return
@@ -527,7 +530,7 @@ function TagForm({
         }}
       >
         {tag && (
-          <p className="cwim-muted">
+          <p className={roomClass('cwim-muted')}>
             {t('rooms.space.tagUsage', {
               members: room.members.filter((member) => member.tag_ids.includes(tag.tag_id)).length,
               rooms: room.visible_rooms.filter((child) => child.access_tags.includes(tag.tag_id))
@@ -535,7 +538,7 @@ function TagForm({
             })}
           </p>
         )}
-        <div className="cwr-grid">
+        <div className={roomClass('cwr-grid')}>
           <Label title={t('rooms.space.tagName')}>
             <Input
               value={name}
@@ -560,7 +563,7 @@ function TagForm({
             maxLength={256}
           />
         </Label>
-        <div className="cwr-row">
+        <div className={roomClass('cwr-row')}>
           <Button type="submit">{t('rooms.save')}</Button>
           {tag && (
             <Confirm
@@ -646,9 +649,9 @@ export function MemberList({
   }
 
   return (
-    <div className="cwr-stack">
-      {hidden && <p className="cwim-muted">{t('rooms.member.hidden')}</p>}
-      <div className="cwr-row">
+    <div className={roomClass('cwr-stack')}>
+      {hidden && <p className={roomClass('cwim-muted')}>{t('rooms.member.hidden')}</p>}
+      <div className={roomClass('cwr-row')}>
         {!hidden && !!room.tags.length && (
           <Label title={t('rooms.space.filter')}>
             <Select
@@ -681,11 +684,11 @@ export function MemberList({
         )}
       </div>
       {batch && (
-        <div className="cwr-card cwr-stack">
+        <div className={roomClass('cwr-card cwr-stack')}>
           <p role="status">
             {t('rooms.space.batchCount', { count: selectedIds.length, max: SPACE_TAG_BATCH_LIMIT })}
           </p>
-          <div className="cwr-grid">
+          <div className={roomClass('cwr-grid')}>
             <Label title={t('rooms.space.batchTag')}>
               <Select
                 triggerRef={batchFields}
@@ -710,7 +713,7 @@ export function MemberList({
               />
             </Label>
           </div>
-          <div className="cwr-row">
+          <div className={roomClass('cwr-row')}>
             <Confirm
               key={JSON.stringify([operation, tag?.tag_id, selectedIds])}
               label={t(saving ? 'rooms.working' : 'rooms.space.batchApply')}
@@ -732,16 +735,18 @@ export function MemberList({
               {t('rooms.space.batchClear')}
             </Button>
           </div>
-          <p ref={batchStatus} tabIndex={-1} className="cwr-feedback" role="status">
+          <p ref={batchStatus} tabIndex={-1} className={roomClass('cwr-feedback')} role="status">
             {batchFeedback}
           </p>
         </div>
       )}
-      {!members.length && <p className="cwim-muted">{t('rooms.space.noMembersMatch')}</p>}
-      <ul className="cwr-list">
+      {!members.length && (
+        <p className={roomClass('cwim-muted')}>{t('rooms.space.noMembersMatch')}</p>
+      )}
+      <ul className={roomClass('cwr-list')}>
         {members.map((member) => (
-          <li className="cwr-card" key={member.member_id}>
-            <div className="cwr-row">
+          <li className={roomClass('cwr-card')} key={member.member_id}>
+            <div className={roomClass('cwr-row')}>
               {batch && (
                 <Checkbox
                   aria-label={t('rooms.space.batchSelectMember', {
@@ -790,7 +795,7 @@ export function MemberList({
               room.role !== 'member' &&
               member.role !== 'owner' &&
               member.member_id !== ownId && (
-                <div className="cwr-row">
+                <div className={roomClass('cwr-row')}>
                   {(room.role === 'owner' || member.role === 'member') && (
                     <Confirm
                       label={t('rooms.member.remove')}
@@ -859,7 +864,7 @@ function AssignTags({
     <details>
       <summary>{t('rooms.space.assign')}</summary>
       <form
-        className="cwr-stack"
+        className={roomClass('cwr-stack')}
         onSubmit={(event) => {
           event.preventDefault()
           void action('space.member.set_tags', { member_id: member.member_id, tag_ids: ids })

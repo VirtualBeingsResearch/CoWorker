@@ -6,6 +6,7 @@
  * Opening a notice marks it read, here and wherever else the account's tray
  * is: the mark is the host's, and every tray of the account is told of it.
  */
+import { pwClass } from '../classes.js'
 import { useMemo, useState } from 'react'
 import { Decisions } from '../ui/Decisions.js'
 import { parseUri } from '../uri.js'
@@ -108,14 +109,14 @@ export function Inbox() {
   )
 
   return (
-    <div className="pw-page" data-pw-page="inbox">
+    <div className={pwClass('pw-page')} data-pw-page="inbox">
       <PageHead
         crumbs={[{ label: tr('platform.ui.nav.inbox') }]}
         right={
           <>
             {accounts && (
               <select
-                className="pw-select"
+                className={pwClass('pw-select')}
                 data-pw-inbox-account
                 aria-label={tr('platform.ui.context.account')}
                 value={selected?.id ?? ''}
@@ -143,7 +144,11 @@ export function Inbox() {
       />
       {markError && <Failure failure={markError} />}
       {moving && (
-        <div className="pw-banner pw-banner-warn" role="status" data-pw-banner="host-leaving">
+        <div
+          className={pwClass('pw-banner pw-banner-warn')}
+          role="status"
+          data-pw-banner="host-leaving"
+        >
           <span>{tr('platform.ui.inbox.hostLeaving', { name: moving.name })}</span>
           <Button
             size="sm"
@@ -159,7 +164,7 @@ export function Inbox() {
       )}
       {/* The inbox is every account's. One that could not be read is said of here; the others are shown. */}
       {(accounts?.unreadable.length ?? 0) > 0 && (
-        <div className="pw-banner pw-banner-warn" role="status" data-pw-inbox-unread>
+        <div className={pwClass('pw-banner pw-banner-warn')} role="status" data-pw-inbox-unread>
           {accounts?.unreadable.map(({ account }) => (
             <span key={account.id}>
               {tr('platform.ui.account.inboxUnread', {
@@ -171,7 +176,11 @@ export function Inbox() {
           ))}
         </div>
       )}
-      <div className="pw-tabs" role="tablist" aria-label={tr('platform.ui.inbox.filters')}>
+      <div
+        className={pwClass('pw-tabs')}
+        role="tablist"
+        aria-label={tr('platform.ui.inbox.filters')}
+      >
         {INBOX_FILTERS.map((one) => (
           <button
             key={one}
@@ -179,7 +188,7 @@ export function Inbox() {
             role="tab"
             aria-selected={filter === one}
             data-pw-inbox-filter={one}
-            className={`pw-tab${filter === one ? ' is-on' : ''}`}
+            className={pwClass(`pw-tab${filter === one ? ' is-on' : ''}`)}
             onClick={() => {
               setFilter(one)
               setPicked(null)
@@ -188,13 +197,13 @@ export function Inbox() {
           >
             {tr(`platform.ui.inbox.filter.${one}`)}
             {one !== 'all' && (
-              <span className="pw-tab-count">
+              <span className={pwClass('pw-tab-count')}>
                 {items.filter((item) => item.category === one).length}
               </span>
             )}
           </button>
         ))}
-        <label className="pw-check pw-tabs-right" data-cw-check>
+        <label className={pwClass('pw-check pw-tabs-right')} data-cw-check>
           <input
             type="checkbox"
             checked={unreadOnly}
@@ -217,13 +226,13 @@ export function Inbox() {
       {groups.map((group) => (
         <section
           key={group.category}
-          className="pw-section"
+          className={pwClass('pw-section')}
           aria-label={tr(`platform.ui.inbox.filter.${group.category}`)}
         >
-          <h2 className="pw-section-title">
+          <h2 className={pwClass('pw-section-title')}>
             {tr(`platform.ui.inbox.filter.${group.category}`)} · {group.items.length}
           </h2>
-          <ul className="pw-notices">
+          <ul className={pwClass('pw-notices')}>
             {group.items.map((item) => {
               const owner = accounts?.source(item)
               const space = spaceOfView(item, owner?.me ?? me)
@@ -233,21 +242,25 @@ export function Inbox() {
                   key={sourceKey(item)}
                   data-pw-source={owner?.id}
                   aria-current={pickedKey === sourceKey(item) || undefined}
-                  className={`pw-notice${item.read_at ? '' : ' is-unread'}${
-                    proposal && item.category === 'approval' ? ' is-approval' : ''
-                  }`}
+                  className={pwClass(
+                    `pw-notice${item.read_at ? '' : ' is-unread'}${
+                      proposal && item.category === 'approval' ? ' is-approval' : ''
+                    }`,
+                  )}
                   data-pw-inbox-id={item.inbox_id}
                   data-pw-read={item.read_at ? 'true' : 'false'}
                 >
                   <Avatar name={item.actor_id ?? item.event_type} id={item.actor_id ?? 'none'} />
                   <button
                     type="button"
-                    className="pw-notice-body"
+                    className={pwClass('pw-notice-body')}
                     data-cw-notice-body
                     onClick={() => open(item)}
                   >
-                    <span className="pw-notice-title">{item.title || item.event_type}</span>
-                    <span className="pw-muted pw-notice-meta">
+                    <span className={pwClass('pw-notice-title')}>
+                      {item.title || item.event_type}
+                    </span>
+                    <span className={pwClass('pw-muted pw-notice-meta')}>
                       {space?.name ?? tr('platform.ui.inbox.noSpace')}
                       {space?.host_domain ? ` · ${space.host_domain}` : ''}
                       {owner?.me && ` · ${owner.me.account.handle}@${owner.me.account.home_domain}`}
@@ -256,9 +269,11 @@ export function Inbox() {
                         {agoOf(item.created_at, Date.now(), agoWords(tr))}
                       </time>
                     </span>
-                    {item.summary && <span className="pw-notice-summary">{item.summary}</span>}
+                    {item.summary && (
+                      <span className={pwClass('pw-notice-summary')}>{item.summary}</span>
+                    )}
                   </button>
-                  <span className="pw-notice-actions">
+                  <span className={pwClass('pw-notice-actions')}>
                     {proposal && item.category === 'approval' && (
                       <Button
                         size="sm"
@@ -348,13 +363,13 @@ function Preview({ item, close }: { item: InboxItemView; close: () => void }) {
     follow(target)
   }
   return (
-    <div className="pw-stack" data-pw-preview={item.inbox_id}>
+    <div className={pwClass('pw-stack')} data-pw-preview={item.inbox_id}>
       {available && (
         <>
-          <p className="pw-trust-line" data-pw-trust="host">
+          <p className={pwClass('pw-trust-line')} data-pw-trust="host">
             {tr('platform.ui.inbox.viaHost', { domain: space.host_domain })}
           </p>
-          <span className="pw-context" data-pw-reviewer={identity.account.account_id}>
+          <span className={pwClass('pw-context')} data-pw-reviewer={identity.account.account_id}>
             {identity.account.handle}@{identity.account.home_domain}
           </span>
         </>
@@ -362,7 +377,7 @@ function Preview({ item, close }: { item: InboxItemView; close: () => void }) {
       {proposal.status === 'loading' && <Skeleton rows={2} />}
       <h3>{item.title || item.event_type}</h3>
       {item.actor_id && (
-        <p className="pw-muted">
+        <p className={pwClass('pw-muted')}>
           {tr('platform.ui.inbox.from', {
             who: (author.status === 'ready' && author.data) || `…${item.actor_id.slice(-6)}`,
           })}{' '}
@@ -374,7 +389,7 @@ function Preview({ item, close }: { item: InboxItemView; close: () => void }) {
 
       {proposal.status === 'ready' && proposal.data && (
         <>
-          <dl className="pw-facts">
+          <dl className={pwClass('pw-facts')}>
             <dt>{tr('platform.ui.proposal.state')}</dt>
             <dd>
               <Tag
@@ -391,7 +406,7 @@ function Preview({ item, close }: { item: InboxItemView; close: () => void }) {
         </>
       )}
       {mayOpen && <ObjectCards uris={[target]} compact session={client} open={openObject} />}
-      <div className="pw-preview-actions">
+      <div className={pwClass('pw-preview-actions')}>
         {pending && proposal.data && available && mayOpen && (
           <Decisions
             client={client}
@@ -408,7 +423,7 @@ function Preview({ item, close }: { item: InboxItemView; close: () => void }) {
           </Button>
         )}
       </div>
-      {space?.moving && <p className="pw-muted">{tr('platform.ui.room.readOnly')}</p>}
+      {space?.moving && <p className={pwClass('pw-muted')}>{tr('platform.ui.room.readOnly')}</p>}
     </div>
   )
 }

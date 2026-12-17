@@ -4,12 +4,13 @@
  * text is text, an attribute is text — and a link is an anchor only when a
  * page may follow it.
  */
+import { pwClass } from '../classes.js'
 import { useMemo, type ReactNode } from 'react'
 import { blocksOf, type Block, type Inline } from '../markdownBlocks.js'
 import { diffLines, safeHref, withoutBlockMarks } from '../models.js'
 import { useTr } from '../../i18n.js'
 import chatCss from '../../patterns/ChatMessageContent.module.css'
-import { ChatCodeBlock } from '../../patterns/ChatMessageContent.js'
+import { ChatCodeBlock } from '../../patterns/chatCodeBlock.js'
 
 import { Button } from '../../primitives/index.js'
 
@@ -31,7 +32,7 @@ export function Markdown({
 }) {
   const blocks = useMemo(() => blocksOf(bare ? text : withoutBlockMarks(text)), [text, bare])
   return (
-    <div className="pw-md">
+    <div className={pwClass('pw-md')}>
       {blocks.map((block, at) => (
         <BlockView key={at} block={block} deciding={deciding} />
       ))}
@@ -59,20 +60,24 @@ export function SuggestionBlock({
   )
   return (
     <aside
-      className="pw-suggestion"
+      className={pwClass('pw-suggestion')}
       data-pw-suggestion={block.id}
       aria-label={tr('platform.ui.suggestion.title')}
     >
-      <header className="pw-suggestion-head">
+      <header className={pwClass('pw-suggestion-head')}>
         <strong>{tr('platform.ui.suggestion.title')}</strong>
-        <span className="pw-muted">
+        <span className={pwClass('pw-muted')}>
           {tr('platform.ui.suggestion.by', { who: block.author.split('@')[1] ?? block.author })}
         </span>
       </header>
-      <div className="pw-suggestion-diff">
+      <div className={pwClass('pw-suggestion-diff')}>
         {lines.map((line, at) => (
-          <div key={at} className={`pw-diff-line pw-diff-${line.op}`} data-pw-diff={line.op}>
-            <span className="pw-diff-mark" aria-hidden="true">
+          <div
+            key={at}
+            className={pwClass(`pw-diff-line pw-diff-${line.op}`)}
+            data-pw-diff={line.op}
+          >
+            <span className={pwClass('pw-diff-mark')} aria-hidden="true">
               {line.op === 'add' ? '+' : line.op === 'del' ? '−' : ' '}
             </span>
             {line.text || ' '}
@@ -80,7 +85,7 @@ export function SuggestionBlock({
         ))}
       </div>
       {deciding?.canDecide && (
-        <footer className="pw-suggestion-foot">
+        <footer className={pwClass('pw-suggestion-foot')}>
           <Button
             variant="primary"
             size="sm"
@@ -129,17 +134,17 @@ function BlockView({ block, deciding }: { block: Block; deciding?: Deciding }): 
       return <SuggestionBlock block={block} deciding={deciding} />
     case 'quote':
       return (
-        <blockquote className="pw-md-quote">
+        <blockquote className={pwClass('pw-md-quote')}>
           {block.blocks.map((inner, at) => (
             <BlockView key={at} block={inner} deciding={deciding} />
           ))}
         </blockquote>
       )
     case 'hr':
-      return <hr className="pw-md-rule" />
+      return <hr className={pwClass('pw-md-rule')} />
     case 'table':
       return (
-        <table className="pw-md-table">
+        <table className={pwClass('pw-md-table')}>
           <thead>
             <tr>
               {block.head.map((cell, at) => (
@@ -161,11 +166,11 @@ function BlockView({ block, deciding }: { block: Block; deciding?: Deciding }): 
     case 'list': {
       const Tag = block.ordered ? 'ol' : 'ul'
       return (
-        <Tag className="pw-md-list" start={block.ordered ? block.start : undefined}>
+        <Tag className={pwClass('pw-md-list')} start={block.ordered ? block.start : undefined}>
           {block.items.map((item, at) => (
-            <li key={at} className={item.done === null ? undefined : 'pw-md-task'}>
+            <li key={at} className={pwClass(item.done === null ? undefined : 'pw-md-task')}>
               {item.done !== null && (
-                <span className="pw-md-box" aria-hidden="true">
+                <span className={pwClass('pw-md-box')} aria-hidden="true">
                   {item.done ? '✓' : ''}
                 </span>
               )}
@@ -207,7 +212,7 @@ function InlineView({ piece }: { piece: Inline }): ReactNode {
     case 'link': {
       if (piece.driveUri)
         return (
-          <span className="pw-md-image-chip" data-pw-drive-image={piece.driveUri}>
+          <span className={pwClass('pw-md-image-chip')} data-pw-drive-image={piece.driveUri}>
             {prose(piece.in)}
           </span>
         )
@@ -216,7 +221,7 @@ function InlineView({ piece }: { piece: Inline }): ReactNode {
       if (!href)
         return (
           <span
-            className="pw-md-not-a-link"
+            className={pwClass('pw-md-not-a-link')}
             data-pw-refused-link
             title={tr('platform.ui.link.refused')}
           >

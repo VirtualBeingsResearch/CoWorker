@@ -234,7 +234,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       const prejoin = page.locator('.cwim-voice-prejoin-media')
       await prejoin.waitFor({ state: 'visible' })
       expect(await prejoin.getByRole('listitem').count()).toBe(3)
-      const textSlot = page.locator('.cwr-voice-text-slot')
+      const textSlot = page.locator('[data-cw-voice-text-slot]')
       await waiting(() => textSlot.isVisible()).toBe(false)
       await waiting(() =>
         page.getByRole('button', { name: 'rooms.search.title' }).isVisible(),

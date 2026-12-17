@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { Button, SegmentedTabPanel, SegmentedTabs } from '../../primitives/index.js'
 import { useId, useState } from 'react'
 import { CloseIcon, MembersIcon } from '../../icons/index.js'
@@ -49,8 +50,8 @@ export function RoomInfoPanel({
     opt_in: t('rooms.info.inviteOptIn'),
   }[room.invite_policy]
   return (
-    <section className="cwi-info" aria-labelledby={title}>
-      <header className="cwi-info-head">
+    <section className={roomClass('cwi-info')} aria-labelledby={title}>
+      <header className={roomClass('cwi-info-head')}>
         <h2 id={title} tabIndex={-1}>
           {t('rooms.info.title')}
         </h2>
@@ -58,7 +59,7 @@ export function RoomInfoPanel({
           type="button"
           variant="ghost"
           size="sm"
-          className="cwr-icon-action"
+          className={roomClass('cwr-icon-action')}
           aria-label={t('rooms.close')}
           title={t('rooms.close')}
           onClick={onClose}
@@ -71,7 +72,7 @@ export function RoomInfoPanel({
         label={t('rooms.info.title')}
         value={tab}
         onChange={setTab}
-        className="cwi-info-tabs"
+        className={roomClass('cwi-info-tabs')}
         options={[
           { value: 'profile', label: t('rooms.info.profile') },
           { value: 'manage', label: t('rooms.info.manage') },
@@ -81,11 +82,11 @@ export function RoomInfoPanel({
         tabsId={tabs}
         value="profile"
         active={tab === 'profile'}
-        className="cwi-info-scroll"
+        className={roomClass('cwi-info-scroll')}
       >
-        <section className="cwi-info-section" aria-label={t('rooms.info.basic')}>
+        <section className={roomClass('cwi-info-section')} aria-label={t('rooms.info.basic')}>
           <h3>{t('rooms.info.basic')}</h3>
-          <dl className="cwi-info-fields">
+          <dl className={roomClass('cwi-info-fields')}>
             <div>
               <dt>{t('rooms.info.name')}</dt>
               <dd>
@@ -102,7 +103,7 @@ export function RoomInfoPanel({
                 <bdi>
                   {room.owner_member_id}
                   {room.owner_member_id === ownId && (
-                    <span className="cwi-info-you">{t('rooms.info.you')}</span>
+                    <span className={roomClass('cwi-info-you')}>{t('rooms.info.you')}</span>
                   )}
                 </bdi>
               </dd>
@@ -113,7 +114,7 @@ export function RoomInfoPanel({
                 <bdi>{room.host_node_id}</bdi>
               </dd>
               {hostLabel !== room.host_node_id && (
-                <dd className="cwi-info-hint">
+                <dd className={roomClass('cwi-info-hint')}>
                   <bdi>{hostLabel}</bdi>
                 </dd>
               )}
@@ -123,7 +124,7 @@ export function RoomInfoPanel({
             type="button"
             variant="ghost"
             size="sm"
-            className="cwi-info-row"
+            className={roomClass('cwi-info-row')}
             onClick={onMembers}
           >
             <MembersIcon />
@@ -131,20 +132,20 @@ export function RoomInfoPanel({
           </Button>
         </section>
         {!!room.tags.length && (
-          <section className="cwi-info-section" aria-label={t('rooms.info.tags')}>
+          <section className={roomClass('cwi-info-section')} aria-label={t('rooms.info.tags')}>
             <h3>{t('rooms.info.tags')}</h3>
-            <ul className="cwi-info-tag-row">
+            <ul className={roomClass('cwi-info-tag-row')}>
               {room.tags.map((tag) => (
-                <li key={tag.tag_id} className="cwi-info-tag">
+                <li key={tag.tag_id} className={roomClass('cwi-info-tag')}>
                   <bdi>#{tag.name}</bdi>
                 </li>
               ))}
             </ul>
           </section>
         )}
-        <section className="cwi-info-section" aria-label={t('rooms.info.access')}>
+        <section className={roomClass('cwi-info-section')} aria-label={t('rooms.info.access')}>
           <h3>{t('rooms.info.access')}</h3>
-          <dl className="cwi-info-fields">
+          <dl className={roomClass('cwi-info-fields')}>
             <div>
               <dt>{t('rooms.info.membersVisible')}</dt>
               <dd>
@@ -168,24 +169,24 @@ export function RoomInfoPanel({
         tabsId={tabs}
         value="manage"
         active={tab === 'manage'}
-        className="cwi-info-scroll"
+        className={roomClass('cwi-info-scroll')}
       >
         <RoomSettings {...{ room, action, t, alias, setAlias, peers, rooms, localActor }} />
       </SegmentedTabPanel>
-      <footer className="cwi-info-footer">
+      <footer className={roomClass('cwi-info-footer')}>
         {showInvite && (
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="cwi-info-row"
+            className={roomClass('cwi-info-row')}
             onClick={onInvite}
           >
             <MembersIcon />
             {t('rooms.info.invite')}
           </Button>
         )}
-        {showInvite && <div className="cwi-info-divider" role="presentation" />}
+        {showInvite && <div className={roomClass('cwi-info-divider')} role="presentation" />}
         {!room.archived && (
           <Confirm
             destructive

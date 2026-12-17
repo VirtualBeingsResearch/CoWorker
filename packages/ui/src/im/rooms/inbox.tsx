@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { Button, Input, Select, Textarea } from '../../primitives/index.js'
 import { useState } from 'react'
 import {
@@ -33,7 +34,7 @@ function SpaceAccessSummary({
   const { addedTags, removedTags, addedTagsMore, removedTagsMore, addedRooms, removedRooms } =
     change
   return (
-    <div className="cwr-stack">
+    <div className={roomClass('cwr-stack')}>
       <p>{t('rooms.inbox.spaceAccess')}</p>
       {(addedTags.length > 0 || addedTagsMore > 0) && (
         <p>
@@ -68,9 +69,9 @@ export function SpaceAccessBanner({
   const change = spaceAccessChange(entry.event)
   if (!change) return null
   return (
-    <aside className="cwr-card cwr-stack" aria-label={t('rooms.inbox.spaceAccess')}>
+    <aside className={roomClass('cwr-card cwr-stack')} aria-label={t('rooms.inbox.spaceAccess')}>
       <SpaceAccessSummary change={change} t={t} />
-      <div className="cwr-row">
+      <div className={roomClass('cwr-row')}>
         <Button
           type="button"
           aria-disabled={op.pending}
@@ -133,7 +134,7 @@ export function Invitation({
   )
   return (
     <form
-      className="cwr-stack"
+      className={roomClass('cwr-stack')}
       onSubmit={(event) => {
         event.preventDefault()
         if (!recipients.length) return
@@ -187,7 +188,7 @@ export function Invitation({
           }))}
         />
       ) : (
-        <p className="cwim-muted">{t('rooms.invite.noPeers')}</p>
+        <p className={roomClass('cwim-muted')}>{t('rooms.invite.noPeers')}</p>
       )}
       <Label title={t('rooms.invite.mode')}>
         <Select
@@ -255,9 +256,9 @@ export function Inbox({
   return (
     <RoomSection title={t('rooms.inbox')}>
       {activeInvites.length === 0 && entries.length === 0 && (
-        <p className="cwim-muted">{t('rooms.inbox.empty')}</p>
+        <p className={roomClass('cwim-muted')}>{t('rooms.inbox.empty')}</p>
       )}
-      <ul className="cwr-list">
+      <ul className={roomClass('cwr-list')}>
         {entries
           .filter((entry) => entry.activeRetirement)
           .map((entry) => (
@@ -333,8 +334,8 @@ function InviteCard({
     })
   }
   return (
-    <li className="cwr-card cwr-stack">
-      <div className="cwr-row">
+    <li className={roomClass('cwr-card cwr-stack')}>
+      <div className={roomClass('cwr-row')}>
         <strong>
           <bdi>{ticket.room_name}</bdi>
         </strong>
@@ -350,17 +351,19 @@ function InviteCard({
         })}
       </p>
       {invite.inviter_note && (
-        <p className="cwr-text" dir="auto">
+        <p className={roomClass('cwr-text')} dir="auto">
           {invite.inviter_note}
         </p>
       )}
-      <dl className="cwr-details">
+      <dl className={roomClass('cwr-details')}>
         <dt>{t('rooms.host')}</dt>
         <dd>
           <bdi>{ticket.host.node_id}</bdi>
         </dd>
       </dl>
-      <p className="cwim-muted">{t('rooms.invite.expires', { date: format(ticket.expires_at) })}</p>
+      <p className={roomClass('cwim-muted')}>
+        {t('rooms.invite.expires', { date: format(ticket.expires_at) })}
+      </p>
       {open ? (
         <Button type="button" variant="primary" onClick={open}>
           {t('rooms.inbox.open')}
@@ -376,7 +379,7 @@ function InviteCard({
                 onChange={(event) => setNickname(event.currentTarget.value)}
               />
             </Label>
-            <div className="cwr-row">
+            <div className={roomClass('cwr-row')}>
               <Button
                 type="button"
                 variant="primary"
@@ -431,8 +434,12 @@ function InboxEntry({
     latestRejection?.new_room_id === details.new_room_id
   const startMigration = Boolean(canOpenMigration && (countdown || currentConflict))
   return (
-    <li className={activeRetirement ? 'cwr-card cwr-stack cwr-eviction' : 'cwr-card cwr-stack'}>
-      <div className="cwr-row">
+    <li
+      className={roomClass(
+        activeRetirement ? 'cwr-card cwr-stack cwr-eviction' : 'cwr-card cwr-stack',
+      )}
+    >
+      <div className={roomClass('cwr-row')}>
         <strong>
           <bdi>
             {room?.name ??
@@ -466,13 +473,15 @@ function InboxEntry({
       ) : details.error_code || details.status === 'rejected' || details.status === 'failed' ? (
         <p>{t('rooms.err.failed')}</p>
       ) : null}
-      {countdown && <p className="cwim-muted">{t('rooms.eviction.remaining', countdown)}</p>}
+      {countdown && (
+        <p className={roomClass('cwim-muted')}>{t('rooms.eviction.remaining', countdown)}</p>
+      )}
       {typeof details.inviter_note === 'string' && details.inviter_note && (
-        <p className="cwr-text" dir="auto">
+        <p className={roomClass('cwr-text')} dir="auto">
           {details.inviter_note}
         </p>
       )}
-      <div className="cwr-row">
+      <div className={roomClass('cwr-row')}>
         {room && (
           <Button
             type="button"
@@ -510,7 +519,7 @@ function InboxEntry({
             {t('rooms.inbox.read')}
           </Button>
         ) : (
-          <span className="cwim-muted">{t('rooms.inbox.wasRead')}</span>
+          <span className={roomClass('cwim-muted')}>{t('rooms.inbox.wasRead')}</span>
         )}
       </div>
       <Feedback text={op.feedback} />

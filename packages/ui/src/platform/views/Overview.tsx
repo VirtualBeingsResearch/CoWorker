@@ -7,6 +7,7 @@
  * be read as a Tag would read it. What that shows is what the host says that
  * Tag may see; nothing is worked out here.
  */
+import { pwClass } from '../classes.js'
 import { useMemo, useState } from 'react'
 import { PlatformFailure } from '../failure.js'
 import { agoOf, tagIdOf } from '../models.js'
@@ -133,8 +134,8 @@ export function Overview({ spaceId }: { spaceId: string }) {
         discussion: {
           label: tr('platform.ui.overview.aboutTab'),
           body: (
-            <div className="pw-stack">
-              <dl className="pw-facts">
+            <div className={pwClass('pw-stack')}>
+              <dl className={pwClass('pw-facts')}>
                 <dt>{tr('platform.ui.overview.host')}</dt>
                 <dd>{space?.host_domain}</dd>
                 <dt>{tr('platform.ui.overview.modules')}</dt>
@@ -142,7 +143,7 @@ export function Overview({ spaceId }: { spaceId: string }) {
               </dl>
               <section>
                 <h3>{tr('platform.ui.overview.sovereignty')}</h3>
-                <dl className="pw-facts">
+                <dl className={pwClass('pw-facts')}>
                   <dt>{tr('platform.ui.overview.owner')}</dt>
                   <dd>
                     {own
@@ -172,20 +173,20 @@ export function Overview({ spaceId }: { spaceId: string }) {
   if (info.status === 'failed') return <Failure failure={info.failure} again={info.again} />
 
   return (
-    <div className="pw-page" data-pw-page="overview">
+    <div className={pwClass('pw-page')} data-pw-page="overview">
       <PageHead
         crumbs={[{ label: said?.name ?? tr('platform.ui.common.loading') }]}
         right={
           <>
-            <span className="pw-head-optional">
+            <span className={pwClass('pw-head-optional')}>
               <Tag tone="accent">{tr('platform.ui.overview.space')}</Tag>
             </span>
-            <span className="pw-head-host">
+            <span className={pwClass('pw-head-host')}>
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
             {said && (
               <select
-                className="pw-select"
+                className={pwClass('pw-select')}
                 aria-label={tr('platform.ui.overview.previewAs')}
                 value={asTag}
                 onChange={(event) => setAsTag(event.target.value)}
@@ -213,7 +214,11 @@ export function Overview({ spaceId }: { spaceId: string }) {
       />
       {info.status === 'loading' && <Skeleton rows={4} />}
       {asTag && (
-        <div className="pw-banner pw-preview-banner" data-pw-preview-tag={asTag} role="status">
+        <div
+          className={pwClass('pw-banner pw-preview-banner')}
+          data-pw-preview-tag={asTag}
+          role="status"
+        >
           <span>
             {tr('platform.ui.context.preview', {
               tag: tags.find((one) => one.tag_id === asTag)?.name ?? asTag,
@@ -229,25 +234,28 @@ export function Overview({ spaceId }: { spaceId: string }) {
       {tree.status === 'failed' && <Failure failure={tree.failure} again={tree.again} />}
       {said && (
         <>
-          <div className="pw-banner" role="note">
+          <div className={pwClass('pw-banner')} role="note">
             {tr('platform.ui.overview.banner', { name: said.name })}
           </div>
-          <section className="pw-section" aria-label={tr('platform.ui.overview.myTags')}>
-            <h2 className="pw-section-title">{tr('platform.ui.overview.myTags')}</h2>
-            <div className="pw-pills">
+          <section className={pwClass('pw-section')} aria-label={tr('platform.ui.overview.myTags')}>
+            <h2 className={pwClass('pw-section-title')}>{tr('platform.ui.overview.myTags')}</h2>
+            <div className={pwClass('pw-pills')}>
               {mine?.tag_ids.length ? (
                 mine.tag_ids.map((id) => (
-                  <span key={id} className="pw-pill" data-pw-tag={id}>
+                  <span key={id} className={pwClass('pw-pill')} data-pw-tag={id}>
                     #{tags.find((tag) => tag.tag_id === id)?.name ?? id}
                   </span>
                 ))
               ) : (
-                <span className="pw-muted">{tr('platform.ui.overview.noTags')}</span>
+                <span className={pwClass('pw-muted')}>{tr('platform.ui.overview.noTags')}</span>
               )}
             </div>
           </section>
-          <section className="pw-section" aria-label={tr('platform.ui.overview.reachable')}>
-            <h2 className="pw-section-title">
+          <section
+            className={pwClass('pw-section')}
+            aria-label={tr('platform.ui.overview.reachable')}
+          >
+            <h2 className={pwClass('pw-section-title')}>
               {tr('platform.ui.overview.reachable', { n: shown })}
             </h2>
             {preview.status === 'loading' && <Spinner label={tr('platform.ui.common.loading')} />}
@@ -256,17 +264,17 @@ export function Overview({ spaceId }: { spaceId: string }) {
             ) : shown === 0 && preview.status === 'ready' && tree.status === 'ready' ? (
               <EmptyState message={tr('platform.ui.overview.nothing')} />
             ) : (
-              <ul className="pw-grid">
+              <ul className={pwClass('pw-grid')}>
                 {cards.map((row) => (
                   <li key={row.uri}>
                     <button
                       type="button"
-                      className="pw-tile"
+                      className={pwClass('pw-tile')}
                       data-cw-tile
                       data-pw-uri={row.uri}
                       onClick={() => follow(row.uri)}
                     >
-                      <span className="pw-tile-mark" aria-hidden="true">
+                      <span className={pwClass('pw-tile-mark')} aria-hidden="true">
                         {row.kind === 'im' ? (
                           <Chat />
                         ) : row.kind === 'doc' ? (
@@ -277,13 +285,13 @@ export function Overview({ spaceId }: { spaceId: string }) {
                           <Folder />
                         )}
                       </span>
-                      <span className="pw-tile-body">
-                        <span className="pw-tile-title" data-cw-tile-title>
+                      <span className={pwClass('pw-tile-body')}>
+                        <span className={pwClass('pw-tile-title')} data-cw-tile-title>
                           {row.title || tr('platform.ui.common.untitled')}
                         </span>
-                        <span className="pw-muted pw-tile-note">{row.note ?? ''}</span>
+                        <span className={pwClass('pw-muted pw-tile-note')}>{row.note ?? ''}</span>
                         {asTag && (
-                          <span className="pw-card-chips">
+                          <span className={pwClass('pw-card-chips')}>
                             {row.permissions.map((permission) => (
                               <Tag
                                 key={permission}
@@ -304,13 +312,16 @@ export function Overview({ spaceId }: { spaceId: string }) {
             )}
           </section>
           {said?.members_visible && (
-            <section className="pw-section" aria-label={tr('platform.ui.overview.admins')}>
-              <h2 className="pw-section-title">{tr('platform.ui.overview.admins')}</h2>
-              <ul className="pw-people">
+            <section
+              className={pwClass('pw-section')}
+              aria-label={tr('platform.ui.overview.admins')}
+            >
+              <h2 className={pwClass('pw-section-title')}>{tr('platform.ui.overview.admins')}</h2>
+              <ul className={pwClass('pw-people')}>
                 {admins.map((member) => (
                   <li
                     key={member.account_id}
-                    className="pw-person"
+                    className={pwClass('pw-person')}
                     data-pw-person={member.account_id}
                   >
                     <Avatar name={name(member.account_id)} id={member.account_id} size={32} />
@@ -380,12 +391,14 @@ function TagAdmin({
     setName('')
   }
   return (
-    <div className="pw-stack" data-pw-tags-admin>
+    <div className={pwClass('pw-stack')} data-pw-tags-admin>
       <h3>{tr('platform.ui.overview.tagDictionary')}</h3>
-      {tags.length === 0 && <p className="pw-muted">{tr('platform.ui.overview.noTagsYet')}</p>}
-      <ul className="pw-pills">
+      {tags.length === 0 && (
+        <p className={pwClass('pw-muted')}>{tr('platform.ui.overview.noTagsYet')}</p>
+      )}
+      <ul className={pwClass('pw-pills')}>
         {tags.map((tag) => (
-          <li key={tag.tag_id} className="pw-pill" data-pw-tag={tag.tag_id}>
+          <li key={tag.tag_id} className={pwClass('pw-pill')} data-pw-tag={tag.tag_id}>
             #{tag.name} ·{' '}
             {tr('platform.ui.context.members', {
               n: members.filter((member) => member.tag_ids.includes(tag.tag_id)).length,
@@ -394,7 +407,7 @@ function TagAdmin({
         ))}
       </ul>
       <form
-        className="pw-form-row"
+        className={pwClass('pw-form-row')}
         onSubmit={(event) => {
           event.preventDefault()
           make()
@@ -412,11 +425,15 @@ function TagAdmin({
         </Button>
       </form>
       <h3>{tr('platform.ui.overview.membersTitle')}</h3>
-      <ul className="pw-people pw-people-tall">
+      <ul className={pwClass('pw-people pw-people-tall')}>
         {members.map((member) => (
-          <li key={member.account_id} className="pw-person" data-pw-person={member.account_id}>
+          <li
+            key={member.account_id}
+            className={pwClass('pw-person')}
+            data-pw-person={member.account_id}
+          >
             <Avatar name={nameOf(member.account_id)} id={member.account_id} size={28} />
-            <span className="pw-person-name">{nameOf(member.account_id)}</span>
+            <span className={pwClass('pw-person-name')}>{nameOf(member.account_id)}</span>
             <select
               aria-label={tr('platform.ui.overview.roleOf', { who: nameOf(member.account_id) })}
               value={member.role}

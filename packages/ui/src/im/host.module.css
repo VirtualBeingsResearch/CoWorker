@@ -145,19 +145,6 @@
   :global(.cwim-backup) > :global(.cwim-compose):last-child {
     margin-block-end: 16px;
   }
-  :global(.cwim-pairing-settings) > :global(.cwr-card) {
-    border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
-    border-radius: var(--cw-radius-xl);
-    corner-shape: var(--cw-corner-shape);
-    background: var(--cw-alias-card-fill);
-    padding: 0;
-  }
-  :global(.cwim-pairing-settings) > :global(.cwr-card) > summary {
-    padding: 12px 16px;
-  }
-  :global(.cwim-pairing-settings) > :global(.cwr-card) > :global(.cwr-section) {
-    margin: 0 16px 16px;
-  }
   :global(.cwim-pairing-settings) > h2 {
     margin-block-end: 2px;
   }
@@ -419,3 +406,4 @@
     color: var(--dsw-alias-state-business-primary);
   }
 }
+

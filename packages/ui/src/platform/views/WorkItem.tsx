@@ -7,6 +7,7 @@
  * it waits, the page says so at the top, and whoever was asked may decide it
  * there.
  */
+import { pwClass } from '../classes.js'
 import { Decisions } from '../ui/Decisions.js'
 import { useCallback, useMemo, useState } from 'react'
 import { PlatformFailure } from '../failure.js'
@@ -119,23 +120,27 @@ export function WorkItem({
         backrefs: {
           label: tr('platform.ui.work.properties'),
           body: (
-            <div className="pw-stack">
+            <div className={pwClass('pw-stack')}>
               {said && (
                 <aside
-                  className="pw-item-props"
+                  className={pwClass('pw-item-props')}
                   data-cw-item-props
                   aria-label={tr('platform.ui.work.properties')}
                 >
-                  <h2 className="pw-section-title">{tr('platform.ui.work.properties')}</h2>
-                  <dl className="pw-facts">
+                  <h2 className={pwClass('pw-section-title')}>
+                    {tr('platform.ui.work.properties')}
+                  </h2>
+                  <dl className={pwClass('pw-facts')}>
                     <dt>{tr('platform.ui.work.assignees')}</dt>
                     <dd>
-                      <span className="pw-faces pw-faces-names">
+                      <span className={pwClass('pw-faces pw-faces-names')}>
                         {(said.assignees ?? []).length === 0 && (
-                          <span className="pw-muted">{tr('platform.ui.common.none')}</span>
+                          <span className={pwClass('pw-muted')}>
+                            {tr('platform.ui.common.none')}
+                          </span>
                         )}
                         {(said.assignees ?? []).map((who) => (
-                          <span key={who} className="pw-face" data-pw-assignee={who}>
+                          <span key={who} className={pwClass('pw-face')} data-pw-assignee={who}>
                             <Avatar name={nameOfAddress(who)} id={who} size={20} />{' '}
                             {nameOfAddress(who)}
                           </span>
@@ -156,14 +161,14 @@ export function WorkItem({
                     </dd>
                   </dl>
                   {canUpdate && (
-                    <div className="pw-stack">
+                    <div className={pwClass('pw-stack')}>
                       <StatusPicker
                         spaceId={spaceId}
                         project={project}
                         status={said.status}
                         change={change}
                       />
-                      <label className="pw-field">
+                      <label className={pwClass('pw-field')}>
                         <span>{tr('platform.ui.work.priorityLabel')}</span>
                         <select
                           value={said.priority}
@@ -177,7 +182,7 @@ export function WorkItem({
                           ))}
                         </select>
                       </label>
-                      <label className="pw-field">
+                      <label className={pwClass('pw-field')}>
                         <span>{tr('platform.ui.work.typeLabel')}</span>
                         <select
                           value={said.type}
@@ -196,7 +201,7 @@ export function WorkItem({
                 </aside>
               )}
               {held.external.length > 0 && (
-                <ul className="pw-externals">
+                <ul className={pwClass('pw-externals')}>
                   {held.external.map((link) => {
                     const href = safeHref(link.url)
                     return (
@@ -228,7 +233,7 @@ export function WorkItem({
               {progress ? (
                 <Progress text={progress} />
               ) : (
-                <p className="pw-muted">{tr('platform.ui.work.noProgress')}</p>
+                <p className={pwClass('pw-muted')}>{tr('platform.ui.work.noProgress')}</p>
               )}
             </div>
           ),
@@ -270,19 +275,19 @@ export function WorkItem({
   // The page says which page it is from the moment it is shown, and not only once it has read what it shows.
   if (item.status === 'failed')
     return (
-      <div className="pw-page" data-pw-page="work" data-pw-uri={uri}>
+      <div className={pwClass('pw-page')} data-pw-page="work" data-pw-uri={uri}>
         <Failure failure={item.failure} again={item.again} />
       </div>
     )
   if (item.status === 'loading' || !said)
     return (
-      <div className="pw-page" data-pw-page="work" data-pw-uri={uri}>
+      <div className={pwClass('pw-page')} data-pw-page="work" data-pw-uri={uri}>
         <Skeleton rows={6} />
       </div>
     )
 
   return (
-    <div className="pw-page" data-pw-page="work" data-pw-uri={uri}>
+    <div className={pwClass('pw-page')} data-pw-page="work" data-pw-uri={uri}>
       <PageHead
         crumbs={[
           { label: space?.name ?? '', go: () => go({ view: 'overview', space_id: spaceId }) },
@@ -291,14 +296,14 @@ export function WorkItem({
         ]}
         right={
           <>
-            <span className="pw-head-host">
+            <span className={pwClass('pw-head-host')}>
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
             {can('proposal.create') && (
               <Button
                 size="sm"
                 variant="outline"
-                className="pw-head-optional"
+                className={pwClass('pw-head-optional')}
                 data-pw-ask
                 onClick={() => setAsking(true)}
               >
@@ -324,11 +329,11 @@ export function WorkItem({
           </>
         }
       />
-      <div className="pw-item-head" data-cw-item-head>
-        <h1 className="pw-title">
+      <div className={pwClass('pw-item-head')} data-cw-item-head>
+        <h1 className={pwClass('pw-title')}>
           {said.key} {said.title}
         </h1>
-        <div className="pw-pills">
+        <div className={pwClass('pw-pills')}>
           <Tag
             tone={
               said.status_category === 'done'
@@ -348,13 +353,13 @@ export function WorkItem({
           >
             {priorityName(tr, said.priority)}
           </Tag>
-          <span className="pw-muted">v{item.data.version}</span>
+          <span className={pwClass('pw-muted')}>v{item.data.version}</span>
         </div>
       </div>
       {mineToDecide.map((proposal) => (
         <div
           key={proposal.proposal_id}
-          className="pw-banner pw-banner-approval"
+          className={pwClass('pw-banner pw-banner-approval')}
           role="region"
           aria-label={tr('platform.ui.proposal.title')}
           data-pw-approval={proposal.proposal_id}
@@ -369,8 +374,8 @@ export function WorkItem({
           />
         </div>
       ))}
-      <div className="pw-item-body">
-        <section className="pw-item-main">
+      <div className={pwClass('pw-item-body')}>
+        <section className={pwClass('pw-item-main')}>
           {said.body_doc ? (
             renderCollabEditor?.({
               client,
@@ -393,7 +398,7 @@ export function WorkItem({
               },
             })
           ) : (
-            <p className="pw-muted">{tr('platform.ui.work.noBody')}</p>
+            <p className={pwClass('pw-muted')}>{tr('platform.ui.work.noBody')}</p>
           )}
         </section>
         <ObjectCards uris={held.edges.map((edge) => edge.other_uri)} compact />
@@ -444,7 +449,7 @@ function StatusPicker({
     ? states
     : [{ id: status, label: stateCalled(tr, states, status) }, ...states]
   return (
-    <label className="pw-field">
+    <label className={pwClass('pw-field')}>
       <span>{tr('platform.ui.work.statusLabel')}</span>
       <select
         value={status}
@@ -468,7 +473,7 @@ const nameOfAddress = (said: string): string => said.split('@')[1] ?? said
 function Progress({ text }: { text: string }) {
   const tr = useTr()
   return (
-    <div className="pw-progress" data-pw-progress>
+    <div className={pwClass('pw-progress')} data-pw-progress>
       {text.split(/\n/).map((line, i) => {
         if (/^<!-- run:[^ ]+ -->$/.test(line)) return null
         if (line.startsWith('- title: ')) return <strong key={i}>{line.slice(9)}</strong>
@@ -480,12 +485,12 @@ function Progress({ text }: { text: string }) {
         const label = status && translated !== key ? translated : status
         if (run)
           return (
-            <div key={i} className="pw-muted pw-small">
+            <div key={i} className={pwClass('pw-muted pw-small')}>
               {[label, run[2] === '-' ? null : run[2], run[3], run[4]].filter(Boolean).join(' · ')}
             </div>
           )
         return step ? (
-          <div key={i} className="pw-step" data-pw-step={status}>
+          <div key={i} className={pwClass('pw-step')} data-pw-step={status}>
             <span>{label}</span> {step[2]}
           </div>
         ) : (

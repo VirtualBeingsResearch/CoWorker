@@ -6,6 +6,7 @@
  * the page, never opened by an address: an address cannot carry who is
  * asking, and a file is not for anybody who can guess where it is.
  */
+import { pwClass } from '../classes.js'
 import { useMemo, useState } from 'react'
 import { formatBytes, agoOf } from '../models.js'
 import { useTr, type Translate } from '../../i18n.js'
@@ -110,7 +111,7 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
   if (listing.status === 'failed')
     return <Failure failure={listing.failure} again={listing.again} />
   return (
-    <div className="pw-page" data-pw-page="drive" data-pw-uri={here}>
+    <div className={pwClass('pw-page')} data-pw-page="drive" data-pw-uri={here}>
       <PageHead
         crumbs={[
           { label: space?.name ?? '', go: () => go({ view: 'overview', space_id: spaceId }) },
@@ -128,12 +129,12 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
         ]}
         right={
           <>
-            <span className="pw-head-host">
+            <span className={pwClass('pw-head-host')}>
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
             {can('drive.update') && (
               <>
-                <label className="pw-btn pw-btn-primary pw-btn-sm pw-upload">
+                <label className={pwClass('pw-btn pw-btn-primary pw-btn-sm pw-upload')}>
                   <Upload /> {tr('platform.ui.drive.upload')}
                   <input
                     type="file"
@@ -154,7 +155,7 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
       />
       {can('drive.update') && (
         <form
-          className="pw-toolbar"
+          className={pwClass('pw-toolbar')}
           data-cw-toolbar
           data-pw-new-folder
           onSubmit={(event) => {
@@ -175,7 +176,7 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
         </form>
       )}
       {failure && (
-        <p className="pw-error" role="alert">
+        <p className={pwClass('pw-error')} role="alert">
           {failure}
         </p>
       )}
@@ -184,7 +185,7 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
         <EmptyState message={tr('platform.ui.drive.empty')} />
       )}
       {listing.status === 'ready' && nodes.length > 0 && (
-        <table className="pw-table" data-pw-drive-list>
+        <table className={pwClass('pw-table')} data-pw-drive-list>
           <thead>
             <tr>
               <th>{tr('platform.ui.drive.name')}</th>
@@ -200,7 +201,7 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
                 <td>
                   <button
                     type="button"
-                    className="pw-link-button pw-drive-name"
+                    className={pwClass('pw-link-button pw-drive-name')}
                     data-pw-uri={node.uri}
                     onClick={() =>
                       node.kind === 'folder'
@@ -211,11 +212,11 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
                     {node.kind === 'folder' ? <Folder /> : <File />} {node.name}
                   </button>
                 </td>
-                <td className="pw-muted">
+                <td className={pwClass('pw-muted')}>
                   {node.kind === 'file' ? formatBytes(node.size_bytes) : ''}
                 </td>
-                <td className="pw-muted">v{node.version}</td>
-                <td className="pw-muted">
+                <td className={pwClass('pw-muted')}>v{node.version}</td>
+                <td className={pwClass('pw-muted')}>
                   <time dateTime={node.updated_at}>
                     {agoOf(node.updated_at, Date.now(), agoWords(tr))}
                   </time>

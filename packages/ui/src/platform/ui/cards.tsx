@@ -3,6 +3,7 @@
  * the host answers it for this account — in full for what the account may
  * read, and a lock and nothing else for what it may not.
  */
+import { pwClass } from '../classes.js'
 import type { PlatformApi } from '../adapter.js'
 import type { ReactNode } from 'react'
 import { parseUri } from '../uri.js'
@@ -59,24 +60,24 @@ export function ObjectCard({
   const tr = useTr()
   const readable = card?.state === 'ok'
   return (
-    <li className="pw-card" data-cw-card data-pw-card={card?.state ?? 'missing'}>
-      <span className="pw-card-mark">{readable ? markOf(uri) : <Lock />}</span>
+    <li className={pwClass('pw-card')} data-cw-card data-pw-card={card?.state ?? 'missing'}>
+      <span className={pwClass('pw-card-mark')}>{readable ? markOf(uri) : <Lock />}</span>
       {readable ? (
         <button
           type="button"
-          className="pw-card-body"
+          className={pwClass('pw-card-body')}
           data-cw-card-body
           onClick={() => go?.(uri)}
           data-pw-uri={uri}
         >
-          <span className="pw-card-title" data-cw-card-title>
+          <span className={pwClass('pw-card-title')} data-cw-card-title>
             {card.title || tr('platform.ui.common.untitled')}
           </span>
           {card.subtitle && plain(card.subtitle).trim() !== card.title && (
-            <span className="pw-muted pw-card-subtitle">{plain(card.subtitle)}</span>
+            <span className={pwClass('pw-muted pw-card-subtitle')}>{plain(card.subtitle)}</span>
           )}
           {(card.badges?.length || card.status) && (
-            <span className="pw-card-chips">
+            <span className={pwClass('pw-card-chips')}>
               {card.status && (
                 <Tag tone={toneOf(card.status.tone)}>{stateName(tr, card.status.label)}</Tag>
               )}
@@ -88,12 +89,12 @@ export function ObjectCard({
         </button>
       ) : (
         <span
-          className="pw-card-body pw-card-locked"
+          className={pwClass('pw-card-body pw-card-locked')}
           data-cw-card-body
           data-pw-uri={uri}
           data-cw-locked
         >
-          <span className="pw-card-title" data-cw-card-title>
+          <span className={pwClass('pw-card-title')} data-cw-card-title>
             {card?.state === 'forbidden'
               ? tr('platform.ui.card.forbidden')
               : tr('platform.ui.card.missing')}
@@ -125,7 +126,7 @@ export function ObjectCards({
   )
   if (unique.length === 0) return null
   return (
-    <ul className={`pw-cards${compact ? ' pw-cards-compact' : ''}`} data-pw-cards>
+    <ul className={pwClass(`pw-cards${compact ? ' pw-cards-compact' : ''}`)} data-pw-cards>
       {cards.status === 'loading' && <Skeleton rows={Math.min(3, unique.length)} />}
       {cards.status === 'failed' && <Failure failure={cards.failure} again={cards.again} />}
       {cards.status === 'ready' &&

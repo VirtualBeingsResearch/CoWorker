@@ -1,4 +1,7 @@
 import { Marked, type Token, type TokenizerExtension, type Tokens } from 'marked'
+import { safeChatHref } from './chatHref.js'
+
+export { safeChatHref } from './chatHref.js'
 
 export type MessageMention = {
   id: string
@@ -125,24 +128,6 @@ function createMarked(breaks: boolean): Marked {
 
 const chatMarked = createMarked(true)
 const docMarked = createMarked(false)
-
-export function safeChatHref(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  try {
-    const parsed = new URL(trimmed)
-    if (
-      parsed.protocol === 'http:' ||
-      parsed.protocol === 'https:' ||
-      parsed.protocol === 'mailto:'
-    ) {
-      return trimmed
-    }
-    return null
-  } catch {
-    return null
-  }
-}
 
 type MentionEntry = {
   token: string

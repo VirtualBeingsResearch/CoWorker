@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { AttachmentItem, AttachmentStrip } from '../../patterns/index.js'
 import { Button } from '../../primitives/index.js'
 import { useEffect, useRef, useState } from 'react'
@@ -20,7 +21,7 @@ export function RoomAttachments({
   downloadPath: string
 }) {
   return (
-    <AttachmentStrip className="cwim-files">
+    <AttachmentStrip className={roomClass('cwim-files')}>
       {attachments.map((attachment) => {
         const query = new URLSearchParams({
           roomId,
@@ -110,15 +111,15 @@ function AttachmentDownload({
   }
 
   return (
-    <AttachmentItem className="cwr-stack">
+    <AttachmentItem className={roomClass('cwr-stack')}>
       <span>
         <bdi>{attachment.filename}</bdi>{' '}
-        <span className="cwim-muted">{Math.ceil(attachment.size / 1024)} KiB</span>
+        <span className={roomClass('cwim-muted')}>{Math.ceil(attachment.size / 1024)} KiB</span>
       </span>
       {(state === 'active' || state === 'paused') && (
         <progress aria-label={t('attachment.progress')} value={bytes} max={attachment.size || 1} />
       )}
-      <div className="cwim-compose-footer">
+      <div className={roomClass('cwim-compose-footer')}>
         {state === 'ready' && (
           <a href={download} download={attachment.filename}>
             {t('attachment.save')}
@@ -137,7 +138,7 @@ function AttachmentDownload({
         )}
       </div>
       {state === 'error' && (
-        <span role="alert" className="cwim-error">
+        <span role="alert" className={roomClass('cwim-error')}>
           {t('attachment.downloadFailed')}
         </span>
       )}

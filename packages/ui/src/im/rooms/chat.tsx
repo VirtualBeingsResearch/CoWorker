@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { useCompositionGuard } from '../../hooks/keyboard-composition.js'
 import {
   AttachmentChip,
@@ -191,7 +192,7 @@ export function Chat(props: ChatProps) {
   const older = roots.length > limit && (
     <Button
       type="button"
-      className="cwr-load-older"
+      className={roomClass('cwr-load-older')}
       onClick={() => {
         const previousFirst = shownRoots[0]?.message_id
         if (compactChat) {
@@ -214,9 +215,9 @@ export function Chat(props: ChatProps) {
   )
 
   return (
-    <div className={compactChat ? 'cwr-chat' : 'cwr-stack'} ref={surface}>
+    <div className={roomClass(compactChat ? 'cwr-chat' : 'cwr-stack')} ref={surface}>
       {props.searchOpen === undefined && (
-        <div className="cwr-row">
+        <div className={roomClass('cwr-row')}>
           <Button type="button" aria-expanded={showSearch} onClick={() => setSearch(!showSearch)}>
             {t('rooms.search.title')}
           </Button>
@@ -224,7 +225,7 @@ export function Chat(props: ChatProps) {
       )}
       {showSearch && (
         <div
-          className={compactChat ? 'cwr-chat-search' : undefined}
+          className={roomClass(compactChat ? 'cwr-chat-search' : undefined)}
           onKeyDown={
             compactChat
               ? (event) => {
@@ -262,24 +263,24 @@ export function Chat(props: ChatProps) {
         </div>
       )}
       <div
-        className={
+        className={roomClass(
           channel && thread
             ? 'cwr-chat-stage cwr-channel-split'
             : compactChat
               ? 'cwr-chat-stage'
-              : 'cwr-stack'
-        }
+              : 'cwr-stack',
+        )}
       >
         <div
-          className={compactChat ? 'cwr-chat-main' : 'cwr-stack'}
+          className={roomClass(compactChat ? 'cwr-chat-main' : 'cwr-stack')}
           hidden={group && Boolean(thread)}
         >
           {!compactChat && <h3 id={timelineLabel}>{t('rooms.chat.timeline')}</h3>}
           {!compactChat && older}
           <div
-            className={
-              channel ? 'cwr-chat-log cwr-channel-feed' : group ? 'cwr-chat-log' : 'cwr-log'
-            }
+            className={roomClass(
+              channel ? 'cwr-chat-log cwr-channel-feed' : group ? 'cwr-chat-log' : 'cwr-log',
+            )}
             role="log"
             aria-label={
               compactChat ? t(channel ? 'rooms.chat.posts' : 'rooms.chat.timeline') : undefined
@@ -295,10 +296,10 @@ export function Chat(props: ChatProps) {
               <EmptyState
                 message={t('rooms.chat.none')}
                 align={compactChat ? 'center' : 'start'}
-                className={compactChat ? 'cwr-chat-empty' : undefined}
+                className={roomClass(compactChat ? 'cwr-chat-empty' : undefined)}
               />
             )}
-            <ol className={compactChat ? 'cwr-list cwr-chat-messages' : 'cwr-list'}>
+            <ol className={roomClass(compactChat ? 'cwr-list cwr-chat-messages' : 'cwr-list')}>
               {shownRoots.map((message) => (
                 <Message
                   key={message.message_id}
@@ -345,17 +346,17 @@ export function Chat(props: ChatProps) {
               setFilesForDraft={setFilesForDraft}
             />
           ) : !room.archived ? (
-            <p className="cwim-muted cwr-chat-notice">
+            <p className={roomClass('cwim-muted cwr-chat-notice')}>
               {t(room.allow_comments ? 'rooms.chat.adminOnly' : 'rooms.chat.commentsOff')}
             </p>
           ) : null}
         </div>
         {thread && (
           <section
-            className={compactChat ? 'cwr-chat-thread' : 'cwr-section'}
+            className={roomClass(compactChat ? 'cwr-chat-thread' : 'cwr-section')}
             aria-labelledby={threadLabel}
           >
-            <div className="cwr-row cwr-chat-thread-header">
+            <div className={roomClass('cwr-row cwr-chat-thread-header')}>
               <h3 id={threadLabel}>
                 {t(channel ? 'rooms.chat.commentThread' : 'rooms.chat.thread')}
               </h3>
@@ -373,14 +374,14 @@ export function Chat(props: ChatProps) {
               </Button>
             </div>
             <div
-              className={compactChat ? 'cwr-chat-log' : undefined}
+              className={roomClass(compactChat ? 'cwr-chat-log' : undefined)}
               role={compactChat ? 'log' : undefined}
               aria-labelledby={compactChat ? threadLabel : undefined}
               tabIndex={compactChat ? 0 : undefined}
               ref={compactChat ? threadScroll.viewport : undefined}
               onScroll={compactChat ? threadScroll.onScroll : undefined}
             >
-              <ol className={compactChat ? 'cwr-list cwr-chat-messages' : 'cwr-list'}>
+              <ol className={roomClass(compactChat ? 'cwr-list cwr-chat-messages' : 'cwr-list')}>
                 {[thread, ...replies].map((message) => (
                   <Message
                     key={message.message_id}
@@ -418,7 +419,9 @@ export function Chat(props: ChatProps) {
                 setFilesForDraft={setFilesForDraft}
               />
             ) : !room.archived ? (
-              <p className="cwim-muted cwr-chat-notice">{t('rooms.chat.commentsOff')}</p>
+              <p className={roomClass('cwim-muted cwr-chat-notice')}>
+                {t('rooms.chat.commentsOff')}
+              </p>
             ) : null}
           </section>
         )}
@@ -512,7 +515,7 @@ function Composer({
   const mentionButton = triggers.length > 0 && (
     <Button
       type="button"
-      className={compactChat ? 'cwr-summary-action cwr-chat-mention' : undefined}
+      className={roomClass(compactChat ? 'cwr-summary-action cwr-chat-mention' : undefined)}
       disabled={op.pending}
       aria-label={t('rooms.chat.mentions')}
       onClick={() => activeEditorRef.current?.insertTrigger('@')}
@@ -520,7 +523,7 @@ function Composer({
       {compactChat ? (
         <>
           <MembersIcon />
-          <span className="cwim-visually-hidden">{t('rooms.chat.mentions')}</span>
+          <span className={roomClass('cwim-visually-hidden')}>{t('rooms.chat.mentions')}</span>
         </>
       ) : (
         t('rooms.chat.mentions')
@@ -530,14 +533,14 @@ function Composer({
 
   return (
     <ChatComposer
-      className={compactChat ? 'cwr-chat-compose' : 'cwr-card cwr-stack'}
+      className={roomClass(compactChat ? 'cwr-chat-compose' : 'cwr-card cwr-stack')}
       surfaceClassName={
-        compactChat ? 'cwim-composer-surface cwr-chat-entry' : 'cwim-composer-surface'
+        compactChat ? roomClass('cwim-composer-surface cwr-chat-entry') : 'cwim-composer-surface'
       }
       actionsClassName={
         compactChat
-          ? 'cwim-composer-actions cwr-row cwr-chat-tools'
-          : 'cwim-composer-actions cwr-row'
+          ? roomClass('cwim-composer-actions cwr-row cwr-chat-tools')
+          : roomClass('cwim-composer-actions cwr-row')
       }
       onSubmit={(event) => {
         event.preventDefault()
@@ -598,7 +601,7 @@ function Composer({
         quote || files.length > 0 ? (
           <>
             {quote && (
-              <div className={compactChat ? 'cwr-row cwr-chat-citing' : 'cwr-row'}>
+              <div className={roomClass(compactChat ? 'cwr-row cwr-chat-citing' : 'cwr-row')}>
                 <p>{t('rooms.chat.citing', { member: author(quote) })}</p>
                 <Button type="button" onClick={clearQuote}>
                   {t('rooms.cancel')}
@@ -652,7 +655,9 @@ function Composer({
                 compactChat ? (
                   <>
                     <PlusIcon />
-                    <span className="cwim-visually-hidden">{t('rooms.chat.attach')}</span>
+                    <span className={roomClass('cwim-visually-hidden')}>
+                      {t('rooms.chat.attach')}
+                    </span>
                   </>
                 ) : (
                   t('rooms.chat.attach')
@@ -667,13 +672,13 @@ function Composer({
         </>
       }
       send={{
-        className: compactChat ? 'cwr-chat-send' : undefined,
+        className: compactChat ? roomClass('cwr-chat-send') : undefined,
         disabled: op.pending || oversize || (!content.trim() && !files.length),
         children:
           compactChat && !op.pending ? (
             <>
               <ArrowUpIcon />
-              <span className="cwim-visually-hidden">{sendLabel}</span>
+              <span className={roomClass('cwim-visually-hidden')}>{sendLabel}</span>
             </>
           ) : (
             sendLabel
@@ -681,7 +686,7 @@ function Composer({
       }}
     >
       {attachmentError && (
-        <p className="cwim-error" role="alert">
+        <p className={roomClass('cwim-error')} role="alert">
           {t('rooms.err.attach')}
         </p>
       )}
@@ -719,7 +724,7 @@ function Message({
   const group = room.kind === 'group'
   const initialOf = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? '•'
   const controls = (
-    <div className="cwr-row">
+    <div className={roomClass('cwr-row')}>
       {REACTIONS.map((emoji) => {
         const selected = message.reactions.some(
           (reaction) => reaction.emoji === emoji && reaction.member_id === ownId,
@@ -785,14 +790,14 @@ function Message({
   )
   const body = (
     <>
-      <div className={group ? 'cwr-row cwr-group-byline' : 'cwr-row'}>
+      <div className={roomClass(group ? 'cwr-row cwr-group-byline' : 'cwr-row')}>
         <MemberProfileButton
           name={author(message)}
           onOpen={() => props.onProfile({ messageId: message.message_id })}
           t={t}
         />
         {author(message) !== authorId(message) && (
-          <small className="cwim-muted">
+          <small className={roomClass('cwim-muted')}>
             <bdi>
               @{message.speaker_actor} · {message.speaker_node_id.slice(-8)}
             </bdi>
@@ -800,22 +805,22 @@ function Message({
         )}
         <time dateTime={message.created_at}>{format(message.created_at)}</time>
         {!recalled && message.edit_version > 0 && (
-          <span className="cwim-muted">{t('rooms.chat.edited')}</span>
+          <span className={roomClass('cwim-muted')}>{t('rooms.chat.edited')}</span>
         )}
       </div>
       {recalled ? (
-        <p className="cwim-muted">{t('rooms.chat.recalled')}</p>
+        <p className={roomClass('cwim-muted')}>{t('rooms.chat.recalled')}</p>
       ) : (
         <>
           {message.reply_to_id && (
-            <blockquote className="cwr-quote">
+            <blockquote className={roomClass('cwr-quote')}>
               {reply && !reply.recalled_at ? (
                 <>
-                  <span className="cwr-quote-avatar" aria-hidden="true">
+                  <span className={roomClass('cwr-quote-avatar')} aria-hidden="true">
                     {initialOf(author(reply))}
                   </span>
                   <bdi>{author(reply)}</bdi>
-                  <p className="cwr-text" dir="auto">
+                  <p className={roomClass('cwr-text')} dir="auto">
                     {reply.content.slice(0, 240)}
                   </p>
                 </>
@@ -826,7 +831,7 @@ function Message({
           )}
           {editing && !room.archived ? (
             <form
-              className="cwr-stack"
+              className={roomClass('cwr-stack')}
               onSubmit={(event) => {
                 event.preventDefault()
                 if (!edit.trim()) return
@@ -846,7 +851,7 @@ function Message({
                   onChange={(event) => setEdit(event.currentTarget.value)}
                 />
               </Label>
-              <div className="cwr-row">
+              <div className={roomClass('cwr-row')}>
                 <Button type="submit">{t('rooms.save')}</Button>
                 <Button type="button" onClick={() => setEditing(false)}>
                   {t('rooms.cancel')}
@@ -855,7 +860,7 @@ function Message({
             </form>
           ) : (
             <MessageBubble
-              className={group ? 'cwr-msg-text' : 'cwr-text'}
+              className={roomClass(group ? 'cwr-msg-text' : 'cwr-text')}
               text={message.content}
               mentions={room.members.map((member): MessageMention => {
                 const displayName =
@@ -877,7 +882,7 @@ function Message({
           )}
           {!!attachments.length &&
             (renderAttachments?.({ ...targetOf(room), seq: message.seq, attachments }) ?? (
-              <AttachmentStrip className="cwr-list cwr-msg-files">
+              <AttachmentStrip className={roomClass('cwr-list cwr-msg-files')}>
                 {attachments.map((attachment) => (
                   <AttachmentChip
                     key={attachment.attachmentId}
@@ -889,9 +894,13 @@ function Message({
             ))}
           {group ? (
             <>
-              <div className="cwr-row cwr-group-message-meta">
+              <div className={roomClass('cwr-row cwr-group-message-meta')}>
                 {onThread && Boolean(replies) && (
-                  <Button type="button" className="cwr-msg-thread-link" onClick={onThread}>
+                  <Button
+                    type="button"
+                    className={roomClass('cwr-msg-thread-link')}
+                    onClick={onThread}
+                  >
                     <BubbleIcon />
                     {t('rooms.chat.replies', { count: replies ?? 0 })}
                   </Button>
@@ -906,7 +915,7 @@ function Message({
                   />
                 )}
               </div>
-              <div className="cwr-row cwr-group-message-foot">
+              <div className={roomClass('cwr-row cwr-group-message-foot')}>
                 {REACTIONS.map((emoji) => {
                   const selected = message.reactions.some(
                     (reaction) => reaction.emoji === emoji && reaction.member_id === ownId,
@@ -919,7 +928,7 @@ function Message({
                     <button
                       key={emoji}
                       type="button"
-                      className="cwr-msg-reaction"
+                      className={roomClass('cwr-msg-reaction')}
                       aria-label={t('rooms.chat.reaction', { emoji })}
                       aria-pressed={selected}
                       disabled={room.archived}
@@ -936,9 +945,9 @@ function Message({
                     </button>
                   )
                 })}
-                <details className="cwr-group-message-menu">
+                <details className={roomClass('cwr-group-message-menu')}>
                   <summary
-                    className="cwr-msg-react-add"
+                    className={roomClass('cwr-msg-react-add')}
                     aria-label={t('rooms.chat.messageActions')}
                     title={t('rooms.chat.messageActions')}
                   >
@@ -953,7 +962,7 @@ function Message({
           )}
           {forward && (
             <form
-              className="cwr-stack"
+              className={roomClass('cwr-stack')}
               onSubmit={(event) => {
                 event.preventDefault()
                 const target = targets.find(
@@ -1017,18 +1026,20 @@ function Message({
   )
   return (
     <li
-      className={group ? 'cwr-message cwr-group-message' : 'cwr-card cwr-message cwr-stack'}
+      className={roomClass(
+        group ? 'cwr-message cwr-group-message' : 'cwr-card cwr-message cwr-stack',
+      )}
       tabIndex={-1}
       data-cwr-message={message.message_id}
       data-cwr-seq={message.seq}
       data-cwi-received={own || recalled ? undefined : message.message_id}
     >
       {group && (
-        <span className="cwr-msg-avatar" aria-hidden="true">
+        <span className={roomClass('cwr-msg-avatar')} aria-hidden="true">
           {initialOf(author(message))}
         </span>
       )}
-      {group ? <div className="cwr-msg-body">{body}</div> : body}
+      {group ? <div className={roomClass('cwr-msg-body')}>{body}</div> : body}
     </li>
   )
 }
@@ -1058,12 +1069,12 @@ function Search({
   return (
     <RoomSection title={t('rooms.search.title')}>
       {close && (
-        <Button type="button" className="cwr-chat-search-close" onClick={close}>
+        <Button type="button" className={roomClass('cwr-chat-search-close')} onClick={close}>
           {t('rooms.close')}
         </Button>
       )}
       <form
-        className="cwr-stack"
+        className={roomClass('cwr-stack')}
         onSubmit={(event) => {
           event.preventDefault()
           const form = new FormData(event.currentTarget)
@@ -1100,7 +1111,7 @@ function Search({
         <Label title={t('rooms.search.query')}>
           <Input ref={query} name="query" type="search" maxLength={500} />
         </Label>
-        <div className="cwr-grid">
+        <div className={roomClass('cwr-grid')}>
           <Label title={t('rooms.search.actor')}>
             <Select
               name="member"
@@ -1130,12 +1141,12 @@ function Search({
             <Input type="date" name="to" />
           </Label>
         </div>
-        <div className="cwr-row">
-          <label className="cwr-check">
+        <div className={roomClass('cwr-row')}>
+          <label className={roomClass('cwr-check')}>
             <Checkbox name="attachments" />
             {t('rooms.search.attachments')}
           </label>
-          <label className="cwr-check">
+          <label className={roomClass('cwr-check')}>
             <Checkbox name="host" />
             {t('rooms.search.host')}
           </label>
@@ -1144,12 +1155,14 @@ function Search({
           {t(op.pending ? 'rooms.working' : 'rooms.search.title')}
         </Button>
       </form>
-      {results && !results.length && <p className="cwim-muted">{t('rooms.search.none')}</p>}
+      {results && !results.length && (
+        <p className={roomClass('cwim-muted')}>{t('rooms.search.none')}</p>
+      )}
       {!!results?.length && (
-        <ol className="cwr-list">
+        <ol className={roomClass('cwr-list')}>
           {results.map((message) => (
-            <li className="cwr-card" key={message.message_id}>
-              <div className="cwr-row">
+            <li className={roomClass('cwr-card')} key={message.message_id}>
+              <div className={roomClass('cwr-row')}>
                 {!canSelect || canSelect(message) ? (
                   <Button type="button" onClick={() => select(message)}>
                     <bdi>{author(message)}</bdi>
@@ -1161,7 +1174,7 @@ function Search({
                 )}
                 <time dateTime={message.created_at}>{format(message.created_at)}</time>
               </div>
-              <p className="cwr-text" dir="auto">
+              <p className={roomClass('cwr-text')} dir="auto">
                 {message.content.slice(0, 400)}
               </p>
             </li>

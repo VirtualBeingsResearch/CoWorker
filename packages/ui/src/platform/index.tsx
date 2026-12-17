@@ -6,6 +6,7 @@
  * heavy slots (collaborative editor and document title) and an optional call
  * bar, so this module never imports another domain layer.
  */
+import { pwClass } from './classes.js'
 import './platform.module.css'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Checkbox, EmptyState, Field, Input, Tag } from '../primitives/index.js'
@@ -178,14 +179,16 @@ function CoworkerOnboarding() {
   }
 
   return (
-    <div className="pw-onboarding-stage" data-pw-page="coworker-onboarding">
-      <section className="pw-onboarding-card">
-        <div className="pw-onboarding-head">
+    <div className={pwClass('pw-onboarding-stage')} data-pw-page="coworker-onboarding">
+      <section className={pwClass('pw-onboarding-card')}>
+        <div className={pwClass('pw-onboarding-head')}>
           <Tag tone="accent">{tr('platform.ui.onboarding.badge')}</Tag>
-          <h2 className="pw-title pw-onboarding-title">{tr('platform.ui.onboarding.title')}</h2>
-          <p className="pw-muted">{tr('platform.ui.onboarding.subtitle')}</p>
+          <h2 className={pwClass('pw-title pw-onboarding-title')}>
+            {tr('platform.ui.onboarding.title')}
+          </h2>
+          <p className={pwClass('pw-muted')}>{tr('platform.ui.onboarding.subtitle')}</p>
         </div>
-        <form className="pw-stack" onSubmit={submit}>
+        <form className={pwClass('pw-stack')} onSubmit={submit}>
           <Field label={tr('platform.ui.onboarding.spaceName')}>
             {(a11y) => (
               <Input
@@ -197,10 +200,10 @@ function CoworkerOnboarding() {
               />
             )}
           </Field>
-          <label className="pw-onboarding-toggle">
-            <span className="pw-onboarding-toggle-copy">
+          <label className={pwClass('pw-onboarding-toggle')}>
+            <span className={pwClass('pw-onboarding-toggle-copy')}>
               <strong>{tr('platform.ui.onboarding.inviteToggleTitle')}</strong>
-              <span className="pw-muted pw-small">
+              <span className={pwClass('pw-muted pw-small')}>
                 {tr('platform.ui.onboarding.inviteToggleHint')}
               </span>
             </span>
@@ -210,11 +213,11 @@ function CoworkerOnboarding() {
             />
           </label>
           {error && (
-            <p className="pw-error" role="alert">
+            <p className={pwClass('pw-error')} role="alert">
               {error}
             </p>
           )}
-          <div className="pw-onboarding-actions">
+          <div className={pwClass('pw-onboarding-actions')}>
             <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
               {tr('platform.ui.onboarding.createPrimary')}
             </Button>
@@ -224,7 +227,7 @@ function CoworkerOnboarding() {
           </div>
         </form>
       </section>
-      <div className="pw-onboarding-caps" aria-hidden="true">
+      <div className={pwClass('pw-onboarding-caps')} aria-hidden="true">
         <Tag>{tr('platform.ui.onboarding.capDocs')}</Tag>
         <Tag>{tr('platform.ui.onboarding.capWork')}</Tag>
         <Tag>{tr('platform.ui.onboarding.capDrive')}</Tag>

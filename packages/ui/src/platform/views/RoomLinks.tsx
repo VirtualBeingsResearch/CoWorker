@@ -1,3 +1,4 @@
+import { pwClass } from '../classes.js'
 import { useEffect, useState, type ReactNode } from 'react'
 import { parseUri } from '../uri.js'
 import { useTr } from '../../i18n.js'
@@ -67,7 +68,7 @@ export function RoomPicker({
       title={tr(documentsOnly ? 'platform.ui.context.suggest' : 'platform.ui.context.insert')}
       close={close}
     >
-      <div className="pw-stack">
+      <div className={pwClass('pw-stack')}>
         <input
           type="search"
           autoFocus

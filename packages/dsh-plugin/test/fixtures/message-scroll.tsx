@@ -1,3 +1,4 @@
+import { roomClass } from '@coworker/ui/im'
 import type { ComposerDocument } from '@coworker/ui/patterns'
 import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -138,14 +139,14 @@ function ChannelFixture({ locale }: { locale: string }) {
     return call<T>(method, payload, signal)
   }
   return (
-    <div className={`${conversationLayoutScope} ${roomsScope}`}>
+    <div className={roomClass(`${conversationLayoutScope} ${roomsScope}`)}>
       <div style={{ position: 'relative', display: 'flex' }}>
         <div
-          className="cwi-main"
+          className={roomClass('cwi-main')}
           style={{ height: 'calc(100vh - 16px)', flex: '1 1 0', minInlineSize: 0 }}
         >
-          <div className="cwi-main-scroll">
-            <div className="cwr cwr-chat-frame">
+          <div className={roomClass('cwi-main-scroll')}>
+            <div className={roomClass('cwr cwr-chat-frame')}>
               <RoomDetail
                 room={room}
                 rooms={[room]}
@@ -181,7 +182,7 @@ function ChannelFixture({ locale }: { locale: string }) {
           </div>
         </div>
         {infoOpen && (
-          <aside className="cwi-info-pane" aria-label={translate('rooms.info.title')}>
+          <aside className={roomClass('cwi-info-pane')} aria-label={translate('rooms.info.title')}>
             <RoomInfoPanel
               room={room}
               t={translate}

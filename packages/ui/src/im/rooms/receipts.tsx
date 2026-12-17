@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { Button } from '../../primitives/index.js'
 import { useId, useState, type ReactNode } from 'react'
 import { Tags } from './space.js'
@@ -78,7 +79,7 @@ export function ReadReceipts({
     })
   }
   return (
-    <div className="cwr-receipts">
+    <div className={roomClass('cwr-receipts')}>
       <Button
         type="button"
         size="sm"
@@ -92,14 +93,14 @@ export function ReadReceipts({
         {summary ? t('rooms.chat.readSummary', summary) : t('rooms.chat.receipts')}
       </Button>
       {open && (
-        <div id={details} className="cwr-card cwr-grid">
+        <div id={details} className={roomClass('cwr-card cwr-grid')}>
           {op.pending && <span role="status">{t('rooms.working')}</span>}
           {receipts ? (
             (['read', 'unread'] as const).map((state) => (
-              <div key={state} className="cwr-stack">
+              <div key={state} className={roomClass('cwr-stack')}>
                 <strong>{t(`rooms.chat.${state}`, { count: receipts[state].count })}</strong>
                 {room.members_visible && !!receipts[state].ids?.length && (
-                  <ul className="cwr-list">
+                  <ul className={roomClass('cwr-list')}>
                     {receipts[state].ids?.map((id) => {
                       const member = room.members.find((entry) => entry.member_id === id)
                       if (!member) return null
@@ -110,7 +111,7 @@ export function ReadReceipts({
                           !entry.recalled_at,
                       )?.speaker_name
                       return (
-                        <li key={id} className="cwr-stack">
+                        <li key={id} className={roomClass('cwr-stack')}>
                           {displayName && (
                             <strong>
                               <bdi>{displayName}</bdi>

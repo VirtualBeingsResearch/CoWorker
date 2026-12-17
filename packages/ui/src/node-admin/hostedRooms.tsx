@@ -1,6 +1,7 @@
 import { ConfirmAction, Feedback, KeyValueList } from '../patterns/index.js'
 import { Button, Tag, type TagTone } from '../primitives/index.js'
 import { useEffect, useRef, useState } from 'react'
+import css from './hostedRooms.module.css'
 import type { FormatDate, HostedRoom, RoomCall, Translate } from './model.js'
 import { hostedRoomState, useOwnedSignal } from './model.js'
 import { KINDS } from './model.js'
@@ -130,8 +131,8 @@ export function HostedRoomsPanel({
         : undefined
 
   return (
-    <section className="cwr-section" aria-label={t('hostedRooms.title')}>
-      <div className="cwr-row">
+    <section className={css.section} aria-label={t('hostedRooms.title')}>
+      <div className={css.row}>
         <Button
           disabled={list.loading || busy}
           onClick={() => {
@@ -146,18 +147,18 @@ export function HostedRoomsPanel({
       {(list.failed || (!list.loading && list.rooms?.length === 0)) && (
         <Feedback text={t(list.failed ? 'hostedRooms.loadFailed' : 'hostedRooms.empty')} />
       )}
-      <p className="cwr-feedback" role="status" ref={statusRef} tabIndex={-1}>
+      <p className={css.feedback} role="status" ref={statusRef} tabIndex={-1}>
         {feedback}
       </p>
       {Boolean(list.rooms?.length) && (
-        <ul className="cwr-list" aria-busy={list.loading}>
+        <ul className={css.list} aria-busy={list.loading}>
           {list.rooms?.map((room) => {
             const state = hostedRoomState(room)
             const deadline = isoDeadline(room.eviction_at)
             const rowPending = busy && retirement.roomId === room.room_id
             return (
-              <li key={room.room_id} className="cwr-card cwr-stack">
-                <div className="cwr-row cwr-header">
+              <li key={room.room_id} className={`${css.card} ${css.stack}`}>
+                <div className={`${css.row} ${css.header}`}>
                   <strong>
                     <bdi>{room.name}</bdi>
                   </strong>
@@ -199,7 +200,7 @@ export function HostedRoomsPanel({
                   ]}
                 />
                 {state === 'active' && (
-                  <div className="cwr-row">
+                  <div className={css.row}>
                     <ConfirmAction
                       label={t(rowPending ? 'rooms.working' : 'hostedRooms.retire')}
                       question={t('hostedRooms.retirementConfirm')}

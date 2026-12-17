@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { Button, Modal } from '../../primitives/index.js'
 import { useId, useRef } from 'react'
 import type { RoomDmScope } from './roomDm.js'
@@ -6,7 +7,7 @@ import type { RoomTranslate } from './types.js'
 
 function Initial({ name }: { name: string }) {
   return (
-    <span className="cwr-profile-initial" aria-hidden="true">
+    <span className={roomClass('cwr-profile-initial')} aria-hidden="true">
       {Array.from(name)[0] ?? '?'}
     </span>
   )
@@ -23,7 +24,7 @@ export function MemberProfileButton({
 }) {
   return (
     <Button
-      className="cwr-profile-button"
+      className={roomClass('cwr-profile-button')}
       aria-label={t('rooms.profile.open', { name })}
       aria-haspopup="dialog"
       onClick={onOpen}
@@ -53,24 +54,24 @@ export function MemberProfileCard({
   return (
     <Modal
       initialFocus={close}
-      className="cwr-profile-dialog"
+      className={roomClass('cwr-profile-dialog')}
       aria-label={t('rooms.profile.title', { name })}
       aria-describedby={title}
       onDismiss={onClose}
     >
-      <div className="cwr-stack">
-        <header className="cwr-row">
+      <div className={roomClass('cwr-stack')}>
+        <header className={roomClass('cwr-row')}>
           <Initial name={name} />
           <strong>
             <bdi>{name}</bdi>
           </strong>
         </header>
-        <p id={title} className="cwim-muted">
+        <p id={title} className={roomClass('cwim-muted')}>
           <bdi>{address}</bdi>
         </p>
         {role && <p>{t(`rooms.role.${role}`)}</p>}
         {tags.length > 0 && (
-          <ul className="cwr-tags" aria-label={t('rooms.profile.tags')}>
+          <ul className={roomClass('cwr-tags')} aria-label={t('rooms.profile.tags')}>
             {tags.map((tag) => (
               <li key={tag.tag_id}>
                 <bdi>{tag.name}</bdi>
@@ -78,7 +79,7 @@ export function MemberProfileCard({
             ))}
           </ul>
         )}
-        <div className="cwr-row">
+        <div className={roomClass('cwr-row')}>
           {directRecipient && (
             <Button
               variant="primary"

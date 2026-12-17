@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { Button, Input, Select } from '../../primitives/index.js'
 import { useId, useRef, useState } from 'react'
 import { succeeded, type RoomAction, type RoomTranslate, type RoomView } from './types.js'
@@ -54,12 +55,12 @@ export function Board({
     return action('ext.upsert', { slot_key: slot.slot_key, key, data })
   }
   return (
-    <div className="cwr-stack">
-      <div className="cwr-grid">
+    <div className={roomClass('cwr-stack')}>
+      <div className={roomClass('cwr-grid')}>
         {statuses.map((status) => (
           <section
             key={status}
-            className="cwr-card cwr-stack"
+            className={roomClass('cwr-card cwr-stack')}
             onDragOver={
               write
                 ? (event) => {
@@ -88,7 +89,7 @@ export function Board({
                 )
                 return (
                   <article
-                    className="cwr-card cwr-stack"
+                    className={roomClass('cwr-card cwr-stack')}
                     key={key}
                     draggable={write}
                     onDragStart={(event) => {
@@ -143,13 +144,13 @@ export function Board({
         ))}
       </div>
       {cards.length !== entries.length && (
-        <p role="status" className="cwim-muted">
+        <p role="status" className={roomClass('cwim-muted')}>
           {t('rooms.board.unsupported')}
         </p>
       )}
       {write && (
         <form
-          className="cwr-stack"
+          className={roomClass('cwr-stack')}
           onSubmit={(event) => {
             event.preventDefault()
             if (!title.trim()) return
@@ -164,7 +165,7 @@ export function Board({
             })
           }}
         >
-          <div className="cwr-grid">
+          <div className={roomClass('cwr-grid')}>
             <Label title={t('rooms.board.title')}>
               <Input
                 value={title}

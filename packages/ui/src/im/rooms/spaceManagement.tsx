@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { Button, Input, Select } from '../../primitives/index.js'
 import { useState } from 'react'
 import { Confirm, Feedback, Label } from './ui.js'
@@ -71,11 +72,11 @@ export function ChildSpaceBinding({
   }
 
   return (
-    <details className="cwr-card">
+    <details className={roomClass('cwr-card')}>
       <summary>{t('rooms.management.title')}</summary>
-      <div className="cwr-stack">
+      <div className={roomClass('cwr-stack')}>
         <p>{t('rooms.management.childHelp')}</p>
-        <p className="cwim-muted">{t('rooms.management.pairing')}</p>
+        <p className={roomClass('cwim-muted')}>{t('rooms.management.pairing')}</p>
         {!parent && spaces.length > 0 && (
           <Label title={t('rooms.management.knownSpace')}>
             <Select
@@ -98,7 +99,7 @@ export function ChildSpaceBinding({
             />
           </Label>
         )}
-        <div className="cwr-grid">
+        <div className={roomClass('cwr-grid')}>
           <Label title={t('rooms.management.spaceId')}>
             <Input
               value={parent?.room_id ?? spaceId}
@@ -126,7 +127,7 @@ export function ChildSpaceBinding({
             />
           </Label>
         </div>
-        <div className="cwr-row">
+        <div className={roomClass('cwr-row')}>
           {parent ? (
             <Button type="button" disabled={pending} onClick={() => void bind()}>
               {t('rooms.management.showToken')}
@@ -260,9 +261,9 @@ export function CrossHostManagement({
       }}
     >
       <summary>{t('rooms.management.title')}</summary>
-      <div className="cwr-stack">
+      <div className={roomClass('cwr-stack')}>
         <p>{t('rooms.management.spaceHelp')}</p>
-        <div className="cwr-row">
+        <div className={roomClass('cwr-row')}>
           <Feedback
             text={t(
               status?.applied
@@ -279,7 +280,7 @@ export function CrossHostManagement({
           </Button>
         </div>
         {status?.applied && (
-          <div className="cwr-row">
+          <div className={roomClass('cwr-row')}>
             {status.version !== undefined && (
               <span>{t('rooms.management.version', { version: status.version })}</span>
             )}
@@ -290,7 +291,7 @@ export function CrossHostManagement({
         )}
         {stopRequested && !status?.managed && <p>{t('rooms.management.stopHelp')}</p>}
         <form
-          className="cwr-stack"
+          className={roomClass('cwr-stack')}
           onSubmit={(event) => {
             event.preventDefault()
             void change(bindingId.trim())

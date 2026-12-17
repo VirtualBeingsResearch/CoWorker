@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { useEffect, useState } from 'react'
 import type { FormatDate, RoomTranslate } from './types.js'
 
@@ -37,14 +38,19 @@ export function EvictionNotice({
   t: RoomTranslate
 }) {
   return (
-    <aside className="cwr-card cwr-stack cwr-eviction" aria-label={t('rooms.eviction.title')}>
+    <aside
+      className={roomClass('cwr-card cwr-stack cwr-eviction')}
+      aria-label={t('rooms.eviction.title')}
+    >
       <strong>{t('rooms.eviction.title')}</strong>
       <p>
         {t(countdown ? 'rooms.eviction.ends' : 'rooms.eviction.passed', {
           date: format(deadline),
         })}
       </p>
-      {countdown && <p className="cwim-muted">{t('rooms.eviction.remaining', countdown)}</p>}
+      {countdown && (
+        <p className={roomClass('cwim-muted')}>{t('rooms.eviction.remaining', countdown)}</p>
+      )}
     </aside>
   )
 }

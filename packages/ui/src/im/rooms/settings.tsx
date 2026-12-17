@@ -1,3 +1,4 @@
+import { roomClass } from './classes.js'
 import { Button, DisclosureRow, Input, JsonTree, Select, Textarea } from '../../primitives/index.js'
 import { useRef, useState, type Ref } from 'react'
 import { Board } from './board.js'
@@ -38,9 +39,9 @@ export function RoomSettings({
   const nickname = draft?.base === alias ? draft.value : alias
   if (draft && draft.base !== alias) setDraft(undefined)
   return (
-    <div className="cwr-stack">
+    <div className={roomClass('cwr-stack')}>
       <RoomSection card title={t('rooms.settings.info')}>
-        <dl className="cwr-details">
+        <dl className={roomClass('cwr-details')}>
           <dt>
             {t(room.kind === 'space' ? 'rooms.management.spaceId' : 'rooms.management.childId')}
           </dt>
@@ -57,14 +58,14 @@ export function RoomSettings({
           </dd>
         </dl>
         {room.description && (
-          <p className="cwr-text" dir="auto">
+          <p className={roomClass('cwr-text')} dir="auto">
             {room.description}
           </p>
         )}
       </RoomSection>
       <RoomSection card title={t('rooms.settings.local')}>
         <form
-          className="cwr-stack"
+          className={roomClass('cwr-stack')}
           onSubmit={(event) => {
             event.preventDefault()
             setAlias(nickname.trim())
@@ -82,11 +83,11 @@ export function RoomSettings({
               }}
             />
           </Label>
-          <p className="cwim-muted">{t('rooms.aliasHelp')}</p>
+          <p className={roomClass('cwim-muted')}>{t('rooms.aliasHelp')}</p>
           <Button variant="primary" type="submit">
             {t('rooms.save')}
           </Button>
-          <p className="cwr-feedback" role="status">
+          <p className={roomClass('cwr-feedback')} role="status">
             {aliasSaved ? t('rooms.aliasSaved') : undefined}
           </p>
         </form>
@@ -152,9 +153,9 @@ function MigrationRecovery({
   const [pending, setPending] = useState(false)
   if (!peers.length) return null
   return (
-    <DisclosureRow className="cwr-card" summary={t('rooms.settings.recover')}>
+    <DisclosureRow className={roomClass('cwr-card')} summary={t('rooms.settings.recover')}>
       <form
-        className="cwr-stack"
+        className={roomClass('cwr-stack')}
         onSubmit={async (event) => {
           event.preventDefault()
           if (!host || !roomId.trim() || pending) return
@@ -169,7 +170,7 @@ function MigrationRecovery({
           }
         }}
       >
-        <p className="cwim-muted">{t('rooms.settings.recoverHelp')}</p>
+        <p className={roomClass('cwim-muted')}>{t('rooms.settings.recoverHelp')}</p>
         <Label title={t('rooms.host')}>
           <Select
             required
@@ -273,13 +274,13 @@ export function Migration({
 
   return (
     <DisclosureRow
-      className="cwr-card"
+      className={roomClass('cwr-card')}
       summary={t('rooms.settings.migrate')}
       data-room-migration=""
     >
-      <div className="cwr-stack">
-        <p className="cwim-muted">{t('rooms.settings.migrateHelp')}</p>
-        {remote && <p className="cwim-muted">{t('rooms.settings.migrateRemote')}</p>}
+      <div className={roomClass('cwr-stack')}>
+        <p className={roomClass('cwim-muted')}>{t('rooms.settings.migrateHelp')}</p>
+        {remote && <p className={roomClass('cwim-muted')}>{t('rooms.settings.migrateRemote')}</p>}
         <Label title={t('rooms.settings.newHost')}>
           <Select
             value={target?.nodeId ?? ''}
@@ -295,7 +296,7 @@ export function Migration({
             ]}
           />
         </Label>
-        <p tabIndex={-1} ref={statusRef} className="cwr-feedback" role="status">
+        <p tabIndex={-1} ref={statusRef} className={roomClass('cwr-feedback')} role="status">
           {pending
             ? t('rooms.working')
             : rejected
@@ -333,7 +334,7 @@ function Metadata({ room, t, action }: SettingsProps) {
   const [avatar, setAvatar] = useState(room.avatar ?? '')
   return (
     <form
-      className="cwr-stack cwr-card"
+      className={roomClass('cwr-stack cwr-card')}
       onSubmit={(event) => {
         event.preventDefault()
         if (name.trim())
@@ -379,7 +380,7 @@ function Announcement({ room, t, action }: SettingsProps) {
   const [text, setText] = useState(room.announcement?.content ?? '')
   return (
     <form
-      className="cwr-stack cwr-card"
+      className={roomClass('cwr-stack cwr-card')}
       onSubmit={(event) => {
         event.preventDefault()
         if (text.trim()) void action('announcement.set', { content: text })
@@ -393,7 +394,7 @@ function Announcement({ room, t, action }: SettingsProps) {
           onChange={(event) => setText(event.currentTarget.value)}
         />
       </Label>
-      <div className="cwr-row">
+      <div className={roomClass('cwr-row')}>
         <Button type="submit" variant="primary" disabled={!text.trim()}>
           {t('rooms.settings.publishAnnouncement')}
         </Button>
@@ -422,7 +423,7 @@ function Policies({ room, t, action }: SettingsProps) {
   }
   return (
     <form
-      className="cwr-card cwr-stack"
+      className={roomClass('cwr-card cwr-stack')}
       onSubmit={(event) => {
         event.preventDefault()
         if (!Object.keys(form).length) return
@@ -464,7 +465,7 @@ function Policies({ room, t, action }: SettingsProps) {
               ]}
             />
           </Label>
-          <div className="cwr-grid">
+          <div className={roomClass('cwr-grid')}>
             <Label title={t('rooms.settings.slow')}>
               <Input
                 type="number"
@@ -522,8 +523,10 @@ function Policies({ room, t, action }: SettingsProps) {
 export function Extensions({ room, t, action }: SettingsProps) {
   const [error, setError] = useState(false)
   return (
-    <div className="cwr-stack">
-      {!Object.keys(room.extensions).length && <p className="cwim-muted">{t('rooms.ext.empty')}</p>}
+    <div className={roomClass('cwr-stack')}>
+      {!Object.keys(room.extensions).length && (
+        <p className={roomClass('cwim-muted')}>{t('rooms.ext.empty')}</p>
+      )}
       {Object.values(room.extensions).map((slot) => {
         const write =
           !room.archived &&
@@ -539,9 +542,9 @@ export function Extensions({ room, t, action }: SettingsProps) {
         }
         return (
           <RoomSection key={slot.slot_key} title={slot.slot_key}>
-            <ul className="cwr-list">
+            <ul className={roomClass('cwr-list')}>
               {Object.entries(slot.entries).map(([key, entry]) => (
-                <li className="cwr-card" key={key}>
+                <li className={roomClass('cwr-card')} key={key}>
                   <strong>
                     <bdi>{key}</bdi>
                   </strong>
@@ -559,7 +562,7 @@ export function Extensions({ room, t, action }: SettingsProps) {
             </ul>
             {write && (
               <form
-                className="cwr-stack"
+                className={roomClass('cwr-stack')}
                 onSubmit={(event) => {
                   event.preventDefault()
                   const form = new FormData(event.currentTarget)
@@ -591,14 +594,14 @@ export function Extensions({ room, t, action }: SettingsProps) {
         )
       })}
       {error && (
-        <p role="alert" className="cwim-error">
+        <p role="alert" className={roomClass('cwim-error')}>
           {t('rooms.err.parse')}
         </p>
       )}
       {room.role === 'owner' && (
-        <DisclosureRow className="cwr-card" summary={t('rooms.ext.configure')}>
+        <DisclosureRow className={roomClass('cwr-card')} summary={t('rooms.ext.configure')}>
           <form
-            className="cwr-stack"
+            className={roomClass('cwr-stack')}
             onSubmit={(event) => {
               event.preventDefault()
               const form = new FormData(event.currentTarget)
@@ -624,7 +627,7 @@ export function Extensions({ room, t, action }: SettingsProps) {
                 ]}
               />
             </Label>
-            <div className="cwr-grid">
+            <div className={roomClass('cwr-grid')}>
               <Label title={t('rooms.ext.version')}>
                 <Input name="version" type="number" defaultValue={1} min={1} step={1} required />
               </Label>
