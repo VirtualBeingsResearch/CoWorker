@@ -66,7 +66,7 @@ function MathView({ text, display }: { text: string; display: boolean }) {
   )
 }
 
-function CodeBlockView({
+export function ChatCodeBlock({
   lang,
   text,
   copyCodeLabel,
@@ -200,7 +200,7 @@ function BlockView({
       return <p className={css.paragraph}>{renderInlines(block.in)}</p>
     case 'code':
       return (
-        <CodeBlockView
+        <ChatCodeBlock
           lang={block.lang}
           text={block.text}
           copyCodeLabel={copyCodeLabel}

@@ -6,6 +6,7 @@ import {
   AttachmentPicker,
   AttachmentStrip,
   ChatComposer,
+  ChatCodeBlock,
   ChatMessageContent,
   ChatMessageText,
   InlineRichEditor,
@@ -218,6 +219,12 @@ export function ChatSection() {
       <div className="demo-caption">
         <ChatMessageText as="span">{text('ChatMessageText 处理纯文本双向方向。', 'ChatMessageText handles plain bidirectional text.')}</ChatMessageText>
         <ChatMessageContent text={text('`ChatMessageContent` 渲染安全 **Markdown**。', '`ChatMessageContent` renders safe **Markdown**.')} />
+        <ChatCodeBlock
+          lang="ts"
+          text="const answer = 42"
+          copyCodeLabel={text('复制代码', 'Copy code')}
+          copiedCodeLabel={text('已复制', 'Copied')}
+        />
         <InlineRichEditor
           value={standaloneDoc}
           onChange={setStandaloneDoc}

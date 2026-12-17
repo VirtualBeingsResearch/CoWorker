@@ -67,11 +67,15 @@ const SAID = new Set([
   'title',
   'aria-label',
   'aria-hidden',
+  'data-cw-button',
+  'data-cw-size',
+  'data-cw-variant',
   'data-pw-suggestion',
   'data-pw-diff',
   'data-pw-decide',
   'data-pw-lang',
   'data-pw-refused-link',
+  'tabindex',
 ])
 
 interface Element {
@@ -316,9 +320,9 @@ describe('a document as text', () => {
 
   it('keeps code as code, whatever is in it', () => {
     const html = shown('```\n<script>alert(1)</script>\n```\n\n`<img src=x onerror=alert(1)>`')
-    expect(html).toContain(
-      '<pre data-pw-lang=""><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>',
-    )
+    expect(html).toContain('data-pw-lang=""')
+    expect(html).toContain('<pre tabindex="0"><code>&lt;script&gt;alert(1)&lt;/script&gt;</code>')
+    expect(html).toContain('aria-label="复制代码"')
     expect(html).toContain('<code>&lt;img src=x onerror=alert(1)&gt;</code>')
     expectOnlyText(html)
   })

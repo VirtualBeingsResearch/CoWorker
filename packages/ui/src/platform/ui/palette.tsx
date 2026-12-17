@@ -13,6 +13,7 @@ import { failureOf, type PlatformFailure } from '../failure.js'
 import { partsOf, shown, type Found, type Part } from '../search.js'
 import { useI18n, type Translate } from '../../i18n.js'
 import { useCompositionGuard } from '../../hooks/keyboard-composition.js'
+import { CommandPalette } from '../../patterns/CommandPalette.js'
 import type { SearchHitView } from '../types.js'
 import { MenuSurface, Tag, Skeleton } from '../../primitives/index.js'
 import { Failure } from './controls.js'
@@ -76,10 +77,9 @@ export function Palette({
   const [marked, setMarked] = useState(0)
   const [again, setAgain] = useState(0)
   const asked = typed.trim()
-  const label = useId()
   const list = useId()
   const field = useRef<HTMLInputElement>(null)
-  const { guards, guardsCancel } = useCompositionGuard(field)
+  const { guards } = useCompositionGuard(field)
   const found = reading.status === 'ready' ? shown(reading.found, space?.space_id) : []
   const at = Math.min(marked, Math.max(found.length - 1, 0))
   const optionOf = (index: number): string => `${list}-${index}`
@@ -118,28 +118,6 @@ export function Palette({
     if (found.length) document.getElementById(`${list}-${at}`)?.scrollIntoView({ block: 'nearest' })
   }, [at, found.length, list])
 
-  // The field holds the focus from the first moment; the keys are kept while the palette is, and given back after.
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null
-    field.current?.focus()
-    const kept = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        if (!guardsCancel()) close()
-      }
-      // Tab stays inside: nothing behind the palette is reached while it is open.
-      if (event.key === 'Tab') {
-        event.preventDefault()
-        field.current?.focus()
-      }
-    }
-    document.addEventListener('keydown', kept, true)
-    return () => {
-      document.removeEventListener('keydown', kept, true)
-      before?.focus?.()
-    }
-  }, [close, guardsCancel])
-
   const openFound = (one: Found | undefined): void => {
     if (!one) return
     close()
@@ -162,92 +140,87 @@ export function Palette({
   }
 
   return (
-    <div
-      className="pw-overlay pw-palette-overlay"
-      data-pw-search
-      onMouseDown={(event) => {
-        // The shade, and only the shade: a row takes the click, and keeps the focus where it was.
-        if (event.target === event.currentTarget) close()
+    <CommandPalette
+      title={tr('platform.ui.search.title')}
+      searchLabel={tr('platform.ui.search.placeholder')}
+      emptyLabel={tr('platform.ui.search.none', { q: asked })}
+      closeLabel={tr('platform.ui.common.close')}
+      commands={[]}
+      onDismiss={close}
+      className="pw-palette"
+      showHeader={false}
+      query={typed}
+      onQueryChange={setTyped}
+      searchRef={field}
+      searchIcon={<SearchMark />}
+      searchExtra={
+        <kbd className="pw-kbd" data-cw-shortcut aria-hidden="true">
+          ESC
+        </kbd>
+      }
+      searchRowClassName="pw-palette-ask"
+      searchInputProps={{
+        role: 'combobox',
+        'aria-expanded': found.length > 0,
+        'aria-controls': list,
+        'aria-autocomplete': 'list',
+        'aria-activedescendant': found.length ? optionOf(at) : undefined,
+        autoComplete: 'off',
+        spellCheck: false,
+        'data-pw-search-text': true,
       }}
+      onSearchKeyDown={onKey}
+      dialogProps={{ 'data-pw-search': true }}
     >
-      <div className="pw-palette" role="dialog" aria-modal="true" aria-labelledby={label}>
-        <h2 id={label} className="pw-visually-hidden">
-          {tr('platform.ui.search.title')}
-        </h2>
-        <div className="pw-palette-ask">
-          <span className="pw-palette-mark" aria-hidden="true">
-            <SearchMark />
-          </span>
-          <input
-            ref={field}
-            type="text"
-            role="combobox"
-            aria-expanded={found.length > 0}
-            aria-controls={list}
-            aria-autocomplete="list"
-            aria-activedescendant={found.length ? optionOf(at) : undefined}
-            placeholder={tr('platform.ui.search.placeholder')}
-            autoComplete="off"
-            spellCheck={false}
-            value={typed}
-            onChange={(event) => setTyped(event.target.value)}
-            onKeyDown={onKey}
-            data-pw-search-text
-          />
-          <kbd className="pw-kbd" data-cw-shortcut aria-hidden="true">
-            ESC
-          </kbd>
-        </div>
-        <div className="pw-palette-body" data-pw-search-body={reading.status}>
-          {reading.status === 'idle' && (
-            <p className="pw-palette-note pw-muted">{tr('platform.ui.search.hint')}</p>
-          )}
-          {reading.status === 'asking' && <Skeleton rows={3} />}
-          {reading.status === 'failed' && (
-            <Failure failure={reading.failure} again={() => setAgain((count) => count + 1)} />
-          )}
-          {reading.status === 'ready' && found.length === 0 && (
-            <p className="pw-palette-note" role="status">
-              {tr('platform.ui.search.none', { q: asked })}
-            </p>
-          )}
-          {found.length > 0 && (
-            <MenuSurface style={{ display: 'contents' }}>
-              <ul
-                role="listbox"
-                id={list}
-                aria-label={tr('platform.ui.search.found', { n: found.length })}
-              >
-                {found.map((one, index) => (
-                  <li
-                    key={one.hit.object_uri}
-                    role="option"
-                    id={optionOf(index)}
-                    aria-selected={index === at}
-                    className={`pw-palette-hit${index === at ? ' is-marked' : ''}`}
-                    data-pw-search-hit={one.hit.module}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => setMarked(index)}
-                    onClick={() => openFound(one)}
-                  >
-                    <span className="pw-palette-hit-text">
-                      <span className="pw-palette-hit-title">
-                        <Said parts={partsOf(one.hit.title, asked)} />
-                      </span>
-                      <span className="pw-palette-hit-sub pw-muted">
-                        {[one.space.name, whenOf(locale, one.hit.updated_at)]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
+      <div className="pw-palette-body" data-pw-search-body={reading.status}>
+        {reading.status === 'idle' && (
+          <p className="pw-palette-note pw-muted">{tr('platform.ui.search.hint')}</p>
+        )}
+        {reading.status === 'asking' && <Skeleton rows={3} />}
+        {reading.status === 'failed' && (
+          <Failure failure={reading.failure} again={() => setAgain((count) => count + 1)} />
+        )}
+        {reading.status === 'ready' && found.length === 0 && (
+          <p className="pw-palette-note" role="status">
+            {tr('platform.ui.search.none', { q: asked })}
+          </p>
+        )}
+        {found.length > 0 && (
+          <MenuSurface style={{ display: 'contents' }}>
+            <ul
+              role="listbox"
+              id={list}
+              aria-label={tr('platform.ui.search.found', { n: found.length })}
+            >
+              {found.map((one, index) => (
+                <li
+                  key={one.hit.object_uri}
+                  role="option"
+                  id={optionOf(index)}
+                  aria-selected={index === at}
+                  className={`pw-palette-hit${index === at ? ' is-marked' : ''}`}
+                  data-pw-search-hit={one.hit.module}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseEnter={() => setMarked(index)}
+                  onClick={() => openFound(one)}
+                >
+                  <span className="pw-palette-hit-text">
+                    <span className="pw-palette-hit-title">
+                      <Said parts={partsOf(one.hit.title, asked)} />
                     </span>
-                    <Tag tone="accent">{wordOf(tr, one.hit.module)}</Tag>
-                  </li>
-                ))}
-              </ul>
-            </MenuSurface>
-          )}
-        </div>
+                    <span className="pw-palette-hit-sub pw-muted">
+                      {[one.space.name, whenOf(locale, one.hit.updated_at)]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </span>
+                  <Tag tone="accent">{wordOf(tr, one.hit.module)}</Tag>
+                </li>
+              ))}
+            </ul>
+          </MenuSurface>
+        )}
       </div>
-    </div>
+    </CommandPalette>
   )
 }

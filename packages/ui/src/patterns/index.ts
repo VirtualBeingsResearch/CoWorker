@@ -47,7 +47,11 @@ export {
   type MessageMention,
   type ParseChatMarkdownOptions,
 } from './chatMarkdown.js'
-export { ChatMessageContent, type ChatMessageContentProps } from './ChatMessageContent.js'
+export {
+  ChatCodeBlock,
+  ChatMessageContent,
+  type ChatMessageContentProps,
+} from './ChatMessageContent.js'
 export { MetricCard, StatGrid, TimelineFeed } from './Data.js'
 export { CodeEditorField } from './CodeEditorField.js'
 export { DataTable, type DataTableColumn } from './DataTable.js'

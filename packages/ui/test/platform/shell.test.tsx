@@ -11,13 +11,13 @@ import {
   ConnectedAccountRegistry,
   type ConnectedAccount,
   type Session,
-} from '../src/client/accounts.js'
-import { PlatformClient } from '../src/client/client.js'
-import { PlatformFailure } from '../src/client/protocol.js'
-import type { Bearer } from '../src/client/signIn.js'
-import { PlatformInterface, type PlatformInterfaceProps } from '../src/index.js'
+} from '../../../platform-ui/src/client/accounts.js'
+import { PlatformClient } from '../../../platform-ui/src/client/client.js'
+import { PlatformFailure } from '../../../platform-ui/src/client/protocol.js'
+import type { Bearer } from '../../../platform-ui/src/client/signIn.js'
+import { PlatformInterface, type PlatformInterfaceProps } from '../../../platform-ui/src/index.js'
 import { setLocale } from './support/i18n.js'
-import type { HostCapabilities, MeView, SpaceView } from '../src/types.js'
+import type { HostCapabilities, MeView, SpaceView } from '../../../platform-ui/src/types.js'
 import { HostMark } from '@coworker/ui/platform'
 
 /** Class names are styling detail; these tests assert the structure, data hooks, and content. */

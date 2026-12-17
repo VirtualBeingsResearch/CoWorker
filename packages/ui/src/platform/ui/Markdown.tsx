@@ -8,6 +8,8 @@ import { useMemo, type ReactNode } from 'react'
 import { blocksOf, type Block, type Inline } from '../markdownBlocks.js'
 import { diffLines, safeHref, withoutBlockMarks } from '../models.js'
 import { useTr } from '../../i18n.js'
+import chatCss from '../../patterns/ChatMessageContent.module.css'
+import { ChatCodeBlock } from '../../patterns/ChatMessageContent.js'
 
 import { Button } from '../../primitives/index.js'
 
@@ -103,6 +105,7 @@ export function SuggestionBlock({
 }
 
 function BlockView({ block, deciding }: { block: Block; deciding?: Deciding }): ReactNode {
+  const tr = useTr()
   switch (block.t) {
     case 'heading': {
       const Tag = `h${Math.min(6, block.level)}` as 'h1'
@@ -111,15 +114,16 @@ function BlockView({ block, deciding }: { block: Block; deciding?: Deciding }): 
     case 'paragraph':
       return <p>{prose(block.in)}</p>
     case 'code':
-      return block.lang === 'mermaid' ? (
+      return (
         // Drawn nowhere: a diagram's source is shown as the words it is, and never handed to anything that would draw it.
-        <pre className="pw-md-code" data-pw-lang="text">
-          <code>{block.text}</code>
-        </pre>
-      ) : (
-        <pre className="pw-md-code" data-pw-lang={block.lang.slice(0, 24)}>
-          <code>{block.text}</code>
-        </pre>
+        <div data-pw-lang={block.lang === 'mermaid' ? 'text' : block.lang.slice(0, 24)}>
+          <ChatCodeBlock
+            lang={block.lang === 'mermaid' ? 'text' : block.lang.slice(0, 24)}
+            text={block.text}
+            copyCodeLabel={tr('platform.ui.editor.codeCopy')}
+            copiedCodeLabel={tr('platform.ui.common.copied')}
+          />
+        </div>
       )
     case 'suggestion':
       return <SuggestionBlock block={block} deciding={deciding} />
@@ -193,7 +197,7 @@ function InlineView({ piece }: { piece: Inline }): ReactNode {
     case 'break':
       return <br />
     case 'code':
-      return <code className="pw-md-inline-code">{piece.text}</code>
+      return <code className={chatCss.inlineCode}>{piece.text}</code>
     case 'strong':
       return <strong>{prose(piece.in)}</strong>
     case 'em':

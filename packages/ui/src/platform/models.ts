@@ -5,6 +5,7 @@
  */
 import { parseUri } from './uri.js'
 import { parseCanonicalUri } from './canonicalUri.js'
+import { safeChatHref } from '../patterns/chatMarkdown.js'
 import type {
   ChatMessageView,
   ChatPageView,
@@ -105,7 +106,8 @@ export function safeHref(href: string | null | undefined): string | null {
   // Control characters and whitespace are not part of a scheme, and have been used to hide one.
   // eslint-disable-next-line no-control-regex -- the whole point: control characters and spaces are what can hide a scheme
   const cleaned = href.replace(/[\u0000-\u0020\u007f]/g, '')
-  if (/^(https?:|mailto:)/i.test(cleaned)) return cleaned
+  const shared = safeChatHref(cleaned)
+  if (shared) return shared
   // The same page, or a fragment of it.
   if (/^(#|\/(?!\/))/.test(cleaned)) return cleaned
   if (parseCanonicalUri(cleaned)) return cleaned

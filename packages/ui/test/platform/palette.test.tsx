@@ -6,13 +6,13 @@
  */
 import { renderWithI18n as renderToStaticMarkup } from './support/i18n.js'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PlatformClient } from '../src/client/client.js'
-import type { Bearer } from '../src/client/signIn.js'
-import { PlatformInterface } from '../src/index.js'
+import { PlatformClient } from '../../../platform-ui/src/client/client.js'
+import type { Bearer } from '../../../platform-ui/src/client/signIn.js'
+import { PlatformInterface } from '../../../platform-ui/src/index.js'
 import { setLocale } from './support/i18n.js'
-import type { HostCapabilities, MeView, SpaceView } from '../src/types.js'
+import type { HostCapabilities, MeView, SpaceView } from '../../../platform-ui/src/types.js'
 import { Palette } from '@coworker/ui/platform'
-import { SurfaceProvider } from '../src/ui/surface.js'
+import { SurfaceProvider } from '../../../platform-ui/src/ui/surface.js'
 
 const SPACE: SpaceView = {
   uri: 'space:spc_1',
