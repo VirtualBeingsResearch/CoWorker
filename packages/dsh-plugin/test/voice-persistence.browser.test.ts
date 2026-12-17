@@ -26,6 +26,9 @@ const requireUi = createRequire(new URL('../../ui/package.json', import.meta.url
 const requireCore = createRequire(new URL('../../core/package.json', import.meta.url))
 const { chromium } = requireCore('playwright')
 
+/** Playwright's page timeout is 6.5s; keep poll assertions aligned with it under load. */
+const waiting = <T>(actual: () => T | Promise<T>) => expect.poll(actual, { timeout: 5_000 })
+
 // Use the actual compiled Client slot with a local RPC double and synthetic audio tracks.
 const host = `
 import * as React from 'react'
@@ -232,20 +235,18 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await prejoin.waitFor({ state: 'visible' })
       expect(await prejoin.getByRole('listitem').count()).toBe(3)
       const textSlot = page.locator('.cwr-voice-text-slot')
-      await expect.poll(() => textSlot.isVisible()).toBe(false)
-      await expect
-        .poll(() => page.getByRole('button', { name: 'rooms.search.title' }).isVisible())
+      await waiting(() => textSlot.isVisible()).toBe(false)
+      await waiting(() => page.getByRole('button', { name: 'rooms.search.title' }).isVisible())
         .toBe(false)
       const textToggle = page.getByRole('button', { name: 'voice.openText', exact: true })
       await textToggle.click()
-      await expect.poll(() => textSlot.isVisible()).toBe(true)
+      await waiting(() => textSlot.isVisible()).toBe(true)
       const textDraft = textSlot.locator('[data-cw-inline-editor]').first()
       await textDraft.fill('Keep this draft while I check the voice room')
       await page.getByRole('button', { name: 'voice.closeText', exact: true }).click()
-      await expect.poll(() => textSlot.isVisible()).toBe(false)
+      await waiting(() => textSlot.isVisible()).toBe(false)
       await textToggle.click()
-      await expect
-        .poll(() => textDraft.textContent())
+      await waiting(() => textDraft.textContent())
         .toBe('Keep this draft while I check the voice room')
       await page.getByRole('button', { name: 'voice.closeText', exact: true }).click()
       const joinStudio = page.getByRole('button', { name: 'voice.join', exact: true })
@@ -256,7 +257,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await joinStudio.click()
       await bar.waitFor({ state: 'visible' })
       await mute.waitFor({ state: 'visible' })
-      await expect.poll(() => mute.isEnabled()).toBe(true)
+      await waiting(() => mute.isEnabled()).toBe(true)
       const roomRoster = page.locator('.cwim-voice-participants')
       const sidebarRoster = page.locator('.cwim-voice-row-roster')
       await roomRoster.getByText('guest@peer-node').waitFor({ state: 'visible' })
@@ -265,8 +266,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect((await readEvents())[0]).toMatchObject({ joined: true, muted: true })
       expect(await mute.getAttribute('aria-pressed')).toBe('false')
       await mute.click()
-      await expect.poll(readTracks).toEqual(['live'])
-      await expect.poll(() => mute.getAttribute('aria-pressed')).toBe('true')
+      await waiting(readTracks).toEqual(['live'])
+      await waiting(() => mute.getAttribute('aria-pressed')).toBe('true')
       const studioSession = (await readEvents())[0]!.sessionId
 
       const back = page.getByRole('button', { name: 'conversations.back' })
@@ -280,18 +281,17 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         await sidebarRoster.locator('.cwim-voice-row-chip[title="guest@peer-node"]').count(),
       ).toBe(1)
       const localRosterEntry = sidebarRoster.getByRole('listitem').filter({ hasText: 'voice.you' })
-      await expect.poll(() => localRosterEntry.getByText('voice.microphoneLive').count()).toBe(1)
+      await waiting(() => localRosterEntry.getByText('voice.microphoneLive').count()).toBe(1)
       await mute.waitFor({ state: 'visible' })
       await leave.waitFor({ state: 'visible' })
       await mute.click()
-      await expect.poll(readTracks).toEqual(['ended'])
-      await expect.poll(() => mute.getAttribute('aria-pressed')).toBe('false')
-      await expect.poll(() => localRosterEntry.getByText('voice.muted').count()).toBe(1)
+      await waiting(readTracks).toEqual(['ended'])
+      await waiting(() => mute.getAttribute('aria-pressed')).toBe('false')
+      await waiting(() => localRosterEntry.getByText('voice.muted').count()).toBe(1)
 
       await selectRoom('Lounge')
       await page.getByRole('heading', { name: 'Lounge' }).waitFor()
-      await expect
-        .poll(() => page.getByRole('button', { name: 'voice.join', exact: true }).isDisabled())
+      await waiting(() => page.getByRole('button', { name: 'voice.join', exact: true }).isDisabled())
         .toBe(true)
       expect(await bar.isVisible()).toBe(true)
       await page.evaluate(() => (window as unknown as FixtureState).voiceFixture.failCapture())
@@ -301,8 +301,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await readTracks()).toEqual(['ended'])
       await mute.focus()
       await page.keyboard.press('Space')
-      await expect.poll(readTracks).toEqual(['ended', 'live'])
-      await expect.poll(() => mute.getAttribute('aria-pressed')).toBe('true')
+      await waiting(readTracks).toEqual(['ended', 'live'])
+      await waiting(() => mute.getAttribute('aria-pressed')).toBe('true')
       expect(
         (await readEvents()).every(
           (entry: { sessionId: string }) => entry.sessionId === studioSession,
@@ -312,9 +312,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await leave.click()
       await bar.waitFor({ state: 'detached' })
       await sidebarRoster.waitFor({ state: 'detached' })
-      await expect.poll(readTracks).toEqual(['ended', 'ended'])
-      await expect
-        .poll(async () => (await readEvents()).at(-1))
+      await waiting(readTracks).toEqual(['ended', 'ended'])
+      await waiting(async () => (await readEvents()).at(-1))
         .toMatchObject({
           roomId: 'voice',
           sessionId: studioSession,
@@ -328,8 +327,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await back.click()
       await leave.click()
       await bar.waitFor({ state: 'detached' })
-      await expect
-        .poll(async () => (await readEvents()).at(-1))
+      await waiting(async () => (await readEvents()).at(-1))
         .toMatchObject({
           roomId: 'lounge',
           joined: false,
@@ -346,12 +344,12 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         .waitFor()
       await page.getByRole('status').getByText('voice.errorSignaling', { exact: true }).waitFor()
       await bar.waitFor({ state: 'detached' })
-      await expect.poll(async () => (await readEvents()).at(-1)).toMatchObject({ joined: false })
+      await waiting(async () => (await readEvents()).at(-1)).toMatchObject({ joined: false })
       const failedSession = (await readEvents()).at(-1)!.sessionId
       await join.click()
-      await expect.poll(() => mute.getAttribute('aria-disabled')).toBeNull()
+      await waiting(() => mute.getAttribute('aria-disabled')).toBeNull()
       await mute.click()
-      await expect.poll(readTracks).toEqual(['ended', 'ended', 'live'])
+      await waiting(readTracks).toEqual(['ended', 'ended', 'live'])
       const retriedSession = (await readEvents()).at(-1)!.sessionId
       expect(retriedSession).not.toBe(failedSession)
 
@@ -366,17 +364,16 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       }
       await setSpeakPermission(false)
       await mute.waitFor({ state: 'detached' })
-      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended'])
+      await waiting(readTracks).toEqual(['ended', 'ended', 'ended'])
       await setSpeakPermission(true)
       await mute.waitFor({ state: 'visible' })
       expect(await mute.getAttribute('aria-pressed')).toBe('false')
       await mute.click()
-      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'live'])
+      await waiting(readTracks).toEqual(['ended', 'ended', 'ended', 'live'])
       await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
       await bar.waitFor({ state: 'detached' })
-      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'ended'])
-      await expect
-        .poll(async () => (await readEvents()).at(-1))
+      await waiting(readTracks).toEqual(['ended', 'ended', 'ended', 'ended'])
+      await waiting(async () => (await readEvents()).at(-1))
         .toMatchObject({
           roomId: 'voice',
           sessionId: retriedSession,
@@ -385,9 +382,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
 
       await selectRoom('Studio')
       await join.click()
-      await expect.poll(() => mute.getAttribute('aria-disabled')).toBeNull()
+      await waiting(() => mute.getAttribute('aria-disabled')).toBeNull()
       await mute.click()
-      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'ended', 'live'])
+      await waiting(readTracks).toEqual(['ended', 'ended', 'ended', 'ended', 'live'])
       const keptSession = (await readEvents()).at(-1)!.sessionId
       const told = (await readEvents()).length
       // Another panel is chosen — the space's — and this one is taken down. The call is the plugin's, not the panel's:
@@ -402,7 +399,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.evaluate(() => document.dispatchEvent(new Event('mount-main')))
       await bar.waitFor({ state: 'visible' })
       await mute.waitFor({ state: 'visible' })
-      await expect.poll(() => mute.getAttribute('aria-pressed')).toBe('true')
+      await waiting(() => mute.getAttribute('aria-pressed')).toBe('true')
       expect(await readTracks()).toEqual(['ended', 'ended', 'ended', 'ended', 'live'])
       expect(
         (await readEvents())
@@ -418,9 +415,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       // The plugin being disposed of ends it.
       await page.evaluate(() => document.dispatchEvent(new Event('dispose-plugin')))
       await bar.waitFor({ state: 'detached' })
-      await expect.poll(readTracks).toEqual(['ended', 'ended', 'ended', 'ended', 'ended'])
-      await expect
-        .poll(async () => (await readEvents()).at(-1))
+      await waiting(readTracks).toEqual(['ended', 'ended', 'ended', 'ended', 'ended'])
+      await waiting(async () => (await readEvents()).at(-1))
         .toMatchObject({
           roomId: 'voice',
           sessionId: keptSession,
