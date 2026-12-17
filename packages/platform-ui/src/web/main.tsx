@@ -10,9 +10,12 @@
 import '@coworker/ui/theme/base.css'
 import '@coworker/ui/theme/web.css'
 import './page.css'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { installInputModality } from '@coworker/ui'
 import { I18nProvider } from '@coworker/ui/i18n'
+import { PortalProvider } from '@coworker/ui/portal'
+import { ToastProvider } from '@coworker/ui/primitives'
 import { PlatformClient } from '../client/client.js'
 import { isFailure } from '../client/protocol.js'
 import { pageAccounts } from '../client/connected.js'
@@ -52,54 +55,70 @@ const registry = pageAccounts({
 const client = new PlatformClient(registry.home().session.bearer, { locale: () => activeLocale })
 const root = createRoot(document.getElementById('platform-ui') ?? document.body)
 
+installInputModality(window)
+
+function Providers({ children }: { children: ReactNode }) {
+  return (
+    <PortalProvider container={document.body}>
+      <ToastProvider>{children}</ToastProvider>
+    </PortalProvider>
+  )
+}
+
 const said = (text: string): void => {
-  root.render(<p className="pw pw-waiting">{text}</p>)
+  root.render(
+    <Providers>
+      <p className="pw pw-waiting">{text}</p>
+    </Providers>,
+  )
 }
 
 function WebInterface({ me, capabilities }: { me: MeView; capabilities: HostCapabilities | null }) {
   const [locale, setLocaleState] = useState<Locale>(activeLocale)
   const tr = useMemo(() => translatorOf(locale), [locale])
   return (
-    <I18nProvider locale={locale} tr={tr}>
-      <PlatformInterface
-        client={client}
-        accounts={registry}
-        me={me}
-        capabilities={capabilities}
-        mode="web"
-        locale={locale}
-        onLocale={(next: Locale) => {
-          activeLocale = next
-          localStorage.setItem(LOCALE, next)
-          document.documentElement.setAttribute('lang', next)
-          setLocaleState(next)
-        }}
-        address={{
-          read: () => location.hash,
-          write: (hash) => {
-            if (location.hash !== hash) location.hash = hash
-          },
-          listen: (listener) => {
-            window.addEventListener('hashchange', listener)
-            return () => window.removeEventListener('hashchange', listener)
-          },
-        }}
-        session={{
-          // Signing out ends every account the page holds: a browser is left to somebody else.
-          signOut: async () => {
-            await registry
-              .home()
-              .session.signOut()
-              .catch(() => undefined)
-            for (const one of registry.all())
-              if (one.source === 'remote') await registry.disconnect(one.id)
-            localStorage.removeItem('coworker.platform.accounts')
-            location.reload()
-          },
-          signInAgain: () => registry.home().session.signInAgain?.() ?? Promise.resolve(),
-        }}
-      />
-    </I18nProvider>
+    <Providers>
+      <I18nProvider locale={locale} tr={tr}>
+        <PlatformInterface
+          client={client}
+          accounts={registry}
+          me={me}
+          capabilities={capabilities}
+          mode="web"
+          locale={locale}
+          onLocale={(next: Locale) => {
+            activeLocale = next
+            localStorage.setItem(LOCALE, next)
+            document.documentElement.setAttribute('lang', next)
+            setLocaleState(next)
+          }}
+          address={{
+            read: () => location.hash,
+            write: (hash) => {
+              if (location.hash !== hash) location.hash = hash
+            },
+            listen: (listener) => {
+              window.addEventListener('hashchange', listener)
+              return () => window.removeEventListener('hashchange', listener)
+            },
+          }}
+          session={{
+            // Signing out ends every account the page holds: a browser is left to somebody else.
+            signOut: async () => {
+              await registry
+                .home()
+                .session.signOut()
+                .catch(() => undefined)
+              for (const one of registry.all())
+                if (one.source === 'remote') await registry.disconnect(one.id)
+              localStorage.removeItem('coworker.platform.accounts')
+              location.reload()
+            },
+            signInAgain: () => registry.home().session.signInAgain?.() ?? Promise.resolve(),
+          }}
+        />
+      </I18nProvider>
+    </Providers>
   )
 }
 
