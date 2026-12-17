@@ -480,56 +480,6 @@
   margin-left: auto;
   color: var(--cw-alias-muted);
 }
-.pw-call {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-  padding: 8px 2px 6px;
-  border-radius: var(--cw-radius-md);
-}
-.pw-call-signal {
-  display: inline-flex;
-  order: 10;
-  margin-left: auto;
-  color: var(--cw-alias-status-success);
-}
-.pw-call-room {
-  order: -1;
-  flex: 1 1 100%;
-  min-width: 0;
-  font-size: var(--cw-text-sm);
-  color: var(--cw-alias-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* The call's own controls. One that is on is filled, to be told from the rest at a glance. */
-.pw-call .pw-icon {
-  width: 44px;
-  height: 44px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-md);
-  background: var(--cw-alias-panel);
-  color: var(--cw-alias-text);
-}
-.pw-call .pw-icon.is-on {
-  background: var(--cw-alias-accent);
-  border-color: transparent;
-  color: var(--pw-on-accent);
-}
-.pw-call-hang {
-  background: var(--cw-alias-danger);
-  border-color: transparent;
-  color: var(--pw-on-danger);
-}
-@media (hover: hover) {
-.pw-call-hang:hover {
-  color: var(--pw-on-danger);
-  filter: brightness(0.96);
-}
-}
 .pw-offline {
   padding: 6px 12px;
   background: var(--cw-alias-amber);
@@ -1332,6 +1282,17 @@
 .pw-field > legend {
   font-size: 12px;
   color: var(--cw-alias-muted);
+}
+:global(.pw input:not([type='checkbox']):not([type='file']):not(.pw-title-input):not(.pw-code-filename)),
+:global(.pw select),
+:global(.pw textarea) {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  background: var(--cw-alias-panel);
+  color: inherit;
+  font-size: var(--cw-text-sm);
 }
 :global(.pw input:not([type='checkbox']):not([type='file']):focus),
 :global(.pw select:focus),
@@ -2300,10 +2261,6 @@
   justify-content: space-between;
   gap: 12px;
 }
-.pw-editor-embedded :global(.pw) :global(.ProseMirror),
-:global(.pw) .pw-editor-embedded :global(.ProseMirror) {
-  min-height: 120px;
-}
 :global(.pw) .pw-suggest-insert {
   background: color-mix(in srgb, var(--cw-alias-lime) 40%, transparent);
   text-decoration: none;
@@ -2848,4 +2805,3 @@
     padding: 12px;
   }
 }
-

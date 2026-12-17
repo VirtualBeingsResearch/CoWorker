@@ -42,8 +42,11 @@ import type { PlatformClient } from './client/client.js'
 import { bearerProtocol, PLATFORM_PROTOCOL } from './client/protocol.js'
 import { safeHref } from './models.js'
 
+/** What the editor needs of a client: the document's own session and its file reads. */
+type EditorClient = Pick<PlatformClient, 'sessionOf' | 'fetchFile'>
+
 async function connectProvider(
-  client: PlatformClient,
+  client: EditorClient,
   options: ConnectProviderOptions,
 ): Promise<CollabProvider> {
   const own = client.sessionOf(options.uri)
@@ -83,7 +86,7 @@ async function connectProvider(
   }
 }
 
-function runtimeOf(client: PlatformClient): CollabEditorRuntime {
+function runtimeOf(client: EditorClient): CollabEditorRuntime {
   return {
     schema: createPlatformDocSchema(),
     schemaExtensions: (options) => createPlatformDocSchemaExtensions(options),
@@ -107,13 +110,21 @@ function runtimeOf(client: PlatformClient): CollabEditorRuntime {
   }
 }
 
-function CollabEditorHost({ client, ...props }: CollabEditorSlotProps) {
-  // The platform API passed through the slot is the host's concrete client at runtime.
-  const runtime = useMemo(() => runtimeOf(client as unknown as PlatformClient), [client])
+function CollabEditorHost({
+  boundClient,
+  ...props
+}: CollabEditorSlotProps & { boundClient: EditorClient }) {
+  const runtime = useMemo(() => runtimeOf(boundClient), [boundClient])
   return <CollabEditor runtime={runtime} {...props} />
 }
 
-export const renderCollabEditor: RenderCollabEditor = (props) => <CollabEditorHost {...props} />
+/**
+ * Binds the routed host client in one place: its per-Space session and file
+ * reads are the editor's own needs, not the wider page API.
+ */
+export function createCollabEditorRenderer(client: EditorClient): RenderCollabEditor {
+  return (props) => <CollabEditorHost {...props} boundClient={client} />
+}
 
 export const renderDocumentTitle: RenderDocumentTitle = (props: DocumentTitleSlotProps) => (
   <DocTitle {...props} />

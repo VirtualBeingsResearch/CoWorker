@@ -55,14 +55,6 @@
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-field);
   }
-  :global(.cwi-tool-groups) {
-    display: grid;
-    gap: 6px;
-  }
-  :global(.cwi-tool-groups) > nav + nav {
-    padding-block-start: 6px;
-    border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);
-  }
   :global(.cwi-actions) {
     display: flex;
     flex-wrap: wrap;
@@ -129,16 +121,6 @@
     display: flex;
     gap: 5px;
     flex-wrap: wrap;
-  }
-  :global(.cwi-row-kind) {
-    flex-wrap: wrap;
-    row-gap: 1px;
-  }
-  :global(.cwi-row-kind) > bdi {
-    flex: 1 1 30px;
-  }
-  :global(.cwi-row-flag) {
-    white-space: nowrap;
   }
   :global(.cwi-dot):global(.cwi-dot-muted) {
     background: var(--cw-alias-muted);
@@ -627,5 +609,4 @@
     }
   }
 }
-
 

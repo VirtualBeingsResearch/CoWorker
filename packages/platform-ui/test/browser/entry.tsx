@@ -91,9 +91,7 @@ const address: Addressing = {
 function Entry() {
   const [me, setMe] = useState<MeView | null>(null)
   const [capabilities, setCapabilities] = useState<HostCapabilities | null>(null)
-  const [call, setCall] = useState(
-    asked.has('call') ? { room: asked.get('call') ?? '', participants: 2 } : null,
-  )
+  const [call, setCall] = useState(asked.has('call') ? { room: asked.get('call') ?? '' } : null)
   // What is being sent in the call, where the address says the host has the call's controls.
   const [sent, setSent] = useState({ microphone: false, camera: false, screen: false })
   const [failure, setFailure] = useState<unknown>(null)
@@ -127,29 +125,40 @@ function Entry() {
         {...(asked.has('conversations')
           ? { openConversations: () => void (hands.conversations = true) }
           : {})}
-        call={
-          call
-            ? {
-                ...call,
-                ...(asked.has('controls')
-                  ? {
-                      controls: {
-                        on: sent,
-                        mayShare: true,
-                        toggle: (kind) => {
-                          hands.toggled = [...(hands.toggled ?? []), kind]
-                          setSent((before) => ({ ...before, [kind]: !before[kind] }))
-                        },
-                      },
-                    }
-                  : {}),
-              }
-            : null
+        callBar={
+          call ? (
+            <div data-cw-call style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <span>{call.room}</span>
+              {asked.has('controls') &&
+                (['microphone', 'camera', 'screen'] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-label={kind}
+                    aria-pressed={sent[kind]}
+                    className={sent[kind] ? 'is-on' : undefined}
+                    data-pw-call-toggle={kind}
+                    onClick={() => {
+                      hands.toggled = [...(hands.toggled ?? []), kind]
+                      setSent((before) => ({ ...before, [kind]: !before[kind] }))
+                    }}
+                  >
+                    {kind}
+                  </button>
+                ))}
+              <button
+                type="button"
+                data-cw-call-hang
+                onClick={() => {
+                  hands.leftCall = true
+                  setCall(null)
+                }}
+              >
+                hang up
+              </button>
+            </div>
+          ) : undefined
         }
-        onLeaveCall={() => {
-          hands.leftCall = true
-          setCall(null)
-        }}
         session={
           asked.has('session')
             ? {

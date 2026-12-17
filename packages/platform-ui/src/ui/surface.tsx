@@ -42,7 +42,6 @@ import {
   type SettingsTab,
   type SessionActions,
   type SurfaceValue,
-  type VoiceCall,
 } from '@coworker/ui/platform'
 
 export {
@@ -58,7 +57,7 @@ export {
   type SettingsTab,
   type SurfaceValue,
 } from '@coworker/ui/platform'
-export type { Addressing, CallControls, SessionActions, VoiceCall } from '@coworker/ui/platform'
+export type { Addressing, SessionActions } from '@coworker/ui/platform'
 
 export interface SurfaceProps {
   client: PlatformClient
@@ -73,8 +72,6 @@ export interface SurfaceProps {
   openRoom?: (uri: string) => void
   session?: SessionActions | null
   openNodeSettings?: () => void
-  call?: VoiceCall | null
-  onLeaveCall?: () => void
   openConversations?: () => void
   children: ReactNode
 }
@@ -101,8 +98,6 @@ export function SurfaceProvider({
   openRoom,
   session = null,
   openNodeSettings,
-  call = null,
-  onLeaveCall,
   openConversations,
   children,
 }: SurfaceProps) {
@@ -365,8 +360,6 @@ export function SurfaceProvider({
     offer,
     setOffer,
     look,
-    call,
-    leaveCall: onLeaveCall ?? null,
     openConversations,
     openRoom: owner?.source === 'remote' ? undefined : openRoom,
     session,

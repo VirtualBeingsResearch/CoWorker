@@ -14,7 +14,8 @@
  */
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { RoomView } from '@virtualbeings/im-proto/node'
-import { DshPlatform, type PlatformSession, type VoiceCall } from '@coworker/platform-ui/dsh'
+import { DshPlatform, type PlatformSession } from '@coworker/platform-ui/dsh'
+import { SpaceIcon } from '@coworker/ui/icons'
 import { VoiceCallBar } from '@coworker/ui/voice'
 import type { ImApi } from './api.js'
 import type { Translate } from './index.js'
@@ -38,7 +39,7 @@ const ROOMS_MS = 6_000
 function useCall(
   sessions: VoiceSessions,
   api: ImApi,
-): { call: VoiceCall | null; leave: (() => void) | null; roomUri: string | undefined } {
+): { call: ReturnType<typeof callShownAs> | null; roomUri: string | undefined } {
   const snapshot = useSyncExternalStore(sessions.subscribe, sessions.getSnapshot)
   const roomId = snapshot?.session.call.roomId
   const hostNodeId = snapshot?.session.call.hostNodeId
@@ -68,10 +69,9 @@ function useCall(
     // As the room allows: a call the person may no longer send in sends nothing.
     if (call && room) call.setSpeakPermission(maySpeakIn(room))
   }, [call, room])
-  if (!snapshot) return { call: null, leave: null, roomUri: undefined }
+  if (!snapshot) return { call: null, roomUri: undefined }
   return {
     call: callShownAs(snapshot, room?.name),
-    leave: () => sessions.leave(),
     roomUri: room
       ? `obj:im:${room.parent_space?.room_id ?? room.room_id}:${room.room_id}`
       : undefined,
@@ -99,7 +99,7 @@ export function PlatformPanel({
   openConversations,
   t,
 }: PlatformPanelProps) {
-  const { call, leave, roomUri } = useCall(sessions, api)
+  const { call, roomUri } = useCall(sessions, api)
   return (
     <DshPlatform
       bootstrap={() => platformBootstrap(api)}
@@ -107,8 +107,6 @@ export function PlatformPanel({
       openRoom={openRoom}
       openConversations={openConversations}
       openNodeSettings={openConversations}
-      call={call}
-      onLeaveCall={leave ?? undefined}
       callBar={
         call ? (
           <VoiceCallBar
@@ -125,23 +123,6 @@ export function PlatformPanel({
 }
 
 /** Four things side by side — a Space's four modules — in the sidebar, in the host's own line. */
-export function PlatformIcon({ size, active }: { size: number; active: boolean }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={active ? 2 : 1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
-      <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
-      <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
-      <path d="M17 13.5v7M13.5 17h7" />
-    </svg>
-  )
+export function PlatformIcon({ size }: { size: number; active: boolean }) {
+  return <SpaceIcon size={size} />
 }

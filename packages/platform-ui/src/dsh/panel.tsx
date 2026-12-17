@@ -20,11 +20,9 @@ import type { Bearer } from '../client/signIn.js'
 import { I18nProvider } from '@coworker/ui/i18n'
 import { localeOf, translatorOf, trIn, type Locale } from '../strings.js'
 import type { HostCapabilities, MeView } from '../types.js'
-import { PlatformInterface, type VoiceCall } from '../index.js'
+import { PlatformInterface } from '../index.js'
 import { Failure } from '@coworker/ui/platform'
 import { Skeleton } from '@coworker/ui/primitives'
-
-export type { CallControls, VoiceCall } from '../index.js'
 
 /** What the host's client is told when it asks for the platform: where, as whom, and with what. */
 export interface PlatformSession {
@@ -47,9 +45,6 @@ export interface DshPlatformProps {
   openConversations?: () => void
   /** Opens the node's own pages: relay, outbox, governance. */
   openNodeSettings?: () => void
-  /** The call that is going on, with what the person may do about it from the column. */
-  call?: VoiceCall | null
-  onLeaveCall?: () => void
   /** Host-specific call controls rendered in the platform column. */
   callBar?: ReactNode
 }
@@ -92,8 +87,6 @@ export function DshPlatform({
   openRoom,
   openConversations,
   openNodeSettings,
-  call = null,
-  onLeaveCall,
   callBar,
 }: DshPlatformProps) {
   const bearer = useMemo(() => desktopSession(bootstrap), [bootstrap])
@@ -187,14 +180,12 @@ export function DshPlatform({
         openRoom={openRoom}
         openConversations={openConversations}
         openNodeSettings={openNodeSettings}
-        call={call}
-        onLeaveCall={onLeaveCall}
         callBar={callBar}
       />
     </div>
   ) : (
     <div className="pw-slot">
-      <div className="pw pw-opening" data-pw-mode="desktop">
+      <div className="pw" data-pw-mode="desktop">
         {failure ? (
           <Failure
             failure={failure}

@@ -70,33 +70,9 @@
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-panel);
   }
-  :global(.cwim-disclosure) {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    inline-size: 100%;
-    padding: 13px 16px;
-    border: 0;
-    border-radius: inherit;
-    corner-shape: inherit;
-    color: inherit;
-    text-align: start;
-    background: transparent;
-    font: inherit;
-    cursor: pointer;
-  }
   :global(.cwim-card) > h2 {
     border-radius: inherit;
     corner-shape: inherit;
-  }
-  @media (hover: hover) {
-    :global(.cwim-disclosure):hover {
-      background: var(--cw-alias-hover);
-    }
-  }
-  :global(.cwim-disclosure)[aria-expanded='true'] svg {
-    transform: rotate(180deg);
   }
   :global(.cwim-pairing-page) {
     display: grid;
@@ -124,11 +100,6 @@
   :global(.cwim-pairing-node) :global(.cwim-identity) {
     margin-block-start: 8px;
   }
-  :global(.cwim-pairing-settings) {
-    display: grid;
-    gap: 8px;
-    min-inline-size: 0;
-  }
   :global(.cwim-card):global(.cwim-backup) {
     border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
     border-radius: var(--cw-radius-xl);
@@ -144,9 +115,6 @@
   }
   :global(.cwim-backup) > :global(.cwim-compose):last-child {
     margin-block-end: 16px;
-  }
-  :global(.cwim-pairing-settings) > h2 {
-    margin-block-end: 2px;
   }
   :global(.cwim-pairing-status) {
     position: absolute;
@@ -377,19 +345,6 @@
     flex: 1 1 15rem;
     font-size: 0.86em;
   }
-  :global(.cwim-nav) {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  :global(.cwim-nav) button[aria-pressed='true'] {
-    background: var(--dsw-alias-state-business-tertiary);
-    border-color: var(--dsw-alias-state-business-primary);
-  }
-  :global(.cwim-onboarding-title) {
-    margin: 0;
-    font-size: 1rem;
-  }
   :global(.cwim-files) {
     list-style: none;
     padding: 0;
@@ -406,4 +361,3 @@
     color: var(--dsw-alias-state-business-primary);
   }
 }
-

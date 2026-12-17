@@ -47,7 +47,6 @@ import { PlatformDialog, Failure, TrustMark, isAState } from './controls.js'
 import {
   Backref as BackrefMark,
   Board,
-  Camera,
   Chat,
   Check as CheckMark,
   Chevron,
@@ -58,21 +57,17 @@ import {
   Doc,
   File,
   Folder,
-  HangUp,
   Home,
   Inbox,
   List,
-  Mic,
   Move,
   Plus,
-  Screen,
   Search,
   Settings as SettingsMark,
-  Signal,
 } from '../../icons/index.js'
 import { Markdown } from './Markdown.js'
 import { Palette } from './palette.js'
-import { useLoad, useSurface, type CallControls } from '../surface.js'
+import { useLoad, useSurface } from '../surface.js'
 
 /** How the search's keys are written, as the keyboard in front of the person has them. */
 const SEARCH_KEYS = /Mac|iPhone|iPad/.test(
@@ -95,20 +90,6 @@ export const asksForSearch = (event: {
   !event.shiftKey &&
   (event.metaKey || event.ctrlKey) &&
   event.key.toLowerCase() === 'k'
-
-/** The call's own controls, in the order the column shows them. */
-const CALL_MEDIA = ['microphone', 'camera', 'screen'] as const
-const CALL_MARK = { microphone: Mic, camera: Camera, screen: Screen } as const
-/** What each is called; the microphone was there before the rest, under its own name. */
-const CALL_WORD = {
-  microphone: 'platform.ui.call.mic',
-  camera: 'platform.ui.call.camera',
-  screen: 'platform.ui.call.screen',
-} as const
-
-/** Whether a call's controls are shown: only where the person may send anything in it. */
-const shownControls = (call: { controls?: CallControls }): CallControls | undefined =>
-  call.controls?.mayShare ? call.controls : undefined
 
 /** Where a click on a row of the resource column goes. */
 export const placeOfUri = (uri: string, fallback: string): Place => {
@@ -152,8 +133,6 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
     offer,
     showDrawer,
     hideDrawer,
-    call,
-    leaveCall,
     openConversations,
     menu,
     session,
@@ -322,57 +301,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
             )}
           </div>
           <div className={pwClass('pw-tools')} data-cw-tools>
-            {callBar ??
-              (call && (
-                <div
-                  className={pwClass('pw-call')}
-                  data-cw-call
-                  role="region"
-                  aria-label={tr('platform.ui.call.in')}
-                >
-                  <span className={pwClass('pw-call-signal')} aria-hidden="true">
-                    <Signal />
-                  </span>
-                  <span className={pwClass('pw-call-room')}>
-                    {call.room}
-                    {call.participants > 1 && (
-                      <span className={pwClass('pw-muted')}>
-                        {' '}
-                        · {tr('platform.ui.call.count', { n: call.participants })}
-                      </span>
-                    )}
-                  </span>
-                  {/* The call's own controls, where the host has the call: each says whether it is on. Where it has not
-                    them the column says there is a call, and offers nothing that would do nothing. */}
-                  {shownControls(call) &&
-                    CALL_MEDIA.map((kind) => {
-                      const Mark = CALL_MARK[kind]
-                      return (
-                        <IconButton
-                          key={kind}
-                          aria-label={tr(CALL_WORD[kind])}
-                          className={pwClass(
-                            `pw-call-${kind}${call.controls?.on[kind] ? ' is-on' : ''}`,
-                          )}
-                          aria-pressed={call.controls?.on[kind]}
-                          data-cw-on={call.controls?.on[kind] ? 'true' : 'false'}
-                          data-pw-call-toggle={kind}
-                          onClick={() => call.controls?.toggle(kind)}
-                        >
-                          <Mark />
-                        </IconButton>
-                      )
-                    })}
-                  <IconButton
-                    aria-label={tr('platform.ui.call.leave')}
-                    className={pwClass('pw-call-hang')}
-                    data-cw-call-hang
-                    onClick={leaveCall ?? undefined}
-                  >
-                    <HangUp />
-                  </IconButton>
-                </div>
-              ))}
+            {callBar}
             <ToolsBadge here={here({ view: 'inbox' })} go={go} />
             {/* For whoever does not know the keys: the same search, a row away, wherever the person is. */}
             <button

@@ -1,4 +1,3 @@
-import { roomClass } from '@coworker/ui/im'
 import { Button, ToastProvider } from '@coworker/ui/primitives'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { PortalProvider } from '@coworker/ui/portal'
@@ -101,12 +100,12 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
       ? `${hostScope} ${roomsScope} ${conversationLayoutScope} ${conversationListScope} ${voiceScope} ${workbenchScope} ${governanceScope}`
       : hostScope
   return (
-    <div data-cw-theme="dsh" data-cw-slot={slot} className={roomClass(`cw-ui-root ${scopes}`)}>
+    <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>
       <style>{__COWORKER_UI_CSS__}</style>
       <PortalProvider container={portal}>
         <ToastProvider>{children}</ToastProvider>
       </PortalProvider>
-      <div ref={setPortal} className={roomClass('cw-portal-root')} />
+      <div ref={setPortal} className="cw-portal-root" />
     </div>
   )
 }
@@ -189,14 +188,14 @@ export function apply(ctx: ClientContext): void {
       }
     }
     return (
-      <div className={roomClass('cwim cwim-bundle-settings')}>
-        <p className={roomClass('cwim-muted')}>{translate('settings.description')}</p>
-        <div className={roomClass('cwim-button-group')}>
+      <div className="cwim cwim-bundle-settings">
+        <p className="cwim-muted">{translate('settings.description')}</p>
+        <div className="cwim-button-group">
           <Button onClick={() => open('pairing')}>{translate('nav.pairing')}</Button>
           <Button onClick={() => open('workbench')}>{translate('nav.workbench')}</Button>
         </div>
         {navigationFailed && (
-          <p className={roomClass('cwim-error')} role="alert">
+          <p className="cwim-error" role="alert">
             {translate('settings.navigationFailed')}
           </p>
         )}
@@ -295,20 +294,44 @@ function ImPage({
   openSpace: () => void
 }) {
   const voiceApi = useMemo(() => voiceApiFor(api), [api])
-  const components = {
-    VoiceCallBar,
-    VoiceRoomRoster,
-    ConnectedVoiceRoom,
-    RoomAttachments,
-    WorkbenchPanel,
+  const components: WorkspaceComponents = {
     GovernanceSettings,
     HostedRoomsPanel,
     IdentityBackupPanel,
     Pairing,
     PeerRoutes,
     RelayPanel,
-    ConversationSource,
-  } as unknown as WorkspaceComponents
+    renderVoiceCallBar: (props) => (
+      <VoiceCallBar
+        sessions={sessions}
+        roomTitle={props.roomTitle}
+        canSpeak={props.canSpeak}
+        openRoom={props.openRoom}
+        t={t}
+      />
+    ),
+    renderVoiceRoster: (props) => (
+      <VoiceRoomRoster
+        sessions={sessions}
+        roomId={props.roomId}
+        hostNodeId={props.hostNodeId}
+        t={t}
+      />
+    ),
+    renderVoiceRoom: (props, onCallFailure) => (
+      <ConnectedVoiceRoom
+        {...props}
+        api={voiceApi}
+        connection={api}
+        t={t}
+        sessions={sessions}
+        onCallFailure={onCallFailure}
+      />
+    ),
+    renderRoomAttachments: (props) => <RoomAttachments {...props} t={t} />,
+    renderWorkbench: () => <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />,
+    renderConversationSource: (props) => <ConversationSource api={api} {...props} />,
+  }
   return (
     <SharedImPage
       api={api}
@@ -321,7 +344,6 @@ function ImPage({
       errorOf={errorCode}
       storage={browserStorage()}
       newRoomId={() => crypto.randomUUID()}
-      voiceApi={voiceApi}
       uploadRoomAttachment={uploadRoomAttachment}
       components={components}
     />

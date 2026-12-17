@@ -136,14 +136,20 @@ describe('the shell of the interface', () => {
     expect(html.match(/data-pw-tool="inbox"/g)).toHaveLength(1)
   })
 
-  it('is the same three columns beside another sidebar, with a call kept at the foot of the first', () => {
+  it('is the same three columns beside another sidebar, with the host call bar kept at the foot of the first', () => {
     setLocale('zh-CN')
     const html = shown({
       mode: 'desktop',
       address: undefined,
       capabilities: { ...CAPABILITIES, kind: 'desktop' },
-      call: { room: '设计评审', participants: 3 },
-      onLeaveCall: () => undefined,
+      callBar: (
+        <div data-cw-call>
+          设计评审
+          <button type="button" data-cw-call-hang>
+            挂断
+          </button>
+        </div>
+      ),
     })
     expect(
       html.startsWith(
@@ -158,72 +164,11 @@ describe('the shell of the interface', () => {
     // The call is above every tool, and the tools are the same ones.
     expect(tools.indexOf('data-cw-call')).toBeLessThan(tools.indexOf('data-pw-tool="inbox"'))
     expect(tools).toContain('设计评审')
-    expect(tools).toContain('3 人')
     expect(tools).toContain('data-cw-call-hang')
     expect(column).toContain('data-pw-tool="settings"')
     expect(column).toContain('data-cw-tool-account')
     // With no address to be read from, it opens at the first Space.
     expect(html).toContain('data-pw-page="overview"')
-  })
-
-  /** The tools at the foot of the column, of the interface shown beside another sidebar with a call going on. */
-  const toolsOf = (call: NonNullable<PlatformInterfaceProps['call']>): string => {
-    setLocale('zh-CN')
-    const html = shown({ mode: 'desktop', address: undefined, call, onLeaveCall: () => undefined })
-    const column = html.slice(html.indexOf('<nav data-cw-column'), html.indexOf('</nav>'))
-    return column.slice(column.indexOf('<div data-cw-tools'))
-  }
-  const toggles = (tools: string): string[] =>
-    [...tools.matchAll(/data-pw-call-toggle="(\w+)"/g)].map((found) => found[1]!)
-  const pressing = (tools: string, kind: string): string | undefined =>
-    tools.match(new RegExp(`aria-pressed="(true|false)"[^>]*data-pw-call-toggle="${kind}"`))?.[1] ??
-    tools.match(new RegExp(`data-pw-call-toggle="${kind}"[^>]*aria-pressed="(true|false)"`))?.[1]
-
-  it('offers the call’s own controls where the host has the call, each saying whether it is on', () => {
-    const tools = toolsOf({
-      room: '设计评审',
-      participants: 2,
-      controls: {
-        on: { microphone: true, camera: false, screen: false },
-        mayShare: true,
-        toggle: () => undefined,
-      },
-    })
-    // The microphone, the camera and the screen, in that order, and the way out after them.
-    expect(toggles(tools)).toEqual(['microphone', 'camera', 'screen'])
-    expect(tools.indexOf('data-pw-call-toggle="screen"')).toBeLessThan(
-      tools.indexOf('data-cw-call-hang'),
-    )
-    for (const kind of ['microphone', 'camera', 'screen']) {
-      expect(tools, kind).toContain(`data-pw-call-toggle="${kind}"`)
-      expect(tools, kind).toContain('aria-pressed=')
-    }
-    expect(pressing(tools, 'microphone')).toBe('true')
-    expect(pressing(tools, 'camera')).toBe('false')
-    expect(pressing(tools, 'screen')).toBe('false')
-    // …and only the one that is on is drawn as on.
-    expect(tools.match(/data-cw-on="true"/g)).toEqual(['data-cw-on="true"'])
-    for (const word of ['麦克风', '摄像头', '共享屏幕']) expect(tools).toContain(word)
-  })
-
-  it('offers no control that would do nothing: where the host has not the call, or the person may send nothing in it', () => {
-    // A host that only says there is a call.
-    const said = toolsOf({ room: '设计评审', participants: 2 })
-    expect(toggles(said)).toEqual([])
-    expect(said).toContain('data-cw-call-hang')
-    expect(said).not.toContain('麦克风')
-    // …and a call the person may listen to and send nothing in.
-    const listening = toolsOf({
-      room: '设计评审',
-      participants: 2,
-      controls: {
-        on: { microphone: false, camera: false, screen: false },
-        mayShare: false,
-        toggle: () => undefined,
-      },
-    })
-    expect(toggles(listening)).toEqual([])
-    expect(listening).toContain('data-cw-call-hang')
   })
 
   it('shows, beside the inbox and whatever Space is shown, the way to every conversation the host has — and no way where it has none', () => {

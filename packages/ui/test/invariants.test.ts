@@ -19,10 +19,11 @@ function files(directory: string) {
 
 const uiFiles = files(ui)
 const componentCss = uiFiles.filter((file) => file.endsWith('.module.css'))
+const editorCss = uiFiles.filter((file) => file === `${ui}collab-editor/editor.css`)
 const pluginModules = files(plugin).filter((file) => file.endsWith('.module.css'))
 const platformCss = files(platform).filter((file) => file.endsWith('.css'))
 const webCss = files(web).filter((file) => file.endsWith('.css'))
-const guardedCss = [...componentCss, ...pluginModules, ...platformCss, ...webCss]
+const guardedCss = [...componentCss, ...editorCss, ...pluginModules, ...platformCss, ...webCss]
 
 type Block = { head: string; context: string[]; declarations: [string, string][] }
 
@@ -311,6 +312,14 @@ it('discovers Web stylesheets beyond the shared controls', () => {
   for (const retired of ['styles.css', 'admin/admin.css', 'admin/attention/attention.css'])
     expect(webCss).not.toContain(`${web}${retired}`)
   expect(componentCss.length).toBeGreaterThan(0)
+  expect(editorCss).toEqual([`${ui}collab-editor/editor.css`])
+  // The remaining shared sheets are token/theme plumbing under styles/.
+  expect(
+    uiFiles.filter(
+      (file) =>
+        file.endsWith('.css') && !file.endsWith('.module.css') && !file.startsWith(`${ui}styles/`),
+    ),
+  ).toEqual(editorCss)
   expect(platformCss.length).toBeGreaterThan(0)
 })
 
@@ -474,6 +483,14 @@ it('keeps every L2 domain self-contained and independent of host shells and netw
     expect(source, file).not.toMatch(
       /\b(?:PlatformClient|ConnectedAccountRegistry|EventsChannel|ImApi|WorkbenchApi|VoiceSessions)\b/,
     )
+  }
+})
+
+it('keeps the Web shell from importing shared L2 domain views', () => {
+  const forbidden =
+    /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*|\brequire\s*\(\s*)['"]@coworker\/ui\/(?:platform|collab-editor|im|voice|node-admin)(?:['"/])/
+  for (const file of files(web).filter((name) => /\.[cm]?tsx?$/.test(name))) {
+    expect(read(file), `${file} must not import an L2 subpath`).not.toMatch(forbidden)
   }
 })
 

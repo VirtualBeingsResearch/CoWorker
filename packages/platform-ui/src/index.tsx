@@ -5,26 +5,20 @@
  * runtime surface (accounts, HTTP, event channels, routing) above it and
  * injects the collaboration editor and document title slots.
  */
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import {
   PlatformInterface as PlatformPages,
   type Locale,
   type MeView,
   type PlatformApi,
 } from '@coworker/ui/platform'
-import type { ConnectedAccountRegistry } from './client/accounts.js'
+import { ConnectedAccountRegistry, RoutedClient } from './client/accounts.js'
 import type { PlatformClient } from './client/client.js'
 import type { HostCapabilities } from './types.js'
-import {
-  SurfaceProvider,
-  type Addressing,
-  type CallControls,
-  type SessionActions,
-  type VoiceCall,
-} from './ui/surface.js'
-import { renderCollabEditor, renderDocumentTitle } from './editorAdapter.js'
+import { SurfaceProvider, type Addressing, type SessionActions } from './ui/surface.js'
+import { createCollabEditorRenderer, renderDocumentTitle } from './editorAdapter.js'
 
-export type { Addressing, CallControls, Locale, MeView, SessionActions, VoiceCall }
+export type { Addressing, Locale, MeView, SessionActions }
 
 export interface PlatformInterfaceProps {
   client: PlatformClient
@@ -39,17 +33,19 @@ export interface PlatformInterfaceProps {
   openConversations?: () => void
   session?: SessionActions | null
   openNodeSettings?: () => void
-  call?: VoiceCall | null
-  onLeaveCall?: () => void
   /** Host-specific call bar injected into the resource column. */
   callBar?: ReactNode
 }
 
 export function PlatformInterface(props: PlatformInterfaceProps) {
+  const editorClient = useMemo(
+    () => (props.accounts ? new RoutedClient(props.accounts) : props.client),
+    [props.accounts, props.client],
+  )
   return (
     <SurfaceProvider {...props}>
       <PlatformPages
-        renderCollabEditor={renderCollabEditor}
+        renderCollabEditor={createCollabEditorRenderer(editorClient)}
         renderDocumentTitle={renderDocumentTitle}
         callBar={props.callBar}
       />

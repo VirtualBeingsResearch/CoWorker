@@ -25,18 +25,6 @@ import type { AccountSaidView, HostCapabilities, MeView, SpaceView } from './typ
 
 export type ChannelState = 'closed' | 'opening' | 'open'
 
-export interface CallControls {
-  on: { microphone: boolean; camera: boolean; screen: boolean }
-  mayShare: boolean
-  toggle(kind: keyof CallControls['on']): void
-}
-
-export interface VoiceCall {
-  room: string
-  participants: number
-  controls?: CallControls
-}
-
 export interface SessionActions {
   signOut(): Promise<void>
   signInAgain(): Promise<void>
@@ -110,8 +98,6 @@ export interface SurfaceValue {
   readonly offer: DrawerOffer | null
   readonly setOffer: (offer: DrawerOffer | null) => void
   readonly look: (q: string) => Promise<Found[]>
-  readonly call: VoiceCall | null
-  readonly leaveCall: (() => void) | null
   readonly openConversations?: () => void
   readonly openRoom?: (uri: string) => void
   readonly session: SessionActions | null

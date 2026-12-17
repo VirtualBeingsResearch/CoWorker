@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -7,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentType,
+  type ReactNode,
 } from 'react'
 import { Button, useToast } from '../primitives/index.js'
 import { MasterDetailLayout, MasterDetailPane } from '../patterns/MasterDetailLayout.js'
@@ -37,10 +39,12 @@ import {
   type RoomDmScope,
 } from './rooms/roomDm.js'
 import {
+  type FormatDate,
   keyOf,
   type HumanImMessage,
   type MigrationAttempt,
   type RoomAction,
+  type RoomCall,
   type RoomOutcome,
   type RoomsPanelProps,
   type RoomView,
@@ -48,7 +52,7 @@ import {
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './rooms/noticeExposure.js'
 import { useRoomDateFormat } from './rooms/dateFormat.js'
 import { useRoomDirectory } from './rooms/directory.js'
-import { CreateRoom, Inbox, RoomDetail } from './rooms/index.js'
+import { CreateRoom, DirectConversation, Inbox, RoomDetail } from './rooms/index.js'
 import { RoomInfoPanel } from './rooms/infoPanel.js'
 import { SpaceAccessBanner } from './rooms/inbox.js'
 import { roomClass } from './rooms/classes.js'
@@ -63,21 +67,91 @@ import { answeredRoom, askedRoom, subscribeToRoom } from './roomRequest.js'
 
 const WORKSPACE_POLL_MS = 5_000
 
-type LooseComponent = ComponentType<Record<string, unknown>>
+type WorkspaceAdminApi = Pick<WorkspaceApi, 'invoke' | 'pair'>
+
+export interface GovernanceSettingsProps {
+  nodeId: string
+  actorId: string
+  endpoint: string
+  t: Translate
+  identity: ReactNode
+  hosted: ReactNode
+  relay: ReactNode
+  security: ReactNode
+}
+
+export interface HostedRoomsPanelProps {
+  call: RoomCall
+  format: FormatDate
+  t: Translate
+}
+
+export interface IdentityBackupPanelProps {
+  api: WorkspaceAdminApi
+  t: Translate
+  restore: boolean
+  onRestored: () => void
+}
+
+export interface PairingProps {
+  local: HumanImIdentity
+  api: WorkspaceAdminApi
+  t: Translate
+  onPaired: (peer: HumanImPeer) => void
+  onOpenChat: (peer: HumanImPeer) => void
+}
+
+export interface PeerRoutesProps {
+  api: WorkspaceAdminApi
+  local: HumanImIdentity
+  peers: readonly HumanImPeer[]
+  t: Translate
+}
+
+export interface RelayPanelProps {
+  api: WorkspaceAdminApi
+  peers: readonly HumanImPeer[]
+  t: Translate
+}
+
+export interface VoiceCallBarProps {
+  roomTitle: string
+  canSpeak: boolean
+  openRoom: () => void
+}
+
+export interface VoiceRosterProps {
+  roomId: string
+  hostNodeId: string
+}
+
+type VoiceRoomSlotProps = Parameters<NonNullable<RoomsPanelProps['renderVoice']>>[0]
+type RoomAttachmentSlotProps = Parameters<NonNullable<RoomsPanelProps['renderAttachments']>>[0]
+type ConversationSourceSlotProps = {
+  nodeId: string
+  actor: string
+  privateScope?: RoomDmScope
+} & Omit<
+  Parameters<typeof DirectConversation>[0],
+  'nodeId' | 'actor' | 'privateScope' | 'load' | 'errorOf'
+>
 
 export interface WorkspaceComponents {
-  VoiceCallBar: LooseComponent
-  VoiceRoomRoster: LooseComponent
-  ConnectedVoiceRoom: LooseComponent
-  RoomAttachments: LooseComponent
-  WorkbenchPanel: LooseComponent
-  GovernanceSettings: LooseComponent
-  HostedRoomsPanel: LooseComponent
-  IdentityBackupPanel: LooseComponent
-  Pairing: LooseComponent
-  PeerRoutes: LooseComponent
-  RelayPanel: LooseComponent
-  ConversationSource: LooseComponent
+  GovernanceSettings: ComponentType<GovernanceSettingsProps>
+  HostedRoomsPanel: ComponentType<HostedRoomsPanelProps>
+  IdentityBackupPanel: ComponentType<IdentityBackupPanelProps>
+  Pairing: ComponentType<PairingProps>
+  PeerRoutes: ComponentType<PeerRoutesProps>
+  RelayPanel: ComponentType<RelayPanelProps>
+  renderVoiceCallBar: (props: VoiceCallBarProps) => ReactNode
+  renderVoiceRoster: (props: VoiceRosterProps) => ReactNode
+  renderVoiceRoom: (
+    props: VoiceRoomSlotProps,
+    onCallFailure: (message: string) => void,
+  ) => ReactNode
+  renderRoomAttachments: (props: RoomAttachmentSlotProps) => ReactNode
+  renderWorkbench: () => ReactNode
+  renderConversationSource: (props: ConversationSourceSlotProps) => ReactNode
 }
 
 export interface WorkspaceVoiceSession {
@@ -125,7 +199,6 @@ export interface WorkspaceApi {
 
 export interface ImWorkspaceProps {
   api: WorkspaceApi
-  workbenchApi: unknown
   t: Translate
   locale: string
   identity: HumanImIdentity
@@ -141,7 +214,6 @@ export interface ImWorkspaceProps {
   errorOf: (failure: unknown) => string
   storage: Storage | undefined
   newRoomId: () => string
-  voiceApi: unknown
   uploadRoomAttachment: NonNullable<RoomsPanelProps['uploadAttachment']>
   components: WorkspaceComponents
 }
@@ -234,7 +306,6 @@ function useWorkspaceRead<T>(
 export function ImWorkspace(props: ImWorkspaceProps) {
   const {
     api,
-    workbenchApi,
     t,
     locale,
     identity,
@@ -250,23 +321,22 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     errorOf,
     storage,
     newRoomId,
-    voiceApi,
     uploadRoomAttachment,
     components,
   } = props
   const {
-    VoiceCallBar,
-    VoiceRoomRoster,
-    ConnectedVoiceRoom,
-    RoomAttachments,
-    WorkbenchPanel,
     GovernanceSettings,
     HostedRoomsPanel,
     IdentityBackupPanel,
     Pairing,
     PeerRoutes,
     RelayPanel,
-    ConversationSource,
+    renderVoiceCallBar,
+    renderVoiceRoster,
+    renderVoiceRoom,
+    renderRoomAttachments,
+    renderWorkbench,
+    renderConversationSource,
   } = components
   const [query, setQuery] = useState('')
   const notify = useToast()
@@ -407,17 +477,8 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     peers,
     t,
     locale,
-    renderVoice: (props) => (
-      <ConnectedVoiceRoom
-        {...props}
-        api={voiceApi}
-        connection={api}
-        t={t}
-        sessions={voiceSessions}
-        onCallFailure={(message: string) => notify({ message })}
-      />
-    ),
-    renderAttachments: (props) => <RoomAttachments {...props} t={t} />,
+    renderVoice: (props) => renderVoiceRoom(props, (message: string) => notify({ message })),
+    renderAttachments: renderRoomAttachments,
     uploadAttachment: uploadRoomAttachment,
   }
   const rows = useMemo(
@@ -739,14 +800,12 @@ export function ImWorkspace(props: ImWorkspaceProps) {
         callRoomKey={activeVoiceRow?.key}
         openSpace={openSpace}
         callMembers={
-          activeVoiceRow?.kind === 'voice' ? (
-            <VoiceRoomRoster
-              sessions={voiceSessions}
-              roomId={activeVoiceRow.room.room_id}
-              hostNodeId={activeVoiceRow.room.host_node_id}
-              t={t}
-            />
-          ) : undefined
+          activeVoiceRow?.kind === 'voice'
+            ? renderVoiceRoster({
+                roomId: activeVoiceRow.room.room_id,
+                hostNodeId: activeVoiceRow.room.host_node_id,
+              })
+            : undefined
         }
         select={(key) => {
           const row = rows.find((entry) => entry.key === key)
@@ -839,26 +898,27 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                   </div>
                 </div>
               </header>
-              <ConversationSource
-                key={selected.key}
-                nodeId={
-                  selected.kind === 'room-dm' ? selected.scope.peerNodeId : selected.peer.nodeId
-                }
-                actor={selected.kind === 'room-dm' ? selected.scope.actorId : selected.actor}
-                authorName={selected.kind === 'room-dm' ? selected.title : undefined}
-                privateScope={selected.kind === 'room-dm' ? selected.scope : undefined}
-                draft={drafts.get(selected.key) ?? emptyComposerDocument()}
-                setDraft={updateDirectDraft}
-                sending={sendState?.sending ?? false}
-                sendError={sendState?.error}
-                readVisible={!pane}
-                onRead={(id: string) => readMessage(selected.key, id)}
-                onReceived={receiveDms}
-                send={(text: string) =>
-                  send(text, selected.kind === 'room-dm' ? selected.scope : undefined)
-                }
-                {...{ api, refresh, t, locale }}
-              />
+              <Fragment key={selected.key}>
+                {renderConversationSource({
+                  nodeId:
+                    selected.kind === 'room-dm' ? selected.scope.peerNodeId : selected.peer.nodeId,
+                  actor: selected.kind === 'room-dm' ? selected.scope.actorId : selected.actor,
+                  authorName: selected.kind === 'room-dm' ? selected.title : undefined,
+                  privateScope: selected.kind === 'room-dm' ? selected.scope : undefined,
+                  draft: drafts.get(selected.key) ?? emptyComposerDocument(),
+                  setDraft: updateDirectDraft,
+                  sending: sendState?.sending ?? false,
+                  sendError: sendState?.error,
+                  readVisible: !pane,
+                  onRead: (id: string) => readMessage(selected.key, id),
+                  onReceived: receiveDms,
+                  send: (text: string) =>
+                    send(text, selected.kind === 'room-dm' ? selected.scope : undefined),
+                  refresh,
+                  t,
+                  locale,
+                })}
+              </Fragment>
             </section>
           ) : (
             !selected &&
@@ -1036,7 +1096,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                 />
               </div>
             ) : pane === 'workbench' ? (
-              <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
+              renderWorkbench()
             ) : (
               <div className={roomClass('cwr cwr-stack')}>
                 {pane === 'inbox' ? (
@@ -1091,13 +1151,11 @@ export function ImWorkspace(props: ImWorkspaceProps) {
       )}
       {activeVoiceRow?.kind === 'voice' && activeVoice && (
         <div className={roomClass('cwi-call-bar')}>
-          <VoiceCallBar
-            sessions={voiceSessions}
-            roomTitle={activeVoiceRow.title}
-            canSpeak={canSpeakInCall}
-            openRoom={() => openConversation(activeVoiceRow.key)}
-            t={t}
-          />
+          {renderVoiceCallBar({
+            roomTitle: activeVoiceRow.title,
+            canSpeak: canSpeakInCall,
+            openRoom: () => openConversation(activeVoiceRow.key),
+          })}
         </div>
       )}
     </MasterDetailLayout>
@@ -1119,7 +1177,6 @@ export interface ImPageProps {
   errorOf: (failure: unknown) => string
   storage: Storage | undefined
   newRoomId: () => string
-  voiceApi: unknown
   uploadRoomAttachment: NonNullable<RoomsPanelProps['uploadAttachment']>
   components: WorkspaceComponents
 }
@@ -1135,7 +1192,6 @@ export function ImPage({
   errorOf,
   storage,
   newRoomId,
-  voiceApi,
   uploadRoomAttachment,
   components,
 }: ImPageProps) {
@@ -1145,14 +1201,13 @@ export function ImPage({
   const reviewCount = useWorkspaceRead(workbenchApi.reviewCount, refresh, { poll: true }, errorOf)
   const pendingReviews = reviewCount.error ? 0 : (reviewCount.data ?? 0)
   const reloadPeers = () => setRefresh((version) => version + 1)
-  const { WorkbenchPanel, IdentityBackupPanel } = components
+  const { renderWorkbench, IdentityBackupPanel } = components
   return (
     <>
       {snapshot.data ? (
         <ImWorkspace
           key={snapshot.data.local.nodeId}
           api={api}
-          workbenchApi={workbenchApi}
           t={t}
           locale={locale}
           identity={snapshot.data.local}
@@ -1168,7 +1223,6 @@ export function ImPage({
           errorOf={errorOf}
           storage={storage}
           newRoomId={newRoomId}
-          voiceApi={voiceApi}
           uploadRoomAttachment={uploadRoomAttachment}
           components={components}
         />
@@ -1200,7 +1254,7 @@ export function ImPage({
               </div>
             </header>
             {secondary === 'workbench' ? (
-              <WorkbenchPanel api={workbenchApi} t={t} locale={locale} />
+              renderWorkbench()
             ) : snapshot.error ? (
               <>
                 <p className={roomClass('cwim-error')} role="alert">
