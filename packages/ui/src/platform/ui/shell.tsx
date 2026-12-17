@@ -448,7 +448,6 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
             </div>
           )}
         </main>
-        <div className="pw-portal" data-cw-portal />
         {drawerVisible && (
           <aside className="pw-drawer" data-cw-drawer aria-label={title}>
             <InspectorHeader
