@@ -108,7 +108,8 @@ export function cursorColorOf(accountId: string): string {
 
 /** Where the editor's floating pieces hang: one mount point in the page's root, under the page's own tokens. */
 export function editorPortalOf(element: HTMLElement): HTMLElement {
-  const root = element.closest('.pw')
+  const root =
+    element.closest<HTMLElement>('[data-cw-editor]') ?? element.closest<HTMLElement>('.pw')
   if (!root) return document.body
   let portal = root.querySelector<HTMLElement>(':scope > [data-cw-portal]')
   if (!portal) {
@@ -2199,7 +2200,7 @@ export function CollabEditor({
           ref={imageInput}
           type="file"
           accept="image/png,image/jpeg,image/webp,image/gif"
-          className="pw-visually-hidden"
+          className="pw-editor-visually-hidden"
           data-pw-image-input
           aria-label={tr('platform.ui.editor.image')}
           onChange={(event) => {
@@ -2224,7 +2225,7 @@ export function CollabEditor({
           {tr('platform.ui.editor.refused')}
         </p>
       )}
-      <span className="pw-visually-hidden" aria-live="polite">
+      <span className="pw-editor-visually-hidden" aria-live="polite">
         {state === 'connecting' ? tr('platform.ui.editor.connecting') : ''}
       </span>
     </div>

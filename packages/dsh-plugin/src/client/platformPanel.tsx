@@ -12,7 +12,7 @@
  * every conversation that is no Space's; and the call that is going on,
  * whichever panel it was started in.
  */
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { RoomView } from '@virtualbeings/im-proto/node'
 import { DshPlatform, type PlatformSession } from '@coworker/platform-ui/dsh'
 import { SpaceIcon } from '@coworker/ui/icons'
@@ -100,9 +100,10 @@ export function PlatformPanel({
   t,
 }: PlatformPanelProps) {
   const { call, roomUri } = useCall(sessions, api)
+  const bootstrap = useCallback(() => platformBootstrap(api), [api])
   return (
     <DshPlatform
-      bootstrap={() => platformBootstrap(api)}
+      bootstrap={bootstrap}
       locale={locale}
       openRoom={openRoom}
       openConversations={openConversations}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { VoiceIceServer } from '../wire.js'
 import type { ImApi } from './api.js'
 import type { Translate } from './index.js'
+import { Feedback } from '@coworker/ui/patterns'
 import { VoiceRoom, type VoiceRoomProps } from '@coworker/ui/voice'
 
 export function ConnectedVoiceRoom({
@@ -32,17 +33,11 @@ export function ConnectedVoiceRoom({
   }, [connection])
   return (
     <>
-      {error && (
-        <p className="cwim-muted" role="status">
-          {t('voice.networkError')}
-        </p>
-      )}
+      {error && <Feedback text={t('voice.networkError')} />}
       {servers ? (
         <VoiceRoom {...voiceProps} api={api} t={t} iceServers={servers} />
       ) : (
-        <p className="cwim-muted" role="status">
-          {t('loading')}
-        </p>
+        <Feedback text={t('loading')} />
       )}
     </>
   )

@@ -243,7 +243,10 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await textToggle.click()
       await waiting(() => textSlot.isVisible()).toBe(true)
       const textDraft = textSlot.locator('[data-cw-inline-editor]').first()
-      await textDraft.fill('Keep this draft while I check the voice room')
+      // The draft is Lexical contenteditable: use the click + keyboard input
+      // path it expects instead of Playwright's direct fill manipulation.
+      await textDraft.click()
+      await page.keyboard.type('Keep this draft while I check the voice room')
       await waiting(() => textDraft.textContent()).toBe(
         'Keep this draft while I check the voice room',
       )

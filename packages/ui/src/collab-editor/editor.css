@@ -3,6 +3,14 @@
  * names stay global; the subpath is only loaded with an editor.
  */
 
+.pw-editor-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .pw-title-edit {
   display: grid;
   min-width: 0;
@@ -110,7 +118,7 @@
 .pw-editor-block[hidden] {
   display: none;
 }
-.pw .pw-editor-block select {
+:where(.pw, .pw-editor) .pw-editor-block select {
   appearance: none;
   height: 28px;
   min-height: 28px;
@@ -124,7 +132,7 @@
   line-height: 18px;
   cursor: pointer;
 }
-.pw .pw-editor-block svg {
+:where(.pw, .pw-editor) .pw-editor-block svg {
   position: absolute;
   right: 6px;
   width: 12px;
@@ -172,7 +180,7 @@
   align-items: center;
   flex: none;
 }
-.pw .pw-code-language-select {
+:where(.pw, .pw-editor) .pw-code-language-select {
   appearance: none;
   height: 24px;
   min-height: 24px;
@@ -258,7 +266,7 @@
   align-items: stretch;
   background: transparent;
 }
-.pw .ProseMirror .pw-code-block pre {
+:where(.pw, .pw-editor) .ProseMirror .pw-code-block pre {
   flex: 1;
   min-width: 0;
   margin: 0;
@@ -273,7 +281,7 @@
   white-space: pre;
   overflow-x: auto;
 }
-.pw .ProseMirror .pw-code-block pre code {
+:where(.pw, .pw-editor) .ProseMirror .pw-code-block pre code {
   padding: 0;
   background: none;
   color: inherit;
@@ -585,7 +593,7 @@
   pointer-events: none;
   opacity: 0.7;
 }
-.pw .ProseMirror {
+:where(.pw, .pw-editor) .ProseMirror {
   min-height: 240px;
   outline: none;
   overflow-wrap: break-word;
@@ -593,107 +601,107 @@
   line-height: 1.75;
   color: var(--cw-alias-text);
 }
-.pw-editor-embedded .pw .ProseMirror,
-.pw .pw-editor-embedded .ProseMirror {
+.pw-editor-embedded :where(.pw, .pw-editor) .ProseMirror,
+:where(.pw, .pw-editor) .pw-editor-embedded .ProseMirror {
   min-height: 120px;
 }
-.pw .ProseMirror p.is-editor-empty:first-child::before {
+:where(.pw, .pw-editor) .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
   height: 0;
   color: var(--cw-alias-muted);
   pointer-events: none;
 }
-.pw .ProseMirror > :first-child {
+:where(.pw, .pw-editor) .ProseMirror > :first-child {
   margin-top: 0;
 }
-.pw .ProseMirror p {
+:where(.pw, .pw-editor) .ProseMirror p {
   margin: 0 0 10px;
 }
-.pw .ProseMirror h1 {
+:where(.pw, .pw-editor) .ProseMirror h1 {
   margin: 24px 0 10px;
   font-size: 24px;
   font-weight: 500;
   line-height: 1.35;
   color: var(--cw-alias-text);
 }
-.pw .ProseMirror h2 {
+:where(.pw, .pw-editor) .ProseMirror h2 {
   margin: 18px 0 10px;
   font-size: 20px;
   font-weight: 500;
   line-height: 1.4;
   color: var(--cw-alias-text);
 }
-.pw .ProseMirror h3 {
+:where(.pw, .pw-editor) .ProseMirror h3 {
   margin: 18px 0 8px;
   font-size: 16.5px;
   font-weight: 500;
   line-height: 1.45;
   color: var(--cw-alias-text);
 }
-.pw .ProseMirror h4,
-.pw .ProseMirror h5,
-.pw .ProseMirror h6 {
+:where(.pw, .pw-editor) .ProseMirror h4,
+:where(.pw, .pw-editor) .ProseMirror h5,
+:where(.pw, .pw-editor) .ProseMirror h6 {
   margin: 16px 0 8px;
   font-size: 15px;
   font-weight: 500;
   color: var(--cw-alias-text);
 }
-.pw .ProseMirror strong {
+:where(.pw, .pw-editor) .ProseMirror strong {
   color: var(--cw-alias-text);
   font-weight: 500;
 }
-.pw .ProseMirror ul,
-.pw .ProseMirror ol {
+:where(.pw, .pw-editor) .ProseMirror ul,
+:where(.pw, .pw-editor) .ProseMirror ol {
   margin: 0 0 10px;
   padding-left: 24px;
 }
-.pw .ProseMirror ul {
+:where(.pw, .pw-editor) .ProseMirror ul {
   list-style: disc;
 }
-.pw .ProseMirror ol {
+:where(.pw, .pw-editor) .ProseMirror ol {
   list-style: decimal;
 }
-.pw .ProseMirror li {
+:where(.pw, .pw-editor) .ProseMirror li {
   margin: 4px 0;
 }
-.pw .ProseMirror li p {
+:where(.pw, .pw-editor) .ProseMirror li p {
   margin: 0;
 }
-.pw .ProseMirror ul[data-type='taskList'] {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] {
   padding-left: 0;
   list-style: none;
 }
-.pw .ProseMirror ul[data-type='taskList'] li {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] li {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   margin: 0;
   padding: 2px 0;
 }
-.pw .ProseMirror ul[data-type='taskList'] li > label {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] li > label {
   position: relative;
   display: flex;
   align-items: center;
   height: 23px;
   flex: none;
 }
-.pw .ProseMirror ul[data-type='taskList'] li > div {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] li > div {
   flex: 1;
   min-width: 0;
 }
-.pw .ProseMirror ul[data-type='taskList'] li > div > p {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] li > div > p {
   margin: 0;
 }
-.pw .ProseMirror ul[data-type='taskList'] li > div {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] li > div {
   font-size: 14.5px;
   line-height: 1.6;
 }
-.pw .ProseMirror ul[data-type='taskList'] li[data-checked='true'] > div {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] li[data-checked='true'] > div {
   color: var(--cw-alias-muted);
   text-decoration: line-through;
 }
-.pw .ProseMirror ul[data-type='taskList'] input[type='checkbox'] {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] input[type='checkbox'] {
   appearance: none;
   width: 16px;
   height: 16px;
@@ -702,11 +710,11 @@
   border-radius: var(--cw-radius-xs);
   background: var(--cw-alias-panel);
 }
-.pw .ProseMirror ul[data-type='taskList'] input[type='checkbox']:checked {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] input[type='checkbox']:checked {
   border-color: var(--cw-alias-accent);
   background: var(--cw-alias-accent);
 }
-.pw .ProseMirror ul[data-type='taskList'] li > label:has(input:checked)::after {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] li > label:has(input:checked)::after {
   content: '';
   position: absolute;
   top: 7px;
@@ -718,10 +726,10 @@
   transform: rotate(-45deg);
   pointer-events: none;
 }
-.pw .ProseMirror ul[data-type='taskList'] ul[data-type='taskList'] {
+:where(.pw, .pw-editor) .ProseMirror ul[data-type='taskList'] ul[data-type='taskList'] {
   padding-left: 22px;
 }
-.pw .ProseMirror blockquote {
+:where(.pw, .pw-editor) .ProseMirror blockquote {
   margin: 0 0 18px;
   padding: 10px 14px;
   border-left: 3px solid var(--cw-alias-accent);
@@ -731,13 +739,13 @@
   font-size: 14px;
   line-height: 1.65;
 }
-.pw .ProseMirror blockquote p {
+:where(.pw, .pw-editor) .ProseMirror blockquote p {
   margin: 0 0 8px;
 }
-.pw .ProseMirror blockquote > :last-child {
+:where(.pw, .pw-editor) .ProseMirror blockquote > :last-child {
   margin-bottom: 0;
 }
-.pw .ProseMirror pre {
+:where(.pw, .pw-editor) .ProseMirror pre {
   margin: 0 0 18px;
   padding: 12px 16px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
@@ -748,7 +756,7 @@
   overflow-x: auto;
   color: var(--cw-alias-text);
 }
-.pw .ProseMirror code {
+:where(.pw, .pw-editor) .ProseMirror code {
   padding: 1px 6px;
   border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
   border-radius: var(--cw-radius-xs);
@@ -758,72 +766,72 @@
   font-size: 12.5px;
   line-height: 1.5;
 }
-.pw .ProseMirror pre code {
+:where(.pw, .pw-editor) .ProseMirror pre code {
   padding: 0;
   border: 0;
   background: none;
   color: inherit;
 }
-.pw .ProseMirror .hljs-comment,
-.pw .ProseMirror .hljs-quote {
+:where(.pw, .pw-editor) .ProseMirror .hljs-comment,
+:where(.pw, .pw-editor) .ProseMirror .hljs-quote {
   color: var(--cw-alias-muted);
   font-style: italic;
 }
-.pw .ProseMirror .hljs-keyword,
-.pw .ProseMirror .hljs-selector-tag,
-.pw .ProseMirror .hljs-built_in,
-.pw .ProseMirror .hljs-name {
+:where(.pw, .pw-editor) .ProseMirror .hljs-keyword,
+:where(.pw, .pw-editor) .ProseMirror .hljs-selector-tag,
+:where(.pw, .pw-editor) .ProseMirror .hljs-built_in,
+:where(.pw, .pw-editor) .ProseMirror .hljs-name {
   color: var(--cw-alias-accent);
 }
-.pw .ProseMirror .hljs-string,
-.pw .ProseMirror .hljs-attr,
-.pw .ProseMirror .hljs-template-tag {
+:where(.pw, .pw-editor) .ProseMirror .hljs-string,
+:where(.pw, .pw-editor) .ProseMirror .hljs-attr,
+:where(.pw, .pw-editor) .ProseMirror .hljs-template-tag {
   color: var(--cw-alias-status-success);
 }
-.pw .ProseMirror .hljs-number,
-.pw .ProseMirror .hljs-literal {
+:where(.pw, .pw-editor) .ProseMirror .hljs-number,
+:where(.pw, .pw-editor) .ProseMirror .hljs-literal {
   color: var(--cw-alias-amber);
 }
-.pw .ProseMirror .hljs-title,
-.pw .ProseMirror .hljs-section,
-.pw .ProseMirror .hljs-function {
+:where(.pw, .pw-editor) .ProseMirror .hljs-title,
+:where(.pw, .pw-editor) .ProseMirror .hljs-section,
+:where(.pw, .pw-editor) .ProseMirror .hljs-function {
   color: var(--cw-alias-accent);
 }
-.pw .ProseMirror hr {
+:where(.pw, .pw-editor) .ProseMirror hr {
   margin: 20px 0;
   border: 0;
   border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
 }
-.pw .ProseMirror a {
+:where(.pw, .pw-editor) .ProseMirror a {
   color: var(--cw-alias-accent);
 }
-.pw .ProseMirror img {
+:where(.pw, .pw-editor) .ProseMirror img {
   max-width: 100%;
   height: auto;
   border-radius: var(--cw-radius-sm);
 }
-.pw .ProseMirror table {
+:where(.pw, .pw-editor) .ProseMirror table {
   width: 100%;
   margin: 0;
   border-collapse: collapse;
   font-size: 13px;
   line-height: 20px;
 }
-.pw .ProseMirror .tableWrapper {
+:where(.pw, .pw-editor) .ProseMirror .tableWrapper {
   margin: 0 0 18px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
   border-radius: var(--cw-radius-sm);
   background: var(--cw-alias-panel);
   overflow-x: auto;
 }
-.pw .ProseMirror .tableWrapper table {
+:where(.pw, .pw-editor) .ProseMirror .tableWrapper table {
   margin: 0;
 }
-.pw .ProseMirror .selectedCell {
+:where(.pw, .pw-editor) .ProseMirror .selectedCell {
   background: var(--cw-alias-selected);
 }
-.pw .ProseMirror th,
-.pw .ProseMirror td {
+:where(.pw, .pw-editor) .ProseMirror th,
+:where(.pw, .pw-editor) .ProseMirror td {
   padding: 9px 12px;
   border: 0;
   border-right: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
@@ -831,7 +839,7 @@
   text-align: left;
   vertical-align: top;
 }
-.pw .ProseMirror th {
+:where(.pw, .pw-editor) .ProseMirror th {
   background: var(--cw-alias-side);
   border-bottom-color: var(--cw-alias-border);
   color: var(--cw-alias-text);
@@ -839,28 +847,28 @@
   font-weight: 500;
   line-height: 18px;
 }
-.pw .ProseMirror td {
+:where(.pw, .pw-editor) .ProseMirror td {
   color: var(--cw-alias-muted);
 }
-.pw .ProseMirror td:first-child {
+:where(.pw, .pw-editor) .ProseMirror td:first-child {
   color: var(--cw-alias-text);
   font-weight: 500;
 }
-.pw .ProseMirror tr > :last-child {
+:where(.pw, .pw-editor) .ProseMirror tr > :last-child {
   border-right: 0;
 }
-.pw .ProseMirror tbody tr:last-child td {
+:where(.pw, .pw-editor) .ProseMirror tbody tr:last-child td {
   border-bottom: 0;
 }
-.pw .ProseMirror th p,
-.pw .ProseMirror td p {
+:where(.pw, .pw-editor) .ProseMirror th p,
+:where(.pw, .pw-editor) .ProseMirror td p {
   margin: 0;
 }
-.pw .ProseMirror-selectednode {
+:where(.pw, .pw-editor) .ProseMirror-selectednode {
   border-radius: var(--cw-radius-xs);
   background: var(--cw-alias-selected);
 }
-.pw .ProseMirror-yjs-cursor {
+:where(.pw, .pw-editor) .ProseMirror-yjs-cursor {
   position: relative;
   margin-left: -1px;
   margin-right: -1px;
@@ -871,7 +879,7 @@
   border-bottom: 2px solid var(--cw-alias-accent);
   pointer-events: none;
 }
-.pw .ProseMirror-yjs-cursor > div {
+:where(.pw, .pw-editor) .ProseMirror-yjs-cursor > div {
   position: absolute;
   top: -2px;
   right: -1px;
@@ -881,7 +889,7 @@
   word-break: normal;
   pointer-events: none;
 }
-.pw .ProseMirror-yjs-cursor > div::after {
+:where(.pw, .pw-editor) .ProseMirror-yjs-cursor > div::after {
   position: relative;
   top: -1.6em;
   left: 2px;
@@ -896,7 +904,7 @@
   white-space: nowrap;
   content: attr(data-name);
 }
-.pw .ProseMirror-yjs-selection {
+:where(.pw, .pw-editor) .ProseMirror-yjs-selection {
   background: color-mix(in srgb, var(--cw-alias-accent) 22%, transparent);
 }
 @media (pointer: coarse) {

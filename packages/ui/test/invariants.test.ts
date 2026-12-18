@@ -494,6 +494,21 @@ it('keeps the Web shell from importing shared L2 domain views', () => {
   }
 })
 
+it('keeps L1 primitives, patterns, hooks, icons, and i18n from importing L2 domains', () => {
+  const domains = '(?:platform|collab-editor|im|voice|node-admin)'
+  const forbidden = new RegExp(
+    `^(?:@coworker/ui/${domains}(?:/|$)|(?:\\.\\./)+${domains}/|\\./${domains}/)`,
+  )
+  const specifier = /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g
+  const l1Files = uiFiles.filter((file) => /\.[cm]?tsx?$/.test(file) && !domainOf(file))
+  expect(l1Files.length).toBeGreaterThan(0)
+  for (const file of l1Files) {
+    for (const match of read(file).matchAll(specifier)) {
+      expect(match[1], `${file} must not import an L2 domain`).not.toMatch(forbidden)
+    }
+  }
+})
+
 it('keeps node-admin styles self-contained and rooms from reaching into voice internals', () => {
   const adminCss = uiFiles.filter(
     (file) => file.startsWith(`${ui}node-admin/`) && file.endsWith('.css'),
@@ -505,6 +520,16 @@ it('keeps node-admin styles self-contained and rooms from reaching into voice in
     )
   }
   expect(read(`${ui}im/rooms/styles.module.css`)).not.toMatch(/:global\(\.cwim-voice/)
+})
+
+it('keeps the editor subpath on its own root instead of the platform .pw contract', () => {
+  const editor = read(`${ui}collab-editor/editor.css`)
+  const component = read(`${ui}collab-editor/CollabEditor.tsx`)
+  expect(editor).toContain(':where(.pw, .pw-editor)')
+  expect(editor).not.toMatch(/(^|,)\s*\.pw\s/)
+  expect(editor).toContain('.pw-editor-visually-hidden')
+  expect(component).not.toContain('className="pw-visually-hidden"')
+  expect(component).toContain("closest<HTMLElement>('[data-cw-editor]')")
 })
 
 it('never exports domain layers from the top-level shared UI entry', () => {

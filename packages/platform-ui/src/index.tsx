@@ -42,10 +42,11 @@ export function PlatformInterface(props: PlatformInterfaceProps) {
     () => (props.accounts ? new RoutedClient(props.accounts) : props.client),
     [props.accounts, props.client],
   )
+  const renderCollabEditor = useMemo(() => createCollabEditorRenderer(editorClient), [editorClient])
   return (
     <SurfaceProvider {...props}>
       <PlatformPages
-        renderCollabEditor={createCollabEditorRenderer(editorClient)}
+        renderCollabEditor={renderCollabEditor}
         renderDocumentTitle={renderDocumentTitle}
         callBar={props.callBar}
       />
