@@ -16,7 +16,15 @@ import { agoOf } from '../models.js'
 import { groupInbox, INBOX_FILTERS, type InboxFilter } from '../models.js'
 import { useTr, type Translate } from '../../i18n.js'
 
-import { Avatar, Button, Tag, EmptyState, Skeleton } from '../../primitives/index.js'
+import {
+  Avatar,
+  Button,
+  Checkbox,
+  EmptyState,
+  Select,
+  Skeleton,
+  Tag,
+} from '../../primitives/index.js'
 import { Failure } from '../ui/controls.js'
 import { ObjectCards } from '../ui/cards.js'
 import { Markdown } from '../ui/Markdown.js'
@@ -115,26 +123,28 @@ export function Inbox() {
         right={
           <>
             {accounts && (
-              <select
-                className={pwClass('pw-select')}
+              <Select
                 data-pw-inbox-account
                 aria-label={tr('platform.ui.context.account')}
                 value={selected?.id ?? ''}
-                onChange={(event) => {
-                  setAccountId(event.target.value)
+                onChange={(next) => {
+                  setAccountId(next)
                   setPicked(null)
                   hideDrawer()
                 }}
-              >
-                <option value="">
-                  {tr('platform.ui.context.allAccounts', { n: accounts.all().length })}
-                </option>
-                {accounts.all().map((one) => (
-                  <option key={one.id} value={one.id}>
-                    {one.me ? `${one.me.account.handle}@${one.me.account.home_domain}` : one.origin}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  {
+                    value: '',
+                    label: tr('platform.ui.context.allAccounts', { n: accounts.all().length }),
+                  },
+                  ...accounts.all().map((one) => ({
+                    value: one.id,
+                    label: one.me
+                      ? `${one.me.account.handle}@${one.me.account.home_domain}`
+                      : one.origin,
+                  })),
+                ]}
+              />
             )}
             <Button size="sm" data-pw-inbox-read-all onClick={() => mark()}>
               {tr('platform.ui.inbox.readAll')}
@@ -182,7 +192,8 @@ export function Inbox() {
         aria-label={tr('platform.ui.inbox.filters')}
       >
         {INBOX_FILTERS.map((one) => (
-          <button
+          <Button
+            variant="plain"
             key={one}
             type="button"
             role="tab"
@@ -201,11 +212,10 @@ export function Inbox() {
                 {items.filter((item) => item.category === one).length}
               </span>
             )}
-          </button>
+          </Button>
         ))}
         <label className={pwClass('pw-check pw-tabs-right')} data-cw-check>
-          <input
-            type="checkbox"
+          <Checkbox
             checked={unreadOnly}
             onChange={(event) => setUnreadOnly(event.target.checked)}
           />
@@ -251,7 +261,8 @@ export function Inbox() {
                   data-pw-read={item.read_at ? 'true' : 'false'}
                 >
                   <Avatar name={item.actor_id ?? item.event_type} id={item.actor_id ?? 'none'} />
-                  <button
+                  <Button
+                    variant="plain"
                     type="button"
                     className={pwClass('pw-notice-body')}
                     data-cw-notice-body
@@ -272,7 +283,7 @@ export function Inbox() {
                     {item.summary && (
                       <span className={pwClass('pw-notice-summary')}>{item.summary}</span>
                     )}
-                  </button>
+                  </Button>
                   <span className={pwClass('pw-notice-actions')}>
                     {proposal && item.category === 'approval' && (
                       <Button

@@ -18,7 +18,15 @@ import { safeHref } from '../models.js'
 import { PlatformFailure } from '../failure.js'
 import { useTr } from '../../i18n.js'
 
-import { Avatar, Button, FileInput, Tag, Skeleton } from '../../primitives/index.js'
+import {
+  Avatar,
+  Button,
+  FileInput,
+  Select,
+  Skeleton,
+  Tag,
+  Textarea,
+} from '../../primitives/index.js'
 import { StepFlow, StepItem } from '../../patterns/StepFlow.js'
 import { Failure } from '../ui/controls.js'
 import { Copy, Move as MoveMark, Upload } from '../../icons/index.js'
@@ -83,7 +91,8 @@ export function Migration({ spaceId }: { spaceId: string }) {
         role="tablist"
         aria-label={tr('platform.ui.migration.way')}
       >
-        <button
+        <Button
+          variant="plain"
           type="button"
           role="tab"
           aria-selected={way === 'out'}
@@ -93,8 +102,9 @@ export function Migration({ spaceId }: { spaceId: string }) {
           onClick={() => setWay('out')}
         >
           <MoveMark /> {tr('platform.ui.migration.wayOut')}
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="plain"
           type="button"
           role="tab"
           aria-selected={way === 'in'}
@@ -103,7 +113,7 @@ export function Migration({ spaceId }: { spaceId: string }) {
           onClick={() => setWay('in')}
         >
           {tr('platform.ui.migration.wayIn')}
-        </button>
+        </Button>
       </div>
       {state.status === 'loading' && way === 'out' && <Skeleton rows={4} />}
       {state.status === 'failed' && way === 'out' && (
@@ -211,7 +221,7 @@ function MoveOut({
           )}
           <label className={pwClass('pw-field')}>
             <span>{tr('platform.ui.migration.receipt')}</span>
-            <textarea
+            <Textarea
               rows={6}
               value={receipt}
               data-pw-receipt
@@ -400,32 +410,33 @@ function MoveIn() {
                       {mineHere ? (
                         <Tag tone="accent">{tr('platform.ui.migration.you')}</Tag>
                       ) : (
-                        <select
+                        <Select
                           aria-label={tr('platform.ui.migration.mapTo', { who: account.handle })}
                           value={mapping[account.account_id] ?? account.account_id}
-                          onChange={(event) =>
+                          onChange={(next) =>
                             setMapping((before) => ({
                               ...before,
-                              [account.account_id]: event.target.value,
+                              [account.account_id]: next,
                             }))
                           }
-                        >
-                          <option value={account.account_id}>
-                            {tr('platform.ui.migration.keepNew')}
-                          </option>
-                          {[...(account.becomes ? [account.becomes] : []), ...account.matches]
-                            .filter((one) => one.account_id !== account.account_id)
-                            .filter(
-                              (one, at, all) =>
-                                all.findIndex((other) => other.account_id === one.account_id) ===
-                                at,
-                            )
-                            .map((one) => (
-                              <option key={one.account_id} value={one.account_id}>
-                                @{one.handle}@{one.home_domain}
-                              </option>
-                            ))}
-                        </select>
+                          options={[
+                            {
+                              value: account.account_id,
+                              label: tr('platform.ui.migration.keepNew'),
+                            },
+                            ...[...(account.becomes ? [account.becomes] : []), ...account.matches]
+                              .filter((one) => one.account_id !== account.account_id)
+                              .filter(
+                                (one, at, all) =>
+                                  all.findIndex((other) => other.account_id === one.account_id) ===
+                                  at,
+                              )
+                              .map((one) => ({
+                                value: one.account_id,
+                                label: `@${one.handle}@${one.home_domain}`,
+                              })),
+                          ]}
+                        />
                       )}
                     </li>
                   )

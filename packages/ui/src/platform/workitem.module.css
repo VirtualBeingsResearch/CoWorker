@@ -46,7 +46,7 @@
   margin: 0;
 }
 
-.pw-item-props select {
+.pw-item-props [data-cw-select] {
   width: 100%;
 }
 

@@ -4,7 +4,7 @@ import { parseUri } from '../uri.js'
 import { useTr } from '../../i18n.js'
 
 import type { ChatMessageView, WorkItemView } from '../types.js'
-import { Button, EmptyState, Skeleton } from '../../primitives/index.js'
+import { Button, EmptyState, Input, Select, Skeleton } from '../../primitives/index.js'
 import { PlatformDialog, Failure } from '../ui/controls.js'
 import { ObjectCards } from '../ui/cards.js'
 import { useLoad, useSurface } from '../surface.js'
@@ -69,7 +69,7 @@ export function RoomPicker({
       close={close}
     >
       <div className={pwClass('pw-stack')}>
-        <input
+        <Input
           type="search"
           autoFocus
           placeholder={tr('platform.ui.context.find')}
@@ -78,18 +78,15 @@ export function RoomPicker({
           onChange={(event) => setQuery(event.target.value)}
         />
         {!documentsOnly && !asked && tree.status === 'ready' && (
-          <select
+          <Select
             aria-label={tr('platform.ui.context.insert')}
             value={project}
-            onChange={(event) => setProject(event.target.value)}
-          >
-            <option value="">{tr('platform.ui.group.doc')}</option>
-            {tree.data.projects.map((one) => (
-              <option key={one.uri} value={one.uri}>
-                {one.name}
-              </option>
-            ))}
-          </select>
+            onChange={setProject}
+            options={[
+              { value: '', label: tr('platform.ui.group.doc') },
+              ...tree.data.projects.map((one) => ({ value: one.uri, label: one.name })),
+            ]}
+          />
         )}
         {listing.status === 'loading' || asked !== query.trim() ? (
           <Skeleton rows={2} />

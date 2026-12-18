@@ -34,3 +34,10 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckProps>(function Checkb
 ) {
   return <input {...props} ref={ref} type="checkbox" className={classes(css.check, className)} />
 })
+
+export const Radio = forwardRef<HTMLInputElement, CheckProps>(function Radio(
+  { className, ...props },
+  ref,
+) {
+  return <input {...props} ref={ref} type="radio" className={classes(css.check, className)} />
+})

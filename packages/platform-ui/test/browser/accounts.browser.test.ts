@@ -12,6 +12,7 @@ import {
   handed,
   IN_A_MOMENT,
   live,
+  pickOption,
   putIn,
   said,
   settle,
@@ -259,7 +260,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
       content: draft,
     })
     await page.locator('[data-pw-tool="inbox"]').click()
-    await page.locator('[data-pw-inbox-account]').selectOption(thereAt())
+    await pickOption(page.locator('[data-pw-inbox-account]'), thereAt())
     const list = (
       await on.call('GET', '/platform/v1/inbox?limit=200', { token: await on.token(otherOwner) })
     ).body as Word
@@ -286,7 +287,7 @@ describeBrowser('platform UI accounts', ({ host, open, space }) => {
       .toBe('todo')
     expect(writes).toEqual([`${thereAt()}:im.send`, `${thereAt()}:proposal.approve`])
     await page.locator('[data-pw-tool="settings"]').click()
-    await page.locator('[data-pw-settings-account]').selectOption(thereAt())
+    await pickOption(page.locator('[data-pw-settings-account]'), thereAt())
     await watching(page.locator('[data-cw-profile]')).toContainText(otherOwner.home_domain)
     await picture(page, '16-remote-account')
   }, 90000)

@@ -17,6 +17,7 @@ import '../../src/web/page.css'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { I18nProvider } from '@coworker/ui/i18n'
+import { PortalProvider } from '@coworker/ui/portal'
 import { ConnectedAccountRegistry } from '../../src/client/accounts.js'
 import { PlatformClient } from '../../src/client/client.js'
 import { remoteSession, type Page } from '../../src/client/connected.js'
@@ -175,4 +176,8 @@ function Entry() {
   )
 }
 
-createRoot(document.getElementById('platform-ui') ?? document.body).render(<Entry />)
+createRoot(document.getElementById('platform-ui') ?? document.body).render(
+  <PortalProvider container={document.body}>
+    <Entry />
+  </PortalProvider>,
+)

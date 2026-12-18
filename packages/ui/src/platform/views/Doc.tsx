@@ -312,7 +312,8 @@ export function Doc({
               toolbarEnd: (
                 <>
                   {canEdit && (
-                    <button
+                    <Button
+                      variant="plain"
                       type="button"
                       className={pwClass('pw-editor-mode')}
                       data-pw-suggest-toggle
@@ -324,9 +325,10 @@ export function Doc({
                         manualSuggest ? 'platform.ui.doc.suggestMode' : 'platform.ui.doc.editMode',
                       )}
                       <ChevronDown size={12} />
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button
+                    variant="plain"
                     type="button"
                     className={pwClass('pw-editor-outline')}
                     data-pw-outline
@@ -334,7 +336,7 @@ export function Doc({
                   >
                     <List size={13} />
                     {tr('platform.ui.doc.outline')}
-                  </button>
+                  </Button>
                 </>
               ),
               onReady: (handle) => {

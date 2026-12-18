@@ -12,7 +12,7 @@ import { formatBytes, agoOf } from '../models.js'
 import { useTr, type Translate } from '../../i18n.js'
 
 import type { DriveNodeView, ProjectionView } from '../types.js'
-import { Button, EmptyState, FileInput, Skeleton } from '../../primitives/index.js'
+import { Button, EmptyState, FileInput, Input, Skeleton } from '../../primitives/index.js'
 import { Failure } from '../ui/controls.js'
 import { Download, File, Folder, Upload } from '../../icons/index.js'
 import { HostMark, PageHead } from '../ui/shell.js'
@@ -167,7 +167,7 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
             make()
           }}
         >
-          <input
+          <Input
             value={folder}
             maxLength={120}
             placeholder={tr('platform.ui.drive.folderName')}
@@ -203,7 +203,8 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
             {nodes.map((node) => (
               <tr key={node.node_id} data-pw-node={node.node_id} data-pw-node-kind={node.kind}>
                 <td>
-                  <button
+                  <Button
+                    variant="plain"
                     type="button"
                     className={pwClass('pw-link-button pw-drive-name')}
                     data-pw-uri={node.uri}
@@ -214,7 +215,7 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
                     }
                   >
                     {node.kind === 'folder' ? <Folder /> : <File />} {node.name}
-                  </button>
+                  </Button>
                 </td>
                 <td className={pwClass('pw-muted')}>
                   {node.kind === 'file' ? formatBytes(node.size_bytes) : ''}

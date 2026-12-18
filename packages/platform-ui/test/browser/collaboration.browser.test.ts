@@ -5,6 +5,10 @@ import {
   cardOf,
   describeBrowser,
   live,
+  optionTextOf,
+  optionTexts,
+  optionValues,
+  pickOption,
   read,
   writeAtEnd,
   IN_A_MOMENT,
@@ -115,7 +119,10 @@ describeBrowser(
       await dialog.waitFor(IN_A_MOMENT)
       await dialog.locator('[data-pw-proposal-title]').fill('关闭发布前检查')
       await dialog.locator('textarea').fill('都核对过了。')
-      await watching(dialog.locator('[data-pw-proposal-status]')).toHaveValue('done')
+      await watching(dialog.locator('[data-pw-proposal-status]')).toHaveAttribute(
+        'data-cw-value',
+        'done',
+      )
       await dialog
         .locator('label[data-cw-check]', { hasText: host().owner.handle })
         .locator('input')
@@ -149,9 +156,10 @@ describeBrowser(
       await asking.locator('[data-pw-decision="approve"]').click()
       await expect.poll(() => statusOf(made.uri), IN_A_MOMENT).toBe('done')
       await watching(page.locator('[data-pw-approval]')).toHaveCount(0, IN_A_MOMENT)
-      const done = await page
-        .locator('[data-cw-item-props] select[data-pw-change="status"] option[value="done"]')
-        .innerText()
+      const done = await optionTextOf(
+        page.locator('[data-cw-item-props] [data-pw-change="status"]'),
+        'done',
+      )
       await watching(page.locator('[data-cw-item-head] [data-cw-tone]').first()).toHaveText(
         done,
         IN_A_MOMENT,
@@ -214,16 +222,13 @@ describeBrowser(
       // A state chosen does not take the others away with it: every state of the
       // project's workflow stays one to choose, and not only those on the page.
       const filter = alex.locator('[data-pw-status-filter]')
-      const offered = (): Promise<string[]> =>
-        filter
-          .locator('option')
-          .evaluateAll((ones) => ones.map((one) => (one as HTMLOptionElement).value))
+      const offered = (): Promise<string[]> => optionValues(filter)
       const every = ['', 'backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled']
       expect(await offered()).toEqual(every)
-      await filter.selectOption('in_review')
+      await pickOption(filter, 'in_review')
       await watching(inColumn(alex, 'todo')).toHaveCount(0)
       expect(await offered()).toEqual(every)
-      await filter.selectOption('')
+      await pickOption(filter, '')
       await watching(inColumn(alex, 'todo')).toBeVisible()
 
       // It is where it was put when the page is opened again, and in the same order.
@@ -243,7 +248,7 @@ describeBrowser(
       // A view is saved with what it shows, and shows it again on a page opened anew.
       await alex.locator('[data-cw-toolbar] input[type="checkbox"]').check()
       await alex.locator('[data-pw-save-view]').click()
-      await alex.locator('[data-cw-toolbar] input:not([type="checkbox"])').fill('我的')
+      await alex.locator('[data-cw-toolbar] input[data-cw-field]').fill('我的')
       await alex.locator('[data-cw-toolbar] form button[type="submit"]').click()
       await watching(alex.locator('[data-pw-view]', { hasText: '我的' })).toBeVisible()
       await alex.reload()
@@ -412,7 +417,7 @@ describeBrowser(
         await watching(tile(nick, name), name).toHaveCount(1)
       // As the 前端 Tag sees it: its chat is there and the other Tag's is not;
       // the other three modules still are.
-      await nick.locator('[data-cw-head] select').selectOption('frontend')
+      await pickOption(nick.locator('[data-cw-head] [data-pw-preview-as]'), 'frontend')
       await watching(tile(nick, '后端同步')).toHaveCount(0)
       for (const name of ['设计评审', 'im-proto 网络规范', 'Core', 'specs'])
         await watching(tile(nick, name), name).toHaveCount(1)
@@ -459,7 +464,7 @@ describeBrowser(
       await settle(alex, 'board')
       const filter = alex.locator('[data-pw-status-filter]')
       const words = ['全部状态', 'intake', '质检中', '已上线']
-      await watching(filter.locator('option')).toHaveText(words)
+      expect(await optionTexts(filter)).toEqual(words)
       await alex.locator('[data-pw-layout-pick="table"]').click()
       const table = alex.locator('[data-pw-layout="table"]')
       await watching(table).toContainText('检查镜头')
@@ -467,10 +472,10 @@ describeBrowser(
       expect(await table.innerText()).not.toMatch(/platform\.ui\.|待办/)
       // Chosen, a state leaves the others to be chosen — with no work in it, as
       // the page says of a list that has nothing.
-      await filter.selectOption('in_qa')
+      await pickOption(filter, 'in_qa')
       await watching(alex.locator('[data-pw-page="board"]')).not.toContainText('检查镜头')
-      await watching(filter.locator('option')).toHaveText(words)
-      await filter.selectOption('')
+      expect(await optionTexts(filter)).toEqual(words)
+      await pickOption(filter, '')
       await watching(table).toContainText('检查镜头')
       await picture(alex, '13-own-states')
 
@@ -480,12 +485,15 @@ describeBrowser(
       const nick = await open(host().owner, hashOf.work(space(), idOf(uri)))
       await settle(nick, 'work')
       const own = ['intake', '质检中', '已上线']
-      await watching(nick.locator('select[data-pw-change="status"] option')).toHaveText(own)
+      expect(await optionTexts(nick.locator('[data-pw-change="status"]'))).toEqual(own)
       await nick.locator('[data-pw-ask]').click()
       const dialog = nick.locator('[role="dialog"]')
-      await watching(dialog.locator('[data-pw-proposal-status] option')).toHaveText(own)
+      expect(await optionTexts(dialog.locator('[data-pw-proposal-status]'))).toEqual(own)
       // Where the item goes unless another is chosen: the state that ends it.
-      await watching(dialog.locator('[data-pw-proposal-status]')).toHaveValue('shipped')
+      await watching(dialog.locator('[data-pw-proposal-status]')).toHaveAttribute(
+        'data-cw-value',
+        'shipped',
+      )
       await dialog.locator('[data-pw-proposal-title]').fill('镜头都检查过了')
       await dialog
         .locator('label[data-cw-check]', { hasText: host().peer.handle })

@@ -6,6 +6,7 @@
 import { pwClass } from '../classes.js'
 import { useEffect, useRef, useState } from 'react'
 import { useTr } from '../../i18n.js'
+import { Button } from '../../primitives/index.js'
 
 interface Heading {
   level: number
@@ -74,7 +75,8 @@ export function DocOutline() {
       data-pw-outline-nav
     >
       {headings.map((heading, at) => (
-        <button
+        <Button
+          variant="plain"
           key={`${at}-${heading.text}`}
           type="button"
           className={pwClass(
@@ -86,7 +88,7 @@ export function DocOutline() {
           onClick={() => heading.element.scrollIntoView({ behavior: 'smooth', block: 'start' })}
         >
           {heading.text}
-        </button>
+        </Button>
       ))}
     </nav>
   )

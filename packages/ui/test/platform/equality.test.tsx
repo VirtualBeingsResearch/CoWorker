@@ -209,7 +209,7 @@ describe('the card of an address', () => {
     const html = renderToStaticMarkup(<ObjectCard uri={uri} card={card} />)
     expect(html).toContain('data-pw-card="ok"')
     expect(html).toContain(
-      '<button type="button" data-cw-card-body="true" data-pw-uri="obj:work:spc_1:w_1">',
+      '<button data-cw-card-body="true" data-pw-uri="obj:work:spc_1:w_1" type="button" data-cw-button="true" data-cw-variant="plain" data-cw-size="md">',
     )
     expect(html).toContain('<span data-cw-card-title="true">Ship it</span>')
     // The subtitle is its first line, as words.

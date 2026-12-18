@@ -39,7 +39,7 @@ import {
 import { useTr } from '../../i18n.js'
 
 import type { ChatMessageView } from '../types.js'
-import { Avatar, Button, EmptyState, Skeleton } from '../../primitives/index.js'
+import { Avatar, Button, EmptyState, Skeleton, Textarea } from '../../primitives/index.js'
 import { Failure } from '../ui/controls.js'
 import { ObjectCards } from '../ui/cards.js'
 import { ChatElsewhere, HostMark, PageHead } from '../ui/shell.js'
@@ -372,7 +372,7 @@ function Composer({ say }: { say: (text: string) => Promise<void> }) {
           send()
         }}
       >
-        <textarea
+        <Textarea
           ref={field}
           value={text}
           rows={2}

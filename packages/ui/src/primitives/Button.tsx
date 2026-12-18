@@ -2,7 +2,8 @@ import { forwardRef, type ButtonHTMLAttributes } from 'react'
 import css from './Button.module.css'
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: 'outline' | 'primary' | 'ghost' | 'danger'
+  /** `plain` keeps the button semantics without painting over a caller's own layout. */
+  variant?: 'outline' | 'primary' | 'ghost' | 'danger' | 'plain'
   size?: 'sm' | 'md'
 }
 
@@ -18,7 +19,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       data-cw-button
       data-cw-variant={variant}
       data-cw-size={size}
-      className={[css.button, className].filter(Boolean).join(' ')}
+      className={[variant === 'plain' ? '' : css.button, className].filter(Boolean).join(' ')}
     />
   )
 })

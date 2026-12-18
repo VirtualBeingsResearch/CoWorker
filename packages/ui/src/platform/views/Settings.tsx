@@ -20,7 +20,16 @@ import type {
 } from '../types.js'
 import type { PlatformApi } from '../adapter.js'
 import { agoOf } from '../models.js'
-import { Avatar, Button, Tag, EmptyState, Field, Skeleton } from '../../primitives/index.js'
+import {
+  Avatar,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  Select,
+  Skeleton,
+  Tag,
+} from '../../primitives/index.js'
 import { Failure } from '../ui/controls.js'
 import { Out as OutMark } from '../../icons/index.js'
 import { Markdown } from '../ui/Markdown.js'
@@ -71,22 +80,22 @@ export function Settings() {
         right={
           <>
             {accounts && accounts.all().length > 1 ? (
-              <select
-                className={pwClass('pw-select')}
+              <Select
                 data-pw-settings-account
                 aria-label={tr('platform.ui.context.account')}
                 value={key}
-                onChange={(event) => {
-                  setSelected(event.target.value)
+                onChange={(next) => {
+                  setSelected(next)
                   setFailure(null)
                 }}
-              >
-                {accounts.all().map((one) => (
-                  <option key={one.id} value={one.id} disabled={!one.me || one.state !== 'live'}>
-                    {one.me ? `${one.me.account.handle}@${one.me.account.home_domain}` : one.origin}
-                  </option>
-                ))}
-              </select>
+                options={accounts.all().map((one) => ({
+                  value: one.id,
+                  label: one.me
+                    ? `${one.me.account.handle}@${one.me.account.home_domain}`
+                    : one.origin,
+                  disabled: !one.me || one.state !== 'live',
+                }))}
+              />
             ) : (
               <span
                 className={pwClass('pw-account-chip')}
@@ -102,16 +111,16 @@ export function Settings() {
                 {tr('platform.ui.space.addAccount')}
               </Button>
             )}
-            <select
-              className={pwClass('pw-select')}
+            <Select
               aria-label={tr('platform.ui.settings.language')}
               data-pw-locale
               value={locale}
-              onChange={(event) => setLocale(event.target.value as Locale)}
-            >
-              <option value="zh-CN">中文</option>
-              <option value="en">English</option>
-            </select>
+              onChange={(next) => setLocale(next as Locale)}
+              options={[
+                { value: 'zh-CN', label: '中文' },
+                { value: 'en', label: 'English' },
+              ]}
+            />
           </>
         }
       />
@@ -522,9 +531,9 @@ function LocalPasswordCard({
           {hasPassword && (
             <Field label={tr('platform.ui.settings.passwordCurrent')}>
               {(a11y) => (
-                <input
+                <Input
                   {...a11y}
-                  className={pwClass('pw-input')}
+
                   type="password"
                   autoComplete="current-password"
                   value={currentPassword}
@@ -536,9 +545,9 @@ function LocalPasswordCard({
           )}
           <Field label={tr('platform.ui.settings.passwordNew')}>
             {(a11y) => (
-              <input
+              <Input
                 {...a11y}
-                className={pwClass('pw-input')}
+
                 type="password"
                 autoComplete="new-password"
                 minLength={10}
@@ -551,9 +560,9 @@ function LocalPasswordCard({
           </Field>
           <Field label={tr('platform.ui.settings.passwordConfirm')}>
             {(a11y) => (
-              <input
+              <Input
                 {...a11y}
-                className={pwClass('pw-input')}
+
                 type="password"
                 autoComplete="new-password"
                 minLength={10}
@@ -663,41 +672,37 @@ function HostInvitesCard({
         <form className={pwClass('pw-invite-grid')} onSubmit={(event) => void create(event)}>
           <Field label={tr('platform.ui.settings.inviteRole')}>
             {(a11y) => (
-              <select
+              <Select
                 {...a11y}
-                className={pwClass('pw-select')}
                 value={hostRole}
-                onChange={(event) => setHostRole(event.target.value as 'member' | 'admin')}
-              >
-                <option value="member">{tr('platform.ui.settings.inviteRoleMember')}</option>
-                <option value="admin">{tr('platform.ui.settings.inviteRoleAdmin')}</option>
-              </select>
+                onChange={(next) => setHostRole(next as 'member' | 'admin')}
+                options={[
+                  { value: 'member', label: tr('platform.ui.settings.inviteRoleMember') },
+                  { value: 'admin', label: tr('platform.ui.settings.inviteRoleAdmin') },
+                ]}
+              />
             )}
           </Field>
           {adminSpaces.length > 0 && (
             <Field label={tr('platform.ui.settings.inviteSpace')}>
               {(a11y) => (
-                <select
+                <Select
                   {...a11y}
-                  className={pwClass('pw-select')}
                   value={spaceId}
-                  onChange={(event) => setSpaceId(event.target.value)}
-                >
-                  <option value="">{tr('platform.ui.settings.inviteSpaceNone')}</option>
-                  {adminSpaces.map((one) => (
-                    <option key={one.space_id} value={one.space_id}>
-                      {one.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSpaceId}
+                  options={[
+                    { value: '', label: tr('platform.ui.settings.inviteSpaceNone') },
+                    ...adminSpaces.map((one) => ({ value: one.space_id, label: one.name })),
+                  ]}
+                />
               )}
             </Field>
           )}
           <Field label={tr('platform.ui.settings.inviteMaxUses')}>
             {(a11y) => (
-              <input
+              <Input
                 {...a11y}
-                className={pwClass('pw-input')}
+
                 type="number"
                 min={1}
                 max={100}
@@ -708,9 +713,9 @@ function HostInvitesCard({
           </Field>
           <Field label={tr('platform.ui.settings.inviteNote')}>
             {(a11y) => (
-              <input
+              <Input
                 {...a11y}
-                className={pwClass('pw-input')}
+
                 maxLength={120}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
@@ -729,8 +734,8 @@ function HostInvitesCard({
               <span className={pwClass('pw-small pw-muted')}>
                 {tr('platform.ui.settings.inviteOnceNotice')}
               </span>
-              <input
-                className={pwClass('pw-input pw-invite-url')}
+              <Input
+                className={pwClass('pw-invite-url')}
                 readOnly
                 value={createdUrl}
                 onFocus={(e) => e.target.select()}

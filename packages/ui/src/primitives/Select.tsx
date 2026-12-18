@@ -45,7 +45,7 @@ export type SelectProps = Pick<
   triggerRef?: Ref<HTMLInputElement> | undefined
   search?: { label: string; emptyMessage: string } | undefined
   leadingIcon?: ReactNode
-}
+} & { [key: `data-${string}`]: string | number | boolean | undefined }
 
 export function Select({
   options,
@@ -64,6 +64,7 @@ export function Select({
   'aria-labelledby': labelledBy,
   'aria-describedby': describedBy,
   'aria-invalid': invalid,
+  ...data
 }: SelectProps) {
   const listboxId = useId()
   const validationId = `${listboxId}-validation`
@@ -273,6 +274,7 @@ export function Select({
         aria-selected={current}
         aria-disabled={option.disabled || undefined}
         data-cw-active={option.value === highlighted || undefined}
+        data-value={option.value}
         onPointerMove={(event) => {
           if (!option.disabled && event.pointerType === 'mouse') show(option.value, false)
         }}
@@ -304,8 +306,10 @@ export function Select({
     <>
       <span
         ref={root}
+        {...data}
         className={[css.root, className].filter(Boolean).join(' ')}
         data-cw-select
+        data-cw-value={selected}
         data-cw-open={open || undefined}
         data-cw-leading-icon={Boolean(leadingIcon) || undefined}
       >
@@ -351,7 +355,11 @@ export function Select({
           }}
           onKeyDown={(event) => handleKey(event)}
         />
-        {leadingIcon && <span className={css.leadingIcon} aria-hidden="true">{leadingIcon}</span>}
+        {leadingIcon && (
+          <span className={css.leadingIcon} aria-hidden="true">
+            {leadingIcon}
+          </span>
+        )}
         <svg
           className={css.chevron}
           aria-hidden="true"

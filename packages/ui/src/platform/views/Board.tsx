@@ -13,7 +13,16 @@ import { boardOf } from '../models.js'
 import { useTr, type Translate } from '../../i18n.js'
 
 import type { ProjectInfoView, WorkItemView } from '../types.js'
-import { Avatar, Button, Tag, EmptyState, Skeleton } from '../../primitives/index.js'
+import {
+  Avatar,
+  Button,
+  Checkbox,
+  EmptyState,
+  Input,
+  Select,
+  Skeleton,
+  Tag,
+} from '../../primitives/index.js'
 import { Failure } from '../ui/controls.js'
 import { priorityName, NewWorkItem } from '../ui/dialogs.js'
 import { stateCalled, stateName, statesOf } from '../ui/labels.js'
@@ -139,20 +148,22 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                   {tr(`platform.ui.work.category.${column.category}`)} ({column.items.length})
                 </span>
                 {can('work.create') && (
-                  <button
+                  <Button
+                    variant="plain"
                     type="button"
                     className={pwClass('pw-link-button')}
                     aria-label={tr('platform.ui.work.new')}
                     onClick={() => setAdding(true)}
                   >
                     <Plus />
-                  </button>
+                  </Button>
                 )}
               </header>
               <ul className={pwClass('pw-cards-in-column')}>
                 {column.items.map((item) => (
                   <li key={item.item_id}>
-                    <button
+                    <Button
+                      variant="plain"
                       type="button"
                       className={pwClass('pw-work-card')}
                       data-cw-work-card
@@ -187,7 +198,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                           ))}
                         </span>
                       </span>
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -216,13 +227,14 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
               <tr key={item.item_id} data-pw-uri={item.uri}>
                 <td className={pwClass('pw-muted')}>{item.item_key}</td>
                 <td>
-                  <button
+                  <Button
+                    variant="plain"
                     type="button"
                     className={pwClass('pw-link-button')}
                     onClick={() => follow(item.uri)}
                   >
                     {item.title}
-                  </button>
+                  </Button>
                 </td>
                 <td>{stateCalled(tr, states, item.status)}</td>
                 <td>{priorityName(tr, item.priority)}</td>
@@ -236,7 +248,8 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
       <ul className={pwClass(`pw-rows pw-rows-${layout}`)} data-pw-layout={layout}>
         {sorted.map((item) => (
           <li key={item.item_id}>
-            <button
+            <Button
+              variant="plain"
               type="button"
               className={pwClass('pw-row')}
               data-pw-uri={item.uri}
@@ -261,7 +274,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                   <Clock /> {agoOf(item.updated_at, Date.now(), agoWords(tr))}
                 </span>
               )}
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -298,7 +311,8 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
               aria-label={tr('platform.ui.work.layout')}
             >
               {LAYOUTS.map((one) => (
-                <button
+                <Button
+                  variant="plain"
                   key={one}
                   type="button"
                   role="tab"
@@ -317,7 +331,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                     <ListMark />
                   )}
                   {tr(`platform.ui.work.layoutName.${one}`)}
-                </button>
+                </Button>
               ))}
             </div>
             {can('work.create') && (
@@ -330,35 +344,28 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
       />
       <div className={pwClass('pw-toolbar')} data-cw-toolbar>
         <label className={pwClass('pw-check')} data-cw-check>
-          <input
-            type="checkbox"
-            checked={mine}
-            onChange={(event) => setMine(event.target.checked)}
-          />
+          <Checkbox checked={mine} onChange={(event) => setMine(event.target.checked)} />
           {tr('platform.ui.work.mine')}
         </label>
-        <select
-          className={pwClass('pw-select')}
+        <Select
           aria-label={tr('platform.ui.work.statusLabel')}
           data-pw-status-filter
           value={status}
-          onChange={(event) => setStatus(event.target.value)}
-        >
-          <option value="">{tr('platform.ui.work.anyStatus')}</option>
-          {/* A state a saved view names that the workflow no longer has stays selectable until another is chosen. */}
-          {(status && !states.some((one) => one.id === status)
-            ? [...states, { id: status, label: stateCalled(tr, states, status) }]
-            : states
-          ).map((one) => (
-            <option key={one.id} value={one.id} data-pw-status-option={one.id}>
-              {one.label}
-            </option>
-          ))}
-        </select>
+          onChange={setStatus}
+          options={[
+            { value: '', label: tr('platform.ui.work.anyStatus') },
+            /* A state a saved view names that the workflow no longer has stays selectable until another is chosen. */
+            ...(status && !states.some((one) => one.id === status)
+              ? [...states, { id: status, label: stateCalled(tr, states, status) }]
+              : states
+            ).map((one) => ({ value: one.id, label: one.label })),
+          ]}
+        />
         {views.status === 'ready' && views.data.views.length > 0 && (
           <span className={pwClass('pw-pills')}>
             {views.data.views.map((view) => (
-              <button
+              <Button
+                variant="plain"
                 key={view.view_id}
                 type="button"
                 className={pwClass('pw-pill pw-pill-button')}
@@ -366,7 +373,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
                 onClick={() => apply(view)}
               >
                 {view.name}
-              </button>
+              </Button>
             ))}
           </span>
         )}
@@ -378,7 +385,7 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
               save()
             }}
           >
-            <input
+            <Input
               value={viewName}
               maxLength={60}
               autoFocus
@@ -391,14 +398,15 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
             </Button>
           </form>
         ) : (
-          <button
+          <Button
+            variant="plain"
             type="button"
             className={pwClass('pw-link-button')}
             data-pw-save-view
             onClick={() => setSaving(true)}
           >
             {tr('platform.ui.work.saveView')}
-          </button>
+          </Button>
         )}
       </div>
       {failure && (

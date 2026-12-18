@@ -100,6 +100,62 @@ export async function writeAtEnd(page: Page, text: string): Promise<void> {
   await page.keyboard.insertText(text)
 }
 
+/** Opens a shared Select and chooses the option with this value. */
+export async function pickOption(
+  select: ReturnType<Page['locator']>,
+  value: string,
+): Promise<void> {
+  await select.getByRole('combobox').click()
+  const escaped = value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+  await select
+    .page()
+    .locator(`[data-cw-select-popup] [role="option"][data-value="${escaped}"]`)
+    .click()
+}
+
+/** Opens a shared Select, reads its option texts in order, and closes it again. */
+export async function optionTexts(select: ReturnType<Page['locator']>): Promise<string[]> {
+  await select.getByRole('combobox').click()
+  const texts = await select
+    .page()
+    .locator('[data-cw-select-popup] [role="option"]')
+    .allInnerTexts()
+  await select.page().keyboard.press('Escape')
+  await select.page().locator('[data-cw-select-popup]').waitFor({ state: 'hidden' })
+  return texts
+}
+
+/** Opens a shared Select, reads its option values in order, and closes it again. */
+export async function optionValues(select: ReturnType<Page['locator']>): Promise<string[]> {
+  await select.getByRole('combobox').click()
+  const values = await select
+    .page()
+    .locator('[data-cw-select-popup] [role="option"]')
+    .evaluateAll((ones) => ones.map((one) => one.getAttribute('data-value') ?? ''))
+  await select.page().keyboard.press('Escape')
+  await select.page().locator('[data-cw-select-popup]').waitFor({ state: 'hidden' })
+  return values
+}
+
+/** Opens a shared Select, reads the labelled text of one value, and closes it again. */
+export async function optionTextOf(
+  select: ReturnType<Page['locator']>,
+  value: string,
+): Promise<string> {
+  await select.getByRole('combobox').click()
+  const text = await select
+    .page()
+    .locator('[data-cw-select-popup] [role="option"]')
+    .evaluateAll(
+      (ones, wanted) =>
+        ones.find((one) => one.getAttribute('data-value') === wanted)?.textContent ?? '',
+      value,
+    )
+  await select.page().keyboard.press('Escape')
+  await select.page().locator('[data-cw-select-popup]').waitFor({ state: 'hidden' })
+  return text.trim()
+}
+
 /** The card of an address, wherever cards are shown on the page. */
 export const cardOf = (page: Page, uri: string): ReturnType<Page['locator']> =>
   page.locator('li[data-cw-card]').filter({ has: page.locator(`[data-pw-uri="${uri}"]`) })

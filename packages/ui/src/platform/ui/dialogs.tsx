@@ -15,7 +15,17 @@ import type {
   ProposalView,
   SpaceInfoView,
 } from '../types.js'
-import { Avatar, Button, Tag, Field, Spinner } from '../../primitives/index.js'
+import {
+  Avatar,
+  Button,
+  Checkbox,
+  Field,
+  Input,
+  Select,
+  Spinner,
+  Tag,
+  Textarea,
+} from '../../primitives/index.js'
 import { PlatformDialog, Failure } from './controls.js'
 import { Copy } from '../../icons/index.js'
 import { statesOf } from './labels.js'
@@ -166,29 +176,21 @@ export function ShareDialog({ uri, close }: { uri: string; close: () => void }) 
         ))}
         <h3>{tr('platform.ui.share.add')}</h3>
         <div className={pwClass('pw-share-row')}>
-          <select
+          <Select
             value={who}
-            onChange={(event) => setWho(event.target.value)}
+            onChange={setWho}
             aria-label={tr('platform.ui.share.who')}
-          >
-            <option value="">{tr('platform.ui.share.pick')}</option>
-            {options.map((one) => (
-              <option key={one.id} value={one.id}>
-                {one.label}
-              </option>
-            ))}
-          </select>
-          <select
+            options={[
+              { value: '', label: tr('platform.ui.share.pick') },
+              ...options.map((one) => ({ value: one.id, label: one.label })),
+            ]}
+          />
+          <Select
             value={level}
-            onChange={(event) => setLevel(event.target.value as Level)}
+            onChange={(next) => setLevel(next as Level)}
             aria-label={tr('platform.ui.share.permission')}
-          >
-            {LEVELS.map((one) => (
-              <option key={one} value={one}>
-                {levelName(tr, one)}
-              </option>
-            ))}
-          </select>
+            options={LEVELS.map((one) => ({ value: one, label: levelName(tr, one) }))}
+          />
           <Button variant="primary" size="sm" disabled={!who} onClick={give}>
             {tr('platform.ui.common.addSimple')}
           </Button>
@@ -272,7 +274,7 @@ export function NewWorkItem({
     >
       <Field label={tr('platform.ui.common.title')}>
         {(props) => (
-          <input
+          <Input
             {...props}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
@@ -284,38 +286,31 @@ export function NewWorkItem({
       <div className={pwClass('pw-form-row')}>
         <Field label={tr('platform.ui.work.typeLabel')}>
           {(props) => (
-            <select
+            <Select
               {...props}
               value={type}
-              onChange={(event) => setType(event.target.value as typeof type)}
-            >
-              {WORK_TYPES.map((one) => (
-                <option key={one} value={one}>
-                  {typeName(tr, one)}
-                </option>
-              ))}
-            </select>
+              onChange={(next) => setType(next as typeof type)}
+              options={WORK_TYPES.map((one) => ({ value: one, label: typeName(tr, one) }))}
+            />
           )}
         </Field>
         <Field label={tr('platform.ui.work.priorityLabel')}>
           {(props) => (
-            <select
+            <Select
               {...props}
               value={priority}
-              onChange={(event) => setPriority(event.target.value as typeof priority)}
-            >
-              {PRIORITIES.map((one) => (
-                <option key={one} value={one}>
-                  {priorityName(tr, one)}
-                </option>
-              ))}
-            </select>
+              onChange={(next) => setPriority(next as typeof priority)}
+              options={PRIORITIES.map((one) => ({
+                value: one,
+                label: priorityName(tr, one),
+              }))}
+            />
           )}
         </Field>
       </div>
       <Field label={tr('platform.ui.work.body')} hint={tr('platform.ui.markdown')}>
         {(props) => (
-          <textarea
+          <Textarea
             {...props}
             value={body}
             onChange={(event) => setBody(event.target.value)}
@@ -414,7 +409,7 @@ export function NewProposal({
     >
       <Field label={tr('platform.ui.common.title')}>
         {(props) => (
-          <input
+          <Input
             {...props}
             value={title}
             data-pw-proposal-title
@@ -426,7 +421,7 @@ export function NewProposal({
       </Field>
       <Field label={tr('platform.ui.proposal.summary')}>
         {(props) => (
-          <textarea
+          <Textarea
             {...props}
             value={summary}
             onChange={(event) => setSummary(event.target.value)}
@@ -436,18 +431,13 @@ export function NewProposal({
       </Field>
       <Field label={tr('platform.ui.proposal.moveTo')}>
         {(props) => (
-          <select
+          <Select
             {...props}
             value={status}
             data-pw-proposal-status
-            onChange={(event) => setPicked(event.target.value)}
-          >
-            {states.map((one) => (
-              <option key={one.id} value={one.id} data-pw-status-option={one.id}>
-                {one.label}
-              </option>
-            ))}
-          </select>
+            onChange={setPicked}
+            options={states.map((one) => ({ value: one.id, label: one.label }))}
+          />
         )}
       </Field>
       <fieldset className={pwClass('pw-field')}>
@@ -458,8 +448,7 @@ export function NewProposal({
         )}
         {allowed.map((member) => (
           <label key={member.account_id} className={pwClass('pw-check')} data-cw-check>
-            <input
-              type="checkbox"
+            <Checkbox
               checked={reviewers.includes(member.account_id)}
               onChange={(event) =>
                 setReviewers((before) =>

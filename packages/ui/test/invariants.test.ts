@@ -557,6 +557,22 @@ it('scopes platform root styles with data-pw-root instead of the global pw ances
   expect(shell).toContain('data-pw-root=""')
 })
 
+it('keeps platform views on shared controls and IM/voice styles out of global selectors', () => {
+  for (const file of uiFiles.filter(
+    (name) => name.startsWith(`${ui}platform/`) && name.endsWith('.tsx'),
+  )) {
+    expect(read(file), file).not.toMatch(/<(?:button|select|input|textarea)\b/)
+  }
+  for (const file of [
+    `${ui}im/conversationLayout.module.css`,
+    `${ui}im/conversationList.module.css`,
+    `${ui}im/host.module.css`,
+    `${ui}voice/styles.module.css`,
+  ]) {
+    expect(read(file), file).not.toContain(':global(')
+  }
+})
+
 it('keeps node-admin styles self-contained and rooms from reaching into voice internals', () => {
   const adminCss = uiFiles.filter(
     (file) => file.startsWith(`${ui}node-admin/`) && file.endsWith('.css'),

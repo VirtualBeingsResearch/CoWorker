@@ -9,7 +9,7 @@ import { agoOf } from '../models.js'
 import { useTr, type Translate } from '../../i18n.js'
 
 import type { CommentView, ThreadView } from '../types.js'
-import { Avatar, Button, EmptyState, Skeleton } from '../../primitives/index.js'
+import { Avatar, Button, EmptyState, Skeleton, Textarea } from '../../primitives/index.js'
 import { Failure } from './controls.js'
 import { Markdown } from './Markdown.js'
 import { useLoad, useNames, useSurface } from '../surface.js'
@@ -51,14 +51,15 @@ export function Thread({
               {tr('platform.ui.discussion.orphaned')}
             </span>
           ) : (
-            <button
+            <Button
+              variant="plain"
               type="button"
               className={pwClass('pw-thread-anchor')}
               data-pw-thread-anchor
               onClick={() => onAnchor?.(thread)}
             >
               {anchor.quote_text ?? tr('platform.ui.discussion.blockAnchor')}
-            </button>
+            </Button>
           )}
           {thread.passage?.status === 'block_only' && anchor.quote_text && (
             <span className={pwClass('pw-muted')}>{tr('platform.ui.discussion.blockAnchor')}</span>
@@ -148,13 +149,14 @@ export function Discussion({
         {said.map((thread) => (
           <Thread key={thread.thread.thread_id} thread={thread} nameOf={name} onAnchor={onAnchor}>
             {resolve && thread.thread.status === 'open' && (
-              <button
+              <Button
+                variant="plain"
                 type="button"
                 className={pwClass('pw-link-button')}
                 onClick={() => void resolve(thread.thread.thread_id).catch(() => undefined)}
               >
                 {tr('platform.ui.discussion.resolve')}
-              </button>
+              </Button>
             )}
           </Thread>
         ))}
@@ -167,7 +169,7 @@ export function Discussion({
             send()
           }}
         >
-          <textarea
+          <Textarea
             value={text}
             rows={2}
             maxLength={8000}

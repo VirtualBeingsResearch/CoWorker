@@ -20,7 +20,7 @@ import type {
   ThreadView,
   WorkItemDetailView,
 } from '../types.js'
-import { Avatar, Button, Tag, Skeleton } from '../../primitives/index.js'
+import { Avatar, Button, Field, Select, Tag, Skeleton } from '../../primitives/index.js'
 import { Failure } from '../ui/controls.js'
 import { ObjectCards } from '../ui/cards.js'
 import { NewProposal, priorityName, typeName } from '../ui/dialogs.js'
@@ -168,34 +168,34 @@ export function WorkItem({
                         status={said.status}
                         change={change}
                       />
-                      <label className={pwClass('pw-field')}>
-                        <span>{tr('platform.ui.work.priorityLabel')}</span>
-                        <select
-                          value={said.priority}
-                          data-pw-change="priority"
-                          onChange={(event) => change({ priority: event.target.value })}
-                        >
-                          {PRIORITIES.map((one) => (
-                            <option key={one} value={one}>
-                              {priorityName(tr, one)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className={pwClass('pw-field')}>
-                        <span>{tr('platform.ui.work.typeLabel')}</span>
-                        <select
-                          value={said.type}
-                          data-pw-change="type"
-                          onChange={(event) => change({ type: event.target.value })}
-                        >
-                          {TYPES.map((one) => (
-                            <option key={one} value={one}>
-                              {typeName(tr, one)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                      <Field label={tr('platform.ui.work.priorityLabel')}>
+                        {(props) => (
+                          <Select
+                            {...props}
+                            value={said.priority}
+                            data-pw-change="priority"
+                            onChange={(next) => change({ priority: next })}
+                            options={PRIORITIES.map((one) => ({
+                              value: one,
+                              label: priorityName(tr, one),
+                            }))}
+                          />
+                        )}
+                      </Field>
+                      <Field label={tr('platform.ui.work.typeLabel')}>
+                        {(props) => (
+                          <Select
+                            {...props}
+                            value={said.type}
+                            data-pw-change="type"
+                            onChange={(next) => change({ type: next })}
+                            options={TYPES.map((one) => ({
+                              value: one,
+                              label: typeName(tr, one),
+                            }))}
+                          />
+                        )}
+                      </Field>
                     </div>
                   )}
                 </aside>
@@ -449,20 +449,17 @@ function StatusPicker({
     ? states
     : [{ id: status, label: stateCalled(tr, states, status) }, ...states]
   return (
-    <label className={pwClass('pw-field')}>
-      <span>{tr('platform.ui.work.statusLabel')}</span>
-      <select
-        value={status}
-        data-pw-change="status"
-        onChange={(event) => change({ status: event.target.value })}
-      >
-        {options.map((one) => (
-          <option key={one.id} value={one.id} data-pw-status-option={one.id}>
-            {one.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <Field label={tr('platform.ui.work.statusLabel')}>
+      {(props) => (
+        <Select
+          {...props}
+          value={status}
+          data-pw-change="status"
+          onChange={(next) => change({ status: next })}
+          options={options.map((one) => ({ value: one.id, label: one.label }))}
+        />
+      )}
+    </Field>
   )
 }
 

@@ -14,7 +14,17 @@ import { agoOf, tagIdOf } from '../models.js'
 import { useTr, type Translate } from '../../i18n.js'
 
 import type { MemberView, SpaceInfoView, SpaceTreeView } from '../types.js'
-import { Avatar, Button, Tag, EmptyState, Skeleton, Spinner } from '../../primitives/index.js'
+import {
+  Avatar,
+  Button,
+  Checkbox,
+  EmptyState,
+  Input,
+  Select,
+  Skeleton,
+  Spinner,
+  Tag,
+} from '../../primitives/index.js'
 import { Failure, isAState } from '../ui/controls.js'
 import { Board, Chat, Doc, Folder, Plus } from '../../icons/index.js'
 import { HostMark, PageHead, useFollow } from '../ui/shell.js'
@@ -185,19 +195,16 @@ export function Overview({ spaceId }: { spaceId: string }) {
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
             {said && (
-              <select
-                className={pwClass('pw-select')}
+              <Select
                 aria-label={tr('platform.ui.overview.previewAs')}
+                data-pw-preview-as
                 value={asTag}
-                onChange={(event) => setAsTag(event.target.value)}
-              >
-                <option value="">{tr('platform.ui.overview.previewAll')}</option>
-                {tags.map((tag) => (
-                  <option key={tag.tag_id} value={tag.tag_id}>
-                    #{tag.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setAsTag}
+                options={[
+                  { value: '', label: tr('platform.ui.overview.previewAll') },
+                  ...tags.map((tag) => ({ value: tag.tag_id, label: `#${tag.name}` })),
+                ]}
+              />
             )}
             {isAdmin && (
               <Button
@@ -267,7 +274,8 @@ export function Overview({ spaceId }: { spaceId: string }) {
               <ul className={pwClass('pw-grid')}>
                 {cards.map((row) => (
                   <li key={row.uri}>
-                    <button
+                    <Button
+                      variant="plain"
                       type="button"
                       className={pwClass('pw-tile')}
                       data-cw-tile
@@ -305,7 +313,7 @@ export function Overview({ spaceId }: { spaceId: string }) {
                           </span>
                         )}
                       </span>
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -413,7 +421,7 @@ function TagAdmin({
           make()
         }}
       >
-        <input
+        <Input
           value={name}
           maxLength={40}
           placeholder={tr('platform.ui.overview.newTag')}
@@ -434,41 +442,41 @@ function TagAdmin({
           >
             <Avatar name={nameOf(member.account_id)} id={member.account_id} size={28} />
             <span className={pwClass('pw-person-name')}>{nameOf(member.account_id)}</span>
-            <select
+            <Select
               aria-label={tr('platform.ui.overview.roleOf', { who: nameOf(member.account_id) })}
               value={member.role}
               disabled={busy || member.role === 'owner'}
-              onChange={(event) =>
+              onChange={(next) =>
                 govern('space.members.set_role', {
                   member_id: `${member.account_id}@${member.node_id}`,
-                  role: event.target.value,
+                  role: next,
                 })
               }
-            >
-              {ROLES.map((one) => (
-                <option key={one} value={one}>
-                  {role(tr, one)}
-                </option>
-              ))}
-            </select>
-            <select
+              options={ROLES.map((one) => ({ value: one, label: role(tr, one) }))}
+            />
+            <div
+              className={pwClass('pw-person-tags')}
+              role="group"
               aria-label={tr('platform.ui.overview.tagsOf', { who: nameOf(member.account_id) })}
-              multiple
-              value={member.tag_ids}
-              disabled={busy}
-              onChange={(event) =>
-                govern('space.member.set_tags', {
-                  member_id: `${member.account_id}@${member.node_id}`,
-                  tag_ids: [...event.target.selectedOptions].map((option) => option.value),
-                })
-              }
             >
               {tags.map((tag) => (
-                <option key={tag.tag_id} value={tag.tag_id}>
+                <label key={tag.tag_id} className={pwClass('pw-check')}>
+                  <Checkbox
+                    checked={member.tag_ids.includes(tag.tag_id)}
+                    disabled={busy}
+                    onChange={(event) =>
+                      govern('space.member.set_tags', {
+                        member_id: `${member.account_id}@${member.node_id}`,
+                        tag_ids: event.target.checked
+                          ? [...member.tag_ids, tag.tag_id]
+                          : member.tag_ids.filter((id) => id !== tag.tag_id),
+                      })
+                    }
+                  />
                   #{tag.name}
-                </option>
+                </label>
               ))}
-            </select>
+            </div>
           </li>
         ))}
       </ul>

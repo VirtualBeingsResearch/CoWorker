@@ -10,7 +10,7 @@ import { parseUri } from '../uri.js'
 import { useTr } from '../../i18n.js'
 
 import type { ObjectCardView } from '../types.js'
-import { Tag, Skeleton } from '../../primitives/index.js'
+import { Button, Tag, Skeleton } from '../../primitives/index.js'
 import { Failure } from './controls.js'
 import { Board, Chat, Doc, Folder, Lock } from '../../icons/index.js'
 import { stateName } from './labels.js'
@@ -63,7 +63,8 @@ export function ObjectCard({
     <li className={pwClass('pw-card')} data-cw-card data-pw-card={card?.state ?? 'missing'}>
       <span className={pwClass('pw-card-mark')}>{readable ? markOf(uri) : <Lock />}</span>
       {readable ? (
-        <button
+        <Button
+          variant="plain"
           type="button"
           className={pwClass('pw-card-body')}
           data-cw-card-body
@@ -86,7 +87,7 @@ export function ObjectCard({
               ))}
             </span>
           )}
-        </button>
+        </Button>
       ) : (
         <span
           className={pwClass('pw-card-body pw-card-locked')}

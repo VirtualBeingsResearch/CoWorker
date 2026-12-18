@@ -37,11 +37,14 @@ import type { InboxPageView, SpaceTreeView, SpaceView } from '../types.js'
 import {
   Avatar,
   Button,
-  Tag,
+  Checkbox,
   EmptyState,
   Field,
   IconButton,
+  Input,
+  Radio,
   Skeleton,
+  Tag,
 } from '../../primitives/index.js'
 import { PlatformDialog, Failure, TrustMark, isAState } from './controls.js'
 import {
@@ -240,7 +243,8 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
       )}
       <div className={pwClass('pw-shell')}>
         {menu.open && (
-          <button
+          <Button
+            variant="plain"
             type="button"
             className={pwClass('pw-menu-shade')}
             aria-label={tr('platform.ui.common.close')}
@@ -305,7 +309,8 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
             {callBar}
             <ToolsBadge here={here({ view: 'inbox' })} go={go} />
             {/* For whoever does not know the keys: the same search, a row away, wherever the person is. */}
-            <button
+            <Button
+              variant="plain"
               type="button"
               className={pwClass('pw-tool')}
               data-pw-tool="search"
@@ -316,11 +321,12 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
               <kbd className={pwClass('pw-kbd')} aria-hidden="true">
                 {SEARCH_KEYS}
               </kbd>
-            </button>
+            </Button>
             {/* Beside the inbox, and whatever Space is shown: every conversation the host has that is no chat of a
                 Space is in the host's own panel, where the host has one. */}
             {openConversations && (
-              <button
+              <Button
+                variant="plain"
                 type="button"
                 className={pwClass('pw-tool')}
                 data-pw-tool="conversations"
@@ -328,9 +334,10 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
                 onClick={openConversations}
               >
                 <List /> {tr('platform.ui.nav.conversations')}
-              </button>
+              </Button>
             )}
-            <button
+            <Button
+              variant="plain"
               type="button"
               className={pwClass(`pw-tool${here({ view: 'settings' }) ? ' is-on' : ''}`)}
               aria-current={here({ view: 'settings' }) ? 'page' : undefined}
@@ -338,16 +345,18 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
               onClick={() => go({ view: 'settings' })}
             >
               <SettingsMark /> {tr('platform.ui.nav.settings')}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="plain"
               type="button"
               className={pwClass('pw-tool')}
               data-pw-tool="create"
               onClick={() => setCreating(space ? 'choose' : 'space')}
             >
               <Plus /> {tr('platform.ui.nav.create')}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="plain"
               type="button"
               className={pwClass('pw-tool pw-tool-account')}
               data-cw-tool-account
@@ -365,7 +374,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
               <span className={pwClass('pw-tool-gear')} aria-hidden="true">
                 <SettingsMark />
               </span>
-            </button>
+            </Button>
           </div>
         </nav>
         <main className={pwClass('pw-main')} data-cw-main id="pw-main">
@@ -404,7 +413,8 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
             {tabs.length > 1 && (
               <div className={pwClass('pw-drawer-tabs')} role="tablist">
                 {tabs.map((tab) => (
-                  <button
+                  <Button
+                    variant="plain"
                     key={tab}
                     type="button"
                     role="tab"
@@ -421,7 +431,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
                       <Comment />
                     )}
                     {offer?.[tab]?.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}
@@ -439,16 +449,22 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
       {creating === 'space' && <CreateSpace close={() => setCreating(null)} />}
       {creating === 'choose' && space && (
         <PlatformDialog title={tr('platform.ui.nav.create')} close={() => setCreating(null)}>
-          <button type="button" className={pwClass('pw-tool')} onClick={() => setCreating('space')}>
+          <Button
+            variant="plain"
+            type="button"
+            className={pwClass('pw-tool')}
+            onClick={() => setCreating('space')}
+          >
             <Plus />
             {tr('platform.ui.space.create')}
-          </button>
+          </Button>
           {(['doc', 'project', 'folder'] as const).map(
             (kind) =>
               space.enabled_modules.includes(
                 { doc: 'doc', project: 'work', folder: 'drive' }[kind],
               ) && (
-                <button
+                <Button
+                  variant="plain"
                   key={kind}
                   className={pwClass('pw-tool')}
                   type="button"
@@ -456,7 +472,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
                 >
                   <Plus />
                   {tr(`platform.ui.create.${kind}`)}
-                </button>
+                </Button>
               ),
           )}
         </PlatformDialog>
@@ -483,7 +499,8 @@ export function PageHead({
   const { menu, space, me, place, offer, showDrawer } = useSurface()
   return (
     <header className={pwClass('pw-head')} data-cw-head>
-      <button
+      <Button
+        variant="plain"
         type="button"
         className={pwClass('pw-icon pw-menu')}
         data-cw-menu
@@ -493,7 +510,7 @@ export function PageHead({
         onClick={menu.toggle}
       >
         <span aria-hidden="true">☰</span>
-      </button>
+      </Button>
       <nav className={pwClass('pw-crumbs')} aria-label={tr('platform.ui.common.breadcrumb')}>
         {crumbs.map((crumb, at) => (
           <span key={at} className={pwClass('pw-crumb')}>
@@ -503,9 +520,9 @@ export function PageHead({
               </span>
             )}
             {crumb.go ? (
-              <button type="button" onClick={crumb.go}>
+              <Button variant="plain" type="button" onClick={crumb.go}>
                 {crumb.label}
-              </button>
+              </Button>
             ) : (
               <span aria-current={at === crumbs.length - 1 ? 'page' : undefined}>
                 {crumb.label}
@@ -549,7 +566,8 @@ function SpaceSwitcher({ open, toggle }: { open: boolean; toggle: () => void }) 
   const { space, me } = useSurface()
   const name = space?.name ?? tr('platform.ui.space.pick')
   return (
-    <button
+    <Button
+      variant="plain"
       type="button"
       className={pwClass('pw-switch')}
       data-cw-account-switch
@@ -567,7 +585,7 @@ function SpaceSwitcher({ open, toggle }: { open: boolean; toggle: () => void }) 
         </span>
       </span>
       <ChevronDown />
-    </button>
+    </Button>
   )
 }
 
@@ -646,14 +664,15 @@ function SpaceList({
                     {tr('platform.ui.account.expired')}
                   </span>
                   {account.session.signInAgain && (
-                    <button
+                    <Button
+                      variant="plain"
                       type="button"
                       className={pwClass('pw-link-button')}
                       data-pw-account-again
                       onClick={() => void accounts?.signInAgain(account.id)}
                     >
                       {tr('platform.ui.account.signInAgain')}
-                    </button>
+                    </Button>
                   )}
                 </>
               )}
@@ -662,14 +681,15 @@ function SpaceList({
                   <span className={pwClass('pw-account-state')} data-pw-account-failed>
                     {tr('platform.ui.account.unreachable')}
                   </span>
-                  <button
+                  <Button
+                    variant="plain"
                     type="button"
                     className={pwClass('pw-link-button')}
                     data-pw-account-retry
                     onClick={() => void accounts?.refresh()}
                   >
                     {tr('platform.ui.state.again')}
-                  </button>
+                  </Button>
                 </>
               )}
             </p>
@@ -678,7 +698,8 @@ function SpaceList({
               <EmptyState message={tr('platform.ui.space.none')} />
             )}
             {spaces.map((one) => (
-              <button
+              <Button
+                variant="plain"
                 key={one.space_id}
                 type="button"
                 role="option"
@@ -722,7 +743,7 @@ function SpaceList({
                 {one.moving && <Move />}
                 {one.space_id === space?.space_id &&
                   (!account || account === accounts?.inSpace(one.space_id)) && <CheckMark />}
-              </button>
+              </Button>
             ))}
           </section>
         )
@@ -731,14 +752,15 @@ function SpaceList({
         <Failure failure={loaded.failure} />
       )}
       {(accounts || onAddAccount) && (
-        <button
+        <Button
+          variant="plain"
           type="button"
           className={pwClass('pw-tool')}
           data-pw-switch-account
           onClick={() => (accounts ? setAdding(true) : onAddAccount?.())}
         >
           <Plus /> {tr('platform.ui.space.addAccount')}
-        </button>
+        </Button>
       )}
       {adding && accounts && <AddAccount close={() => setAdding(false)} />}
     </div>
@@ -770,7 +792,7 @@ export function AddAccount({ close }: { close: () => void }) {
     <PlatformDialog title={tr('platform.ui.account.addTitle')} close={close}>
       <Field label={tr('platform.ui.account.address')} hint={tr('platform.ui.account.addressHint')}>
         {(props) => (
-          <input
+          <Input
             {...props}
             type="url"
             value={address}
@@ -793,7 +815,7 @@ export function AddAccount({ close }: { close: () => void }) {
         hint={tr('platform.ui.account.clientIdHint')}
       >
         {(props) => (
-          <input
+          <Input
             {...props}
             value={clientId}
             spellCheck={false}
@@ -909,13 +931,14 @@ function ResourceTree({
 
   return (
     <div className={pwClass('pw-tree')} data-cw-tree aria-label={tr('platform.ui.nav.resources')}>
-      <button
+      <Button
+        variant="plain"
         type="button"
         className={pwClass(`pw-tree-home${here({ view: 'overview' }) ? ' is-on' : ''}`)}
         onClick={() => follow(`space:${spaceId}`)}
       >
         <Home /> {tr('platform.ui.nav.overview')}
-      </button>
+      </Button>
       {loaded.status === 'loading' && <Skeleton rows={4} />}
       {loaded.status === 'failed' && (
         <div className={pwClass('pw-tree-state')}>
@@ -927,7 +950,8 @@ function ResourceTree({
         .map((group) => (
           <section key={group.id} className={pwClass('pw-tree-group')} aria-label={group.label}>
             <header className={pwClass('pw-tree-head')}>
-              <button
+              <Button
+                variant="plain"
                 type="button"
                 className={pwClass('pw-fold')}
                 aria-expanded={!folded.has(group.id)}
@@ -943,7 +967,7 @@ function ResourceTree({
               >
                 {folded.has(group.id) ? <Chevron /> : <ChevronDown />}
                 {group.label}
-              </button>
+              </Button>
               {group.add && loaded.status === 'ready' && (
                 <IconButton
                   aria-label={tr('platform.ui.common.add', { what: group.label })}
@@ -958,7 +982,8 @@ function ResourceTree({
                 const at = placeOfUri(row.uri, spaceId)
                 const on = here(at) && at.uri === place.uri && at.node_id === place.node_id
                 return (
-                  <button
+                  <Button
+                    variant="plain"
                     key={row.key}
                     type="button"
                     className={pwClass(`pw-tree-row${on ? ' is-on' : ''}`)}
@@ -969,7 +994,7 @@ function ResourceTree({
                     <span className={pwClass('pw-tree-mark')}>{row.mark}</span>
                     <span className={pwClass('pw-tree-text')}>{row.label}</span>
                     {row.note && <span className={pwClass('pw-muted')}>{row.note}</span>}
-                  </button>
+                  </Button>
                 )
               })}
             {!folded.has(group.id) && loaded.status === 'ready' && group.rows.length === 0 && (
@@ -1002,7 +1027,8 @@ function ToolsBadge({ here, go }: { here: boolean; go: (place: Place) => void })
   )
   const unread = inbox.status === 'ready' ? inbox.data.unread.total : 0
   return (
-    <button
+    <Button
+      variant="plain"
       type="button"
       className={pwClass(`pw-tool${here ? ' is-on' : ''}`)}
       aria-current={here ? 'page' : undefined}
@@ -1015,7 +1041,7 @@ function ToolsBadge({ here, go }: { here: boolean; go: (place: Place) => void })
           {badgeOf(unread)}
         </span>
       )}
-    </button>
+    </Button>
   )
 }
 
@@ -1070,7 +1096,7 @@ export function CreateSpace({ close }: { close: () => void }) {
     >
       <Field label={tr('platform.ui.space.name')}>
         {(props) => (
-          <input
+          <Input
             {...props}
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -1084,8 +1110,7 @@ export function CreateSpace({ close }: { close: () => void }) {
           <legend>{tr('platform.ui.context.destination')}</legend>
           {accounts.all().map((one) => (
             <label key={one.id} className={pwClass('pw-check')} data-cw-check>
-              <input
-                type="radio"
+              <Radio
                 name="destination"
                 value={one.id}
                 checked={destination === one.id}
@@ -1113,11 +1138,7 @@ export function CreateSpace({ close }: { close: () => void }) {
         ))}
       </ul>
       <label className={pwClass('pw-check')} data-cw-check>
-        <input
-          type="checkbox"
-          checked={visible}
-          onChange={(event) => setVisible(event.target.checked)}
-        />
+        <Checkbox checked={visible} onChange={(event) => setVisible(event.target.checked)} />
         {tr('platform.ui.space.membersVisible')}
       </label>
       {failure && (
@@ -1192,7 +1213,7 @@ export function CreateKind({
         label={tr(kind === 'project' ? 'platform.ui.common.name' : 'platform.ui.common.title')}
       >
         {(props) => (
-          <input
+          <Input
             {...props}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
@@ -1204,7 +1225,7 @@ export function CreateKind({
       {kind === 'project' && (
         <Field label={tr('platform.ui.project.key')} hint={tr('platform.ui.project.keyHint')}>
           {(props) => (
-            <input
+            <Input
               {...props}
               value={key}
               onChange={(event) => setKey(event.target.value.replace(/[^A-Za-z0-9-]/g, ''))}
@@ -1261,7 +1282,8 @@ function SettingsNav() {
       <nav className={pwClass('pw-settings-nav')} aria-label={tr('platform.ui.nav.settings')}>
         <p className={pwClass('pw-group-label')}>{tr('platform.ui.settings.groupAccount')}</p>
         {(['profile', 'devices', 'security'] as const).map((one) => (
-          <button
+          <Button
+            variant="plain"
             key={one}
             type="button"
             className={pwClass(`pw-tree-row${tab === one ? ' is-on' : ''}`)}
@@ -1271,14 +1293,15 @@ function SettingsNav() {
             onClick={() => setTab(one)}
           >
             {tr(`platform.ui.settings.tab.${one}`)}
-          </button>
+          </Button>
         ))}
         <p className={pwClass('pw-group-label')}>
           {tr('platform.ui.settings.groupNode', {
             node: node.home_platform_node_id ?? node.home_domain,
           })}
         </p>
-        <button
+        <Button
+          variant="plain"
           type="button"
           className={pwClass(`pw-tree-row${tab === 'moves' ? ' is-on' : ''}`)}
           data-cw-tree-row
@@ -1287,9 +1310,10 @@ function SettingsNav() {
           onClick={() => setTab('moves')}
         >
           {tr('platform.ui.settings.tab.moves')}
-        </button>
+        </Button>
         {openNodeSettings && (
-          <button
+          <Button
+            variant="plain"
             type="button"
             className={pwClass('pw-tree-row')}
             data-cw-tree-row
@@ -1297,9 +1321,10 @@ function SettingsNav() {
             onClick={openNodeSettings}
           >
             {tr('platform.ui.settings.nodeOperations')}
-          </button>
+          </Button>
         )}
-        <button
+        <Button
+          variant="plain"
           type="button"
           className={pwClass('pw-tree-row')}
           data-cw-tree-row
@@ -1309,7 +1334,7 @@ function SettingsNav() {
           }
         >
           ← {tr('platform.ui.settings.back')}
-        </button>
+        </Button>
       </nav>
     </>
   )
