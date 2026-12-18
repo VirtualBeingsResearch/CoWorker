@@ -1134,7 +1134,9 @@ export class AgentRuntime {
    * `taskReminderSeconds` have passed since the previous one, whichever comes
    * first. Completed and cancelled tasks are purged on the same cadence
    * (`loop.py:_task_reminder`). The task board pin already lists the tasks, so
-   * the reminder only says how many are open.
+   * the reminder only says how many are open. Only successful cycles call
+   * this: a failed model attempt keeps the previous reminder due for the
+   * cycle that eventually succeeds instead of accumulating retry notices.
    */
   private taskReminder(): void {
     if (!this.tasks) return
@@ -1411,7 +1413,6 @@ export class AgentRuntime {
         .join(' ')
       await this.autoRecall(combinedText, signal)
     }
-    this.taskReminder()
 
     if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
       this.lastCompressGeneration = this.shortTerm.compressGeneration
@@ -1587,7 +1588,6 @@ export class AgentRuntime {
       }
       const recallQuery = response.reasoningContent || response.content
       await this.autoRecall(recallQuery, signal)
-      this.taskReminder()
     } else if (enforceToolRequired && toolDefs.length > 0) {
       this.consecutiveNoToolResponses += 1
       this.shortTerm.append({
@@ -1598,6 +1598,10 @@ export class AgentRuntime {
       log.warn('Model returned no tool call; injected an immediate correction')
     }
 
+    // Failed attempts retry this method after their error backoff without
+    // incrementing cycle_count. Only advance the reminder schedule once the
+    // model response and its tools have completed.
+    this.taskReminder()
     this.state.cycle_count += 1
 
     const observedInputTokens = response.usage['input_tokens'] ?? 0

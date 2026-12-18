@@ -8,6 +8,7 @@ import {
   AgentRuntime,
   Brain,
   InteractionLogger,
+  LLMRequestError,
   MockLLMProvider,
   TaskStore,
   tr,
@@ -16,6 +17,7 @@ import {
 const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   while (cleanups.length > 0) {
     await cleanups.pop()?.()
@@ -34,6 +36,7 @@ async function makeRuntime(
     seconds?: number
     passiveMode?: boolean
     interactionLog?: InteractionLogger
+    responder?: () => string | Promise<string>
   } = {},
 ) {
   const memory = new MemoryEngine({
@@ -43,7 +46,9 @@ async function makeRuntime(
   await memory.init()
   cleanups.push(() => memory.close())
   const brain = new Brain('mock', 'm1', { retryBackoffMs: 0 })
-  brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'working on it'))
+  brain.registerProvider(
+    new MockLLMProvider('mock', 'm1', options.responder ?? (() => 'working on it')),
+  )
   const tasks = new TaskStore(':memory:')
   const runtime = new AgentRuntime({
     brain,
@@ -113,6 +118,60 @@ describe('task reminders', () => {
     await step(runtime)
 
     expect(reminders(runtime)).toHaveLength(1)
+  })
+
+  it('does not inject reminders on failed retries while the model is unavailable', async () => {
+    vi.useFakeTimers()
+    let unavailable = true
+    let calls = 0
+    const { runtime, tasks } = await makeRuntime({
+      interval: 9999,
+      seconds: 300,
+      responder: () => {
+        calls += 1
+        if (unavailable) {
+          throw new LLMRequestError('HTTP 402 insufficient_balance', {
+            category: 'quota',
+            statusCode: 402,
+            provider: 'mock',
+            model: 'm1',
+          })
+        }
+        return 'working on it'
+      },
+    })
+    tasks.create('do the thing')
+    runtime.enqueue({
+      sender_id: 'u',
+      content: 'message',
+      conversation_id: null,
+      source: 'rest',
+    })
+
+    runtime.startLoop()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(1)
+    expect(runtime.state.error_state).toMatchObject({
+      category: 'quota',
+      consecutive_count: 1,
+    })
+
+    // 15, 30, 60, 120, 240, then the 300 s cap. The last two retries land
+    // after the 300 s reminder interval and must not append retry reminders.
+    for (const seconds of [15, 30, 60, 120, 240, 300, 300]) {
+      await vi.advanceTimersByTimeAsync(seconds * 1000)
+    }
+    expect(calls).toBe(8)
+    expect(runtime.state.error_state?.consecutive_count).toBe(8)
+    expect(reminders(runtime)).toEqual([])
+
+    unavailable = false
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(calls).toBe(9)
+    expect(runtime.state.error_state).toBeNull()
+    expect(reminders(runtime)).toHaveLength(1)
+
+    await runtime.stopLoop()
   })
 
   it('stays silent within the cooldown and without open tasks', async () => {
