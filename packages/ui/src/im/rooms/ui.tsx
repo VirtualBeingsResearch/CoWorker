@@ -63,7 +63,7 @@ export function Confirm({
 }: {
   label: string
   question: string
-  action: () => void
+  action: () => void | Promise<unknown>
   t: RoomTranslate
   disabled?: boolean
   pending?: boolean

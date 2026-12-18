@@ -570,7 +570,7 @@ function TagForm({
               label={t('rooms.delete')}
               question={t('rooms.space.tagDeleteConfirm')}
               t={t}
-              action={() => void action('space.tag.delete', { tag_id: tag.tag_id })}
+              action={() => action('space.tag.delete', { tag_id: tag.tag_id })}
             />
           )}
         </div>
@@ -724,7 +724,7 @@ export function MemberList({
                 { tag: tag?.name ?? '', count: selectedIds.length },
               )}
               disabled={saving || !tag || !selectedIds.length}
-              action={() => void submitBatch()}
+              action={() => submitBatch()}
               t={t}
             />
             <Button
@@ -801,7 +801,7 @@ export function MemberList({
                       label={t('rooms.member.remove')}
                       question={t('rooms.member.removeConfirm', { member: member.member_id })}
                       action={() =>
-                        void action(room.kind === 'space' ? 'space.members.kick' : 'members.kick', {
+                        action(room.kind === 'space' ? 'space.members.kick' : 'members.kick', {
                           member_id: member.member_id,
                         })
                       }
@@ -830,7 +830,7 @@ export function MemberList({
                         label={t('rooms.member.transfer')}
                         question={t('rooms.member.transferConfirm', { member: member.member_id })}
                         action={() =>
-                          void action(
+                          action(
                             room.kind === 'space' ? 'space.transfer_owner' : 'room.transfer_owner',
                             { member_id: member.member_id },
                           )

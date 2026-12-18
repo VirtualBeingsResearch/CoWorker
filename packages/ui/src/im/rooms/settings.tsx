@@ -97,7 +97,7 @@ export function RoomSettings({
             label={t('rooms.settings.leave')}
             question={t(leaveConfirmKey(room))}
             t={t}
-            action={() => void action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
+            action={() => action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
           />
         )}
       </RoomSection>
@@ -129,7 +129,7 @@ export function RoomSettings({
                 label={t(deleteLabelKey(room))}
                 question={t(deleteConfirmKey(room))}
                 t={t}
-                action={() => void action(room.kind === 'space' ? 'space.delete' : 'room.delete')}
+                action={() => action(room.kind === 'space' ? 'space.delete' : 'room.delete')}
               />
             </>
           )}
@@ -320,7 +320,7 @@ export function Migration({
             label={t('rooms.settings.migrate')}
             question={t('rooms.settings.migrateConfirm', { host: target.name || target.nodeId })}
             t={t}
-            action={() => void submit(target.nodeId)}
+            action={() => submit(target.nodeId)}
           />
         )}
       </div>
@@ -554,7 +554,7 @@ export function Extensions({ room, t, action }: SettingsProps) {
                       label={t('rooms.delete')}
                       question={t('rooms.ext.removeConfirm')}
                       t={t}
-                      action={() => void action('ext.delete', { slot_key: slot.slot_key, key })}
+                      action={() => action('ext.delete', { slot_key: slot.slot_key, key })}
                     />
                   )}
                 </li>

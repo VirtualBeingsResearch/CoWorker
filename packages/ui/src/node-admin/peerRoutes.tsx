@@ -1,3 +1,4 @@
+import { adminClass } from './classes.js'
 import { SettingsRow } from '../patterns/index.js'
 import { Button, Select } from '../primitives/index.js'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -71,10 +72,10 @@ export function PeerRoutes({
 
   if (peers.length < 2 && routes.length === 0) return null
   return (
-    <details className="cwim-card cwim-backup">
+    <details className={adminClass('admin-surface cwim-card cwim-backup')}>
       <summary>{t('route.title')}</summary>
-      <p className="cwim-muted">{t('route.help')}</p>
-      <ul className="cwim-files">
+      <p className={adminClass('cwim-muted')}>{t('route.help')}</p>
+      <ul className={adminClass('cwim-files')}>
         {routes.map((route) => (
           <li key={JSON.stringify([route.originNodeId, route.targetNodeId])}>
             <span>
@@ -92,9 +93,9 @@ export function PeerRoutes({
           </li>
         ))}
       </ul>
-      <form className="cwim-compose" onSubmit={submit}>
-        <div className="cwim-grid">
-          <SettingsRow className="cwim-field" label={t('route.origin')}>
+      <form className={adminClass('cwim-compose')} onSubmit={submit}>
+        <div className={adminClass('cwim-grid')}>
+          <SettingsRow className={adminClass('cwim-field')} label={t('route.origin')}>
             <Select
               value={origin}
               onChange={(nextValue) => {
@@ -108,7 +109,7 @@ export function PeerRoutes({
               ]}
             />
           </SettingsRow>
-          <SettingsRow className="cwim-field" label={t('route.target')}>
+          <SettingsRow className={adminClass('cwim-field')} label={t('route.target')}>
             <Select
               value={target}
               required
@@ -122,7 +123,7 @@ export function PeerRoutes({
               ]}
             />
           </SettingsRow>
-          <SettingsRow className="cwim-field" label={t('route.next')}>
+          <SettingsRow className={adminClass('cwim-field')} label={t('route.next')}>
             <Select
               value={nextHop}
               required
@@ -134,12 +135,12 @@ export function PeerRoutes({
             />
           </SettingsRow>
         </div>
-        <div className="cwim-compose-footer">
+        <div className={adminClass('cwim-compose-footer')}>
           <Button type="submit" variant="primary" disabled={busy || !target || !nextHop}>
             {t('route.save')}
           </Button>
           {error && (
-            <p role="alert" className="cwim-error">
+            <p role="alert" className={adminClass('cwim-error')}>
               {t(`route.${error}`)}
             </p>
           )}

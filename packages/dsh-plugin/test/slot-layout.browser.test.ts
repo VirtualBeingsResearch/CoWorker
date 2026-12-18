@@ -94,7 +94,7 @@ it.skipIf(!ready)(
           <div class="cwi-list-pane"><ul class="cwi-list"><li><div class="cwi-row-controls">
             <button class="cwi-row-button" aria-current="page">row</button>
           </div></li></ul></div>
-          <div class="cwi-main"><div class="cwim-voice">call</div><div class="cwwb-command">Workbench</div></div>
+          <div class="cwi-main"><div class="cwim-voice">call</div><div class="cwim-page">Workbench</div></div>
         </div>`
         const collect = (slot: string) => {
           const root = document.querySelector<HTMLElement>(`[data-cw-slot="${slot}"]`)!
@@ -107,7 +107,7 @@ it.skipIf(!ready)(
             row: computed('.cwi-row-button').minBlockSize,
             selected: computed('.cwi-row-controls').backgroundColor,
             voice: computed('.cwim-voice').display,
-            workbench: computed('.cwwb-command').display,
+            workbench: computed('.cwim-page').display,
           }
         }
         return {

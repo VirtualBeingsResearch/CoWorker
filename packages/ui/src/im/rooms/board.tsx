@@ -133,7 +133,7 @@ export function Board({
                           label={t('rooms.delete')}
                           question={t('rooms.ext.removeConfirm')}
                           t={t}
-                          action={() => void action('ext.delete', { slot_key: slot.slot_key, key })}
+                          action={() => action('ext.delete', { slot_key: slot.slot_key, key })}
                         />
                       </>
                     )}

@@ -1,0 +1,156 @@
+/* Zero-space CoWorker onboarding & framed settings cards. Container-responsive rules that share the main surface container stay in platform.module.css. */
+
+.pw-onboarding-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  min-height: 100%;
+  padding: 40px 24px;
+  background: var(--cw-alias-bg);
+}
+
+.pw-onboarding-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pw-onboarding-title {
+  font-size: 24px;
+  line-height: 1.3;
+  font-weight: 500;
+}
+
+.pw-onboarding-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  background: var(--cw-alias-field);
+  cursor: pointer;
+}
+
+.pw-onboarding-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pw-onboarding-toggle-copy strong {
+  font-weight: 500;
+}
+
+.pw-toggle-input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--cw-alias-accent);
+  cursor: pointer;
+}
+
+.pw-onboarding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pw-onboarding-caps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.pw-card-framed {
+  padding: 0;
+  overflow: hidden;
+}
+
+.pw-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: var(--cw-hairline-width) solid var(--cw-alias-border);
+  background: var(--cw-alias-field);
+}
+
+.pw-card-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pw-card-content {
+  padding: 18px 24px 20px;
+}
+
+.pw-grid-action {
+  display: flex;
+  align-items: flex-end;
+}
+
+.pw-invite-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: var(--cw-hairline-width) solid
+    color-mix(in srgb, var(--cw-alias-accent) 30%, var(--cw-alias-border));
+  border-radius: var(--cw-radius-md);
+  background: color-mix(in srgb, var(--cw-alias-accent) 8%, var(--pw-surface));
+}
+
+.pw-invite-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.pw-invite-url {
+  width: 100%;
+}
+
+.pw-invite-list {
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  overflow: hidden;
+}
+
+.pw-invite-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border-bottom: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.pw-invite-row:last-child {
+  border-bottom: 0;
+}
+
+.pw-invite-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}

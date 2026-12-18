@@ -1,3 +1,4 @@
+import { adminClass } from './classes.js'
 import { Button, Textarea } from '../primitives/index.js'
 import { useToast } from '../primitives/index.js'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -82,26 +83,29 @@ export function Pairing({
   }
 
   return (
-    <section className="cwim-pairing-page" aria-labelledby={title}>
-      <header className="cwim-pairing-heading">
+    <section className={adminClass('admin-surface cwim-pairing-page')} aria-labelledby={title}>
+      <header className={adminClass('cwim-pairing-heading')}>
         <h1 id={title}>{t('pairing.title')}</h1>
-        <p className="cwim-muted">{t('pairing.description')}</p>
+        <p className={adminClass('cwim-muted')}>{t('pairing.description')}</p>
       </header>
-      <div className="cwim-pairing">
-        <ol className="cwim-steps">
+      <div className={adminClass('cwim-pairing')}>
+        <ol className={adminClass('cwim-steps')}>
           <li>
             <h2>{t('pairing.exportTitle')}</h2>
-            <p className="cwim-muted">{t('pairing.exportHelp')}</p>
+            <p className={adminClass('cwim-muted')}>{t('pairing.exportHelp')}</p>
             {local.endpoint.startsWith('http:') && (
-              <p className="cwim-muted">{t('pairing.localOnly')}</p>
+              <p className={adminClass('cwim-muted')}>{t('pairing.localOnly')}</p>
             )}
             <Button onClick={() => void copy()}>{t('pairing.copy')}</Button>
-            <p className={copyStatus === 'copyFailed' ? 'cwim-error' : 'cwim-muted'} role="status">
+            <p
+              className={adminClass(copyStatus === 'copyFailed' ? 'cwim-error' : 'cwim-muted')}
+              role="status"
+            >
               {copyStatus && t(`pairing.${copyStatus}`)}
             </p>
             <details open={showCode} onToggle={(event) => setShowCode(event.currentTarget.open)}>
               <summary>{t('pairing.showCode')}</summary>
-              <label className="cwim-field">
+              <label className={adminClass('cwim-field')}>
                 {t('pairing.localCode')}
                 <Textarea
                   readOnly
@@ -116,10 +120,10 @@ export function Pairing({
           <li>
             <h2>{t('pairing.importTitle')}</h2>
             <form ref={importForm} onSubmit={(event) => void pair(event)}>
-              <p id={inputHint} className="cwim-muted">
+              <p id={inputHint} className={adminClass('cwim-muted')}>
                 {t('pairing.importHelp')}
               </p>
-              <label className="cwim-field">
+              <label className={adminClass('cwim-field')}>
                 {t('pairing.remoteCode')}
                 <Textarea
                   value={code}
@@ -146,22 +150,25 @@ export function Pairing({
                 {t(busy ? 'pairing.importing' : 'pairing.import')}
               </Button>
               {(tooLong || pairError) && (
-                <p id={inputError} className="cwim-error" role="alert">
+                <p id={inputError} className={adminClass('cwim-error')} role="alert">
                   {t(tooLong ? 'pairing.tooLong' : `error.${pairError}`)}
                 </p>
               )}
             </form>
           </li>
         </ol>
-        <p className="cwim-pairing-status" role="status">
+        <p className={adminClass('cwim-pairing-status')} role="status">
           {imported && t('pairing.imported')}
         </p>
         {imported && (
-          <section className="cwim-pairing-result" aria-labelledby={`${title}-result`}>
+          <section
+            className={adminClass('cwim-pairing-result')}
+            aria-labelledby={`${title}-result`}
+          >
             <h2 id={`${title}-result`} ref={resultHeading} tabIndex={-1}>
               {t('pairing.importedPeer', { name: imported.name })}
             </h2>
-            <p className="cwim-muted">{t('pairing.imported')}</p>
+            <p className={adminClass('cwim-muted')}>{t('pairing.imported')}</p>
             {imported.actors.length > 0 && (
               <Button
                 variant="primary"
@@ -173,9 +180,9 @@ export function Pairing({
             )}
           </section>
         )}
-        <details className="cwim-pairing-node">
+        <details className={adminClass('cwim-pairing-node')}>
           <summary>{t('pairing.thisNode')}</summary>
-          <dl className="cwim-identity">
+          <dl className={adminClass('cwim-identity')}>
             <div>
               <dt>{t('pairing.nodeId')}</dt>
               <dd>

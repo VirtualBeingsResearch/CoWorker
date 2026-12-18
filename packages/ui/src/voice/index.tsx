@@ -83,6 +83,8 @@ export interface VoiceRoomProps {
   memberId: string
   canSpeak: boolean
   membershipNotice?: string
+  /** A room page hosts the voice surface in a wider column than a plain panel. */
+  placement?: 'room'
   textOverlay?: VoiceTextOverlayInput
   onCallFailure?: (message: string) => void
   api: VoiceApi
@@ -106,6 +108,7 @@ function VoiceRoomPanel({
   memberId,
   canSpeak,
   membershipNotice,
+  placement,
   textOverlay,
   onCallFailure,
   api,
@@ -207,6 +210,8 @@ function VoiceRoomPanel({
       aria-labelledby={title}
       data-call-active={call ? 'true' : 'false'}
       data-text-open={textOverlay && !textOverlay.hidden ? 'true' : undefined}
+      data-cw-voice-root=""
+      data-cw-voice-placement={placement}
     >
       {!call && (
         <div className="cwim-voice-emblem" aria-hidden="true">

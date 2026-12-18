@@ -1,8 +1,3 @@
-import governanceCss from './governance.module.css'
-import workbenchCss from './workbench.module.css'
-
-export const governanceScope = governanceCss.scope
-export const workbenchScope = workbenchCss.scope
 export { GovernanceSettings, type GovernanceSectionKey } from './governance.js'
 export { HostedRoomsPanel } from './hostedRooms.js'
 export { IdentityBackupPanel } from './identityBackup.js'

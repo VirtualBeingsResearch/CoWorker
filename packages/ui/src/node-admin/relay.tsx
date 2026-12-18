@@ -1,3 +1,4 @@
+import { adminClass } from './classes.js'
 import { SettingsRow } from '../patterns/index.js'
 import { Button, Input, Select } from '../primitives/index.js'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -11,11 +12,11 @@ export function RelayPanel({ api, peers, t }: Props) {
   const nodeId = peers.some((entry) => entry.nodeId === selection) ? selection : peers[0]?.nodeId
   if (!nodeId) return null
   return (
-    <details className="cwim-card cwim-backup">
+    <details className={adminClass('admin-surface cwim-card cwim-backup')}>
       <summary>{t('relay.title')}</summary>
-      <div className="cwim-compose">
-        <p className="cwim-muted">{t('relay.help')}</p>
-        <SettingsRow className="cwim-field" label={t('chat.peer')}>
+      <div className={adminClass('cwim-compose')}>
+        <p className={adminClass('cwim-muted')}>{t('relay.help')}</p>
+        <SettingsRow className={adminClass('cwim-field')} label={t('chat.peer')}>
           <Select
             value={nodeId}
             onChange={(nextValue) => setSelection(nextValue)}
@@ -82,14 +83,14 @@ function RelayForm({ api, nodeId, t }: Omit<Props, 'peers'> & { nodeId: string }
     }
   }
   return (
-    <form className="cwim-compose" onSubmit={(event) => void update(event)}>
+    <form className={adminClass('cwim-compose')} onSubmit={(event) => void update(event)}>
       {status && (
         <p role="status">
           <bdi>{status.url ?? t('relay.direct')}</bdi>
         </p>
       )}
-      <div className="cwim-grid">
-        <SettingsRow className="cwim-field" label={t('relay.url')}>
+      <div className={adminClass('cwim-grid')}>
+        <SettingsRow className={adminClass('cwim-field')} label={t('relay.url')}>
           <Input
             type="url"
             value={url}
@@ -98,7 +99,7 @@ function RelayForm({ api, nodeId, t }: Omit<Props, 'peers'> & { nodeId: string }
             required
           />
         </SettingsRow>
-        <SettingsRow className="cwim-field" label={t('relay.token')}>
+        <SettingsRow className={adminClass('cwim-field')} label={t('relay.token')}>
           <Input
             type="password"
             autoComplete="new-password"
@@ -109,7 +110,7 @@ function RelayForm({ api, nodeId, t }: Omit<Props, 'peers'> & { nodeId: string }
           />
         </SettingsRow>
       </div>
-      <div className="cwim-compose-footer">
+      <div className={adminClass('cwim-compose-footer')}>
         <Button variant="primary" type="submit" disabled={busy || !url.trim() || !token.trim()}>
           {t('relay.save')}
         </Button>
@@ -119,7 +120,7 @@ function RelayForm({ api, nodeId, t }: Omit<Props, 'peers'> & { nodeId: string }
           </Button>
         )}
         {error && (
-          <p role="alert" className="cwim-error">
+          <p role="alert" className={adminClass('cwim-error')}>
             {t(`relay.${error}`)}
           </p>
         )}

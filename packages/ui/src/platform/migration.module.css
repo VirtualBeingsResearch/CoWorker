@@ -1,0 +1,37 @@
+/* Migration progress steps. */
+
+.pw-step {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.pw-step span {
+  flex: none;
+  font-size: var(--cw-text-sm);
+  color: var(--cw-alias-muted);
+}
+
+.pw-step[data-pw-step='completed'] span {
+  color: var(--cw-alias-success);
+}
+
+.pw-step[data-pw-step='running'] span {
+  color: var(--cw-alias-accent);
+}
+
+.pw-step[data-pw-step='failed'] span {
+  color: var(--cw-alias-danger);
+}
+
+.pw-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cw-alias-muted);
+}
+
+.pw-step.is-done,
+.pw-step.is-now {
+  color: var(--cw-alias-text);
+}

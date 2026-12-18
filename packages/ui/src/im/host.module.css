@@ -41,19 +41,6 @@
     line-height: 22px;
     font-weight: 500;
   }
-  :global(.cwim):global(.cwim-bundle-settings) {
-    display: grid;
-    gap: 8px;
-    block-size: auto;
-    overflow: visible;
-    background: transparent;
-  }
-  :global(.cwim-button-group) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
   :global(.cwim-topbar) {
     display: flex;
     flex-wrap: wrap;
@@ -62,74 +49,6 @@
     gap: 8px 16px;
     min-block-size: 36px;
     padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
-  }
-  :global(.cwim-card) {
-    min-inline-size: 0;
-    border: var(--cw-hairline-width) solid var(--cw-alias-border);
-    border-radius: var(--cw-radius-md);
-    corner-shape: var(--cw-corner-shape);
-    background: var(--cw-alias-panel);
-  }
-  :global(.cwim-card) > h2 {
-    border-radius: inherit;
-    corner-shape: inherit;
-  }
-  :global(.cwim-pairing-page) {
-    display: grid;
-    gap: 16px;
-    min-inline-size: 0;
-    overflow-wrap: anywhere;
-  }
-  :global(.cwim-pairing-heading) {
-    display: grid;
-    gap: 4px;
-  }
-  :global(.cwim-pairing-heading) p {
-    max-inline-size: 64ch;
-  }
-  :global(.cwim-pairing) {
-    display: grid;
-    gap: 16px;
-    min-inline-size: 0;
-  }
-  :global(.cwim-pairing-node) > summary {
-    cursor: pointer;
-    width: fit-content;
-    color: var(--cw-alias-muted);
-  }
-  :global(.cwim-pairing-node) :global(.cwim-identity) {
-    margin-block-start: 8px;
-  }
-  :global(.cwim-card):global(.cwim-backup) {
-    border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
-    border-radius: var(--cw-radius-xl);
-    corner-shape: var(--cw-corner-shape);
-    background: var(--cw-alias-card-fill);
-  }
-  :global(.cwim-backup) > summary {
-    padding: 12px 16px;
-    cursor: pointer;
-  }
-  :global(.cwim-backup) > :is(:global(.cwim-compose), :global(.cwim-muted), :global(.cwim-files)) {
-    margin-inline: 16px;
-  }
-  :global(.cwim-backup) > :global(.cwim-compose):last-child {
-    margin-block-end: 16px;
-  }
-  :global(.cwim-pairing-status) {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  :global(.cwim-pairing-result) {
-    display: grid;
-    justify-items: start;
-    gap: 8px;
-  }
-  :global(.cwim-pairing) :global(.cwim-identity) {
-    overflow-wrap: anywhere;
   }
   :global(.cwim-muted) {
     color: var(--cw-alias-muted);
@@ -144,78 +63,6 @@
   }
   :global(.cwim-error) {
     color: var(--cw-alias-danger);
-  }
-  :global(.cwim-identity) {
-    display: grid;
-    gap: 6px;
-    background: var(--cw-alias-field);
-    border-radius: var(--cw-radius-sm);
-    corner-shape: var(--cw-corner-shape);
-    padding: 10px 12px;
-  }
-  :global(.cwim-identity) > div {
-    display: grid;
-    grid-template-columns: minmax(5em, 7em) minmax(0, 1fr);
-    gap: 5px 12px;
-  }
-  :global(.cwim-identity) dt {
-    color: var(--cw-alias-muted);
-  }
-  :global(.cwim-identity) dd {
-    font-family: ui-monospace, monospace;
-    overflow-wrap: anywhere;
-  }
-  :global(.cwim-steps) {
-    display: grid;
-    gap: 8px;
-    margin: 0;
-    padding: 0;
-    list-style-position: inside;
-    min-inline-size: 0;
-  }
-  :global(.cwim-steps) > li,
-  :global(.cwim-pairing-result) {
-    min-inline-size: 0;
-    padding: 16px;
-    border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
-    border-radius: var(--cw-radius-xl);
-    corner-shape: var(--cw-corner-shape);
-    background: var(--cw-alias-card-fill);
-  }
-  :global(.cwim-steps) > li::marker {
-    color: var(--cw-alias-muted);
-    font-weight: 500;
-  }
-  :global(.cwim-steps) > li > h2 {
-    display: inline;
-  }
-  :global(.cwim-steps) > li > * + *,
-  :global(.cwim-steps) form > * + * {
-    margin-block-start: 8px;
-  }
-  :global(.cwim-steps) [data-cw-button] {
-    margin-block-start: 12px;
-  }
-  :global(.cwim-steps) p[role='status']:empty {
-    margin: 0;
-  }
-  :global(.cwim-steps) details summary {
-    cursor: pointer;
-    inline-size: fit-content;
-  }
-  :global(.cwim-steps) details label {
-    margin-block-start: 6px;
-  }
-  :global(.cwim-grid) {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-    gap: 10px;
-  }
-  :global(.cwim-field) {
-    display: grid;
-    gap: 5px;
-    min-inline-size: 0;
-    font-weight: 500;
   }
   :global(.cwim) :focus-visible {
     outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));

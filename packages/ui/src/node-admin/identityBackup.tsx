@@ -1,3 +1,4 @@
+import { adminClass } from './classes.js'
 import { SettingsRow } from '../patterns/index.js'
 import { Button, FileInput, Input } from '../primitives/index.js'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -88,12 +89,17 @@ export function IdentityBackupPanel({
   }
 
   return (
-    <details className="cwim-card cwim-backup" open={restore || undefined}>
+    <details
+      className={adminClass('admin-surface cwim-card cwim-backup')}
+      open={restore || undefined}
+    >
       <summary>{t(restore ? 'backup.restore' : 'backup.title')}</summary>
-      <form className="cwim-compose" onSubmit={(event) => void submit(event)}>
-        <p className="cwim-muted">{t(restore ? 'backup.restoreHelp' : 'backup.exportHelp')}</p>
+      <form className={adminClass('cwim-compose')} onSubmit={(event) => void submit(event)}>
+        <p className={adminClass('cwim-muted')}>
+          {t(restore ? 'backup.restoreHelp' : 'backup.exportHelp')}
+        </p>
         {restore && (
-          <SettingsRow className="cwim-field" label={t('backup.file')}>
+          <SettingsRow className={adminClass('cwim-field')} label={t('backup.file')}>
             <FileInput
               key={fileFieldKey}
               name="backup"
@@ -103,7 +109,7 @@ export function IdentityBackupPanel({
             />
           </SettingsRow>
         )}
-        <SettingsRow className="cwim-field" label={t('backup.passphrase')}>
+        <SettingsRow className={adminClass('cwim-field')} label={t('backup.passphrase')}>
           <Input
             type="password"
             name="passphrase"
@@ -113,12 +119,12 @@ export function IdentityBackupPanel({
             autoComplete={restore ? 'current-password' : 'new-password'}
           />
         </SettingsRow>
-        <div className="cwim-compose-footer">
+        <div className={adminClass('cwim-compose-footer')}>
           <Button type="submit" disabled={busy}>
             {t(restore ? 'backup.restore' : 'backup.export')}
           </Button>
           {error && (
-            <p role="alert" className="cwim-error">
+            <p role="alert" className={adminClass('cwim-error')}>
               {t(`backup.error.${error}`)}
             </p>
           )}

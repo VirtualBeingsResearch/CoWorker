@@ -206,7 +206,7 @@ export function HostedRoomsPanel({
                       question={t('hostedRooms.retirementConfirm')}
                       cancelLabel={t('rooms.cancel')}
                       confirmLabel={t('rooms.confirm')}
-                      action={() => void retire(room.room_id)}
+                      action={() => retire(room.room_id)}
                       disabled={list.loading || list.failed || busy || needsRefresh}
                     />
                   </div>

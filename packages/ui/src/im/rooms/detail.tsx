@@ -654,6 +654,7 @@ export function RoomDetail(props: DetailProps) {
           ...target,
           memberId: ownId,
           canSpeak: room.voice_speak_policy === 'all' || room.role !== 'member',
+          placement: 'room',
           membershipNotice:
             !room.members_visible && room.role === 'member'
               ? t('rooms.voice.hiddenMembers')

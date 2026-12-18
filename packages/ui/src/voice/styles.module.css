@@ -382,4 +382,28 @@
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
+  :global(.cwim-voice)[data-cw-voice-placement='room'] {
+    inline-size: min(100%, 76rem);
+    min-block-size: min(62vh, 44rem);
+    align-content: center;
+    align-self: center;
+    padding: clamp(16px, 3vw, 36px);
+  }
+  :global(.cwim-voice)[data-cw-voice-placement='room'][data-call-active='false'] {
+    inline-size: min(100%, 33rem);
+    min-block-size: 0;
+    justify-self: center;
+    margin-block: auto;
+  }
+  :global(.cwim-voice)[data-cw-voice-placement='room'][data-text-open='true'] {
+    min-block-size: 0;
+    padding: 12px;
+    margin-block: 0;
+  }
+  :global(.cwim-voice)[data-cw-voice-placement='room'] :global(.cwim-voice-stage) {
+    min-block-size: 0;
+  }
+  :global(.cwim-voice)[data-cw-voice-placement='room'] :global(.cwim-voice-participants) {
+    align-content: center;
+  }
 }

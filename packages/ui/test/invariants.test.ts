@@ -494,6 +494,19 @@ it('keeps the Web shell from importing shared L2 domain views', () => {
   }
 })
 
+it('keeps node-admin styles self-contained and rooms from reaching into voice internals', () => {
+  const adminCss = uiFiles.filter(
+    (file) => file.startsWith(`${ui}node-admin/`) && file.endsWith('.css'),
+  )
+  expect(adminCss.length).toBeGreaterThan(0)
+  for (const file of adminCss) {
+    expect(read(file), `${file} must own its rules instead of reaching into IM`).not.toMatch(
+      /:global\(/,
+    )
+  }
+  expect(read(`${ui}im/rooms/styles.module.css`)).not.toMatch(/:global\(\.cwim-voice/)
+})
+
 it('never exports domain layers from the top-level shared UI entry', () => {
   const entry = read(`${ui}index.ts`)
   expect(entry).not.toMatch(/platform|collab-editor|voice|node-admin|\/im\b/)

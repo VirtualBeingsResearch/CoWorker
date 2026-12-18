@@ -15,7 +15,7 @@ export function ConfirmAction({
 }: {
   label: string
   question: string
-  action: () => void
+  action: () => void | Promise<unknown>
   cancelLabel: string
   confirmLabel: string
   disabled?: boolean
@@ -24,13 +24,20 @@ export function ConfirmAction({
   destructive?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const [waiting, setWaiting] = useState(false)
   const { guards: guardComposition } = useCompositionGuard()
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
   useEffect(() => {
     if (open) cancel.current?.focus()
+    else if (restoreFocus.current) {
+      restoreFocus.current = false
+      trigger.current?.focus()
+    }
   }, [open])
+  const busy = pending || waiting
   if (!open)
     return (
       <Button
@@ -38,14 +45,14 @@ export function ConfirmAction({
         ref={trigger}
         className={destructive ? confirmCss.danger : undefined}
         onClick={() => setOpen(true)}
-        disabled={disabled || pending}
+        disabled={disabled || busy}
       >
         {label}
       </Button>
     )
   const dismiss = () => {
+    restoreFocus.current = true
     setOpen(false)
-    requestAnimationFrame(() => trigger.current?.focus())
   }
   return (
     <div
@@ -56,7 +63,7 @@ export function ConfirmAction({
         if (
           event.key !== 'Escape' ||
           event.defaultPrevented ||
-          pending ||
+          busy ||
           guardComposition(event.nativeEvent)
         )
           return
@@ -66,17 +73,28 @@ export function ConfirmAction({
       }}
     >
       <p id={id}>{question}</p>
-      <Button type="button" ref={cancel} onClick={dismiss} disabled={pending}>
+      <Button type="button" ref={cancel} onClick={dismiss} disabled={busy}>
         {cancelLabel}
       </Button>
       <Button
         type="button"
         className={destructive ? confirmCss.danger : undefined}
         onClick={() => {
-          dismiss()
-          action()
+          if (busy) return
+          const result = action()
+          if (!(result instanceof Promise)) {
+            dismiss()
+            return
+          }
+          setWaiting(true)
+          const settle = () => {
+            setWaiting(false)
+            dismiss()
+          }
+          void result.then(settle, settle)
         }}
-        disabled={disabled || pending}
+        disabled={disabled || busy}
+        aria-busy={waiting || undefined}
       >
         {confirmLabel}
       </Button>

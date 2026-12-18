@@ -193,7 +193,7 @@ export function RoomInfoPanel({
             label={t('rooms.settings.leave')}
             question={t(leaveConfirmKey(room))}
             t={t}
-            action={() => void action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
+            action={() => action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
           />
         )}
       </footer>

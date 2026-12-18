@@ -136,7 +136,7 @@ export function ChildSpaceBinding({
             <Confirm
               label={t('rooms.management.bind')}
               question={t('rooms.management.bindConfirm')}
-              action={() => void bind()}
+              action={() => bind()}
               t={t}
               disabled={!valid || pending}
             />
@@ -145,7 +145,7 @@ export function ChildSpaceBinding({
             <Confirm
               label={t('rooms.management.unbind')}
               question={t('rooms.management.unbindConfirm')}
-              action={() => void unbind()}
+              action={() => unbind()}
               t={t}
               disabled={pending}
             />
@@ -316,7 +316,7 @@ export function CrossHostManagement({
           <Confirm
             label={t('rooms.management.stop')}
             question={t('rooms.management.stopConfirm')}
-            action={() => void change(null)}
+            action={() => change(null)}
             t={t}
             disabled={pending}
           />

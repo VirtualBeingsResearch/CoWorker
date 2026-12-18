@@ -777,7 +777,7 @@ function Message({
         <Confirm
           label={t('rooms.chat.recall')}
           question={t('rooms.chat.recallConfirm')}
-          action={() => void action('recall_message', { message_id: message.message_id })}
+          action={() => action('recall_message', { message_id: message.message_id })}
           t={t}
         />
       )}

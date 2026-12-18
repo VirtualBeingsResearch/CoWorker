@@ -212,6 +212,8 @@ export interface RoomsPanelProps {
       memberId: string
       canSpeak: boolean
       membershipNotice?: string
+      /** The room page gives the voice surface more room than its default frame. */
+      placement?: 'room'
       textOverlay?: {
         hidden: boolean
         messages: readonly { id: string; seq: number; author: string; text: string }[]

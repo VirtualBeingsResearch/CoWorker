@@ -1,3 +1,4 @@
+import { adminClass } from './classes.js'
 import { Button } from '../primitives/index.js'
 import { useToast } from '../primitives/index.js'
 import { useId, useRef, useState, type ReactNode } from 'react'
@@ -54,17 +55,17 @@ export function GovernanceSettings({
     }
   }
   return (
-    <div className="cwg-shell">
-      <nav className="cwg-nav" aria-labelledby={title}>
-        <h1 id={title} className="cwg-title" tabIndex={-1}>
+    <div className={adminClass('admin-surface cwg-shell')}>
+      <nav className={adminClass('cwg-nav')} aria-labelledby={title}>
+        <h1 id={title} className={adminClass('cwg-title')} tabIndex={-1}>
           {t('governance.title')}
         </h1>
-        <div className="cwg-items">
+        <div className={adminClass('cwg-items')}>
           {sections.map(({ key, label }) => (
             <button
               key={key}
               type="button"
-              className="cwg-item"
+              className={adminClass('cwg-item')}
               aria-current={active === key ? 'page' : undefined}
               onClick={() => setActive(key)}
             >
@@ -73,34 +74,38 @@ export function GovernanceSettings({
           ))}
         </div>
       </nav>
-      <div className="cwg-content">
-        <section className="cwg-card" aria-label={t('governance.nodeTitle')}>
-          <header className="cwg-identity">
-            <div className="cwg-node">
-              <span className="cwg-node-avatar" aria-hidden="true">
+      <div className={adminClass('cwg-content')}>
+        <section className={adminClass('cwg-card')} aria-label={t('governance.nodeTitle')}>
+          <header className={adminClass('cwg-identity')}>
+            <div className={adminClass('cwg-node')}>
+              <span className={adminClass('cwg-node-avatar')} aria-hidden="true">
                 {Array.from(actorId.trim())[0]?.toUpperCase() ?? '•'}
               </span>
-              <span className="cwg-node-status" role="img" aria-label={t('governance.online')} />
-              <div className="cwg-node-text">
-                <p className="cwg-node-name">{t('governance.nodeName')}</p>
-                <p className="cwg-node-id">
+              <span
+                className={adminClass('cwg-node-status')}
+                role="img"
+                aria-label={t('governance.online')}
+              />
+              <div className={adminClass('cwg-node-text')}>
+                <p className={adminClass('cwg-node-name')}>{t('governance.nodeName')}</p>
+                <p className={adminClass('cwg-node-id')}>
                   <bdi>{nodeId}</bdi>
                 </p>
-                <p className="cwg-node-id cwg-node-meta">
+                <p className={adminClass('cwg-node-id cwg-node-meta')}>
                   <bdi>
                     {t('pairing.actorId')}: {actorId} · {t('pairing.endpoint')}: {endpoint}
                   </bdi>
                 </p>
               </div>
             </div>
-            <span className="cwg-pill" data-tone="success">
+            <span className={adminClass('cwg-pill')} data-tone="success">
               {t('governance.online')}
             </span>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="cwg-chip"
+              className={adminClass('cwg-chip')}
               onClick={() => void copyId()}
             >
               <CopyIcon />
@@ -109,9 +114,9 @@ export function GovernanceSettings({
           </header>
         </section>
         {active === 'identity' && identity}
-        {active === 'hosted' && <section className="cwg-card">{hosted}</section>}
-        {active === 'relay' && <section className="cwg-card">{relay}</section>}
-        {active === 'security' && <section className="cwg-card">{security}</section>}
+        {active === 'hosted' && <section className={adminClass('cwg-card')}>{hosted}</section>}
+        {active === 'relay' && <section className={adminClass('cwg-card')}>{relay}</section>}
+        {active === 'security' && <section className={adminClass('cwg-card')}>{security}</section>}
       </div>
     </div>
   )

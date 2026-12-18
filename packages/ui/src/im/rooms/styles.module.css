@@ -6,35 +6,11 @@
   .cwr-voice-room {
     min-block-size: min(72vh, 54rem);
   }
-  .cwr-voice-room > :global(.cwim-voice) {
-    inline-size: min(100%, 76rem);
-    min-block-size: min(62vh, 44rem);
-    align-content: center;
-    align-self: center;
-    padding: clamp(16px, 3vw, 36px);
-  }
-  .cwr-voice-room:has(> :global(.cwim-voice)[data-call-active='false']):not(
+  .cwr-voice-room:has(> [data-cw-voice-root][data-call-active='false']):not(
       :has(> .cwr-voice-text-slot:not([hidden]))
     ) {
     display: flex;
     flex-direction: column;
-  }
-  .cwr-voice-room > :global(.cwim-voice)[data-call-active='false'] {
-    inline-size: min(100%, 33rem);
-    min-block-size: 0;
-    justify-self: center;
-    margin-block: auto;
-  }
-  .cwr-voice-room > :global(.cwim-voice)[data-text-open='true'] {
-    min-block-size: 0;
-    padding: 12px;
-    margin-block: 0;
-  }
-  .cwr-voice-room > :global(.cwim-voice) :global(.cwim-voice-stage) {
-    min-block-size: 0;
-  }
-  .cwr-voice-room > :global(.cwim-voice) :global(.cwim-voice-participants) {
-    align-content: center;
   }
   .cwr-voice-room > .cwr-voice-text-slot[hidden] {
     display: none;
@@ -943,6 +919,5 @@
   :global(.cwi-main) {
   container: cow-im-main / inline-size;
 }
-
 
 

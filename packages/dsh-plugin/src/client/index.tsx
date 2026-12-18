@@ -3,12 +3,12 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { PortalProvider } from '@coworker/ui/portal'
 import '@coworker/ui/theme/dsh-host.css'
 import { voiceScope } from '@coworker/ui/voice'
-import { governanceScope, workbenchScope } from '@coworker/ui/node-admin'
 import en from '../../locale/en.json' with { type: 'json' }
 import zh from '../../locale/zh.json' with { type: 'json' }
 import { createImApi, errorCode, type ConnectionRpc, type ImApi } from './api.js'
 import { Pairing, GovernanceSettings } from '@coworker/ui/node-admin'
 import { roomEn, roomZh } from './rooms/locales.js'
+import bundleCss from './bundleSettings.module.css'
 import { ImPage as SharedImPage, type RoomDmScope, type WorkspaceComponents } from '@coworker/ui/im'
 import { conversationLocale } from './conversationLocale.js'
 import {
@@ -97,8 +97,8 @@ function CoworkerUi({ children, slot }: { children: ReactNode; slot: 'main' | 's
   const [portal, setPortal] = useState<HTMLDivElement | null>(null)
   const scopes =
     slot === 'main'
-      ? `${hostScope} ${roomsScope} ${conversationLayoutScope} ${conversationListScope} ${voiceScope} ${workbenchScope} ${governanceScope}`
-      : hostScope
+      ? `${hostScope} ${roomsScope} ${conversationLayoutScope} ${conversationListScope} ${voiceScope}`
+      : ''
   return (
     <div data-cw-theme="dsh" data-cw-slot={slot} className={`cw-ui-root ${scopes}`}>
       <style>{__COWORKER_UI_CSS__}</style>
@@ -188,14 +188,14 @@ export function apply(ctx: ClientContext): void {
       }
     }
     return (
-      <div className="cwim cwim-bundle-settings">
-        <p className="cwim-muted">{translate('settings.description')}</p>
-        <div className="cwim-button-group">
+      <div className={bundleCss.settings}>
+        <p className={bundleCss.muted}>{translate('settings.description')}</p>
+        <div className={bundleCss.buttons}>
           <Button onClick={() => open('pairing')}>{translate('nav.pairing')}</Button>
           <Button onClick={() => open('workbench')}>{translate('nav.workbench')}</Button>
         </div>
         {navigationFailed && (
-          <p className="cwim-error" role="alert">
+          <p className={bundleCss.error} role="alert">
             {translate('settings.navigationFailed')}
           </p>
         )}

@@ -1,0 +1,116 @@
+/* Page Markdown typography. */
+
+.pw-md p {
+  margin: 0 0 10px;
+}
+
+.pw-md > :last-child {
+  margin-bottom: 0;
+}
+
+.pw-md h1,
+.pw-md h2,
+.pw-md h3,
+.pw-md h4,
+.pw-md h5,
+.pw-md h6 {
+  margin: 20px 0 8px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.pw-md h1 {
+  font-size: 20px;
+}
+
+.pw-md h2 {
+  font-size: 16px;
+}
+
+.pw-md h3 {
+  font-size: 15px;
+}
+
+.pw-md ul,
+.pw-md ol {
+  margin: 0 0 10px;
+  padding-left: 22px;
+}
+
+.pw-md ul {
+  list-style: disc;
+}
+
+.pw-md ol {
+  list-style: decimal;
+}
+
+.pw-md li {
+  margin: 2px 0;
+}
+
+.pw-md a {
+  color: var(--cw-alias-accent);
+}
+
+.pw-md-image-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  background: var(--cw-alias-field);
+  font-size: 0.95em;
+}
+
+.pw-md-task {
+  list-style: none;
+  position: relative;
+  left: -18px;
+}
+
+.pw-md-box {
+  display: inline-block;
+  width: 14px;
+  margin-right: 4px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-xs);
+  font-size: 11px;
+  line-height: 13px;
+  text-align: center;
+}
+
+.pw-md-quote {
+  margin: 0 0 8px;
+  padding: 2px 12px;
+  border-left: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-left-width: 3px;
+  color: var(--cw-alias-muted);
+}
+
+.pw-md-rule {
+  margin: 12px 0;
+  border: 0;
+  border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.pw-md-not-a-link {
+  text-decoration: underline dotted;
+}
+
+.pw-md-table {
+  display: block;
+  max-width: 100%;
+  margin: 0 0 8px;
+  border-collapse: collapse;
+  font-size: var(--cw-text-sm);
+  overflow-x: auto;
+}
+
+.pw-md-table th,
+.pw-md-table td {
+  padding: 4px 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  text-align: left;
+}

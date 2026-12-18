@@ -1,3 +1,4 @@
+import { adminClass } from './classes.js'
 import {
   ConfirmDialog,
   DangerZone,
@@ -235,13 +236,13 @@ export function WorkbenchPanel({ api, t, locale, createReader }: WorkbenchPanelP
   const addFailure = failures.get(addTarget)
 
   return (
-    <section className="cwim-page cwwb" aria-labelledby={title}>
+    <section className={adminClass('admin-surface cwim-page cwwb')} aria-labelledby={title}>
       <PageHeader
         titleId={title}
         title={t('workbench.title')}
         description={t('workbench.description')}
         actions={
-          <div className="cwwb-actions">
+          <div className={adminClass('cwwb-actions')}>
             {reviewCount > 0 && (
               <Button
                 type="button"
@@ -267,15 +268,18 @@ export function WorkbenchPanel({ api, t, locale, createReader }: WorkbenchPanelP
       />
       {refreshing && <p role="status">{t('workbench.working')}</p>}
       {statusFailure && (
-        <p role="alert" className="cwwb-error">
+        <p role="alert" className={adminClass('cwwb-error')}>
           {t(statusFailure)}
         </p>
       )}
       {!data && !statusFailure && <LoadingState message={t('workbench.loading')} />}
       {data && (
-        <SettingsSection as="div" className="cwwb-card cwwb-picker">
-          <div className="cwwb-row">
-            <SettingsRow className="cwwb-picker-label" label={t('workbench.instances')}>
+        <SettingsSection as="div" className={adminClass('cwwb-card cwwb-picker')}>
+          <div className={adminClass('cwwb-row')}>
+            <SettingsRow
+              className={adminClass('cwwb-picker-label')}
+              label={t('workbench.instances')}
+            >
               <Select
                 triggerRef={instanceSelect}
                 value={selected?.id ?? ''}
@@ -331,13 +335,13 @@ export function WorkbenchPanel({ api, t, locale, createReader }: WorkbenchPanelP
           {instances.length === 0 && <EmptyState message={t('workbench.noInstances')} />}
           {addPending && <p role="status">{t('workbench.working')}</p>}
           {addFailure && (
-            <p role="alert" className="cwwb-error">
+            <p role="alert" className={adminClass('cwwb-error')}>
               {t(addFailure)}
             </p>
           )}
           {adding && data.instances !== undefined && (
             <form
-              className="cwwb-fields"
+              className={adminClass('cwwb-fields')}
               onSubmit={async (event) => {
                 event.preventDefault()
                 const form = event.currentTarget
@@ -489,7 +493,10 @@ function LocalAdminTokenButton({
       </Button>
       {feedback && <span role="status">{t(`workbench.adminToken.${feedback}`)}</span>}
       {manualToken && (
-        <SettingsRow className="cwwb-fields" label={t('workbench.adminToken.copyManually')}>
+        <SettingsRow
+          className={adminClass('cwwb-fields')}
+          label={t('workbench.adminToken.copyManually')}
+        >
           <Input
             readOnly
             autoComplete="off"
@@ -671,7 +678,7 @@ function WorkbenchInstancePanel({
   function pairStatus(value: PairState) {
     if (value === 'idle') return null
     return (
-      <p className="cwwb-muted" role="status">
+      <p className={adminClass('cwwb-muted')} role="status">
         {t(value === 'paired' ? 'workbench.paired' : `workbench.error.${value}`)}
       </p>
     )
@@ -693,7 +700,7 @@ function WorkbenchInstancePanel({
           }}
         />
       </SettingsRow>
-      <p className="cwwb-muted">
+      <p className={adminClass('cwwb-muted')}>
         {t(multi ? 'workbench.localAdminHelp' : 'workbench.localAdminLegacyHelp')}
       </p>
     </>
@@ -702,7 +709,7 @@ function WorkbenchInstancePanel({
     <>
       {pending && <p role="status">{t('workbench.working')}</p>}
       {failure && (
-        <p role="alert" className="cwwb-error">
+        <p role="alert" className={adminClass('cwwb-error')}>
           {t(failure)}
         </p>
       )}
@@ -713,14 +720,14 @@ function WorkbenchInstancePanel({
       {!confirmDisconnect && !confirmRemove && feedback}
       {local && (
         <>
-          <div className="cwwb-row">
+          <div className={adminClass('cwwb-row')}>
             <h2 ref={localHeading} id={localTitle} tabIndex={-1}>
               {instanceName(instance, t)}
             </h2>
             <strong role="status">{t(`workbench.state.${local.state}`)}</strong>
           </div>
           {local.failure && (
-            <p role="alert" className="cwwb-error">
+            <p role="alert" className={adminClass('cwwb-error')}>
               {t(`workbench.error.${local.failure}`)}
             </p>
           )}
@@ -734,7 +741,7 @@ function WorkbenchInstancePanel({
             </Button>
           )}
           {!local.configured && (
-            <p className="cwwb-muted" role="status">
+            <p className={adminClass('cwwb-muted')} role="status">
               {t(
                 !multi
                   ? 'workbench.localUnconfiguredLegacy'
@@ -746,7 +753,7 @@ function WorkbenchInstancePanel({
           )}
           {local.configured && localCanStart && (
             <form
-              className="cwwb-fields"
+              className={adminClass('cwwb-fields')}
               onSubmit={async (event) => {
                 event.preventDefault()
                 if (pending) return
@@ -763,7 +770,7 @@ function WorkbenchInstancePanel({
             >
               {!multi && localTokenFields}
               {llmAvailable && (
-                <label className="cwwb-checkbox">
+                <label className={adminClass('cwwb-checkbox')}>
                   <Checkbox
                     checked={useModel}
                     onChange={(event) => setUseModel(event.target.checked)}
@@ -800,7 +807,7 @@ function WorkbenchInstancePanel({
                     />
                   </SettingsRow>
                   {modelError && (
-                    <p role="alert" className="cwwb-error">
+                    <p role="alert" className={adminClass('cwwb-error')}>
                       {t(modelError)}
                     </p>
                   )}
@@ -814,9 +821,9 @@ function WorkbenchInstancePanel({
                 {t('workbench.start')}
               </Button>
               {multi && (
-                <details className="cwwb-entry-info">
+                <details className={adminClass('cwwb-entry-info')}>
                   <summary>{t('workbench.localAdminOptions')}</summary>
-                  <div className="cwwb-fields">{localTokenFields}</div>
+                  <div className={adminClass('cwwb-fields')}>{localTokenFields}</div>
                 </details>
               )}
             </form>
@@ -824,12 +831,12 @@ function WorkbenchInstancePanel({
           {localReady && (
             <>
               {local.model && (
-                <p className="cwwb-muted">
+                <p className={adminClass('cwwb-muted')}>
                   {t('workbench.model')} {local.model.provider}/{local.model.model}
                 </p>
               )}
               {pairStatus(local.pairing)}
-              <div className="cwwb-actions">
+              <div className={adminClass('cwwb-actions')}>
                 {local.adminUrl && (
                   <a href={local.adminUrl} target="_blank" rel="noopener noreferrer">
                     {t('workbench.openAdmin')}
@@ -859,11 +866,11 @@ function WorkbenchInstancePanel({
                 </Button>
               </div>
               {local.commandBridge && (
-                <div className="cwwb-command">
+                <div className={adminClass('cwwb-command')}>
                   <h3 ref={reviewHeading} tabIndex={-1}>
                     {t('workbench.commands.title')}
                   </h3>
-                  <p className="cwwb-muted">{t('workbench.commands.help')}</p>
+                  <p className={adminClass('cwwb-muted')}>{t('workbench.commands.help')}</p>
                   <Button
                     type="button"
                     disabled={pending}
@@ -878,15 +885,15 @@ function WorkbenchInstancePanel({
                     {t(commandActive ? 'workbench.commands.disable' : 'workbench.commands.enable')}
                   </Button>
                   {commandActive && local.commandBridge.reviews.length === 0 && (
-                    <p className="cwwb-muted" role="status">
+                    <p className={adminClass('cwwb-muted')} role="status">
                       {t('workbench.commands.empty')}
                     </p>
                   )}
                   {local.commandBridge.reviews.map((review) => (
-                    <div className="cwwb-review" key={review.id}>
+                    <div className={adminClass('cwwb-review')} key={review.id}>
                       <strong>{t(`workbench.commands.${review.operation}`)}</strong>
                       <time
-                        className="cwwb-muted"
+                        className={adminClass('cwwb-muted')}
                         dateTime={new Date(review.expiresAt).toISOString()}
                       >
                         {t('workbench.commands.expiresAt', {
@@ -895,12 +902,12 @@ function WorkbenchInstancePanel({
                       </time>
                       {review.sessionId && <code>{review.sessionId}</code>}
                       {review.prompt && (
-                        <pre className="cwwb-review-text" tabIndex={0}>
+                        <pre className={adminClass('cwwb-review-text')} tabIndex={0}>
                           {review.prompt}
                         </pre>
                       )}
                       {review.messages && (
-                        <pre className="cwwb-review-text" tabIndex={0}>
+                        <pre className={adminClass('cwwb-review-text')} tabIndex={0}>
                           {review.messages.length > 0
                             ? review.messages
                                 .map(
@@ -911,14 +918,14 @@ function WorkbenchInstancePanel({
                             : t('workbench.commands.noMessages')}
                         </pre>
                       )}
-                      <p className="cwwb-muted" role="status">
+                      <p className={adminClass('cwwb-muted')} role="status">
                         {t(
                           review.peerAccepted
                             ? 'workbench.commands.peerAccepted'
                             : 'workbench.commands.peerPending',
                         )}
                       </p>
-                      <div className="cwwb-actions">
+                      <div className={adminClass('cwwb-actions')}>
                         <Button
                           type="button"
                           disabled={pending || review.ownerAccepted}
@@ -956,18 +963,18 @@ function WorkbenchInstancePanel({
       )}
       {instance.kind === 'remote' && (
         <>
-          <div className="cwwb-row">
+          <div className={adminClass('cwwb-row')}>
             <h2 ref={remoteHeading} id={remoteTitle} tabIndex={-1}>
               {instanceName(instance, t)}
             </h2>
             <strong>{t(remoteStatusKey(instance))}</strong>
           </div>
-          <p className="cwwb-muted">{t('workbench.remoteHelp')}</p>
+          <p className={adminClass('cwwb-muted')}>{t('workbench.remoteHelp')}</p>
           {bindingUnavailable ? (
             <p role="alert">{t('workbench.remoteBindingReadFailed')}</p>
           ) : (
             <div
-              className="cwwb-remote-controls"
+              className={adminClass('cwwb-remote-controls')}
               onFocus={(event) => {
                 bindingFocus.current = event.target
               }}
@@ -976,23 +983,23 @@ function WorkbenchInstancePanel({
               {remote && (
                 <>
                   {remote.nodeId && (
-                    <details className="cwwb-entry-info">
+                    <details className={adminClass('cwwb-entry-info')}>
                       <summary>{t('workbench.remoteNodeId')}</summary>
                       <code>{remote.nodeId}</code>
                     </details>
                   )}
                   {remote.savedPeer && remote.pairing !== 'paired' && (
-                    <p className="cwwb-muted" role="status">
+                    <p className={adminClass('cwwb-muted')} role="status">
                       {t('workbench.savedPeer')}
                     </p>
                   )}
                   {!remote.savedPeer && remote.pairing === 'idle' && (
-                    <p className="cwwb-muted" role="status">
+                    <p className={adminClass('cwwb-muted')} role="status">
                       {t('workbench.pairingUnverified')}
                     </p>
                   )}
                   {pairStatus(remote.pairing)}
-                  <div className="cwwb-actions">
+                  <div className={adminClass('cwwb-actions')}>
                     <a href={remote.adminUrl} target="_blank" rel="noopener noreferrer">
                       {t('workbench.openAdmin')}
                     </a>
@@ -1053,7 +1060,7 @@ function WorkbenchInstancePanel({
                 </>
               )}
               <form
-                className="cwwb-fields"
+                className={adminClass('cwwb-fields')}
                 onSubmit={async (event) => {
                   event.preventDefault()
                   if (bindingUnavailable || pending || confirmDisconnect) return
@@ -1112,11 +1119,12 @@ function WorkbenchInstancePanel({
       )}
       {multi && (
         <div
-          className="cwwb-command"
+          className={adminClass('cwwb-command')}
           onFocus={(event: FocusEvent<HTMLElement>) => {
             if (
               instance.kind === 'remote' &&
-              (event.target === removeButton.current || event.target.closest('.cwwb-remove-dialog'))
+              (event.target === removeButton.current ||
+                event.target.closest(`.${adminClass('cwwb-remove-dialog')}`))
             ) {
               bindingFocus.current = event.target
             }
@@ -1138,7 +1146,7 @@ function WorkbenchInstancePanel({
             {t('workbench.instanceSettings')}
           </Button>
           {local?.resolvedEntryPoint && (
-            <details className="cwwb-entry-info">
+            <details className={adminClass('cwwb-entry-info')}>
               <summary>
                 {t('workbench.resolvedEntryPoint')}
                 {local.entrySource ? ` · ${t(`workbench.entrySource.${local.entrySource}`)}` : ''}
@@ -1149,7 +1157,7 @@ function WorkbenchInstancePanel({
           {settings && (
             <>
               <form
-                className="cwwb-fields"
+                className={adminClass('cwwb-fields')}
                 onSubmit={async (event) => {
                   event.preventDefault()
                   if (!canSaveSettings) return
@@ -1186,7 +1194,7 @@ function WorkbenchInstancePanel({
                         onChange={(event) => setEntryDraft(event.target.value)}
                       />
                     </SettingsRow>
-                    <p className="cwwb-muted">{t('workbench.entryHelp')}</p>
+                    <p className={adminClass('cwwb-muted')}>{t('workbench.entryHelp')}</p>
                   </>
                 )}
                 <StickyActionBar
@@ -1209,7 +1217,7 @@ function WorkbenchInstancePanel({
                 </Button>
                 {confirmRemove && (
                   <ConfirmDialog
-                    className="cwwb-remove-dialog"
+                    className={adminClass('cwwb-remove-dialog')}
                     title={t(
                       instance.kind === 'local'
                         ? 'workbench.confirmRemoveLocal'

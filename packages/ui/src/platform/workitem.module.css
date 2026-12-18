@@ -1,0 +1,62 @@
+/* Work item header and props. */
+
+.pw-item-head {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.pw-item-head :global(.pw-title) {
+  margin: 8px 0 0;
+}
+
+.pw-item-head {
+  display: grid;
+  gap: 8px;
+}
+
+.pw-column-scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px;
+}
+
+.pw-column-scroll > h2.pw-section-title {
+  margin: 4px 0 12px;
+  padding: 0 8px;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.pw-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.pw-item-props {
+  display: grid;
+  gap: 14px;
+}
+
+.pw-item-props .pw-section-title {
+  margin: 0;
+}
+
+.pw-item-props select {
+  width: 100%;
+}
+
+.pw-item-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
