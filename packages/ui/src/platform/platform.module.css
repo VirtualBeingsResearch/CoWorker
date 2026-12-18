@@ -8,7 +8,7 @@
  * another — there is no rule here that could tell them apart.
  */
 
-:global(.pw) {
+[data-pw-root] {
   /* The host sidebar is outside this surface, so break on the space we have. */
   container: platform-surface / inline-size;
   --pw-surface: var(--cw-alias-panel);
@@ -33,54 +33,54 @@
   color: var(--cw-alias-text);
   background: var(--cw-alias-bg);
 }
-:global(.pw *),
-:global(.pw *::before),
-:global(.pw *::after) {
+[data-pw-root] *,
+[data-pw-root] *::before,
+[data-pw-root] *::after {
   box-sizing: border-box;
 }
-:global(:where(.pw) :where(h1, h2, h3, p, ul, ol, dl, dd)) {
+:where([data-pw-root]) :where(h1, h2, h3, p, ul, ol, dl, dd) {
   margin: 0;
 }
-:global(:where(.pw) :where(ul, ol)) {
+:where([data-pw-root]) :where(ul, ol) {
   padding: 0;
   list-style: none;
 }
-:global(:where(.pw) :where(button, input, select, textarea)) {
+:where([data-pw-root]) :where(button, input, select, textarea) {
   font: inherit;
   color: inherit;
 }
-:global(.pw :focus-visible) {
+[data-pw-root] :focus-visible {
   outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 1px;
 }
 /* Inside a host: its page says how much room there is, and the interface takes all of it. */
 /* Raw platform controls keep pointer feedback; shared buttons carry their own. */
-:global(.pw) .pw-card-body,
-:global(.pw) .pw-chat-new,
-:global(.pw) .pw-drawer-tab,
-:global(.pw) .pw-drive-name,
-:global(.pw) .pw-editor-mode,
-:global(.pw) .pw-editor-outline,
-:global(.pw) .pw-fold,
-:global(.pw) .pw-icon,
-:global(.pw) .pw-link-button,
-:global(.pw) .pw-menu,
-:global(.pw) .pw-menu-shade,
-:global(.pw) .pw-notice-body,
-:global(.pw) .pw-outline-item,
-:global(.pw) .pw-pill,
-:global(.pw) .pw-pill-button,
-:global(.pw) .pw-row,
-:global(.pw) .pw-segment,
-:global(.pw) .pw-switch,
-:global(.pw) .pw-tab,
-:global(.pw) .pw-thread-anchor,
-:global(.pw) .pw-tile,
-:global(.pw) .pw-tool,
-:global(.pw) .pw-tool-account,
-:global(.pw) .pw-tree-home,
-:global(.pw) .pw-tree-row,
-:global(.pw) .pw-work-card {
+[data-pw-root] .pw-card-body,
+[data-pw-root] .pw-chat-new,
+[data-pw-root] .pw-drawer-tab,
+[data-pw-root] .pw-drive-name,
+[data-pw-root] .pw-editor-mode,
+[data-pw-root] .pw-editor-outline,
+[data-pw-root] .pw-fold,
+[data-pw-root] .pw-icon,
+[data-pw-root] .pw-link-button,
+[data-pw-root] .pw-menu,
+[data-pw-root] .pw-menu-shade,
+[data-pw-root] .pw-notice-body,
+[data-pw-root] .pw-outline-item,
+[data-pw-root] .pw-pill,
+[data-pw-root] .pw-pill-button,
+[data-pw-root] .pw-row,
+[data-pw-root] .pw-segment,
+[data-pw-root] .pw-switch,
+[data-pw-root] .pw-tab,
+[data-pw-root] .pw-thread-anchor,
+[data-pw-root] .pw-tile,
+[data-pw-root] .pw-tool,
+[data-pw-root] .pw-tool-account,
+[data-pw-root] .pw-tree-home,
+[data-pw-root] .pw-tree-row,
+[data-pw-root] .pw-work-card {
   cursor: pointer;
 }
 /* ---- The three columns -------------------------------------------------- */
@@ -92,7 +92,7 @@
   flex: 1;
   min-height: 0;
 }
-:global(.pw)[data-pw-drawer='open'] .pw-shell {
+[data-pw-root][data-pw-drawer='open'] .pw-shell {
   grid-template-columns: clamp(272px, 21.5%, 360px) minmax(0, 1fr) clamp(300px, 20%, 360px);
 }
 .pw-column {
@@ -131,7 +131,7 @@
 }
 
 @container platform-surface (max-width: 1100px) {
-  :global(.pw)[data-pw-drawer='open'] .pw-shell {
+  [data-pw-root][data-pw-drawer='open'] .pw-shell {
     grid-template-columns: clamp(240px, 26%, 300px) minmax(0, 1fr);
   }
   .pw-shell {
@@ -150,7 +150,7 @@
 }
 @container platform-surface (max-width: 760px) {
   .pw-shell,
-:global(.pw)[data-pw-drawer='open'] .pw-shell {
+[data-pw-root][data-pw-drawer='open'] .pw-shell {
     grid-template-columns: minmax(0, 1fr);
   }
   .pw-column {
@@ -161,7 +161,7 @@
     box-shadow: var(--cw-elevation-overlay);
     display: none;
   }
-  :global(.pw)[data-pw-menu='open'] .pw-column {
+  [data-pw-root][data-pw-menu='open'] .pw-column {
     display: flex;
   }
   .pw-drawer {
@@ -770,9 +770,9 @@
   color: var(--cw-alias-accent);
   font-weight: 500;
 }
-:global(.pw input:not([type='checkbox']):not([type='file']):not(.pw-title-input):not(.pw-code-filename)),
-:global(.pw select),
-:global(.pw textarea) {
+[data-pw-root] input:not([type='checkbox']):not([type='file']):not(:global(.pw-title-input)):not(:global(.pw-code-filename)),
+[data-pw-root] select,
+[data-pw-root] textarea {
   min-height: 34px;
   padding: 6px 10px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
@@ -781,16 +781,16 @@
   color: inherit;
   font-size: var(--cw-text-sm);
 }
-:global(.pw input:not([type='checkbox']):not([type='file']):focus),
-:global(.pw select:focus),
-:global(.pw textarea:focus) {
+[data-pw-root] input:not([type='checkbox']):not([type='file']):focus,
+[data-pw-root] select:focus,
+[data-pw-root] textarea:focus {
   border-color: var(--cw-alias-accent);
 }
-:global(.pw textarea) {
+[data-pw-root] textarea {
   min-height: 60px;
   resize: vertical;
 }
-:global(.pw select[multiple]) {
+[data-pw-root] select[multiple] {
   min-height: 56px;
 }
 
@@ -951,10 +951,10 @@
   outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 0;
 }
-:global([data-pw-chat-seq]) {
+[data-pw-chat-seq] {
   position: relative;
 }
-:global(.pw) .pw-chat-say textarea {
+[data-pw-root] .pw-chat-say textarea {
   flex: 1 1 100%;
   border: none;
   background: none;

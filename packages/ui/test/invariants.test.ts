@@ -548,6 +548,15 @@ it('keeps platform views from importing the patterns barrel', () => {
   }
 })
 
+it('scopes platform root styles with data-pw-root instead of the global pw ancestor', () => {
+  const platformCss = read(`${ui}platform/platform.module.css`)
+  const shell = read(`${ui}platform/ui/shell.tsx`)
+  expect(platformCss).toContain('[data-pw-root] {')
+  expect(platformCss).not.toMatch(/:global\(\.pw\)/)
+  expect(platformCss).not.toContain(':global([data-pw-chat-seq])')
+  expect(shell).toContain('data-pw-root=""')
+})
+
 it('keeps node-admin styles self-contained and rooms from reaching into voice internals', () => {
   const adminCss = uiFiles.filter(
     (file) => file.startsWith(`${ui}node-admin/`) && file.endsWith('.css'),

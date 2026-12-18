@@ -61,7 +61,7 @@
 }
 
 @media (hover: none) {
-  :global(.pw) .pw-message-actions {
+  [data-pw-root] .pw-message-actions {
     position: static;
     opacity: 1;
     pointer-events: auto;

@@ -221,6 +221,7 @@ export function PlatformShell({ page, callBar }: { page: ReactNode; callBar?: Re
     <div
       ref={root}
       className={pwClass('pw')}
+      data-pw-root=""
       data-cw-shell
       data-pw-mode={mode}
       data-pw-drawer={drawerVisible ? 'open' : 'closed'}

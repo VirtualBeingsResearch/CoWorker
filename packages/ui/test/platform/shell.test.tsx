@@ -106,7 +106,7 @@ describe('the shell of the interface', () => {
     const html = shown()
     expect(
       html.startsWith(
-        '<div data-cw-shell="true" data-pw-mode="web" data-pw-drawer="closed" data-pw-menu="closed">',
+        '<div data-pw-root="" data-cw-shell="true" data-pw-mode="web" data-pw-drawer="closed" data-pw-menu="closed">',
       ),
     ).toBe(true)
     expect(html).toContain('<nav data-cw-column')
@@ -153,7 +153,7 @@ describe('the shell of the interface', () => {
     })
     expect(
       html.startsWith(
-        '<div data-cw-shell="true" data-pw-mode="desktop" data-pw-drawer="closed" data-pw-menu="closed">',
+        '<div data-pw-root="" data-cw-shell="true" data-pw-mode="desktop" data-pw-drawer="closed" data-pw-menu="closed">',
       ),
     ).toBe(true)
     expect(html).toContain('<nav data-cw-column')

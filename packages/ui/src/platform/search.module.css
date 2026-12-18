@@ -20,7 +20,7 @@
   border-bottom: var(--cw-hairline-width) solid var(--cw-alias-border);
 }
 
-:global(.pw) .pw-palette .pw-palette-ask input {
+[data-pw-root] .pw-palette .pw-palette-ask input {
   flex: 1;
   min-width: 0;
   min-height: 0;

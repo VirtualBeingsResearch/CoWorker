@@ -103,7 +103,7 @@ function Entry() {
   if (failure)
     return (
       <I18nProvider locale={locale} tr={tr}>
-        <div className="pw">
+        <div className="pw" data-pw-root="">
           <Failure failure={failureOf(failure)} />
         </div>
       </I18nProvider>
