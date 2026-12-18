@@ -1,0 +1,14 @@
+/* Platform base styles extracted from platform.module.css. */
+
+.pw-muted {
+  color: var(--cw-alias-muted);
+}
+
+.pw-small {
+  font-size: var(--cw-text-sm);
+}
+
+.pw-error {
+  color: var(--cw-alias-danger);
+  font-size: var(--cw-text-sm);
+}

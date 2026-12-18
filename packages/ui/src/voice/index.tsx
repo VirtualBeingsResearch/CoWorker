@@ -3,16 +3,7 @@ export const voiceScope = voiceCss.scope
 import { Button } from '../primitives/index.js'
 import { CallBar, ParticipantGrid } from '../patterns/index.js'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import {
-  CamIcon,
-  CamOffIcon,
-  HangupIcon,
-  MicIcon,
-  MicOffIcon,
-  ScreenIcon,
-  SignalIcon,
-  WaveIcon,
-} from '../icons/index.js'
+import { Camera, CamOff, HangUp, Mic, MicOff, Screen, Signal, Wave } from '../icons/index.js'
 import { VoiceDevices, type VoiceDeviceLabel } from './devices.js'
 import {
   mediaKinds,
@@ -441,10 +432,10 @@ export function VoiceCallBar({
             aria-label={t('voice.leave')}
             onClick={() => sessions.leave(session)}
           >
-            <HangupIcon />
+            <HangUp />
           </Button>
           <span className="cwim-voice-call-signal" aria-hidden="true">
-            <SignalIcon />
+            <Signal />
           </span>
         </>
       }
@@ -500,7 +491,7 @@ export function VoiceRoomRoster({
   return (
     <div className="cwim-voice-row-roster" aria-label={t('voice.roster')}>
       <span className="cwim-voice-row-wave" aria-hidden="true">
-        <WaveIcon />
+        <Wave />
       </span>
       <ul className="cwim-voice-row-chips">
         {roster.map(({ key, name, initial: glyph }) => (
@@ -511,8 +502,8 @@ export function VoiceRoomRoster({
       </ul>
       <span className="cwim-voice-row-state">{t('voice.joined')}</span>
       <span className="cwim-voice-row-icons" aria-hidden="true">
-        {roster.some(({ muted }) => muted) ? <MicOffIcon /> : <MicIcon />}
-        <WaveIcon />
+        {roster.some(({ muted }) => muted) ? <MicOff /> : <Mic />}
+        <Wave />
       </span>
       <ul className="cwim-visually-hidden">
         {roster.map(({ key, name, muted, state }) => (
@@ -603,18 +594,18 @@ function CaptureButton({
   if (compact) {
     const glyph = enabled ? (
       kind === 'microphone' ? (
-        <MicIcon />
+        <Mic />
       ) : kind === 'camera' ? (
-        <CamIcon />
+        <Camera />
       ) : (
-        <ScreenIcon />
+        <Screen />
       )
     ) : kind === 'microphone' ? (
-      <MicOffIcon />
+      <MicOff />
     ) : kind === 'camera' ? (
-      <CamOffIcon />
+      <CamOff />
     ) : (
-      <ScreenIcon />
+      <Screen />
     )
     return (
       <Button

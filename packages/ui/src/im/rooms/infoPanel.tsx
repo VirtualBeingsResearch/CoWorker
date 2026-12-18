@@ -1,7 +1,7 @@
 import { roomClass } from './classes.js'
 import { Button, SegmentedTabPanel, SegmentedTabs } from '../../primitives/index.js'
 import { useId, useState } from 'react'
-import { CloseIcon, MembersIcon } from '../../icons/index.js'
+import { Close, Members } from '../../icons/index.js'
 import { Confirm } from './ui.js'
 import { RoomSettings, leaveConfirmKey } from './settings.js'
 import type { RoomAction, RoomPeer, RoomTranslate, RoomView } from './types.js'
@@ -64,7 +64,7 @@ export function RoomInfoPanel({
           title={t('rooms.close')}
           onClick={onClose}
         >
-          <CloseIcon />
+          <Close />
         </Button>
       </header>
       <SegmentedTabs
@@ -127,7 +127,7 @@ export function RoomInfoPanel({
             className={roomClass('cwi-info-row')}
             onClick={onMembers}
           >
-            <MembersIcon />
+            <Members />
             {t('rooms.members', { count: room.member_count })}
           </Button>
         </section>
@@ -182,7 +182,7 @@ export function RoomInfoPanel({
             className={roomClass('cwi-info-row')}
             onClick={onInvite}
           >
-            <MembersIcon />
+            <Members />
             {t('rooms.info.invite')}
           </Button>
         )}

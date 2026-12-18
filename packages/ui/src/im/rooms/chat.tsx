@@ -20,14 +20,7 @@ import {
 } from '../../patterns/index.js'
 import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '../../primitives/index.js'
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
-import {
-  ArrowUpIcon,
-  BubbleIcon,
-  EmojiIcon,
-  MembersIcon,
-  PlusIcon,
-  ReadIcon,
-} from '../../icons/index.js'
+import { ArrowUp, Bubble, Emoji, Members, Plus, Read } from '../../icons/index.js'
 import { roomKey, threadKey, type RoomDrafts } from '../model.js'
 import { useStickyMessageScroll } from '../../hooks/stickyMessageScroll.js'
 import {
@@ -522,7 +515,7 @@ function Composer({
     >
       {compactChat ? (
         <>
-          <MembersIcon />
+          <Members />
           <span className={roomClass('cwim-visually-hidden')}>{t('rooms.chat.mentions')}</span>
         </>
       ) : (
@@ -654,7 +647,7 @@ function Composer({
               label={
                 compactChat ? (
                   <>
-                    <PlusIcon />
+                    <Plus />
                     <span className={roomClass('cwim-visually-hidden')}>
                       {t('rooms.chat.attach')}
                     </span>
@@ -677,7 +670,7 @@ function Composer({
         children:
           compactChat && !op.pending ? (
             <>
-              <ArrowUpIcon />
+              <ArrowUp />
               <span className={roomClass('cwim-visually-hidden')}>{sendLabel}</span>
             </>
           ) : (
@@ -901,18 +894,12 @@ function Message({
                     className={roomClass('cwr-msg-thread-link')}
                     onClick={onThread}
                   >
-                    <BubbleIcon />
+                    <Bubble />
                     {t('rooms.chat.replies', { count: replies ?? 0 })}
                   </Button>
                 )}
                 {own && room.read_receipts_enabled && (
-                  <ReadReceipts
-                    room={room}
-                    message={message}
-                    t={t}
-                    call={call}
-                    icon={<ReadIcon />}
-                  />
+                  <ReadReceipts room={room} message={message} t={t} call={call} icon={<Read />} />
                 )}
               </div>
               <div className={roomClass('cwr-row cwr-group-message-foot')}>
@@ -951,7 +938,7 @@ function Message({
                     aria-label={t('rooms.chat.messageActions')}
                     title={t('rooms.chat.messageActions')}
                   >
-                    <EmojiIcon />
+                    <Emoji />
                   </summary>
                   {controls}
                 </details>

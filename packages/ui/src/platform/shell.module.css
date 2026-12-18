@@ -1,0 +1,25 @@
+/* Platform shell styles extracted from platform.module.css. */
+
+.pw-route {
+  height: 100%;
+}
+
+.pw-route:has([data-pw-page='settings']),
+.pw-route:has([data-pw-page='board']) {
+  background: var(--pw-side);
+}
+
+.pw-main {
+  background: var(--pw-surface);
+  container: platform-main / inline-size;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pw-drawer-tabs {
+  display: flex;
+  gap: 20px;
+  padding: 0 16px;
+  border-bottom: var(--cw-hairline-width) solid var(--cw-alias-border);
+}

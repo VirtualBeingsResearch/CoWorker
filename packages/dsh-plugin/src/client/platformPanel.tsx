@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { RoomView } from '@virtualbeings/im-proto/node'
 import { DshPlatform, type PlatformSession } from '@coworker/platform-ui/dsh'
-import { SpaceIcon } from '@coworker/ui/icons'
+import { Space } from '@coworker/ui/icons'
 import { VoiceCallBar } from '@coworker/ui/voice'
 import type { ImApi } from './api.js'
 import type { Translate } from './index.js'
@@ -125,5 +125,5 @@ export function PlatformPanel({
 
 /** Four things side by side — a Space's four modules — in the sidebar, in the host's own line. */
 export function PlatformIcon({ size }: { size: number; active: boolean }) {
-  return <SpaceIcon size={size} />
+  return <Space size={size} />
 }

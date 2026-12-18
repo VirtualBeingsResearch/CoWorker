@@ -1,0 +1,132 @@
+/* Platform cards styles extracted from platform.module.css. */
+
+.pw-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.pw-cards-compact .pw-card {
+  padding: 6px 8px;
+}
+
+.pw-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-md);
+  background: var(--cw-alias-card-fill);
+}
+
+.pw-card-mark {
+  display: inline-flex;
+  flex: none;
+  margin-top: 2px;
+  color: var(--cw-alias-accent);
+}
+
+.pw-card-locked .pw-card-mark,
+.pw-card-locked .pw-card-title {
+  color: var(--cw-alias-muted);
+}
+
+.pw-card-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pw-card-subtitle {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pw-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pw-notices {
+  display: grid;
+  gap: 8px;
+}
+
+.pw-notice-title {
+  font-size: var(--cw-text-md);
+  font-weight: 500;
+  line-height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pw-notice-meta,
+.pw-notice-summary {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pw-notice-summary {
+  font-size: var(--cw-text-sm);
+  color: var(--cw-alias-text);
+  white-space: normal;
+  display: block;
+}
+
+.pw-trust-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--cw-radius-xl);
+  background: color-mix(in srgb, var(--cw-alias-status-success) 18%, transparent);
+  color: var(--cw-alias-status-success);
+  font-size: var(--cw-text-sm);
+}
+
+.pw-threads {
+  display: grid;
+  gap: 10px;
+}
+
+.pw-thread {
+  display: grid;
+  gap: 4px;
+}
+
+.pw-comment {
+  display: flex;
+  gap: 8px;
+}
+
+.pw-comment-body {
+  min-width: 0;
+}
+
+.pw-comment-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pw-comment-who {
+  font-weight: 500;
+}
+
+.pw-say {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pw-say textarea {
+  flex: 1;
+}

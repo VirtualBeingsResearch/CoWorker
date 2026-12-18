@@ -20,7 +20,7 @@ function Icon({ size = 16, children, ...rest }: DshIconProps) {
 
 const round = { strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 
-export function ChevronUpIcon(props: DshIconProps) {
+export function ChevronUp(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -33,7 +33,7 @@ export function ChevronUpIcon(props: DshIconProps) {
   )
 }
 
-export function ChevronRightIcon(props: DshIconProps) {
+export function ChevronRight(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -46,7 +46,7 @@ export function ChevronRightIcon(props: DshIconProps) {
   )
 }
 
-export function MoreIcon(props: DshIconProps) {
+export function More(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -65,7 +65,7 @@ export function MoreIcon(props: DshIconProps) {
   )
 }
 
-export function TopicIcon(props: DshIconProps) {
+export function Topic(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path d="M6.20001 2.5L5.20001 13.5" stroke="currentColor" strokeWidth="1.4" {...round} />
@@ -76,7 +76,7 @@ export function TopicIcon(props: DshIconProps) {
   )
 }
 
-export function SpeakerIcon(props: DshIconProps) {
+export function Speaker(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -101,7 +101,7 @@ export function SpeakerIcon(props: DshIconProps) {
   )
 }
 
-export function MicOffIcon(props: DshIconProps) {
+export function MicOff(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -123,7 +123,7 @@ export function MicOffIcon(props: DshIconProps) {
   )
 }
 
-export function CamOffIcon(props: DshIconProps) {
+export function CamOff(props: DshIconProps) {
   return (
     <Icon {...props}>
       <rect
@@ -141,7 +141,7 @@ export function CamOffIcon(props: DshIconProps) {
   )
 }
 
-export function PaperclipIcon(props: DshIconProps) {
+export function Paperclip(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -154,7 +154,7 @@ export function PaperclipIcon(props: DshIconProps) {
   )
 }
 
-export function EmojiIcon(props: DshIconProps) {
+export function Emoji(props: DshIconProps) {
   return (
     <Icon {...props}>
       <circle cx="8" cy="8" r="5.3" stroke="currentColor" strokeWidth="1.4" />
@@ -170,7 +170,7 @@ export function EmojiIcon(props: DshIconProps) {
   )
 }
 
-export function SendIcon(props: DshIconProps) {
+export function Send(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -189,7 +189,7 @@ export function SendIcon(props: DshIconProps) {
   )
 }
 
-export function MembersIcon(props: DshIconProps) {
+export function Members(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -220,7 +220,7 @@ export function MembersIcon(props: DshIconProps) {
   )
 }
 
-export function SidebarIcon(props: DshIconProps) {
+export function Sidebar(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -234,7 +234,7 @@ export function SidebarIcon(props: DshIconProps) {
   )
 }
 
-export function ReadIcon(props: DshIconProps) {
+export function Read(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path d="M1.5 8.5L4.3 11.2L9.5 5.2" stroke="currentColor" strokeWidth="1.4" {...round} />
@@ -243,7 +243,7 @@ export function ReadIcon(props: DshIconProps) {
   )
 }
 
-export function PinIcon(props: DshIconProps) {
+export function Pin(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -260,7 +260,7 @@ export function PinIcon(props: DshIconProps) {
   )
 }
 
-export function ArchiveIcon(props: DshIconProps) {
+export function Archive(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -277,7 +277,7 @@ export function ArchiveIcon(props: DshIconProps) {
   )
 }
 
-export function BubbleIcon(props: DshIconProps) {
+export function Bubble(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -292,7 +292,7 @@ export function BubbleIcon(props: DshIconProps) {
   )
 }
 
-export function GridIcon(props: DshIconProps) {
+export function Grid(props: DshIconProps) {
   return (
     <Icon {...props}>
       <rect x="2.5" y="2.5" width="4.6" height="4.6" rx="1.4" fill="currentColor" />
@@ -303,7 +303,7 @@ export function GridIcon(props: DshIconProps) {
   )
 }
 
-export function WaveIcon(props: DshIconProps) {
+export function Wave(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path d="M4 6L4 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -316,7 +316,7 @@ export function WaveIcon(props: DshIconProps) {
 }
 
 /** The collaboration space's own mark: four things side by side, and one more to make. */
-export function SpaceIcon(props: DshIconProps) {
+export function Space(props: DshIconProps) {
   return (
     <Icon {...props}>
       <rect
@@ -335,7 +335,7 @@ export function SpaceIcon(props: DshIconProps) {
   )
 }
 
-export function BoxIcon(props: DshIconProps) {
+export function Box(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -356,7 +356,7 @@ export function BoxIcon(props: DshIconProps) {
   )
 }
 
-export function ShieldIcon(props: DshIconProps) {
+export function Shield(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -369,7 +369,7 @@ export function ShieldIcon(props: DshIconProps) {
   )
 }
 
-export function ArrowUpIcon(props: DshIconProps) {
+export function ArrowUp(props: DshIconProps) {
   return (
     <Icon {...props}>
       <path
@@ -391,18 +391,18 @@ export function ArrowUpIcon(props: DshIconProps) {
 }
 
 export {
-  Search as SearchIcon,
-  Plus as PlusIcon,
-  Close as CloseIcon,
-  ChevronDown as ChevronDownIcon,
-  Folder as FolderIcon,
-  Inbox as InboxIcon,
-  Mic as MicIcon,
-  Camera as CamIcon,
-  Screen as ScreenIcon,
-  HangUp as HangupIcon,
-  Signal as SignalIcon,
-  Clock as ClockIcon,
-  Copy as CopyIcon,
-  Settings as GearIcon,
+  Search as Search,
+  Plus as Plus,
+  Close as Close,
+  ChevronDown as ChevronDown,
+  Folder as Folder,
+  Inbox as Inbox,
+  Mic as Mic,
+  Camera as Camera,
+  Screen as Screen,
+  HangUp as HangUp,
+  Signal as Signal,
+  Clock as Clock,
+  Copy as Copy,
+  Settings as Settings,
 } from './platform.js'

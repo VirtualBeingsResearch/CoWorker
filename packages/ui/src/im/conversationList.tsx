@@ -10,15 +10,15 @@ import {
   type ConversationRow,
 } from './model.js'
 import {
-  ChevronDownIcon,
-  ChevronUpIcon,
-  GridIcon,
-  InboxIcon,
-  PlusIcon,
-  ShieldIcon,
-  SpaceIcon,
-  SpeakerIcon,
-  TopicIcon,
+  ChevronDown,
+  ChevronUp,
+  Grid,
+  Inbox,
+  Plus,
+  Shield,
+  Space,
+  Speaker,
+  Topic,
 } from '../icons/index.js'
 import type { Translate } from './model.js'
 
@@ -42,7 +42,7 @@ export function ConversationAvatar({ kind, title }: Pick<ConversationRow, 'kind'
   if (kind === 'group')
     return (
       <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
-        <TopicIcon />
+        <Topic />
       </span>
     )
   if (kind === 'channel')
@@ -54,7 +54,7 @@ export function ConversationAvatar({ kind, title }: Pick<ConversationRow, 'kind'
   if (kind === 'voice')
     return (
       <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
-        <SpeakerIcon />
+        <Speaker />
       </span>
     )
   const privateChat = kind === 'direct' || kind === 'room-dm'
@@ -256,7 +256,7 @@ export function ConversationList({
                 })
               }
             >
-              {isExpanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
+              {isExpanded ? <ChevronUp /> : <ChevronDown />}
             </Button>
           ) : undefined
         }
@@ -282,7 +282,7 @@ export function ConversationList({
                           aria-label={t('rooms.create')}
                           onClick={() => setPane('create')}
                         >
-                          <PlusIcon />
+                          <Plus />
                         </button>
                       </div>
                       <ul className="cwi-list" aria-labelledby={sectionId}>
@@ -433,7 +433,7 @@ export function ConversationList({
               onClick={() => setPane('inbox')}
             >
               <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
-                <InboxIcon />
+                <Inbox />
               </span>
               <span className="cwi-row-body">
                 <span className="cwi-row-title">
@@ -495,14 +495,14 @@ export function ConversationList({
               onClick={openSpace}
             >
               <span className="cwi-feature-icon" aria-hidden="true">
-                <SpaceIcon />
+                <Space />
               </span>
               <span className="cwi-feature-label">{t('nav.space')}</span>
             </button>
           )}
-          {renderFeatureRow('pairing', <ShieldIcon />)}
-          {renderFeatureRow('create', <PlusIcon />)}
-          {renderFeatureRow('workbench', <GridIcon />, pendingReviews)}
+          {renderFeatureRow('pairing', <Shield />)}
+          {renderFeatureRow('create', <Plus />)}
+          {renderFeatureRow('workbench', <Grid />, pendingReviews)}
         </nav>
       </footer>
     </MasterDetailPane>

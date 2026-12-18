@@ -1,0 +1,157 @@
+/* Platform catalog styles extracted from platform.module.css. */
+
+.pw-switch-name {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.pw-switch-name,
+.pw-space-name,
+.pw-tool-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pw-spaces {
+  padding: 10px;
+  background: var(--pw-surface);
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+}
+
+.pw-settings-nav {
+  display: grid;
+  gap: 4px;
+}
+
+.pw-settings-nav .pw-group-label {
+  padding-top: 16px;
+  font-weight: 500;
+}
+
+.pw-spaces .pw-group-label {
+  padding: 6px 8px 2px;
+}
+
+.pw-group-label {
+  font-size: 11px;
+  color: var(--cw-alias-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pw-destinations {
+  display: grid;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  margin: 12px 0;
+  min-width: 0;
+}
+
+.pw-destinations label {
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.pw-destinations label:has(:checked) {
+  background: var(--cw-alias-selected);
+  border-color: var(--cw-alias-accent);
+}
+
+.pw-preview-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pw-switch-text,
+.pw-space-text,
+.pw-tool-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.pw-switch-host,
+.pw-space-host,
+.pw-tool-sub {
+  font-size: var(--cw-text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pw-tree-group {
+  margin-top: 14px;
+}
+
+.pw-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  padding: 0 4px 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cw-alias-muted);
+}
+
+.pw-tree-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pw-tree-none {
+  padding: 0 12px 4px 32px;
+  font-size: var(--cw-text-sm);
+}
+
+.pw-tree-state {
+  padding: 4px;
+}
+
+.pw-tools {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  padding: 8px 10px 10px;
+  border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.pw-badge {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--cw-alias-accent);
+  color: var(--pw-on-accent);
+  font-size: 11px;
+  text-align: center;
+  line-height: 18px;
+
+  corner-shape: round;}
+
+.pw-tool-gear {
+  display: inline-flex;
+  flex: none;
+  margin-left: auto;
+  color: var(--cw-alias-muted);
+}
+
+.pw-offline {
+  padding: 6px 12px;
+  background: var(--cw-alias-amber);
+  color: var(--cw-alias-text);
+  text-align: center;
+  font-size: var(--cw-text-sm);
+}

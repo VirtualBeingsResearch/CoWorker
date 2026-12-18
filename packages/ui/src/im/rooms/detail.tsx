@@ -7,7 +7,7 @@
 import { roomClass } from './classes.js'
 import { Button, HoverCard, Input, Select } from '../../primitives/index.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { MembersIcon, PinIcon, SearchIcon, TopicIcon } from '../../icons/index.js'
+import { Members, Pin, Search, Topic } from '../../icons/index.js'
 import { ConversationAvatar } from '../conversationList.js'
 import type { RoomShortcut } from '../conversationActions.js'
 import type { RoomDrafts } from '../model.js'
@@ -390,7 +390,7 @@ export function RoomDetail(props: DetailProps) {
               <div className={roomClass('cwi-chat-identity')}>
                 <div className={roomClass('cwr-chat-title-row')}>
                   <span className={roomClass('cwr-chat-glyph')} aria-hidden="true">
-                    {room.kind === 'channel' ? '📢' : <TopicIcon />}
+                    {room.kind === 'channel' ? '📢' : <Topic />}
                   </span>
                   <h3 id={heading} ref={roomHeading} tabIndex={-1}>
                     <bdi title={title}>{title}</bdi>
@@ -412,7 +412,7 @@ export function RoomDetail(props: DetailProps) {
                     )}
                   </HoverCard>
                   <span className={roomClass('cwr-chat-members')}>
-                    <MembersIcon />
+                    <Members />
                     {t('rooms.members', { count: room.member_count })}
                   </span>
                 </p>
@@ -464,7 +464,7 @@ export function RoomDetail(props: DetailProps) {
                 title={t('rooms.search.title')}
                 onClick={() => setSearchOpen((open) => !open)}
               >
-                <SearchIcon />
+                <Search />
               </Button>
               <Button
                 ref={detailsButton}
@@ -484,7 +484,7 @@ export function RoomDetail(props: DetailProps) {
                   onToggleInfo()
                 }}
               >
-                <MembersIcon />
+                <Members />
               </Button>
             </div>
           ) : (
@@ -591,7 +591,7 @@ export function RoomDetail(props: DetailProps) {
               requestAnimationFrame(() => announcement.current?.focus())
             }}
           >
-            <PinIcon />
+            <Pin />
             <bdi>{room.announcement.content}</bdi>
           </Button>
         )}

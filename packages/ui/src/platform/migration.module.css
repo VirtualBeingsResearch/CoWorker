@@ -35,3 +35,88 @@
 .pw-step.is-now {
   color: var(--cw-alias-text);
 }
+
+.pw-share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.pw-share-address {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--cw-text-sm);
+}
+
+.pw-share-list h3 {
+  margin: 12px 0 4px;
+  font-size: var(--cw-text-md);
+  font-weight: 500;
+}
+
+.pw-share-grant {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.pw-share-principal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pw-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 4px 0 12px;
+  padding: 0;
+  font-size: var(--cw-text-sm);
+}
+
+.pw-step-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--cw-alias-hover);
+  color: var(--cw-alias-accent);
+  font-size: 11px;
+
+  corner-shape: round;}
+
+.pw-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pw-counts li {
+  padding: 2px 8px;
+  border-radius: var(--cw-radius-xs);
+  background: var(--cw-alias-field);
+  font-size: var(--cw-text-sm);
+}
+
+.pw-receipt {
+  margin: 0;
+  padding: 10px;
+  border-radius: var(--cw-radius-sm);
+  background: var(--cw-alias-field);
+  font-size: var(--cw-text-sm);
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

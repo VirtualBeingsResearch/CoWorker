@@ -2,7 +2,7 @@ import { adminClass } from './classes.js'
 import { Button } from '../primitives/index.js'
 import { useToast } from '../primitives/index.js'
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { CopyIcon } from '../icons/index.js'
+import { Copy } from '../icons/index.js'
 import type { Translate } from './model.js'
 import { useOwnedSignal } from './model.js'
 
@@ -108,7 +108,7 @@ export function GovernanceSettings({
               className={adminClass('cwg-chip')}
               onClick={() => void copyId()}
             >
-              <CopyIcon />
+              <Copy />
               {t('governance.copyId')}
             </Button>
           </header>

@@ -1,0 +1,52 @@
+/* Platform board styles extracted from platform.module.css. */
+
+.pw-cards-in-column {
+  display: grid;
+  gap: 8px;
+}
+
+.pw-work-card-title {
+  font-size: var(--cw-text-md);
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pw-priority {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cw-alias-muted);
+
+  corner-shape: round;}
+
+.pw-priority-p0 {
+  background: var(--cw-alias-danger);
+}
+
+.pw-priority-p1 {
+  background: var(--cw-alias-amber);
+}
+
+.pw-priority-p2 {
+  background: var(--cw-alias-accent);
+}
+
+.pw-priority-p3 {
+  background: var(--cw-alias-muted);
+}
+
+.pw-rows {
+  display: grid;
+  gap: 2px;
+}
+
+.pw-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

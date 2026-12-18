@@ -1,0 +1,21 @@
+/* Platform accounts styles extracted from platform.module.css. */
+
+.pw-account + .pw-account {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.pw-account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pw-account-state {
+  flex: none;
+  color: var(--cw-alias-danger);
+}
+
+.pw-account-needs {
+  overflow-wrap: anywhere;
+}

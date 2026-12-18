@@ -1,0 +1,92 @@
+/* Platform chat styles extracted from platform.module.css. */
+
+.pw-chat-scroll {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pw-chat-day,
+.pw-chat-note {
+  margin: 10px 0;
+  font-size: var(--cw-text-sm);
+  text-align: center;
+}
+
+.pw-chat-note:last-child {
+  margin: 0;
+  padding: 10px 0 12px;
+  border-top: var(--cw-hairline-width) solid var(--cw-alias-border);
+  text-align: left;
+}
+
+.pw-chat-name {
+  font-size: var(--cw-text-sm);
+  font-weight: 500;
+}
+
+.pw-sender {
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 90px;
+}
+
+.pw-message-actions {
+  display: flex;
+  gap: 4px;
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+[data-pw-chat-seq]:hover .pw-message-actions,
+.pw-message-actions:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+}
+
+@media (hover: none) {
+  .pw-message-actions {
+    opacity: 1;
+    position: static;
+    pointer-events: auto;
+    justify-content: flex-end;
+  }
+}
+
+@media (hover: none) {
+  :global(.pw) .pw-message-actions {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+    margin-top: 8px;
+    justify-content: flex-end;
+  }
+}
+
+.pw-externals {
+  display: grid;
+  gap: 4px;
+}
+
+.pw-externals li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pw-progress {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.pw-progress strong:not(:first-child) {
+  margin-top: 12px;
+}
