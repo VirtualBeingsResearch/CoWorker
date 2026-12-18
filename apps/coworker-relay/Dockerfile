@@ -14,10 +14,11 @@ RUN ldflags="-s -w \
 
 # Pin the runtime to the current Alpine 3.24 patch; packages still upgrade at
 # build time because the image can ship older (vulnerable) OpenSSL or BusyBox
-# packages than the branch's package index. Naming the BusyBox packages also
-# invalidates a cached upgrade layer so security rebuilds see the current fixes.
-FROM alpine:3.24.4
-RUN apk upgrade --no-cache --available busybox busybox-binsh ssl_client \
+# packages than the branch's package index. Naming this stage lets CI rebuild
+# it without cache (`no-cache-filters: runtime`); otherwise the unchanged
+# `apk upgrade` line is reused from the shared layer cache and keeps old packages.
+FROM alpine:3.24.4 AS runtime
+RUN apk upgrade --no-cache --available \
     && apk add --no-cache ca-certificates \
     && addgroup -S relay \
     && adduser -S -G relay relay
