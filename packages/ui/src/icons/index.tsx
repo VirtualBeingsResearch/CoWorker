@@ -53,7 +53,6 @@ export {
 } from './platform.js'
 export {
   ChevronUp,
-  ChevronRight,
   More,
   Topic,
   Speaker,

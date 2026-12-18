@@ -33,19 +33,6 @@ export function ChevronUp(props: DshIconProps) {
   )
 }
 
-export function ChevronRight(props: DshIconProps) {
-  return (
-    <Icon {...props}>
-      <path
-        d="M6 12L9.2929 8.7071C9.6834 8.3166 9.6834 7.6834 9.2929 7.2929L6 4"
-        stroke="currentColor"
-        strokeWidth="1"
-        {...round}
-      />
-    </Icon>
-  )
-}
-
 export function More(props: DshIconProps) {
   return (
     <Icon {...props}>
@@ -389,20 +376,3 @@ export function ArrowUp(props: DshIconProps) {
     </Icon>
   )
 }
-
-export {
-  Search as Search,
-  Plus as Plus,
-  Close as Close,
-  ChevronDown as ChevronDown,
-  Folder as Folder,
-  Inbox as Inbox,
-  Mic as Mic,
-  Camera as Camera,
-  Screen as Screen,
-  HangUp as HangUp,
-  Signal as Signal,
-  Clock as Clock,
-  Copy as Copy,
-  Settings as Settings,
-} from './platform.js'
