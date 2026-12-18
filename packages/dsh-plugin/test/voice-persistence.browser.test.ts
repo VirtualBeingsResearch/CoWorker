@@ -244,6 +244,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await waiting(() => textSlot.isVisible()).toBe(true)
       const textDraft = textSlot.locator('[data-cw-inline-editor]').first()
       await textDraft.fill('Keep this draft while I check the voice room')
+      await waiting(() => textDraft.textContent()).toBe(
+        'Keep this draft while I check the voice room',
+      )
       await page.getByRole('button', { name: 'voice.closeText', exact: true }).click()
       await waiting(() => textSlot.isVisible()).toBe(false)
       await textToggle.click()
