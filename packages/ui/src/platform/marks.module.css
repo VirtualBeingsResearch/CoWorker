@@ -1,51 +1,5 @@
 /* Platform marks styles extracted from platform.module.css. */
 
-.pw-btn-primary {
-  border-color: transparent;
-  border-radius: var(--cw-radius-md);
-  background: var(--cw-alias-accent);
-  color: var(--pw-on-accent);
-  font-size: var(--cw-text-md);
-  font-weight: 500;
-}
-
-@media (hover: hover) {
-.pw-btn-primary:hover {
-  background: color-mix(in srgb, var(--cw-alias-accent) 88%, var(--cw-alias-text));
-}
-}
-
-.pw-btn-ghost {
-  border-color: transparent;
-  background: none;
-}
-
-.pw-btn-danger {
-  border-color: transparent;
-  background: none;
-  color: var(--cw-alias-danger);
-}
-
-.pw-chip-accent {
-  background: color-mix(in srgb, var(--cw-alias-accent) 10%, transparent);
-  color: var(--cw-alias-accent);
-}
-
-.pw-chip-success {
-  background: color-mix(in srgb, var(--cw-alias-status-success) 12%, transparent);
-  color: var(--cw-alias-status-success);
-}
-
-.pw-chip-warn {
-  background: color-mix(in srgb, var(--cw-alias-amber) 14%, transparent);
-  color: var(--cw-alias-amber);
-}
-
-.pw-chip-danger {
-  background: color-mix(in srgb, var(--cw-alias-danger) 10%, transparent);
-  color: var(--cw-alias-danger);
-}
-
 .pw-trust {
   display: inline-flex;
   align-items: center;
@@ -72,21 +26,6 @@
   gap: 6px;
 }
 
-.pw-skeleton {
-  display: grid;
-  gap: 10px;
-  padding: 12px 0;
-}
-
-.pw-empty {
-  display: grid;
-  gap: 10px;
-  justify-items: center;
-  padding: 40px 16px;
-  color: var(--cw-alias-muted);
-  text-align: center;
-}
-
 .pw-chat-timeline {
   flex: 1;
   min-height: 0;
@@ -95,13 +34,4 @@
   /* Where the page is kept is the page's own doing, and not the browser's
      guessing at it when what is above the visible part changes. */
   overflow-anchor: none;
-}
-
-.pw-chat-timeline > .pw-empty {
-  margin: auto 0;
-}
-
-.pw-empty-title {
-  color: var(--cw-alias-text);
-  font-weight: 500;
 }

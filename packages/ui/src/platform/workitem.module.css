@@ -10,11 +10,6 @@
   margin: 8px 0 0;
 }
 
-.pw-item-head {
-  display: grid;
-  gap: 8px;
-}
-
 .pw-column-scroll {
   flex: 1;
   min-height: 0;

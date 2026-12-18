@@ -47,14 +47,6 @@
   font-weight: 500;
 }
 
-.pw-toggle-input {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  accent-color: var(--cw-alias-accent);
-  cursor: pointer;
-}
-
 .pw-onboarding-actions {
   display: flex;
   flex-wrap: wrap;

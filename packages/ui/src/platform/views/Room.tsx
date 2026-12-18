@@ -310,13 +310,9 @@ export function Timeline({
         })}
       </div>
       {away && (
-        <button
-          type="button"
-          className={pwClass('pw-btn pw-btn-default pw-btn-sm pw-chat-new')}
-          onClick={toEnd}
-        >
+        <Button size="sm" className={pwClass('pw-chat-new')} onClick={toEnd}>
           {tr('platform.ui.room.newMessages')}
-        </button>
+        </Button>
       )}
     </div>
   )

@@ -17,7 +17,7 @@
 - **优先下沉纯净组件**：拆解平台与 DSH 界面时，通用结构（如头像、骨架屏、看板、评论线程、决策审批卡、状态横幅、分步与令牌交换、导航树、资料卡、通话控制条、编辑器外框）优先抽象为无业务语义的 L1 原语或模式，而非整体封装成业务黑盒。
 - **强流程页面同样拆解归约**：提案审批、房间邀请与迁移确认、工作台协同审批、节点配对、跨 Host 授权码、托管卸任倒计时、空间导入等强业务流程页，均按共同交互形态归约为标准模式组合（如决策卡、Diff 视图、分步/令牌交换、状态横幅、批量操作条），由薄壳注入具体步骤、文案与动作。
 - **把“拆不干净”视作设计坏味道**：页面无法用标准原语与通用模式拼装、不得不手写私有控件或定制 CSS 时，先审视交互设计本身是否需要归约统一，而不是在宿主薄壳中堆积特例样式或重复原语。宿主薄壳的终态目标是趋近零私有组件样式与零手搓基础控件。
-- **样式与运行时底座**：共享组件与页面统一使用 CSS Modules 与 `--cw-*` 语义 Token，`web.css` 与 `dsh-host.css` 暴露同一套语义别名；宿主入口统一挂载 `PortalProvider`、`ToastProvider` 与输入模态监听，不保留按端分叉的控件变体或自造浮层容器。node-admin 的治理、配对、身份备份、中继、路由与工作台样式由自身 CSS Modules 持有，可独立渲染，不依赖 IM 的 scope；voice 在房间页的布局通过公开的 `placement` prop 与自身样式响应。图标统一使用无后缀的共享命名（平台 24 网格与 DSH 16 网格的专用图标都在同一命名体系中）。平台样式已按区域拆为 shell、catalog、marks、states、page、forms、search、cards、chat、board、editor、markdown、migration、accounts、onboarding、workitem 等独立模块；[platform.module.css](../../packages/ui/src/platform/platform.module.css) 只保留共享布局核心和与容器查询耦合的规则（约 1,470 行）。
+- **样式与运行时底座**：共享组件与页面统一使用 CSS Modules 与 `--cw-*` 语义 Token，`web.css` 与 `dsh-host.css` 暴露同一套语义别名；宿主入口统一挂载 `PortalProvider`、`ToastProvider` 与输入模态监听，不保留按端分叉的控件变体或自造浮层容器。node-admin 的治理、配对、身份备份、中继、路由与工作台样式由自身 CSS Modules 持有，可独立渲染，不依赖 IM 的 scope；voice 在房间页的布局通过公开的 `placement` prop 与自身样式响应。图标统一使用无后缀的共享命名（平台 24 网格与 DSH 16 网格的专用图标都在同一命名体系中）。平台样式已按区域拆为 shell、catalog、marks、states、page、forms、search、cards、chat、board、editor、markdown、migration、accounts、onboarding、workitem 等独立模块；[platform.module.css](../../packages/ui/src/platform/platform.module.css) 只保留共享布局核心和与容器查询耦合的规则（约 1,350 行）。
 
 ## 交互契约
 

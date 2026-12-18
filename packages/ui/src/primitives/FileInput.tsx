@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useRef, useState } from 'react'
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
-import { Button } from './Button.js'
+import { Button, type ButtonProps } from './Button.js'
 import css from './FileInput.module.css'
 
 export type FileInputProps = Omit<
@@ -10,6 +10,10 @@ export type FileInputProps = Omit<
   /** Visible text of the trigger button, in the page's locale. */
   browseLabel: ReactNode
   className?: string
+  buttonVariant?: ButtonProps['variant']
+  buttonSize?: ButtonProps['size']
+  /** Whether the chosen file name is shown beside the trigger. */
+  showName?: boolean
 }
 
 /** A single-file form field. A hidden native input keeps `name`, `accept`,
@@ -18,7 +22,16 @@ export type FileInputProps = Omit<
     comes from the last change event, so remount the field (for example with
     a new `key`) when the surrounding form is reset programmatically. */
 export const FileInput = forwardRef<HTMLInputElement, FileInputProps>(function FileInput(
-  { browseLabel, className, disabled, onChange, ...props },
+  {
+    browseLabel,
+    className,
+    disabled,
+    onChange,
+    buttonVariant,
+    buttonSize,
+    showName = true,
+    ...props
+  },
   ref,
 ) {
   const input = useRef<HTMLInputElement | null>(null)
@@ -32,10 +45,7 @@ export const FileInput = forwardRef<HTMLInputElement, FileInputProps>(function F
     [ref],
   )
   return (
-    <span
-      className={[css.field, className].filter(Boolean).join(' ')}
-      data-cw-file-input
-    >
+    <span className={[css.field, className].filter(Boolean).join(' ')} data-cw-file-input>
       <input
         {...props}
         ref={attach}
@@ -47,10 +57,16 @@ export const FileInput = forwardRef<HTMLInputElement, FileInputProps>(function F
           onChange?.(event)
         }}
       />
-      <Button type="button" disabled={disabled} onClick={() => input.current?.click()}>
+      <Button
+        type="button"
+        disabled={disabled}
+        variant={buttonVariant}
+        size={buttonSize}
+        onClick={() => input.current?.click()}
+      >
         {browseLabel}
       </Button>
-      {name && <span className={css.name}>{name}</span>}
+      {showName && name && <span className={css.name}>{name}</span>}
     </span>
   )
 })

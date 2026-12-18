@@ -93,8 +93,8 @@
   background: var(--cw-alias-hover);
   color: var(--cw-alias-accent);
   font-size: 11px;
-
-  corner-shape: round;}
+  corner-shape: round;
+}
 
 .pw-counts {
   display: flex;

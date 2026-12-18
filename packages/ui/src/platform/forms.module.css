@@ -34,28 +34,16 @@
   gap: 6px;
 }
 
-.pw-overlay {
-  position: fixed;
-  z-index: 100;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: color-mix(in srgb, var(--cw-alias-shadow-ink) 45%, transparent);
-}
-
 .pw-dialog {
   display: flex;
   flex-direction: column;
   width: min(460px, 100%);
   max-height: 90vh;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border: 0;
   border-radius: var(--cw-radius-md);
   background: var(--cw-alias-overlay);
   box-shadow: var(--cw-elevation-overlay);
-
-  border: 0;}
+}
 
 .pw-dialog-wide {
   width: min(720px, 100%);

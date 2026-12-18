@@ -138,8 +138,8 @@
   font-size: 11px;
   text-align: center;
   line-height: 18px;
-
-  corner-shape: round;}
+  corner-shape: round;
+}
 
 .pw-tool-gear {
   display: inline-flex;

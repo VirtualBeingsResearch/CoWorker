@@ -1,0 +1,52 @@
+/*
+ * Frames shown by the thin hosts while the platform interface itself is not
+ * mounted yet. They are owned here instead of borrowing the platform's
+ * global .pw-slot / .pw-waiting / .pw-visually-hidden contract.
+ */
+.slot {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.surface {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  font-family: var(--cw-font-sans);
+  font-size: var(--cw-text-md);
+  line-height: 1.55;
+  color: var(--cw-alias-text);
+  background: var(--cw-alias-bg);
+  box-sizing: border-box;
+}
+
+.surface *,
+.surface *::before,
+.surface *::after {
+  box-sizing: border-box;
+}
+
+.waiting {
+  margin: 0;
+  padding: 24px;
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-sans);
+  font-size: var(--cw-text-md);
+  line-height: 1.55;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

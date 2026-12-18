@@ -38,17 +38,6 @@
   gap: 12px;
 }
 
-:global(.pw) .pw-suggest-insert {
-  background: color-mix(in srgb, var(--cw-alias-lime) 40%, transparent);
-  text-decoration: none;
-}
-
-:global(.pw) .pw-suggest-delete {
-  background: color-mix(in srgb, var(--cw-alias-peach) 40%, transparent);
-  color: var(--cw-alias-muted);
-  text-decoration: line-through;
-}
-
 .pw-suggestion-head {
   display: flex;
   align-items: baseline;
@@ -96,10 +85,6 @@
   display: flex;
   gap: 6px;
   margin-top: 10px;
-}
-
-.pw-suggest-box textarea {
-  width: 100%;
 }
 
 .pw-read {

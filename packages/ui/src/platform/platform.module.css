@@ -55,7 +55,6 @@
 }
 /* Inside a host: its page says how much room there is, and the interface takes all of it. */
 /* Raw platform controls keep pointer feedback; shared buttons carry their own. */
-:global(.pw) :global(.pw-btn),
 :global(.pw) .pw-card-body,
 :global(.pw) .pw-chat-new,
 :global(.pw) .pw-drawer-tab,
@@ -84,27 +83,6 @@
 :global(.pw) .pw-work-card {
   cursor: pointer;
 }
-:global(.pw-slot) {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-}
-:global(.pw-visually-hidden) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-:global(.pw-waiting) {
-  padding: 24px;
-  color: var(--cw-alias-muted);
-}
-
 /* ---- The three columns -------------------------------------------------- */
 
 .pw-shell {
@@ -166,10 +144,9 @@
     z-index: 19;
     inset: 0 0 0 auto;
     width: min(380px, 94%);
-    border-left: var(--cw-hairline-width) solid var(--cw-alias-border);
+    border: 0;
     box-shadow: var(--cw-elevation-overlay);
-  
-  border: 0;}
+  }
 }
 @container platform-surface (max-width: 760px) {
   .pw-shell,
@@ -180,11 +157,10 @@
     position: absolute;
     z-index: 20;
     inset: 0 30% 0 0;
-    border-right: var(--cw-hairline-width) solid var(--cw-alias-border);
+    border: 0;
     box-shadow: var(--cw-elevation-overlay);
     display: none;
-  
-  border: 0;}
+  }
   :global(.pw)[data-pw-menu='open'] .pw-column {
     display: flex;
   }
@@ -193,10 +169,9 @@
     z-index: 19;
     inset: 0 0 0 auto;
     width: min(420px, 100%);
-    border-left: var(--cw-hairline-width) solid var(--cw-alias-border);
+    border: 0;
     box-shadow: var(--cw-elevation-overlay);
-  
-  border: 0;}
+  }
 }
 
 /* ---- The resource column ------------------------------------------------ */
@@ -239,9 +214,6 @@
 .pw-switch {
   padding: 12px;
   gap: 12px;
-}
-.pw-switch .pw-avatar {
-  border-radius: var(--cw-radius-md);
 }
 .pw-fold {
   display: flex;
@@ -313,41 +285,6 @@
 }
 
 /* ---- Marks: buttons, chips, avatars ------------------------------------- */
-
-.pw-avatar {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-weight: 500;
-  line-height: 1;
-  user-select: none;
-
-  corner-shape: round;}
-:global(.pw-btn) {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 12px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-sm);
-  background: var(--cw-alias-panel);
-  color: inherit;
-  font-size: var(--cw-text-sm);
-  white-space: nowrap;
-}
-@media (hover: hover) {
-:global(.pw-btn:hover) {
-  background: var(--cw-alias-field);
-}
-}
-:global(.pw-btn-sm) {
-  min-height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
-}
 .pw-icon {
   display: inline-flex;
   align-items: center;
@@ -375,19 +312,6 @@
   color: var(--cw-alias-accent);
   text-align: left;
 }
-.pw-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
-  border-radius: var(--cw-radius-sm);
-  background: var(--cw-alias-field);
-  color: var(--cw-alias-muted);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 18px;
-  white-space: nowrap;
-}
 .pw-pill {
   display: inline-flex;
   align-items: center;
@@ -401,35 +325,6 @@
 .pw-pill-button {
   border: 0;
 }
-.pw-spinner {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-width: 2px;
-  border-top-color: var(--cw-alias-accent);
-  border-radius: 50%;
-  animation: pw-turn 0.8s linear infinite;
-
-  corner-shape: round;}
-@keyframes pw-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.pw-skeleton-line {
-  display: block;
-  height: 14px;
-  border-radius: var(--cw-radius-xs);
-  background: var(--cw-alias-hover);
-  animation: pw-pulse 1.4s ease-in-out infinite;
-}
-@keyframes pw-pulse {
-  50% {
-    opacity: 0.55;
-  }
-}
-
 /* ---- The six ways of not showing what was asked for ---------------------- */
 
 /* ---- The page and its head ---------------------------------------------- */
@@ -768,8 +663,8 @@
   padding: 4px 10px 4px 6px;
   border-radius: 999px;
   background: var(--cw-alias-field);
-
-  corner-shape: round;}
+  corner-shape: round;
+}
 .pw-person {
   display: flex;
   align-items: center;
@@ -804,10 +699,6 @@
   display: inline-flex;
   align-items: center;
 }
-.pw-faces .pw-avatar + .pw-avatar {
-  margin-left: -6px;
-  box-shadow: 0 0 0 2px var(--cw-alias-bg);
-}
 
 /* ---- Tabs, tools, forms -------------------------------------------------- */
 
@@ -841,8 +732,8 @@
   color: var(--cw-alias-accent);
   font-size: 11px;
   line-height: 18px;
-
-  corner-shape: round;}
+  corner-shape: round;
+}
 .pw-tabs-right {
   margin-left: auto;
 }
@@ -906,10 +797,6 @@
 /* ---- Search: one question, answered from every Space --------------------------- */
 
 /* Near the top of the page, as a palette is, and not over the middle of what is being read. */
-.pw-palette-overlay {
-  align-items: flex-start;
-  padding-top: 12vh;
-}
 /* The question is written bare: the box around it is the palette's own. */
 .pw-kbd {
   flex: none;
@@ -925,11 +812,6 @@
   margin-left: auto;
 }
 /* The words looked for, in the title where they are. */
-@container platform-surface (max-width: 760px) {
-  .pw-palette-overlay {
-    padding-top: 8px;
-  }
-}
 .pw-card-block {
   margin-bottom: 14px;
   padding: 16px 20px;
@@ -1052,8 +934,8 @@
   left: 50%;
   transform: translateX(-50%);
   box-shadow: var(--cw-elevation-overlay);
-
-  border: 0;}
+  border: 0;
+}
 .pw-chat-say {
   flex-wrap: wrap;
   align-items: center;
@@ -1193,9 +1075,6 @@
   gap: 8px;
   font-size: 12px;
 }
-.pw-work-card-top .pw-chip {
-  margin-left: auto;
-}
 .pw-work-card-top {
   justify-content: flex-start;
 }
@@ -1233,8 +1112,7 @@
 }
 @container platform-surface (max-width: 760px) {
   .pw-row-key,
-.pw-row-time,
-.pw-row .pw-chip {
+.pw-row-time {
     display: none;
   }
 }
@@ -1447,9 +1325,6 @@
   .pw-board {
     grid-auto-columns: 84%;
     padding: 12px;
-  }
-  .pw-head-right :global(.pw-btn) {
-    padding: 0 10px;
   }
   .pw-page-chat {
     padding: 0 12px;

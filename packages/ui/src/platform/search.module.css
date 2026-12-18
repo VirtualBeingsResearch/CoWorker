@@ -6,12 +6,11 @@
   width: min(560px, 100%);
   max-height: 68vh;
   overflow: hidden;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border: 0;
   border-radius: var(--cw-radius-lg);
   background: var(--cw-alias-overlay);
   box-shadow: var(--cw-elevation-overlay);
-
-  border: 0;}
+}
 
 .pw-palette-ask {
   display: flex;
@@ -32,12 +31,6 @@
   font: inherit;
   font-size: 15px;
   outline: none;
-}
-
-.pw-palette-mark {
-  display: inline-flex;
-  flex: none;
-  color: var(--cw-alias-muted);
 }
 
 .pw-palette-body {
@@ -95,18 +88,6 @@
   flex-wrap: wrap;
   gap: 6px;
   margin: 8px 0;
-}
-
-.pw-upload {
-  position: relative;
-  overflow: hidden;
-}
-
-.pw-upload input[type='file'] {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
 }
 
 .pw-table {

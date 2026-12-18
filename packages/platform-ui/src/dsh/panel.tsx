@@ -21,6 +21,7 @@ import { I18nProvider } from '@coworker/ui/i18n'
 import { localeOf, translatorOf, trIn, type Locale } from '../strings.js'
 import type { HostCapabilities, MeView } from '../types.js'
 import { PlatformInterface } from '../index.js'
+import shellCss from '../shell.module.css'
 import { Failure } from '@coworker/ui/platform'
 import { Skeleton } from '@coworker/ui/primitives'
 
@@ -165,7 +166,7 @@ export function DshPlatform({
   }, [client, accounts, attempt])
 
   const content = opened ? (
-    <div className="pw-slot">
+    <div className={shellCss.slot}>
       <PlatformInterface
         client={client}
         accounts={accounts}
@@ -184,8 +185,8 @@ export function DshPlatform({
       />
     </div>
   ) : (
-    <div className="pw-slot">
-      <div className="pw" data-pw-mode="desktop">
+    <div className={shellCss.slot}>
+      <div className={shellCss.surface} data-pw-mode="desktop">
         {failure ? (
           <Failure
             failure={failure}
@@ -211,7 +212,7 @@ export function DshPlatform({
         ) : (
           <Skeleton rows={5} />
         )}
-        <span className="pw-visually-hidden" role="status">
+        <span className={shellCss['visually-hidden']} role="status">
           {trIn(activeLocale, 'platform.ui.start.opening')}
         </span>
       </div>

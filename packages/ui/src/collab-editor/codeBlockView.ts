@@ -127,7 +127,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         meta.append(languageBox, filename)
         const copy = document.createElement('button')
         copy.type = 'button'
-        copy.className = 'pw-btn pw-btn-sm pw-code-copy'
+        copy.className = 'pw-code-copy'
         copy.dataset['pwCodeCopy'] = ''
         copy.title = options.labels.copy
         copy.setAttribute('aria-label', options.labels.copy)

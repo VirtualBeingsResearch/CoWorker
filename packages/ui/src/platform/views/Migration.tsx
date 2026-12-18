@@ -18,7 +18,7 @@ import { safeHref } from '../models.js'
 import { PlatformFailure } from '../failure.js'
 import { useTr } from '../../i18n.js'
 
-import { Avatar, Button, Tag, Skeleton } from '../../primitives/index.js'
+import { Avatar, Button, FileInput, Tag, Skeleton } from '../../primitives/index.js'
 import { StepFlow, StepItem } from '../../patterns/index.js'
 import { Failure } from '../ui/controls.js'
 import { Copy, Move as MoveMark, Upload } from '../../icons/index.js'
@@ -325,20 +325,22 @@ function MoveIn() {
       {stage === 'pick' && (
         <>
           <Markdown text={tr('platform.ui.migration.inExplain')} bare />
-          <label className={pwClass('pw-btn pw-btn-primary')}>
-            <Upload /> {tr('platform.ui.migration.pick')}
-            <input
-              type="file"
-              accept=".zst,.tar,application/x-tar+zstd,application/octet-stream"
-              aria-label={tr('platform.ui.migration.pick')}
-              data-pw-import-file
-              disabled={busy}
-              onChange={(event) => {
-                read(event.target.files?.[0])
-                event.target.value = ''
-              }}
-            />
-          </label>
+          <FileInput
+            buttonVariant="primary"
+            browseLabel={
+              <>
+                <Upload /> {tr('platform.ui.migration.pick')}
+              </>
+            }
+            accept=".zst,.tar,application/x-tar+zstd,application/octet-stream"
+            aria-label={tr('platform.ui.migration.pick')}
+            data-pw-import-file
+            disabled={busy}
+            onChange={(event) => {
+              read(event.target.files?.[0])
+              event.target.value = ''
+            }}
+          />
         </>
       )}
       {status && stage !== 'pick' && (

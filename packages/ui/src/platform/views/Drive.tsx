@@ -12,7 +12,7 @@ import { formatBytes, agoOf } from '../models.js'
 import { useTr, type Translate } from '../../i18n.js'
 
 import type { DriveNodeView, ProjectionView } from '../types.js'
-import { Button, EmptyState, Skeleton } from '../../primitives/index.js'
+import { Button, EmptyState, FileInput, Skeleton } from '../../primitives/index.js'
 import { Failure } from '../ui/controls.js'
 import { Download, File, Folder, Upload } from '../../icons/index.js'
 import { HostMark, PageHead } from '../ui/shell.js'
@@ -134,20 +134,24 @@ export function Drive({ spaceId, nodeId }: { spaceId: string; nodeId?: string })
             </span>
             {can('drive.update') && (
               <>
-                <label className={pwClass('pw-btn pw-btn-primary pw-btn-sm pw-upload')}>
-                  <Upload /> {tr('platform.ui.drive.upload')}
-                  <input
-                    type="file"
-                    multiple
-                    aria-label={tr('platform.ui.drive.upload')}
-                    disabled={busy}
-                    data-pw-upload
-                    onChange={(event) => {
-                      put(event.target.files)
-                      event.target.value = ''
-                    }}
-                  />
-                </label>
+                <FileInput
+                  buttonVariant="primary"
+                  buttonSize="sm"
+                  browseLabel={
+                    <>
+                      <Upload /> {tr('platform.ui.drive.upload')}
+                    </>
+                  }
+                  multiple
+                  aria-label={tr('platform.ui.drive.upload')}
+                  disabled={busy}
+                  data-pw-upload
+                  showName={false}
+                  onChange={(event) => {
+                    put(event.target.files)
+                    event.target.value = ''
+                  }}
+                />
               </>
             )}
           </>

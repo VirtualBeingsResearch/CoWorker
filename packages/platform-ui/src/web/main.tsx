@@ -10,6 +10,7 @@
 import '@coworker/ui/theme/base.css'
 import '@coworker/ui/theme/web.css'
 import './page.css'
+import shellCss from '../shell.module.css'
 import { useMemo, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { installInputModality } from '@coworker/ui/input-modality'
@@ -68,7 +69,7 @@ function Providers({ children }: { children: ReactNode }) {
 const said = (text: string): void => {
   root.render(
     <Providers>
-      <p className="pw pw-waiting">{text}</p>
+      <p className={shellCss.waiting}>{text}</p>
     </Providers>,
   )
 }

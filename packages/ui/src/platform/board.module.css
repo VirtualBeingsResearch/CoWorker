@@ -19,8 +19,8 @@
   height: 8px;
   border-radius: 50%;
   background: var(--cw-alias-muted);
-
-  corner-shape: round;}
+  corner-shape: round;
+}
 
 .pw-priority-p0 {
   background: var(--cw-alias-danger);

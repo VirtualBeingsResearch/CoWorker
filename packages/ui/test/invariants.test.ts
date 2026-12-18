@@ -332,6 +332,36 @@ it('enforces page and component styles and uses each exception exactly once', ()
   expect({ unexpected, unused }).toEqual({ unexpected: [], unused: [] })
 })
 
+it('does not hide conflicting CSS declarations behind duplicates', () => {
+  const offenders: string[] = []
+  for (const file of [...componentCss, ...editorCss, ...pluginModules, ...platformCss]) {
+    for (const block of blocks(read(file))) {
+      const seen = new Map<string, string>()
+      for (const [property, value] of block.declarations) {
+        if (seen.has(property))
+          offenders.push(`${file} > ${block.head} > ${property}: ${seen.get(property)} -> ${value}`)
+        else seen.set(property, value)
+      }
+    }
+  }
+  expect(offenders).toEqual([])
+})
+
+it('resolves every platform CSS custom property before use', () => {
+  const sources = guardedCss.map(read)
+  const defined = new Set(
+    sources.flatMap((source) =>
+      [...source.matchAll(/(--pw-[\w-]+)\s*:/g)].map((match) => match[1] ?? ''),
+    ),
+  )
+  const referenced = new Set(
+    sources.flatMap((source) =>
+      [...source.matchAll(/var\(\s*(--pw-[\w-]+)/g)].map((match) => match[1] ?? ''),
+    ),
+  )
+  expect([...referenced].filter((name) => !defined.has(name))).toEqual([])
+})
+
 it('allows tokenized declarations, gated hover, and a compound radius', () => {
   expect(
     violations(
