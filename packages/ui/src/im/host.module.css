@@ -1,5 +1,5 @@
 :where(.scope) {
-  :global(.cwim) {
+  .cwim {
     box-sizing: border-box;
     block-size: 100%;
     min-inline-size: 0;
@@ -9,12 +9,12 @@
     font-size: 14px;
     line-height: 22px;
   }
-  :global(.cwim) *,
-  :global(.cwim) *::before,
-  :global(.cwim) *::after {
+  .cwim *,
+  .cwim *::before,
+  .cwim *::after {
     box-sizing: inherit;
   }
-  :global(.cwim-page) {
+  .cwim-page {
     display: grid;
     align-content: start;
     gap: 16px;
@@ -22,26 +22,26 @@
     margin-inline: auto;
     padding: 18px clamp(12px, 4%, 32px) 28px;
   }
-  :global(.cwim) h1,
-  :global(.cwim) h2,
-  :global(.cwim) h3,
-  :global(.cwim) p,
-  :global(.cwim) dl,
-  :global(.cwim) dd {
+  .cwim h1,
+  .cwim h2,
+  .cwim h3,
+  .cwim p,
+  .cwim dl,
+  .cwim dd {
     margin: 0;
   }
-  :global(.cwim) h1 {
+  .cwim h1 {
     font-size: 20px;
     line-height: 28px;
     font-weight: 500;
   }
-  :global(.cwim) h2,
-  :global(.cwim) h3 {
+  .cwim h2,
+  .cwim h3 {
     font-size: 14px;
     line-height: 22px;
     font-weight: 500;
   }
-  :global(.cwim-topbar) {
+  .cwim-topbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -50,10 +50,10 @@
     min-block-size: 36px;
     padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
   }
-  :global(.cwim-muted) {
+  .cwim-muted {
     color: var(--cw-alias-muted);
   }
-  :global(.cwim-visually-hidden) {
+  .cwim-visually-hidden {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -61,18 +61,18 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  :global(.cwim-error) {
+  .cwim-error {
     color: var(--cw-alias-danger);
   }
-  :global(.cwim) :focus-visible {
+  .cwim :focus-visible {
     outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: 1px;
   }
-  :global(.cwim-timeline) {
+  .cwim-timeline {
     display: grid;
     gap: 6px;
   }
-  :global(.cwim-message-log) {
+  .cwim-message-log {
     min-block-size: 76px;
     max-block-size: clamp(160px, 40vh, 430px);
     overflow: auto;
@@ -82,14 +82,14 @@
     corner-shape: var(--cw-corner-shape);
     padding: 10px;
   }
-  :global(.cwim-message-log) > ol {
+  .cwim-message-log > ol {
     display: grid;
     gap: 12px;
     margin: 0;
     padding: 0;
     list-style: none;
   }
-  :global(.cwim-message) {
+  .cwim-message {
     display: grid;
     gap: 3px;
     justify-items: start;
@@ -97,11 +97,11 @@
     min-inline-size: 0;
     max-inline-size: min(100%, 38rem);
   }
-  :global(.cwim-outbound) {
+  .cwim-outbound {
     justify-items: end;
     justify-self: end;
   }
-  :global(.cwim-message-byline) {
+  .cwim-message-byline {
     display: flex;
     flex-wrap: wrap;
     gap: 0 8px;
@@ -109,7 +109,7 @@
     font-size: 0.83em;
     overflow-wrap: anywhere;
   }
-  :global(.cwim-bubble) {
+  .cwim-bubble {
     min-inline-size: 0;
     max-inline-size: 100%;
     padding: 6px 9px;
@@ -119,21 +119,21 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  :global(.cwim-outbound) :global(.cwim-bubble) {
+  .cwim-outbound .cwim-bubble {
     background: var(--dsw-alias-state-business-tertiary);
   }
-  :global(.cwim-message-status) {
+  .cwim-message-status {
     color: var(--cw-alias-muted);
     font-size: 0.82em;
   }
-  :global(.cwim-status-failed) {
+  .cwim-status-failed {
     color: var(--cw-alias-danger);
   }
-  :global(.cwim-compose) {
+  .cwim-compose {
     display: grid;
     gap: 8px;
   }
-  :global(.cwim-composer-surface) {
+  .cwim-composer-surface {
     display: grid;
     gap: 4px;
     min-inline-size: 0;
@@ -144,67 +144,67 @@
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-panel);
   }
-  :global(.cwim) :global(.cwim-composer-surface) [data-cw-inline-editor-wrap] {
+  .cwim .cwim-composer-surface [data-cw-inline-editor-wrap] {
     padding: 8px;
   }
-  :global(.cwim) :global(.cwim-composer-surface) [data-cw-inline-editor] {
+  .cwim .cwim-composer-surface [data-cw-inline-editor] {
     max-block-size: min(25vh, 10rem);
     min-block-size: 28px;
   }
-  :global(.cwim) :global(.cwim-composer-surface) [data-cw-inline-editor]:focus-visible {
+  .cwim .cwim-composer-surface [data-cw-inline-editor]:focus-visible {
     outline: none;
   }
-  :global(.cwim-composer-surface):has([data-cw-inline-editor]:focus-visible:not([data-cw-automatic-focus])) {
+  .cwim-composer-surface:has([data-cw-inline-editor]:focus-visible:not([data-cw-automatic-focus])) {
     outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: 1px;
   }
-  :global(.cwim-composer-surface):has([data-cw-inline-editor][aria-invalid='true']) {
+  .cwim-composer-surface:has([data-cw-inline-editor][aria-invalid='true']) {
     border-color: var(--cw-alias-danger);
   }
-  :global(.cwim-composer-actions) {
+  .cwim-composer-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
   }
-  :global(.cwim-dm-compose) :global(.cwim-composer-actions) > [data-cw-variant='primary'] {
+  .cwim-dm-compose .cwim-composer-actions > [data-cw-variant='primary'] {
     margin-inline-start: auto;
   }
-  :global(.cwim-composer-hint) {
+  .cwim-composer-hint {
     font-size: 12px;
     line-height: 18px;
     overflow-wrap: anywhere;
   }
-  :global(.cwim-timeline-empty) {
+  .cwim-timeline-empty {
     display: grid;
     place-content: center;
     min-block-size: 100%;
     padding: 12px;
     text-align: center;
   }
-  :global(.cwim-compose-footer) {
+  .cwim-compose-footer {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 12px;
   }
-  :global(.cwim-compose-footer) p {
+  .cwim-compose-footer p {
     flex: 1 1 15rem;
     font-size: 0.86em;
   }
-  :global(.cwim-files) {
+  .cwim-files {
     list-style: none;
     padding: 0;
     display: grid;
     gap: 6px;
   }
-  :global(.cwim-files) li {
+  .cwim-files li {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
     overflow-wrap: anywhere;
   }
-  :global(.cwim-files) a {
+  .cwim-files a {
     color: var(--dsw-alias-state-business-primary);
   }
 }

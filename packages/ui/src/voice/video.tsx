@@ -1,4 +1,5 @@
 import { Button } from '../primitives/index.js'
+import { voiceClass } from './classes.js'
 import { useEffect, useRef, useState } from 'react'
 
 export function VideoTrack({
@@ -67,7 +68,7 @@ export function VideoTrack({
   }
 
   return (
-    <figure className="cwim-voice-video">
+    <figure className={voiceClass('cwim-voice-video')}>
       <video ref={video} autoPlay playsInline muted controls aria-label={label} />
       <figcaption>
         <span>{label}</span>
@@ -78,7 +79,7 @@ export function VideoTrack({
         )}
       </figcaption>
       {failed && (
-        <p className="cwim-voice-error" role="status">
+        <p className={voiceClass('cwim-voice-error')} role="status">
           {t('voice.pipFailed')}
         </p>
       )}

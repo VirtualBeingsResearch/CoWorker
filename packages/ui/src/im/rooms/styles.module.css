@@ -1,3 +1,17 @@
+/*
+ * Local hook classes for the shared IM layout classes that rooms rules select
+ * through. The layout modules own their styles; the class names themselves are
+ * resolved together by roomClass().
+ */
+.cwim-muted {}
+.cwim-files {}
+.cwi-info-scroll {}
+.cwi-info-footer {}
+.cwi-main-scroll {}
+.cwi-chat-header {}
+.cwi-chat-actions {}
+.cwi-main {}
+
 :where(.scope) {
   .cwr {
     padding: 16px;
@@ -63,7 +77,7 @@
     background: var(--cw-alias-selected);
     font-weight: 500;
   }
-  .cwr-room-title :global(.cwim-muted),
+  .cwr-room-title .cwim-muted,
   .cwr-room-identity {
     font-size: 0.9em;
   }
@@ -135,7 +149,7 @@
     flex: 1 1 10ch;
     min-inline-size: 0;
   }
-  .cwr-space-room-heading > :global(.cwim-muted) {
+  .cwr-space-room-heading > .cwim-muted {
     font-size: 0.9em;
   }
   .cwr-card,
@@ -398,7 +412,7 @@
     white-space: nowrap;
   }
   .cwr-group-message > form,
-  .cwr-group-message > :global(.cwim-files) {
+  .cwr-group-message > .cwim-files {
     max-inline-size: 100%;
   }
   .cwr-msg-files {
@@ -816,10 +830,10 @@
     }
   }
 }
-  :global(.cwi-info-scroll) > .cwr-stack {
+  .cwi-info-scroll > .cwr-stack {
     margin-inline-end: 4px;
   }
-  :global(.cwi-info-footer) .cwr-danger[data-cw-button] {
+  .cwi-info-footer .cwr-danger[data-cw-button] {
     justify-content: start;
     gap: 10px;
     min-block-size: 40px;
@@ -831,17 +845,17 @@
     line-height: 22px;
   }
   @media (hover: hover) {
-    :global(.cwi-info-footer) .cwr-danger[data-cw-button]:hover {
+    .cwi-info-footer .cwr-danger[data-cw-button]:hover {
       background: color-mix(in srgb, var(--cw-alias-danger) 8%, transparent);
     }
 }
-  :global(.cwi-main-scroll) > .cwr[hidden] {
+  .cwi-main-scroll > .cwr[hidden] {
     display: none;
   }
-  :global(.cwi-main-scroll) > .cwr {
+  .cwi-main-scroll > .cwr {
     padding: 14px clamp(12px, 3%, 24px) 18px;
   }
-  :global(.cwi-main-scroll)
+  .cwi-main-scroll
     > .cwr-chat-frame:not([hidden]):has(.cwr-chat-slot:not([hidden])) {
     display: flex;
     flex-direction: column;
@@ -904,19 +918,19 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  :global(.cwi-main-scroll)
+  .cwi-main-scroll
     > .cwr
     > .cwr-stack
-    > header:not(:global(.cwi-chat-header))
+    > header:not(.cwi-chat-header)
     h3 {
     font-size: 1.16em;
   }
   @container cow-im-main (max-width: 480px) {
-    .cwr-chat-header :global(.cwi-chat-actions) {
+    .cwr-chat-header .cwi-chat-actions {
       flex: 0 1 100%;
     }
 }
-  :global(.cwi-main) {
+  .cwi-main {
   container: cow-im-main / inline-size;
 }
 

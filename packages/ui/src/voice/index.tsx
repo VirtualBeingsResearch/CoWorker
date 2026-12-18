@@ -1,4 +1,5 @@
 import voiceCss from './styles.module.css'
+import { voiceClass } from './classes.js'
 export const voiceScope = voiceCss.scope
 import { Button } from '../primitives/index.js'
 import { CallBar, ParticipantGrid } from '../patterns/index.js'
@@ -197,7 +198,7 @@ function VoiceRoomPanel({
 
   return (
     <section
-      className="cwim-voice"
+      className={voiceClass('cwim-voice')}
       aria-labelledby={title}
       data-call-active={call ? 'true' : 'false'}
       data-text-open={textOverlay && !textOverlay.hidden ? 'true' : undefined}
@@ -205,7 +206,7 @@ function VoiceRoomPanel({
       data-cw-voice-placement={placement}
     >
       {!call && (
-        <div className="cwim-voice-emblem" aria-hidden="true">
+        <div className={voiceClass('cwim-voice-emblem')} aria-hidden="true">
           <svg viewBox="0 0 48 48" fill="none">
             <path
               d="M9 25v-3a15 15 0 0 1 30 0v3M9 24H7a3 3 0 0 0-3 3v7a3 3 0 0 0 3 3h6V24H9Zm30 0h2a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6V24h4Z"
@@ -222,20 +223,23 @@ function VoiceRoomPanel({
           </svg>
         </div>
       )}
-      <header className="cwim-voice-header">
-        <div className="cwim-voice-heading">
-          <div className="cwim-voice-title">
+      <header className={voiceClass('cwim-voice-header')}>
+        <div className={voiceClass('cwim-voice-heading')}>
+          <div className={voiceClass('cwim-voice-title')}>
             <h3 id={title}>{t('voice.title')}</h3>
             {call && <CallStatus call={call} t={t} />}
           </div>
           {!call && (
-            <p id={joinHint} className="cwim-voice-muted">
+            <p id={joinHint} className={voiceClass('cwim-voice-muted')}>
               {t(joinGuide)}
             </p>
           )}
         </div>
         {!call && supported && !joinDisabled && (
-          <ul className="cwim-voice-prejoin-media" aria-label={t('voice.preJoinMedia')}>
+          <ul
+            className={voiceClass('cwim-voice-prejoin-media')}
+            aria-label={t('voice.preJoinMedia')}
+          >
             <li>
               <span>{t('voice.deviceMicrophone')}</span>
               <span>{t('voice.mediaOff')}</span>
@@ -250,7 +254,7 @@ function VoiceRoomPanel({
             </li>
           </ul>
         )}
-        <div className="cwim-voice-actions">
+        <div className={voiceClass('cwim-voice-actions')}>
           <Button
             size="sm"
             variant={call ? 'danger' : 'primary'}
@@ -269,21 +273,21 @@ function VoiceRoomPanel({
             </Button>
           )}
         </div>
-        <details className="cwim-voice-info">
+        <details className={voiceClass('cwim-voice-info')}>
           <summary>{t('voice.connectionInfo')}</summary>
           <p>{t('voice.meshHelp', { count: String(MAX_PARTICIPANTS) })}</p>
         </details>
       </header>
-      {membershipNotice && <p className="cwim-voice-muted">{membershipNotice}</p>}
+      {membershipNotice && <p className={voiceClass('cwim-voice-muted')}>{membershipNotice}</p>}
       {callError && (
-        <p className="cwim-voice-error" role="alert">
+        <p className={voiceClass('cwim-voice-error')} role="alert">
           {t(`voice.${callError}`)}
         </p>
       )}
       {call && !call.joining && (
         <>
           {canSpeak && call.canSpeak ? (
-            <div className="cwim-voice-controls">
+            <div className={voiceClass('cwim-voice-controls')}>
               {mediaKinds.map((kind) => (
                 <CaptureButton
                   key={kind}
@@ -295,7 +299,7 @@ function VoiceRoomPanel({
               ))}
             </div>
           ) : (
-            <p className="cwim-voice-muted">{t('voice.listenOnly')}</p>
+            <p className={voiceClass('cwim-voice-muted')}>{t('voice.listenOnly')}</p>
           )}
           <VoiceDevices
             canSpeak={canSpeak && call.canSpeak}
@@ -312,13 +316,13 @@ function VoiceRoomPanel({
             t={t}
           />
           {canSpeak && inputFailed && (
-            <p className="cwim-voice-error" role="status">
+            <p className={voiceClass('cwim-voice-error')} role="status">
               {t('voice.deviceInputFailed')}
             </p>
           )}
           {outputFailed && (
-            <div className="cwim-voice-controls">
-              <p className="cwim-voice-error" role="status">
+            <div className={voiceClass('cwim-voice-controls')}>
+              <p className={voiceClass('cwim-voice-error')} role="status">
                 {t('voice.deviceOutputFailed')}
               </p>
               <Button aria-disabled={choosing} onClick={() => void chooseDevice('audiooutput', '')}>
@@ -326,10 +330,15 @@ function VoiceRoomPanel({
               </Button>
             </div>
           )}
-          {!call.peers.length && <p className="cwim-voice-muted">{t('voice.empty')}</p>}
-          <div className="cwim-voice-stage">
-            <ParticipantGrid label={t('voice.roster')} className="cwim-voice-participants">
-              <li className="cwim-voice-tile">
+          {!call.peers.length && (
+            <p className={voiceClass('cwim-voice-muted')}>{t('voice.empty')}</p>
+          )}
+          <div className={voiceClass('cwim-voice-stage')}>
+            <ParticipantGrid
+              label={t('voice.roster')}
+              className={voiceClass('cwim-voice-participants')}
+            >
+              <li className={voiceClass('cwim-voice-tile')}>
                 <ParticipantStatus
                   name={t('voice.you')}
                   state={canSpeak && call.canSpeak ? undefined : t('voice.listenOnly')}
@@ -365,7 +374,7 @@ function VoiceRoomPanel({
 
 function CallStatus({ call, t }: { call: CallSnapshot; t: Translate }) {
   return (
-    <span role="status" className="cwim-voice-state" data-joined={!call.joining}>
+    <span role="status" className={voiceClass('cwim-voice-state')} data-joined={!call.joining}>
       {t(call.joining ? 'voice.joining' : 'voice.joined')}
     </span>
   )
@@ -396,14 +405,14 @@ export function VoiceCallBar({
       roomLabel={t('conversations.activeCall')}
       roomTitle={roomTitle}
       onOpenRoom={openRoom}
-      className="cwim-voice-call-bar"
-      roomClassName="cwim-voice-call-room"
-      rowClassName="cwim-voice-call-row"
-      controlsClassName="cwim-voice-call-controls"
-      errorClassName="cwim-voice-error"
+      className={voiceClass('cwim-voice-call-bar')}
+      roomClassName={voiceClass('cwim-voice-call-room')}
+      rowClassName={voiceClass('cwim-voice-call-row')}
+      controlsClassName={voiceClass('cwim-voice-call-controls')}
+      errorClassName={voiceClass('cwim-voice-error')}
       status={<CallStatus call={call} t={t} />}
       meta={
-        <span className="cwim-visually-hidden">
+        <span className={voiceClass('cwim-visually-hidden')}>
           {t('voice.participantCount', {
             count: String(call.peers.length + 1),
             limit: String(MAX_PARTICIPANTS),
@@ -428,13 +437,13 @@ export function VoiceCallBar({
           <Button
             variant="danger"
             size="sm"
-            className="cwim-voice-call-leave"
+            className={voiceClass('cwim-voice-call-leave')}
             aria-label={t('voice.leave')}
             onClick={() => sessions.leave(session)}
           >
             <HangUp />
           </Button>
-          <span className="cwim-voice-call-signal" aria-hidden="true">
+          <span className={voiceClass('cwim-voice-call-signal')} aria-hidden="true">
             <Signal />
           </span>
         </>
@@ -489,23 +498,28 @@ export function VoiceRoomRoster({
     }),
   ]
   return (
-    <div className="cwim-voice-row-roster" aria-label={t('voice.roster')}>
-      <span className="cwim-voice-row-wave" aria-hidden="true">
+    <div className={voiceClass('cwim-voice-row-roster')} aria-label={t('voice.roster')}>
+      <span className={voiceClass('cwim-voice-row-wave')} aria-hidden="true">
         <Wave />
       </span>
-      <ul className="cwim-voice-row-chips">
+      <ul className={voiceClass('cwim-voice-row-chips')}>
         {roster.map(({ key, name, initial: glyph }) => (
-          <li key={key} className="cwim-voice-row-chip" title={name} aria-hidden="true">
+          <li
+            key={key}
+            className={voiceClass('cwim-voice-row-chip')}
+            title={name}
+            aria-hidden="true"
+          >
             {glyph}
           </li>
         ))}
       </ul>
-      <span className="cwim-voice-row-state">{t('voice.joined')}</span>
-      <span className="cwim-voice-row-icons" aria-hidden="true">
+      <span className={voiceClass('cwim-voice-row-state')}>{t('voice.joined')}</span>
+      <span className={voiceClass('cwim-voice-row-icons')} aria-hidden="true">
         {roster.some(({ muted }) => muted) ? <MicOff /> : <Mic />}
         <Wave />
       </span>
-      <ul className="cwim-visually-hidden">
+      <ul className={voiceClass('cwim-visually-hidden')}>
         {roster.map(({ key, name, muted, state }) => (
           <li key={key}>
             {name}
@@ -534,11 +548,11 @@ function ParticipantStatus({
   t: Translate
 }) {
   return (
-    <div className="cwim-voice-participant">
-      <bdi className="cwim-voice-participant-name" title={name}>
+    <div className={voiceClass('cwim-voice-participant')}>
+      <bdi className={voiceClass('cwim-voice-participant-name')} title={name}>
         {name}
       </bdi>
-      <div className="cwim-voice-participant-state">
+      <div className={voiceClass('cwim-voice-participant-state')}>
         {state && <span>{state}</span>}
         <span>{t(muted ? 'voice.muted' : 'voice.microphoneLive')}</span>
         {camera && <span>{t('voice.cameraLive')}</span>}
@@ -609,7 +623,7 @@ function CaptureButton({
     )
     return (
       <Button
-        className="cwim-voice-toggle cwim-voice-toggle-compact"
+        className={voiceClass('cwim-voice-toggle cwim-voice-toggle-compact')}
         size={size}
         onClick={() => {
           if (!disabled) toggle()
@@ -626,7 +640,7 @@ function CaptureButton({
   }
   return (
     <Button
-      className="cwim-voice-toggle"
+      className={voiceClass('cwim-voice-toggle')}
       size={size}
       onClick={() => {
         if (!disabled) toggle()
@@ -637,7 +651,7 @@ function CaptureButton({
       aria-disabled={disabled || undefined}
     >
       {t(captureLabels[kind])}
-      <span className="cwim-voice-toggle-state" aria-hidden="true">
+      <span className={voiceClass('cwim-voice-toggle-state')} aria-hidden="true">
         {stateText}
       </span>
     </Button>
@@ -655,7 +669,7 @@ function PeerTile({
 }) {
   const { presence, state, streams } = peer
   return (
-    <li className="cwim-voice-tile">
+    <li className={voiceClass('cwim-voice-tile')}>
       <ParticipantStatus
         name={memberKey(presence.node_id, presence.actor_id)}
         state={t(`voice.${state}`)}

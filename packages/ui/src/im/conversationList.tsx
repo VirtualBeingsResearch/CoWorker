@@ -1,4 +1,5 @@
 import { Button, EmptyState, LoadingState, SearchField } from '../primitives/index.js'
+import { roomClass } from './rooms/classes.js'
 import { MasterDetailPane } from '../patterns/index.js'
 import { useId, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { ConversationRowControls, type ConversationActions } from './conversationActions.js'
@@ -41,19 +42,19 @@ const kindSymbols = { group: '◉', channel: '#', voice: '♪', space: '▦' } a
 export function ConversationAvatar({ kind, title }: Pick<ConversationRow, 'kind' | 'title'>) {
   if (kind === 'group')
     return (
-      <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
+      <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
         <Topic />
       </span>
     )
   if (kind === 'channel')
     return (
-      <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
+      <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
         📢
       </span>
     )
   if (kind === 'voice')
     return (
-      <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
+      <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
         <Speaker />
       </span>
     )
@@ -63,7 +64,7 @@ export function ConversationAvatar({ kind, title }: Pick<ConversationRow, 'kind'
     : kindSymbols.space
   return (
     <span
-      className={`cwi-avatar cwi-avatar-${privateChat ? 'direct' : 'space'}`}
+      className={roomClass(`cwi-avatar cwi-avatar-${privateChat ? 'direct' : 'space'}`)}
       aria-hidden="true"
     >
       {symbol}
@@ -169,17 +170,17 @@ export function ConversationList({
     return (
       <button
         type="button"
-        className="cwi-feature-row"
+        className={roomClass('cwi-feature-row')}
         aria-current={pane === entry ? 'page' : undefined}
         onClick={() => setPane(entry)}
       >
-        <span className="cwi-feature-icon" aria-hidden="true">
+        <span className={roomClass('cwi-feature-icon')} aria-hidden="true">
           {icon}
         </span>
-        <span className="cwi-feature-label">{t(paneLabels[entry])}</span>
+        <span className={roomClass('cwi-feature-label')}>{t(paneLabels[entry])}</span>
         {badge ? (
           <span
-            className="cwi-count-badge"
+            className={roomClass('cwi-count-badge')}
             aria-label={t('workbench.commands.reviewCount', { count: badge })}
           >
             {badge}
@@ -239,7 +240,7 @@ export function ConversationList({
               type="button"
               variant="ghost"
               size="sm"
-              className="cwi-space-toggle"
+              className={roomClass('cwi-space-toggle')}
               data-current-child={
                 (!pane && !isExpanded && spaceChildren?.some((child) => child.key === selected)) ||
                 undefined
@@ -262,7 +263,11 @@ export function ConversationList({
         }
         nested={
           hasChildren ? (
-            <ul className="cwi-list cwi-space-children" id={nestedId} hidden={!isExpanded}>
+            <ul
+              className={roomClass('cwi-list cwi-space-children')}
+              id={nestedId}
+              hidden={!isExpanded}
+            >
               {isExpanded &&
                 spaceChildSections.map(({ key, kinds }) => {
                   const groupRows = (spaceChildren ?? []).filter((child) =>
@@ -271,21 +276,21 @@ export function ConversationList({
                   if (!groupRows.length) return null
                   const sectionId = `${nestedId}-${key}`
                   return (
-                    <li key={key} className="cwi-space-section">
-                      <div className="cwi-section-head" id={sectionId}>
-                        <span className="cwi-section-title">
+                    <li key={key} className={roomClass('cwi-space-section')}>
+                      <div className={roomClass('cwi-section-head')} id={sectionId}>
+                        <span className={roomClass('cwi-section-title')}>
                           {t(`conversations.sections.${key}`)}
                         </span>
                         <button
                           type="button"
-                          className="cwi-section-add"
+                          className={roomClass('cwi-section-add')}
                           aria-label={t('rooms.create')}
                           onClick={() => setPane('create')}
                         >
                           <Plus />
                         </button>
                       </div>
-                      <ul className="cwi-list" aria-labelledby={sectionId}>
+                      <ul className={roomClass('cwi-list')} aria-labelledby={sectionId}>
                         {groupRows.map((child) => renderRow(child))}
                       </ul>
                     </li>
@@ -298,7 +303,7 @@ export function ConversationList({
         }
       >
         <button
-          className="cwi-row-button"
+          className={roomClass('cwi-row-button')}
           data-kind={row.kind}
           data-plain={plainRoom || undefined}
           data-space-card={row.kind === 'space' || undefined}
@@ -308,24 +313,28 @@ export function ConversationList({
           onClick={() => select(row.key)}
         >
           <ConversationAvatar {...row} />
-          <span className="cwi-row-body">
-            <span className="cwi-row-title">
-              <bdi className="cwi-ellipsize" title={`${row.title} · ${metadata}`}>
+          <span className={roomClass('cwi-row-body')}>
+            <span className={roomClass('cwi-row-title')}>
+              <bdi className={roomClass('cwi-ellipsize')} title={`${row.title} · ${metadata}`}>
                 {row.title}
               </bdi>
               {row.pinned && (
-                <span className="cwi-pin-mark" aria-hidden="true" title={t('conversations.pinned')}>
+                <span
+                  className={roomClass('cwi-pin-mark')}
+                  aria-hidden="true"
+                  title={t('conversations.pinned')}
+                >
                   ◆
                 </span>
               )}
               {time && !plainRoom && (
-                <time className="cwi-ellipsize" dateTime={time.toISOString()}>
+                <time className={roomClass('cwi-ellipsize')} dateTime={time.toISOString()}>
                   {(time.toDateString() === today ? format.time : format.date).format(time)}
                 </time>
               )}
               {row.unread && (
                 <span
-                  className={row.muted ? 'cwi-dot cwi-dot-muted' : 'cwi-dot'}
+                  className={roomClass(row.muted ? 'cwi-dot cwi-dot-muted' : 'cwi-dot')}
                   role="img"
                   aria-label={t('conversations.unread')}
                   title={t('conversations.unread')}
@@ -333,7 +342,7 @@ export function ConversationList({
               )}
               {childUnread && (
                 <span
-                  className="cwi-dot"
+                  className={roomClass('cwi-dot')}
                   role="img"
                   aria-label={t('conversations.childUnread')}
                   title={t('conversations.childUnread')}
@@ -341,7 +350,7 @@ export function ConversationList({
               )}
               {notices.length > 0 && (
                 <span
-                  className="cwi-notice-mark"
+                  className={roomClass('cwi-notice-mark')}
                   role="img"
                   aria-label={notices.join(' · ')}
                   title={notices.join(' · ')}
@@ -352,22 +361,31 @@ export function ConversationList({
             </span>
             {row.kind === 'space' ? (
               spaceSubtitle && (
-                <span className="cwi-space-host cwi-ellipsize">
+                <span className={roomClass('cwi-space-host cwi-ellipsize')}>
                   <bdi>{spaceSubtitle}</bdi>
                 </span>
               )
             ) : (
               <>
-                <span className="cwi-row-metadata">{metadata}</span>
+                <span className={roomClass('cwi-row-metadata')}>{metadata}</span>
                 {!plainRoom && (
-                  <span className="cwi-row-preview">
+                  <span className={roomClass('cwi-row-preview')}>
                     {row.kind === 'room-dm' && (
-                      <bdi className="cwi-preview-scope cwi-ellipsize" aria-hidden="true">
+                      <bdi
+                        className={roomClass('cwi-preview-scope cwi-ellipsize')}
+                        aria-hidden="true"
+                      >
                         {row.subtitle}
                       </bdi>
                     )}
-                    <span className="cwi-preview cwi-ellipsize" dir="auto" title={preview}>
-                      {row.state && <span className="cwi-row-state">{row.state} · </span>}
+                    <span
+                      className={roomClass('cwi-preview cwi-ellipsize')}
+                      dir="auto"
+                      title={preview}
+                    >
+                      {row.state && (
+                        <span className={roomClass('cwi-row-state')}>{row.state} · </span>
+                      )}
                       {row.preview}
                     </span>
                   </span>
@@ -384,23 +402,27 @@ export function ConversationList({
     if (!items.length) return null
     const heading = `${id}-${key}`
     return (
-      <section className="cwi-list-section" aria-labelledby={heading}>
+      <section className={roomClass('cwi-list-section')} aria-labelledby={heading}>
         <h2 id={heading}>{t(`conversations.sections.${key}`)}</h2>
-        <ul className="cwi-list">{items}</ul>
+        <ul className={roomClass('cwi-list')}>{items}</ul>
       </section>
     )
   }
 
   return (
-    <MasterDetailPane as="aside" className="cwi-list-pane" aria-label={t('conversations.title')}>
-      <header className="cwi-list-head">
-        <div className="cwi-list-title">
+    <MasterDetailPane
+      as="aside"
+      className={roomClass('cwi-list-pane')}
+      aria-label={t('conversations.title')}
+    >
+      <header className={roomClass('cwi-list-head')}>
+        <div className={roomClass('cwi-list-title')}>
           <h1 tabIndex={-1}>{t('conversations.title')}</h1>
-          <div className="cwi-title-actions">
+          <div className={roomClass('cwi-title-actions')}>
             <Button
               variant="outline"
               size="sm"
-              className="cwi-action"
+              className={roomClass('cwi-action')}
               onClick={onRefresh}
               disabled={refreshing}
             >
@@ -410,7 +432,7 @@ export function ConversationList({
         </div>
         <SearchField
           ref={searchRef}
-          className="cwi-search"
+          className={roomClass('cwi-search')}
           autoComplete="off"
           aria-label={t('conversations.search')}
           placeholder={t('conversations.search')}
@@ -418,29 +440,29 @@ export function ConversationList({
           onChange={setQuery}
         />
         {notices}
-        <p className="cwi-feedback cwim-muted" role="status">
+        <p className={roomClass('cwi-feedback cwim-muted')} role="status">
           {feedback}
         </p>
       </header>
-      <nav className="cwi-list-scroll" aria-label={t('conversations.title')}>
-        <ul className="cwi-list cwi-inbox-list">
+      <nav className={roomClass('cwi-list-scroll')} aria-label={t('conversations.title')}>
+        <ul className={roomClass('cwi-list cwi-inbox-list')}>
           <li>
             <button
               type="button"
-              className="cwi-row-button"
+              className={roomClass('cwi-row-button')}
               data-kind="inbox"
               aria-current={pane === 'inbox' ? 'page' : undefined}
               onClick={() => setPane('inbox')}
             >
-              <span className="cwi-avatar cwi-avatar-room" aria-hidden="true">
+              <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
                 <Inbox />
               </span>
-              <span className="cwi-row-body">
-                <span className="cwi-row-title">
-                  <bdi className="cwi-ellipsize">{t('rooms.inbox')}</bdi>
+              <span className={roomClass('cwi-row-body')}>
+                <span className={roomClass('cwi-row-title')}>
+                  <bdi className={roomClass('cwi-ellipsize')}>{t('rooms.inbox')}</bdi>
                   {inboxCount > 0 && (
                     <span
-                      className="cwi-count-badge"
+                      className={roomClass('cwi-count-badge')}
                       aria-label={t('rooms.inboxCount', { count: inboxCount })}
                     >
                       {inboxCount}
@@ -467,7 +489,7 @@ export function ConversationList({
             )}
           </>
         ) : (
-          <div className="cwi-list-empty">
+          <div className={roomClass('cwi-list-empty')}>
             {loading ? (
               <LoadingState message={t('loading')} />
             ) : (
@@ -484,20 +506,20 @@ export function ConversationList({
           </div>
         )}
       </nav>
-      <footer className="cwi-list-footer">
-        <nav className="cwi-feature-rows" aria-label={t('settings.tools')}>
+      <footer className={roomClass('cwi-list-footer')}>
+        <nav className={roomClass('cwi-feature-rows')} aria-label={t('settings.tools')}>
           {/* The way back to the collaboration space, which has no row of its own to be selected while this panel is. */}
           {openSpace && (
             <button
               type="button"
-              className="cwi-feature-row"
+              className={roomClass('cwi-feature-row')}
               data-cwim-open-space
               onClick={openSpace}
             >
-              <span className="cwi-feature-icon" aria-hidden="true">
+              <span className={roomClass('cwi-feature-icon')} aria-hidden="true">
                 <Space />
               </span>
-              <span className="cwi-feature-label">{t('nav.space')}</span>
+              <span className={roomClass('cwi-feature-label')}>{t('nav.space')}</span>
             </button>
           )}
           {renderFeatureRow('pairing', <Shield />)}

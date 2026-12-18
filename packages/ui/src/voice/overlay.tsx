@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { voiceClass } from './classes.js'
 import { updateTextPreview, type VisibleMessage, type VoiceTextOverlayInput } from './model.js'
 
 export function VoiceTextOverlay({
@@ -40,9 +41,9 @@ export function VoiceTextOverlay({
 
   if (!hidden) return null
   return (
-    <div className="cwim-voice-overlay" role="log" aria-label={label}>
+    <div className={voiceClass('cwim-voice-overlay')} role="log" aria-label={label}>
       {visible.map(({ id, author, text }) => (
-        <div key={id} className="cwim-voice-overlay-message">
+        <div key={id} className={voiceClass('cwim-voice-overlay-message')}>
           <bdi>{author}</bdi>
           <p dir="auto">{text}</p>
         </div>

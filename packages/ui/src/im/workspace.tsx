@@ -55,7 +55,7 @@ import { useRoomDirectory } from './rooms/directory.js'
 import { CreateRoom, DirectConversation, Inbox, RoomDetail } from './rooms/index.js'
 import { RoomInfoPanel } from './rooms/infoPanel.js'
 import { SpaceAccessBanner } from './rooms/inbox.js'
-import { roomClass } from './rooms/classes.js'
+import { roomClass, roomSelector } from './rooms/classes.js'
 import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
 import { type ConversationActions, type RoomShortcut } from './conversationActions.js'
 import { loadPluginDrafts, savePluginDrafts } from './drafts.js'
@@ -536,14 +536,21 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     }
     if (!returningToList.current) return
     returningToList.current = false
-    const list = searchRef.current?.closest('.cwi-list-pane')
+    const list = searchRef.current?.closest(roomSelector('cwi-list-pane'))
+    const rowButton = `${roomSelector('cwi-row-button')}[aria-current="page"]`
     const target =
-      list?.querySelector<HTMLButtonElement>('.cwi-actions button[aria-current="page"]') ??
-      list?.querySelector<HTMLButtonElement>('.cwi-feature-row[aria-current="page"]') ??
-      list?.querySelector<HTMLButtonElement>('.cwi-row-button[aria-current="page"]') ??
-      list?.querySelector<HTMLButtonElement>('.cwi-space-toggle[data-current-child]') ??
+      list?.querySelector<HTMLButtonElement>(
+        `${roomSelector('cwi-actions')} button[aria-current="page"]`,
+      ) ??
+      list?.querySelector<HTMLButtonElement>(
+        `${roomSelector('cwi-feature-row')}[aria-current="page"]`,
+      ) ??
+      list?.querySelector<HTMLButtonElement>(rowButton) ??
+      list?.querySelector<HTMLButtonElement>(
+        `${roomSelector('cwi-space-toggle')}[data-current-child]`,
+      ) ??
       (searchRef.current?.value.trim() ? searchRef.current : undefined) ??
-      list?.querySelector<HTMLHeadingElement>('.cwi-list-title h1')
+      list?.querySelector<HTMLHeadingElement>(`${roomSelector('cwi-list-title')} h1`)
     target?.focus()
   }, [mobileView])
 

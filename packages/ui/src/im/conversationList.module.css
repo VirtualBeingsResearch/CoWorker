@@ -1,14 +1,14 @@
 /* Loaded after the conversation layout. The selected background covers the whole row. */
 :where(.scope) {
-  :global(.cwi-list) {
+  .cwi-list {
     display: grid;
     gap: 2px;
   }
-  :global(.cwi-list-section) + :global(.cwi-list-section),
-  :global(.cwi-space-section) + :global(.cwi-space-section) {
+  .cwi-list-section + .cwi-list-section,
+  .cwi-space-section + .cwi-space-section {
     margin-block-start: 8px;
   }
-  :global(.cwi-list-section) > h2 {
+  .cwi-list-section > h2 {
     display: flex;
     align-items: center;
     min-block-size: 28px;
@@ -18,7 +18,7 @@
     font-weight: 400;
     line-height: 20px;
   }
-  :global(.cwi-space-section) > :global(.cwi-section-head) {
+  .cwi-space-section > .cwi-section-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -28,12 +28,12 @@
     border-radius: var(--cw-radius-sm);
     corner-shape: var(--cw-corner-shape);
   }
-  :global(.cwi-section-title) {
+  .cwi-section-title {
     color: var(--cw-alias-muted);
     font-size: 13px;
     line-height: 20px;
   }
-  :global(.cwi-section-add) {
+  .cwi-section-add {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -48,17 +48,17 @@
     cursor: pointer;
   }
   @media (hover: hover) {
-    :global(.cwi-section-add):hover {
+    .cwi-section-add:hover {
       color: var(--cw-alias-text);
       background: var(--cw-alias-hover);
     }
   }
-  :global(.cwi-section-add):focus-visible {
+  .cwi-section-add:focus-visible {
     outline: var(--cw-focus-ring-width) solid
       var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: 1px;
   }
-  :global(.cwi-count-badge) {
+  .cwi-count-badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -74,19 +74,19 @@
     line-height: 11px;
     font-variant-numeric: tabular-nums;
   }
-  :global(.cwi-inbox-list) {
+  .cwi-inbox-list {
     margin-block-end: 6px;
   }
-  :global(.cwi-list-footer) {
+  .cwi-list-footer {
     flex: none;
     border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);
     padding: 6px 8px 8px;
   }
-  :global(.cwi-feature-rows) {
+  .cwi-feature-rows {
     display: grid;
     gap: 2px;
   }
-  :global(.cwi-feature-row) {
+  .cwi-feature-row {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -103,28 +103,28 @@
     text-align: start;
   }
   @media (hover: hover) {
-    :global(.cwi-feature-row):hover {
+    .cwi-feature-row:hover {
       background: var(--cw-alias-hover);
     }
   }
-  :global(.cwi-feature-row)[aria-current] {
+  .cwi-feature-row[aria-current] {
     background: var(--cw-alias-selected);
     color: var(--cw-alias-text);
   }
-  :global(.cwi-feature-row):focus-visible {
+  .cwi-feature-row:focus-visible {
     outline: var(--cw-focus-ring-width) solid
       var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: -2px;
   }
-  :global(.cwi-feature-icon) {
+  .cwi-feature-icon {
     display: inline-flex;
     flex: none;
     color: var(--cw-alias-muted);
   }
-  :global(.cwi-feature-row)[aria-current] :global(.cwi-feature-icon) {
+  .cwi-feature-row[aria-current] .cwi-feature-icon {
     color: var(--cw-alias-text);
   }
-  :global(.cwi-feature-label) {
+  .cwi-feature-label {
     flex: 1;
     min-inline-size: 0;
     overflow: hidden;
@@ -133,24 +133,24 @@
     font-size: 14px;
     line-height: 22px;
   }
-  :global(.cwi-list) :global(.cwi-row-controls)[data-with-trailing] {
+  .cwi-list .cwi-row-controls[data-with-trailing] {
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  :global(.cwi-space-toggle) {
+  .cwi-space-toggle {
     inline-size: 28px;
     padding: 0;
   }
-  :global(.cwi-space-toggle) > svg {
+  .cwi-space-toggle > svg {
     transition: transform 0.15s ease;
   }
-  :global(.cwi-list) :global(.cwi-row-button) {
+  .cwi-list .cwi-row-button {
     grid-template-columns: 24px minmax(0, 1fr) auto;
     min-block-size: 38px;
     gap: 8px;
     padding: 3px 8px;
     background: transparent;
   }
-  :global(.cwi-list) :global(.cwi-avatar) {
+  .cwi-list .cwi-avatar {
     inline-size: 24px;
     block-size: 24px;
     border-radius: var(--cw-radius-sm);
@@ -160,47 +160,47 @@
     font-size: 12px;
     line-height: 1;
   }
-  :global(.cwi-list) :global(.cwi-avatar-direct) {
+  .cwi-list .cwi-avatar-direct {
     border-radius: 50%;
     corner-shape: round;
     background: var(--dsw-alias-state-business-tertiary, var(--cw-alias-accent));
     color: var(--cw-alias-on-accent);
     font-size: 11px;
   }
-  :global(.cwi-list) :global(.cwi-row-button)[data-plain] {
+  .cwi-list .cwi-row-button[data-plain] {
     grid-template-columns: 24px minmax(0, 1fr);
   }
-  :global(.cwi-list) :global(.cwi-row-button)[data-active-call] :global(.cwi-avatar) {
+  .cwi-list .cwi-row-button[data-active-call] .cwi-avatar {
     color: var(--dsw-alias-state-success-primary, var(--cw-alias-status-success));
   }
-  :global(.cwi-pin-mark) {
+  .cwi-pin-mark {
     flex: none;
     color: var(--cw-alias-muted);
     font-size: 9px;
   }
-  :global(.cwi-list) :global(.cwi-row-controls) {
+  .cwi-list .cwi-row-controls {
     position: relative;
     border-radius: var(--cw-radius-md);
     corner-shape: var(--cw-corner-shape);
   }
-  :global(.cwi-list) :global(.cwi-row-controls):has(:global(.cwi-row-button)[aria-current]) {
+  .cwi-list .cwi-row-controls:has(.cwi-row-button[aria-current]) {
     background: var(--cw-alias-selected);
   }
   @media (hover: hover) {
-    :global(.cwi-list)
-      :global(.cwi-row-controls):has(:global(.cwi-row-button):hover):not(
-        :has(:global(.cwi-row-button)[aria-current])
+    .cwi-list
+      .cwi-row-controls:has(.cwi-row-button:hover):not(
+        :has(.cwi-row-button[aria-current])
       ) {
       background: var(--cw-alias-hover);
     }
   }
-  :global(.cwi-list) :global(.cwi-row-button)[data-space-card] {
+  .cwi-list .cwi-row-button[data-space-card] {
     grid-template-columns: 40px minmax(0, 1fr);
     min-block-size: 64px;
     gap: 12px;
     padding: 12px;
   }
-  :global(.cwi-list) :global(.cwi-row-button)[data-space-card] :global(.cwi-avatar) {
+  .cwi-list .cwi-row-button[data-space-card] .cwi-avatar {
     inline-size: 40px;
     block-size: 40px;
     border-radius: var(--cw-radius-md);
@@ -209,11 +209,11 @@
     font-size: 16px;
     font-weight: 500;
   }
-  :global(.cwi-list) :global(.cwi-row-button)[data-space-card] :global(.cwi-row-title) bdi {
+  .cwi-list .cwi-row-button[data-space-card] .cwi-row-title bdi {
     font-size: 15px;
     line-height: 20px;
   }
-  :global(.cwi-space-host) {
+  .cwi-space-host {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -221,26 +221,26 @@
     font-size: 12px;
     line-height: 16px;
   }
-  :global(.cwi-list) :global(.cwi-row-body) {
+  .cwi-list .cwi-row-body {
     position: relative;
     gap: 0;
   }
-  :global(.cwi-list) :global(.cwi-row-title) {
+  .cwi-list .cwi-row-title {
     line-height: 22px;
   }
-  :global(.cwi-list) :global(.cwi-row-title) bdi {
+  .cwi-list .cwi-row-title bdi {
     font-weight: 500;
   }
-  :global(.cwi-list) :global(.cwi-row-title) time {
+  .cwi-list .cwi-row-title time {
     flex: 0 1 auto;
     max-inline-size: 40%;
     font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
-  :global(.cwi-list) :global(.cwi-notice-mark) {
+  .cwi-list .cwi-notice-mark {
     flex: none;
   }
-  :global(.cwi-list) :global(.cwi-row-metadata) {
+  .cwi-list .cwi-row-metadata {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -248,17 +248,17 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  :global(.cwi-list) :global(.cwi-preview) {
+  .cwi-list .cwi-preview {
     font-size: 12px;
     line-height: 18px;
   }
-  :global(.cwi-list) :global(.cwi-row-preview) {
+  .cwi-list .cwi-row-preview {
     display: flex;
     align-items: baseline;
     gap: 6px;
     min-inline-size: 0;
   }
-  :global(.cwi-list) :global(.cwi-preview-scope) {
+  .cwi-list .cwi-preview-scope {
     flex: 0 1 auto;
     max-inline-size: 45%;
     border-inline-end: var(--cw-hairline-width) solid var(--cw-alias-border);
@@ -267,23 +267,23 @@
     font-size: 11px;
     line-height: 14px;
   }
-  :global(.cwi-list) :global(.cwi-action-metadata) {
+  .cwi-list .cwi-action-metadata {
     padding: 4px 8px;
     font-size: 12px;
     line-height: 18px;
     overflow-wrap: anywhere;
   }
-  :global(.cwi-list) :global(.cwi-row-more) {
+  .cwi-list .cwi-row-more {
     margin-inline-end: 2px;
   }
-  :global(.cwi-list) :is(:global(.cwi-row-button), :global(.cwi-row-more)):focus-visible {
+  .cwi-list :is(.cwi-row-button, .cwi-row-more):focus-visible {
     outline: var(--cw-focus-ring-width) solid
       var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: -2px;
   }
   @media (pointer: coarse) {
-    :global(.cwi-list) :global(.cwi-space-toggle),
-    :global(.cwi-list) :global(.cwi-row-more) {
+    .cwi-list .cwi-space-toggle,
+    .cwi-list .cwi-row-more {
       min-block-size: 44px;
       min-inline-size: 44px;
     }

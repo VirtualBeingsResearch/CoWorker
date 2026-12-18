@@ -2,6 +2,7 @@
  * A conversation's messages: their bylines, status and exposure to reading.
  */
 import { useId, useMemo } from 'react'
+import { roomClass } from './classes.js'
 import { TimelineFeed } from '../../patterns/Data.js'
 import { MessageBubble } from '../../patterns/MessageBubble.js'
 import { JumpToBottomButton } from '../../patterns/Chat.js'
@@ -53,14 +54,14 @@ export function Timeline({
   }, [locale])
 
   return (
-    <div className="cwim-timeline">
+    <div className={roomClass('cwim-timeline')}>
       <h3 id={title}>{t('chat.recent')}</h3>
       <TimelineFeed
         ref={viewport}
         aria-labelledby={title}
         aria-relevant="additions text"
         tabIndex={0}
-        className="cwim-message-log"
+        className={roomClass('cwim-message-log')}
         onScroll={onScroll}
       >
         {messages.length ? (
@@ -71,13 +72,13 @@ export function Timeline({
                 data-cwi-received={
                   row.direction === 'inbound' && row.status === 'received' ? row.id : undefined
                 }
-                className={`cwim-message cwim-${row.direction}`}
+                className={roomClass(`cwim-message cwim-${row.direction}`)}
               >
                 <MessageBubble
                   align={row.direction === 'outbound' ? 'end' : 'start'}
-                  surfaceClassName="cwim-bubble"
+                  surfaceClassName={roomClass('cwim-bubble')}
                   header={
-                    <div className="cwim-message-byline">
+                    <div className={roomClass('cwim-message-byline')}>
                       <strong>
                         <bdi>{row.direction === 'outbound' ? t('chat.fromYou') : actor}</bdi>
                       </strong>
@@ -92,7 +93,7 @@ export function Timeline({
                   copyCodeLabel={t('chat.copyCode')}
                   copiedCodeLabel={t('chat.copied')}
                   footer={
-                    <span className={`cwim-message-status cwim-status-${row.status}`}>
+                    <span className={roomClass(`cwim-message-status cwim-status-${row.status}`)}>
                       {t(`status.${row.status}`)}
                     </span>
                   }
@@ -102,7 +103,7 @@ export function Timeline({
           </ol>
         ) : (
           !failed && (
-            <p className="cwim-muted cwim-timeline-empty">
+            <p className={roomClass('cwim-muted cwim-timeline-empty')}>
               {t(busy ? 'chat.loading' : 'chat.empty')}
             </p>
           )

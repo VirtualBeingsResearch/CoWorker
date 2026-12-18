@@ -90,11 +90,11 @@ it.skipIf(!ready)(
       await main.waitFor()
       await settings.waitFor()
       const layout = await page.evaluate(() => {
-        const fixture = `<div class="cwim cwi-shell" data-mobile-view="list">
-          <div class="cwi-list-pane"><ul class="cwi-list"><li><div class="cwi-row-controls">
-            <button class="cwi-row-button" aria-current="page">row</button>
+        const fixture = `<div class="conversationLayout_cwim host_cwim cwim conversationLayout_cwi-shell cwi-shell" data-mobile-view="list">
+          <div class="conversationLayout_cwi-list-pane cwi-list-pane"><ul class="conversationLayout_cwi-list conversationList_cwi-list cwi-list"><li><div class="conversationLayout_cwi-row-controls conversationList_cwi-row-controls cwi-row-controls">
+            <button class="conversationLayout_cwi-row-button conversationList_cwi-row-button cwi-row-button" aria-current="page">row</button>
           </div></li></ul></div>
-          <div class="cwi-main"><div class="cwim-voice">call</div><div class="cwim-page">Workbench</div></div>
+          <div class="conversationLayout_cwi-main cwi-main"><div class="styles_cwim-voice cwim-voice">call</div><div class="conversationLayout_cwim-page host_cwim-page cwim-page">Workbench</div></div>
         </div>`
         const collect = (slot: string) => {
           const root = document.querySelector<HTMLElement>(`[data-cw-slot="${slot}"]`)!

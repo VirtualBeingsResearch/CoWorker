@@ -1,3 +1,4 @@
+import { roomClass } from './rooms/classes.js'
 import {
   Button,
   IconButton,
@@ -150,7 +151,7 @@ export function ConversationRowControls({
       }}
     >
       <div
-        className="cwi-row-controls"
+        className={roomClass('cwi-row-controls')}
         data-with-trailing={trailing ? true : undefined}
         onContextMenu={(event) => {
           event.preventDefault()
@@ -206,7 +207,7 @@ export function ConversationRowControls({
               }}
               variant="ghost"
               size="sm"
-              className="cwi-row-more"
+              className={roomClass('cwi-row-more')}
               aria-haspopup={open && editingAlias ? undefined : 'menu'}
               aria-expanded={open}
               aria-controls={open ? id : undefined}
@@ -232,8 +233,12 @@ export function ConversationRowControls({
         {trailing}
       </div>
       {open && (
-        <div className="cwi-row-actions">
-          <p id={`${id}-details`} className="cwi-action-metadata cwim-muted" dir="auto">
+        <div className={roomClass('cwi-row-actions')}>
+          <p
+            id={`${id}-details`}
+            className={roomClass('cwi-action-metadata cwim-muted')}
+            dir="auto"
+          >
             {metadata}
           </p>
           {alias === undefined ? (
@@ -246,7 +251,7 @@ export function ConversationRowControls({
               onDismiss={(reason) => close(reason === 'escape')}
             >
               <MenuRow
-                className="cwi-action"
+                className={roomClass('cwi-action')}
                 onClick={() => {
                   close()
                   select()
@@ -255,26 +260,29 @@ export function ConversationRowControls({
                 {t('conversations.open')}
               </MenuRow>
               <MenuRow
-                className="cwi-action"
+                className={roomClass('cwi-action')}
                 ref={aliasAction}
                 onClick={() => setAlias(actions.alias(row))}
               >
                 {t('conversations.editAlias')}
               </MenuRow>
               <MenuRow
-                className="cwi-action"
+                className={roomClass('cwi-action')}
                 onClick={() => apply(() => actions.pin(row, !row.pinned))}
               >
                 {t(row.pinned ? 'conversations.unpin' : 'conversations.pin')}
               </MenuRow>
               <MenuRow
-                className="cwi-action"
+                className={roomClass('cwi-action')}
                 onClick={() => apply(() => actions.mute(row, !row.muted))}
               >
                 {t(row.muted ? 'conversations.unmute' : 'conversations.mute')}
               </MenuRow>
               {row.unread && (
-                <MenuRow className="cwi-action" onClick={() => apply(() => actions.read(row))}>
+                <MenuRow
+                  className={roomClass('cwi-action')}
+                  onClick={() => apply(() => actions.read(row))}
+                >
                   {t('conversations.markRead')}
                 </MenuRow>
               )}
@@ -283,7 +291,7 @@ export function ConversationRowControls({
                   {!row.room.archived &&
                     (row.room.role !== 'member' || row.room.invite_policy !== 'admins_only') && (
                       <MenuRow
-                        className="cwi-action"
+                        className={roomClass('cwi-action')}
                         onClick={() => {
                           close()
                           actions.room(row, 'invite')
@@ -293,7 +301,7 @@ export function ConversationRowControls({
                       </MenuRow>
                     )}
                   <MenuRow
-                    className="cwi-action"
+                    className={roomClass('cwi-action')}
                     onClick={() => {
                       close()
                       actions.room(row, 'manage')
@@ -324,10 +332,15 @@ export function ConversationRowControls({
                   onChange={(event) => setAlias(event.currentTarget.value)}
                 />
               </label>
-              <p className="cwim-muted">{t('rooms.aliasHelp')}</p>
-              <div className="cwi-row-actions-footer">
+              <p className={roomClass('cwim-muted')}>{t('rooms.aliasHelp')}</p>
+              <div className={roomClass('cwi-row-actions-footer')}>
                 <Button type="submit">{t('rooms.save')}</Button>
-                <Button variant="ghost" size="sm" className="cwi-action" onClick={cancelAlias}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={roomClass('cwi-action')}
+                  onClick={cancelAlias}
+                >
                   {t('rooms.cancel')}
                 </Button>
               </div>

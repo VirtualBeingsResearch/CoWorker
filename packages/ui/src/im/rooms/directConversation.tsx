@@ -5,6 +5,7 @@
  * lifecycle, draft limits and the shape of what it shows.
  */
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { roomClass } from './classes.js'
 import { ChatComposer } from '../../patterns/Chat.js'
 import { composerDocumentToText, type ComposerDocument } from '../../patterns/composerDocument.js'
 import type { Translate } from '../../i18n.js'
@@ -148,7 +149,7 @@ export function DirectConversation({
   const isDenied = (code: string | undefined) => code === 'dm_not_allowed' || code === 'forbidden'
   if (privateScope && (isDenied(error) || isDenied(sendError))) {
     return (
-      <p className="cwim-error" role="alert">
+      <p className={roomClass('cwim-error')} role="alert">
         {t('rooms.dm.notAllowed')}
       </p>
     )
@@ -162,7 +163,7 @@ export function DirectConversation({
   return (
     <>
       {error && (
-        <p className="cwim-error" role="alert">
+        <p className={roomClass('cwim-error')} role="alert">
           {privateScope
             ? t('rooms.dm.loadFailed')
             : t('chat.refreshFailed', { reason: t(`error.${error}`) })}
@@ -175,9 +176,9 @@ export function DirectConversation({
         {...{ actor: authorName, t, locale, readVisible, onRead }}
       />
       <ChatComposer
-        className="cwim-compose cwim-dm-compose"
-        surfaceClassName="cwim-composer-surface"
-        actionsClassName="cwim-composer-actions"
+        className={roomClass('cwim-compose cwim-dm-compose')}
+        surfaceClassName={roomClass('cwim-composer-surface')}
+        actionsClassName={roomClass('cwim-composer-actions')}
         onSubmit={(event) => void submit(event)}
         editor={{
           value: draft,
@@ -196,12 +197,12 @@ export function DirectConversation({
         }}
       >
         {tooLong && (
-          <p className="cwim-error" role="alert">
+          <p className={roomClass('cwim-error')} role="alert">
             {t(privateScope ? 'rooms.dm.tooLong' : 'chat.tooLong')}
           </p>
         )}
         {sendError && (
-          <p className="cwim-error" role="alert">
+          <p className={roomClass('cwim-error')} role="alert">
             {privateScope
               ? roomDmError(sendError)
               : sendError === 'unavailable'
@@ -209,7 +210,7 @@ export function DirectConversation({
                 : t('chat.sendFailed', { reason: t(`error.${sendError}`) })}
           </p>
         )}
-        <p id={inputHint} className="cwim-muted cwim-composer-hint">
+        <p id={inputHint} className={roomClass('cwim-muted cwim-composer-hint')}>
           {t(privateScope ? 'rooms.dm.help' : 'chat.deliveryHelp')}
         </p>
       </ChatComposer>
