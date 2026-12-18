@@ -539,6 +539,15 @@ it('keeps L1 primitives, patterns, hooks, icons, and i18n from importing L2 doma
   }
 })
 
+it('keeps platform views from importing the patterns barrel', () => {
+  const platformSources = uiFiles.filter(
+    (file) => file.startsWith(`${ui}platform/`) && /\.[cm]?tsx?$/.test(file),
+  )
+  for (const file of platformSources) {
+    expect(read(file), file).not.toMatch(/from\s+['"](?:\.\.\/)+patterns\/index(?:\.js)?['"]/)
+  }
+})
+
 it('keeps node-admin styles self-contained and rooms from reaching into voice internals', () => {
   const adminCss = uiFiles.filter(
     (file) => file.startsWith(`${ui}node-admin/`) && file.endsWith('.css'),

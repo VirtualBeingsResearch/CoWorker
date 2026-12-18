@@ -19,7 +19,7 @@ import { PlatformFailure } from '../failure.js'
 import { useTr } from '../../i18n.js'
 
 import { Avatar, Button, FileInput, Tag, Skeleton } from '../../primitives/index.js'
-import { StepFlow, StepItem } from '../../patterns/index.js'
+import { StepFlow, StepItem } from '../../patterns/StepFlow.js'
 import { Failure } from '../ui/controls.js'
 import { Copy, Move as MoveMark, Upload } from '../../icons/index.js'
 import { Markdown } from '../ui/Markdown.js'

@@ -5,6 +5,9 @@ __pycache__/
 .venv/
 dist/
 build/
+!scripts/build/
+!scripts/build/third-party-notices.mjs
+!scripts/build/third-party-notices.d.mts
 .cache/
 .playwright-cli/
 .mypy_cache/
