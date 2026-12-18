@@ -19,6 +19,7 @@ import { PlatformFailure } from '../failure.js'
 import { useTr } from '../../i18n.js'
 
 import { Avatar, Button, Tag, Skeleton } from '../../primitives/index.js'
+import { StepFlow, StepItem } from '../../patterns/index.js'
 import { Failure } from '../ui/controls.js'
 import { Copy, Move as MoveMark, Upload } from '../../icons/index.js'
 import { Markdown } from '../ui/Markdown.js'
@@ -48,9 +49,9 @@ export function Migration({ spaceId }: { spaceId: string }) {
           { label: tr('platform.ui.migration.title') },
         ]}
       />
-      <ol className={pwClass('pw-steps')} aria-label={tr('platform.ui.migration.steps')}>
+      <StepFlow className={pwClass('pw-steps')} label={tr('platform.ui.migration.steps')}>
         {[1, 2, 3].map((at) => (
-          <li
+          <StepItem
             key={at}
             className={pwClass(
               `pw-step${state.status === 'ready' && state.data.state !== 'here' && at < 3 ? ' is-done' : at === 1 ? ' is-now' : ''}`,
@@ -65,9 +66,9 @@ export function Migration({ spaceId }: { spaceId: string }) {
                   : at}
             </span>
             {tr(`platform.ui.migration.step.${at}`)}
-          </li>
+          </StepItem>
         ))}
-      </ol>
+      </StepFlow>
       {!owner && (
         <div
           className={pwClass('pw-banner pw-banner-warn')}

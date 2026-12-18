@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Button, Input, Modal, Select } from '@coworker/ui/primitives'
-import { ConfirmAction, ConfirmDialog, Feedback } from '@coworker/ui/patterns'
+import { ConfirmAction, ConfirmDialog, Feedback, StepFlow, StepItem } from '@coworker/ui/patterns'
 import { useText } from '../text'
 import { useToast } from '@coworker/ui/primitives'
 import { Demo, Row } from '../ui'
@@ -117,6 +117,18 @@ export function DialogsSection() {
           action={() => undefined}
         />
         <Feedback text={text('已保存', 'Saved')} />
+      </Demo>
+      <Demo
+        title={['StepFlow', 'StepFlow']}
+        caption={[
+          '有序步骤列表；标记、状态样式与间距由调用方的布局约定决定。',
+          'An ordered step list; markers, state styling, and spacing are owned by the caller’s layout.',
+        ]}
+      >
+        <StepFlow label={text('发布步骤', 'Release steps')}>
+          <StepItem marker="1">{text('检查', 'Review')}</StepItem>
+          <StepItem marker="2">{text('发布', 'Publish')}</StepItem>
+        </StepFlow>
       </Demo>
     </>
   )

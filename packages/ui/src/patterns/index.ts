@@ -1,6 +1,7 @@
 export { PageHeader, SettingsSection, SettingsRow } from './Settings.js'
 export { CopyableField, ConfirmDialog, DangerZone, StickyActionBar } from './Actions.js'
 export { ConfirmAction } from './ConfirmAction.js'
+export { StepFlow, StepItem } from './StepFlow.js'
 export { CallBar, type CallBarProps } from './CallBar.js'
 export { Feedback } from './Feedback.js'
 export {

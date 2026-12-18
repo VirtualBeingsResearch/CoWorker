@@ -1,4 +1,5 @@
 import { adminClass } from './classes.js'
+import { StepFlow, StepItem } from '../patterns/index.js'
 import { Button, Textarea } from '../primitives/index.js'
 import { useToast } from '../primitives/index.js'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -89,8 +90,8 @@ export function Pairing({
         <p className={adminClass('cwim-muted')}>{t('pairing.description')}</p>
       </header>
       <div className={adminClass('cwim-pairing')}>
-        <ol className={adminClass('cwim-steps')}>
-          <li>
+        <StepFlow className={adminClass('cwim-steps')}>
+          <StepItem>
             <h2>{t('pairing.exportTitle')}</h2>
             <p className={adminClass('cwim-muted')}>{t('pairing.exportHelp')}</p>
             {local.endpoint.startsWith('http:') && (
@@ -116,8 +117,8 @@ export function Pairing({
                 />
               </label>
             </details>
-          </li>
-          <li>
+          </StepItem>
+          <StepItem>
             <h2>{t('pairing.importTitle')}</h2>
             <form ref={importForm} onSubmit={(event) => void pair(event)}>
               <p id={inputHint} className={adminClass('cwim-muted')}>
@@ -155,8 +156,8 @@ export function Pairing({
                 </p>
               )}
             </form>
-          </li>
-        </ol>
+          </StepItem>
+        </StepFlow>
         <p className={adminClass('cwim-pairing-status')} role="status">
           {imported && t('pairing.imported')}
         </p>
