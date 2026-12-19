@@ -11,6 +11,10 @@ export declare function thirdPartyPackagesFromModuleIds(
   ids: Iterable<string>,
   root: string,
 ): Map<string, string>
+export declare function thirdPartyPackagesFromBundle(
+  bundle: Record<string, unknown> | undefined,
+  root: string,
+): Map<string, string>
 export declare function thirdPartyPackagesFromMetafileOutputs(
   metafiles: readonly unknown[],
   root: string,
@@ -33,5 +37,5 @@ export declare function thirdPartyNoticesPlugin(options: {
 }): {
   name: string
   apply: 'build'
-  generateBundle(): Promise<void>
+  generateBundle(options: unknown, bundle: Record<string, unknown>): Promise<void>
 }

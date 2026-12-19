@@ -56,6 +56,35 @@ export function thirdPartyPackagesFromModuleIds(ids, root) {
   return packages
 }
 
+/** Package directories contributed by a Rollup/Rolldown bundle, excluding tree-shaken JS modules. */
+export function thirdPartyPackagesFromBundle(bundle, root) {
+  const packages = new Map()
+  const record = (file) => {
+    if (typeof file !== 'string') return
+    const found = packageDirectory(file, root)
+    if (!found || firstParty.test(found.name)) return
+    packages.set(found.name, found.directory)
+  }
+  for (const output of Object.values(bundle ?? {})) {
+    if (!output || typeof output !== 'object') continue
+    if (output.type === 'chunk') {
+      for (const [file, info] of Object.entries(output.modules ?? {})) {
+        // Vite extracts plain CSS imports into CSS assets and leaves a zero-length stub in the chunk.
+        if (!(Number(info?.renderedLength) > 0) && !/\.css(?:$|\?)/i.test(file)) continue
+        record(file)
+      }
+    } else if (output.type === 'asset') {
+      const origins = Array.isArray(output.originalFileNames)
+        ? output.originalFileNames
+        : output.originalFileName
+          ? [output.originalFileName]
+          : []
+      for (const file of origins) record(file)
+    }
+  }
+  return packages
+}
+
 /** Package directories contributed by esbuild outputs, excluding fully tree-shaken inputs. */
 export function thirdPartyPackagesFromMetafileOutputs(metafiles, root) {
   const packages = new Map()
@@ -103,13 +132,13 @@ export async function writeThirdPartyNoticesFromMetafiles(metafiles, root, outpu
   return text
 }
 
-/** Vite plugin that emits a notice derived from the final build module graph. */
+/** Vite plugin that emits a notice derived from the final emitted bundle. */
 export function thirdPartyNoticesPlugin({ root, fileName = 'THIRD_PARTY_NOTICES.md', ...options }) {
   return {
     name: 'coworker-third-party-notices',
     apply: 'build',
-    async generateBundle() {
-      const packages = thirdPartyPackagesFromModuleIds(this.getModuleIds(), root)
+    async generateBundle(_options, bundle) {
+      const packages = thirdPartyPackagesFromBundle(bundle, root)
       this.emitFile({
         type: 'asset',
         fileName,
