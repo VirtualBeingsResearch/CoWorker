@@ -182,6 +182,8 @@
 }
 :where(.pw, .pw-editor) .pw-code-language-select {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
   height: 24px;
   min-height: 24px;
   max-width: 140px;
@@ -193,7 +195,44 @@
   font-family: var(--cw-font-mono);
   font-size: 11px;
   line-height: 16px;
+  text-align: left;
   cursor: pointer;
+}
+.pw-code-language-menu {
+  position: fixed;
+  z-index: 75;
+  display: grid;
+  gap: 2px;
+  min-width: 160px;
+  max-height: min(20rem, calc(100vh - 16px));
+  overflow-y: auto;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--cw-radius-md);
+  background: var(--cw-alias-overlay);
+  box-shadow: var(--cw-elevation-overlay);
+  color: var(--cw-alias-text);
+  font-family: var(--cw-font-sans);
+  font-size: var(--cw-text-sm);
+  line-height: 1.4;
+}
+.pw-code-language-option {
+  padding: 4px 8px;
+  border-radius: var(--cw-radius-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pw-code-language-option[data-cw-active] {
+  background: var(--cw-alias-hover);
+}
+.pw-code-language-option[aria-selected='true'] {
+  color: var(--cw-alias-accent);
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .pw-code-language-option:hover {
+    background: var(--cw-alias-hover);
+  }
 }
 .pw-code-language::after {
   content: '';

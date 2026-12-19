@@ -22,6 +22,7 @@ export interface CodeBlockToolsOptions {
 }
 
 const FILENAME_MAX = 200
+let languageMenuSequence = 0
 
 const DISPLAY_LANGUAGES: Record<string, string> = {
   bash: 'Bash',
@@ -98,21 +99,23 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         actions.className = 'pw-code-block-actions'
         const languageBox = document.createElement('span')
         languageBox.className = 'pw-code-language'
-        const language = document.createElement('select')
+        const language = document.createElement('button')
+        language.type = 'button'
         language.className = 'pw-code-language-select'
         language.dataset['pwCodeLanguage'] = ''
+        language.dataset['cwValue'] = ''
+        language.setAttribute('aria-haspopup', 'listbox')
+        language.setAttribute('aria-expanded', 'false')
         language.setAttribute('aria-label', options.labels.language)
         language.title = options.labels.language
-        const plain = document.createElement('option')
-        plain.value = ''
-        plain.textContent = options.labels.plain
-        language.appendChild(plain)
-        for (const languageName of options.languages) {
-          const option = document.createElement('option')
-          option.value = languageName
-          option.textContent = displayLanguage(languageName, options.labels.plain)
-          language.appendChild(option)
-        }
+        language.textContent = options.labels.plain
+        const languageEntries = [
+          { value: '', label: options.labels.plain },
+          ...options.languages.map((languageName) => ({
+            value: languageName,
+            label: displayLanguage(languageName, options.labels.plain),
+          })),
+        ]
         languageBox.appendChild(language)
         const filename = document.createElement('input')
         filename.type = 'text'
@@ -149,14 +152,125 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
 
         const filenameOf = (): string =>
           typeof current.attrs.filename === 'string' ? current.attrs.filename : ''
+        const languageMenuSeed = ++languageMenuSequence
+        let languageMenu: HTMLDivElement | null = null
+        let languageMenuOpen = false
+        let languageActiveIndex = 0
+        let languageOptionEls: HTMLDivElement[] = []
+        const languageValue = (): string =>
+          typeof current.attrs.language === 'string' ? current.attrs.language : ''
+
+        function outsideLanguage(event: Event): void {
+          const target = event.target
+          if (!(target instanceof Node)) return
+          if (language.contains(target) || languageMenu?.contains(target)) return
+          closeLanguageMenu()
+        }
+        function closeLanguageMenuOnWindowChange(): void {
+          closeLanguageMenu()
+        }
+        function closeLanguageMenu(): void {
+          if (!languageMenuOpen) return
+          languageMenuOpen = false
+          languageMenu?.remove()
+          languageMenu = null
+          languageOptionEls = []
+          language.setAttribute('aria-expanded', 'false')
+          language.removeAttribute('aria-controls')
+          language.removeAttribute('aria-activedescendant')
+          document.removeEventListener('pointerdown', outsideLanguage, true)
+          document.removeEventListener('focusin', outsideLanguage, true)
+          window.removeEventListener('resize', closeLanguageMenuOnWindowChange)
+          window.removeEventListener('scroll', closeLanguageMenuOnWindowChange, true)
+        }
+        function setLanguageActive(index: number): void {
+          if (!languageMenuOpen) return
+          languageActiveIndex = Math.min(languageOptionEls.length - 1, Math.max(0, index))
+          languageOptionEls.forEach((option, at) => {
+            if (at === languageActiveIndex) option.setAttribute('data-cw-active', '')
+            else option.removeAttribute('data-cw-active')
+          })
+          const active = languageOptionEls[languageActiveIndex]
+          if (!active) return
+          language.setAttribute('aria-activedescendant', active.id)
+          active.scrollIntoView({ block: 'nearest' })
+        }
+        function chooseLanguage(next: string): void {
+          closeLanguageMenu()
+          if (!options.mayChangeLanguage()) {
+            sync()
+            language.focus()
+            return
+          }
+          const pos = getPos()
+          if (typeof pos !== 'number') {
+            language.focus()
+            return
+          }
+          editor.view.dispatch(
+            editor.state.tr.setNodeMarkup(pos, undefined, {
+              ...current.attrs,
+              language: next || null,
+            }),
+          )
+          language.focus()
+        }
+        function openLanguageMenu(): void {
+          if (languageMenuOpen || language.disabled) return
+          const selected = languageValue()
+          languageMenuOpen = true
+          const menu = document.createElement('div')
+          languageMenu = menu
+          menu.className = 'pw-code-language-menu'
+          menu.id = `pw-code-language-menu-${languageMenuSeed}`
+          menu.dataset['cwCodeLanguageMenu'] = ''
+          menu.setAttribute('role', 'listbox')
+          menu.setAttribute('aria-label', options.labels.language)
+          languageOptionEls = languageEntries.map((entry, index) => {
+            const option = document.createElement('div')
+            option.className = 'pw-code-language-option'
+            option.id = `${menu.id}-option-${index}`
+            option.setAttribute('role', 'option')
+            option.setAttribute('aria-selected', String(entry.value === selected))
+            option.dataset['value'] = entry.value
+            option.textContent = entry.label
+            option.addEventListener('pointermove', () => setLanguageActive(index))
+            option.addEventListener('pointerdown', (event) => event.preventDefault())
+            option.addEventListener('click', () => chooseLanguage(entry.value))
+            menu.appendChild(option)
+            return option
+          })
+          const host = language.closest('[data-cw-editor]') ?? document.body
+          host.appendChild(menu)
+          const rect = language.getBoundingClientRect()
+          menu.style.left = `${Math.max(8, rect.left)}px`
+          menu.style.top = `${rect.bottom + 4}px`
+          menu.style.minWidth = `${Math.max(rect.width, 160)}px`
+          const menuRect = menu.getBoundingClientRect()
+          if (menuRect.right > window.innerWidth - 8)
+            menu.style.left = `${Math.max(8, window.innerWidth - 8 - menuRect.width)}px`
+          if (menuRect.bottom > window.innerHeight - 8)
+            menu.style.top = `${Math.max(8, rect.top - menuRect.height - 4)}px`
+          language.setAttribute('aria-expanded', 'true')
+          language.setAttribute('aria-controls', menu.id)
+          document.addEventListener('pointerdown', outsideLanguage, true)
+          document.addEventListener('focusin', outsideLanguage, true)
+          window.addEventListener('resize', closeLanguageMenuOnWindowChange)
+          window.addEventListener('scroll', closeLanguageMenuOnWindowChange, true)
+          const initial = languageEntries.findIndex((entry) => entry.value === selected)
+          setLanguageActive(initial < 0 ? 0 : initial)
+        }
         const sync = (): void => {
-          const value = typeof current.attrs.language === 'string' ? current.attrs.language : ''
-          if (language.value !== value) language.value = value
+          const value = languageValue()
+          if (language.dataset['cwValue'] !== value) language.dataset['cwValue'] = value
+          const label = displayLanguage(value, options.labels.plain)
+          if (language.textContent !== label) language.textContent = label
           const named = filenameOf()
           if (document.activeElement !== filename && filename.value !== named)
             filename.value = named
           const disabled = !options.mayChangeLanguage()
           if (language.disabled !== disabled) language.disabled = disabled
+          if (disabled) closeLanguageMenu()
           if (filename.disabled !== disabled) filename.disabled = disabled
           const className = value ? `language-${value}` : ''
           if (code.className !== className) code.className = className
@@ -177,19 +291,46 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
             }),
           )
         }
-        language.addEventListener('change', () => {
-          if (!options.mayChangeLanguage()) {
-            sync()
+        language.addEventListener('click', () => {
+          if (languageMenuOpen) closeLanguageMenu()
+          else openLanguageMenu()
+        })
+        language.addEventListener('keydown', (event) => {
+          if (!languageMenuOpen) {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              openLanguageMenu()
+            }
             return
           }
-          const pos = getPos()
-          if (typeof pos !== 'number') return
-          editor.view.dispatch(
-            editor.state.tr.setNodeMarkup(pos, undefined, {
-              ...current.attrs,
-              language: language.value || null,
-            }),
-          )
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            closeLanguageMenu()
+            return
+          }
+          if (event.key === 'Tab') {
+            closeLanguageMenu()
+            return
+          }
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            event.stopPropagation()
+            setLanguageActive(languageActiveIndex + (event.key === 'ArrowDown' ? 1 : -1))
+            return
+          }
+          if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault()
+            event.stopPropagation()
+            setLanguageActive(event.key === 'Home' ? 0 : languageOptionEls.length - 1)
+            return
+          }
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            event.stopPropagation()
+            const entry = languageEntries[languageActiveIndex]
+            if (entry) chooseLanguage(entry.value)
+          }
         })
         filename.addEventListener('input', () => {
           const value = filename.value.replace(/[\r\n]+/g, ' ').slice(0, FILENAME_MAX)
@@ -240,6 +381,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
           stopEvent: (event) => event.target instanceof Node && head.contains(event.target),
           ignoreMutation: (mutation) => !code.contains(mutation.target),
           destroy: () => {
+            closeLanguageMenu()
             editor.off('transaction', onTransaction)
           },
         }

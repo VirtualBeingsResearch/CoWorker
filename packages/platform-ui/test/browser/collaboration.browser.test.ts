@@ -894,8 +894,10 @@ describeBrowser(
         )
         .toBe(true)
       await watching(codeEditor.locator('[data-cw-code-block-head]')).toBeVisible()
-      await watching(language).toHaveValue('')
-      await watching(language.locator('option:checked')).toHaveText(/纯文本|Plain text/)
+      await watching(language).toHaveAttribute('data-cw-value', '')
+      await watching(
+        codePage.locator('[data-cw-code-language-menu] [role="option"][aria-selected="true"]'),
+      ).toHaveText(/纯文本|Plain text/)
       await watching(codeEditor.locator('[data-cw-code-gutter]')).toHaveCount(0)
       const filename = codePage.locator('[data-pw-code-filename]')
       await watching(filename).toBeVisible()
@@ -906,10 +908,14 @@ describeBrowser(
           IN_A_MOMENT,
         )
         .toContain('filename="retry-backoff.ts"')
-      await language.selectOption('javascript')
+      await watching(language).toHaveAttribute('aria-expanded', 'false')
+      await language.click()
+      await codePage
+        .locator('[data-cw-code-language-menu] [role="option"][data-value="javascript"]')
+        .click()
       await watching(codeEditor.locator('.hljs-keyword')).toContainText('const')
-      await watching(language).toHaveValue('javascript')
-      await watching(language.locator('option:checked')).toHaveText('JavaScript')
+      await watching(language).toHaveAttribute('data-cw-value', 'javascript')
+      await watching(language).toHaveText('JavaScript')
       await watching(filename).toHaveValue('retry-backoff.ts')
       await watching(codePage.locator('[data-pw-code-copy]')).toHaveCount(1)
       await picture(codePage, 'code-block-style')
