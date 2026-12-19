@@ -14,6 +14,9 @@
   line-height: 1.5;
 }
 textarea.field[data-cw-field] { resize: vertical; overflow-wrap: anywhere; }
+.field[type='number'] { appearance: textfield; }
+.field[type='number']::-webkit-inner-spin-button,
+.field[type='number']::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .field::placeholder { color: var(--cw-alias-muted); }
 .field[aria-invalid='true'] { border-color: var(--cw-alias-danger); }
 .field:focus-visible, .check:focus-visible { outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo)); outline-offset: 0; }

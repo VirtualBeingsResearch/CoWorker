@@ -51,6 +51,9 @@ body {
 
 button, input { font: inherit; }
 button { cursor: pointer; }
+input[type='number'] { appearance: textfield; }
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button { appearance: none; margin: 0; }
 
 .route-loading {
   display: grid; min-height: 100vh; place-items: center;

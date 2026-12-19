@@ -959,7 +959,7 @@ function RoomInspector({
             </span>
             <div className="im-quota-form">
               <label className="im-quota-input">
-                <input
+                <Input
                   type="number"
                   min="0"
                   step="1"
