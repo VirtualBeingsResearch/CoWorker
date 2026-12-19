@@ -21,8 +21,8 @@ chroma = [
 #   uv sync --extra mem0
 mem0 = [
     "chromadb>=1.5",
-    "sentence-transformers>=6.1.0",
-    "torch==2.14.0",
+    "sentence-transformers>=6.3.0",
+    "torch==2.15.0",
 ]
 
 [tool.uv]
