@@ -25,33 +25,10 @@
   color: var(--cw-alias-text);
 }
 
-.pw-banner {
-  margin: 12px 0;
-  padding: 12px 16px;
-  border: var(--cw-hairline-width) solid
-    color-mix(in srgb, var(--cw-alias-accent) 18%, var(--cw-alias-border));
-  border-radius: var(--cw-radius-md);
-  background: color-mix(in srgb, var(--cw-alias-accent) 6%, var(--cw-alias-card-fill));
-  color: var(--cw-alias-text);
-}
-
-.pw-banner-warn {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  border-color: color-mix(in srgb, var(--cw-alias-amber) 34%, var(--cw-alias-border));
-  background: color-mix(in srgb, var(--cw-alias-amber) 8%, var(--cw-alias-card-fill));
-}
-
 .pw-banner-approval {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   min-height: 56px;
   padding: 14px 16px;
+  margin-bottom: 16px;
 }
 
 .pw-preview-actions {
@@ -66,10 +43,6 @@
 .pw-banner-approval .pw-suggestion {
   flex-basis: 100%;
   min-width: 0;
-}
-
-.pw-banner-approval {
-  margin-bottom: 16px;
 }
 
 .pw-suggestion {

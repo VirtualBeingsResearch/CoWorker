@@ -90,7 +90,7 @@ export function Pairing({
         <p className={adminClass('cwim-muted')}>{t('pairing.description')}</p>
       </header>
       <div className={adminClass('cwim-pairing')}>
-        <StepFlow className={adminClass('cwim-steps')}>
+        <StepFlow variant="cards" className={adminClass('cwim-steps')}>
           <StepItem>
             <h2>{t('pairing.exportTitle')}</h2>
             <p className={adminClass('cwim-muted')}>{t('pairing.exportHelp')}</p>

@@ -1,9 +1,17 @@
 export { PageHeader, SettingsSection, SettingsRow } from './Settings.js'
 export { CopyableField, ConfirmDialog, DangerZone, StickyActionBar } from './Actions.js'
 export { ConfirmAction } from './ConfirmAction.js'
-export { StepFlow, StepItem } from './StepFlow.js'
+export {
+  StepFlow,
+  StepItem,
+  type StepFlowProps,
+  type StepFlowVariant,
+  type StepItemProps,
+  type StepStatus,
+} from './StepFlow.js'
 export { CallBar, type CallBarProps } from './CallBar.js'
 export { Feedback } from './Feedback.js'
+export { NoticeBanner, type NoticeBannerProps, type NoticeBannerTone } from './NoticeBanner.js'
 export {
   MediaDevicePicker,
   type MediaDevicePickerLabels,

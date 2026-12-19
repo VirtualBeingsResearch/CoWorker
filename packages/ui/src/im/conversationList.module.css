@@ -160,18 +160,11 @@
     font-size: 12px;
     line-height: 1;
   }
-  .cwi-list .cwi-avatar-direct {
-    border-radius: 50%;
-    corner-shape: round;
-    background: var(--dsw-alias-state-business-tertiary, var(--cw-alias-accent));
-    color: var(--cw-alias-on-accent);
-    font-size: 11px;
-  }
   .cwi-list .cwi-row-button[data-plain] {
     grid-template-columns: 24px minmax(0, 1fr);
   }
   .cwi-list .cwi-row-button[data-active-call] .cwi-avatar {
-    color: var(--dsw-alias-state-success-primary, var(--cw-alias-status-success));
+    color: var(--cw-alias-status-success);
   }
   .cwi-pin-mark {
     flex: none;
@@ -204,7 +197,7 @@
     inline-size: 40px;
     block-size: 40px;
     border-radius: var(--cw-radius-md);
-    background: var(--dsw-alias-state-business-tertiary, var(--cw-alias-accent));
+    background: var(--cw-alias-accent);
     color: var(--cw-alias-on-accent);
     font-size: 16px;
     font-weight: 500;

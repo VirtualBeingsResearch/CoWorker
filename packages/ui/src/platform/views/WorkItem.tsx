@@ -22,6 +22,7 @@ import type {
 } from '../types.js'
 import { Avatar, Button, Field, Select, Tag, Skeleton } from '../../primitives/index.js'
 import { Failure } from '../ui/controls.js'
+import { NoticeBanner } from '../../patterns/NoticeBanner.js'
 import { ObjectCards } from '../ui/cards.js'
 import { NewProposal, priorityName, typeName } from '../ui/dialogs.js'
 import { Discussion } from '../ui/discussion.js'
@@ -357,9 +358,10 @@ export function WorkItem({
         </div>
       </div>
       {mineToDecide.map((proposal) => (
-        <div
+        <NoticeBanner
           key={proposal.proposal_id}
-          className={pwClass('pw-banner pw-banner-approval')}
+          tone="info"
+          className={pwClass('pw-banner-approval')}
           role="region"
           aria-label={tr('platform.ui.proposal.title')}
           data-pw-approval={proposal.proposal_id}
@@ -372,7 +374,7 @@ export function WorkItem({
             proposal={proposal}
             readOnly={!!space?.moving}
           />
-        </div>
+        </NoticeBanner>
       ))}
       <div className={pwClass('pw-item-body')}>
         <section className={pwClass('pw-item-main')}>
@@ -487,7 +489,7 @@ function Progress({ text }: { text: string }) {
             </div>
           )
         return step ? (
-          <div key={i} className={pwClass('pw-step')} data-pw-step={status}>
+          <div key={i} className={pwClass('pw-run-step')} data-pw-step={status}>
             <span>{label}</span> {step[2]}
           </div>
         ) : (

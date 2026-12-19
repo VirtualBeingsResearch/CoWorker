@@ -5,7 +5,7 @@
  * attachments); nothing here reaches a host client or browser storage.
  */
 import { roomClass } from './classes.js'
-import { Button, HoverCard, Input, Select } from '../../primitives/index.js'
+import { Button, HoverCard, Input, Select, Tag } from '../../primitives/index.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Members, Pin, Search, Topic } from '../../icons/index.js'
 import { ConversationAvatar } from '../conversationList.js'
@@ -396,7 +396,7 @@ export function RoomDetail(props: DetailProps) {
                   <h3 id={heading} ref={roomHeading} tabIndex={-1}>
                     <bdi title={title}>{title}</bdi>
                   </h3>
-                  <span className={roomClass('cwr-kind-pill')}>{t(`rooms.kind.${room.kind}`)}</span>
+                  <Tag tone="muted">{t(`rooms.kind.${room.kind}`)}</Tag>
                 </div>
                 <p className={roomClass('cwim-muted cwr-chat-hostline')}>
                   {t('rooms.host')}:{' '}
@@ -420,7 +420,7 @@ export function RoomDetail(props: DetailProps) {
               </div>
             ) : (
               <>
-                <ConversationAvatar kind={room.kind} title={title} />
+                <ConversationAvatar kind={room.kind} title={title} id={keyOf(room)} size={36} />
                 <div className={roomClass('cwr-room-name')}>
                   <h3 id={heading} ref={roomHeading} tabIndex={-1}>
                     <bdi>{title}</bdi>

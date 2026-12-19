@@ -7,7 +7,7 @@
  * workflow is the project's, and nothing is moved that it does not allow.
  */
 import { pwClass } from '../classes.js'
-import { useMemo, useState, type DragEvent } from 'react'
+import { useId, useMemo, useState, type DragEvent } from 'react'
 import { agoOf } from '../models.js'
 import { boardOf } from '../models.js'
 import { useTr, type Translate } from '../../i18n.js'
@@ -19,6 +19,7 @@ import {
   Checkbox,
   EmptyState,
   Input,
+  SegmentedTabs,
   Select,
   Skeleton,
   Tag,
@@ -42,6 +43,7 @@ interface SavedView {
 
 export function ProjectBoard({ projectUri }: { projectUri: string }) {
   const tr = useTr()
+  const layoutTabsId = useId()
   const { client, me, space, go, versions } = useSurface()
   const spaceId = space?.space_id ?? ''
   const follow = useFollow()
@@ -305,35 +307,31 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
             <span className={pwClass('pw-head-host')}>
               <HostMark domain={space?.host_domain ?? ''} />
             </span>
-            <div
-              className={pwClass('pw-segmented')}
-              role="tablist"
-              aria-label={tr('platform.ui.work.layout')}
-            >
-              {LAYOUTS.map((one) => (
-                <Button
-                  variant="plain"
-                  key={one}
-                  type="button"
-                  role="tab"
-                  aria-selected={layout === one}
-                  data-pw-layout-pick={one}
-                  className={pwClass(`pw-segment${layout === one ? ' is-on' : ''}`)}
-                  onClick={() => setLayout(one)}
-                >
-                  {one === 'board' ? (
-                    <Columns />
-                  ) : one === 'table' ? (
-                    <Table />
-                  ) : one === 'timeline' ? (
-                    <Clock />
-                  ) : (
-                    <ListMark />
-                  )}
-                  {tr(`platform.ui.work.layoutName.${one}`)}
-                </Button>
-              ))}
-            </div>
+            <SegmentedTabs
+              tabsId={layoutTabsId}
+              className={pwClass('pw-head-tabs')}
+              label={tr('platform.ui.work.layout')}
+              value={layout}
+              onChange={setLayout}
+              options={LAYOUTS.map((one) => ({
+                value: one,
+                props: { 'data-pw-layout-pick': one },
+                label: (
+                  <>
+                    {one === 'board' ? (
+                      <Columns />
+                    ) : one === 'table' ? (
+                      <Table />
+                    ) : one === 'timeline' ? (
+                      <Clock />
+                    ) : (
+                      <ListMark />
+                    )}
+                    {tr(`platform.ui.work.layoutName.${one}`)}
+                  </>
+                ),
+              }))}
+            />
             {can('work.create') && (
               <Button variant="primary" size="sm" data-pw-new-item onClick={() => setAdding(true)}>
                 <Plus /> {tr('platform.ui.work.new')}
@@ -365,10 +363,9 @@ export function ProjectBoard({ projectUri }: { projectUri: string }) {
           <span className={pwClass('pw-pills')}>
             {views.data.views.map((view) => (
               <Button
-                variant="plain"
+                size="sm"
                 key={view.view_id}
                 type="button"
-                className={pwClass('pw-pill pw-pill-button')}
                 data-pw-view={view.view_id}
                 onClick={() => apply(view)}
               >

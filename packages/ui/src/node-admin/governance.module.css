@@ -86,20 +86,6 @@
   gap: 12px;
   min-inline-size: 0;
 }
-.cwg-node-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  inline-size: 44px;
-  block-size: 44px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--cw-alias-action-fill);
-  color: var(--cw-alias-on-accent);
-  font-size: 17px;
-  line-height: 22px;
-}
 .cwg-node-status {
   inline-size: 10px;
   block-size: 10px;

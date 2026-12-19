@@ -149,16 +149,6 @@
   overflow-wrap: anywhere;
 }
 
-.cwim-steps {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style-position: inside;
-  min-inline-size: 0;
-}
-
-.cwim-steps > li,
 .cwim-pairing-result {
   min-inline-size: 0;
   padding: 16px;
@@ -166,15 +156,6 @@
   border-radius: var(--cw-radius-xl);
   corner-shape: var(--cw-corner-shape);
   background: var(--cw-alias-card-fill);
-}
-
-.cwim-steps > li::marker {
-  color: var(--cw-alias-muted);
-  font-weight: 500;
-}
-
-.cwim-steps > li > h2 {
-  display: inline;
 }
 
 .cwim-steps > li > * + *,
@@ -244,5 +225,5 @@
 }
 
 .cwim-files a {
-  color: var(--dsw-alias-state-business-primary);
+  color: var(--cw-alias-state-business-primary);
 }

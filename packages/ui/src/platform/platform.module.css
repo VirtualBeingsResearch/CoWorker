@@ -68,10 +68,7 @@
 [data-pw-root] .pw-menu-shade,
 [data-pw-root] .pw-notice-body,
 [data-pw-root] .pw-outline-item,
-[data-pw-root] .pw-pill,
-[data-pw-root] .pw-pill-button,
 [data-pw-root] .pw-row,
-[data-pw-root] .pw-segment,
 [data-pw-root] .pw-switch,
 [data-pw-root] .pw-tab,
 [data-pw-root] .pw-thread-anchor,
@@ -312,19 +309,6 @@
   color: var(--cw-alias-accent);
   text-align: left;
 }
-.pw-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--cw-radius-sm);
-  background: color-mix(in srgb, var(--cw-alias-accent) 8%, var(--cw-alias-panel));
-  color: var(--cw-alias-accent);
-  font-size: 12px;
-  line-height: 20px;
-}
-.pw-pill-button {
-  border: 0;
-}
 /* ---- The six ways of not showing what was asked for ---------------------- */
 
 /* ---- The page and its head ---------------------------------------------- */
@@ -518,7 +502,7 @@
   .pw-tabs {
     flex-wrap: wrap;
   }
-  .pw-head .pw-segment {
+  .pw-head .pw-head-tabs > [role='tab'] {
     padding: 5px 8px;
     font-size: 0;
   }
@@ -562,11 +546,6 @@
   flex-wrap: wrap;
   gap: 6px;
   margin-left: auto;
-}
-.pw-doc-meta .pw-pill {
-  padding: 0 8px;
-  font-size: 11px;
-  line-height: 22px;
 }
 .pw-page[data-pw-page='doc'] .pw-head {
   margin: 0;
@@ -729,21 +708,6 @@
 }
 .pw-tabs-right {
   margin-left: auto;
-}
-.pw-segment {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border: 0;
-  border-radius: var(--cw-radius-sm);
-  background: none;
-  color: var(--cw-alias-muted);
-  font-size: var(--cw-text-sm);
-}
-.pw-segment.is-on {
-  background: var(--cw-alias-selected);
-  color: var(--cw-alias-text);
 }
 .pw-drawer-tab {
   display: inline-flex;

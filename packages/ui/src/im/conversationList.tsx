@@ -1,4 +1,4 @@
-import { Button, EmptyState, LoadingState, SearchField } from '../primitives/index.js'
+import { Avatar, Button, EmptyState, LoadingState, SearchField } from '../primitives/index.js'
 import { roomClass } from './rooms/classes.js'
 import { MasterDetailPane } from '../patterns/index.js'
 import { useId, useMemo, useState, type ReactNode, type RefObject } from 'react'
@@ -39,7 +39,12 @@ export function kindLabel(t: Translate, kind: ConversationKind) {
 
 const kindSymbols = { group: '◉', channel: '#', voice: '♪', space: '▦' } as const
 
-export function ConversationAvatar({ kind, title }: Pick<ConversationRow, 'kind' | 'title'>) {
+export function ConversationAvatar({
+  kind,
+  title,
+  id,
+  size = 24,
+}: Pick<ConversationRow, 'kind' | 'title'> & { id?: string; size?: number }) {
   if (kind === 'group')
     return (
       <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
@@ -58,16 +63,11 @@ export function ConversationAvatar({ kind, title }: Pick<ConversationRow, 'kind'
         <Speaker />
       </span>
     )
-  const privateChat = kind === 'direct' || kind === 'room-dm'
-  const symbol = privateChat
-    ? (Array.from(title.trim())[0]?.toUpperCase() ?? '•')
-    : kindSymbols.space
+  if (kind === 'direct' || kind === 'room-dm')
+    return <Avatar name={title} id={id ?? title} size={size} />
   return (
-    <span
-      className={roomClass(`cwi-avatar cwi-avatar-${privateChat ? 'direct' : 'space'}`)}
-      aria-hidden="true"
-    >
-      {symbol}
+    <span className={roomClass('cwi-avatar cwi-avatar-space')} aria-hidden="true">
+      {kindSymbols.space}
     </span>
   )
 }
@@ -313,7 +313,7 @@ export function ConversationList({
           aria-current={!pane && selected === row.key ? 'page' : undefined}
           onClick={() => select(row.key)}
         >
-          <ConversationAvatar {...row} />
+          <ConversationAvatar kind={row.kind} title={row.title} id={row.key} size={24} />
           <span className={roomClass('cwi-row-body')}>
             <span className={roomClass('cwi-row-title')}>
               <bdi className={roomClass('cwi-ellipsize')} title={`${row.title} · ${metadata}`}>

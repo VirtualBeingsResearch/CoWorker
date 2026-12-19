@@ -872,7 +872,12 @@ export function ImWorkspace(props: ImWorkspaceProps) {
             <section className={roomClass('cwi-direct')} aria-label={selected.title}>
               <header className={roomClass('cwi-chat-header cwi-direct-header')}>
                 <div className={roomClass('cwi-chat-heading')}>
-                  <ConversationAvatar {...selected} />
+                  <ConversationAvatar
+                    kind={selected.kind}
+                    title={selected.title}
+                    id={selected.key}
+                    size={36}
+                  />
                   <div className={roomClass('cwi-chat-identity')}>
                     <h2 ref={directHeadingRef} tabIndex={-1}>
                       <bdi>{selected.title}</bdi>

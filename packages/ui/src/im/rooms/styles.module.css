@@ -255,7 +255,7 @@
     overflow-wrap: anywhere;
   }
   .cwr-eviction {
-    border-inline-start: 3px solid var(--dsw-alias-state-warn-primary);
+    border-inline-start: 3px solid var(--cw-alias-status-warning);
   }
   .cwr-receipts > .cwr-card {
     margin-block-start: 6px;
@@ -320,19 +320,6 @@
     max-inline-size: 100%;
     overflow-wrap: anywhere;
   }
-  .cwr-msg-avatar {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    inline-size: 40px;
-    block-size: 40px;
-    border-radius: 50%;
-    corner-shape: round;
-    background: color-mix(in srgb, var(--cw-alias-accent) 78%, var(--cw-alias-panel));
-    color: var(--cw-alias-on-accent);
-    font-size: 15px;
-    line-height: 17px;
-  }
   .cwr-msg-body {
     display: grid;
     gap: 6px;
@@ -385,20 +372,6 @@
     font-size: 13px;
     line-height: 20px;
     text-align: start;
-  }
-  .cwr-quote-avatar {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    inline-size: 20px;
-    block-size: 20px;
-    border-radius: 50%;
-    corner-shape: round;
-    background: var(--cw-alias-lavender);
-    color: var(--cw-alias-on-accent);
-    font-size: 9px;
-    line-height: 11px;
   }
   .cwr-quote bdi {
     flex: none;
@@ -568,17 +541,6 @@
     font-size: 18px;
     line-height: 24px;
     font-weight: 500;
-  }
-  .cwr-kind-pill {
-    flex: none;
-    padding: 0 8px;
-    border-radius: 999px;
-    corner-shape: round;
-    background: var(--cw-alias-field);
-    color: var(--cw-alias-muted);
-    font-size: 12px;
-    line-height: 24px;
-    white-space: nowrap;
   }
   .cwr-chat-hostline {
     display: flex;

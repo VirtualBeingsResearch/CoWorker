@@ -1,7 +1,7 @@
 import voiceCss from './styles.module.css'
 import { voiceClass } from './classes.js'
 export const voiceScope = voiceCss.scope
-import { Button } from '../primitives/index.js'
+import { Avatar, Button } from '../primitives/index.js'
 import { CallBar, ParticipantGrid } from '../patterns/index.js'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Camera, CamOff, HangUp, Mic, MicOff, Screen, Signal, Wave } from '../icons/index.js'
@@ -477,12 +477,10 @@ export function VoiceRoomRoster({
   }, [sessions, roomId, hostNodeId])
   const call = useSyncExternalStore(sessions.subscribe, getRoster)
   if (!call) return null
-  const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? '•'
   const roster = [
     {
       key: 'you',
       name: t('voice.you'),
-      initial: initial(t('voice.you')),
       muted: !call.preview.microphone,
       state: undefined,
     },
@@ -491,7 +489,6 @@ export function VoiceRoomRoster({
       return {
         key: voiceKey(presence),
         name,
-        initial: initial(name),
         muted: presence.muted,
         state: state === 'connected' ? undefined : t(`voice.${state}`),
       }
@@ -507,7 +504,7 @@ export function VoiceRoomRoster({
         <Wave />
       </span>
       <ul className={voiceClass('cwim-voice-row-chips')}>
-        {roster.map(({ key, name, initial: glyph }) => (
+        {roster.map(({ key, name }) => (
           <li
             key={key}
             className={voiceClass('cwim-voice-row-chip')}
@@ -515,7 +512,7 @@ export function VoiceRoomRoster({
             title={name}
             aria-hidden="true"
           >
-            {glyph}
+            <Avatar name={name} id={key} size={24} />
           </li>
         ))}
       </ul>

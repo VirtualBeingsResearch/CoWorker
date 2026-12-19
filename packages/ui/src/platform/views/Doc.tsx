@@ -18,6 +18,7 @@ import { useTr, type Translate } from '../../i18n.js'
 
 import type { EdgeView, ProjectionView, SuggestionView, ThreadView } from '../types.js'
 import { Button, Tag, EmptyState, Skeleton } from '../../primitives/index.js'
+import { NoticeBanner } from '../../patterns/NoticeBanner.js'
 import { Failure } from '../ui/controls.js'
 import { ObjectCards } from '../ui/cards.js'
 import { ShareDialog } from '../ui/dialogs.js'
@@ -264,28 +265,31 @@ export function Doc({
                 {(said.frontmatter.access_tags ?? []).length > 0 && (
                   <span className={pwClass('pw-doc-tags')}>
                     {(said.frontmatter.access_tags ?? []).map((tag) => (
-                      <span key={tag} className={pwClass('pw-pill')} data-pw-tag={tag}>
+                      <Tag key={tag} tone="accent" data-pw-tag={tag}>
                         #{tag}
-                      </span>
+                      </Tag>
                     ))}
                   </span>
                 )}
               </p>
             </div>
             {space?.moving?.state === 'leaving' && (
-              <div
-                className={pwClass('pw-banner pw-banner-warn')}
-                role="status"
-                data-pw-state="moving"
-              >
+              <NoticeBanner tone="warning" role="status" data-pw-state="moving">
                 {tr('platform.ui.state.movingDocument')}
-              </div>
+              </NoticeBanner>
             )}
             {suggestMode && (
-              <div
-                className={pwClass('pw-banner pw-banner-warn pw-suggest-banner')}
+              <NoticeBanner
+                tone="warning"
                 role="status"
                 data-pw-suggest-banner
+                actions={
+                  canEdit ? (
+                    <Button size="sm" onClick={() => setManualSuggest(false)}>
+                      {tr('platform.ui.doc.suggestExit')}
+                    </Button>
+                  ) : undefined
+                }
               >
                 <span>
                   {tr(
@@ -294,12 +298,7 @@ export function Doc({
                       : 'platform.ui.doc.suggestBanner',
                   )}
                 </span>
-                {canEdit && (
-                  <Button size="sm" onClick={() => setManualSuggest(false)}>
-                    {tr('platform.ui.doc.suggestExit')}
-                  </Button>
-                )}
-              </div>
+              </NoticeBanner>
             )}
             {renderCollabEditor?.({
               client,

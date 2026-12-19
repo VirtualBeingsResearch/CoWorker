@@ -1,13 +1,5 @@
 /* Platform forms styles extracted from platform.module.css. */
 
-.pw-segmented {
-  display: inline-flex;
-  padding: 2px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-sm);
-  background: var(--cw-alias-panel);
-}
-
 .pw-field {
   display: grid;
   gap: 6px;

@@ -1,4 +1,5 @@
 import { roomClass } from './classes.js'
+import { NoticeBanner } from '../../patterns/index.js'
 import { useEffect, useState } from 'react'
 import type { FormatDate, RoomTranslate } from './types.js'
 
@@ -38,11 +39,12 @@ export function EvictionNotice({
   t: RoomTranslate
 }) {
   return (
-    <aside
-      className={roomClass('cwr-card cwr-stack cwr-eviction')}
+    <NoticeBanner
+      as="aside"
+      tone="warning"
+      title={t('rooms.eviction.title')}
       aria-label={t('rooms.eviction.title')}
     >
-      <strong>{t('rooms.eviction.title')}</strong>
       <p>
         {t(countdown ? 'rooms.eviction.ends' : 'rooms.eviction.passed', {
           date: format(deadline),
@@ -51,6 +53,6 @@ export function EvictionNotice({
       {countdown && (
         <p className={roomClass('cwim-muted')}>{t('rooms.eviction.remaining', countdown)}</p>
       )}
-    </aside>
+    </NoticeBanner>
   )
 }

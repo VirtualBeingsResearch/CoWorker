@@ -210,17 +210,7 @@
   }
   .cwim-voice-row-chip {
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
     flex: none;
-    inline-size: 24px;
-    block-size: 24px;
-    border-radius: 50%;
-    corner-shape: round;
-    background: var(--cw-alias-lavender);
-    color: var(--cw-alias-on-accent);
-    font-size: 10px;
-    line-height: 12px;
   }
   .cwim-voice-row-state {
     flex: none;
@@ -290,7 +280,7 @@
     background: currentColor;
   }
   .cwim-voice-state[data-joined='true'] {
-    color: var(--dsw-alias-state-success-primary, var(--cw-alias-text));
+    color: var(--cw-alias-status-success);
   }
   .cwim-voice .cwim-voice-toggle {
     min-inline-size: 0;

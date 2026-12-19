@@ -15,7 +15,10 @@
   --cw-text-sm: 0.9286em;
   --cw-text-md: 1em;
   --cw-alias-bg: var(--dsw-alias-bg-base, Canvas);
-  --cw-alias-side: var(--dsw-alias-bg-layer-1, var(--cw-alias-bg));
+  --cw-alias-side: var(
+    --dsw-specific-sidebar-fill,
+    var(--dsw-alias-bg-layer-1, var(--cw-alias-bg))
+  );
   --cw-alias-panel: var(--dsw-alias-bg-layer-1, Canvas);
   --cw-alias-overlay: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1, Canvas));
   --cw-alias-field: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, Field));

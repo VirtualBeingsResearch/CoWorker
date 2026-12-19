@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentPropsWithoutRef } from 'react'
 import css from './Status.module.css'
 
 export type StateDotTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
@@ -8,18 +8,16 @@ export function Tag({
   children,
   tone = 'neutral',
   className,
-  title,
-}: {
-  children: ReactNode
+  ...props
+}: ComponentPropsWithoutRef<'span'> & {
   tone?: TagTone
-  className?: string
-  title?: string
+  [key: `data-${string}`]: string | boolean | undefined
 }) {
   return (
     <span
+      {...props}
       className={className ? `${css.tag} ${className}` : css.tag}
       data-cw-tone={tone}
-      title={title}
     >
       {children}
     </span>

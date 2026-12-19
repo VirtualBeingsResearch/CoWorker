@@ -362,6 +362,28 @@ it('resolves every platform CSS custom property before use', () => {
   expect([...referenced].filter((name) => !defined.has(name))).toEqual([])
 })
 
+it('resolves every --cw-alias-* token and keeps DSH host --dsw-* tokens inside dsh-host.css', () => {
+  const aliases = new Set(
+    [...read(`${ui}styles/web.css`).matchAll(/(--cw-alias-[\w-]+)\s*:/g)].map(
+      (match) => match[1] ?? '',
+    ),
+  )
+  const undefinedAliases: string[] = []
+  const hostTokenLeaks: string[] = []
+  for (const file of guardedCss) {
+    const source = read(file)
+    for (const match of source.matchAll(/var\(\s*(--cw-alias-[\w-]+)/g)) {
+      const name = match[1] ?? ''
+      if (!aliases.has(name)) undefinedAliases.push(`${file} -> ${name}`)
+    }
+    for (const match of source.matchAll(/--dsw-[\w-]+/g)) {
+      hostTokenLeaks.push(`${file} -> ${match[0]}`)
+    }
+  }
+  expect(undefinedAliases).toEqual([])
+  expect(hostTokenLeaks).toEqual([])
+})
+
 it('allows tokenized declarations, gated hover, and a compound radius', () => {
   expect(
     violations(

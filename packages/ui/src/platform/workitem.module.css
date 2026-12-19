@@ -55,3 +55,27 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
+
+.pw-run-step {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.pw-run-step span {
+  flex: none;
+  font-size: var(--cw-text-sm);
+  color: var(--cw-alias-muted);
+}
+
+.pw-run-step[data-pw-step='completed'] span {
+  color: var(--cw-alias-status-success);
+}
+
+.pw-run-step[data-pw-step='running'] span {
+  color: var(--cw-alias-accent);
+}
+
+.pw-run-step[data-pw-step='failed'] span {
+  color: var(--cw-alias-danger);
+}

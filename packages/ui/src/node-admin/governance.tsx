@@ -1,6 +1,5 @@
 import { adminClass } from './classes.js'
-import { Button } from '../primitives/index.js'
-import { useToast } from '../primitives/index.js'
+import { Avatar, Button, useToast } from '../primitives/index.js'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { Copy } from '../icons/index.js'
 import type { Translate } from './model.js'
@@ -78,9 +77,7 @@ export function GovernanceSettings({
         <section className={adminClass('cwg-card')} aria-label={t('governance.nodeTitle')}>
           <header className={adminClass('cwg-identity')}>
             <div className={adminClass('cwg-node')}>
-              <span className={adminClass('cwg-node-avatar')} aria-hidden="true">
-                {Array.from(actorId.trim())[0]?.toUpperCase() ?? '•'}
-              </span>
+              <Avatar name={actorId} id={nodeId} size={44} />
               <span
                 className={adminClass('cwg-node-status')}
                 role="img"

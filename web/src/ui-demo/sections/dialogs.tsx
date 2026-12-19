@@ -1,6 +1,13 @@
 import { useRef, useState } from 'react'
 import { Button, Input, Modal, Select } from '@coworker/ui/primitives'
-import { ConfirmAction, ConfirmDialog, Feedback, StepFlow, StepItem } from '@coworker/ui/patterns'
+import {
+  ConfirmAction,
+  ConfirmDialog,
+  Feedback,
+  NoticeBanner,
+  StepFlow,
+  StepItem,
+} from '@coworker/ui/patterns'
 import { useText } from '../text'
 import { useToast } from '@coworker/ui/primitives'
 import { Demo, Row } from '../ui'
@@ -121,14 +128,52 @@ export function DialogsSection() {
       <Demo
         title={['StepFlow', 'StepFlow']}
         caption={[
-          '有序步骤列表；标记、状态样式与间距由调用方的布局约定决定。',
-          'An ordered step list; markers, state styling, and spacing are owned by the caller’s layout.',
+          '有序步骤流；支持行内进度条（inline）与编号步骤卡（cards）两种形态及步骤状态。',
+          'An ordered step flow supporting inline progress strips and numbered step cards with step statuses.',
         ]}
+        flow="col"
       >
-        <StepFlow label={text('发布步骤', 'Release steps')}>
-          <StepItem marker="1">{text('检查', 'Review')}</StepItem>
-          <StepItem marker="2">{text('发布', 'Publish')}</StepItem>
+        <StepFlow variant="inline" label={text('发布步骤', 'Release steps')}>
+          <StepItem status="done" marker="✓">
+            {text('检查', 'Review')}
+          </StepItem>
+          <StepItem status="current" marker="●">
+            {text('验证', 'Verify')}
+          </StepItem>
+          <StepItem status="pending" marker="3">
+            {text('发布', 'Publish')}
+          </StepItem>
         </StepFlow>
+        <StepFlow variant="cards" label={text('配对步骤', 'Pairing steps')}>
+          <StepItem>
+            <h2>{text('导出本机码', 'Export local code')}</h2>
+            <p>{text('复制到对端设备以建立连接。', 'Copy to the remote device to pair.')}</p>
+          </StepItem>
+          <StepItem>
+            <h2>{text('导入对端码', 'Import remote code')}</h2>
+            <p>{text('粘贴对方提供的配对码完成双向确认。', 'Paste the remote pairing code to complete setup.')}</p>
+          </StepItem>
+        </StepFlow>
+      </Demo>
+      <Demo
+        title={['NoticeBanner', 'NoticeBanner']}
+        caption={[
+          '页面与区块级状态横幅；支持信息、警告、危险、中性四种语义色调及尾随动作槽位。',
+          'Page and section notice banners with semantic tones and an optional trailing action slot.',
+        ]}
+        flow="col"
+      >
+        <NoticeBanner tone="info" role="note">
+          {text('该空间正在以只读预览视图展示。', 'This space is currently shown in read-only preview mode.')}
+        </NoticeBanner>
+        <NoticeBanner
+          tone="warning"
+          role="status"
+          title={text('主机即将退场', 'Host retiring soon')}
+          actions={<Button size="sm">{text('查看迁移', 'Open migration')}</Button>}
+        >
+          <p>{text('请在倒计时结束前将房间迁移至新的宿主节点。', 'Move the room to a new host before the countdown ends.')}</p>
+        </NoticeBanner>
       </Demo>
     </>
   )

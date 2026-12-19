@@ -120,7 +120,7 @@
     overflow-wrap: anywhere;
   }
   .cwim-outbound .cwim-bubble {
-    background: var(--dsw-alias-state-business-tertiary);
+    background: color-mix(in srgb, var(--cw-alias-accent) 14%, var(--cw-alias-panel));
   }
   .cwim-message-status {
     color: var(--cw-alias-muted);
@@ -205,6 +205,6 @@
     overflow-wrap: anywhere;
   }
   .cwim-files a {
-    color: var(--dsw-alias-state-business-primary);
+    color: var(--cw-alias-state-business-primary);
   }
 }

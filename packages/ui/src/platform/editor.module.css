@@ -31,13 +31,6 @@
   font-style: italic;
 }
 
-.pw-suggest-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .pw-suggestion-head {
   display: flex;
   align-items: baseline;

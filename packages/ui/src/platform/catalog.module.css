@@ -65,13 +65,6 @@
   border-color: var(--cw-alias-accent);
 }
 
-.pw-preview-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .pw-switch-text,
 .pw-space-text,
 .pw-tool-text {

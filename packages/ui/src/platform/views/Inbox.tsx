@@ -26,6 +26,7 @@ import {
   Tag,
 } from '../../primitives/index.js'
 import { Failure } from '../ui/controls.js'
+import { NoticeBanner } from '../../patterns/NoticeBanner.js'
 import { ObjectCards } from '../ui/cards.js'
 import { Markdown } from '../ui/Markdown.js'
 import { PageHead, useFollow } from '../ui/shell.js'
@@ -154,27 +155,29 @@ export function Inbox() {
       />
       {markError && <Failure failure={markError} />}
       {moving && (
-        <div
-          className={pwClass('pw-banner pw-banner-warn')}
+        <NoticeBanner
+          tone="warning"
           role="status"
           data-pw-banner="host-leaving"
+          actions={
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                if (selected) accounts?.select(moving.space_id, selected)
+                go({ view: 'migration', space_id: moving.space_id })
+              }}
+            >
+              {tr('platform.ui.migration.open')}
+            </Button>
+          }
         >
           <span>{tr('platform.ui.inbox.hostLeaving', { name: moving.name })}</span>
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              if (selected) accounts?.select(moving.space_id, selected)
-              go({ view: 'migration', space_id: moving.space_id })
-            }}
-          >
-            {tr('platform.ui.migration.open')}
-          </Button>
-        </div>
+        </NoticeBanner>
       )}
       {/* The inbox is every account's. One that could not be read is said of here; the others are shown. */}
       {(accounts?.unreadable.length ?? 0) > 0 && (
-        <div className={pwClass('pw-banner pw-banner-warn')} role="status" data-pw-inbox-unread>
+        <NoticeBanner tone="warning" role="status" data-pw-inbox-unread>
           {accounts?.unreadable.map(({ account }) => (
             <span key={account.id}>
               {tr('platform.ui.account.inboxUnread', {
@@ -184,7 +187,7 @@ export function Inbox() {
               })}
             </span>
           ))}
-        </div>
+        </NoticeBanner>
       )}
       <div
         className={pwClass('pw-tabs')}

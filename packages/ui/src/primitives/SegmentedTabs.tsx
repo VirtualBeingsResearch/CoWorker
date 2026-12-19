@@ -6,6 +6,7 @@ type SegmentTab<Value extends string> = {
   value: Value
   label: ReactNode
   disabled?: boolean
+  props?: Record<`data-${string}`, string | boolean | undefined>
 }
 
 function tabId(tabsId: string, value: string) {
@@ -89,6 +90,7 @@ export function SegmentedTabs<Value extends string>({
     >
       {options.map((option) => (
         <button
+          {...option.props}
           key={option.value}
           type="button"
           role="tab"

@@ -1,4 +1,5 @@
 import { roomClass } from './classes.js'
+import { NoticeBanner } from '../../patterns/index.js'
 import { Button, Input, Select, Textarea } from '../../primitives/index.js'
 import { useState } from 'react'
 import {
@@ -69,11 +70,14 @@ export function SpaceAccessBanner({
   const change = spaceAccessChange(entry.event)
   if (!change) return null
   return (
-    <aside className={roomClass('cwr-card cwr-stack')} aria-label={t('rooms.inbox.spaceAccess')}>
-      <SpaceAccessSummary change={change} t={t} />
-      <div className={roomClass('cwr-row')}>
+    <NoticeBanner
+      as="aside"
+      tone="info"
+      aria-label={t('rooms.inbox.spaceAccess')}
+      actions={
         <Button
           type="button"
+          size="sm"
           aria-disabled={op.pending}
           onClick={(event) => {
             if (op.pending) return
@@ -93,9 +97,11 @@ export function SpaceAccessBanner({
         >
           {t('rooms.inbox.read')}
         </Button>
-      </div>
+      }
+    >
+      <SpaceAccessSummary change={change} t={t} />
       <Feedback text={op.feedback} />
-    </aside>
+    </NoticeBanner>
   )
 }
 

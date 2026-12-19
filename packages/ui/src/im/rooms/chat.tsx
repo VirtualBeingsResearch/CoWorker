@@ -18,7 +18,15 @@ import {
   type MessageMention,
   type PendingAttachment,
 } from '../../patterns/index.js'
-import { Button, Checkbox, EmptyState, Input, Select, Textarea } from '../../primitives/index.js'
+import {
+  Avatar,
+  Button,
+  Checkbox,
+  EmptyState,
+  Input,
+  Select,
+  Textarea,
+} from '../../primitives/index.js'
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { ArrowUp, Bubble, Emoji, Members, Plus, Read } from '../../icons/index.js'
 import { roomKey, threadKey, type RoomDrafts } from '../model.js'
@@ -715,7 +723,6 @@ function Message({
   const attachments = recalled ? [] : projectAttachments(message.attachments)
   const targets = rooms.filter((entry) => writablePost(entry) && entry.room_id !== room.room_id)
   const group = room.kind === 'group'
-  const initialOf = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? '•'
   const controls = (
     <div className={roomClass('cwr-row')}>
       {REACTIONS.map((emoji) => {
@@ -809,9 +816,7 @@ function Message({
             <blockquote className={roomClass('cwr-quote')}>
               {reply && !reply.recalled_at ? (
                 <>
-                  <span className={roomClass('cwr-quote-avatar')} aria-hidden="true">
-                    {initialOf(author(reply))}
-                  </span>
+                  <Avatar name={author(reply)} id={authorId(reply)} size={20} />
                   <bdi>{author(reply)}</bdi>
                   <p className={roomClass('cwr-text')} dir="auto">
                     {reply.content.slice(0, 240)}
@@ -1021,11 +1026,7 @@ function Message({
       data-cwr-seq={message.seq}
       data-cwi-received={own || recalled ? undefined : message.message_id}
     >
-      {group && (
-        <span className={roomClass('cwr-msg-avatar')} aria-hidden="true">
-          {initialOf(author(message))}
-        </span>
-      )}
+      {group && <Avatar name={author(message)} id={authorId(message)} size={40} />}
       {group ? <div className={roomClass('cwr-msg-body')}>{body}</div> : body}
     </li>
   )

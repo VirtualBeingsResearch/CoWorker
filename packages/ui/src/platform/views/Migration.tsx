@@ -12,7 +12,7 @@
  * carries the Space's data and nothing that lets anybody sign in.
  */
 import { pwClass } from '../classes.js'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { ImportStatusView } from '../types.js'
 import { safeHref } from '../models.js'
 import { PlatformFailure } from '../failure.js'
@@ -22,11 +22,13 @@ import {
   Avatar,
   Button,
   FileInput,
+  SegmentedTabs,
   Select,
   Skeleton,
   Tag,
   Textarea,
 } from '../../primitives/index.js'
+import { NoticeBanner } from '../../patterns/NoticeBanner.js'
 import { StepFlow, StepItem } from '../../patterns/StepFlow.js'
 import { Failure } from '../ui/controls.js'
 import { Copy, Move as MoveMark, Upload } from '../../icons/index.js'
@@ -44,6 +46,7 @@ const COUNTS: Record<string, string> = {
 
 export function Migration({ spaceId }: { spaceId: string }) {
   const tr = useTr()
+  const wayTabsId = useId()
   const { client, go, space } = useSurface()
   const state = useLoad(spaceId, 'migration', () => client.migration(spaceId))
   const [way, setWay] = useState<'out' | 'in'>(space?.role === 'owner' ? 'out' : 'in')
@@ -57,64 +60,54 @@ export function Migration({ spaceId }: { spaceId: string }) {
           { label: tr('platform.ui.migration.title') },
         ]}
       />
-      <StepFlow className={pwClass('pw-steps')} label={tr('platform.ui.migration.steps')}>
-        {[1, 2, 3].map((at) => (
-          <StepItem
-            key={at}
-            className={pwClass(
-              `pw-step${state.status === 'ready' && state.data.state !== 'here' && at < 3 ? ' is-done' : at === 1 ? ' is-now' : ''}`,
-            )}
-            data-pw-step={at}
-          >
-            <span className={pwClass('pw-step-mark')} aria-hidden="true">
-              {state.status === 'ready' && state.data.state !== 'here' && at < 3
-                ? '✓'
-                : at === 1
-                  ? '●'
-                  : at}
-            </span>
-            {tr(`platform.ui.migration.step.${at}`)}
-          </StepItem>
-        ))}
+      <StepFlow
+        variant="inline"
+        className={pwClass('pw-steps')}
+        label={tr('platform.ui.migration.steps')}
+      >
+        {[1, 2, 3].map((at) => {
+          const done = state.status === 'ready' && state.data.state !== 'here' && at < 3
+          const status = done ? 'done' : at === 1 ? 'current' : 'pending'
+          return (
+            <StepItem
+              key={at}
+              status={status}
+              marker={done ? '✓' : at === 1 ? '●' : at}
+              data-pw-step={at}
+            >
+              {tr(`platform.ui.migration.step.${at}`)}
+            </StepItem>
+          )
+        })}
       </StepFlow>
       {!owner && (
-        <div
-          className={pwClass('pw-banner pw-banner-warn')}
-          role="status"
-          data-pw-banner="not-owner"
-        >
+        <NoticeBanner tone="warning" role="status" data-pw-banner="not-owner">
           {tr('platform.ui.migration.notOwner')}
-        </div>
+        </NoticeBanner>
       )}
-      <div
-        className={pwClass('pw-segmented')}
-        role="tablist"
-        aria-label={tr('platform.ui.migration.way')}
-      >
-        <Button
-          variant="plain"
-          type="button"
-          role="tab"
-          aria-selected={way === 'out'}
-          data-pm-way="out"
-          className={pwClass(`pw-segment${way === 'out' ? ' is-on' : ''}`)}
-          disabled={!owner}
-          onClick={() => setWay('out')}
-        >
-          <MoveMark /> {tr('platform.ui.migration.wayOut')}
-        </Button>
-        <Button
-          variant="plain"
-          type="button"
-          role="tab"
-          aria-selected={way === 'in'}
-          data-pw-way="in"
-          className={pwClass(`pw-segment${way === 'in' ? ' is-on' : ''}`)}
-          onClick={() => setWay('in')}
-        >
-          {tr('platform.ui.migration.wayIn')}
-        </Button>
-      </div>
+      <SegmentedTabs
+        tabsId={wayTabsId}
+        label={tr('platform.ui.migration.way')}
+        value={way}
+        onChange={setWay}
+        options={[
+          {
+            value: 'out',
+            disabled: !owner,
+            props: { 'data-pm-way': 'out' },
+            label: (
+              <>
+                <MoveMark /> {tr('platform.ui.migration.wayOut')}
+              </>
+            ),
+          },
+          {
+            value: 'in',
+            props: { 'data-pw-way': 'in' },
+            label: tr('platform.ui.migration.wayIn'),
+          },
+        ]}
+      />
       {state.status === 'loading' && way === 'out' && <Skeleton rows={4} />}
       {state.status === 'failed' && way === 'out' && (
         <Failure failure={state.failure} again={state.again} />
@@ -211,9 +204,9 @@ function MoveOut({
       )}
       {state.state === 'leaving' && (
         <>
-          <div className={pwClass('pw-banner pw-banner-warn')} role="status" data-pw-state="moving">
+          <NoticeBanner tone="warning" role="status" data-pw-state="moving">
             {tr('platform.ui.migration.frozen')}
-          </div>
+          </NoticeBanner>
           {sha && (
             <p className={pwClass('pw-muted')} data-pw-sha>
               sha256 {sha}
@@ -257,12 +250,12 @@ function MoveOut({
       )}
       {state.state === 'gone' && (
         <>
-          <div className={pwClass('pw-banner')} role="status" data-pw-state="gone">
+          <NoticeBanner tone="info" role="status" data-pw-state="gone">
             {tr('platform.ui.migration.hasMoved', {
               host: away ?? '',
               when: state.moved?.moved_at ?? '',
             })}
-          </div>
+          </NoticeBanner>
           <Markdown text={tr('platform.ui.migration.keptHere')} bare />
         </>
       )}
@@ -363,13 +356,13 @@ function MoveIn() {
             {' · '}
             {tr('platform.ui.migration.exportedAt', { when: status.exported_at })}
           </p>
-          <div className={pwClass('pw-banner')} role="status" data-pw-verified>
+          <NoticeBanner tone="info" role="status" data-pw-verified>
             {tr('platform.ui.migration.verified', {
               docs: String(status.counts['documents'] ?? 0),
               items: String(status.counts['work_items'] ?? 0),
               blobs: String(status.counts['blobs'] ?? 0),
             })}
-          </div>
+          </NoticeBanner>
           <ul className={pwClass('pw-counts')}>
             {Object.entries(status.counts)
               .filter(([, count]) => count > 0)
@@ -454,9 +447,9 @@ function MoveIn() {
           )}
           {stage === 'done' && (
             <>
-              <div className={pwClass('pw-banner')} role="status" data-pw-activated>
+              <NoticeBanner tone="info" role="status" data-pw-activated>
                 {tr('platform.ui.migration.activated')}
-              </div>
+              </NoticeBanner>
               <pre className={pwClass('pw-receipt')} data-pw-receipt-out>
                 {receipt}
               </pre>

@@ -26,6 +26,7 @@ import {
   Tag,
 } from '../../primitives/index.js'
 import { Failure, isAState } from '../ui/controls.js'
+import { NoticeBanner } from '../../patterns/NoticeBanner.js'
 import { Board, Chat, Doc, Folder, Plus } from '../../icons/index.js'
 import { HostMark, PageHead, useFollow } from '../ui/shell.js'
 import { NONE, useDrawerPanels, useLoad, useNames, useSurface } from '../surface.js'
@@ -221,10 +222,15 @@ export function Overview({ spaceId }: { spaceId: string }) {
       />
       {info.status === 'loading' && <Skeleton rows={4} />}
       {asTag && (
-        <div
-          className={pwClass('pw-banner pw-preview-banner')}
+        <NoticeBanner
+          tone="info"
           data-pw-preview-tag={asTag}
           role="status"
+          actions={
+            <Button size="sm" onClick={() => setAsTag('')}>
+              {tr('platform.ui.context.exit')}
+            </Button>
+          }
         >
           <span>
             {tr('platform.ui.context.preview', {
@@ -232,26 +238,23 @@ export function Overview({ spaceId }: { spaceId: string }) {
               n: shown,
             })}
           </span>
-          <Button size="sm" onClick={() => setAsTag('')}>
-            {tr('platform.ui.context.exit')}
-          </Button>
-        </div>
+        </NoticeBanner>
       )}
       {preview.status === 'failed' && <Failure failure={preview.failure} again={preview.again} />}
       {tree.status === 'failed' && <Failure failure={tree.failure} again={tree.again} />}
       {said && (
         <>
-          <div className={pwClass('pw-banner')} role="note">
+          <NoticeBanner tone="info" role="note">
             {tr('platform.ui.overview.banner', { name: said.name })}
-          </div>
+          </NoticeBanner>
           <section className={pwClass('pw-section')} aria-label={tr('platform.ui.overview.myTags')}>
             <h2 className={pwClass('pw-section-title')}>{tr('platform.ui.overview.myTags')}</h2>
             <div className={pwClass('pw-pills')}>
               {mine?.tag_ids.length ? (
                 mine.tag_ids.map((id) => (
-                  <span key={id} className={pwClass('pw-pill')} data-pw-tag={id}>
+                  <Tag key={id} tone="accent" data-pw-tag={id}>
                     #{tags.find((tag) => tag.tag_id === id)?.name ?? id}
-                  </span>
+                  </Tag>
                 ))
               ) : (
                 <span className={pwClass('pw-muted')}>{tr('platform.ui.overview.noTags')}</span>
@@ -406,11 +409,13 @@ function TagAdmin({
       )}
       <ul className={pwClass('pw-pills')}>
         {tags.map((tag) => (
-          <li key={tag.tag_id} className={pwClass('pw-pill')} data-pw-tag={tag.tag_id}>
-            #{tag.name} ·{' '}
-            {tr('platform.ui.context.members', {
-              n: members.filter((member) => member.tag_ids.includes(tag.tag_id)).length,
-            })}
+          <li key={tag.tag_id}>
+            <Tag tone="accent" data-pw-tag={tag.tag_id}>
+              #{tag.name} ·{' '}
+              {tr('platform.ui.context.members', {
+                n: members.filter((member) => member.tag_ids.includes(tag.tag_id)).length,
+              })}
+            </Tag>
           </li>
         ))}
       </ul>

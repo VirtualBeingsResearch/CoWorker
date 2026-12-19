@@ -1,40 +1,4 @@
-/* Migration progress steps. */
-
-.pw-step {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-}
-
-.pw-step span {
-  flex: none;
-  font-size: var(--cw-text-sm);
-  color: var(--cw-alias-muted);
-}
-
-.pw-step[data-pw-step='completed'] span {
-  color: var(--cw-alias-success);
-}
-
-.pw-step[data-pw-step='running'] span {
-  color: var(--cw-alias-accent);
-}
-
-.pw-step[data-pw-step='failed'] span {
-  color: var(--cw-alias-danger);
-}
-
-.pw-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--cw-alias-muted);
-}
-
-.pw-step.is-done,
-.pw-step.is-now {
-  color: var(--cw-alias-text);
-}
+/* Migration progress and share/receipt helpers. */
 
 .pw-share-row {
   display: flex;
@@ -75,25 +39,7 @@
 }
 
 .pw-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
   margin: 4px 0 12px;
-  padding: 0;
-  font-size: var(--cw-text-sm);
-}
-
-.pw-step-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--cw-alias-hover);
-  color: var(--cw-alias-accent);
-  font-size: 11px;
-  corner-shape: round;
 }
 
 .pw-counts {
