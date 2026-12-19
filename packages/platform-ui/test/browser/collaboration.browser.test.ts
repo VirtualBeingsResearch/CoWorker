@@ -878,6 +878,9 @@ describeBrowser(
       await live(codePage)
       const codeEditor = codePage.locator('.ProseMirror')
       await codeEditor.click()
+      expect(
+        await codeEditor.evaluate((element: Element) => getComputedStyle(element).outlineStyle),
+      ).toBe('none')
       await codePage.keyboard.type('/代码')
       await watching(codePage.locator('[data-cw-slash-item]')).toHaveCount(1)
       await codePage.keyboard.press('Enter')
@@ -899,6 +902,13 @@ describeBrowser(
         'data-cw-scroll',
         'overlay',
       )
+      const languageOptions = codePage.locator('.pw-code-language-options')
+      await languageOptions.hover()
+      await codePage.mouse.wheel(0, 180)
+      await expect
+        .poll(() => languageOptions.evaluate((element: HTMLElement) => element.scrollTop))
+        .toBeGreaterThan(0)
+      await watching(language).toHaveAttribute('aria-expanded', 'true')
       await watching(
         codePage.locator('[data-cw-code-language-menu] [role="option"][aria-selected="true"]'),
       ).toHaveText(/纯文本|Plain text/)

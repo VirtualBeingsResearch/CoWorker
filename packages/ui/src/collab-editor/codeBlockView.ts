@@ -157,6 +157,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         let languageMenuOpen = false
         let languageActiveIndex = 0
         let languageOptionEls: HTMLDivElement[] = []
+        let languageOptionsBox: HTMLDivElement | null = null
         const languageValue = (): string =>
           typeof current.attrs.language === 'string' ? current.attrs.language : ''
 
@@ -169,11 +170,16 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
         function closeLanguageMenuOnWindowChange(): void {
           closeLanguageMenu()
         }
+        function closeLanguageMenuOnWindowScroll(event: Event): void {
+          if (event.target instanceof Node && languageMenu?.contains(event.target)) return
+          closeLanguageMenu()
+        }
         function closeLanguageMenu(): void {
           if (!languageMenuOpen) return
           languageMenuOpen = false
           languageMenu?.remove()
           languageMenu = null
+          languageOptionsBox = null
           languageOptionEls = []
           language.setAttribute('aria-expanded', 'false')
           language.removeAttribute('aria-controls')
@@ -181,7 +187,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
           document.removeEventListener('pointerdown', outsideLanguage, true)
           document.removeEventListener('focusin', outsideLanguage, true)
           window.removeEventListener('resize', closeLanguageMenuOnWindowChange)
-          window.removeEventListener('scroll', closeLanguageMenuOnWindowChange, true)
+          window.removeEventListener('scroll', closeLanguageMenuOnWindowScroll, true)
         }
         function setLanguageActive(index: number): void {
           if (!languageMenuOpen) return
@@ -193,7 +199,13 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
           const active = languageOptionEls[languageActiveIndex]
           if (!active) return
           language.setAttribute('aria-activedescendant', active.id)
-          active.scrollIntoView({ block: 'nearest' })
+          const box = languageOptionsBox
+          if (!box) return
+          const top = active.offsetTop
+          const bottom = top + active.offsetHeight
+          if (top < box.scrollTop) box.scrollTop = top
+          else if (bottom > box.scrollTop + box.clientHeight)
+            box.scrollTop = bottom - box.clientHeight
         }
         function chooseLanguage(next: string): void {
           closeLanguageMenu()
@@ -227,6 +239,10 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
           menu.dataset['cwScroll'] = 'overlay'
           menu.setAttribute('role', 'listbox')
           menu.setAttribute('aria-label', options.labels.language)
+          const optionsBox = document.createElement('div')
+          optionsBox.className = 'pw-code-language-options'
+          languageOptionsBox = optionsBox
+          menu.appendChild(optionsBox)
           languageOptionEls = languageEntries.map((entry, index) => {
             const option = document.createElement('div')
             option.className = 'pw-code-language-option'
@@ -238,7 +254,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
             option.addEventListener('pointermove', () => setLanguageActive(index))
             option.addEventListener('pointerdown', (event) => event.preventDefault())
             option.addEventListener('click', () => chooseLanguage(entry.value))
-            menu.appendChild(option)
+            optionsBox.appendChild(option)
             return option
           })
           const host = language.closest('[data-cw-editor]') ?? document.body
@@ -257,7 +273,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
           document.addEventListener('pointerdown', outsideLanguage, true)
           document.addEventListener('focusin', outsideLanguage, true)
           window.addEventListener('resize', closeLanguageMenuOnWindowChange)
-          window.addEventListener('scroll', closeLanguageMenuOnWindowChange, true)
+          window.addEventListener('scroll', closeLanguageMenuOnWindowScroll, true)
           const initial = languageEntries.findIndex((entry) => entry.value === selected)
           setLanguageActive(initial < 0 ? 0 : initial)
         }
