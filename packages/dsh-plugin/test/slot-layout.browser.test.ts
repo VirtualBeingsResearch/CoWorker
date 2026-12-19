@@ -47,8 +47,34 @@ window.__ModuleLoader__ = {
 }
 `
 
+const fixtureClassesSource = `
+import { roomClass } from '../../ui/src/im/rooms/classes.js'
+import { voiceClass } from '../../ui/src/voice/classes.js'
+export const fixtureClasses = {
+  shell: roomClass('cwim cwi-shell'),
+  listPane: roomClass('cwi-list-pane'),
+  list: roomClass('cwi-list'),
+  rowControls: roomClass('cwi-row-controls'),
+  rowButton: roomClass('cwi-row-button'),
+  main: roomClass('cwi-main'),
+  voice: voiceClass('cwim-voice'),
+  page: roomClass('cwim-page'),
+}
+`
+
+type FixtureClasses = {
+  shell: string
+  listPane: string
+  list: string
+  rowControls: string
+  rowButton: string
+  main: string
+  voice: string
+  page: string
+}
+
 async function compileSlots() {
-  const [host, client] = await Promise.all([
+  const [host, client, classesBuild] = await Promise.all([
     build({ stdin: { contents: mountSlots, resolveDir: web }, bundle: true, write: false }),
     build({
       entryPoints: [path.join(here, '../src/client/index.tsx')],
@@ -60,9 +86,21 @@ async function compileSlots() {
       outfile: path.join(here, 'slot-layout.js'),
       write: false,
     }),
+    build({
+      stdin: { contents: fixtureClassesSource, resolveDir: here, loader: 'ts' },
+      bundle: true,
+      format: 'cjs',
+      target: 'node24',
+      outfile: path.join(here, 'slot-classes.cjs'),
+      write: false,
+    }),
   ])
   const css = client.outputFiles.find((file) => file.path.endsWith('.css'))!.text
   const js = client.outputFiles.find((file) => file.path.endsWith('.js'))!.text
+  const classesJs = classesBuild.outputFiles.find((file) => file.path.endsWith('.cjs'))!.text
+  const moduleShim: { exports: { fixtureClasses?: FixtureClasses } } = { exports: {} }
+  new Function('exports', 'module', classesJs)(moduleShim.exports, moduleShim)
+  const fixtureClasses = moduleShim.exports.fixtureClasses!
   const artifact = `window.__ModuleLoader__.load({ factory(require) {
       const module = { exports: {} }
       const exports = module.exports
@@ -70,18 +108,18 @@ async function compileSlots() {
       ${js}
       return module.exports
     } })`
-  return { host: host.outputFiles[0]!.text, artifact }
+  return { host: host.outputFiles[0]!.text, artifact, fixtureClasses }
 }
 
 it.skipIf(!ready)(
   'scopes the compiled layout CSS to its mounted slots and preserves the responsive cascade',
   async () => {
-    const { host, artifact } = await compileSlots()
+    const { host, artifact, fixtureClasses } = await compileSlots()
     const browser = await chromium.launch({ executablePath: chromium.executablePath() })
     try {
       const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
       await page.setContent(
-        '<div class="cwi-list" id="outside"></div><div id="main"></div><div id="settings"></div>',
+        `<div class="${fixtureClasses.list}" id="outside"></div><div id="main"></div><div id="settings"></div>`,
       )
       await page.addScriptTag({ content: host })
       await page.addScriptTag({ content: artifact })
@@ -89,12 +127,12 @@ it.skipIf(!ready)(
       const settings = page.locator('[data-cw-slot="settings"]')
       await main.waitFor()
       await settings.waitFor()
-      const layout = await page.evaluate(() => {
-        const fixture = `<div class="conversationLayout_cwim host_cwim conversationLayout_cwi-shell" data-mobile-view="list">
-          <div class="conversationLayout_cwi-list-pane"><ul class="conversationLayout_cwi-list conversationList_cwi-list"><li><div class="conversationLayout_cwi-row-controls conversationList_cwi-row-controls">
-            <button class="conversationLayout_cwi-row-button conversationList_cwi-row-button" aria-current="page">row</button>
+      const layout = await page.evaluate((classes: FixtureClasses) => {
+        const fixture = `<div class="${classes.shell}" data-fixture="shell" data-mobile-view="list">
+          <div class="${classes.listPane}"><ul class="${classes.list}" data-fixture="list"><li><div class="${classes.rowControls}" data-fixture="row-controls">
+            <button class="${classes.rowButton}" data-fixture="row" aria-current="page">row</button>
           </div></li></ul></div>
-          <div class="conversationLayout_cwi-main"><div class="styles_cwim-voice">call</div><div class="conversationLayout_cwim-page host_cwim-page">Workbench</div></div>
+          <div class="${classes.main}" data-fixture="main"><div class="${classes.voice}" data-fixture="voice">call</div><div class="${classes.page}" data-fixture="page">Workbench</div></div>
         </div>`
         const collect = (slot: string) => {
           const root = document.querySelector<HTMLElement>(`[data-cw-slot="${slot}"]`)!
@@ -103,11 +141,11 @@ it.skipIf(!ready)(
           const computed = (selector: string) => getComputedStyle(root.querySelector(selector)!)
           return {
             styles: root.querySelectorAll('style').length,
-            list: computed('.conversationLayout_cwi-list').display,
-            row: computed('.conversationLayout_cwi-row-button').minBlockSize,
-            selected: computed('.conversationLayout_cwi-row-controls').backgroundColor,
-            voice: computed('.styles_cwim-voice').display,
-            workbench: computed('.conversationLayout_cwim-page').display,
+            list: computed('[data-fixture="list"]').display,
+            row: computed('[data-fixture="row"]').minBlockSize,
+            selected: computed('[data-fixture="row-controls"]').backgroundColor,
+            voice: computed('[data-fixture="voice"]').display,
+            workbench: computed('[data-fixture="page"]').display,
           }
         }
         return {
@@ -115,7 +153,7 @@ it.skipIf(!ready)(
           main: collect('main'),
           settings: collect('settings'),
         }
-      })
+      }, fixtureClasses)
       expect(layout.outside).toBe('block')
       expect(layout.main).toEqual({
         styles: 1,
@@ -133,9 +171,9 @@ it.skipIf(!ready)(
       })
 
       await page.setViewportSize({ width: 390, height: 800 })
-      const detail = main.locator('.conversationLayout_cwi-main')
+      const detail = main.locator('[data-fixture="main"]')
       await detail.waitFor({ state: 'hidden' })
-      await main.locator('.conversationLayout_cwi-shell').evaluate((element: HTMLElement) => {
+      await main.locator('[data-fixture="shell"]').evaluate((element: HTMLElement) => {
         element.dataset.mobileView = 'detail'
       })
       await detail.waitFor({ state: 'visible' })
@@ -190,9 +228,9 @@ it.skipIf(!ready)(
       })
       await page.addScriptTag({ content: host })
       await page.addScriptTag({ content: artifact })
-      const shell = page.locator('.conversationLayout_cwi-shell')
-      const directory = shell.locator('.conversationLayout_cwi-list-pane')
-      const detail = shell.locator('.conversationLayout_cwi-main')
+      const shell = page.getByRole('region', { name: 'title' })
+      const directory = shell.getByRole('complementary', { name: 'conversations.title' })
+      const detail = shell.locator('[data-cw-im-detail]')
       await directory.waitFor()
       expect(await shell.evaluate((element: Element) => getComputedStyle(element).display)).toBe(
         'grid',
@@ -200,39 +238,32 @@ it.skipIf(!ready)(
       const bounds = await Promise.all([directory.boundingBox(), detail.boundingBox()])
       expect(bounds[0]!.width).toBe(288)
       expect(bounds[1]!.x).toBe(bounds[0]!.x + bounds[0]!.width)
-      const welcome = detail.locator('.conversationLayout_cwi-empty-state')
+      const welcome = detail.getByRole('region', { name: 'conversations.select' })
       await welcome.waitFor()
       expect(await welcome.getByRole('heading', { name: 'conversations.select' }).isVisible()).toBe(
         true,
       )
       await welcome.getByRole('button', { name: 'rooms.create' }).click()
-      await detail
-        .locator('.conversationLayout_cwi-main-scroll:not([hidden])')
-        .getByRole('heading', { name: 'rooms.create' })
-        .waitFor()
+      await detail.getByRole('heading', { name: 'rooms.create' }).waitFor()
       expect(await welcome.isVisible()).toBe(false)
-      await directory
-        .locator('.conversationLayout_cwi-row-button')
-        .filter({ hasText: 'Fixture peer' })
-        .click()
+      await directory.locator('button[data-kind]').filter({ hasText: 'Fixture peer' }).click()
       await detail.getByRole('heading', { name: 'Fixture peer' }).waitFor()
       // Keep the following narrow-screen back navigation on the list.
       await page.setViewportSize({ width: 390, height: 800 })
-      await shell.locator('.conversationLayout_cwi-back').click()
+      const back = shell.getByRole('button', { name: 'conversations.back' })
+      await back.click()
 
       await page.setViewportSize({ width: 390, height: 800 })
       await detail.waitFor({ state: 'hidden' })
       expect(await directory.isVisible()).toBe(true)
       const heading = page.getByRole('heading', { name: 'Fixture peer' })
-      const selected = page
-        .locator('.conversationLayout_cwi-row-button')
-        .filter({ hasText: 'Fixture peer' })
+      const selected = directory.locator('button[data-kind]').filter({ hasText: 'Fixture peer' })
       await selected.click()
       await directory.waitFor({ state: 'hidden' })
       const headingFocused = () =>
         heading.evaluate((element: Element) => element === document.activeElement)
       await expect.poll(headingFocused).toBe(true)
-      await shell.locator('.conversationLayout_cwi-back').click()
+      await back.click()
       await detail.waitFor({ state: 'hidden' })
       await expect
         .poll(() => selected.evaluate((node: Element) => node === document.activeElement))
@@ -241,19 +272,16 @@ it.skipIf(!ready)(
       await page.setViewportSize({ width: 1080, height: 800 })
       const spaces = directory.getByRole('region', { name: 'conversations.sections.spaces' })
       const child = spaces
-        .locator('.cwi-space-children .conversationLayout_cwi-row-button')
+        .locator('[data-cw-space-children] button[data-kind]')
         .filter({ hasText: 'Team updates' })
       const disclosure = spaces.getByRole('button', { name: 'conversations.spaceChildren' })
       await child.waitFor()
       expect(
-        await directory
-          .locator('.conversationLayout_cwi-row-button')
-          .filter({ hasText: 'Team updates' })
-          .count(),
+        await directory.locator('button[data-kind]').filter({ hasText: 'Team updates' }).count(),
       ).toBe(1)
-      const spaceRow = spaces.locator('.conversationLayout_cwi-row-controls[data-with-trailing]')
-      const spaceButton = spaceRow.locator('.conversationLayout_cwi-row-button')
-      const more = spaceRow.locator('.conversationLayout_cwi-row-more')
+      const spaceRow = spaces.locator('[data-with-trailing]')
+      const spaceButton = spaceRow.locator('button[data-kind]')
+      const more = spaceRow.getByRole('button', { name: 'conversations.moreFor' })
       await spaceButton.focus()
       await page.keyboard.press('Tab')
       await expect

@@ -211,19 +211,15 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           return module.exports
         } })`,
       })
-      const bar = page.locator(
-        '.styles_cwim-voice-call-bar[role="group"][aria-label="conversations.activeCall"]',
-      )
-      const mute = page.locator(
-        '.styles_cwim-voice-call-bar button[aria-label="voice.deviceMicrophone"]',
-      )
+      const bar = page.getByRole('group', { name: 'conversations.activeCall' })
+      const mute = bar.getByRole('button', { name: 'voice.deviceMicrophone' })
       const leave = bar.getByRole('button', { name: 'voice.leave', exact: true })
       const readTracks = () =>
         page.evaluate(() => (window as unknown as FixtureState).voiceFixture.states())
       const readEvents = () =>
         page.evaluate(() => (window as unknown as FixtureState).voiceFixture.events)
       const selectRoom = (name: string) =>
-        page.locator('.conversationLayout_cwi-row-button').filter({ hasText: name }).click()
+        page.locator('button[data-kind]').filter({ hasText: name }).click()
 
       // The conversations are the collaboration space's own panel, with no row on the sidebar while they are open:
       // the way back to the space is a row at the foot of the list.
@@ -233,7 +229,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       ).toEqual(['coworker-platform'])
 
       await selectRoom('Studio')
-      const prejoin = page.locator('.styles_cwim-voice-prejoin-media')
+      const prejoin = page.getByRole('list', { name: 'voice.preJoinMedia' })
       await prejoin.waitFor({ state: 'visible' })
       expect(await prejoin.getByRole('listitem').count()).toBe(3)
       const textSlot = page.locator('[data-cw-voice-text-slot]')
@@ -268,8 +264,10 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await bar.waitFor({ state: 'visible' })
       await mute.waitFor({ state: 'visible' })
       await waiting(() => mute.isEnabled()).toBe(true)
-      const roomRoster = page.locator('.styles_cwim-voice-participants')
-      const sidebarRoster = page.locator('.styles_cwim-voice-row-roster')
+      const roomRoster = page.locator('[data-cw-voice-root]').getByRole('list', {
+        name: 'voice.roster',
+      })
+      const sidebarRoster = page.locator('[data-cw-voice-roster]')
       await roomRoster.getByText('guest@peer-node').waitFor({ state: 'visible' })
       expect(await roomRoster.getByText('voice.you', { exact: true }).isVisible()).toBe(true)
       expect(await readTracks()).toEqual([])
@@ -282,16 +280,16 @@ it.skipIf(!existsSync(chromium.executablePath()))(
 
       const back = page.getByRole('button', { name: 'conversations.back' })
       await back.click()
-      await page.locator('.conversationLayout_cwi-main').waitFor({ state: 'hidden' })
+      await page.locator('[data-cw-im-detail]').waitFor({ state: 'hidden' })
       // The sidebar roster shows avatar chips (visible) and per-member state text
       // for assistive technology in a visually hidden list.
       await sidebarRoster
-        .locator('.styles_cwim-voice-row-chip')
+        .locator('[data-cw-voice-roster-chip]')
         .first()
         .waitFor({ state: 'visible' })
-      expect(await sidebarRoster.locator('.styles_cwim-voice-row-chip').count()).toBe(2)
+      expect(await sidebarRoster.locator('[data-cw-voice-roster-chip]').count()).toBe(2)
       expect(
-        await sidebarRoster.locator('.styles_cwim-voice-row-chip[title="guest@peer-node"]').count(),
+        await sidebarRoster.locator('[data-cw-voice-roster-chip][title="guest@peer-node"]').count(),
       ).toBe(1)
       const localRosterEntry = sidebarRoster.getByRole('listitem').filter({ hasText: 'voice.you' })
       await waiting(() => localRosterEntry.getByText('voice.microphoneLive').count()).toBe(1)
@@ -350,7 +348,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.evaluate(() => (window as unknown as FixtureState).voiceFixture.failJoin())
       await join.click()
       await page
-        .locator('.styles_cwim-voice')
+        .locator('[data-cw-voice-root]')
         .getByRole('alert')
         .getByText('voice.errorSignaling', { exact: true })
         .waitFor()
@@ -421,7 +419,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         (await readEvents()).slice(told).some((entry: { joined: boolean }) => !entry.joined),
       ).toBe(false)
       await sidebarRoster
-        .locator('.styles_cwim-voice-row-chip[title="guest@peer-node"]')
+        .locator('[data-cw-voice-roster-chip][title="guest@peer-node"]')
         .waitFor({ state: 'visible' })
       // The plugin being disposed of ends it.
       await page.evaluate(() => document.dispatchEvent(new Event('dispose-plugin')))

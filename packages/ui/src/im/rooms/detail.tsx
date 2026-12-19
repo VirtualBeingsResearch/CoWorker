@@ -367,6 +367,7 @@ export function RoomDetail(props: DetailProps) {
     >
       <header
         className={roomClass(chatPane ? 'cwr-chat-header cwi-chat-header' : 'cwr-room-header')}
+        data-cw-chat-header={chatPane ? '' : undefined}
         ref={roomHeader}
       >
         <div className={roomClass('cwr-row cwr-header')}>

@@ -265,6 +265,7 @@ export function ConversationList({
           hasChildren ? (
             <ul
               className={roomClass('cwi-list cwi-space-children')}
+              data-cw-space-children=""
               id={nestedId}
               hidden={!isExpanded}
             >

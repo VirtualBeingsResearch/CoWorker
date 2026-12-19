@@ -850,7 +850,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
         }
         onRefresh={refreshAll}
       />
-      <MasterDetailPane className={roomClass('cwi-main')}>
+      <MasterDetailPane className={roomClass('cwi-main')} data-cw-im-detail="">
         <div className={roomClass('cwi-mobile-bar')}>
           <Button
             ref={backRef}

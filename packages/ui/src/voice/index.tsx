@@ -498,7 +498,11 @@ export function VoiceRoomRoster({
     }),
   ]
   return (
-    <div className={voiceClass('cwim-voice-row-roster')} aria-label={t('voice.roster')}>
+    <div
+      className={voiceClass('cwim-voice-row-roster')}
+      data-cw-voice-roster=""
+      aria-label={t('voice.roster')}
+    >
       <span className={voiceClass('cwim-voice-row-wave')} aria-hidden="true">
         <Wave />
       </span>
@@ -507,6 +511,7 @@ export function VoiceRoomRoster({
           <li
             key={key}
             className={voiceClass('cwim-voice-row-chip')}
+            data-cw-voice-roster-chip=""
             title={name}
             aria-hidden="true"
           >

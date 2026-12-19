@@ -143,7 +143,7 @@ it.skipIf(!ready).each([
     const page = await fixture(locale)
     const isFocused = (node: HTMLElement) => document.activeElement === node
     try {
-      const header = page.locator('header.conversationLayout_cwi-chat-header')
+      const header = page.locator('header[data-cw-chat-header]')
       const details = header.getByRole('button', { name: catalog['rooms.chat.channelDetails'] })
       const search = header.getByRole('button', { name: catalog['rooms.search.title'] })
       const query = page.getByRole('searchbox', { name: catalog['rooms.search.query'] })
