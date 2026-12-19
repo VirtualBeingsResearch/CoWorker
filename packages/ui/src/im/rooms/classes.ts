@@ -17,9 +17,7 @@ export function roomClass(...parts: ClassPart[]): string {
         for (const source of [css, layoutCss, listCss, hostCss]) {
           for (const name of (source[token] ?? '').split(/\s+/)) if (name) resolved.add(name)
         }
-        // Keep the readable token as an inert compatibility hook: CSS is bound
-        // to the hashed classes, while callers and tests may still select it.
-        out.push(resolved.size ? [...resolved, token].join(' ') : token)
+        out.push(resolved.size ? [...resolved].join(' ') : token)
       }
       return
     }

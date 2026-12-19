@@ -535,7 +535,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-:global(.pw-title) {
+:where([data-pw-root]) :global(.pw-title) {
   margin: 20px 0 12px;
   font-size: 28px;
   font-weight: 500;
@@ -1280,7 +1280,7 @@
   .pw-page[data-pw-page='board'] .pw-toolbar {
     padding: 10px 12px 0;
   }
-  :global(.pw-title) {
+  :where([data-pw-root]) :global(.pw-title) {
     margin-top: 16px;
     font-size: 22px;
     line-height: 28px;

@@ -10,8 +10,7 @@ export function voiceClass(...parts: ClassPart[]): string {
     if (typeof part === 'string') {
       for (const token of part.split(/\s+/)) {
         if (!token) continue
-        const hashed = css[token]
-        out.push(hashed ? `${hashed} ${token}` : token)
+        out.push(css[token] ?? token)
       }
       return
     }

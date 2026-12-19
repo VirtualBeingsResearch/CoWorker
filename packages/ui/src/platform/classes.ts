@@ -19,25 +19,34 @@ import markdownCss from './markdown.module.css'
 
 type ClassPart = string | false | null | undefined | readonly ClassPart[]
 
-const classes: Record<string, string> = {
-  ...platformCss,
-  ...baseCss,
-  ...shellCss,
-  ...catalogCss,
-  ...marksCss,
-  ...statesCss,
-  ...pageCss,
-  ...formsCss,
-  ...searchCss,
-  ...cardsCss,
-  ...chatCss,
-  ...boardCss,
-  ...editorCss,
-  ...migrationCss,
-  ...accountsCss,
-  ...onboardingCss,
-  ...workitemCss,
-  ...markdownCss,
+const sources: Record<string, string>[] = [
+  platformCss,
+  baseCss,
+  shellCss,
+  catalogCss,
+  marksCss,
+  statesCss,
+  pageCss,
+  formsCss,
+  searchCss,
+  cardsCss,
+  chatCss,
+  boardCss,
+  editorCss,
+  migrationCss,
+  accountsCss,
+  onboardingCss,
+  workitemCss,
+  markdownCss,
+]
+
+const classes = new Map<string, string>()
+for (const source of sources) {
+  for (const [token, value] of Object.entries(source)) {
+    const names = new Set((classes.get(token) ?? '').split(/\s+/).filter(Boolean))
+    for (const name of value.split(/\s+/)) if (name) names.add(name)
+    if (names.size) classes.set(token, [...names].join(' '))
+  }
 }
 
 /** Resolve the platform's own class names through its CSS Modules. */
@@ -46,7 +55,7 @@ export function pwClass(...parts: ClassPart[]): string {
   const add = (part: ClassPart): void => {
     if (!part) return
     if (typeof part === 'string') {
-      for (const token of part.split(/\s+/)) if (token) out.push(classes[token] ?? token)
+      for (const token of part.split(/\s+/)) if (token) out.push(classes.get(token) ?? token)
       return
     }
     for (const item of part) add(item)

@@ -553,6 +553,7 @@ it('scopes platform root styles with data-pw-root instead of the global pw ances
   const shell = read(`${ui}platform/ui/shell.tsx`)
   expect(platformCss).toContain('[data-pw-root] {')
   expect(platformCss).not.toMatch(/:global\(\.pw\)/)
+  expect(platformCss).not.toMatch(/(?:^|\n)\s*:global\(\.pw-title\)/)
   expect(platformCss).not.toContain(':global([data-pw-chat-seq])')
   expect(shell).toContain('data-pw-root=""')
 })
