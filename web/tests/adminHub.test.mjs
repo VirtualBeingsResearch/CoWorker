@@ -109,6 +109,8 @@ test('hub navigation, command palette, and scoped maintenance work with fixture 
         fontSize: style.fontSize,
         fontWeight: style.fontWeight,
         height: bounds.height,
+        alignItems: style.alignItems,
+        paddingTop: style.paddingTop,
       };
     }));
     for (const style of portalStyles) {
@@ -119,6 +121,8 @@ test('hub navigation, command palette, and scoped maintenance work with fixture 
       assert.equal(style.fontSize, '13px');
       assert.equal(style.fontWeight, '500');
       assert.equal(style.height, 28);
+      assert.equal(style.alignItems, 'center');
+      assert.equal(style.paddingTop, '2px');
     }
     assert.equal(await sidebar.getByText('待命', { exact: true }).count(), 1);
     assert.equal(await page.getByRole('button', { name: '系统维护' }).count(), 0);

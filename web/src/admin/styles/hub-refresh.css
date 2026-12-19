@@ -391,7 +391,8 @@
   align-items: center;
   gap: 5px;
   min-height: var(--cw-control-sm);
-  padding: 0 8px;
+  /* Nudge the CJK glyphs onto the optical centre of the 28px outline. */
+  padding: 2px 8px 0;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
   border-radius: var(--cw-radius-sm);
   color: var(--cw-alias-text);
