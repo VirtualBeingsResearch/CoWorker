@@ -391,8 +391,7 @@
   align-items: center;
   gap: 5px;
   min-height: var(--cw-control-sm);
-  /* Nudge the CJK glyphs onto the optical centre of the 28px outline. */
-  padding: 2px 8px 0;
+  padding: 0 8px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
   border-radius: var(--cw-radius-sm);
   color: var(--cw-alias-text);
@@ -408,6 +407,8 @@
     background: var(--cw-alias-hover);
   }
 }
+/* CJK ink sits above the font's geometric centre; nudge only Chinese labels so Latin labels stay centred. */
+.admin-shell[data-language='zh'] .topbar-actions > a.topbar-portal-link { padding-top: 2px; }
 .topbar-actions .ghost.mini,
 .topbar-actions .row-actions { margin: 0; }
 

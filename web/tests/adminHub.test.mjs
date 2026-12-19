@@ -186,6 +186,8 @@ test('hub navigation, command palette, and scoped maintenance work with fixture 
 
     await page.getByRole('combobox', { name: '切换界面语言' }).click();
     await page.getByRole('option', { name: /English/ }).click();
+    await page.waitForFunction(() => document.querySelector('.admin-shell')?.getAttribute('data-language') === 'en');
+    assert.equal(await portalLinks.first().evaluate(link => getComputedStyle(link).paddingTop), '0px');
     fixture['/api/admin/identity'].name = 'Aster';
     fixture['/api/admin/overview'].platform.web_ui_available = false;
     await page.goto('http://hub.test/admin?section=runtime&runtime_tab=maintenance&subject=spr_missing');
