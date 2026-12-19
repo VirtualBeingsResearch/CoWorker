@@ -427,7 +427,7 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 .channel-rule-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .channel-rule-chip { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-height: 26px; padding: 0 4px 0 8px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-xs); background: var(--cw-alias-panel); }
 .channel-rule-chip > code { overflow: hidden; min-width: 0; color: var(--cw-alias-text); font: 11px/1.4 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
-.channel-rule-chip > button { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border: 0; border-radius: var(--cw-radius-xs); color: var(--cw-alias-muted); background: transparent; cursor: pointer; }
+.channel-rule-chip > button { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 999px; corner-shape: round; color: var(--cw-alias-muted); background: transparent; cursor: pointer; transition: color .15s ease, background-color .15s ease; }
 @media (hover: hover) {
   .channel-rule-chip > button:hover { color: var(--hub-danger); background: var(--hub-danger-bg); }
 }
