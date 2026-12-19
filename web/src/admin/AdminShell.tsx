@@ -148,8 +148,8 @@ export function AdminShell({ name, language, lifeState, section, href, platformU
             <LanguageSwitch className="admin-language-toggle" />
           </div>
           {!settingsMode && <a className="mobile-settings-link" href={settingsItemHref(SETTINGS_ITEMS[0])} onClick={event => followLink(event, onNavigateHref)} aria-label={tr('web.hub.settings')}><Settings2 size={16} /></a>}
-          {platformUrl && <a href={platformUrl} target="_blank" rel="noreferrer">{tr('web.hub.collaboration')}</a>}
-          <a href="/">{tr('web.hub.life_home')}</a>
+          {platformUrl && <a className="topbar-portal-link" href={platformUrl} target="_blank" rel="noreferrer">{tr('web.hub.collaboration')}</a>}
+          <a className="topbar-portal-link" href="/">{tr('web.hub.life_home')}</a>
           <Button className="mobile-hub-logout" variant="ghost" size="sm" aria-label={tr('web.hub.exit')} title={tr('web.hub.exit')} onClick={onLogout}><LogOut size={16} /></Button>
         </div>
       </header>

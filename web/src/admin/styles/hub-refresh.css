@@ -386,22 +386,26 @@
   border-radius: var(--cw-radius-sm);
   font-size: 12px;
 }
-.topbar-actions > a {
+.topbar-actions > a.topbar-portal-link {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 30px;
-  padding: 0 9px;
-  border: 0;
+  min-height: var(--cw-control-sm);
+  padding: 0 8px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
   border-radius: var(--cw-radius-sm);
   color: var(--cw-alias-text);
-  font-size: 12px;
+  background: var(--cw-alias-panel);
+  font-size: var(--cw-text-sm);
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
 }
 @media (hover: hover) {
-  .topbar-actions > a:hover { color: var(--cw-alias-text); background: var(--cw-alias-hover); }
+  .topbar-actions > a.topbar-portal-link:hover {
+    color: var(--cw-alias-text);
+    background: var(--cw-alias-hover);
+  }
 }
 .topbar-actions .ghost.mini,
 .topbar-actions .row-actions { margin: 0; }

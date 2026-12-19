@@ -95,6 +95,31 @@ test('hub navigation, command palette, and scoped maintenance work with fixture 
     await sidebar.getByText('搭档中枢', { exact: true }).waitFor();
     assert.equal(await page.title(), '搭档中枢');
     await page.getByRole('link', { name: '协作空间 ↗' }).waitFor();
+    const portalLinks = page.locator('.topbar-actions > a.topbar-portal-link');
+    assert.equal(await portalLinks.count(), 2);
+    const portalStyles = await portalLinks.evaluateAll(links => links.map(link => {
+      const style = getComputedStyle(link);
+      const bounds = link.getBoundingClientRect();
+      return {
+        borderStyle: style.borderTopStyle,
+        borderWidth: parseFloat(style.borderTopWidth),
+        borderColor: style.borderTopColor,
+        borderRadius: style.borderRadius,
+        background: style.backgroundColor,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+        height: bounds.height,
+      };
+    }));
+    for (const style of portalStyles) {
+      assert.equal(style.borderStyle, 'solid');
+      assert.ok(style.borderWidth > 0 && style.borderColor !== 'rgba(0, 0, 0, 0)');
+      assert.equal(style.borderRadius, '8px');
+      assert.equal(style.background, 'rgb(255, 255, 255)');
+      assert.equal(style.fontSize, '13px');
+      assert.equal(style.fontWeight, '500');
+      assert.equal(style.height, 28);
+    }
     assert.equal(await sidebar.getByText('待命', { exact: true }).count(), 1);
     assert.equal(await page.getByRole('button', { name: '系统维护' }).count(), 0);
 
