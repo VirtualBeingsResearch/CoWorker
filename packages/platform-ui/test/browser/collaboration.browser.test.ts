@@ -895,6 +895,10 @@ describeBrowser(
         .toBe(true)
       await watching(codeEditor.locator('[data-cw-code-block-head]')).toBeVisible()
       await watching(language).toHaveAttribute('data-cw-value', '')
+      await watching(codePage.locator('[data-cw-code-language-menu]')).toHaveAttribute(
+        'data-cw-scroll',
+        'overlay',
+      )
       await watching(
         codePage.locator('[data-cw-code-language-menu] [role="option"][aria-selected="true"]'),
       ).toHaveText(/纯文本|Plain text/)

@@ -224,6 +224,7 @@ export function platformCodeBlockExtension(options: CodeBlockToolsOptions) {
           menu.className = 'pw-code-language-menu'
           menu.id = `pw-code-language-menu-${languageMenuSeed}`
           menu.dataset['cwCodeLanguageMenu'] = ''
+          menu.dataset['cwScroll'] = 'overlay'
           menu.setAttribute('role', 'listbox')
           menu.setAttribute('aria-label', options.labels.language)
           languageOptionEls = languageEntries.map((entry, index) => {
