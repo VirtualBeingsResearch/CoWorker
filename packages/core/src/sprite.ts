@@ -61,7 +61,7 @@ export interface SpriteManifest {
   thinking_effort: string | null
   /** Palaces this sprite claims as long-term domains. */
   palaces: string[]
-  /** Authorized working directory; empty inherits the host workspace root. */
+  /** Suggested working directory and relative-path base; empty inherits the host workspace root. */
   workspace_path: string
   /** Participant/conversation ids this sprite may talk to directly. */
   authorized_participants: string[]
@@ -448,7 +448,7 @@ export function writeSpriteManifest(dataDir: string, manifest: SpriteManifest): 
   return normalized
 }
 
-/** The sprite's authorized working directory, resolved from the host root. */
+/** The sprite's suggested working directory, resolved from the host root. */
 export function resolveSpriteWorkspace(workspacePath: string, fallbackRoot: string): string {
   const value = workspacePath.trim()
   if (!value) return path.resolve(fallbackRoot)

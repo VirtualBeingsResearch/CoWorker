@@ -6,7 +6,7 @@ import { tr } from '@coworker/i18n'
 import { asStringList } from './assets.js'
 import type { Bubble } from './bubble.js'
 import { getLogger } from './logger.js'
-import { ATTENTION_CONTROL_PARTICIPANT_ID } from './spriteMessaging.js'
+import { ATTENTION_CONTROL_PARTICIPANT_ID, MAIN_PARTICIPANT_ID } from './spriteMessaging.js'
 
 const log = getLogger('core.subconsciousMode')
 
@@ -19,12 +19,15 @@ const VALID_CONTEXT_BUILDERS = new Set<SubconsciousContextBuilder>(['short_term'
 const VALID_PRE_COMPRESS_CONTEXTS = new Set<SubconsciousPreCompressContext>(['full', 'slice'])
 
 /**
- * Internal service addresses a mode may open through `allow_communicate`.
- * Deliberately narrow: `main`, sprites, rooms, bubbles, and external channels
- * stay sealed behind the subconscious wall no matter what a MODE file asks
- * for; only vetted per-owner policy services may be reached.
+ * Targets a mode may open through `allow_communicate`. Deliberately narrow:
+ * only the owning runtime line (`main`) and vetted per-owner internal service
+ * addresses (such as `attention:control`). Sprites, rooms, other bubbles, and
+ * external channels stay behind the wall no matter what a MODE file asks for.
  */
-const OPENABLE_COMMUNICATE_TARGETS = new Set<string>([ATTENTION_CONTROL_PARTICIPANT_ID])
+const OPENABLE_COMMUNICATE_TARGETS = new Set<string>([
+  MAIN_PARTICIPANT_ID,
+  ATTENTION_CONTROL_PARTICIPANT_ID,
+])
 
 export interface SubconsciousModeOptions {
   name: string
@@ -42,7 +45,7 @@ export interface SubconsciousModeOptions {
   maxCycles?: number
   goal?: string
   extraIntercepts?: string[]
-  /** Vetted internal service addresses this mode's bubble may communicate with. */
+  /** Communicate targets this mode's bubble may reach (owner line, vetted services). */
   allowCommunicate?: string[]
   grantsTaskStore?: boolean
   injectSkillAnomalies?: boolean
@@ -346,9 +349,10 @@ export class SubconsciousModeLoader {
       return Number.isFinite(n) ? Math.trunc(n) : 0
     }
 
-    // Only vetted internal service addresses may be opened; anything else
-    // (the mainline, sprites, rooms, bubbles, external channels) is dropped
-    // with a warning instead of silently weakening the wall.
+    // Only the owning runtime line and vetted service addresses may be
+    // opened; anything else (sprites, rooms, other bubbles, external
+    // channels) is dropped with a warning instead of silently weakening the
+    // wall.
     const allowCommunicate = asStringList(fm['allow_communicate']).filter((entry) => {
       if (OPENABLE_COMMUNICATE_TARGETS.has(entry)) return true
       this.warn(

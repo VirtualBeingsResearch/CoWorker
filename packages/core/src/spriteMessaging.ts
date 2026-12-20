@@ -245,20 +245,24 @@ function getSpriteOrThrow(
   return { manifest, runtime }
 }
 
-/** Main line -> sprite: deliver in process, waking a sleeping sprite immediately. */
+/** Main line -> sprite: deliver in process, waking a sleeping sprite immediately.
+ * A bubble opening the conversation passes its address as `actor`, so the
+ * sprite reads the message from that bubble instead of from the main line. */
 export function deliverMainToSprite(
   registry: SpriteMessagingRegistry,
   spriteId: string,
   request: CommunicateDispatchRequest,
 ): string {
   const { manifest, runtime } = getSpriteOrThrow(registry, spriteId)
+  const actorBubble = request.actor ? parseBubbleParticipantId(request.actor) : null
   runtime.enqueue({
-    sender_id: MAIN_PARTICIPANT_ID,
+    sender_id: actorBubble ? bubbleParticipantId(actorBubble) : MAIN_PARTICIPANT_ID,
     content: request.message,
     conversation_id: request.conversation_id ?? null,
-    // Sourced as the main line, so the sprite reads "from the main line"
-    // rather than "from a sprite".
-    source: 'main',
+    // Sourced as the sender's kind: the main line reads "from the main line",
+    // an initiating bubble reads "from that bubble" (and never relays further
+    // through the sprite's inbound router).
+    source: actorBubble ? 'bubble' : 'main',
     attachments: incomingAttachments(request.attachments),
   })
   return tr('sprite.messaging.delivered_to_sprite', {
@@ -605,7 +609,10 @@ export function createMainCommunicateAdapter(options: {
 
 /**
  * Per-sprite `communicate` adapter. It knows only its own manifest, the shared
- * sprite registry, the main inbox, and the external channel bus.
+ * sprite registry, the main inbox, and the external channel bus. A
+ * `bubble:<id>` address is resolved by `resolveBubble` wherever the bubble
+ * lives — the sprite's own store first, other runtimes' stores after — so a
+ * bubble that opens a conversation can be answered regardless of ownership.
  */
 export function createSpriteCommunicateAdapter(options: {
   spriteId: string
@@ -619,6 +626,12 @@ export function createSpriteCommunicateAdapter(options: {
   getAttentionControl?: () => AttentionControl | null
   getIm?: () => ImToolService | null
   workspaceRoot?: string
+  /**
+   * Resolves a bubble id to a live bubble anywhere in the process. `own` marks
+   * the sprite's own bubbles: their instruction is pinned, while a foreign
+   * bubble receives the message as an ordinary peer message.
+   */
+  resolveBubble?: (bubbleId: string) => { bubble: Bubble; own: boolean } | null
   /**
    * Resolves whether this participant is a remembered direct Web Chat contact
    * of the sprite, and whether a reply may use the dedicated thread.
@@ -698,11 +711,45 @@ export function createSpriteCommunicateAdapter(options: {
         })
         return reply
       }
-      // A bubble is not a sprite's correspondent: without this branch the
-      // address would fall through to the external channel bus and silently
-      // vanish instead of failing loudly here.
-      if (parseBubbleParticipantId(participant)) {
-        throw new Error(tr('sprite.messaging.bubble_forbidden', { participant }))
+      // A `bubble:<id>` address resolves wherever the bubble lives; without
+      // this branch the address would fall through to the external channel
+      // bus and silently vanish instead of failing loudly on a bad id.
+      const bubbleTargetId = parseBubbleParticipantId(participant)
+      if (bubbleTargetId) {
+        const target = bubbleParticipantId(bubbleTargetId)
+        const found = options.resolveBubble?.(bubbleTargetId)
+        if (!found) {
+          throw new Error(tr('tool_result.bubble.missing', { id: target }))
+        }
+        if (found.bubble.isTerminal()) {
+          throw new Error(
+            tr('bubble.messaging.bubble_terminal', {
+              target,
+              status: found.bubble.status,
+              hint: bubbleTerminalHint(found.bubble),
+            }),
+          )
+        }
+        found.bubble.enqueueInbox({
+          kind: 'bubble_message',
+          sender_id: spriteParticipantId(manifest.id),
+          message: request.message,
+          // The sprite's own bubbles pin this as an owner instruction; a
+          // bubble of another runtime receives it as an ordinary peer message.
+          owner: found.own,
+          conversation_id: request.conversation_id ?? null,
+          attachments: incomingAttachments(request.attachments),
+        })
+        options.host.recordTraffic?.({
+          direction: 'outbound',
+          channel: 'internal',
+          participant_id: target,
+          status: 'sent',
+          source: 'sprite',
+          actor: spriteParticipantId(manifest.id),
+          actor_name: manifest.name,
+        })
+        return tr('bubble.messaging.delivered_to_bubble', { target })
       }
       return deliverSpriteToExternal(
         manifest,
@@ -713,7 +760,6 @@ export function createSpriteCommunicateAdapter(options: {
       )
     },
     async listConnections() {
-      const peers = spriteConnectionSummaries(options.registry.list())
       const main: ConnectionSummary = {
         participant_id: MAIN_PARTICIPANT_ID,
         channel: 'sprite',
@@ -723,15 +769,35 @@ export function createSpriteCommunicateAdapter(options: {
         last_sent_at: null,
         last_received_at: null,
       }
-      return mergeConnections(
-        [
-          main,
-          ...peers,
-          ...(await (options.getIm?.()?.listConnections(spriteParticipantId(options.spriteId)) ??
-            Promise.resolve([]))),
-        ],
-        options.host.external.listConnections?.() ?? [],
+      const manifest = currentManifest()
+      if (!manifest || manifest.status === 'archived') return []
+      // Keep discovery aligned with what communicate actually allows: main,
+      // active peers other than self, IM connections owned by this sprite, and
+      // external contacts this sprite may reach through its allow-list, a
+      // handed-over conversation, or a remembered direct Web Chat thread. Host
+      // control addresses always stay hidden, even when a wildcard covers them
+      // in the allow-list.
+      const peers = spriteConnectionSummaries(
+        options.registry
+          .list()
+          .filter((peer) => peer.id !== options.spriteId && peer.status !== 'archived'),
       )
+      const imConnections = await (options
+        .getIm?.()
+        ?.listConnections(spriteParticipantId(options.spriteId)) ?? Promise.resolve([]))
+      const external = (options.host.external.listConnections?.() ?? []).filter((connection) => {
+        const participant = connection.participant_id.trim()
+        if (
+          !participant ||
+          isHostControlParticipant(participant) ||
+          parseInternalAddress(participant)
+        ) {
+          return false
+        }
+        if (spriteMayMessage(manifest, participant)) return true
+        return options.resolveWebChatReply?.(participant, null)?.allowed === true
+      })
+      return mergeConnections([main, ...peers, ...imConnections], external)
     },
   }
 }

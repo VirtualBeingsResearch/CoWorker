@@ -13,7 +13,7 @@
 |---|---|---|
 | Coworker 服务 | Node.js 24+、pnpm 10.19+ | macOS Apple Silicon、Windows、Linux；Intel macOS 使用 Dev Container 或 Docker |
 | browser 工具 | Playwright Chromium | Debian/Ubuntu 可能需要 `--with-deps` 安装系统库 |
-| Relay | Go 1.27.4+（构建）或 Docker | 当前 v1 为单节点，不共享 bbolt 卷 |
+| Relay | Go 1.27.5+（构建）或 Docker | 当前 v1 为单节点，不共享 bbolt 卷 |
 
 ## CPU 与模型
 

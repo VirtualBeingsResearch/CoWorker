@@ -74,18 +74,19 @@ Start from the closest existing `.coworker/subconscious/*/MODE.md`. Define at le
 - `retire_after`, describing when to pause or archive it;
 - `protected: true` only for a core safety or integrity mode.
 
-When a background Bubble finishes, its `bubble_done` result is delivered back to the main line
-as part of the merge message. The main line instructs it with
+When a background Bubble finishes it submits its conclusion with `bubble_done`: a plain Bubble's
+result is delivered back to the main line as part of the merge message, while a subconscious
+mode's result is archived only. The main line instructs a Bubble with
 `communicate(participant_id="bubble:<id>", ...)`; write to an allowed persistent store for durable retention.
 
 A plain (`bubble_spawn`) Bubble may report to its owning runtime mid-run with
-`communicate(participant_id="main", ...)`. A subconscious mode Bubble cannot: the silence wall
-intercepts `communicate` entirely by default, and `bubble_done` is its only output channel. If a
-mode needs a trusted internal service (such as the attention policy service `attention:control`),
-declare `allow_communicate:` in the frontmatter. The field accepts only vetted service addresses —
-invalid entries such as `main` or external channels are dropped with a warning at load time, and
-even an opened address is the only reachable one; the user, the main line, sprites, rooms, and
-external channels stay sealed.
+`communicate(participant_id="main", ...)`. A subconscious mode Bubble cannot by default: the
+silence wall intercepts `communicate`, and the bubble only ends with `bubble_done`, whose
+result is archived rather than delivered. A mode that needs mid-run reporting or a trusted internal
+service (such as the attention policy service `attention:control`) declares `allow_communicate:`
+in its frontmatter (supporting `main` and `attention:control`). Invalid entries such as sprites,
+rooms, or external channels are dropped with a warning at load time, and even opened targets are
+the only reachable ones.
 
 ## Localization
 

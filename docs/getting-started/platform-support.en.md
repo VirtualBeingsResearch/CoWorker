@@ -14,7 +14,7 @@ are the version authority.
 |---|---|---|
 | Coworker service | Node.js 24+ and pnpm 10.19+ | macOS Apple Silicon, Windows, Linux; use Dev Container or Docker on Intel macOS |
 | browser tool | Playwright Chromium | Debian/Ubuntu may require system libraries through `--with-deps` |
-| Relay | Go 1.27.4+ to build, or Docker | v1 is single-node; do not share a bbolt volume |
+| Relay | Go 1.27.5+ to build, or Docker | v1 is single-node; do not share a bbolt volume |
 
 ## CPU and models
 

@@ -204,11 +204,13 @@ export interface AgentRuntimeOptions {
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   interactionLog?: InteractionLogger
-  /** Root of the workspace `file` triggers may watch; defaults to the process cwd. */
+  /** Root used to resolve relative paths and start tools; defaults to the process cwd. */
   workspaceRoot?: string
+  /** Treat workspaceRoot as an advisory base for file tools and file triggers. */
+  allowOutsideWorkspace?: boolean
   /** Runner whose finished jobs feed `code_job_done` lifecycle triggers. */
   codeRunner?: CodeJobRunner | null
-  /** Paths this runtime's file watcher must not observe (sprite state and peers). */
+  /** Additional paths this runtime's file watcher must not observe. */
   blockedPaths?: readonly string[]
   /** Runtime data directory, used to recognize self-triggering files. */
   dataDir?: string
@@ -287,6 +289,8 @@ export class AgentRuntime {
   private contextErrors = 0
   private overflowRecoveryAttempts = 0
   private consecutiveNoToolResponses = 0
+  /** One-shot `<heartbeat>` a manual resume adds to its next round. */
+  private manualTickPending = false
   private serializeChain: Promise<unknown> = Promise.resolve()
   private loopAbort: AbortController | null = null
   private loopPromise: Promise<void> | null = null
@@ -390,6 +394,7 @@ export class AgentRuntime {
       this.fileWatchSource = new FileWatchTriggerSource({
         workspaceRoot: this.workspaceRoot,
         sink: this.triggerEngine,
+        allowOutsideWorkspace: options.allowOutsideWorkspace,
         blockedPaths: options.blockedPaths,
         dataDir: options.dataDir,
         logsDirs: options.logsDirs,
@@ -878,7 +883,14 @@ export class AgentRuntime {
     return cancelled
   }
 
-  resume(): void {
+  /**
+   * Wakes a paused or resting loop. `tick: true` opens the next round with one
+   * `<heartbeat>`, the main line's own idle signal, so a loop that has no idle
+   * tick of its own still gets a prompt for that one round; a round that already
+   * has messages skips it.
+   */
+  resume(options: { tick?: boolean } = {}): void {
+    if (options.tick) this.manualTickPending = true
     this.state.paused = false
     this.bubbles?.store.setPaused(false)
     this.brain.resumeMainCalls()
@@ -1123,7 +1135,9 @@ export class AgentRuntime {
    * `taskReminderSeconds` have passed since the previous one, whichever comes
    * first. Completed and cancelled tasks are purged on the same cadence
    * (`loop.py:_task_reminder`). The task board pin already lists the tasks, so
-   * the reminder only says how many are open.
+   * the reminder only says how many are open. Only successful cycles call
+   * this: a failed model attempt keeps the previous reminder due for the
+   * cycle that eventually succeeds instead of accumulating retry notices.
    */
   private taskReminder(): void {
     if (!this.tasks) return
@@ -1325,6 +1339,10 @@ export class AgentRuntime {
     signal: AbortSignal | undefined,
     continuousMode: boolean,
   ): Promise<{ content: string; hadToolCalls: boolean; shouldRest: boolean }> {
+    // A manual resume's heartbeat is for one round only: a round that already
+    // has messages does not need it, so the flag is consumed either way.
+    const manualTick = this.manualTickPending
+    this.manualTickPending = false
     this.brain.resumeMainCalls()
     this.syncTaskPins()
     const reinjectedPins = this.shortTerm.reinjectMissingPins()
@@ -1396,7 +1414,6 @@ export class AgentRuntime {
         .join(' ')
       await this.autoRecall(combinedText, signal)
     }
-    this.taskReminder()
 
     if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
       this.lastCompressGeneration = this.shortTerm.compressGeneration
@@ -1427,7 +1444,7 @@ export class AgentRuntime {
     const lastMsg = allMsgs.at(-1)
     if (
       continuousMode &&
-      this.state.tick &&
+      (this.state.tick || manualTick) &&
       batch.length === 0 &&
       reinjectedPins.length === 0 &&
       (!lastAssistant || lastAssistant.stop_reason !== 'tool_use') &&
@@ -1572,7 +1589,6 @@ export class AgentRuntime {
       }
       const recallQuery = response.reasoningContent || response.content
       await this.autoRecall(recallQuery, signal)
-      this.taskReminder()
     } else if (enforceToolRequired && toolDefs.length > 0) {
       this.consecutiveNoToolResponses += 1
       this.shortTerm.append({
@@ -1583,6 +1599,10 @@ export class AgentRuntime {
       log.warn('Model returned no tool call; injected an immediate correction')
     }
 
+    // Failed attempts retry this method after their error backoff without
+    // incrementing cycle_count. Only advance the reminder schedule once the
+    // model response and its tools have completed.
+    this.taskReminder()
     this.state.cycle_count += 1
 
     const observedInputTokens = response.usage['input_tokens'] ?? 0

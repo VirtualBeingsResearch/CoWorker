@@ -5,6 +5,7 @@ import {
   bubbleParticipantId,
   parseBubbleParticipantId,
   parseInternalAddress,
+  parseSpriteParticipantId,
 } from './spriteMessaging.js'
 import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
 import type { Tool } from './tools/registry.js'
@@ -213,10 +214,12 @@ export interface BubbleCommunicateRouting {
   /** Whether `bubbleId` names a bubble of this bubble's own subtree. */
   isOwnDescendant: (bubbleId: string) => boolean
   /**
-   * Vetted internal service addresses (e.g. `attention:control`) a subconscious
-   * mode bubble may additionally address. Only these are dispatched through the
-   * inherited main communicate tool; the owner, the mainline, and every other
-   * internal or external target stay refused for mode bubbles.
+   * Communicate targets a subconscious mode bubble may additionally reach:
+   * the owning runtime line (`main`) and vetted per-owner internal service
+   * addresses (e.g. `attention:control`). Only opened targets are delivered —
+   * an opened target matching the owner goes through `sendToOwner`, any other
+   * internal address is dispatched through the inherited main communicate
+   * tool; everything unopened stays refused for mode bubbles.
    */
   allowedServiceAddresses?: readonly string[]
 }
@@ -264,13 +267,18 @@ export function createBubbleCommunicateTool(
       if (!participantId) throw new Error(tr('tool_result.communicate.participant_required'))
 
       // A subconscious mode bubble keeps the wall between the silent thread
-      // and its runtime: even the owner address stays refused, whatever the
-      // mode opened.
+      // and its runtime: only targets the mode opened get through, everything
+      // else answers with the wall text.
       const modeSealed = Boolean(bubble.mode)
+      const opened = modeSealed
+        ? (routing.allowedServiceAddresses ?? [])
+        : ([] as readonly string[])
       // A nested bubble reports to its parent while the parent is active.
       const parentAddress = bubble.parent_id ? bubbleParticipantId(bubble.parent_id) : null
       if (participantId === routing.ownerAddress || participantId === parentAddress) {
-        if (modeSealed) throw new Error(tr('subconscious.intercept_communicate'))
+        if (modeSealed && !opened.includes(participantId)) {
+          throw new Error(tr('subconscious.intercept_communicate'))
+        }
         return routing.sendToOwner(message, conversationId)
       }
       const descendantId = parseBubbleParticipantId(participantId)
@@ -286,11 +294,16 @@ export function createBubbleCommunicateTool(
         return routing.sendToDescendant(descendantId, message)
       }
       if (parseInternalAddress(participantId)) {
-        if (modeSealed && (routing.allowedServiceAddresses ?? []).includes(participantId)) {
-          // The mode opened this vetted service address; the inherited main
-          // communicate tool owns the per-owner dispatch (e.g. the main
-          // line's attention policy for `attention:control`).
+        if (opened.includes(participantId)) {
+          // The mode opened this vetted internal address; the inherited main
+          // communicate tool owns the per-owner dispatch (e.g. the main line's
+          // attention policy for `attention:control`).
           return base.execute(args, context)
+        }
+        if (!modeSealed && parseSpriteParticipantId(participantId)) {
+          // A bubble may open a conversation with any sprite; its address
+          // travels as provenance so the sprite knows whom it is talking to.
+          return base.execute({ ...args, actor: bubbleParticipantId(bubble.id) }, context)
         }
         if (modeSealed) throw new Error(tr('subconscious.intercept_communicate'))
         throw new Error(

@@ -442,6 +442,7 @@ jobs:
           file: apps/coworker-relay/Dockerfile
           load: true
           tags: coworker-relay:ci
+          no-cache-filters: runtime
           cache-from: type=gha,scope=coworker-relay
           cache-to: ${{ github.event_name != 'merge_group' && 'type=gha,mode=max,scope=coworker-relay' || '' }}
       - name: Scan Relay container

@@ -1615,10 +1615,6 @@ export function createAdminRouter(options: {
       ? workspaceRoot
       : resolveSpriteWorkspace(subject.manifest.workspace_path, workspaceRoot)
 
-  /** Paths a subject must not watch: a sprite sees neither host state nor peers. */
-  const subjectBlockedWatchPaths = (subject: AdminSubject): string[] =>
-    subject.kind === 'sprite' && sprites ? sprites.blockedWatchPaths(subject.spriteId) : []
-
   /** Guardrails that will execute this subject's trigger sources. */
   const subjectTriggerConfig = (subject: AdminSubject) =>
     subject.runtime?.triggerEngine?.config ?? loadTriggerRuntimeConfig()
@@ -1627,13 +1623,15 @@ export function createAdminRouter(options: {
     subject: AdminSubject,
   ): {
     workspaceRoot: string
-    blockedPaths: string[]
+    allowOutsideWorkspace: boolean
     dataDir: string
     logsDirs: string[]
     triggerConfig: ReturnType<typeof subjectTriggerConfig>
   } => ({
     workspaceRoot: subjectWorkspaceRoot(subject),
-    blockedPaths: subjectBlockedWatchPaths(subject),
+    // A sprite's workspace is advisory: file triggers may watch any path the
+    // process user can access, just like its file tools.
+    allowOutsideWorkspace: subject.kind === 'sprite',
     dataDir: config.dataDir,
     logsDirs: [...new Set([logsDir, subject.logsDir])],
     triggerConfig: subjectTriggerConfig(subject),
@@ -3371,7 +3369,7 @@ export function createAdminRouter(options: {
           policy,
           tags,
           workspaceRoot: watchOptions.workspaceRoot,
-          blockedPaths: watchOptions.blockedPaths,
+          allowOutsideWorkspace: watchOptions.allowOutsideWorkspace,
         })
         audit(c, 'alarm.create', record.id)
         return c.json({
@@ -4195,11 +4193,11 @@ export function createAdminRouter(options: {
 
   /**
    * Wakes a passively sleeping sprite for one more round, the sprite
-   * counterpart of `POST /resume` for the main line. A passive sprite wakes on
-   * an external event, so the caretaker's click is delivered as one: a
-   * message-free wake would leave a brand-new sprite with an empty transcript,
-   * which some providers refuse. The sleeping strip on the sprite's detail
-   * view is where the caretaker sees the state and the matching button.
+   * counterpart of `POST /resume` for the main line: it queues no message and
+   * opens the round with a single `<heartbeat>` — the main line's own idle
+   * signal — so a passive sprite, which has no idle tick, still gets a prompt.
+   * The sleeping strip on the sprite's detail view is where the caretaker sees
+   * the state and the matching button.
    */
   app.post('/sprites/:sprite_id/resume', (c) => {
     if (!sprites) {
@@ -4215,17 +4213,10 @@ export function createAdminRouter(options: {
     const handle = sprites.get(id)
     if (!handle) return c.json(spriteFail('api.admin.sprite_not_loaded', { sprite: id }), 409)
     const runtime = handle.runtime
+    // Whether the loop is parked in a rest that this call wakes; only a real
+    // wake supplies the heartbeat, since an awake loop needs no prompt.
     const resumed = runtime.state.is_running && runtime.state.is_sleeping
-    if (resumed) {
-      runtime.pushEvent({
-        participant_id: 'system',
-        content: tr('sprite.continue_notice'),
-        source: 'system',
-      })
-    } else {
-      // Already awake: resuming only clears a paused rest, without a new event.
-      runtime.resume()
-    }
+    runtime.resume({ tick: resumed })
     audit(c, 'sprite.resume', id, 'ok', `resumed=${resumed}`)
     return c.json({ resumed, sprite: spriteListItem(handle.manifest) })
   })

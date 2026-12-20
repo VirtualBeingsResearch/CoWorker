@@ -109,6 +109,7 @@ jobs:
         with:
           context: apps/coworker-relay
           file: apps/coworker-relay/Dockerfile
+          no-cache-filters: runtime
           cache-from: type=gha,scope=coworker-relay
           cache-to: type=gha,mode=max,scope=coworker-relay
 

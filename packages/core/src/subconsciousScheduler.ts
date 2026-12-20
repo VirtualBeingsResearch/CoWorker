@@ -542,9 +542,9 @@ export class SubconsciousScheduler {
         out[name] = builtins[name] ?? tr('subconscious.intercept_default', { name })
       }
     }
-    // A mode that opened vetted service addresses talks through the scoped
-    // bubble communicate; the wall itself (user, mainline, everything not
-    // opened) still holds and is enforced at the tool level.
+    // A mode that opened communicate targets talks through the scoped bubble
+    // communicate; the wall itself (everything not opened) still holds and is
+    // enforced at the tool level.
     if (mode.allow_communicate.length > 0) delete out['communicate']
     return out
   }

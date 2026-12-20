@@ -12,7 +12,7 @@
 
 - Node.js 24+（CI 与 Dev Container 统一使用 Node 24；运行时 `node:sqlite` 要求 Node ≥ 24）
 - [pnpm](https://pnpm.io/) 10.19+（可通过 `corepack enable` 或 `npm install -g pnpm@10.19.0` 安装）
-- 修改 Relay 时需要 Go 1.27.4+
+- 修改 Relay 时需要 Go 1.27.5+
 - 可选：如需本地离线 Chroma 向量记忆（`uv sync --extra chroma`）或修改容器依赖时，需要 Python 3.13+ 与 [uv](https://docs.astral.sh/uv/)
 
 安装 TypeScript monorepo 依赖并构建各包：

@@ -41,7 +41,6 @@ import {
   spriteAlarmsPath,
   spriteBubbleStateDir,
   spriteDirectory,
-  spritesRoot,
   spriteIdentityDir,
   spriteLogsDir,
   spriteNameProblem,
@@ -72,17 +71,20 @@ import {
   type SpriteMessagingRegistry,
   type SpriteWebChatReply,
 } from './spriteMessaging.js'
-import type { BrowserSessionStore } from './tools/browserTools.js'
+import { createPersonaTools, type PersonStore } from './persona.js'
+import { createBrowserTools, type BrowserSessionStore } from './tools/browserTools.js'
 import { createAlarmTools, AlarmStore } from './tools/alarmTools.js'
 import { createBubbleTools } from './tools/bubbleTools.js'
-import { createFileTools, type FileWriteDenial } from './tools/builtin.js'
+import { createFileTools } from './tools/builtin.js'
 import { createCommunicateTools } from './tools/communicateTools.js'
 import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
-import { CodeJobRunner } from './tools/codeTools.js'
+import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
 import { createMemoryTools } from './tools/memoryTools.js'
 import type { Tool } from './tools/registry.js'
 import { ToolRegistry } from './tools/registry.js'
 import { createSystemTools } from './tools/systemTools.js'
+import { createVisionTools } from './tools/visionTools.js'
+import { createWebTools, type WebSearchProviderConfig } from './tools/webTools.js'
 import { createTaskTools, TaskStore } from './taskStore.js'
 import { UsageStatsStore } from './usageStats.js'
 import type { WebhookTriggerSource } from './triggers/webhookSource.js'
@@ -160,6 +162,12 @@ export interface SpriteManagerOptions {
   bubbleMaxConcurrent?: number
   codeHardTimeoutMs?: number
   imageMaxDimension?: number
+  /** Shared persona store; its tool is installed only when personas are enabled. */
+  persons?: PersonStore | null
+  /** Live web-search configuration shared with the main line's tools. */
+  webSearchConfig?: WebSearchProviderConfig | (() => WebSearchProviderConfig)
+  /** Fetch implementation used by sprite web tools; defaults to `globalThis.fetch`. */
+  fetchImpl?: typeof fetch
   interactionLogRotationBytes?: number
   /** Extra sprite tools; host-level power tools are still filtered out. */
   toolFactory?: SpriteToolFactory | null
@@ -179,13 +187,6 @@ export interface SpriteManagerOptions {
   bubbleStore?: BubbleStore | null
   /** Decides which participants are told when a conversation changes hands. */
   handoffMatcher?: BubbleHandoffMatcher
-  /**
-   * Files and directories of the host that no sprite may write: the main
-   * line's `thinking.md`, identity, memory snapshot, tasks, and alarms. A
-   * sprite that shares the host workspace is otherwise one habitual
-   * `write_file('data/thinking.md')` away from editing its host's mind.
-   */
-  hostPrivatePaths?: string[]
   /** The channels' stable instructions, the same the main line's prompt carries. */
   channelInstructions?: () => string[]
   /** Start the passive event loop immediately; tests may turn this off. */
@@ -1307,6 +1308,19 @@ export class SpriteManager {
       await entry.runtime.stopLoop()
     } finally {
       entry.runtime.bubbles?.cancelAll()
+      entry.runtime.codeRunner?.killAll()
+      if (this.options.browserSessions) {
+        try {
+          const closed = await this.options.browserSessions.closeByOwner(
+            spriteParticipantId(entry.manifest.id),
+          )
+          if (closed > 0) {
+            log.info(`Sprite ${entry.manifest.id} closed ${closed} browser session(s)`)
+          }
+        } catch (err) {
+          log.warn(`Sprite ${entry.manifest.id} browser cleanup failed:`, err)
+        }
+      }
       entry.runtime.syncModelState()
       entry.subconscious?.saveState()
       entry.runtime.close()
@@ -1387,6 +1401,22 @@ export class SpriteManager {
         getManifest: () => this.getManifest(manifest.id),
         getAttentionControl: this.options.getAttentionControl,
         getIm: this.options.getIm,
+        // A bubble may open a conversation across runtimes, so a reply reaches
+        // it wherever it lives: this sprite's own bubbles get their message
+        // pinned as an owner instruction, everyone else's arrive as a peer
+        // message.
+        resolveBubble: (bubbleId) => {
+          const own = context.bubbles.store.get(bubbleId)
+          if (own) return { bubble: own, own: true }
+          for (const entry of this.entries.values()) {
+            if (entry.manifest.id === manifest.id) continue
+            const foreign = entry.bubbles.store.get(bubbleId)
+            if (foreign) return { bubble: foreign, own: false }
+          }
+          const mainBubble = this.options.bubbleStore?.get(bubbleId)
+          if (mainBubble) return { bubble: mainBubble, own: false }
+          return null
+        },
         resolveWebChatReply: (participantId, conversationId) =>
           this.webChatReplyFor(manifest.id, participantId, conversationId),
       })
@@ -1432,6 +1462,7 @@ export class SpriteManager {
         onPreCompress: (compressing, fullSnapshot) =>
           runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
       }),
+      ...(this.options.persons ? createPersonaTools(this.options.persons) : []),
       ...createMemoryTools(context.memory, {
         shortTerm: runtime.shortTerm,
         brain: context.brain,
@@ -1440,13 +1471,34 @@ export class SpriteManager {
       ...createAlarmTools(context.alarms, {
         engine: runtime.triggerEngine ?? undefined,
         workspaceRoot: context.workspaceRoot,
-        blockedPaths: this.blockedWatchPaths(context.manifest.id),
+        allowOutsideWorkspace: true,
       }),
       ...createTaskTools(context.tasks),
       ...createFileTools(context.workspaceRoot, {
-        extraRoots: [context.directory],
-        writeDenied: this.spriteWriteDenials(context.manifest.id),
+        allowOutsideWorkspace: true,
       }),
+      ...(runtime.codeRunner
+        ? createCodeTools(runtime.codeRunner, context.workspaceRoot, {
+            inbox: runtime.inboxWatcher,
+          })
+        : []),
+      ...createWebTools(
+        this.options.webSearchConfig ?? {},
+        this.options.fetchImpl ?? globalThis.fetch,
+        { inbox: runtime.inboxWatcher },
+      ),
+      ...createVisionTools({
+        brain: context.brain,
+        inbox: runtime.inboxWatcher,
+        workspaceRoot: context.workspaceRoot,
+        imageMaxDimension: this.options.imageMaxDimension,
+      }),
+      ...(this.options.browserSessions
+        ? createBrowserTools(this.options.browserSessions, {
+            imageMaxDimension: this.options.imageMaxDimension,
+            defaultOwner: spriteParticipantId(manifest.id),
+          })
+        : []),
       ...createBubbleTools({
         store: context.bubbles.store,
         shortTerm: runtime.shortTerm,
@@ -1470,35 +1522,6 @@ export class SpriteManager {
     ]
   }
 
-  /** Files and directories of the host and of other sprites that no sprite may write. */
-  private spriteWriteDenials(spriteId: string): FileWriteDenial[] {
-    const hint = tr('sprite.write_denied_hint', {
-      path: spriteDirectory(this.dataDir, spriteId),
-    })
-    const denials: FileWriteDenial[] = [
-      // Every sprite's directory but its own.
-      { path: spritesRoot(this.dataDir), except: spriteDirectory(this.dataDir, spriteId), hint },
-    ]
-    for (const denied of this.options.hostPrivatePaths ?? []) denials.push({ path: denied, hint })
-    return denials
-  }
-
-  /**
-   * Paths a sprite's file watcher must not observe: the host's private state
-   * and every other sprite's directory, mirroring the write guard. Works for
-   * archived sprites too, because it resolves their manifests from disk.
-   */
-  blockedWatchPaths(spriteId: string): string[] {
-    const id = spriteId.trim()
-    const paths: string[] = []
-    for (const manifest of this.list()) {
-      if (manifest.id === id) continue
-      paths.push(spriteDirectory(this.dataDir, manifest.id))
-    }
-    paths.push(...(this.options.hostPrivatePaths ?? []))
-    return paths
-  }
-
   private instantiate(
     manifest: SpriteManifest,
     seed: { seedContext?: WireMessage[] } = {},
@@ -1510,7 +1533,7 @@ export class SpriteManager {
     const spriteLogs = spriteLogsDir(this.dataDir, id)
     const alarms = new AlarmStore(spriteAlarmsPath(this.dataDir, id), {
       workspaceRoot: workspacePath,
-      blockedPaths: this.blockedWatchPaths(id),
+      allowOutsideWorkspace: true,
       dataDir: this.dataDir,
       logsDirs: [spriteLogs],
     })
@@ -1575,12 +1598,13 @@ export class SpriteManager {
       enforceToolRequired: true,
       alarms,
       tasks,
+      persons: this.options.persons ?? undefined,
       bubbles,
       usageStats,
       interactionLog,
       workspaceRoot: workspacePath,
+      allowOutsideWorkspace: true,
       codeRunner,
-      blockedPaths: this.blockedWatchPaths(id),
       dataDir: this.dataDir,
       logsDirs: [spriteLogs],
       // Pure event/alarm-driven: no idle tick unless the manifest opts in.

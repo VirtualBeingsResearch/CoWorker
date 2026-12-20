@@ -2,13 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { WireMessage } from '@coworker/contracts'
-import { tr } from '@coworker/i18n'
+import { tr, withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Brain,
   configureLogging,
   createPinnedContextTool,
   createSystemTools,
+  estimateTextTokens,
   InboxWatcher,
   MarkdownAssetLoader,
   MockLLMProvider,
@@ -173,7 +174,7 @@ describe('manage_pinned_context lists pins with a one-line preview (T13)', () =>
       tr('tool_result.pin.list_item', {
         id,
         label,
-        tokens: Math.max(1, Math.ceil(content.length / 4)),
+        tokens: estimateTextTokens(content),
         time: shortLocalTime(shortTerm.listPinned().find((p) => p.pin_id === id)!.created_at),
         source: '',
       })
@@ -185,10 +186,45 @@ describe('manage_pinned_context lists pins with a one-line preview (T13)', () =>
       item('rule', 'Rule', 'Always\nverify'),
       '  Always verify',
       tr('tool_result.pin.total', {
-        tokens: Math.ceil(longContent.length / 4) + Math.ceil('Always\nverify'.length / 4),
+        tokens: estimateTextTokens(longContent) + estimateTextTokens('Always\nverify'),
       }),
     ])
     expect(lines[2]).toHaveLength(85)
+  })
+
+  it('estimates pin token counts in list with the same estimator used by pin and budget checks', async () => {
+    const shortTerm = new ShortTermMemory()
+    const pin = createPinnedContextTool(shortTerm)
+    const cjkContent = '项目迁移计划'.repeat(50)
+    const expectedTokens = estimateTextTokens(cjkContent)
+    expect(expectedTokens).toBe(300)
+    expect(expectedTokens).not.toBe(Math.ceil(cjkContent.length / 4))
+
+    for (const locale of ['zh-CN', 'en'] as const) {
+      await withLocale(locale, async () => {
+        const saved = text(
+          await pin.execute(
+            { action: 'pin', pin_id: 'cjk', label: 'CJK Notes', content: cjkContent },
+            {},
+          ),
+        )
+        expect(saved).toContain(String(expectedTokens))
+
+        const listed = text(await pin.execute({ action: 'list' }, {}))
+        expect(listed).toContain(tr('tool_result.pin.total', { tokens: expectedTokens }))
+        expect(listed).toContain(
+          tr('tool_result.pin.list_item', {
+            id: 'cjk',
+            label: 'CJK Notes',
+            tokens: expectedTokens,
+            time: shortLocalTime(
+              shortTerm.listPinned().find((p) => p.pin_id === 'cjk')!.created_at,
+            ),
+            source: '',
+          }),
+        )
+      })
+    }
   })
 
   it('reports an unknown action through the catalog', async () => {

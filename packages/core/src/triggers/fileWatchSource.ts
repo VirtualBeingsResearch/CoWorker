@@ -67,10 +67,12 @@ interface PendingEvent {
 }
 
 export interface FileWatchTriggerSourceOptions {
-  /** Root every watched path must stay inside. */
+  /** Root used to resolve relative watched paths and, unless advisory, enforce a boundary. */
   workspaceRoot: string
   sink: TriggerCandidateSink
-  /** Paths this runtime must not observe (see `spriteManager`'s write guard). */
+  /** Let watched paths and `..` leave the workspace; the root is then only a base. */
+  allowOutsideWorkspace?: boolean
+  /** Additional paths this runtime must not observe. */
   blockedPaths?: readonly string[]
   /** Runtime data directory, used to recognize self-triggering state files. */
   dataDir?: string
@@ -108,11 +110,18 @@ function sameSnapshot(left: FileSnapshot, right: FileSnapshot): boolean {
   )
 }
 
-/** Nearest existing directory at or above `start`, never above `root`. */
-function nearestExistingDirectory(start: string, root: string): string | null {
+/**
+ * Nearest existing directory at or above `start`. It stays below `root` unless
+ * outside-workspace watching is enabled for an advisory workspace.
+ */
+function nearestExistingDirectory(
+  start: string,
+  root: string,
+  allowOutsideWorkspace = false,
+): string | null {
   let current = start
   for (;;) {
-    if (isWithinPath(root, current)) {
+    if (allowOutsideWorkspace || isWithinPath(root, current)) {
       const snapshot = statSnapshot(current)
       if (snapshot?.exists && snapshot.isDirectory) return current
     }
@@ -222,6 +231,7 @@ export class FileWatchTriggerSource implements TriggerSource<'file'> {
     this.sink = options.sink
     this.validationOptions = {
       workspaceRoot: this.workspaceRoot,
+      allowOutsideWorkspace: options.allowOutsideWorkspace,
       blockedPaths: options.blockedPaths,
       dataDir: options.dataDir,
       logsDirs: options.logsDirs,
@@ -357,7 +367,11 @@ export class FileWatchTriggerSource implements TriggerSource<'file'> {
       }
     } else {
       subscription.mode = 'missing'
-      watchDir = nearestExistingDirectory(path.dirname(subscription.targetPath), this.workspaceRoot)
+      watchDir = nearestExistingDirectory(
+        path.dirname(subscription.targetPath),
+        this.workspaceRoot,
+        this.validationOptions.allowOutsideWorkspace,
+      )
     }
     if (!watchDir) {
       log.warn(`No existing directory to watch for ${subscription.targetPath}`)
@@ -419,6 +433,7 @@ export class FileWatchTriggerSource implements TriggerSource<'file'> {
       const watchDir = nearestExistingDirectory(
         path.dirname(subscription.targetPath),
         this.workspaceRoot,
+        this.validationOptions.allowOutsideWorkspace,
       )
       if (watchDir && watchDir !== subscription.watchDir) {
         this.arm(subscription)

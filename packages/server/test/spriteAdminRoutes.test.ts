@@ -7,6 +7,7 @@ import {
   deliverSpriteToExternal,
   makeSpriteManifest,
   SpriteManager,
+  TICK_TAG,
   UsageStatsStore,
 } from '@coworker/core'
 import { createHarness, mountApp, waitFor } from './helpers/runtimeHarness.js'
@@ -326,7 +327,7 @@ describe('admin sprite API', () => {
     expect(unarchiveAgain.status).toBe(409)
   })
 
-  it('wakes a passively sleeping sprite for one more round without a message', async () => {
+  it('wakes a passively sleeping sprite for one more round with a single heartbeat', async () => {
     const { post, sprites } = await boot({ startLoops: true })
     const created = await post('/api/admin/sprites', {
       name: 'Night Owl',
@@ -344,17 +345,26 @@ describe('admin sprite API', () => {
     const resumed = await post('/api/admin/sprites/spr_owl/resume')
     expect(resumed.status).toBe(200)
     expect(await resumed.json()).toMatchObject({ resumed: true })
-    // The click arrives as an external event, so a context-free sprite still has a prompt.
+    // Like the main line's resume, the click wakes the loop with one heartbeat
+    // tick and queues no message the sprite would have to answer.
     expect(
       await waitFor(
-        () =>
-          handle!.runtime.shortTerm
-            .all()
-            .some((message) => message.role === 'user' && message.source === 'system'),
+        () => handle!.runtime.shortTerm.all().some((message) => message.source === 'tick'),
         5_000,
       ),
     ).toBe(true)
+    expect(
+      handle!.runtime.shortTerm.all().find((message) => message.source === 'tick'),
+    ).toMatchObject({ role: 'user', content: `<${TICK_TAG}>` })
     expect(await waitFor(() => handle!.runtime.state.cycle_count > 0, 5_000)).toBe(true)
+    expect(handle!.runtime.shortTerm.all().some((message) => message.source === 'system')).toBe(
+      false,
+    )
+    // One click, one round: the heartbeat is not repeated, and the sprite rests again.
+    expect(
+      handle!.runtime.shortTerm.all().filter((message) => message.source === 'tick'),
+    ).toHaveLength(1)
+    expect(await waitFor(() => handle!.runtime.state.is_sleeping, 5_000)).toBe(true)
 
     const unknown = await post('/api/admin/sprites/spr_missing/resume')
     expect(unknown.status).toBe(404)

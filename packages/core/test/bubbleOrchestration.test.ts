@@ -462,8 +462,11 @@ describe('zero-cycle waiting state (bubble_wait_input)', () => {
     expect(bubble.cycles_used).toBe(2)
     expect(requests).toHaveLength(2)
     expect(JSON.stringify(requests[1]!.messages)).toContain('payload from main')
-    // An instruction of the main line is pinned, not left as an ordinary message.
-    expect(bubble.owner_instructions).toEqual(['payload from main'])
+    // Post-spawn communication is an ordinary message from its sender, not a
+    // standing-instructions pin.
+    expect(JSON.stringify(requests[1]!.messages)).toContain(
+      tr('bubble.from_bubble', { sender: 'main', message: 'payload from main' }),
+    )
   })
 
   it('wakes instantly from a bound participant inbound message', async () => {

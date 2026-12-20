@@ -195,7 +195,6 @@ export interface BubbleSnapshotRecord {
   compressed_context: WireMessage[] | null
   inner_messages: WireMessage[]
   pinned_items: PinnedItem[]
-  owner_instructions: string[]
   avg_cycle_ms: number | null
 }
 
@@ -627,7 +626,6 @@ export function bubbleToSnapshotRecord(bubble: Bubble): BubbleSnapshotRecord {
     compressed_context: bubble.compressed_context,
     inner_messages: bubble.inner_messages,
     pinned_items: bubble.pinned_items,
-    owner_instructions: [...bubble.owner_instructions],
     avg_cycle_ms: bubble.avg_cycle_ms,
   }
 }
@@ -705,7 +703,6 @@ export function bubbleFromSnapshotRecord(raw: unknown): Bubble | null {
   bubble.compressed_context = Array.isArray(compressed) ? snapshotMessages(compressed) : null
   bubble.inner_messages = snapshotMessages(rec['inner_messages'])
   bubble.pinned_items = snapshotPinnedItems(rec['pinned_items'])
-  bubble.owner_instructions = snapshotStringArray(rec['owner_instructions'])
   const avgCycleMs = rec['avg_cycle_ms']
   bubble.avg_cycle_ms =
     typeof avgCycleMs === 'number' && Number.isFinite(avgCycleMs) && avgCycleMs >= 0
@@ -872,12 +869,6 @@ export class Bubble {
   resume_count = 0
   last_resumed_at: Date | null = null
   pinned_items: PinnedItem[] = []
-  /**
-   * Every instruction the owning runtime sent, oldest first. It is the source
-   * of the `bubble_instructions` pin, which keeps these instructions visible
-   * after the bubble compresses its own memory.
-   */
-  owner_instructions: string[] = []
   /**
    * Smoothed duration of one working cycle (think plus tools, without waits),
    * or `null` before the bubble has completed a cycle. The wall-clock
