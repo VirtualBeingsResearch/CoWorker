@@ -9,6 +9,7 @@ import {
   Brain,
   InteractionLogger,
   LLMRequestError,
+  type LLMCompleteRequest,
   MockLLMProvider,
   TaskStore,
   tr,
@@ -36,7 +37,7 @@ async function makeRuntime(
     seconds?: number
     passiveMode?: boolean
     interactionLog?: InteractionLogger
-    responder?: () => string | Promise<string>
+    responder?: (request: LLMCompleteRequest) => string | Promise<string>
   } = {},
 ) {
   const memory = new MemoryEngine({
@@ -120,6 +121,32 @@ describe('task reminders', () => {
     expect(reminders(runtime)).toHaveLength(1)
   })
 
+  it('puts a due reminder in front of the next request instead of after its reply', async () => {
+    let now = 1_000_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    let requestSawReminder = false
+    const { runtime, tasks } = await makeRuntime({
+      interval: 9999,
+      seconds: 300,
+      responder: (request) => {
+        requestSawReminder = request.messages.some((message) => message.source === 'task_reminder')
+        return 'working on it'
+      },
+    })
+    tasks.create('do the thing')
+
+    await step(runtime)
+    expect(requestSawReminder).toBe(false)
+
+    now += 300_000
+    await step(runtime)
+
+    // The reply ends the turn and the loop rests next; the reminder must
+    // already have been visible to the request that produced that reply.
+    expect(requestSawReminder).toBe(true)
+    expect(reminders(runtime)).toHaveLength(1)
+  })
+
   it('does not inject reminders on failed retries while the model is unavailable', async () => {
     vi.useFakeTimers()
     let unavailable = true
@@ -164,6 +191,58 @@ describe('task reminders', () => {
     expect(calls).toBe(8)
     expect(runtime.state.error_state?.consecutive_count).toBe(8)
     expect(reminders(runtime)).toEqual([])
+
+    unavailable = false
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(calls).toBe(9)
+    expect(runtime.state.error_state).toBeNull()
+    expect(reminders(runtime)).toHaveLength(1)
+
+    await runtime.stopLoop()
+  })
+
+  it('does not repeat a reminder that was already injected before a failed attempt', async () => {
+    vi.useFakeTimers()
+    let unavailable = true
+    let calls = 0
+    const { runtime, tasks } = await makeRuntime({
+      interval: 9999,
+      seconds: 300,
+      responder: () => {
+        calls += 1
+        if (unavailable) {
+          throw new LLMRequestError('HTTP 402 insufficient_balance', {
+            category: 'quota',
+            statusCode: 402,
+            provider: 'mock',
+            model: 'm1',
+          })
+        }
+        return 'working on it'
+      },
+    })
+    tasks.create('do the thing')
+    await vi.advanceTimersByTimeAsync(300_000)
+    runtime.enqueue({
+      sender_id: 'u',
+      content: 'message',
+      conversation_id: null,
+      source: 'rest',
+    })
+
+    runtime.startLoop()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(1)
+    expect(runtime.state.error_state).toMatchObject({ category: 'quota', consecutive_count: 1 })
+    // The reminder was due when the first request was about to go out, so it
+    // was delivered then; the failed request must not add another one.
+    expect(reminders(runtime)).toHaveLength(1)
+
+    for (const seconds of [15, 30, 60, 120, 240, 300, 300]) {
+      await vi.advanceTimersByTimeAsync(seconds * 1000)
+    }
+    expect(calls).toBe(8)
+    expect(reminders(runtime)).toHaveLength(1)
 
     unavailable = false
     await vi.advanceTimersByTimeAsync(300_000)
