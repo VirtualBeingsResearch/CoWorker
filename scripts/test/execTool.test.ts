@@ -184,9 +184,13 @@ describe('execTool', () => {
       chmodSync(fakePnpm, 0o755)
     }
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: dir, npm_execpath: undefined }
+    delete env.Path
     delete env.npm_execpath
 
-    expect(pnpmInvocation(['--version'], { env }).args.join(' ')).toContain('pnpm')
+    const invocation = pnpmInvocation(['--version'], { env })
+    expect([invocation.command, ...invocation.args].join(' ').toLowerCase()).toContain(
+      fakePnpm.toLowerCase(),
+    )
 
     const result = await runPnpm(['--version'], { env, capture: true })
 
