@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,8 +10,10 @@ import {
   InteractionLogger,
   LLMRequestError,
   type LLMCompleteRequest,
+  type LLMResponse,
   MockLLMProvider,
   TaskStore,
+  createSystemTools,
   tr,
 } from '../src/index.js'
 
@@ -37,7 +39,9 @@ async function makeRuntime(
     seconds?: number
     passiveMode?: boolean
     interactionLog?: InteractionLogger
-    responder?: (request: LLMCompleteRequest) => string | Promise<string>
+    responder?: (
+      request: LLMCompleteRequest,
+    ) => string | LLMResponse | Promise<string | LLMResponse>
   } = {},
 ) {
   const memory = new MemoryEngine({
@@ -76,14 +80,6 @@ async function step(runtime: AgentRuntime): Promise<void> {
     source: 'rest',
   })
   await runtime.stepOnce()
-}
-
-async function until(condition: () => boolean, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error('condition not reached in time')
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
 }
 
 describe('task reminders', () => {
@@ -323,9 +319,9 @@ describe('task reminders', () => {
   })
 })
 
-describe('task watcher', () => {
-  it('wakes a sleeping agent for its open tasks', async () => {
-    const tmp = makeTempDir('wake')
+describe('task reminders and sleep', () => {
+  it('leaves a resting agent asleep even with open tasks', async () => {
+    const tmp = makeTempDir('rest')
     const interactionLog = new InteractionLogger(path.join(tmp, 'interactions.jsonl'))
     const { runtime, tasks } = await makeRuntime({
       seconds: 0.05,
@@ -335,27 +331,86 @@ describe('task watcher', () => {
     tasks.create('do the thing')
 
     runtime.startLoop()
-    await until(() => runtime.state.cycle_count >= 1)
+    await new Promise((resolve) => setTimeout(resolve, 200))
 
-    expect(
-      runtime.shortTerm
-        .all()
-        .some(
-          (m) => m.source === 'task_reminder' && m.content === tr('loop.task_wakeup', { count: 1 }),
-        ),
-    ).toBe(true)
-    const entries = readFileSync(interactionLog.filePath, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    expect(runtime.state.cycle_count).toBe(0)
+    expect(runtime.state.is_sleeping).toBe(true)
+    expect(runtime.inboxWatcher.size).toBe(0)
+    expect(reminders(runtime)).toEqual([])
+    const entries = existsSync(interactionLog.filePath)
+      ? readFileSync(interactionLog.filePath, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as Record<string, unknown>)
+      : []
     expect(
       entries.some(
         (item) => item['type'] === 'task_reminder' && item['source'] === 'sleep_interrupt',
       ),
-    ).toBe(true)
+    ).toBe(false)
 
     await runtime.stopLoop()
-    expect(runtime.state.cycle_count).toBeGreaterThanOrEqual(1)
+  })
+
+  it('lets sleep(600) finish with open tasks and only reminds after it returns', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    let sawReminderOnWake = false
+    const { runtime, tasks } = await makeRuntime({
+      seconds: 300,
+      passiveMode: true,
+      responder: (request) => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            content: '',
+            toolCalls: [{ id: 'sleep-1', name: 'sleep', arguments: { seconds: 600 } }],
+            stopReason: 'tool_use',
+            model: 'm1',
+            provider: 'mock',
+            usage: { input_tokens: 5, output_tokens: 5 },
+            reasoningContent: null,
+          }
+        }
+        sawReminderOnWake = request.messages.some((message) => message.source === 'task_reminder')
+        return 'awake again'
+      },
+    })
+    for (const tool of createSystemTools({
+      brain: runtime.brain,
+      shortTerm: runtime.shortTerm,
+      state: runtime.state,
+      inbox: runtime.inboxWatcher,
+      passiveMode: true,
+    })) {
+      runtime.tools.register(tool)
+    }
+    tasks.create('do the thing')
+    runtime.enqueue({
+      sender_id: 'u',
+      content: 'please rest',
+      conversation_id: null,
+      source: 'rest',
+    })
+
+    runtime.startLoop()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(1)
+    expect(runtime.state.is_sleeping).toBe(true)
+
+    // The old watcher ticked every 300s and interrupted here.
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(calls).toBe(1)
+    expect(runtime.state.is_sleeping).toBe(true)
+    expect(reminders(runtime)).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(calls).toBe(2)
+    // The reminder arrives only once the sleep is over and the next model
+    // request is being prepared; it is not a sleep interruption.
+    expect(sawReminderOnWake).toBe(true)
+
+    await runtime.stopLoop()
   })
 
   it('leaves the agent asleep when nothing is open, and stops with the loop', async () => {

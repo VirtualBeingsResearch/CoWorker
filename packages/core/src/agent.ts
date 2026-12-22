@@ -296,7 +296,6 @@ export class AgentRuntime {
   private loopPromise: Promise<void> | null = null
   private compressPromise: Promise<void> | null = null
   private compressRetryAtMs = 0
-  private taskWatcherTimer: NodeJS.Timeout | null = null
   private readonly taskReminderIntervalCycles: number
   private readonly taskReminderSeconds: number
   private lastTaskReminderCycle = 0
@@ -957,15 +956,6 @@ export class AgentRuntime {
     // Dropped files keep queueing up while the loop rests or waits for setup.
     this.inboxWatcher.start()
 
-    if (this.tasks) {
-      // Open tasks wake a sleeping agent periodically.
-      this.taskWatcherTimer = setInterval(
-        () => this.taskWatcherTick(),
-        this.taskReminderSeconds * 1000,
-      )
-      this.taskWatcherTimer.unref?.()
-    }
-
     if (this.triggerEngine) {
       this.triggerEngine.start()
     }
@@ -1023,7 +1013,6 @@ export class AgentRuntime {
 
   async stopLoop(): Promise<void> {
     this.inboxWatcher.stop()
-    this.stopTaskWatcher()
     this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentLoop stopping'))
@@ -1199,30 +1188,6 @@ export class AgentRuntime {
       content: tr(noticeKey, { provider: current.provider, model: current.model }),
       source: 'model_switch',
     })
-  }
-
-  /** Wakes a sleeping agent for its open tasks (`loop.py:_task_watcher`). Runs
-   * every `taskReminderSeconds`; the notice goes through the inbox, so a
-   * paused agent keeps it queued until it resumes.
-   */
-  private taskWatcherTick(): void {
-    if (!this.tasks || !this.state.is_sleeping) return
-    const active = this.activeTasks()
-    if (active.length === 0) return
-    this.inboxWatcher.push({
-      participant_id: 'system',
-      content: tr('loop.task_wakeup', { count: active.length }),
-      source: 'task_reminder',
-    })
-    this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'sleep_interrupt')
-    log.debug(`Task watcher interrupted sleep: ${active.length} active tasks`)
-  }
-
-  private stopTaskWatcher(): void {
-    if (this.taskWatcherTimer) {
-      clearInterval(this.taskWatcherTimer)
-      this.taskWatcherTimer = null
-    }
   }
 
   private injectPersonaCards(batch: IncomingEvent[]): void {
@@ -2187,7 +2152,6 @@ export class AgentRuntime {
     this.unsubscribeBrainModelChange = null
     this.wakeErrorBackoff(false)
     this.inboxWatcher.stop()
-    this.stopTaskWatcher()
     this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentRuntime closed'))
