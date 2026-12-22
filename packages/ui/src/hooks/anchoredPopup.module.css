@@ -1,0 +1,10 @@
+.anchored {
+  left: var(--cw-popup-left, 0px);
+  top: var(--cw-popup-top, 0px);
+  width: var(--cw-popup-width, auto);
+  max-height: var(--cw-popup-max-height, none);
+}
+
+.anchored:not([data-cw-positioned]) {
+  visibility: hidden;
+}

@@ -1,0 +1,19 @@
+[data-cw-theme] {
+  --cw-focus-ring-width: 2px;
+}
+
+/* Normalize native rings as well as component rings. A focused control turns
+   its own border accent and wears a translucent halo just outside it; the
+   control owns the exact paint. */
+:where([data-cw-theme], [data-cw-theme] *):focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 0;
+}
+
+/* Web and DSH publish the same modality on the document element. Text-entry controls
+   retain feedback on pointer focus. Automatic-focus targets use the same paint override. */
+html[data-input-modality='pointer'] :where([data-cw-theme], [data-cw-theme] *):focus-visible:not(:read-write),
+:where([data-cw-theme], [data-cw-theme] *)[data-cw-automatic-focus]:focus {
+  --cw-focus-ring-color: transparent;
+  --cw-focus-halo-color: transparent;
+}

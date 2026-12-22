@@ -1,0 +1,57 @@
+@import './focus.css';
+
+[data-cw-theme] {
+  --cw-radius-xs: 4px;
+  --cw-radius-sm: 8px;
+  --cw-radius-md: 12px;
+  --cw-radius-lg: 16px;
+  --cw-radius-xl: 20px;
+  --cw-radius-panel: 28px;
+  --cw-hairline-width: 0.5px;
+  --cw-control-sm: 28px;
+  --cw-control-md: 36px;
+  --cw-text-sm: 13px;
+  --cw-text-md: 14px;
+  --cw-font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --cw-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --cw-elevation-overlay: 0 0 0 var(--cw-hairline-width) var(--cw-alias-border), 0 2px 8px var(--cw-alias-shadow), 0 8px 28px var(--cw-alias-shadow);
+  color: var(--cw-alias-text);
+}
+
+@supports (corner-shape: superellipse(1.5)) {
+  [data-cw-theme] { --cw-corner-shape: superellipse(1.5); }
+}
+
+[data-cw-scroll='base'] { --cw-scroll-thumb: color-mix(in srgb, var(--cw-alias-muted) 26%, transparent); }
+[data-cw-scroll='overlay'] { --cw-scroll-thumb: color-mix(in srgb, var(--cw-alias-muted) 38%, transparent); }
+[data-cw-scroll='quiet'] { --cw-scroll-thumb: transparent; }
+
+@supports selector(::-webkit-scrollbar) {
+  *,
+  [data-cw-scroll] { scrollbar-width: auto; }
+  *::-webkit-scrollbar,
+  [data-cw-scroll]::-webkit-scrollbar { width: 6px; height: 6px; }
+  *::-webkit-scrollbar-button,
+  [data-cw-scroll]::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  *::-webkit-scrollbar-track,
+  [data-cw-scroll]::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner,
+  [data-cw-scroll]::-webkit-scrollbar-corner { background: transparent; }
+  *::-webkit-scrollbar-thumb,
+  [data-cw-scroll]::-webkit-scrollbar-thumb {
+    min-height: 32px;
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    background: var(--cw-scroll-thumb, color-mix(in srgb, var(--cw-alias-muted) 26%, transparent))
+      border-box;
+    background-clip: content-box;
+  }
+}
+@supports not selector(::-webkit-scrollbar) {
+  *,
+  [data-cw-scroll] {
+    scrollbar-width: thin;
+    scrollbar-color: var(--cw-scroll-thumb, color-mix(in srgb, var(--cw-alias-muted) 26%, transparent))
+      transparent;
+  }
+}

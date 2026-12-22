@@ -1,0 +1,73 @@
+.bubble {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  justify-items: start;
+}
+
+.bubble[data-align='end'] {
+  justify-items: end;
+}
+
+.surface {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 26px;
+}
+
+.bubble[data-align='end'] .footer {
+  justify-content: flex-end;
+}
+
+.copyAction {
+  display: inline-flex;
+  align-items: center;
+  transition: opacity 0.14s ease;
+}
+
+.copyButton[data-cw-button] {
+  inline-size: 26px;
+  min-inline-size: 26px;
+  block-size: 26px;
+  min-block-size: 26px;
+  padding: 0;
+  border-radius: var(--cw-radius-sm);
+  color: var(--cw-alias-muted);
+  box-shadow: none;
+}
+
+.copyButton[data-copied='true'] {
+  color: var(--cw-alias-accent);
+}
+
+@media (hover: hover) {
+  .copyAction {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .bubble:hover .copyAction,
+  .bubble:focus-within .copyAction,
+  .copyAction[data-copied='true'] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .copyButton[data-cw-button]:hover {
+    color: var(--cw-alias-text);
+  }
+}
+
+@media (hover: none) {
+  .copyAction {
+    opacity: 0.72;
+  }
+}

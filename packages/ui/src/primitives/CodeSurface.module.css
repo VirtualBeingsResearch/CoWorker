@@ -1,0 +1,41 @@
+:where(.surface) {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  max-block-size: 24rem;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  color: var(--cw-alias-text);
+  background: var(--cw-alias-field);
+  font: 0.9em/1.6 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+:where(.surface code) {
+  font: inherit;
+}
+
+.block {
+  display: block;
+}
+
+.entries {
+  margin: 0;
+  padding-inline-start: 1em;
+  list-style: none;
+  white-space: normal;
+}
+
+.entries code {
+  white-space: pre-wrap;
+}
+
+.surface:focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: calc(-1 * var(--cw-focus-ring-width));
+}

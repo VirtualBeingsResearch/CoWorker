@@ -1,0 +1,22 @@
+.skeleton {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0;
+}
+.line {
+  display: block;
+  height: 14px;
+  border-radius: var(--cw-radius-xs);
+  background: var(--cw-alias-hover);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .line {
+    animation: none;
+  }
+}

@@ -1,0 +1,16 @@
+.icon[data-cw-button] {
+  inline-size: var(--cw-control-md);
+  flex: none;
+  padding: 0;
+}
+.icon[data-cw-size='sm'] {
+  inline-size: var(--cw-control-sm);
+}
+.icon[data-cw-button] > span {
+  display: inline-flex;
+}
+@media (pointer: coarse) {
+  .icon[data-cw-button] {
+    inline-size: 44px;
+  }
+}

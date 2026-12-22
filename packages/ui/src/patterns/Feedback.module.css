@@ -1,0 +1,9 @@
+.feedback {
+  color: var(--cw-alias-muted);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.feedback:empty {
+  display: none;
+}
