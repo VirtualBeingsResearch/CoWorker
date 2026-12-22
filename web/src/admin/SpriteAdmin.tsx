@@ -472,7 +472,7 @@ function SpriteCreateForm({
       <span className="sprite-create-mark"><Sparkles size={18} /></span>
       <div>
         <h3>{t('新建精灵')}</h3>
-        <p>{t('像给一个真实的生命体取名一样认真对待；创建后处于休眠，发消息或到闹钟才会唤醒。')}</p>
+        <p>{t('像给一个真实的生命体取名一样认真对待；创建后处于休眠，发消息、到闹钟或任务板变化才会唤醒。')}</p>
       </div>
     </header>
     <div className="field-grid">
@@ -695,7 +695,7 @@ function SpriteDetailBody({
     {sleeping && (
       <div className="sprite-state-strip sleeping">
         <Moon size={15} aria-hidden="true" />
-        <span>{t('休眠中：零模型调用，收到消息、闹钟或接手会话的新消息时唤醒。')}</span>
+        <span>{t('休眠中：零模型调用，收到消息、闹钟、任务板变化或接手会话的新消息时唤醒。')}</span>
         <button
           type="button"
           className="primary mini sprite-state-action"

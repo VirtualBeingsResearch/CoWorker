@@ -518,11 +518,17 @@ export class TaskStore {
   }
 
   delete(id: string): boolean {
-    const deleted = this.tasks.delete(id)
-    if (deleted) {
-      this.persist()
-    }
-    return deleted
+    const existing = this.tasks.get(id)
+    if (!existing) return false
+    this.tasks.delete(id)
+    this.persist()
+    this.notifyTaskChange({
+      taskId: id,
+      status: 'deleted',
+      previousStatus: existing.status,
+      description: existing.description,
+    })
+    return true
   }
 
   close(): void {

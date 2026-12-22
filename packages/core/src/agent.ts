@@ -18,7 +18,7 @@ import type { InboundInterceptor } from './inboxWatcher.js'
 import type { BubbleManager } from './subconscious.js'
 import type { SubconsciousScheduler } from './subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
-import type { TaskRecord, TaskStore } from './taskStore.js'
+import type { TaskChangeEvent, TaskRecord, TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import { TriggerEngine } from './triggers/engine.js'
@@ -296,11 +296,19 @@ export class AgentRuntime {
   private loopPromise: Promise<void> | null = null
   private compressPromise: Promise<void> | null = null
   private compressRetryAtMs = 0
-  private taskWatcherTimer: NodeJS.Timeout | null = null
   private readonly taskReminderIntervalCycles: number
   private readonly taskReminderSeconds: number
   private lastTaskReminderCycle = 0
   private lastTaskReminderTimeMs = Date.now()
+  /**
+   * A failed attempt holds the pre-request reminder until a retry succeeds,
+   * so retries during backoff do not accumulate reminder notices.
+   */
+  private taskReminderRetryHold = false
+  /** The failed first attempt already appended its reminder since the last success. */
+  private taskReminderInjectedSinceSuccess = false
+  /** Unsubscribes the task-board change watcher that wakes a sleeping agent. */
+  private unsubscribeTaskChanges: (() => void) | null = null
   /** The active model the context was last told about (`AgentState` in `loop.py`). */
   private announcedModel: { provider: string; model: string } = { provider: '', model: '' }
   private treeRebalancePromise: Promise<void> | null = null
@@ -456,6 +464,8 @@ export class AgentRuntime {
     this.lastCompressGeneration = this.shortTerm.compressGeneration
     this.onRestartRequestedCallback = options.onRestartRequested ?? null
     this.tasks = options.tasks ?? null
+    this.unsubscribeTaskChanges =
+      this.tasks?.onTaskChange((event) => this.handleTaskChange(event)) ?? null
     this.taskReminderIntervalCycles = Math.max(
       0,
       Math.trunc(options.taskReminderIntervalCycles ?? 10),
@@ -950,15 +960,6 @@ export class AgentRuntime {
     // Dropped files keep queueing up while the loop rests or waits for setup.
     this.inboxWatcher.start()
 
-    if (this.tasks) {
-      // Open tasks wake a sleeping agent periodically.
-      this.taskWatcherTimer = setInterval(
-        () => this.taskWatcherTick(),
-        this.taskReminderSeconds * 1000,
-      )
-      this.taskWatcherTimer.unref?.()
-    }
-
     if (this.triggerEngine) {
       this.triggerEngine.start()
     }
@@ -1002,6 +1003,10 @@ export class AgentRuntime {
             this.resetErrorCounters()
             continue
           }
+          // Failed attempts retry executeSingleCycle without incrementing
+          // cycle_count. Do not let each retry run the pre-request reminder
+          // again; the retry that eventually succeeds catches up below.
+          this.taskReminderRetryHold = true
           await this.handleCycleError(err, ac.signal)
         }
       }
@@ -1012,7 +1017,6 @@ export class AgentRuntime {
 
   async stopLoop(): Promise<void> {
     this.inboxWatcher.stop()
-    this.stopTaskWatcher()
     this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentLoop stopping'))
@@ -1134,22 +1138,22 @@ export class AgentRuntime {
    * `taskReminderSeconds` have passed since the previous one, whichever comes
    * first. Completed and cancelled tasks are purged on the same cadence
    * (`loop.py:_task_reminder`). The task board pin already lists the tasks, so
-   * the reminder only says how many are open. Only successful cycles call
-   * this: a failed model attempt keeps the previous reminder due for the
-   * cycle that eventually succeeds instead of accumulating retry notices.
+   * the reminder only says how many are open.
+   *
+   * Returns whether a reminder was actually appended.
    */
-  private taskReminder(): void {
-    if (!this.tasks) return
+  private taskReminder(): boolean {
+    if (!this.tasks) return false
     const cycleDue =
       this.state.cycle_count - this.lastTaskReminderCycle >= this.taskReminderIntervalCycles
     const timeDue = Date.now() - this.lastTaskReminderTimeMs >= this.taskReminderSeconds * 1000
-    if (!cycleDue && !timeDue) return
+    if (!cycleDue && !timeDue) return false
     this.lastTaskReminderCycle = this.state.cycle_count
     this.lastTaskReminderTimeMs = Date.now()
     const purged = this.tasks.purgeCompleted()
     if (purged > 0) log.debug(`Auto-purged ${purged} completed tasks`)
     const active = this.activeTasks()
-    if (active.length === 0) return
+    if (active.length === 0) return false
     this.shortTerm.append({
       role: 'user',
       content: tr('loop.task_reminder', { count: active.length }),
@@ -1157,6 +1161,41 @@ export class AgentRuntime {
     })
     this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'cycle')
     log.debug(`Task reminder injected: ${active.length} active tasks`)
+    return true
+  }
+
+  /**
+   * Wakes a sleeping agent only when the task board actually changes, and
+   * names the changed task. The passage of time never does this: an unchanged
+   * task set does not interrupt rest or the `sleep` tool.
+   */
+  private handleTaskChange(event: TaskChangeEvent): void {
+    if (!this.state.is_sleeping) return
+    const added = event.previousStatus === null
+    const deleted = event.status === 'deleted'
+    const change = tr(
+      added
+        ? 'loop.task_change_added'
+        : deleted
+          ? 'loop.task_change_deleted'
+          : 'loop.task_change_updated',
+    )
+    const status = deleted
+      ? (event.previousStatus ?? 'deleted')
+      : !added && event.previousStatus !== event.status
+        ? `${event.previousStatus} → ${event.status}`
+        : event.status
+    this.inboxWatcher.push({
+      participant_id: 'system',
+      content: tr('loop.task_change_wakeup', {
+        change,
+        id: event.taskId,
+        status,
+        description: event.description,
+      }),
+      source: 'task_reminder',
+    })
+    log.debug(`Task change interrupted sleep: ${event.taskId} (${event.status})`)
   }
 
   /**
@@ -1187,30 +1226,6 @@ export class AgentRuntime {
       content: tr(noticeKey, { provider: current.provider, model: current.model }),
       source: 'model_switch',
     })
-  }
-
-  /** Wakes a sleeping agent for its open tasks (`loop.py:_task_watcher`). Runs
-   * every `taskReminderSeconds`; the notice goes through the inbox, so a
-   * paused agent keeps it queued until it resumes.
-   */
-  private taskWatcherTick(): void {
-    if (!this.tasks || !this.state.is_sleeping) return
-    const active = this.activeTasks()
-    if (active.length === 0) return
-    this.inboxWatcher.push({
-      participant_id: 'system',
-      content: tr('loop.task_wakeup', { count: active.length }),
-      source: 'task_reminder',
-    })
-    this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'sleep_interrupt')
-    log.debug(`Task watcher interrupted sleep: ${active.length} active tasks`)
-  }
-
-  private stopTaskWatcher(): void {
-    if (this.taskWatcherTimer) {
-      clearInterval(this.taskWatcherTimer)
-      this.taskWatcherTimer = null
-    }
   }
 
   private injectPersonaCards(batch: IncomingEvent[]): void {
@@ -1414,6 +1429,15 @@ export class AgentRuntime {
       await this.autoRecall(combinedText, signal)
     }
 
+    // Put a due reminder in front of the model request, as `loop.py` does. It
+    // must not be appended after the response: a cycle that then rests would
+    // leave the notice looking like it was delivered while the agent slept.
+    // Skip this once an attempt failed; the successful retry catches up at
+    // the end of the cycle instead of repeating the reminder on every retry.
+    if (!this.taskReminderRetryHold && this.taskReminder()) {
+      this.taskReminderInjectedSinceSuccess = true
+    }
+
     if (this.shortTerm.compressGeneration !== this.lastCompressGeneration) {
       this.lastCompressGeneration = this.shortTerm.compressGeneration
       this.systemPromptBuilder?.refresh()
@@ -1598,10 +1622,20 @@ export class AgentRuntime {
       log.warn('Model returned no tool call; injected an immediate correction')
     }
 
-    // Failed attempts retry this method after their error backoff without
-    // incrementing cycle_count. Only advance the reminder schedule once the
-    // model response and its tools have completed.
-    this.taskReminder()
+    // A successful retry catches up the reminder that was held while the
+    // model was failing. If the failed first attempt had already appended
+    // one, it is still in context: just restart the interval from this
+    // successful cycle so the same reminder is not appended twice.
+    if (this.taskReminderRetryHold) {
+      if (this.taskReminderInjectedSinceSuccess) {
+        this.lastTaskReminderCycle = this.state.cycle_count
+        this.lastTaskReminderTimeMs = Date.now()
+      } else {
+        this.taskReminder()
+      }
+    }
+    this.taskReminderRetryHold = false
+    this.taskReminderInjectedSinceSuccess = false
     this.state.cycle_count += 1
 
     const observedInputTokens = response.usage['input_tokens'] ?? 0
@@ -1994,6 +2028,10 @@ export class AgentRuntime {
     }
 
     this.shortTerm.resetForRecovery()
+    // The reset removed the reminder from the context; let the first
+    // successful retry deliver a fresh one instead of treating it as already
+    // injected.
+    this.taskReminderInjectedSinceSuccess = false
     this.shortTerm.append({
       role: 'user',
       source: 'system_recovery',
@@ -2150,9 +2188,10 @@ export class AgentRuntime {
     this.unsubscribeBrainUsage = null
     this.unsubscribeBrainModelChange?.()
     this.unsubscribeBrainModelChange = null
+    this.unsubscribeTaskChanges?.()
+    this.unsubscribeTaskChanges = null
     this.wakeErrorBackoff(false)
     this.inboxWatcher.stop()
-    this.stopTaskWatcher()
     this.triggerEngine?.stop()
     if (this.loopAbort) {
       this.loopAbort.abort(new Error('AgentRuntime closed'))
