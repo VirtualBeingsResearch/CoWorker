@@ -116,6 +116,7 @@ COPY packages/conformance/package.json packages/conformance/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/core/package.json packages/core/
 COPY packages/i18n/package.json packages/i18n/
+COPY packages/logging/package.json packages/logging/
 COPY packages/memory/package.json packages/memory/
 COPY packages/migrate/package.json packages/migrate/
 COPY packages/server/package.json packages/server/

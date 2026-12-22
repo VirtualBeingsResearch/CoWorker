@@ -10,6 +10,29 @@ function workflowText(name: string): string {
   return readFileSync(path.join(ROOT, '.github/workflows', name), 'utf8')
 }
 
+function releaseAllowlist(workflow: string): string[] {
+  const block = workflow.match(
+    /for path in \\\r?\n([\s\S]*?)\r?\n\s*do\r?\n\s*allowed\["\$path"\]=1/,
+  )
+  if (!block) throw new Error('prepare-release.yml version file allowlist was not found')
+  return (block[1] ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\\$/, '').trim())
+    .filter(Boolean)
+}
+
+const PACKAGE_MANIFESTS = [
+  'packages/channels/package.json',
+  'packages/conformance/package.json',
+  'packages/contracts/package.json',
+  'packages/core/package.json',
+  'packages/i18n/package.json',
+  'packages/logging/package.json',
+  'packages/memory/package.json',
+  'packages/migrate/package.json',
+  'packages/server/package.json',
+]
+
 const WORKFLOWS = [
   'ci.yml',
   'container-release.yml',
@@ -75,9 +98,22 @@ describe('CI and Release GitHub Workflows', () => {
     expect(workflow).toContain('gh pr create')
     expect(workflow).toContain('gh workflow run ci.yml --repo "$GITHUB_REPOSITORY"')
     expect(workflow).toContain('Refusing generated change outside the version file allowlist')
-    expect(workflow).toContain('apps/web/package.json')
-    expect(workflow).toContain('packages/server/package.json')
-    expect(workflow).not.toContain('web/package-lock.json')
+    expect(PACKAGE_MANIFESTS).toHaveLength(9)
+    const allowlist = releaseAllowlist(workflow)
+    expect(allowlist).toEqual(
+      expect.arrayContaining([
+        'VERSION',
+        'package.json',
+        'apps/web/package.json',
+        ...PACKAGE_MANIFESTS,
+        'pyproject.toml',
+        'uv.lock',
+        'CHANGELOG.md',
+      ]),
+    )
+    expect(allowlist.filter((entry) => entry.startsWith('packages/'))).toEqual(PACKAGE_MANIFESTS)
+    expect(allowlist).not.toContain('web/package.json')
+    expect(allowlist).not.toContain('web/package-lock.json')
     expect(workflow).not.toContain('Cargo.toml')
     expect(workflow).not.toContain('apps/coworker-desktop')
     expect(workflow).toContain('Build CoWorker Release Draft')

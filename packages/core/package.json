@@ -16,6 +16,7 @@
   "dependencies": {
     "@coworker/contracts": "workspace:*",
     "@coworker/i18n": "workspace:*",
+    "@coworker/logging": "workspace:*",
     "@coworker/memory": "workspace:*",
     "@earendil-works/pi-ai": "^1.6.1",
     "@mozilla/readability": "^0.6.0",

@@ -48,7 +48,7 @@ export default tseslint.config(
       ],
       '@typescript-eslint/consistent-type-imports': ['error', { prefer: 'type-imports' }],
       eqeqeq: ['error', 'always', { null: 'ignore' }],
-      // Runtime code logs through @coworker/core's logger; CLI output uses process.stdout.
+      // Runtime code logs through @coworker/logging; CLI output uses process.stdout.
       'no-console': 'error',
       'no-var': 'error',
       'prefer-const': 'error',
@@ -56,7 +56,7 @@ export default tseslint.config(
   },
   {
     // The logger is the one runtime module that writes to the console.
-    files: ['packages/core/src/logger.ts'],
+    files: ['packages/logging/src/logger.ts'],
     rules: {
       'no-console': 'off',
     },

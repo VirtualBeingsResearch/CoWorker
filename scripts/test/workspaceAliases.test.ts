@@ -386,6 +386,7 @@ describe('tsconfig paths stay in step with package exports', () => {
       '@coworker/contracts',
       '@coworker/core',
       '@coworker/i18n',
+      '@coworker/logging',
       '@coworker/memory',
       '@coworker/migrate',
       '@coworker/server',

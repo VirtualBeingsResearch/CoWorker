@@ -118,6 +118,7 @@ jobs:
             packages/contracts/package.json \
             packages/core/package.json \
             packages/i18n/package.json \
+            packages/logging/package.json \
             packages/memory/package.json \
             packages/migrate/package.json \
             packages/server/package.json \
