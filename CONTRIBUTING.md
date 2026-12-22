@@ -44,7 +44,7 @@ Debian 或 Ubuntu 缺少所需系统库时，使用 `pnpm run browser:install --
 pnpm install --frozen-lockfile --filter @coworker/web...
 ```
 
-随后可在仓库根目录运行 `pnpm run web:dev`、`pnpm run web:test` 与 `pnpm run web:build`。它们通过 `pnpm --filter @coworker/web run ...` 调用 `apps/web/` 中的同名脚本，Web 构建产物写入 `packages/server/public/`。
+随后可在仓库根目录运行 `pnpm run web:dev`、`pnpm run web:demo`、`pnpm run web:test` 与 `pnpm run web:build`，并用 `pnpm run web:strings` 刷新 Web 生成文案。`web:dev`、`web:demo`、`web:test` 与 `web:build` 通过 `pnpm --filter @coworker/web run ...` 调用 `apps/web/` 中的同名脚本，Web 构建产物写入 `packages/server/public/`。DSH IM 插件通过 `pnpm run dsh:build`、`pnpm run dsh:install -- --profile <name>` 与 `pnpm run dsh:uninstall -- --profile <name>` 构建与管理。
 
 不要提交 `.env`、`providers.json`、凭据、日志、导出的配置或运行时数据目录中的文件。可共享配置应使用仓库内的 `*.example` 文件。
 
@@ -60,27 +60,30 @@ pnpm run verify
 pnpm run verify:ci
 ```
 
-`pnpm run verify` 顺序执行 `version:check`、`build`、`typecheck`、`lint`、`format:check`、`test` 与 `conformance`，并在第一个失败的步骤停止。`pnpm run verify:ci` 还会追加 `web:test` 与 `web:build-freshness` 两个步骤（共 9 步）。`web:build-freshness` 会先记录 `packages/server/public/` 的内容哈希，再执行 `pnpm run web:build` 并比较前后目录树；产物有变化说明提交的 Web 构建产物过期，该步骤失败并提示审阅、提交刷新后的 `packages/server/public/`。
+`pnpm run verify` 顺序执行 `version:check`、`build`、`typecheck`、`lint`、`format:check`、`test` 与 `conformance`，并在第一个失败的步骤停止。`pnpm run verify:ci` 还会追加 `web:test` 与 `web:build-freshness` 两个步骤（共 9 步），并开启 `COWORKER_BROWSER_TEST_REQUIRED=1` 与 `WEB_BROWSER_TEST_REQUIRED=1`（缺少 Chromium 时浏览器用例直接失败而不是跳过）。`web:build-freshness` 会先记录 `packages/server/public/` 的内容哈希，再执行 `pnpm run web:build` 并比较前后目录树；产物有变化说明提交的 Web 构建产物过期，该步骤失败并提示审阅、提交刷新后的 `packages/server/public/`。`pnpm run test:ui` 运行无需浏览器的 `@coworker/ui` 快速回归。
 
 也可以单独运行各项检查：
 
 ```bash
 # TypeScript 运行时与维护脚本
 pnpm run version:check
+pnpm run build:clean   # 清理 packages/*/dist、packages/*/tsconfig.tsbuildinfo 与根 *.tsbuildinfo（支持 --dry-run）
 pnpm run build
 pnpm run typecheck
 pnpm run lint
 pnpm run format:check
 pnpm test
+pnpm run test:ui
 pnpm run conformance
 pnpm run server:check  # 通过 tsx 校验源码；node packages/server/dist/cli.js --check 校验已构建 dist
 
 # 容器 Python 锁文件（修改 pyproject.toml 时）
 uv lock --check
 
-# Web 应用（源码在 apps/web/，pnpm workspace 项目 @coworker/web）
+# Web 应用（源码在 apps/web/，pnpm workspace 项目 @coworker/web）与 DSH IM 插件
 pnpm run web:test
 pnpm run web:build
+pnpm run dsh:build
 git status --short -- packages/server/public
 ```
 

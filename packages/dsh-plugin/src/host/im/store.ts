@@ -1,0 +1,347 @@
+import { DatabaseSync } from 'node:sqlite'
+import type { ImNodeIdentityPublic } from '@virtualbeings/im-proto/wire'
+import type { HumanImMessage } from './runtime.js'
+
+export interface StoredPeer {
+  identity: ImNodeIdentityPublic
+  endpoint: string
+  name: string
+  actors: string[]
+  roomDm?: true
+}
+
+export interface PendingMessage {
+  sequence: number
+  peerNodeId: string
+  frame: string
+  attempts: number
+  expiresAt: number
+}
+
+export interface RoomDmScope {
+  roomId: string
+  hostNodeId: string
+  peerNodeId: string
+  actorId: string
+}
+
+export type HumanRoomDmMessage = HumanImMessage & RoomDmScope
+
+export const DM_HISTORY_LIMIT = 100
+const MAX_PENDING_MESSAGES = 256
+const ROOM_DM_SCOPE_COLUMNS = 'room_id, host_node_id, peer_node_id, actor_id'
+const ROOM_DM_SCOPE_WHERE = 'room_id = ? AND host_node_id = ? AND peer_node_id = ? AND actor_id = ?'
+const ROOM_DM_SCOPE_PROJECTION =
+  'room_id AS roomId, host_node_id AS hostNodeId, peer_node_id AS peerNodeId, actor_id AS actorId'
+
+function roomDmScopeArgs({ roomId, hostNodeId, peerNodeId, actorId }: RoomDmScope) {
+  return [roomId, hostNodeId, peerNodeId, actorId] as const
+}
+
+/** Queued messages and their encrypted frames share a row for crash-safe writes. */
+export class HumanImStore {
+  private readonly db: DatabaseSync
+
+  constructor(filename: string) {
+    const db = new DatabaseSync(filename)
+    try {
+      db.exec(`
+        PRAGMA busy_timeout = 3000;
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS human_identity (
+          slot INTEGER PRIMARY KEY CHECK (slot = 1),
+          node_id TEXT NOT NULL,
+          port INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS human_peers (
+          node_id TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS human_dm (
+          sequence INTEGER PRIMARY KEY,
+          id TEXT NOT NULL,
+          peer_node_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          text TEXT NOT NULL,
+          timestamp TEXT NOT NULL,
+          status TEXT NOT NULL,
+          event_id TEXT,
+          frame TEXT,
+          expires_at INTEGER,
+          next_attempt INTEGER,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          UNIQUE (peer_node_id, actor_id, direction, id),
+          UNIQUE (peer_node_id, event_id)
+        );
+        CREATE INDEX IF NOT EXISTS human_dm_history
+          ON human_dm (peer_node_id, actor_id, timestamp DESC, sequence DESC);
+        CREATE INDEX IF NOT EXISTS human_dm_outbox
+          ON human_dm (next_attempt) WHERE status = 'queued';
+        CREATE TABLE IF NOT EXISTS human_room_dm (
+          sequence INTEGER PRIMARY KEY,
+          id TEXT NOT NULL,
+          room_id TEXT NOT NULL,
+          host_node_id TEXT NOT NULL,
+          peer_node_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          text TEXT NOT NULL,
+          timestamp TEXT NOT NULL,
+          status TEXT NOT NULL,
+          origin_node_id TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          UNIQUE (${ROOM_DM_SCOPE_COLUMNS}, origin_node_id, event_id)
+        );
+        CREATE INDEX IF NOT EXISTS human_room_dm_history
+          ON human_room_dm (${ROOM_DM_SCOPE_COLUMNS}, timestamp DESC, sequence DESC);
+      `)
+    } catch (error) {
+      db.close()
+      throw error
+    }
+    this.db = db
+  }
+
+  settings(): { node_id: string; port: number | null } | undefined {
+    return this.db.prepare('SELECT node_id, port FROM human_identity WHERE slot = 1').get() as
+      { node_id: string; port: number | null } | undefined
+  }
+
+  bindIdentity(nodeId: string): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO human_identity (slot, node_id) VALUES (1, ?)')
+      .run(nodeId)
+    if (this.settings()?.node_id !== nodeId) throw new Error('human_identity_mismatch')
+  }
+
+  retainPort(port: number): void {
+    this.db.prepare('UPDATE human_identity SET port = ? WHERE slot = 1 AND port IS NULL').run(port)
+    if (this.settings()?.port !== port) throw new Error('human_im_port_changed')
+  }
+
+  peers(): StoredPeer[] {
+    const rows = this.db.prepare('SELECT value FROM human_peers ORDER BY node_id').all()
+    return rows.map((row) => JSON.parse(String(row.value)) as StoredPeer)
+  }
+
+  peer(nodeId: string): StoredPeer | undefined {
+    const row = this.db.prepare('SELECT value FROM human_peers WHERE node_id = ?').get(nodeId)
+    return row ? (JSON.parse(String(row.value)) as StoredPeer) : undefined
+  }
+
+  savePeer(peer: StoredPeer): boolean {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const old = this.peer(peer.identity.node_id)?.identity
+      const next = peer.identity
+      const valid =
+        !old ||
+        (old.public_key === next.public_key &&
+          (next.enc_key_epoch > old.enc_key_epoch ||
+            (next.enc_key_epoch === old.enc_key_epoch &&
+              next.enc_public_key === old.enc_public_key)))
+      if (valid) {
+        this.db
+          .prepare(
+            `INSERT INTO human_peers (node_id, value) VALUES (?, ?)
+            ON CONFLICT (node_id) DO UPDATE SET value = excluded.value`,
+          )
+          .run(next.node_id, JSON.stringify(peer))
+      }
+      this.db.exec('COMMIT')
+      return valid
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  messages(peerNodeId: string, actorId: string, limit: number): HumanImMessage[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, peer_node_id AS peerNodeId, actor_id AS actorId, direction, text,
+        timestamp, status FROM human_dm WHERE peer_node_id = ? AND actor_id = ?
+        ORDER BY timestamp DESC, sequence DESC LIMIT ?`,
+      )
+      .all(peerNodeId, actorId, limit)
+    return (rows as unknown as HumanImMessage[]).reverse()
+  }
+
+  chatPreviews(): { latest: HumanImMessage[]; inbound: HumanImMessage[] } {
+    const latest = this.db.prepare(`
+      SELECT id, peer_node_id AS peerNodeId, actor_id AS actorId, direction, substr(text, 1, 240) AS text,
+        timestamp, status FROM human_dm
+      WHERE peer_node_id = ? AND actor_id = ?
+      ORDER BY timestamp DESC, sequence DESC LIMIT 1
+    `)
+    const inbound = this.db.prepare(`
+      SELECT id, peer_node_id AS peerNodeId, actor_id AS actorId, direction, '' AS text,
+        timestamp, status FROM (
+          SELECT sequence, id, peer_node_id, actor_id, direction, timestamp, status
+          FROM human_dm WHERE peer_node_id = ? AND actor_id = ?
+          ORDER BY timestamp DESC, sequence DESC LIMIT ?
+        ) WHERE direction = 'inbound'
+      ORDER BY sequence DESC LIMIT 1
+    `)
+    const latestRows: HumanImMessage[] = []
+    const inboundRows: HumanImMessage[] = []
+    for (const peer of this.peers()) {
+      for (const actor of peer.actors) {
+        const row = latest.get(peer.identity.node_id, actor)
+        if (row) latestRows.push(row as unknown as HumanImMessage)
+        const received = inbound.get(peer.identity.node_id, actor, DM_HISTORY_LIMIT)
+        if (received) inboundRows.push(received as unknown as HumanImMessage)
+      }
+    }
+    return { latest: latestRows, inbound: inboundRows }
+  }
+
+  roomDmMessages(scope: RoomDmScope, limit: number): HumanRoomDmMessage[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, ${ROOM_DM_SCOPE_PROJECTION}, direction, text, timestamp, status
+         FROM human_room_dm WHERE ${ROOM_DM_SCOPE_WHERE}
+         ORDER BY timestamp DESC, sequence DESC LIMIT ?`,
+      )
+      .all(...roomDmScopeArgs(scope), limit)
+    return (rows as unknown as HumanRoomDmMessage[]).reverse()
+  }
+
+  roomDmPreviews(): { latest: HumanRoomDmMessage[]; inbound: HumanRoomDmMessage[] } {
+    const scopes = this.db
+      .prepare(
+        `SELECT DISTINCT ${ROOM_DM_SCOPE_PROJECTION} FROM human_room_dm
+         ORDER BY ${ROOM_DM_SCOPE_COLUMNS}`,
+      )
+      .all() as unknown as RoomDmScope[]
+    const latest = this.db.prepare(`
+      SELECT id, ${ROOM_DM_SCOPE_PROJECTION}, direction, substr(text, 1, 240) AS text,
+        timestamp, status FROM human_room_dm WHERE ${ROOM_DM_SCOPE_WHERE}
+      ORDER BY timestamp DESC, sequence DESC LIMIT 1
+    `)
+    const inbound = this.db.prepare(`
+      SELECT id, ${ROOM_DM_SCOPE_PROJECTION}, direction, '' AS text, timestamp, status FROM (
+        SELECT sequence, id, ${ROOM_DM_SCOPE_COLUMNS}, direction, timestamp, status
+        FROM human_room_dm WHERE ${ROOM_DM_SCOPE_WHERE}
+        ORDER BY timestamp DESC, sequence DESC LIMIT ?
+      ) WHERE direction = 'inbound'
+      ORDER BY sequence DESC LIMIT 1
+    `)
+    const latestRows: HumanRoomDmMessage[] = []
+    const inboundRows: HumanRoomDmMessage[] = []
+    for (const scope of scopes) {
+      const args = roomDmScopeArgs(scope)
+      const row = latest.get(...args)
+      if (row) latestRows.push(row as unknown as HumanRoomDmMessage)
+      const received = inbound.get(...args, DM_HISTORY_LIMIT)
+      if (received) inboundRows.push(received as unknown as HumanRoomDmMessage)
+    }
+    return { latest: latestRows, inbound: inboundRows }
+  }
+
+  /** Store endpoint history atomically with the signed event identity used for replay detection. */
+  saveRoomDm(message: HumanRoomDmMessage, originNodeId: string, eventId: string): boolean {
+    const inserted = this.db
+      .prepare(
+        `INSERT INTO human_room_dm (id, ${ROOM_DM_SCOPE_COLUMNS}, direction, text, timestamp,
+          status, origin_node_id, event_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (${ROOM_DM_SCOPE_COLUMNS}, origin_node_id, event_id) DO NOTHING`,
+      )
+      .run(
+        message.id,
+        ...roomDmScopeArgs(message),
+        message.direction,
+        message.text,
+        message.timestamp,
+        message.status,
+        originNodeId,
+        eventId,
+      )
+    return inserted.changes > 0
+  }
+
+  receive(message: HumanImMessage, eventId: string): boolean {
+    const inserted = this.db
+      .prepare(
+        `INSERT INTO human_dm (id, peer_node_id, actor_id, direction, text, timestamp, status, event_id)
+        VALUES (?, ?, ?, 'inbound', ?, ?, 'received', ?) ON CONFLICT DO NOTHING`,
+      )
+      .run(
+        message.id,
+        message.peerNodeId,
+        message.actorId,
+        message.text,
+        message.timestamp,
+        eventId,
+      )
+    return inserted.changes > 0
+  }
+
+  enqueue(
+    message: HumanImMessage,
+    frame: string,
+    now: number,
+    expiresAt: number,
+  ): PendingMessage | undefined {
+    const queued = this.db
+      .prepare(
+        `INSERT INTO human_dm (id, peer_node_id, actor_id, direction, text, timestamp, status,
+        frame, next_attempt, expires_at)
+        SELECT ?, ?, ?, 'outbound', ?, ?, 'queued', ?, ?, ?
+        WHERE (SELECT count(*) FROM human_dm WHERE status = 'queued') < ?`,
+      )
+      .run(
+        message.id,
+        message.peerNodeId,
+        message.actorId,
+        message.text,
+        message.timestamp,
+        frame,
+        now,
+        expiresAt,
+        MAX_PENDING_MESSAGES,
+      )
+    if (!queued.changes) return undefined
+    return {
+      sequence: Number(queued.lastInsertRowid),
+      peerNodeId: message.peerNodeId,
+      frame,
+      attempts: 0,
+      expiresAt,
+    }
+  }
+
+  due(now: number, limit: number): PendingMessage[] {
+    return this.db
+      .prepare(
+        `SELECT sequence, peer_node_id AS peerNodeId, frame, attempts, expires_at AS expiresAt
+        FROM human_dm WHERE status = 'queued' AND next_attempt <= ?
+        ORDER BY next_attempt, sequence LIMIT ?`,
+      )
+      .all(now, limit) as unknown as PendingMessage[]
+  }
+
+  defer(message: PendingMessage, nextAttempt: number): void {
+    this.db
+      .prepare(
+        `UPDATE human_dm SET attempts = attempts + 1, next_attempt = ?
+      WHERE sequence = ? AND status = 'queued'`,
+      )
+      .run(nextAttempt, message.sequence)
+  }
+
+  finish(sequence: number, status: 'sent' | 'failed'): void {
+    this.db
+      .prepare(
+        `UPDATE human_dm SET status = ?, frame = NULL, next_attempt = NULL, expires_at = NULL
+      WHERE sequence = ? AND status = 'queued'`,
+      )
+      .run(status, sequence)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}

@@ -68,7 +68,7 @@ Identity, memory, tasks, and tools all live in the same local-first runtime. Web
 | Surface | Best for |
 |---|---|
 | **Web identity page and Care Station** | Review identity, current state, memory, Skills, models, and runtime activity, chat with Coworker or Sprites, and handle day-to-day configuration. |
-| **IM and messaging channels** | Connect Coworker to team and personal conversations through WeCom, Weixin Claw, and Telegram. |
+| **IM and messaging channels** | Connect Coworker to team and personal conversations through the peer-to-peer IM protocol and DSH IM plugin (direct messages, rooms, and Spaces), WeCom, Weixin Claw, and Telegram. |
 | **APIs, OpenAI-compatible HTTP, and file channels** | Bring persistent context and execution into existing tools, clients, services, and automation. |
 
 <details>

@@ -1,10 +1,39 @@
-# Desktop Protocol and Versioning
+# Desktop Protocol, DSH Plugin, and Versioning
 
 [中文](desktop.md) · English
 
 [← Back to Development and Collaboration](README.en.md)
 
-> The legacy Tauri desktop client, Rust workspace, and `/api/desktop-updates/*` update service have been retired. This page documents the Desktop Stream protocol retained on the server and the repository's versioning and release workflow.
+> The legacy Tauri desktop client, Rust workspace, and `/api/desktop-updates/*` update service have been retired. This page documents the Coworker IM plugin for DeepSeek Harness (DSH), the Desktop Stream protocol retained on the server, and the repository's versioning and release workflow.
+
+## Coworker IM plugin for DSH (`@virtualbeings/dsh-plugin-coworker-im`)
+
+`packages/dsh-plugin/` ships a peer-to-peer IM node plugin for DeepSeek Harness (`0.3.x`). It registers the **Coworker IM** (`coworker-im`) sidebar entry and conversations panel plus a bundle settings page under **Plugins → Coworker IM**:
+
+- **Conversations and rooms**: exchange direct messages with Coworker's `main` actor, exposed Sprites, and other human DSH nodes, and participate in groups, channels, Spaces with managed child rooms, threads, room-scoped private chats, attachments, message search, and the system inbox.
+- **Node administration**: manage node pairing, encrypted identity backup and restore, infrastructure Relay settings, explicit multi-hop relay routes, and retirement or deletion of locally hosted rooms.
+- **Data boundary**: RPC routes admit only authenticated DSH Owner principals; chat databases and identity credentials are isolated per DSH profile, and uninstalling never deletes local chat history.
+
+Build, install, and uninstall (always name `--profile` explicitly so the real `web` profile is never touched by default):
+
+```bash
+# Build the dev bundle to packages/dsh-plugin/dist/bundle (also writes dist/THIRD_PARTY_NOTICES.md)
+pnpm run dsh:build
+
+# Build and install as a live dev link into a DSH profile (rebuilds update in place)
+pnpm run dsh:install -- --profile dev
+
+# Preview plan, skip build, or install an existing .tgz artifact
+pnpm run dsh:install -- --profile dev --dry-run
+pnpm run dsh:install -- --profile dev --no-build
+pnpm run dsh:install -- --profile dev --artifact /path/to/plugin.tgz
+
+# Uninstall from a profile (preserves local chat data)
+pnpm run dsh:uninstall -- --profile dev
+
+# Run plugin unit, interop, and browser tests
+pnpm test packages/dsh-plugin/test
+```
 
 ## Desktop Stream protocol
 

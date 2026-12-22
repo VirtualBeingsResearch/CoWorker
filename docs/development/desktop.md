@@ -1,10 +1,39 @@
-# Desktop 协议与版本维护
+# Desktop 协议、DSH 插件与版本维护
 
 中文 · [English](desktop.en.md)
 
 [← 返回开发与协作](README.md)
 
-> 历史 Tauri 桌面客户端、Rust workspace 与 `/api/desktop-updates/*` 更新服务已经退役。本页记录服务端仍保留的 Desktop Stream 协议以及当前仓库的版本管理与发布流程。
+> 历史 Tauri 桌面客户端、Rust workspace 与 `/api/desktop-updates/*` 更新服务已经退役。本页记录面向 DeepSeek Harness（DSH）的 Coworker IM 插件、服务端保留的 Desktop Stream 协议以及仓库的版本管理与发布流程。
+
+## DSH IM 插件（`@virtualbeings/dsh-plugin-coworker-im`）
+
+`packages/dsh-plugin/` 为 DeepSeek Harness（`0.3.x`）提供独立的点对点 IM 节点插件，在 DSH 侧栏注册「搭档 IM（`coworker-im`）」会话面板，并在 **Plugins → 搭档 IM** 中提供节点设置页：
+
+- **会话与房间**：支持与 CoWorker 主线、已暴露精灵及其他人类 DSH 节点进行私聊（DM），支持群聊、频道、空间（Space）及其子房间、回复与线程、房间内成员私信、附件收发、消息搜索与系统收件箱。
+- **节点治理与运维**：在插件设置页管理节点配对、加密身份备份/恢复、基础设施中继（Relay）、显式多跳路由，以及本机托管房间的卸任与删除。
+- **数据边界**：插件仅面向已认证的 DSH Owner Principal 开放 RPC，聊天数据库与身份凭据按 DSH profile 隔离；卸载插件不会删除 profile 内的本地聊天数据。
+
+构建、安装与卸载（始终显式指定 `--profile`，默认不写入真实 `web` profile）：
+
+```bash
+# 构建开发包到 packages/dsh-plugin/dist/bundle（同时生成 dist/THIRD_PARTY_NOTICES.md）
+pnpm run dsh:build
+
+# 构建并以开发链接方式安装到指定 DSH profile（重新构建会自动生效）
+pnpm run dsh:install -- --profile dev
+
+# 仅演练计划、跳过构建或安装已有 .tgz 产物
+pnpm run dsh:install -- --profile dev --dry-run
+pnpm run dsh:install -- --profile dev --no-build
+pnpm run dsh:install -- --profile dev --artifact /path/to/plugin.tgz
+
+# 从指定 profile 卸载（保留本地聊天数据）
+pnpm run dsh:uninstall -- --profile dev
+
+# 运行插件单元、互通与浏览器测试
+pnpm test packages/dsh-plugin/test
+```
 
 ## Desktop Stream 协议
 

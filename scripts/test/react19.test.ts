@@ -45,4 +45,12 @@ describe('React 19 across the repository', () => {
       }
     })
   }
+
+  it('requires host applications to provide React 19', () => {
+    for (const file of ['packages/ui/package.json']) {
+      const manifest = JSON.parse(readFileSync(path.join(root, file), 'utf8')) as Manifest
+      expect(manifest.peerDependencies?.['react'], file).toMatch(/^\^19\./)
+      expect(manifest.peerDependencies?.['react-dom'], file).toMatch(/^\^19\./)
+    }
+  })
 })
