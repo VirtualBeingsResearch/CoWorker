@@ -1,3 +1,10 @@
+[api.im]
+unavailable = "IM 运行时不可用。"
+invalid_request = "无效的 IM 请求。"
+payload_too_large = "IM 数据帧超出大小限制。"
+forbidden = "无权执行此 IM 操作。"
+internal_error = "IM 请求失败。"
+
 [api.state]
 agent_not_ready = "Agent 尚未就绪"
 brain_not_ready = "Brain 尚未就绪"

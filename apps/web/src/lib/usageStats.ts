@@ -27,7 +27,15 @@ export const USAGE_SCOPE_LABELS: Record<string, string> = {
   unknown: '未分类',
 }
 
-export const USAGE_SCOPE_ORDER = ['main', 'summary', 'vision', 'bubble', 'subconscious', 'mem0']
+export const USAGE_SCOPE_ORDER = [
+  'main',
+  'summary',
+  'vision',
+  'bubble',
+  'subconscious',
+  'long_term',
+  'mem0',
+]
 
 export function formatTokenUnits(value?: number | null): string {
   const n = Number(value ?? 0)

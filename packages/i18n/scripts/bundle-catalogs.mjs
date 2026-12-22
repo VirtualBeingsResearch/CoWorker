@@ -10,6 +10,7 @@ const catalogsRoot = path.resolve(pkgRoot, 'catalogs')
 const outFile = process.argv[2]
   ? path.resolve(process.argv[2])
   : path.join(pkgRoot, 'dist', 'catalogs.json')
+const prefix = process.argv[3]
 
 function flatten(prefix, node, out) {
   for (const [k, v] of Object.entries(node)) {
@@ -36,8 +37,14 @@ for (const locale of ['zh-CN', 'en']) {
     const parsed = parseToml(readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n'))
     flatten('', parsed, flat)
   }
-  bundle[locale] = flat
+  bundle[locale] = prefix
+    ? Object.fromEntries(Object.entries(flat).filter(([key]) => key.startsWith(prefix)))
+    : flat
 }
 
 mkdirSync(path.dirname(outFile), { recursive: true })
-writeFileSync(outFile, JSON.stringify(bundle), 'utf8')
+// A prefix means the bundle is generated into the source tree for a frontend
+// (for example apps/web/src/i18n/hub.generated.json); keep that tracked file
+// readable. The default dist/catalogs.json bundle stays compact.
+const serialized = prefix ? `${JSON.stringify(bundle, null, 2)}\n` : JSON.stringify(bundle)
+writeFileSync(outFile, serialized, 'utf8')

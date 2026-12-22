@@ -36,6 +36,7 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '模型目录刷新完成，但 {{count}} 个 Provider 拉取失败：{{providers}}':
     'Model catalog refresh completed, but {{count}} provider failed to load: {{providers}}',
   '{{count}} 条规则': '{{count}} rule',
+  '{{count}} 条授权规则': '{{count}} authorization rule',
   '已配置 {{count}} 条访问规则': '{{count}} access rule configured',
   '{{count}} 个 Bot 实例': '{{count}} Bot instance',
   '{{count}} 个树节点': '{{count}} tree node',
@@ -64,6 +65,8 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '已保存，{{count}} 项修改已立即生效。': 'Saved. {{count}} change applies now.',
   '已保存，{{count}} 项修改将在安全重启后生效。':
     'Saved. {{count}} change applies after a safe restart.',
+  '有 {{count}} 项未保存的编排修改（保存后立即热更新）':
+    '{{count}} unsaved orchestration change (hot-reloaded on save)',
   '{{count}} 个联系地址': '{{count}} contact address',
   '{{count}} 个活跃泡泡': '{{count}} active bubble',
   '活跃泡泡 {{count}}': '{{count}} active bubble',

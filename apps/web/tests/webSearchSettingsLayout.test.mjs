@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 import { ENGLISH_PHRASES, STATUS_ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
 
 const panel = await readFile(
@@ -15,8 +16,11 @@ const registry = await readFile(
   new URL('../src/admin/settings/registry.ts', import.meta.url),
   'utf8',
 )
-const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
-const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8')
+const adminApp = await readFile(
+  new URL('../src/admin/AdminSettingsPage.tsx', import.meta.url),
+  'utf8',
+)
+const styles = await readAdminStyles()
 
 const WEB_SEARCH_FIELDS = [
   'strategy',

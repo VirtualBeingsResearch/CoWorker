@@ -1,8 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Languages } from 'lucide-react'
+import { Select } from '@coworker/ui/primitives'
+import { Globe2 } from 'lucide-react'
 
+import { ThemeSwitch } from '../theme/ThemeSwitch'
 import { setDateTimeLocale } from '../lib/dateTime'
 import { ENGLISH_PHRASES, STATUS_ENGLISH_PHRASES } from './catalog'
+import messageCatalogs from './hub.generated.json'
 import { hasOwn, selectEnglishPhrase } from './plural'
 
 export type AdminLanguage = 'zh' | 'en'
@@ -55,7 +58,23 @@ function interpolate(template: string, values?: Record<string, string | number>)
  * English count phrases keep their plural form in the catalogs; the singular
  * override is selected only when `count` is exactly one.
  */
+export function tr(key: string, values?: Record<string, string | number>) {
+  const locale = activeLanguage === 'zh' ? 'zh-CN' : 'en'
+  const catalog: Record<string, string> = messageCatalogs[locale]
+  const template = hasOwn(catalog, key) ? catalog[key] : undefined
+  if (template === undefined) {
+    if (import.meta.env.DEV && !reportedMissingPhrases.has(key)) {
+      reportedMissingPhrases.add(key)
+      // eslint-disable-next-line no-console -- development-only missing-translation hint
+      console.warn(`[i18n] Missing catalog key: ${key}`)
+    }
+    return key
+  }
+  return interpolate(template, values)
+}
+
 export function t(source: string, values?: Record<string, string | number>) {
+  if (source.startsWith('web.hub.')) return tr(source, values)
   const primary = activeSurface === 'admin' ? ENGLISH_PHRASES : STATUS_ENGLISH_PHRASES
   const secondary = activeSurface === 'admin' ? STATUS_ENGLISH_PHRASES : ENGLISH_PHRASES
   const english = hasOwn(primary, source)
@@ -71,7 +90,7 @@ export function t(source: string, values?: Record<string, string | number>) {
     !reportedMissingPhrases.has(source)
   ) {
     reportedMissingPhrases.add(source)
-    // eslint-disable-next-line no-console -- dev-only diagnostic for missing i18n keys
+    // eslint-disable-next-line no-console -- development-only missing-translation hint
     console.warn(`[i18n] Missing English phrase: ${source}`)
   }
   const message =
@@ -94,14 +113,7 @@ export function LanguageProvider({
   setDateTimeLocale(language === 'zh' ? 'zh-CN' : 'en-US')
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en'
-    document.title =
-      language === 'zh'
-        ? surface === 'admin'
-          ? '照看室'
-          : '搭档状态'
-        : surface === 'admin'
-          ? 'Care Station'
-          : 'Coworker Status'
+    if (surface === 'status') document.title = language === 'zh' ? '搭档状态' : 'Coworker Status'
   }, [language, surface])
   const value = useMemo<AdminI18nValue>(
     () => ({
@@ -136,24 +148,43 @@ export function useAdminI18n() {
 
 export function LanguageSwitch({ className = '' }: { className?: string }) {
   const { language, setLanguage } = useAdminI18n()
-  const nextLanguage = language === 'zh' ? 'en' : 'zh'
-  const nextLanguageLabel = language === 'zh' ? 'English' : '中文'
-  const label =
-    language === 'zh' ? '切换界面语言为 English' : 'Switch interface language to Chinese'
+  const label = tr('web.hub.language')
   return (
-    <button
-      type="button"
+    <Select
       className={className.trim()}
       aria-label={label}
-      title={label}
-      onClick={() => setLanguage(nextLanguage)}
-    >
-      <Languages size={15} aria-hidden="true" />
-      <span>{nextLanguageLabel}</span>
-    </button>
+      value={language}
+      onChange={(value) => {
+        if (value === 'zh' || value === 'en') setLanguage(value)
+      }}
+      options={[
+        { value: 'zh', label: tr('web.hub.language_zh') },
+        { value: 'en', label: tr('web.hub.language_en') },
+      ]}
+      leadingIcon={<Globe2 size={14} />}
+    />
+  )
+}
+
+export function AppearanceSwitch() {
+  useAdminI18n()
+  return (
+    <ThemeSwitch
+      labels={{
+        appearance: t('界面外观'),
+        system: t('跟随系统'),
+        light: t('浅色'),
+        dark: t('深色'),
+      }}
+    />
   )
 }
 
 export function AdminLanguageSwitch({ className = '' }: { className?: string }) {
-  return <LanguageSwitch className={('admin-language-toggle ' + className).trim()} />
+  return (
+    <div className={('admin-local-preferences ' + className).trim()}>
+      <AppearanceSwitch />
+      <LanguageSwitch className="admin-language-toggle" />
+    </div>
+  )
 }

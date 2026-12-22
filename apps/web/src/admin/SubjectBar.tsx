@@ -5,8 +5,7 @@
  */
 import { useMemo } from 'react'
 import { Sparkles } from 'lucide-react'
-import { Select } from './Select'
-import type { SelectEntry } from './selectMenu'
+import { Select, type SelectEntry } from '@coworker/ui/primitives'
 import { api, useLoad, useUrlParam } from './primitives'
 import { SPRITE_ID_PATTERN, sortSprites, type SpriteListItem } from './sprites'
 import { t } from '../i18n/admin'
@@ -26,6 +25,7 @@ export type AdminSubjectState = {
   sprites: SpriteListItem[]
   selectedSprite: SpriteListItem | null
   archived: boolean
+  unavailable: boolean
   /** Display name of the active subject (sprite name or host name). */
   subjectName: string
   options: SelectEntry[]
@@ -45,9 +45,9 @@ export function useAdminSubject(hostName: string): AdminSubjectState {
     () => (urlSubject ? (sprites.find((item) => item.manifest.id === urlSubject) ?? null) : null),
     [sprites, urlSubject],
   )
-  // While the list is still loading, honor the URL id so child requests target
-  // the intended sprite immediately instead of flashing the main line first.
-  const subjectId = urlSubject && (spritesLoad.loading || selectedSprite) ? urlSubject : ''
+  // A missing sprite is not permission to fall back to the host's records.
+  const subjectId = urlSubject
+  const unavailable = Boolean(urlSubject && !spritesLoad.loading && !selectedSprite)
   const options = useMemo<SelectEntry[]>(() => {
     const entries: SelectEntry[] = [
       { value: '', label: hostName ? t('主线 · {{name}}', { name: hostName }) : t('主线') },
@@ -64,14 +64,17 @@ export function useAdminSubject(hostName: string): AdminSubjectState {
         })),
       })
     }
+    if (urlSubject && !selectedSprite)
+      entries.push({ value: urlSubject, label: urlSubject, disabled: true })
     return entries
-  }, [hostName, sprites])
+  }, [hostName, sprites, urlSubject, selectedSprite])
   return {
     subjectId,
     setSubjectId: setUrlSubject,
     sprites,
     selectedSprite,
     archived: selectedSprite?.manifest.status === 'archived',
+    unavailable,
     subjectName: selectedSprite?.manifest.name || hostName,
     options,
   }
@@ -89,33 +92,83 @@ export function SubjectBar({
 }) {
   const handleChange = onChange ?? subject.setSubjectId
   return (
-    <div className="subject-bar">
-      <div className="subject-picker">
-        <span>{t('当前对象')}</span>
-        <Select
-          aria-label={t('选择对象')}
-          value={subject.subjectId}
-          onChange={handleChange}
-          options={subject.options}
-        />
-      </div>
-      <div className="row-actions">
-        {subject.subjectId &&
-          extraLinks?.map((link) => (
-            <a key={link.href} className="ghost mini" href={link.href}>
-              {t(link.label)}
+    <>
+      <div className="subject-bar">
+        <div className="subject-picker">
+          <span>{t('当前对象')}</span>
+          <Select
+            aria-label={t('选择对象')}
+            value={subject.subjectId}
+            onChange={handleChange}
+            options={subject.options}
+          />
+        </div>
+        <div className="row-actions">
+          {subject.subjectId &&
+            !subject.unavailable &&
+            extraLinks?.map((link) => (
+              <a key={link.href} className="ghost mini" href={link.href}>
+                {t(link.label)}
+              </a>
+            ))}
+          {subject.subjectId && !subject.unavailable && (
+            <a
+              className="ghost mini"
+              href={`?section=sprites&sprite=${encodeURIComponent(subject.subjectId)}`}
+            >
+              <Sparkles size={13} />
+              {t('打开精灵页')}
             </a>
-          ))}
-        {subject.subjectId && (
-          <a
-            className="ghost mini"
-            href={`?section=sprites&sprite=${encodeURIComponent(subject.subjectId)}`}
-          >
-            <Sparkles size={13} />
-            {t('打开精灵页')}
-          </a>
-        )}
+          )}
+        </div>
       </div>
+      {subject.unavailable && (
+        <p className="notice error" role="alert">
+          {t('web.hub.sprite_unavailable')}
+        </p>
+      )}
+    </>
+  )
+}
+
+/**
+ * The topbar guardrail for a sprite-scoped page: a lavender identity capsule and
+ * a one-click return to the main line. Nothing renders while the main line is in
+ * view, so pages never show a redundant "current subject" control.
+ */
+export function SubjectPill({ subject }: { subject: AdminSubjectState }) {
+  if (!subject.subjectId) return null
+  const status = subject.selectedSprite?.manifest.status
+  return (
+    <>
+      <span className="subject-pill">
+        <Sparkles size={13} />
+        <span>{t('精灵 · {{name}}', { name: subject.subjectName })}</span>
+        {status && status !== 'active' ? (
+          <em>{t(status === 'archived' ? '已归档' : '休眠')}</em>
+        ) : null}
+      </span>
+      <button type="button" className="subject-reset" onClick={() => subject.setSubjectId('')}>
+        {t('回到主线')}
+      </button>
+    </>
+  )
+}
+
+/** The lavender banner that keeps a sprite-scoped page from being mistaken for the main line. */
+export function SubjectContextBar({ subject }: { subject: AdminSubjectState }) {
+  if (!subject.subjectId || subject.unavailable) return null
+  return (
+    <div className="hub-subject-banner">
+      <span>
+        {t(
+          '当前正在查看精灵「{{name}}」的独立视角；切换运行中心、记忆中心、身份与模型编排时保持此上下文，防止误改主线。',
+          { name: subject.subjectName },
+        )}
+      </span>
+      <a href={`?section=sprites&sprite=${encodeURIComponent(subject.subjectId)}`}>
+        {t('打开精灵工作台')} ↗
+      </a>
     </div>
   )
 }

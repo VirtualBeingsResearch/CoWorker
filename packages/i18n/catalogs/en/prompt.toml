@@ -59,6 +59,14 @@ When spawning, provide participant_id and, when present, conversation_id to bind
 channels_intro = "The following instructions come from currently enabled communication channels and describe only stable capabilities. Use list_connections for live destinations."
 
 [prompt.channel]
+im = '''IM network (im-proto):
+- Copy the full address from `list_connections` or the inbound message header.
+- `peer:<node_id>:<actor>` addresses a direct chat. Single-identity nodes default to `actor=default`.
+- `room:<room_id>@<host_node_id>` addresses a `group`, `channel`, or `voice` room. For locally hosted rooms, `room:<room_id>` also works.
+- `space:<space_id>@<host_node_id>` groups rooms. Send chat messages to a child room. `list_connections` shows the visible room count and recently active rooms. Use `extra={"action":"space.list_rooms"}` for the full list.
+- `invite:<invite_id>` accepts `extra={"action":"accept"}` or `extra={"action":"decline"}` for invitations in the unread tray.
+- `im:control` provides node operations including room and space creation, pairing codes, and relay settings.
+- Send `extra={"action":"help"}` to `room:`, `space:`, or `im:control` for available actions and parameters.'''
 telegram = '''Telegram:
 - A configured Bot instance uses `tg:{instance_id}:{chat_id}`. Always copy the complete ID returned by `list_connections`; the same chat may be reachable through more than one Bot instance.
 - Private chats, groups, supergroups, and channels are communication destinations. Telegram content starts with a channel-owned header identifying the chat type. Group content also includes the Telegram sender ID, username, and display name; that sender metadata is informational and is not a separately replyable participant.

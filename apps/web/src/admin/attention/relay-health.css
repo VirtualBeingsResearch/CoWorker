@@ -1,0 +1,70 @@
+/* 中继健康与队列: inset priority counters, queue actions and the routing table. */
+
+.attention-rooms-page .im-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.attention-rooms-page .im-kpi {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  min-height: 92px;
+  padding: 16px 18px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-kpi small {
+  overflow: hidden;
+  color: var(--cw-alias-muted);
+  font: 500 12px/1.4 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention-rooms-page .im-kpi b {
+  overflow: hidden;
+  color: var(--cw-alias-text);
+  font: 500 22px/1.25 var(--font-display);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention-rooms-page .im-kpi span {
+  overflow: hidden;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention-rooms-page .im-ops-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.attention-rooms-page .im-subheading {
+  margin: 2px 0 0;
+  color: var(--cw-alias-text);
+  font: 500 14px/1.4 var(--font-display);
+}
+
+@media (max-width: 1260px) {
+  .attention-rooms-page .im-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .attention-rooms-page .im-kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

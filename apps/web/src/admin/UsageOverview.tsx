@@ -1,12 +1,5 @@
 import { useState, type MouseEvent } from 'react'
-import {
-  Activity,
-  ArrowUpRight,
-  Bot,
-  CircleDollarSign,
-  Database,
-  TriangleAlert,
-} from 'lucide-react'
+import { Activity, TriangleAlert } from 'lucide-react'
 
 import type { UsageStats } from '../api/types'
 import { t, useAdminI18n } from '../i18n/admin'
@@ -42,15 +35,17 @@ export function AdminUsageOverview({
   const hasCalls = Number(windowStats?.llm_calls || 0) > 0
   const untracked = Number(windowStats?.untracked_calls || 0)
   const estimated = Number(windowStats?.estimated_calls || 0)
+  const exact = Number(windowStats?.exact_calls || 0)
   const executionIssues =
     Number(windowStats?.tool_errors || 0) +
     Number(windowStats?.skill_load_errors || 0) +
     Number(windowStats?.bubble_errors || 0) +
     Number(windowStats?.bubble_timeouts || 0)
+  const confidence = exact + estimated + untracked > 0 ? exact / (exact + estimated + untracked) : 0
 
   return (
-    <section className="admin-panel admin-usage-panel" aria-label={t('运行数据概览')}>
-      <header>
+    <section className="hub-usage-card" aria-label={t('运行数据概览')}>
+      <header className="hub-usage-head">
         <div>
           <h2>{t('运行数据概览')}</h2>
           <p>
@@ -59,7 +54,7 @@ export function AdminUsageOverview({
               : t('资源消耗、执行结果与数据可信度')}
           </p>
         </div>
-        <div className="admin-usage-windows" aria-label={t('统计窗口')}>
+        <div className="hub-usage-windows" role="group" aria-label={t('统计窗口')}>
           {USAGE_WINDOWS.map((item) => (
             <button
               type="button"
@@ -74,33 +69,31 @@ export function AdminUsageOverview({
         </div>
       </header>
       {loading && !stats ? (
-        <div className="admin-usage-state" role="status">
+        <div className="hub-usage-state" role="status">
           <Activity size={18} />
           {t('正在读取运行分析…')}
         </div>
       ) : error && !stats ? (
-        <div className="admin-usage-state error" role="alert">
+        <div className="hub-usage-state error" role="alert">
           <TriangleAlert size={18} />
           {error}
         </div>
       ) : !windowStats ? (
-        <div className="admin-usage-state error" role="alert">
+        <div className="hub-usage-state error" role="alert">
           <TriangleAlert size={18} />
           {t('运行分析暂不可用')}
         </div>
       ) : (
         <>
-          <div className="admin-usage-metrics compact">
-            <article className="total">
-              <Database size={17} />
+          <div className="hub-usage-metrics">
+            <article>
               <span>{t('总 Token')}</span>
               <strong>{formatTokenUnits(windowStats.total_tokens)}</strong>
               <small>
-                {t('{{count}} 次模型响应', { count: formatCount(windowStats.llm_calls) })}
+                {t('{{count}} 次模型调用', { count: formatCount(windowStats.llm_calls) })}
               </small>
             </article>
-            <article className="cost">
-              <CircleDollarSign size={17} />
+            <article>
               <span>{t('预估消费')}</span>
               <CurrencyCostSummary
                 costs={windowStats.estimated_costs}
@@ -108,15 +101,11 @@ export function AdminUsageOverview({
                 limit={1}
               />
               <small>
-                {t('定价覆盖 {{rate}} · {{count}} 未定价 Token', {
-                  rate: formatCacheRate(windowStats.pricing_coverage),
-                  count: formatTokenUnits(windowStats.unpriced_tokens),
-                })}
+                {t('定价覆盖 {{rate}}', { rate: formatCacheRate(windowStats.pricing_coverage) })} ·{' '}
+                <a className="usage-pricing-shortcut" href={pricingHref}>
+                  {t('管理定价')} ↗
+                </a>
               </small>
-              <a className="usage-pricing-shortcut" href={pricingHref}>
-                {t('管理定价')}
-                <ArrowUpRight size={12} />
-              </a>
             </article>
             <article>
               <span>{t('输入 Token')}</span>
@@ -129,8 +118,7 @@ export function AdminUsageOverview({
               <small>{t('已记录输出')}</small>
             </article>
             <article>
-              <Bot size={16} />
-              <span>{t('缓存 Token 占比')}</span>
+              <span>{t('缓存命中')}</span>
               <strong>{formatCacheRate(windowStats.cache_rate)}</strong>
               <small>
                 {t('{{count}} 缓存 Token', { count: formatTokenUnits(windowStats.cached_tokens) })}
@@ -138,33 +126,38 @@ export function AdminUsageOverview({
             </article>
           </div>
           {!hasCalls && (
-            <div className="admin-usage-notice">
-              <Activity size={16} />
-              <span>{t('这个统计窗口尚未采集到模型调用。')}</span>
-            </div>
+            <p className="hub-usage-notice">
+              <Activity size={14} />
+              {t('这个统计窗口尚未采集到模型调用。')}
+            </p>
           )}
-          <div className="admin-usage-quality">
-            <div>
-              <span>{t('数据可信度')}</span>
-              <strong>
-                {t('{{exact}} 精确 · {{estimated}} 估算 · {{unknown}} 未追踪', {
-                  exact: formatCount(windowStats.exact_calls),
-                  estimated: formatCount(estimated),
-                  unknown: formatCount(untracked),
-                })}
-              </strong>
-            </div>
-            <div className={executionIssues ? 'attention' : ''}>
-              <span>{t('执行关注项')}</span>
-              <strong>
-                {executionIssues
-                  ? t('{{count}} 项需检查', { count: formatCount(executionIssues) })
-                  : t('暂无异常')}
-              </strong>
-            </div>
-            <a className="admin-usage-open" href={analyticsHref} onClick={onOpenAnalytics}>
-              {t('打开运行分析')}
-              <ArrowUpRight size={13} />
+          <div className="hub-usage-quality">
+            <span className="hub-usage-confidence">
+              {t('数据可信度')} ·{' '}
+              {t('{{exact}} 精确 · {{estimated}} 估算 · {{unknown}} 未追踪', {
+                exact: formatCount(exact),
+                estimated: formatCount(estimated),
+                unknown: formatCount(untracked),
+              })}
+            </span>
+            <i className="hub-usage-track" aria-hidden="true">
+              <b style={{ width: `${Math.round(confidence * 100)}%` }} />
+            </i>
+            <span className="hub-usage-status">
+              {executionIssues ? (
+                <span className="hub-pill" data-tone="danger">
+                  <i />
+                  {t('{{count}} 项需检查', { count: formatCount(executionIssues) })}
+                </span>
+              ) : (
+                <span className="hub-pill" data-tone="success">
+                  <i />
+                  {t('暂无异常')}
+                </span>
+              )}
+            </span>
+            <a className="hub-usage-open" href={analyticsHref} onClick={onOpenAnalytics}>
+              {t('打开运行分析')} ↗
             </a>
           </div>
         </>

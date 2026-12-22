@@ -15,7 +15,7 @@ export function CurrencyCostSummary({
 }) {
   const [expanded, setExpanded] = useState(false)
   const entries = costEntries(costs)
-  if (!entries.length) return <span className="currency-cost-summary empty">—</span>
+  if (!entries.length) return <span className="currency-cost-summary is-empty">—</span>
 
   const collapsedLimit = Math.max(1, limit)
   const visibleEntries = expanded ? entries : entries.slice(0, collapsedLimit)

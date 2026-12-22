@@ -4,22 +4,16 @@
  * Runtime, MemoryCenter, Identity, and Model Settings pages. Direct chat lives
  * in the Web Chat dock (`/?chat=sprite:<id>`), not in the console.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  Activity,
   Archive,
   ArchiveRestore,
   ArrowUpRight,
-  BarChart3,
-  Bot,
-  Brain,
   Check,
   ChevronDown,
   Copy,
-  Fingerprint,
   MessageSquare,
-  Moon,
   Play,
   Plus,
   RefreshCw,
@@ -32,10 +26,19 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
-import { EditableCombobox } from './EditableCombobox'
-import type { EditableComboboxOption } from './comboboxOptions'
-import { Select } from './Select'
-import { Loading, Panel, api, useLoad, useUrlParam } from './primitives'
+import { DataList, KeyValueList, MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns'
+import {
+  Button,
+  EditableCombobox,
+  IconButton,
+  Input,
+  Textarea,
+  Tooltip,
+  Select,
+  type EditableComboboxOption,
+} from '@coworker/ui/primitives'
+import { Loading, api, useLoad, useUrlParam } from './primitives'
+import { usePageChrome, type HubChrome } from './pageChrome'
 import {
   SPRITE_ID_PATTERN,
   sortSprites,
@@ -51,12 +54,15 @@ import {
   type SpriteDetail,
   type SpriteListItem,
   type SpriteParticipantBinding,
+  type SpriteStatus,
 } from './sprites'
 import { spriteErrorText } from './spriteWording'
 import { formatDateTime } from '../lib/dateTime'
-import { t } from '../i18n/admin'
+import { t, useAdminI18n } from '../i18n/admin'
 
 type SpriteFeedback = { kind: 'success' | 'error'; text: string }
+
+type SpriteFilter = 'all' | SpriteStatus
 
 type SpriteCreateDraft = {
   name: string
@@ -128,6 +134,13 @@ function isExternalParticipantCandidate(id: string): boolean {
   if (lower.startsWith('sprite:') || lower.startsWith('bubble:')) return false
   if (lower.endsWith(':control')) return false
   return true
+}
+
+/** The lifecycle pill tone: green while running, amber while resting, neutral once archived. */
+function statusTone(status: SpriteStatus): 'success' | 'warning' | 'neutral' {
+  if (status === 'active') return 'success'
+  if (status === 'sleeping') return 'warning'
+  return 'neutral'
 }
 
 function useSpriteFormSources(): SpriteFormSources {
@@ -208,7 +221,9 @@ function useSpriteFormSources(): SpriteFormSources {
 
 export function SpritesPage() {
   const [selectedId, setSelectedId] = useUrlParam('sprite', SPRITE_ID_PATTERN)
+  const { language } = useAdminI18n()
   const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<SpriteFilter>('all')
   const [creating, setCreating] = useState(false)
   const [creatingBusy, setCreatingBusy] = useState(false)
   const [createError, setCreateError] = useState('')
@@ -218,11 +233,15 @@ export function SpritesPage() {
 
   const list = useLoad(() => api<{ sprites: SpriteListItem[] }>('/api/admin/sprites'), [])
   const sprites = useMemo(() => sortSprites(list.data?.sprites || []), [list.data?.sprites])
-  const visible = useMemo(
-    () => sprites.filter((item) => spriteMatchesQuery(item, query)),
-    [sprites, query],
-  )
   const counts = useMemo(() => spriteStatusCounts(sprites), [sprites])
+  const visible = useMemo(
+    () =>
+      sprites.filter(
+        (item) =>
+          spriteMatchesQuery(item, query) && (filter === 'all' || spriteStatus(item) === filter),
+      ),
+    [sprites, query, filter],
+  )
 
   const activeId = useMemo(() => {
     if (selectedId && sprites.some((item) => item.manifest.id === selectedId)) return selectedId
@@ -257,11 +276,26 @@ export function SpritesPage() {
     setSelectedId(id)
   }
 
-  const beginCreate = () => {
+  const beginCreate = useCallback(() => {
     setCreating(true)
     setCreateError('')
     setFeedback(null)
-  }
+  }, [])
+
+  const chrome = useMemo<HubChrome>(
+    () => ({
+      description: t('主线之外持续存在的生命体，各有自己的记忆、任务和提示词；休眠时不调用模型。'),
+      actions: (
+        <Button variant="primary" onClick={beginCreate}>
+          <Plus size={15} aria-hidden="true" />
+          {t('新建精灵')}
+        </Button>
+      ),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- t() reads module-level active language; language refreshes localized chrome copy
+    [beginCreate, language],
+  )
+  usePageChrome(chrome, [chrome])
 
   const createSprite = async () => {
     setCreateError('')
@@ -289,6 +323,8 @@ export function SpritesPage() {
       const created = response.sprite
       setDraft(EMPTY_DRAFT)
       setCreating(false)
+      setQuery('')
+      setFilter('all')
       list.setData((prev) => ({
         sprites: [
           created,
@@ -310,153 +346,157 @@ export function SpritesPage() {
 
   const currentDetail = detail.data && detail.data.manifest.id === activeId ? detail.data : null
 
+  const filters: Array<{ id: SpriteFilter; label: string; count: number }> = [
+    { id: 'all', label: t('全部'), count: sprites.length },
+    { id: 'sleeping', label: t('休眠'), count: counts.sleeping },
+    { id: 'archived', label: t('归档'), count: counts.archived },
+  ]
+
   return (
-    <div className="page-stack">
-      <Panel
-        title="精灵目录"
-        note="主线之外持续存在的生命体，各有自己的记忆、任务和提示词；休眠时不调用模型。"
-        className="sprites-panel"
-        action={
-          <div className="row-actions">
-            <div className="sprite-status-counts" role="group" aria-label={t('精灵状态统计')}>
-              <span className={'active' + (counts.active ? '' : ' is-zero')}>
-                <i aria-hidden="true" />
-                {t('活跃')} <b>{counts.active}</b>
-              </span>
-              <span className={'sleeping' + (counts.sleeping ? '' : ' is-zero')}>
-                <i aria-hidden="true" />
-                {t('休眠')} <b>{counts.sleeping}</b>
-              </span>
-              <span className={'archived' + (counts.archived ? '' : ' is-zero')}>
-                <i aria-hidden="true" />
-                {t('已归档')} <b>{counts.archived}</b>
-              </span>
-            </div>
-            <button
-              className="icon-btn"
-              onClick={() => void refreshAll()}
-              title={t('刷新精灵')}
-              aria-label={t('刷新精灵')}
-            >
-              <RefreshCw size={15} />
-            </button>
+    <MasterDetailLayout className="sprite-workbench">
+      <MasterDetailPane as="aside" className="sprite-directory">
+        <div className="sprite-directory-tools">
+          <div className="person-search">
+            <Search size={14} aria-hidden="true" />
+            <input
+              aria-label={t('搜索精灵')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('搜索名字或职责')}
+            />
+            {query && (
+              <button
+                type="button"
+                className="person-search-clear"
+                aria-label={t('清空搜索')}
+                onClick={() => setQuery('')}
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
-        }
-      >
+          <Tooltip content={t('刷新精灵')}>
+            {({ onClick: dismissHint, ...hint }) => (
+              <IconButton
+                {...hint}
+                className="icon-btn sprite-refresh"
+                variant="ghost"
+                aria-label={t('刷新精灵')}
+                onClick={() => {
+                  dismissHint()
+                  void refreshAll()
+                }}
+              >
+                <RefreshCw size={15} />
+              </IconButton>
+            )}
+          </Tooltip>
+        </div>
         {list.loading && !list.data ? (
           <Loading error={list.error} />
         ) : (
-          <div className="people-workbench">
-            <aside className="people-directory">
-              <div className="person-search">
-                <Search size={14} aria-hidden="true" />
-                <input
-                  aria-label={t('搜索精灵')}
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t('搜索名字或职责')}
-                />
-                {query && (
-                  <button
-                    className="icon-btn"
-                    aria-label={t('清空搜索')}
-                    onClick={() => setQuery('')}
-                  >
-                    <X size={13} />
-                  </button>
-                )}
-              </div>
-              <button
-                className={'ghost mini sprite-add-btn' + (creating ? ' active' : '')}
-                onClick={() => {
-                  setCreating((open) => !open)
-                  setCreateError('')
+          <>
+            <div className="sprite-filter" role="group" aria-label={t('精灵状态统计')}>
+              {filters.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={'sprite-filter-chip' + (filter === item.id ? ' active' : '')}
+                  aria-pressed={filter === item.id}
+                  onClick={() => setFilter(item.id)}
+                >
+                  {item.label}
+                  <b>{item.count}</b>
+                </button>
+              ))}
+            </div>
+            {visible.length ? (
+              <DataList
+                className="sprite-list"
+                aria-label={t('精灵列表')}
+                items={visible}
+                itemKey={(item) => item.manifest.id}
+                renderItem={(item) => {
+                  const status = spriteStatus(item)
+                  const selected = !creating && item.manifest.id === activeId
+                  const name = item.manifest.name || item.manifest.id
+                  return (
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      title={`${name} · ${t(spriteStatusLabel(status))}`}
+                      className={
+                        'sprite-row' +
+                        (selected ? ' active' : '') +
+                        (status === 'archived' ? ' archived' : '')
+                      }
+                      onClick={() => selectSprite(item.manifest.id)}
+                    >
+                      <span className={`sprite-row-avatar ${status}`} aria-hidden="true">
+                        {(name || '?').trim().slice(0, 1).toUpperCase()}
+                      </span>
+                      <span className="sprite-row-copy">
+                        <b>{name}</b>
+                        <small>{item.manifest.role || item.manifest.id}</small>
+                        <span className="sr-only">{t(spriteStatusLabel(status))}</span>
+                      </span>
+                      <span className="hub-pill sprite-row-pill" data-tone={statusTone(status)}>
+                        {t(spriteStatusLabel(status))}
+                      </span>
+                    </button>
+                  )
                 }}
-              >
-                {creating ? <X size={14} /> : <Plus size={14} />}
-                {t(creating ? '取消新建' : '新建精灵')}
-              </button>
-              <div className="person-list" role="listbox" aria-label={t('精灵列表')}>
-                {visible.length ? (
-                  visible.map((item) => {
-                    const status = spriteStatus(item)
-                    const selected = !creating && item.manifest.id === activeId
-                    const name = item.manifest.name || item.manifest.id
-                    return (
-                      <button
-                        key={item.manifest.id}
-                        role="option"
-                        aria-selected={selected}
-                        title={`${name} · ${t(spriteStatusLabel(status))}`}
-                        className={
-                          'person-row sprite-row' +
-                          (selected ? ' active' : '') +
-                          (status === 'archived' ? ' archived' : '')
-                        }
-                        onClick={() => selectSprite(item.manifest.id)}
-                      >
-                        <span className={`sprite-row-avatar ${status}`} aria-hidden="true">
-                          {(name || '?').trim().slice(0, 1).toUpperCase()}
-                          <i />
-                        </span>
-                        <span className="sprite-row-copy">
-                          <b>{name}</b>
-                          <small>{item.manifest.role || item.manifest.id}</small>
-                          <span className="sr-only">{t(spriteStatusLabel(status))}</span>
-                        </span>
-                      </button>
-                    )
-                  })
-                ) : (
-                  <div className="sprite-directory-empty">
-                    {t(sprites.length ? '没有匹配的精灵' : '还没有精灵')}
-                  </div>
-                )}
+              />
+            ) : (
+              <div className="sprite-directory-empty">
+                {t(sprites.length ? '没有匹配的精灵' : '还没有精灵')}
               </div>
-            </aside>
-
-            <section className="person-detail sprite-detail">
-              {creating ? (
-                <SpriteCreateForm
-                  draft={draft}
-                  sources={sources}
-                  busy={creatingBusy}
-                  error={createError}
-                  onChange={setDraft}
-                  onCancel={() => {
-                    setCreating(false)
-                    setCreateError('')
-                  }}
-                  onSubmit={() => void createSprite()}
-                />
-              ) : !activeId ? (
-                <div className="sprite-onboarding">
-                  <span className="sprite-onboarding-mark">
-                    <Sparkles size={23} />
-                  </span>
-                  <b>{t('还没有精灵')}</b>
-                  <p>{t('从左侧新建一个持续存在的精灵，或由主线在需要长期分工时创建。')}</p>
-                  <button className="primary" onClick={beginCreate}>
-                    <Plus size={15} />
-                    {t('新建精灵')}
-                  </button>
-                </div>
-              ) : !currentDetail ? (
-                <Loading error={detail.error} />
-              ) : (
-                <SpriteDetailBody
-                  detail={currentDetail}
-                  sources={sources}
-                  feedback={feedback}
-                  onFeedback={setFeedback}
-                  onRefresh={refreshAll}
-                />
-              )}
-            </section>
-          </div>
+            )}
+          </>
         )}
-      </Panel>
-    </div>
+      </MasterDetailPane>
+
+      <MasterDetailPane as="section" className="sprite-detail">
+        {list.loading && !list.data ? (
+          <Loading error={list.error} />
+        ) : creating ? (
+          <SpriteCreateForm
+            draft={draft}
+            sources={sources}
+            busy={creatingBusy}
+            error={createError}
+            onChange={setDraft}
+            onCancel={() => {
+              setCreating(false)
+              setCreateError('')
+            }}
+            onSubmit={() => void createSprite()}
+          />
+        ) : !activeId ? (
+          <div className="sprite-onboarding">
+            <span className="sprite-onboarding-mark">
+              <Sparkles size={23} />
+            </span>
+            <b>{t('还没有精灵')}</b>
+            <p>{t('从左侧新建一个持续存在的精灵，或由主线在需要长期分工时创建。')}</p>
+            <Button variant="primary" className="primary" onClick={beginCreate}>
+              <Plus size={15} />
+              {t('新建精灵')}
+            </Button>
+          </div>
+        ) : !currentDetail ? (
+          <Loading error={detail.error} />
+        ) : (
+          <SpriteDetailBody
+            detail={currentDetail}
+            sources={sources}
+            feedback={feedback}
+            onFeedback={setFeedback}
+            onRefresh={refreshAll}
+          />
+        )}
+      </MasterDetailPane>
+    </MasterDetailLayout>
   )
 }
 
@@ -604,7 +644,7 @@ function SpriteCreateForm({
       <div className="field-grid">
         <label className="field">
           <span>{t('名字')}</span>
-          <input
+          <Input
             required
             maxLength={32}
             value={draft.name}
@@ -615,7 +655,7 @@ function SpriteCreateForm({
         </label>
         <label className="field">
           <span>{t('一句话职责')}</span>
-          <input
+          <Input
             required
             maxLength={200}
             value={draft.role}
@@ -635,7 +675,7 @@ function SpriteCreateForm({
         <div className="sprite-create-more-body">
           <label className="field">
             <span>{t('专属定位（Overlay）')}</span>
-            <textarea
+            <Textarea
               value={draft.system_prompt_overlay}
               onChange={(event) => set({ system_prompt_overlay: event.target.value })}
               placeholder={t('默认放在提示词最前面：定义它的工作方式、领域口径或边界')}
@@ -672,7 +712,7 @@ function SpriteCreateForm({
 
           <label className="field">
             <span>{t('工作目录')}</span>
-            <input
+            <Input
               value={draft.workspace_path}
               onChange={(event) => set({ workspace_path: event.target.value })}
               placeholder={t('留空继承主线工作目录')}
@@ -743,7 +783,8 @@ function SpriteCreateForm({
                   emptyMessage={t('没有匹配的通信录或近期通道对象，可直接输入完整地址。')}
                   toggleLabel={t('展开通信对象列表')}
                 />
-                <button
+                <Button
+                  variant="outline"
                   type="button"
                   className="ghost"
                   disabled={!participantPick.trim()}
@@ -751,7 +792,7 @@ function SpriteCreateForm({
                 >
                   <Plus size={14} />
                   {t('添加')}
-                </button>
+                </Button>
               </div>
               {participantWarning && (
                 <small className="sprite-field-error">{participantWarning}</small>
@@ -795,17 +836,24 @@ function SpriteCreateForm({
         </div>
       )}
       <div className="panel-actions">
-        <button type="button" className="ghost" disabled={busy} onClick={onCancel}>
+        <Button
+          variant="outline"
+          type="button"
+          className="ghost"
+          disabled={busy}
+          onClick={onCancel}
+        >
           {t('取消')}
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="primary"
           type="submit"
           className="primary"
           disabled={busy || !draft.name.trim() || !draft.role.trim()}
         >
           <Sparkles size={15} />
           {t(busy ? '创建中…' : '创建精灵')}
-        </button>
+        </Button>
       </div>
     </form>
   )
@@ -880,10 +928,12 @@ function SpriteDetailBody({
         <div className={`sprite-avatar ${status}`} aria-hidden="true">
           {(manifest.name || '?').trim().slice(0, 1).toUpperCase()}
         </div>
-        <div className="person-identity-copy">
+        <div className="sprite-head-copy">
           <div className="sprite-title-line">
-            <h3>{manifest.name}</h3>
-            <span className={`sprite-status-pill ${status}`}>{t(spriteStatusLabel(status))}</span>
+            <h2>{manifest.name}</h2>
+            <span className="hub-pill" data-tone={statusTone(status)}>
+              {t(spriteStatusLabel(status))}
+            </span>
           </div>
           <p className="sprite-role-line">{manifest.role || t('未填写职责')}</p>
           <small className="sprite-meta-line">
@@ -892,7 +942,7 @@ function SpriteDetailBody({
             {spriteModelLabel(detail)}
           </small>
         </div>
-        <div className="row-actions">
+        <div className="row-actions sprite-head-actions">
           {!archived && (
             <a
               className="primary mini sprite-web-chat-link"
@@ -919,7 +969,6 @@ function SpriteDetailBody({
 
       {sleeping && (
         <div className="sprite-state-strip sleeping">
-          <Moon size={15} aria-hidden="true" />
           <span>
             {t('休眠中：零模型调用，收到消息、闹钟、任务板变化或接手会话的新消息时唤醒。')}
           </span>
@@ -937,7 +986,6 @@ function SpriteDetailBody({
       )}
       {archived && manifest.archived_at && (
         <div className="sprite-state-strip archived">
-          <Archive size={15} aria-hidden="true" />
           <span>
             {t('归档于 {{time}}：运行态与泡泡已释放，接手的会话已交还主线，唤醒后不会自动收回。', {
               time: formatDateTime(manifest.archived_at, undefined, {
@@ -999,6 +1047,7 @@ function SpriteOverview({
   const [transferBusy, setTransferBusy] = useState(false)
   const [releaseBusy, setReleaseBusy] = useState('')
   const [copiedAddress, setCopiedAddress] = useState('')
+  const [manageOpen, setManageOpen] = useState(false)
   const copiedTimer = useRef<number | null>(null)
 
   useEffect(
@@ -1011,6 +1060,7 @@ function SpriteOverview({
   useEffect(() => {
     setRevokePending('')
     setCopiedAddress('')
+    setManageOpen(false)
   }, [manifest.id])
 
   const copyAddress = async (key: string, participantId: string) => {
@@ -1032,6 +1082,13 @@ function SpriteOverview({
   )
 
   const transferOptions = useMemo(() => sources.participants, [sources.participants])
+
+  const authorizedChannels = useMemo(
+    () => [
+      ...new Set(manifest.authorized_participants.map(spriteParticipantChannel).filter(Boolean)),
+    ],
+    [manifest.authorized_participants],
+  )
 
   const grant = async () => {
     const participantId = spriteParticipantGrant(grantInput)
@@ -1149,14 +1206,22 @@ function SpriteOverview({
 
   const subjectParam = encodeURIComponent(manifest.id)
   const identityHref = `?section=identity&subject=${subjectParam}`
+  const overlay = manifest.system_prompt_overlay.trim()
+  const grantSummary = archived
+    ? t('已归档：授权会保存，唤醒后才生效。')
+    : manifest.authorized_participants.length
+      ? [
+          authorizedChannels.join(' · '),
+          t('{{count}} 条授权规则', { count: manifest.authorized_participants.length }),
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : t('仅允许主线转达；没有直接外发对象。')
 
   return (
     <div className="sprite-overview">
       <div className="sprite-jump-grid">
         <a className="sprite-jump-card" href={`?section=identity&subject=${subjectParam}`}>
-          <span className="sprite-jump-icon">
-            <Fingerprint size={17} />
-          </span>
           <div>
             <b>{t('身份与提示词')}</b>
             <small>
@@ -1165,12 +1230,9 @@ function SpriteOverview({
                 : t('默认模板 · 编辑名字、职责与 Overlay')}
             </small>
           </div>
-          <ArrowUpRight size={15} />
+          <ArrowUpRight size={15} aria-hidden="true" />
         </a>
         <a className="sprite-jump-card" href={`?section=runtime&subject=${subjectParam}`}>
-          <span className="sprite-jump-icon">
-            <Activity size={17} />
-          </span>
           <div>
             <b>{t('运行中心')}</b>
             <small>
@@ -1180,12 +1242,9 @@ function SpriteOverview({
               })}
             </small>
           </div>
-          <ArrowUpRight size={15} />
+          <ArrowUpRight size={15} aria-hidden="true" />
         </a>
         <a className="sprite-jump-card" href={`?section=memory&subject=${subjectParam}`}>
-          <span className="sprite-jump-icon">
-            <Brain size={17} />
-          </span>
           <div>
             <b>{t('记忆中心')}</b>
             <small>
@@ -1196,306 +1255,344 @@ function SpriteOverview({
               })}
             </small>
           </div>
-          <ArrowUpRight size={15} />
+          <ArrowUpRight size={15} aria-hidden="true" />
         </a>
         <a className="sprite-jump-card" href={`?section=models&subject=${subjectParam}`}>
-          <span className="sprite-jump-icon">
-            <Bot size={17} />
-          </span>
           <div>
             <b>{t('模型设置')}</b>
             <small>
               {t('当前 {{model}} · 可切换或恢复跟随主线', { model: spriteModelLabel(detail) })}
             </small>
           </div>
-          <ArrowUpRight size={15} />
-        </a>
-        <a className="sprite-jump-card" href={`?section=usage&subject=${subjectParam}`}>
-          <span className="sprite-jump-icon">
-            <BarChart3 size={17} />
-          </span>
-          <div>
-            <b>{t('运行分析')}</b>
-            <small>{t('Token、消费与自主执行统计')}</small>
-          </div>
-          <ArrowUpRight size={15} />
+          <ArrowUpRight size={15} aria-hidden="true" />
         </a>
       </div>
 
-      <dl className="sprite-facts">
-        <div>
-          <dt>{t('模型')}</dt>
-          <dd>{spriteModelLabel(detail)}</dd>
-        </div>
-        <div>
-          <dt>{t('认领宫殿')}</dt>
-          <dd>{manifest.palaces.length ? manifest.palaces.join(', ') : t('未指定')}</dd>
-        </div>
-        <div>
-          <dt>{t('工作目录')}</dt>
-          <dd>
-            <code>{manifest.workspace_path || t('继承主线')}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>{t('创建时间')}</dt>
-          <dd>{formatDateTime(manifest.created_at)}</dd>
-        </div>
-        {manifest.name_meaning.trim() && (
-          <div className="sprite-fact-wide">
-            <dt>{t('名字寓意')}</dt>
-            <dd className="sprite-name-meaning">{manifest.name_meaning}</dd>
-          </div>
-        )}
-        {manifest.system_prompt_overlay.trim() && (
-          <div className="sprite-fact-wide">
-            <dt>
-              <span>{t('专属定位（Overlay）')}</span>
-              <a className="sprite-fact-link" href={identityHref}>
-                {t('身份与提示词')}
-              </a>
-            </dt>
-            <dd className="sprite-overlay-preview" title={manifest.system_prompt_overlay}>
-              {manifest.system_prompt_overlay}
-            </dd>
-          </div>
-        )}
-      </dl>
-
-      <section className="sprite-section">
-        <header className="sprite-section-head">
-          <span className="sprite-section-mark">
-            <ShieldCheck size={15} />
-          </span>
-          <div>
-            <h4>
-              {t('外部通信授权')}
+      <section className="sprite-card sprite-auth-card">
+        <header className="sprite-card-head">
+          <div className="sprite-card-copy">
+            <div className="sprite-card-title-row">
+              <h3>{t('外部通信授权')}</h3>
               {manifest.authorized_participants.length > 0 && (
-                <span className="sprite-section-count">
-                  {manifest.authorized_participants.length}
+                <span className="hub-pill" data-tone="success">
+                  <i />
+                  {t('已授权')}
                 </span>
               )}
-            </h4>
-            <small>
-              {t(
-                archived
-                  ? '已归档：授权会保存，唤醒后才生效。'
-                  : '前端直聊不受此列表限制；外部 IM 出站始终署名精灵。',
-              )}
-            </small>
+            </div>
+            <p className="sprite-card-note">{grantSummary}</p>
           </div>
-        </header>
-        <form
-          className="sprite-authorize-form"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void grant()
-          }}
-        >
-          <div className="field">
-            <EditableCombobox
-              id={`sprite-auth-${manifest.id}`}
-              value={grantInput}
-              options={grantOptions}
-              onChange={setGrantInput}
-              placeholder={t('从通信录选择或输入，例如 wecom:group:proj1')}
-              emptyMessage={t('没有匹配的通信录对象，可直接输入外部通信地址。')}
-              toggleLabel={t('展开外部通信对象')}
-            />
-          </div>
-          <button type="submit" className="primary" disabled={authorizeBusy || !grantInput.trim()}>
-            <Plus size={14} />
-            {t(authorizeBusy ? '处理中…' : '授予')}
+          <button
+            type="button"
+            className="ghost mini sprite-card-btn"
+            aria-expanded={manageOpen}
+            aria-controls={`sprite-manage-${manifest.id}`}
+            onClick={() => setManageOpen((open) => !open)}
+          >
+            {t('管理授权')}
           </button>
-        </form>
-        {manifest.authorized_participants.length ? (
-          <div className="sprite-token-grid">
-            {manifest.authorized_participants.map((participantId) => {
-              const confirming = revokePending === participantId
-              return (
-                <ParticipantToken
-                  key={participantId}
-                  participantId={participantId}
-                  pending={confirming}
-                  meta={
-                    confirming ? (
-                      <small className="sprite-token-warning">
-                        {t('撤销后它不再直接回复这个对象。')}
-                      </small>
-                    ) : undefined
-                  }
-                  actions={
-                    confirming ? (
-                      <>
-                        <button
-                          type="button"
-                          className="ghost mini"
-                          disabled={authorizeBusy}
-                          onClick={() => setRevokePending('')}
-                        >
-                          {t('取消')}
-                        </button>
-                        <button
-                          type="button"
-                          className="danger-outline mini"
-                          disabled={authorizeBusy}
-                          onClick={() => void revoke(participantId)}
-                        >
-                          {t('确认撤销')}
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <CopyParticipantButton
-                          copied={copiedAddress === `auth:${participantId}`}
-                          onCopy={() => void copyAddress(`auth:${participantId}`, participantId)}
-                        />
-                        <button
-                          type="button"
-                          className="sprite-token-icon danger"
-                          disabled={authorizeBusy}
-                          title={t('撤销授权')}
-                          aria-label={t('撤销 {{participant}} 的授权', {
-                            participant: participantId,
-                          })}
-                          onClick={() => setRevokePending(participantId)}
-                        >
-                          <X size={13} />
-                        </button>
-                      </>
+        </header>
+        {manageOpen && (
+          <div className="sprite-manage-panel" id={`sprite-manage-${manifest.id}`}>
+            <section className="sprite-section">
+              <header className="sprite-section-head">
+                <span className="sprite-section-mark">
+                  <ShieldCheck size={15} />
+                </span>
+                <div>
+                  <h4>
+                    {t('外部通信白名单')}
+                    {manifest.authorized_participants.length > 0 && (
+                      <span className="sprite-section-count">
+                        {manifest.authorized_participants.length}
+                      </span>
+                    )}
+                  </h4>
+                  <small>{t('前端直聊不受此列表限制；外部 IM 出站始终署名精灵。')}</small>
+                </div>
+              </header>
+              <form
+                className="sprite-authorize-form"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void grant()
+                }}
+              >
+                <div className="field">
+                  <EditableCombobox
+                    id={`sprite-auth-${manifest.id}`}
+                    value={grantInput}
+                    options={grantOptions}
+                    onChange={setGrantInput}
+                    placeholder={t('从通信录选择或输入，例如 wecom:group:proj1')}
+                    emptyMessage={t('没有匹配的通信录对象，可直接输入外部通信地址。')}
+                    toggleLabel={t('展开外部通信对象')}
+                  />
+                </div>
+                <Button
+                  variant="primary"
+                  type="submit"
+                  className="primary"
+                  disabled={authorizeBusy || !grantInput.trim()}
+                >
+                  <Plus size={14} />
+                  {t(authorizeBusy ? '处理中…' : '授予')}
+                </Button>
+              </form>
+              {manifest.authorized_participants.length ? (
+                <div className="sprite-token-grid">
+                  {manifest.authorized_participants.map((participantId) => {
+                    const confirming = revokePending === participantId
+                    return (
+                      <ParticipantToken
+                        key={participantId}
+                        participantId={participantId}
+                        pending={confirming}
+                        meta={
+                          confirming ? (
+                            <small className="sprite-token-warning">
+                              {t('撤销后它不再直接回复这个对象。')}
+                            </small>
+                          ) : undefined
+                        }
+                        actions={
+                          confirming ? (
+                            <>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                type="button"
+                                className="ghost mini"
+                                disabled={authorizeBusy}
+                                onClick={() => setRevokePending('')}
+                              >
+                                {t('取消')}
+                              </Button>
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                type="button"
+                                className="danger-outline mini"
+                                disabled={authorizeBusy}
+                                onClick={() => void revoke(participantId)}
+                              >
+                                {t('确认撤销')}
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <CopyParticipantButton
+                                copied={copiedAddress === `auth:${participantId}`}
+                                onCopy={() =>
+                                  void copyAddress(`auth:${participantId}`, participantId)
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="sprite-token-icon danger"
+                                disabled={authorizeBusy}
+                                title={t('撤销授权')}
+                                aria-label={t('撤销 {{participant}} 的授权', {
+                                  participant: participantId,
+                                })}
+                                onClick={() => setRevokePending(participantId)}
+                              >
+                                <X size={13} />
+                              </button>
+                            </>
+                          )
+                        }
+                      />
                     )
-                  }
-                />
-              )
-            })}
+                  })}
+                </div>
+              ) : (
+                <p className="sprite-empty">{t('仅允许主线转达；没有直接外发对象。')}</p>
+              )}
+            </section>
+
+            <section className="sprite-section">
+              <header className="sprite-section-head">
+                <span className="sprite-section-mark">
+                  <MessageSquare size={15} />
+                </span>
+                <div>
+                  <h4>
+                    {t('接手的会话')}
+                    {manifest.bound_participants.length > 0 && (
+                      <span className="sprite-section-count">
+                        {manifest.bound_participants.length}
+                      </span>
+                    )}
+                  </h4>
+                  <small>
+                    {t(
+                      archived
+                        ? '已归档：所有接手的会话已交还主线；唤醒后不会自动收回。'
+                        : '这些通信对象的对话由 {{name}} 直接回复；交还后回到主线。',
+                      { name: manifest.name },
+                    )}
+                  </small>
+                </div>
+              </header>
+              {manifest.bound_participants.length ? (
+                <div className="sprite-token-grid">
+                  {manifest.bound_participants.map((binding) => {
+                    const key = `${binding.participant_id}|${binding.conversation_id || ''}`
+                    const tooltip = binding.bound_at
+                      ? `${binding.participant_id}\n${t('接手于 {{time}}', { time: formatDateTime(binding.bound_at) })}`
+                      : binding.participant_id
+                    return (
+                      <ParticipantToken
+                        key={key}
+                        participantId={binding.participant_id}
+                        tooltip={tooltip}
+                        meta={
+                          binding.conversation_id ? (
+                            <small className="sprite-token-meta">
+                              <span>{t('会话')}</span>
+                              <code title={binding.conversation_id}>{binding.conversation_id}</code>
+                            </small>
+                          ) : (
+                            <small className="sprite-token-meta">{t('全部会话')}</small>
+                          )
+                        }
+                        actions={
+                          <>
+                            <CopyParticipantButton
+                              copied={copiedAddress === `bound:${key}`}
+                              onCopy={() =>
+                                void copyAddress(`bound:${key}`, binding.participant_id)
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="ghost mini sprite-token-release"
+                              disabled={releaseBusy === key}
+                              onClick={() => void release(binding)}
+                            >
+                              <Undo2 size={12} />
+                              {t(releaseBusy === key ? '交还中…' : '交还主线')}
+                            </button>
+                          </>
+                        }
+                      />
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="sprite-empty">{t('还没有接手任何会话。')}</p>
+              )}
+              {!archived && (
+                <form
+                  className="sprite-transfer-form"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void transfer()
+                  }}
+                >
+                  <div className="sprite-transfer-head">
+                    <b>{t('转交新会话')}</b>
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor={`sprite-transfer-pid-${manifest.id}`}>
+                      {t('通信对象')}
+                    </label>
+                    <EditableCombobox
+                      id={`sprite-transfer-pid-${manifest.id}`}
+                      value={transferParticipant}
+                      options={transferOptions}
+                      onChange={handleTransferParticipantChange}
+                      placeholder={t('从通信录选择或输入外部地址')}
+                      emptyMessage={t('没有匹配的通信录对象，可直接输入外部通信地址。')}
+                      toggleLabel={t('展开通信对象')}
+                    />
+                  </div>
+                  <label className="field">
+                    <span>{t('会话 ID（可选）')}</span>
+                    <Input
+                      value={transferConversation}
+                      onChange={(event) => setTransferConversation(event.target.value)}
+                      placeholder={t('留空表示接手全部会话')}
+                    />
+                  </label>
+                  <label className="field sprite-transfer-note">
+                    <span>{t('转交说明（可选）')}</span>
+                    <Input
+                      value={transferNote}
+                      onChange={(event) => setTransferNote(event.target.value)}
+                      placeholder={t('告诉精灵对方当前在问什么，提交后立即唤醒它')}
+                    />
+                  </label>
+                  <div className="sprite-transfer-actions">
+                    <Button
+                      variant="primary"
+                      type="submit"
+                      className="primary"
+                      disabled={transferBusy || !transferParticipant.trim()}
+                    >
+                      <Send size={14} />
+                      {t(transferBusy ? '转交中…' : '转交给它')}
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </section>
           </div>
-        ) : (
-          <p className="sprite-empty">{t('仅允许主线转达；没有直接外发对象。')}</p>
         )}
       </section>
 
-      <section className="sprite-section">
-        <header className="sprite-section-head">
-          <span className="sprite-section-mark">
-            <MessageSquare size={15} />
-          </span>
-          <div>
-            <h4>
-              {t('接手的会话')}
-              {manifest.bound_participants.length > 0 && (
-                <span className="sprite-section-count">{manifest.bound_participants.length}</span>
-              )}
-            </h4>
-            <small>
-              {t(
-                archived
-                  ? '已归档：所有接手的会话已交还主线；唤醒后不会自动收回。'
-                  : '这些通信对象的对话由 {{name}} 直接回复；交还后回到主线。',
-                { name: manifest.name },
-              )}
-            </small>
-          </div>
-        </header>
-        {manifest.bound_participants.length ? (
-          <div className="sprite-token-grid">
-            {manifest.bound_participants.map((binding) => {
-              const key = `${binding.participant_id}|${binding.conversation_id || ''}`
-              const tooltip = binding.bound_at
-                ? `${binding.participant_id}\n${t('接手于 {{time}}', { time: formatDateTime(binding.bound_at) })}`
-                : binding.participant_id
-              return (
-                <ParticipantToken
-                  key={key}
-                  participantId={binding.participant_id}
-                  tooltip={tooltip}
-                  meta={
-                    binding.conversation_id ? (
-                      <small className="sprite-token-meta">
-                        <span>{t('会话')}</span>
-                        <code title={binding.conversation_id}>{binding.conversation_id}</code>
-                      </small>
-                    ) : (
-                      <small className="sprite-token-meta">{t('全部会话')}</small>
-                    )
-                  }
-                  actions={
-                    <>
-                      <CopyParticipantButton
-                        copied={copiedAddress === `bound:${key}`}
-                        onCopy={() => void copyAddress(`bound:${key}`, binding.participant_id)}
-                      />
-                      <button
-                        type="button"
-                        className="ghost mini sprite-token-release"
-                        disabled={releaseBusy === key}
-                        onClick={() => void release(binding)}
-                      >
-                        <Undo2 size={12} />
-                        {t(releaseBusy === key ? '交还中…' : '交还主线')}
-                      </button>
-                    </>
-                  }
-                />
-              )
-            })}
-          </div>
-        ) : (
-          <p className="sprite-empty">{t('还没有接手任何会话。')}</p>
-        )}
-        {!archived && (
-          <form
-            className="sprite-transfer-form"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void transfer()
-            }}
-          >
-            <div className="sprite-transfer-head">
-              <b>{t('转交新会话')}</b>
+      {overlay && (
+        <section className="sprite-card sprite-overlay-card">
+          <header className="sprite-card-head">
+            <div className="sprite-card-copy">
+              <div className="sprite-card-title-row">
+                <h3>{t('提示词 Overlay 预览')}</h3>
+              </div>
             </div>
-            <div className="field">
-              <label className="field-label" htmlFor={`sprite-transfer-pid-${manifest.id}`}>
-                {t('通信对象')}
-              </label>
-              <EditableCombobox
-                id={`sprite-transfer-pid-${manifest.id}`}
-                value={transferParticipant}
-                options={transferOptions}
-                onChange={handleTransferParticipantChange}
-                placeholder={t('从通信录选择或输入外部地址')}
-                emptyMessage={t('没有匹配的通信录对象，可直接输入外部通信地址。')}
-                toggleLabel={t('展开通信对象')}
-              />
-            </div>
-            <label className="field">
-              <span>{t('会话 ID（可选）')}</span>
-              <input
-                value={transferConversation}
-                onChange={(event) => setTransferConversation(event.target.value)}
-                placeholder={t('留空表示接手全部会话')}
-              />
-            </label>
-            <label className="field sprite-transfer-note">
-              <span>{t('转交说明（可选）')}</span>
-              <input
-                value={transferNote}
-                onChange={(event) => setTransferNote(event.target.value)}
-                placeholder={t('告诉精灵对方当前在问什么，提交后立即唤醒它')}
-              />
-            </label>
-            <div className="sprite-transfer-actions">
-              <button
-                type="submit"
-                className="primary"
-                disabled={transferBusy || !transferParticipant.trim()}
-              >
-                <Send size={14} />
-                {t(transferBusy ? '转交中…' : '转交给它')}
-              </button>
-            </div>
-          </form>
-        )}
-      </section>
+            <a className="ghost mini sprite-card-btn" href={identityHref}>
+              {t('编辑')}
+            </a>
+          </header>
+          <pre className="sprite-overlay-code">{manifest.system_prompt_overlay}</pre>
+        </section>
+      )}
+
+      <details className="sprite-facts-details">
+        <summary>
+          <span>{t('详情')}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </summary>
+        <KeyValueList
+          className="sprite-facts"
+          layout="cards"
+          entries={[
+            { id: 'model', term: t('模型'), value: spriteModelLabel(detail) },
+            {
+              id: 'palaces',
+              term: t('认领宫殿'),
+              value: manifest.palaces.length ? manifest.palaces.join(', ') : t('未指定'),
+            },
+            {
+              id: 'workspace',
+              term: t('工作目录'),
+              value: <code>{manifest.workspace_path || t('继承主线')}</code>,
+            },
+            { id: 'created', term: t('创建时间'), value: formatDateTime(manifest.created_at) },
+            ...(manifest.name_meaning.trim()
+              ? [
+                  {
+                    id: 'name',
+                    className: 'sprite-fact-wide',
+                    term: t('名字寓意'),
+                    value: manifest.name_meaning,
+                    valueClassName: 'sprite-name-meaning',
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </details>
     </div>
   )
 }

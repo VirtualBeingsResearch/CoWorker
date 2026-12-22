@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 
-const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8')
+const styles = await readAdminStyles()
 const spriteAdmin = await readFile(new URL('../src/admin/SpriteAdmin.tsx', import.meta.url), 'utf8')
 
 test('keeps a long participant address inside its token', () => {
@@ -71,7 +72,7 @@ test('keeps the handover and authorization rows clear on narrow screens', () => 
   )
   assert.match(
     styles,
-    /@media \(max-width: 1000px\) \{[\s\S]*?\.sprites-panel \.people-workbench \{ grid-template-columns: 1fr; \}/,
+    /@media \(max-width: 980px\) \{[\s\S]*?\.sprite-workbench \{ grid-template-columns: 1fr;/,
   )
   assert.doesNotMatch(
     styles,
@@ -81,27 +82,34 @@ test('keeps the handover and authorization rows clear on narrow screens', () => 
 
 test('counts each lifecycle state instead of calling every unarchived sprite active', () => {
   assert.match(spriteAdmin, /spriteStatusCounts\(sprites\)/)
-  assert.match(spriteAdmin, /className="sprite-status-counts"/)
-  assert.match(spriteAdmin, /role="group" aria-label=\{t\('精灵状态统计'\)\}/)
-  assert.match(styles, /\.sprite-status-counts \.active i \{ background: var\(--admin-vital\); \}/)
+  assert.match(
+    spriteAdmin,
+    /className="sprite-filter" role="group" aria-label=\{t\('精灵状态统计'\)\}/,
+  )
+  assert.match(
+    spriteAdmin,
+    /className=\{'sprite-filter-chip' \+ \(filter === item\.id \? ' active' : ''\)\}/,
+  )
+  assert.match(
+    styles,
+    /\.sprite-filter-chip\.active \{[^}]*color: var\(--cw-alias-accent\);[^}]*background: var\(--cw-alias-selected\);/,
+  )
 })
 
 test('gives the directory presence avatars and a selected row', () => {
   assert.match(spriteAdmin, /sprite-row-avatar \$\{status\}/)
-  assert.match(spriteAdmin, /person-row sprite-row'\s*\+\s*\(selected \? ' active'/)
+  assert.match(spriteAdmin, /className=\{\s*'sprite-row'\s*\+\s*\(selected \? ' active' : ''\)/)
   assert.match(
     styles,
-    /\.sprite-row\.active \{[^}]*box-shadow:\s*inset 3px 0 0 var\(--admin-vital\);/,
+    /\.sprite-row\.active \{[^}]*border-color:[^}]*background: var\(--cw-alias-selected\);/,
   )
 })
 
-test('clamps a long overlay and links to its editor', () => {
-  assert.match(
-    spriteAdmin,
-    /className="sprite-overlay-preview" title=\{manifest\.system_prompt_overlay\}/,
-  )
-  assert.match(styles, /\.sprite-overlay-preview \{[^}]*-webkit-line-clamp:\s*4;/)
-  assert.match(spriteAdmin, /className="sprite-fact-link"/)
+test('previews the prompt overlay in a card linked to its editor', () => {
+  assert.match(spriteAdmin, /className="sprite-card sprite-overlay-card"/)
+  assert.match(spriteAdmin, /className="sprite-overlay-code">\{manifest\.system_prompt_overlay\}/)
+  assert.match(styles, /\.sprite-overlay-code \{[^}]*max-height:[^}]*overflow:\s*auto;/)
+  assert.match(spriteAdmin, /href=\{identityHref\}\s*>\s*\{t\('编辑'\)\}/)
   assert.match(spriteAdmin, /manifest\.name_meaning\.trim\(\)/)
 })
 
@@ -126,25 +134,24 @@ test('lets the caretaker continue a passively sleeping sprite from its strip', (
 test('keeps every sprite header action on the same compact scale', () => {
   assert.match(
     styles,
-    /\.primary\.mini,\s*\.ghost\.mini,\s*\.danger-outline\.mini \{[^}]*min-height:\s*30px;/,
+    /:is\(\.primary, \.ghost, \.danger-outline\)\.mini:not\(:where\(\[data-cw-button\]\)\) \{[^}]*min-height:\s*30px;/,
   )
   assert.match(
     spriteAdmin,
-    /className="ghost mini"[\s\S]*?<Settings2 size=\{14\} \/>\s*\{t\('身份与提示词'\)\}\s*<\/a>/,
+    /className="ghost mini"[^>]*>\s*<Settings2 size=\{14\} \/>\s*\{t\('身份与提示词'\)\}\s*<\/a>/,
   )
   assert.match(spriteAdmin, /className=\{archived \? 'primary mini' : 'danger-outline mini'\}/)
   assert.match(styles, /\.sprite-detail-head \.row-actions a \{ text-decoration: none; \}/)
 })
 
-test('gives the new-sprite action room above and below', () => {
-  assert.match(
-    styles,
-    /\.sprite-add-btn \{ width: 100%; justify-content: center; margin: 8px 0 10px; \}/,
-  )
+test('offers the new-sprite action from the page chrome', () => {
+  assert.match(spriteAdmin, /actions:\s*\(?\s*<Button variant="primary" onClick=\{beginCreate\}>/)
+  assert.match(spriteAdmin, /\{t\('新建精灵'\)\}/)
+  assert.match(spriteAdmin, /usePageChrome\(chrome, \[chrome\]\)/)
 })
 
 test('gives an empty sprite page a direct creation path', () => {
   assert.match(spriteAdmin, /className="sprite-onboarding"/)
   assert.match(spriteAdmin, /onClick=\{beginCreate\}/)
-  assert.match(styles, /\.sprite-onboarding-mark \{[^}]*border-radius:\s*16px;/)
+  assert.match(styles, /\.sprite-onboarding-mark \{[^}]*border-radius:\s*var\(--cw-radius-lg\);/)
 })

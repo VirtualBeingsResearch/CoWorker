@@ -1,5 +1,28 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { thirdPartyNoticesPlugin } from '../../scripts/build/third-party-notices.mjs'
+
+const uiManifest = JSON.parse(
+  readFileSync(new URL('../../packages/ui/package.json', import.meta.url), 'utf8'),
+) as { exports?: Record<string, string | Record<string, string>> }
+
+// Every shared UI subpath is declared once, in `packages/ui/package.json`.
+// The longest specifier comes first so `@coworker/ui` cannot swallow its children.
+const uiAlias = Object.entries(uiManifest.exports ?? {})
+  .flatMap(([subpath, target]) => {
+    if (typeof target !== 'string') return []
+    const find = subpath === '.' ? '@coworker/ui' : `@coworker/ui/${subpath.slice(2)}`
+    return [
+      [
+        find,
+        fileURLToPath(new URL(`../../packages/ui/${target.slice(2)}`, import.meta.url)),
+      ] as const,
+    ]
+  })
+  .sort(([left], [right]) => right.length - left.length)
+  .map(([find, replacement]) => ({ find, replacement }))
 
 function coworkerLogPlugin(): Plugin {
   return {
@@ -38,7 +61,19 @@ export default defineConfig(({ mode }) => {
   const wsTarget = (env.VITE_WS_BASE_URL || apiTarget.replace(/^http/, 'ws')).replace(/\/$/, '')
 
   return {
-    plugins: [react(), coworkerLogPlugin()],
+    plugins: [
+      react(),
+      coworkerLogPlugin(),
+      thirdPartyNoticesPlugin({
+        root: fileURLToPath(new URL('.', import.meta.url)),
+        intro:
+          'The web application bundles the following packages. Each is under a permissive licence; the build stops if one is not.',
+      }),
+    ],
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+      alias: uiAlias,
+    },
     build: {
       // Ship the management UI inside @coworker/server/public so source and
       // Docker builds expose the same built SPA.

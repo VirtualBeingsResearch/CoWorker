@@ -1,4 +1,5 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react'
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -20,6 +21,7 @@ export function WeComSettingsPanel({
   setSecretInputs,
   secretStatus,
 }: SettingsPanelProps) {
+  const { guards: guardComposition } = useCompositionGuard()
   const bots = useMemo(() => (value.bots || {}) as Record<string, Json>, [value.bots])
   const entries = useMemo(() => Object.entries(bots), [bots])
   const [instanceId, setInstanceId] = useState(() => generateWeComInstanceId(Object.keys(bots)))
@@ -62,20 +64,18 @@ export function WeComSettingsPanel({
     <div className="telegram-settings">
       <section className="telegram-overview">
         <div>
-          <RadioTower size={23} />
+          <RadioTower size={20} />
           <span>
-            <small>{t('企业微信 Bot 信道')}</small>
             <b>
               {entries.length
                 ? t('{{count}} 个 Bot 实例', { count: entries.length })
                 : t('尚未配置 Bot')}
             </b>
-            <p>
-              {t('每个实例独立保存 Bot ID、Secret 与长连接地址，建立一条独立的 WebSocket 连接。')}
-            </p>
           </span>
         </div>
-        <em>{t('保存后立即重配')}</em>
+        <span className="hub-tag" data-tone="accent">
+          {t('保存后立即重配')}
+        </span>
       </section>
 
       <section className="telegram-add">
@@ -88,7 +88,7 @@ export function WeComSettingsPanel({
           value={instanceId}
           onChange={(event) => setInstanceId(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
+            if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) {
               event.preventDefault()
               addBot()
             }

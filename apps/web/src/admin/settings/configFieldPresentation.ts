@@ -78,6 +78,100 @@ export function configFieldPresentation(
       ],
     }
   }
+  if (path === 'memory.short_term_max_tokens') {
+    return {
+      editor: 'default',
+      minimum: 1,
+      step: 1,
+      hint: '用于计算窗口占用水位与自动压缩时机；默认跟随当前主线模型的上下文声明。',
+    }
+  }
+  if (path === 'memory.compress_ratio') {
+    return {
+      editor: 'default',
+      minimum: 0,
+      maximum: 1,
+      step: 0.01,
+      hint: '压缩后上下文保留为窗口容量的比例；越小压缩越激进，也更频繁地触发摘要。',
+    }
+  }
+  if (path === 'memory.context_budget_warn_threshold') {
+    return {
+      editor: 'default',
+      minimum: 0,
+      maximum: 1,
+      step: 0.01,
+      hint: '上下文预算占用超过该比例时给出预警提示。',
+    }
+  }
+  if (path === 'memory.tree_enabled') {
+    return {
+      editor: 'default',
+      hint: '将历史消息逐级折叠为可回溯原文的树状摘要节点，支持按需展开审阅。',
+    }
+  }
+  if (path === 'memory.tree_spine_cap_fraction') {
+    return {
+      editor: 'default',
+      minimum: 0,
+      maximum: 1,
+      step: 0.01,
+      hint: '记忆脊柱摘要最多占用的上下文预算比例。',
+    }
+  }
+  if (path === 'memory.tree_backfill_max_leaves') {
+    return { editor: 'default', step: 1, hint: '单次回溯最多处理的叶子节点数。' }
+  }
+  if (path === 'memory.tree_backfill_concurrency') {
+    return { editor: 'default', minimum: 1, step: 1, hint: '回溯时同时处理的节点数。' }
+  }
+  if (path === 'memory.tree_merge_reach_depth') {
+    return { editor: 'default', minimum: 1, step: 1, hint: '高层摘要合并时可以向下追溯的层数。' }
+  }
+  if (path === 'memory.db_path') {
+    return { editor: 'default', hint: '记忆数据的存放目录；切换后端后仍沿用该位置。' }
+  }
+  if (path === 'memory.auto_recall_enabled') {
+    return { editor: 'default', hint: '根据当前对话自动查找相关经历，并在下一次思考前注入。' }
+  }
+  if (path === 'memory.auto_recall_limit') {
+    return {
+      editor: 'default',
+      minimum: 1,
+      step: 1,
+      hint: '单次思考最多注入的长期记忆条数，过大会增加 Prompt Token 开销。',
+    }
+  }
+  if (path === 'memory.auto_recall_relevance_threshold') {
+    return {
+      editor: 'default',
+      minimum: 0,
+      maximum: 1,
+      step: 0.01,
+      hint: '过滤低相关性记忆片段，建议保持在 0.60 – 0.75 之间。',
+    }
+  }
+  if (path === 'memory.mem0_llm_provider' || path === 'memory.mem0_llm_model') {
+    return {
+      editor: 'default',
+      hint:
+        path === 'memory.mem0_llm_provider'
+          ? '长期记忆抽取与去重时使用的 Provider；留空跟随主线模型。'
+          : '长期记忆抽取与去重时使用的模型；留空跟随主线模型。',
+    }
+  }
+  if (path === 'memory.mem0_llm_thinking') {
+    return { editor: 'default', hint: '记忆抽取是否启用思考；开启会增加抽取耗时与 Token。' }
+  }
+  if (path === 'memory.mem0_embedder_model') {
+    return { editor: 'default', hint: '本地向量化使用的 embedding 模型。' }
+  }
+  if (path === 'memory.persona_enabled') {
+    return { editor: 'default', hint: '跨信道整理人物、称呼和关系。' }
+  }
+  if (path === 'memory.persona_store_path') {
+    return { editor: 'default', hint: '人物记忆的保存文件。' }
+  }
   if (path === 'llm.fallbacks') {
     return {
       editor: 'fallback-list',

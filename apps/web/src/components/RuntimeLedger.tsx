@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { TimelineFeed } from '@coworker/ui/patterns'
 import type { RuntimeLogEvent } from '../api/types'
+import type { RuntimeLogStatus } from '../hooks/useRuntimeLogStream'
 import { deriveFeedRows, type FeedRow } from '../lib/runtimeFeed'
 import { t, useAdminI18n } from '../i18n/admin'
+import './RuntimeLedger.css'
 
 // 运行日志的数据源形状（useRuntimeLogStream 的返回值）：events 来自后端
 // /api/logs/stream（InteractionLogger → RuntimeEventCollector 的实时 SSE 流）。
-export type RuntimeLogFeed = { events: RuntimeLogEvent[]; error?: string | null }
+export type RuntimeLogFeed = {
+  events: RuntimeLogEvent[]
+  error?: string | null
+  /** `connecting` shows the skeleton; `connected` with no rows is a real empty state. */
+  status?: RuntimeLogStatus
+}
 
 // 身份证背面 · 运行日志（只展示实时事件流）：每类型专属图标与动效，
 // 工具调用↔结果同行合并，thinking 长态生命周期（thinking_start→llm_response 结束），
@@ -53,30 +61,21 @@ function fmtDuration(durationMs?: number): string | null {
   return t('{{seconds}}秒', { seconds: rounded })
 }
 
-// 骨架屏：数据到达前的占位行（布局与 .le 完全对齐）
-const SK_ROWS = [
-  { tw: '72%', bw: '58%', ac: 'color-mix(in oklch, var(--ledger-in) 36%, transparent)' },
-  { tw: '68%', bw: '82%', ac: 'color-mix(in oklch, var(--ledger-out) 34%, transparent)' },
-  { tw: '76%', bw: '46%', ac: 'color-mix(in oklch, var(--ledger-thinking) 32%, transparent)' },
-  { tw: '65%', bw: '74%', ac: 'color-mix(in oklch, var(--ledger-sleep) 34%, transparent)' },
-  { tw: '70%', bw: '35%', ac: 'color-mix(in oklch, var(--ledger-skill) 34%, transparent)' },
-]
+// 骨架屏：数据到达前的占位行（时间 / 类型胶囊 / 内容，与 .le 完全对齐）
+const SK_TEXT_WIDTHS = ['58%', '82%', '46%', '74%', '35%']
 
 function LedgerSkeleton() {
   return (
     <div className="ledger-skeleton" aria-hidden="true">
-      {SK_ROWS.map((r, i) => (
+      {SK_TEXT_WIDTHS.map((width, index) => (
         <div
-          key={i}
+          key={index}
           className="sk-row"
-          style={{ '--sk-delay': `${i * 0.08}s`, '--sk-accent': r.ac } as React.CSSProperties}
+          style={{ '--sk-delay': `${index * 0.08}s` } as React.CSSProperties}
         >
-          <div className="sk-bone" style={{ width: r.tw }} />
+          <div className="sk-bone sk-time" />
           <div className="sk-bone sk-icon" />
-          <div className="sk-body">
-            <div className="sk-bone sk-tag" />
-            <div className="sk-bone" style={{ width: r.bw }} />
-          </div>
+          <div className="sk-bone sk-text" style={{ width }} />
         </div>
       ))}
     </div>
@@ -95,23 +94,42 @@ function LedgerRow({ row, initial }: { row: FeedRow; initial?: boolean }) {
   const noAnim = initial && isSettled(row)
   const duration = fmtDuration(row.durationMs)
   return (
-    <div className={`${rowClass(row)}${row.cls ? ` ${row.cls}` : ''}${noAnim ? ' no-anim' : ''}`}>
+    <div className={`${rowClass(row)}${noAnim ? ' no-anim' : ''}`}>
       <span className="le-time">{fmtTime(row.ts)}</span>
-      <span className="le-icon">{row.icon}</span>
+      <span className="le-chip" data-tone={chipTone(row)}>
+        {chipDot(row) && <i className="le-chip-dot" aria-hidden="true" />}
+        {row.tag}
+      </span>
       <span className="le-body">
-        <span className="le-heading">
-          <span className="le-tag">{row.tag}</span>
-          {duration && <span className="le-duration">{duration}</span>}
+        <span className="le-text">
+          {row.text}
+          {row.dots && <span className="dots" />}
         </span>
-        {(row.text || row.dots) && (
-          <span className="le-text">
-            {row.text}
-            {row.dots && <span className="dots" />}
-          </span>
-        )}
+        {duration && <span className="le-duration">{duration}</span>}
       </span>
     </div>
   )
+}
+
+// 事件类型胶囊的配色：进行中/失败与已结算的成功分别用 warning/success/danger，
+// 收发与完成态沿用设计稿的 accent/neutral 两档。
+function chipTone(row: FeedRow): string {
+  if (row.kind === 'tool') {
+    if (row.status === 'err') return 'danger'
+    if (row.status === 'ok') return 'success'
+    return 'warning'
+  }
+  if (row.kind === 'msg_in') return 'accent'
+  if (row.kind === 'msg_out') return 'success'
+  if (row.kind === 'skill_load') return 'accent'
+  if (row.kind === 'thinking' && row.status === 'active') return 'accent'
+  if (row.kind === 'sleep' && row.status === 'active') return 'accent'
+  return 'neutral'
+}
+
+function chipDot(row: FeedRow): boolean {
+  const tone = chipTone(row)
+  return tone === 'success' || tone === 'warning' || tone === 'danger'
 }
 
 interface Hero {
@@ -119,51 +137,7 @@ interface Hero {
   type: 'msg_in' | 'msg_out'
 }
 
-export function RuntimeLedger({
-  runtimeLogs,
-  visible,
-}: {
-  runtimeLogs: RuntimeLogFeed
-  visible?: boolean
-}) {
-  const { language } = useAdminI18n()
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- deriveFeedRows localizes labels through t(); language triggers re-derivation after a language switch
-  const rows = useMemo(() => deriveFeedRows(runtimeLogs.events), [language, runtimeLogs.events])
-  const rowCount = rows.length
-
-  // 首次翻开时逐行插入动画：先展示最新行，再向上依次插入历史行
-  const [revealCount, setRevealCount] = useState(0)
-  const [revealDone, setRevealDone] = useState(false)
-  const hasRevealedRef = useRef(false)
-  const prevVisibleRef = useRef(false)
-  const revealIvRef = useRef<ReturnType<typeof setInterval> | null>(null)
-
-  useEffect(() => {
-    const became = visible && !prevVisibleRef.current
-    prevVisibleRef.current = !!visible
-    if (!became || hasRevealedRef.current) return
-    hasRevealedRef.current = true
-
-    if (rowCount === 0) {
-      setRevealDone(true)
-      return
-    }
-
-    const total = rowCount
-    let n = 1 // 最新行（rows[total-1]）立即可见，通过 Math.max(1, revealCount) 保证
-    revealIvRef.current = setInterval(() => {
-      n++
-      setRevealCount(n)
-      if (n >= total) {
-        clearInterval(revealIvRef.current!)
-        setRevealDone(true)
-      }
-    }, 30)
-    return () => {
-      if (revealIvRef.current) clearInterval(revealIvRef.current)
-    }
-  }, [visible, rowCount])
-
+function useLedgerScroll(rows: readonly FeedRow[], revealDone: boolean) {
   const feedRef = useRef<HTMLDivElement | null>(null)
   const [following, setFollowing] = useState(true)
   const followingRef = useRef(true)
@@ -173,15 +147,7 @@ export function RuntimeLedger({
   const [unseen, setUnseen] = useState(0)
   const prevLenRef = useRef(0)
 
-  // hero 大动画 + 已触发过的消息行 key
-  const [heroes, setHeroes] = useState<Hero[]>([])
-  const seenMsgRef = useRef<Set<string>>(new Set())
-  const heroIdRef = useRef(0)
-
   followingRef.current = following
-
-  // 首次加载时已存在的历史行：跳过入场动效 + 不触发 Hero Burst
-  const initialKeysRef = useRef<Set<string>>(new Set())
 
   // 近底部的增量平滑落底（丝滑），大跨度跳跃用瞬时（避免长动画拖沓）。
   const scrollToBottom = (forceSmooth?: boolean) => {
@@ -231,13 +197,6 @@ export function RuntimeLedger({
   useEffect(() => {
     const added = Math.max(0, rows.length - prevLenRef.current)
     const first = prevLenRef.current === 0
-    // 第一批数据：记录初始行 key（跳过入场动效）+ 预填 seenMsgRef（阻止 Hero Burst）
-    if (first && rows.length > 0) {
-      rows.forEach((r) => {
-        initialKeysRef.current.add(r.key)
-        if (r.kind === 'msg_in' || r.kind === 'msg_out') seenMsgRef.current.add(r.key)
-      })
-    }
     prevLenRef.current = rows.length
     if (followingRef.current) {
       scrollToBottom(first ? false : undefined)
@@ -294,6 +253,79 @@ export function RuntimeLedger({
     }
   }, [])
 
+  return { feedRef, following, unseen, scrollToLatest, releaseAuto, onScroll }
+}
+
+export function RuntimeLedger({
+  runtimeLogs,
+  visible,
+}: {
+  runtimeLogs: RuntimeLogFeed
+  visible?: boolean
+}) {
+  const { language } = useAdminI18n()
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deriveFeedRows localizes labels through t(); language triggers re-derivation after a language switch
+  const rows = useMemo(() => deriveFeedRows(runtimeLogs.events), [language, runtimeLogs.events])
+  const rowCount = rows.length
+
+  // 首次翻开时逐行插入动画：先展示最新行，再向上依次插入历史行
+  const [revealCount, setRevealCount] = useState(0)
+  const [revealDone, setRevealDone] = useState(false)
+  const hasRevealedRef = useRef(false)
+  const prevVisibleRef = useRef(false)
+  const revealIvRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  useEffect(() => {
+    const became = visible && !prevVisibleRef.current
+    prevVisibleRef.current = !!visible
+    if (!became || hasRevealedRef.current) return
+    hasRevealedRef.current = true
+
+    if (rowCount === 0) {
+      setRevealDone(true)
+      return
+    }
+
+    const total = rowCount
+    let n = 1 // 最新行（rows[total-1]）立即可见，通过 Math.max(1, revealCount) 保证
+    revealIvRef.current = setInterval(() => {
+      n++
+      setRevealCount(n)
+      if (n >= total) {
+        clearInterval(revealIvRef.current!)
+        setRevealDone(true)
+      }
+    }, 30)
+    return () => {
+      if (revealIvRef.current) clearInterval(revealIvRef.current)
+    }
+  }, [visible, rowCount])
+
+  const { feedRef, following, unseen, scrollToLatest, releaseAuto, onScroll } = useLedgerScroll(
+    rows,
+    revealDone,
+  )
+
+  const hasInitialRows = useRef(false)
+  // hero 大动画 + 已触发过的消息行 key
+  const [heroes, setHeroes] = useState<Hero[]>([])
+  const seenMsgRef = useRef<Set<string>>(new Set())
+  const heroIdRef = useRef(0)
+
+  // 首次加载时已存在的历史行：跳过入场动效 + 不触发 Hero Burst
+  const initialKeysRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    // 第一批数据：记录初始行 key（跳过入场动效）+ 预填 seenMsgRef（阻止 Hero Burst）
+    if (!hasInitialRows.current && rows.length > 0) {
+      hasInitialRows.current = true
+      rows.forEach((r) => {
+        initialKeysRef.current.add(r.key)
+        if (r.kind === 'msg_in' || r.kind === 'msg_out') seenMsgRef.current.add(r.key)
+      })
+    }
+  }, [rows])
+
   // 新消息行触发巨型 emoji 冲屏（每个 key 仅一次）
   useEffect(() => {
     const fresh: Hero[] = []
@@ -311,30 +343,31 @@ export function RuntimeLedger({
   }, [rows])
 
   return (
-    <div
-      className="ledger"
-      aria-label={t('{{name}} 的运行日志（实时事件流）', { name: t('搭档') })}
-    >
+    <div className="ledger">
       <div className="ledger-feed-wrap">
-        <div
+        <TimelineFeed
           className="ledger-feed"
           ref={feedRef}
           onScroll={onScroll}
           onTouchStart={releaseAuto}
-          aria-live="polite"
+          aria-label={t('{{name}} 的运行日志（实时事件流）', { name: t('搭档') })}
         >
           {runtimeLogs.error ? (
             <div className="ledger-empty">
               {t('日志流：{{error}}', { error: runtimeLogs.error })}
             </div>
           ) : rows.length === 0 ? (
-            <LedgerSkeleton />
+            runtimeLogs.status === 'connected' ? (
+              <div className="ledger-empty">{t('暂无运行日志，等待第一条事件')}</div>
+            ) : (
+              <LedgerSkeleton />
+            )
           ) : (
             (revealDone ? rows : rows.slice(0, Math.max(1, revealCount))).map((row) => (
               <LedgerRow key={row.key} row={row} initial={initialKeysRef.current.has(row.key)} />
             ))
           )}
-        </div>
+        </TimelineFeed>
         <button
           className={`jump-btn ${!following && unseen > 0 ? 'show' : ''}`}
           onClick={scrollToLatest}
