@@ -151,10 +151,13 @@ describe('Chromium installer', () => {
   it('is a root script, because pnpm links the Playwright CLI into the package that declares it', () => {
     const root = JSON.parse(read('package.json')) as { scripts: Record<string, string> }
     const core = JSON.parse(read(path.join('packages', 'core', 'package.json'))) as {
-      dependencies: Record<string, string>
+      dependencies?: Record<string, string>
+      optionalDependencies?: Record<string, string>
     }
-    // `pnpm exec playwright` at the root finds nothing.
-    expect(core.dependencies['playwright']).toBeTruthy()
+    // `pnpm exec playwright` at the root finds nothing. Playwright stays an
+    // optional dependency so a headless install can skip the browser runtime.
+    expect(core.optionalDependencies?.['playwright']).toBeTruthy()
+    expect(core.dependencies?.['playwright']).toBeUndefined()
     expect(root.scripts['browser:install']).toBe(
       'pnpm --filter @coworker/core exec playwright install',
     )

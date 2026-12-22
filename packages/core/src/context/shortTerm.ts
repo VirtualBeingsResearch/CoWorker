@@ -43,6 +43,15 @@ export interface ContextBudgetSnapshotLike {
   over_budget: boolean
 }
 
+/** The state just before a real compression pass begins. */
+export interface BeforeCompressInfo {
+  /** Compression generation the pass starts from; incremented after a successful pass. */
+  generation: number
+  /** How many leading primary messages this pass will compress. */
+  message_count: number
+  trigger: 'automatic' | 'tool' | 'admin' | 'other'
+}
+
 /** Token usage of the summary calls made by one compression (`short_term.py:_CompressionUsage`). */
 export interface CompressionUsage {
   summaryCalls: number
@@ -214,6 +223,8 @@ export class ShortTermMemory {
   private readonly filePath: string | null
   private _compressGeneration = 0
   private _compressing = false
+  private beforeCompressHook: ((info: BeforeCompressInfo) => void | Promise<void>) | null = null
+  private readonly contextResetHooks = new Set<() => void>()
   private treeLock: Promise<unknown> = Promise.resolve()
   private readonly logStore: InteractionLogStore | null
   contextBudget: ContextBudgetSnapshotLike | null = null
@@ -425,6 +436,39 @@ export class ShortTermMemory {
     return this._compressGeneration
   }
 
+  onContextReset(listener: () => void): () => void {
+    this.contextResetHooks.add(listener)
+    return () => this.contextResetHooks.delete(listener)
+  }
+
+  private notifyContextReset(): void {
+    for (const listener of this.contextResetHooks) {
+      try {
+        listener()
+      } catch (err) {
+        log.warn(`Context reset listener failed: ${String(err)}`)
+      }
+    }
+  }
+
+  /**
+   * Installs (or clears) the last-moment hook run immediately before a real
+   * compression pass starts. The attention follow-up scheduler uses it to settle
+   * feedback questions while the original experience still exists. A failing
+   * hook is logged and never blocks compression.
+   */
+  setOnBeforeCompress(hook: ((info: BeforeCompressInfo) => void | Promise<void>) | null): void {
+    this.beforeCompressHook = hook
+  }
+
+  get onBeforeCompress(): ((info: BeforeCompressInfo) => void | Promise<void>) | null {
+    return this.beforeCompressHook
+  }
+
+  set onBeforeCompress(hook: ((info: BeforeCompressInfo) => void | Promise<void>) | null) {
+    this.beforeCompressHook = hook
+  }
+
   get compressionInProgress(): boolean {
     return this._compressing
   }
@@ -462,6 +506,7 @@ export class ShortTermMemory {
 
   setMessages(messages: WireMessage[]): void {
     this.messages = [...messages]
+    this.notifyContextReset()
     this.persist()
   }
 
@@ -614,14 +659,25 @@ export class ShortTermMemory {
     pinId: string,
     label: string,
     content: string,
-    options: { filePath?: string | null; systemManaged?: boolean } = {},
+    options: {
+      filePath?: string | null
+      systemManaged?: boolean
+      /**
+       * Rewrite an already-injected message for this pin in place. Off by
+       * default: a forked bubble shares message objects with its parent, and
+       * the bubble identity pin has its own scoped refresh.
+       */
+      refreshInjected?: boolean
+    } = {},
   ): { created: boolean; item: PinnedItem } {
     const existing = this.pinned.find((p) => p.pin_id === pinId)
     if (existing) {
+      const changed = existing.label !== label || existing.content !== content
       existing.label = label
       existing.content = content
       existing.file_path = options.filePath ?? null
       existing.system_managed = options.systemManaged ?? false
+      if (changed && options.refreshInjected) this.refreshPinnedMessage(existing)
       this.persist()
       return { created: false, item: existing }
     }
@@ -636,6 +692,21 @@ export class ShortTermMemory {
     this.pinned.push(item)
     this.persist()
     return { created: true, item }
+  }
+
+  /**
+   * Rewrites the already-injected message for one pin, keeping its position.
+   * Each match becomes a fresh object: forked bubble memory shares message
+   * objects with its parent, so an update here must never write through.
+   */
+  private refreshPinnedMessage(item: PinnedItem): void {
+    let changed = false
+    const next = this.messages.map((message) => {
+      if (message.pin_id !== item.pin_id) return message
+      changed = true
+      return { ...message, content: `[${item.label}]\n${item.content}` }
+    })
+    if (changed) this.setMessages(next)
   }
 
   unpin(pinId: string): boolean {
@@ -797,6 +868,7 @@ export class ShortTermMemory {
         : []
     const removed = this.messages.length - keepTail.length
     this.messages = keepTail
+    this.notifyContextReset()
     this.persist()
     return removed
   }
@@ -967,6 +1039,17 @@ export class ShortTermMemory {
       if (cutoff <= 0) return 0
     }
     const slice = this.messages.slice(0, cutoff)
+    if (this.beforeCompressHook) {
+      try {
+        await this.beforeCompressHook({
+          generation: this._compressGeneration,
+          message_count: cutoff,
+          trigger: options.trigger ?? 'other',
+        })
+      } catch (err) {
+        log.warn('Before-compression hook failed; compression continues:', err)
+      }
+    }
     const usage = options.usage
     const agentSystemPrompt = options.agentSystemPrompt ?? ''
     const context = tr(
@@ -1006,6 +1089,7 @@ export class ShortTermMemory {
       })
       this.persist()
       this._compressGeneration += 1
+      this.notifyContextReset()
       log.info(
         fullPass
           ? `Compressed all ${slice.length} live messages to summary anchor`
@@ -1075,6 +1159,7 @@ export class ShortTermMemory {
     this.messages.splice(0, cutoff)
     this.persist()
     this._compressGeneration += 1
+    this.notifyContextReset()
     log.info(
       fullPass
         ? `Promoted all ${slice.length} live messages; tree now ${this.tree.nodes.length} node(s), ~${this.tree.spineTokens()} spine tokens`
@@ -1265,6 +1350,7 @@ export class ShortTermMemory {
 
   resetForRecovery(): void {
     this.messages = []
+    this.notifyContextReset()
     this.persist()
   }
 

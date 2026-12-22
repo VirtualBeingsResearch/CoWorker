@@ -29,6 +29,9 @@ import {
   AgentRuntime,
   AlarmStore,
   type AlarmFileMigrationResult,
+  AttentionControl,
+  AttentionFeedbackScheduler,
+  AttentionRouter,
   Brain,
   BrowserSessionStore,
   BubbleHandoffMatcher,
@@ -61,6 +64,7 @@ import {
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
   getLogger,
+  HeuristicAttentionScorer,
   Identity,
   InteractionLogger,
   InteractionLogStore,
@@ -70,7 +74,12 @@ import {
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
+  createImRuntime,
+  ImProtoAttentionBridge,
+  ImToolService,
+  type ImRuntime,
   defaultModelForType,
+  MailboxStore,
   MarkdownAssetLoader,
   migrateAllAlarmsV1ToV2,
   migrateLegacyModelIds,
@@ -124,7 +133,7 @@ import {
   loadBootstrapStartupIntent,
   type BootstrapStartupIntent,
 } from './startupIntent.js'
-import { StreamChannelAdapter, StreamHub } from './streamHub.js'
+import { attentionUpdateMetadata, StreamChannelAdapter, StreamHub } from './streamHub.js'
 
 const log = getLogger('server.cli')
 
@@ -477,6 +486,11 @@ export async function createRuntimeFromConfig(
   subconscious: SubconsciousScheduler
   browserSessions: BrowserSessionStore
   spriteManager: SpriteManager
+  mailbox: MailboxStore
+  attentionFeedback: AttentionFeedbackScheduler
+  attentionRouter: AttentionRouter
+  attentionControl: AttentionControl
+  im: ImRuntime
   relayClient: RelayClient
   tunnelManager: TunnelManager
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
@@ -909,11 +923,12 @@ export async function createRuntimeFromConfig(
   if (envSnapshot.envDiff) {
     log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
   }
+  const channelInstructions = () => [...channels.agentInstructions(), tr('prompt.channel.im')]
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
     palaces: palacesLoader,
-    channelInstructions: channels.agentInstructions(),
+    channelInstructions: channelInstructions(),
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
     gitCommit: envSnapshot.current.git_commit ?? null,
     build: envSnapshot.runningBuild,
@@ -1077,6 +1092,66 @@ export async function createRuntimeFromConfig(
   })
   runtime.scheduleTreeRebalance()
 
+  const publishAttentionPolicy = (inspection: ReturnType<HeuristicAttentionScorer['inspect']>) => {
+    streamHub.broadcast(attentionUpdateMetadata(inspection))
+  }
+  const mailbox = new MailboxStore({ dataDir: config.dataDir })
+  const attentionFeedback = new AttentionFeedbackScheduler()
+  const attentionRouter = new AttentionRouter({
+    mailbox,
+    feedbackScheduler: attentionFeedback,
+  })
+  const attentionControl = new AttentionControl({
+    mailbox,
+    router: attentionRouter,
+    scheduler: attentionFeedback,
+    // Oversized unread reads land here so the transcript keeps only a preview.
+    dumpDir: path.join(config.dataDir, 'outbox'),
+  })
+  runtime.addCloseHook(() => {
+    attentionRouter.shutdown()
+    attentionFeedback.close()
+    mailbox.close()
+  })
+  const mainAttentionScorer = new HeuristicAttentionScorer({
+    ownerId: 'main',
+    dataDir: config.dataDir,
+    onPolicyChange: publishAttentionPolicy,
+  })
+  attentionRouter.registerOwner({
+    ownerId: 'main',
+    shortTerm: runtime.shortTerm,
+    inbox: runtime.inboxWatcher,
+    scorer: mainAttentionScorer,
+    tasks,
+    getIsSleeping: () => runtime.state.is_sleeping,
+    getIsPassive: () => runtime.state.passive_mode,
+  })
+
+  const registerSpriteAttention = (handle: {
+    manifest: { id: string }
+    runtime: AgentRuntime
+    tasks: TaskStore
+  }): void => {
+    const ownerId = spriteParticipantId(handle.manifest.id)
+    const scorer = new HeuristicAttentionScorer({
+      ownerId,
+      dataDir: config.dataDir,
+      onPolicyChange: publishAttentionPolicy,
+    })
+    attentionRouter.registerOwner({
+      ownerId,
+      shortTerm: handle.runtime.shortTerm,
+      inbox: handle.runtime.inboxWatcher,
+      scorer,
+      tasks: handle.tasks,
+      getIsSleeping: () => handle.runtime.state.is_sleeping,
+      getIsPassive: () => handle.runtime.state.passive_mode,
+    })
+  }
+
+  let imTools: ImToolService | null = null
+
   // Folded Desktop prompts and actor snapshots live in the configured registry
   // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
   const desktopRegistry = new DesktopRegistry(
@@ -1170,10 +1245,14 @@ export async function createRuntimeFromConfig(
   })
   const mainCommunicateAdapter = createMainCommunicateAdapter({
     fallback: communicateAdapter,
+    workspaceRoot,
     getRegistry: () => spriteManager?.messagingRegistry() ?? null,
     // Resolved per send: the bubble store is created further down and the
     // adapter only needs it once a message names a `bubble:<id>` address.
     getBubbles: () => bubbles.store,
+    getAttentionControl: () => attentionControl,
+    getIm: () => imTools,
+    getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
         ...entry,
@@ -1350,8 +1429,14 @@ export async function createRuntimeFromConfig(
     // A conversation an active bubble owns cannot be handed to a sprite.
     bubbleStore: bubbles.store,
     handoffMatcher,
+    getAttentionControl: () => attentionControl,
+    getIm: () => imTools,
+    onRuntimeRegistered: registerSpriteAttention,
+    onRuntimeUnregistered: (spriteId) => {
+      attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
+    },
     // The same channel rules the main line's prompt carries.
-    channelInstructions: () => channels.agentInstructions(),
+    channelInstructions,
     maxActiveSprites:
       typeof effAgent['max_active_sprites'] === 'number'
         ? effAgent['max_active_sprites']
@@ -1512,6 +1597,21 @@ export async function createRuntimeFromConfig(
     recordPath: path.join(config.dataDir, 'tunnel_child.json'),
   })
 
+  const im = await createImRuntime({
+    dataDir: config.dataDir,
+    name: identity.name,
+    listSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
+    endpoints: () => {
+      const host =
+        effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
+      return [...(tunnelManager.url ? [tunnelManager.url] : []), `http://${host}:${effectivePort}`]
+    },
+  })
+  const imBridge = new ImProtoAttentionBridge({ runtime: im, router: attentionRouter, mailbox })
+  imTools = new ImToolService({
+    resolveContext: (actor) => (im.actors().includes(actor) ? { im } : null),
+  })
+
   const relayClient = new RelayClient({
     config,
     onCommunicationTokenUpdated: (token) => {
@@ -1545,6 +1645,11 @@ export async function createRuntimeFromConfig(
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
+    mailbox,
+    attentionFeedback,
+    attentionRouter,
+    attentionControl,
+    im,
     auditStore,
     browserSessions,
     spriteManager: spriteHost,
@@ -1603,6 +1708,8 @@ export async function createRuntimeFromConfig(
       bubbles.cancelAll()
       alarms.close()
       tasks.close()
+      imBridge.close()
+      await im.close()
       usageStats.close()
       runtime.close()
       log
@@ -1982,6 +2089,10 @@ async function main(): Promise<void> {
     bubbles,
     subconscious,
     spriteManager,
+    mailbox,
+    attentionRouter,
+    attentionControl,
+    im,
     relayClient,
     tunnelManager,
     memoryDbPath,
@@ -2027,6 +2138,10 @@ async function main(): Promise<void> {
     bubbles,
     subconscious,
     sprites: spriteManager,
+    mailbox,
+    attentionRouter,
+    attentionControl,
+    im,
     relayClient,
     tunnelManager,
     auditStore,

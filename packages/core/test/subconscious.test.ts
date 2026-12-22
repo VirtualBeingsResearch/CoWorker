@@ -373,15 +373,16 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     expect(customLoader.get('custom')?.body).toContain('English identity')
 
     // `allow_communicate` keeps only openable targets (the owning runtime
-    // line today); anything else is dropped so the wall stays sealed.
-    mkdirSync(path.join(tmpModes, 'relay'), { recursive: true })
+    // line and vetted internal service addresses); anything else is dropped so
+    // the wall stays sealed.
+    mkdirSync(path.join(tmpModes, 'tuner'), { recursive: true })
     writeFileSync(
-      path.join(tmpModes, 'relay', 'MODE.md'),
-      `---\nname: relay\ntrigger: manual\nallow_communicate:\n  - main\n  - attention:control\n  - weixin:boss\n---\nbody`,
+      path.join(tmpModes, 'tuner', 'MODE.md'),
+      `---\nname: tuner\ntrigger: manual\nallow_communicate:\n  - main\n  - attention:control\n  - weixin:boss\n---\nbody`,
       'utf8',
     )
     customLoader.loadAll()
-    expect(customLoader.get('relay')?.allow_communicate).toEqual(['main'])
+    expect(customLoader.get('tuner')?.allow_communicate).toEqual(['main', 'attention:control'])
   })
 
   it('reports a problem in a MODE file once, and again once it changes', () => {
@@ -419,8 +420,132 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     expect(loader.get('odd')).toBeUndefined()
   })
 
-  it('opens only the declared communicate targets for a mode bubble and seals the rest', async () => {
-    const tmp = makeTempDir('subconscious-allow')
+  it('opens only the declared vetted service target for a mode bubble and keeps main sealed', async () => {
+    const tmp = makeTempDir('subconscious-allow-service')
+    const logsDir = path.join(tmp, 'logs')
+    const modesDir = path.join(tmp, 'modes')
+    mkdirSync(path.join(modesDir, 'tuner'), { recursive: true })
+    writeFileSync(
+      path.join(modesDir, 'tuner', 'MODE.md'),
+      `---\nname: tuner\ntrigger: manual\nmax_cycles: 4\nallow_communicate:\n  - attention:control\n---\nTuner {bubble_id}`,
+      'utf8',
+    )
+    const modeLoader = new SubconsciousModeLoader(modesDir, 'zh-CN')
+    modeLoader.loadAll()
+
+    const bubbleStore = new BubbleStore({ maxConcurrent: 5 })
+    const ilog = new InteractionLogger(path.join(logsDir, 'interactions.jsonl'))
+    const inbox = new InboxWatcher()
+    const identity = new Identity(path.join(tmp, 'identity'))
+    const promptBuilder = new SystemPromptBuilder({ identity })
+    const tools = new ToolRegistry()
+    const dispatched: Array<Record<string, unknown>> = []
+    tools.register({
+      definition: {
+        name: 'communicate',
+        description: 'communicate',
+        parameters: { type: 'object', properties: {} },
+      },
+      async execute(args) {
+        dispatched.push(args)
+        return `dispatch:${String(args['participant_id'])}`
+      },
+    })
+    tools.register({
+      definition: {
+        name: 'bubble_done',
+        description: 'done',
+        parameters: { type: 'object', properties: { result: { type: 'string' } } },
+      },
+      async execute() {
+        return 'done'
+      },
+    })
+
+    // The mode bubble may address the opened service; the mainline answers
+    // with the wall text and never reaches the inherited communicate tool.
+    const wall = tr('subconscious.intercept_communicate')
+    let sawMainRefusal = false
+    let sawDispatch = false
+    const brain = new Brain('mock', 'm1')
+    let callIdx = 0
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        callIdx += 1
+        if (!req.tools?.some((t) => t.name === 'bubble_done')) return 'main reply'
+        const inMode = req.messages.some(
+          (m) => typeof m.content === 'string' && m.content.includes('Tuner '),
+        )
+        if (!inMode) return 'main ok'
+        sawMainRefusal ||= req.messages.some(
+          (m) => typeof m.content === 'string' && m.content.includes(wall),
+        )
+        sawDispatch ||= req.messages.some(
+          (m) => typeof m.content === 'string' && m.content.includes('dispatch:attention:control'),
+        )
+        if (callIdx === 1) {
+          return {
+            content: '',
+            toolCalls: [
+              {
+                id: 'c_main',
+                name: 'communicate',
+                arguments: { participant_id: 'main', message: 'may I?' },
+              },
+              {
+                id: 'c_attn',
+                name: 'communicate',
+                arguments: {
+                  participant_id: 'attention:control',
+                  extra: { action: 'inspect' },
+                },
+              },
+            ],
+            stopReason: 'tool_use',
+            model: 'm1',
+            provider: 'mock',
+            usage: { input_tokens: 10, output_tokens: 8 },
+            reasoningContent: null,
+          }
+        }
+        expect(sawMainRefusal).toBe(true)
+        expect(sawDispatch).toBe(true)
+        return {
+          content: '',
+          toolCalls: [{ id: 'c_done', name: 'bubble_done', arguments: { result: 'tuned' } }],
+          stopReason: 'tool_use',
+          model: 'm1',
+          provider: 'mock',
+          usage: { input_tokens: 10, output_tokens: 8 },
+          reasoningContent: null,
+        }
+      }),
+    )
+
+    const scheduler = new SubconsciousScheduler({
+      bubbleStore,
+      brain,
+      toolRegistry: tools,
+      promptBuilder,
+      inbox,
+      logsDir,
+      interactionLog: ilog,
+      modeLoader,
+    })
+    const mode = modeLoader.get('tuner')
+    expect(mode?.allow_communicate).toEqual(['attention:control'])
+    expect(await scheduler.spawn(mode!, [])).toBe(true)
+    const bubbleId = scheduler.getActiveByMode()['tuner']
+    expect(bubbleId).toBeTruthy()
+    await bubbleStore.get(bubbleId!)!.promise
+
+    expect(dispatched.map((d) => d['participant_id'])).toEqual(['attention:control'])
+    expect(sawMainRefusal).toBe(true)
+    expect(sawDispatch).toBe(true)
+  })
+
+  it('opens only the declared main target for a mode bubble and seals the rest', async () => {
+    const tmp = makeTempDir('subconscious-allow-main')
     const logsDir = path.join(tmp, 'logs')
     const modesDir = path.join(tmp, 'modes')
     mkdirSync(path.join(modesDir, 'relay'), { recursive: true })

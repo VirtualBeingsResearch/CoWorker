@@ -1,6 +1,8 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { Hono, type Context } from 'hono'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { cors } from 'hono/cors'
 import {
   MessagePayloadSchema,
@@ -21,8 +23,19 @@ import {
   type WeComChannelManager,
   type WeixinChannelManager,
 } from '@coworker/channels'
-import type { AgentRuntime, CommunicationTokenRegistry } from '@coworker/core'
+import type {
+  AgentRuntime,
+  AttentionControl,
+  AttentionMode,
+  AttentionRouter,
+  AttentionRuleInput,
+  CommunicationTokenRegistry,
+  MailboxStore,
+  ImRuntime,
+} from '@coworker/core'
 import {
+  isAttentionMode,
+  isAttentionRoute,
   type AlarmStore,
   type BubbleManager,
   getLogger,
@@ -36,6 +49,7 @@ import {
   readIdentityField,
   readIdentitySnapshot,
   type RelayClient,
+  getPublicUnreadSummaries,
   RuntimeEventCollector,
   type RuntimeConfig,
   type SpriteManager,
@@ -50,6 +64,7 @@ import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
+import { receiveImFrame } from './imRoutes.js'
 import type { AdminAuditStore } from './auditLog.js'
 import {
   listAllBackupEntries,
@@ -142,6 +157,9 @@ export interface ServerAppOptions {
   bubbles?: BubbleManager
   subconscious?: SubconsciousScheduler
   sprites?: SpriteManager
+  mailbox?: MailboxStore
+  attentionRouter?: AttentionRouter
+  attentionControl?: AttentionControl
   auditStore?: AdminAuditStore
   trafficStore?: ChannelTrafficStore
   interactionLogStore?: InteractionLogStore
@@ -163,6 +181,7 @@ export interface ServerAppOptions {
   tunnelManager?: TunnelManager
   getTunnelUrl?: () => string
   bootstrapReconnectProof?: string
+  im?: ImRuntime
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
@@ -216,6 +235,7 @@ async function readWebhookBody(
 }
 
 function setupRequestAllowed(method: string, pathname: string): boolean {
+  if (method === 'POST' && pathname === '/a2a') return true
   if (
     (method === 'GET' || method === 'HEAD') &&
     (pathname === '/admin' ||
@@ -321,6 +341,9 @@ export function createApp(options: ServerAppOptions): Hono {
           'Content-Type',
           'X-Coworker-Conversation-Id',
           'X-Coworker-Trigger-Token',
+          'X-IM-Node-Id',
+          'X-IM-Timestamp',
+          'X-IM-Signature',
         ],
       }),
     )
@@ -335,6 +358,18 @@ export function createApp(options: ServerAppOptions): Hono {
       return { ok: false, status: 503, detail: tr('api.auth.communication_token_unconfigured') }
     }
     return { ok: false, status: 401, detail: tr('api.auth.communication_token_invalid') }
+  }
+
+  /**
+   * Communication-token guard for the room/mailbox/attention routes that Relay
+   * is allowed to forward. The route policy and token policy intentionally
+   * mirror each other.
+   */
+  function communicationEndpointAuth(c: Context): Response | null {
+    if (!tokens.isExplicit && !isRelayRequest(c)) return null
+    const auth = requireCommunicationAuth(c.req.header('authorization'))
+    if (auth.ok) return null
+    return c.json({ detail: auth.detail }, auth.status)
   }
 
   function modelConfigPayload(): Record<string, unknown> {
@@ -376,6 +411,7 @@ export function createApp(options: ServerAppOptions): Hono {
       if (!authenticated) {
         return c.json({
           status: lifecycle,
+          node_id: options.im?.publicIdentity.node_id,
           is_running: s.is_running,
           is_sleeping: s.is_sleeping,
           setup_mode: s.setup_mode,
@@ -392,6 +428,7 @@ export function createApp(options: ServerAppOptions): Hono {
         provider: s.current_provider,
         model: s.current_model,
         cycle_count: s.cycle_count,
+        node_id: options.im?.publicIdentity.node_id,
         setup_mode: s.setup_mode,
         error_state: s.error_state ?? null,
         communication_token_configured: true,
@@ -412,6 +449,7 @@ export function createApp(options: ServerAppOptions): Hono {
       provider: s.current_provider,
       model: s.current_model,
       cycle_count: s.cycle_count,
+      node_id: options.im?.publicIdentity.node_id,
       setup_mode: s.setup_mode,
       error_state: s.error_state ?? null,
       ...(displayName ? { identity: { name: displayName } } : {}),
@@ -1252,6 +1290,605 @@ export function createApp(options: ServerAppOptions): Hono {
     )
   })
 
+  function tokensMatchConstantTime(supplied: string, expected: string): boolean {
+    const a = createHash('sha256').update(supplied, 'utf8').digest()
+    const b = createHash('sha256').update(expected, 'utf8').digest()
+    return timingSafeEqual(a, b)
+  }
+
+  /**
+   * Local administration guard for attention-control writes. The administrator
+   * token is the only credential; `DESKTOP_UPDATES__ADMIN_TOKEN` remains a
+   * legacy fallback for installations that predate `ADMIN__TOKEN`.
+   */
+  function requireAdminAuth(
+    authHeader: string | undefined,
+  ): { ok: true } | { ok: false; status: 401 | 403 | 503; detail: string } {
+    const candidates = [
+      options.adminToken ?? config.admin.token ?? process.env['ADMIN__TOKEN'] ?? '',
+      process.env['DESKTOP_UPDATES__ADMIN_TOKEN'] ?? '',
+    ]
+      .map((t) => t.trim())
+      .filter(Boolean)
+    if (candidates.length === 0) {
+      return { ok: false, status: 503, detail: tr('api.auth.admin_token_unconfigured') }
+    }
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return { ok: false, status: 401, detail: tr('api.auth.bearer_token_missing') }
+    }
+    const supplied = authHeader.slice('Bearer '.length)
+    if (!candidates.some((expected) => tokensMatchConstantTime(supplied, expected))) {
+      return { ok: false, status: 403, detail: tr('api.auth.bearer_token_invalid') }
+    }
+    return { ok: true }
+  }
+
+  const isValidAttentionOwner = (owner: string): boolean =>
+    owner === 'main' || /^sprite:[a-z0-9][a-z0-9_-]{0,47}$/.test(owner)
+
+  const attentionOwnerExists = (owner: string): boolean => {
+    try {
+      options.attentionControl?.inspectOwner(owner)
+      return Boolean(options.attentionControl)
+    } catch {
+      return false
+    }
+  }
+
+  const jsonObjectBody = async (c: Context): Promise<Record<string, unknown> | null> => {
+    const raw = await c.req.json().catch(() => null)
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : null
+  }
+
+  function mutationError(c: Context, err: unknown): Response {
+    return c.json({ detail: err instanceof Error ? err.message : String(err) }, 400)
+  }
+
+  app.get('/api/mailbox/unread', (c) => {
+    const auth = communicationEndpointAuth(c)
+    if (auth) return auth
+    if (!options.mailbox) return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    const owner = c.req.query('owner')?.trim() || 'main'
+    if (!isValidAttentionOwner(owner)) {
+      return c.json({ detail: tr('room.api.mailbox_owner_invalid') }, 400)
+    }
+    return c.json({
+      owner_id: owner,
+      channels: getPublicUnreadSummaries(options.mailbox, owner),
+    })
+  })
+
+  app.get('/api/attention/snapshot', (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      if (!options.attentionRouter) {
+        return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+      }
+      return c.json({
+        owners: options.attentionRouter
+          .listOwners()
+          .map((owner) => owner.scorer.inspect())
+          .sort((a, b) => a.owner_id.localeCompare(b.owner_id)),
+        generated_at: new Date().toISOString(),
+      })
+    }
+    return c.json({
+      owners: options.attentionControl.snapshot(),
+      generated_at: options.attentionControl.generatedAt(),
+    })
+  })
+
+  app.post('/api/admin/attention/:owner_id/lock', async (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    }
+    const owner = c.req.param('owner_id') ?? ''
+    if (!isValidAttentionOwner(owner) || !attentionOwnerExists(owner)) {
+      return c.json({ detail: tr('room.api.invalid_owner', { owner }) }, 404)
+    }
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const channel = typeof body['channel_key'] === 'string' ? body['channel_key'].trim() : ''
+    if (!channel) return c.json({ detail: tr('room.api.channel_required') }, 422)
+    const rawMode = body['mode']
+    if (rawMode !== undefined && rawMode !== null && !isAttentionMode(rawMode)) {
+      return c.json({ detail: tr('attention.control.mode_invalid') }, 422)
+    }
+    try {
+      const inspection = options.attentionControl.setL0Lock(
+        owner,
+        channel,
+        rawMode === undefined || rawMode === null ? null : (rawMode as AttentionMode),
+        typeof body['reason'] === 'string' ? body['reason'] : undefined,
+      )
+      return c.json(inspection)
+    } catch (err) {
+      return mutationError(c, err)
+    }
+  })
+
+  app.post('/api/admin/attention/:owner_id/policy', async (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    }
+    const owner = c.req.param('owner_id') ?? ''
+    if (!isValidAttentionOwner(owner) || !attentionOwnerExists(owner)) {
+      return c.json({ detail: tr('room.api.invalid_owner', { owner }) }, 404)
+    }
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    let changed = false
+    const patch: {
+      channel_key?: string
+      mode?: AttentionMode
+      active_focus?: string[]
+      rule?: AttentionRuleInput
+      remove_rule_id?: string
+    } = {}
+    if (body['channel_key'] !== undefined) {
+      if (typeof body['channel_key'] !== 'string' || !body['channel_key'].trim()) {
+        return c.json({ detail: tr('room.api.channel_required') }, 422)
+      }
+      patch.channel_key = body['channel_key'].trim()
+      changed = true
+    }
+    if (body['mode'] !== undefined) {
+      if (!isAttentionMode(body['mode'])) {
+        return c.json({ detail: tr('attention.control.mode_invalid') }, 422)
+      }
+      patch.mode = body['mode']
+      changed = true
+    }
+    if (body['active_focus'] !== undefined) {
+      if (
+        !Array.isArray(body['active_focus']) ||
+        body['active_focus'].some((item) => typeof item !== 'string')
+      ) {
+        return c.json({ detail: tr('attention.control.focus_invalid') }, 422)
+      }
+      patch.active_focus = (body['active_focus'] as string[]).map((item) => item.trim())
+      changed = true
+    }
+    if (body['rule'] !== undefined) {
+      const rawRule = body['rule']
+      if (!rawRule || typeof rawRule !== 'object' || Array.isArray(rawRule)) {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      const record = rawRule as Record<string, unknown>
+      if (
+        (record['kind'] !== 'keyword' &&
+          record['kind'] !== 'sender' &&
+          record['kind'] !== 'channel') ||
+        typeof record['pattern'] !== 'string' ||
+        !record['pattern'].trim()
+      ) {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      if (record['route'] !== undefined && !isAttentionRoute(record['route'])) {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      patch.rule = {
+        kind: record['kind'],
+        pattern: record['pattern'].trim(),
+        ...(typeof record['id'] === 'string' && record['id'].trim()
+          ? { id: record['id'].trim() }
+          : {}),
+        ...(record['delta'] !== undefined ? { delta: Number(record['delta']) } : {}),
+        ...(record['route'] !== undefined && isAttentionRoute(record['route'])
+          ? { route: record['route'] }
+          : {}),
+        ...(record['enabled'] === false ? { enabled: false } : {}),
+      }
+      changed = true
+    }
+    if (body['remove_rule_id'] !== undefined) {
+      if (typeof body['remove_rule_id'] !== 'string') {
+        return c.json({ detail: tr('attention.control.rule_invalid') }, 422)
+      }
+      patch.remove_rule_id = body['remove_rule_id'].trim()
+      changed = true
+    }
+    if (!changed) return c.json({ detail: tr('attention.control.set_nothing') }, 422)
+    try {
+      return c.json(options.attentionControl.updatePolicy(owner, patch))
+    } catch (err) {
+      return mutationError(c, err)
+    }
+  })
+
+  const adminImAuth = (c: Context): Response | null => {
+    const adminToken = options.adminToken ?? config.admin.token
+    if (!adminToken.trim()) return c.json({ detail: tr('api.auth.admin_token_unconfigured') }, 503)
+    const authorization = c.req.header('authorization')
+    if (!authorization?.startsWith('Bearer '))
+      return c.json({ detail: tr('api.auth.admin_token_missing') }, 401)
+    if (!tokensMatchConstantTime(authorization.slice('Bearer '.length), adminToken)) {
+      return c.json({ detail: tr('api.auth.admin_token_invalid') }, 403)
+    }
+    return null
+  }
+  const imUnavailable = (c: Context) =>
+    c.json({ error: { code: 'im_unavailable', message: tr('api.im.unavailable') } }, 503)
+  const imError = (c: Context, error: unknown) => {
+    const status =
+      typeof error === 'object' && error !== null && 'status' in error
+        ? Number((error as { status: unknown }).status)
+        : 400
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : 'invalid_request'
+    const codeStatus: Record<string, number> = {
+      not_room_member: 403,
+      unknown_target_actor: 404,
+      room_not_found: 404,
+      invite_not_found: 404,
+      invalid_quota: 422,
+      room_upload_limit_exceeded: 422,
+    }
+    const mappedStatus = codeStatus[code.toLowerCase()] ?? status
+    const responseStatus = mappedStatus >= 400 && mappedStatus <= 599 ? mappedStatus : 400
+    const message =
+      responseStatus === 403
+        ? tr('api.im.forbidden')
+        : responseStatus >= 500
+          ? tr('api.im.internal_error')
+          : tr('api.im.invalid_request')
+    return c.json({ error: { code, message } }, responseStatus as ContentfulStatusCode)
+  }
+  const imBody = async (c: Context) => jsonObjectBody(c)
+
+  const validImEndpoint = (value: string): boolean => {
+    try {
+      const url = new URL(value)
+      if (url.username || url.password || url.hash) return false
+      return (
+        url.protocol === 'https:' ||
+        (url.protocol === 'http:' &&
+          ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname.toLowerCase()))
+      )
+    } catch {
+      return false
+    }
+  }
+  const validImSettingsPatch = (body: Record<string, unknown>): boolean => {
+    const boolKeys = ['allow_auto_join_rooms', 'allow_relay', 'relay_locked']
+    if (boolKeys.some((key) => body[key] !== undefined && typeof body[key] !== 'boolean'))
+      return false
+    if (
+      body['max_auto_hops'] !== undefined &&
+      (!Number.isInteger(body['max_auto_hops']) ||
+        Number(body['max_auto_hops']) < 0 ||
+        Number(body['max_auto_hops']) > 1000)
+    )
+      return false
+    if (
+      body['wait_timeout_ms'] !== undefined &&
+      (typeof body['wait_timeout_ms'] !== 'number' ||
+        !Number.isFinite(body['wait_timeout_ms']) ||
+        Number(body['wait_timeout_ms']) < 0 ||
+        Number(body['wait_timeout_ms']) > 60_000)
+    )
+      return false
+    const sprites = body['exposed_sprites']
+    if (
+      sprites !== undefined &&
+      sprites !== 'all' &&
+      sprites !== 'none' &&
+      (!Array.isArray(sprites) || sprites.some((item) => typeof item !== 'string' || !item.trim()))
+    )
+      return false
+    const capabilities = body['capabilities']
+    if (capabilities !== undefined) {
+      if (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities))
+        return false
+      const record = capabilities as Record<string, unknown>
+      if (Object.keys(record).some((key) => !['participant', 'relay', 'host'].includes(key)))
+        return false
+      if (Object.values(record).some((value) => typeof value !== 'boolean')) return false
+    }
+    return true
+  }
+
+  app.get('/api/admin/im/node', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({
+      identity: options.im.publicIdentity,
+      name: options.im.name,
+      settings: options.im.settings(),
+      card: await options.im.card(),
+    })
+  })
+  app.get('/api/admin/im/pairing', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      return c.json({ pairing_code: await options.im.pairingCode(), card: await options.im.card() })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.patch('/api/admin/im/settings', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    if (!body)
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    const allowed = new Set([
+      'capabilities',
+      'exposed_sprites',
+      'allow_auto_join_rooms',
+      'allow_relay',
+      'relay_locked',
+      'max_auto_hops',
+      'wait_timeout_ms',
+    ])
+    if (Object.keys(body).some((key) => !allowed.has(key)) || !validImSettingsPatch(body))
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    try {
+      return c.json(await options.im.configure(body as Parameters<ImRuntime['configure']>[0]))
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  const redactPeerRelayToken = (peer: unknown): unknown => {
+    if (!peer || typeof peer !== 'object' || Array.isArray(peer)) return peer
+    const record = { ...(peer as Record<string, unknown>) }
+    const hadToken = typeof record['relay_token'] === 'string' && Boolean(record['relay_token'])
+    delete record['relay_token']
+    record['relay_token_configured'] =
+      typeof record['relay_token_configured'] === 'boolean'
+        ? record['relay_token_configured']
+        : hadToken
+    return record
+  }
+  app.get('/api/admin/im/peers', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({ peers: (await options.im.peers.list()).map(redactPeerRelayToken) })
+  })
+  app.post('/api/admin/im/peers', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    if (!body || typeof body['pairing_code'] !== 'string')
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    try {
+      return c.json({ peer: await options.im.peers.addCode(body['pairing_code']) }, 201)
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.patch('/api/admin/im/peers/:node_id', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    if (!body)
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    const patch: Record<string, unknown> = {}
+    for (const key of ['enabled', 'allow_relay']) {
+      if (body[key] !== undefined) {
+        if (typeof body[key] !== 'boolean')
+          return c.json(
+            { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+            400,
+          )
+        patch[key] = body[key]
+      }
+    }
+    for (const key of ['endpoint', 'via_node_id', 'relay_url']) {
+      if (body[key] !== undefined) {
+        if (typeof body[key] !== 'string' || !(body[key] as string).trim())
+          return c.json(
+            { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+            400,
+          )
+        if (
+          (key === 'endpoint' || key === 'relay_url') &&
+          !validImEndpoint((body[key] as string).trim())
+        )
+          return c.json(
+            { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+            400,
+          )
+        patch[key] = (body[key] as string).trim()
+      }
+    }
+    if (body['relay_token'] !== undefined) {
+      if (
+        body['relay_token'] !== null &&
+        (typeof body['relay_token'] !== 'string' || !body['relay_token'].trim())
+      )
+        return c.json(
+          { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+          400,
+        )
+      patch['relay_token'] =
+        body['relay_token'] === null ? null : (body['relay_token'] as string).trim()
+    }
+    try {
+      const peer = await options.im.peers.update(
+        c.req.param('node_id') ?? '',
+        patch as Parameters<ImRuntime['peers']['update']>[1],
+      )
+      return c.json(redactPeerRelayToken(peer))
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.delete('/api/admin/im/peers/:node_id', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      await options.im.peers.remove(c.req.param('node_id') ?? '')
+      return c.json({ deleted: true })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.get('/api/admin/im/rooms', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const rooms = await options.im.rooms.listHosted()
+    return c.json({
+      rooms: rooms.map((room) => ({
+        ...room,
+        attachment_bytes: options.im!.attachments.usageBytes(room.room_id),
+      })),
+    })
+  })
+  app.get('/api/admin/im/rooms/:room_id/audit', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const actor = c.req.query('actor')
+    if (!actor)
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    try {
+      return c.json(await options.im.rooms.audit(c.req.param('room_id') ?? '', actor))
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.patch('/api/admin/im/rooms/:room_id/quota', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    const bytes = body?.['quota_bytes']
+    if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0)
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    try {
+      return c.json(await options.im.rooms.setQuota(c.req.param('room_id') ?? '', bytes))
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.post('/api/admin/im/rooms/:room_id/retire', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      return c.json({ eviction_at: await options.im.rooms.retire(c.req.param('room_id') ?? '') })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.post('/api/admin/im/rooms/:room_id/purge', (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({
+      removed_chunks: options.im.attachments.purgeExpired(c.req.param('room_id') ?? ''),
+    })
+  })
+  app.get('/api/admin/im/relay', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({
+      health: await options.im.health(),
+      attachment_bytes: options.im.attachments.usageBytes(),
+    })
+  })
+  app.post('/api/admin/im/relay/flush', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      await options.im.flush()
+      return c.json({ flushed: true })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.post('/api/admin/im/relay/drop-expired-chat', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      await options.im.dropExpiredChat()
+      return c.json({ dropped: true })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.get('/api/admin/im/attention/:actor', (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    const actor = c.req.param('actor') ?? ''
+    if (!isValidAttentionOwner(actor) || !attentionOwnerExists(actor))
+      return c.json({ error: { code: 'not_found', message: tr('api.im.invalid_request') } }, 404)
+    if (!options.im || !options.attentionControl) return imUnavailable(c)
+    return c.json({
+      policy: options.attentionControl.inspectOwner(actor),
+      rooms: options.im.rooms.list(actor),
+    })
+  })
+  app.get('/api/admin/im/attention/:actor/invites', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({ invites: await options.im.rooms.listInvites(c.req.param('actor') ?? '') })
+  })
+
+  app.post('/api/admin/attention/:owner_id/rollback', async (c) => {
+    const auth = requireAdminAuth(c.req.header('authorization'))
+    if (!auth.ok) return c.json({ detail: auth.detail }, auth.status)
+    if (!options.attentionControl) {
+      return c.json({ detail: tr('room.api.attention_unavailable') }, 503)
+    }
+    const owner = c.req.param('owner_id') ?? ''
+    if (!isValidAttentionOwner(owner) || !attentionOwnerExists(owner)) {
+      return c.json({ detail: tr('room.api.invalid_owner', { owner }) }, 404)
+    }
+    const body = await jsonObjectBody(c)
+    if (!body) return c.json({ detail: tr('room.api.invalid_body') }, 422)
+    const version = Number(body['version'])
+    if (!Number.isFinite(version) || !Number.isInteger(version) || version < 1) {
+      return c.json({ detail: tr('room.api.version_required') }, 422)
+    }
+    try {
+      return c.json(options.attentionControl.adminRollback(owner, version))
+    } catch (err) {
+      return mutationError(c, err)
+    }
+  })
+
   app.post('/api/communicate/register', async (c) => {
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     const kind = typeof body?.['kind'] === 'string' ? body['kind'] : ''
@@ -1368,6 +2005,8 @@ export function createApp(options: ServerAppOptions): Hono {
 
   app.post('/api/triggers/webhook/:token', handleWebhook)
   app.post('/api/triggers/webhook', handleWebhook)
+
+  app.post('/a2a', (c) => receiveImFrame(c, options.im))
 
   app.route(
     '/v1',

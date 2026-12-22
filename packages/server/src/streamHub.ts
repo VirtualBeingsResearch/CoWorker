@@ -33,6 +33,21 @@ import type {
 
 const log = getLogger('server.streamHub')
 
+export function attentionUpdateMetadata(inspection: {
+  owner_id: string
+  version: number
+  updated_at: string
+}): { type: 'attention.updated'; data: { owner_id: string; version: number; updated_at: string } } {
+  return {
+    type: 'attention.updated',
+    data: {
+      owner_id: inspection.owner_id,
+      version: inspection.version,
+      updated_at: inspection.updated_at,
+    },
+  }
+}
+
 const DUPLICATE_CLOSE_CODE = 1008
 const ACCESS_DENIED_CLOSE_CODE = 1008
 const MAX_STREAM_ATTACHMENT_COUNT = 5
@@ -675,6 +690,23 @@ export class StreamHub {
       const cur = this.activity.get(participantId) ?? { sent: null, received: null }
       cur.sent = now
       this.activity.set(participantId, cur)
+    }
+    return delivered
+  }
+
+  /**
+   * Sends a control-plane event (room message, cursor, attention policy change)
+   * to every currently connected DSH/Desktop/Stream client. Ordinary chat
+   * replies keep using `send` for one participant.
+   */
+  broadcast(payload: Omit<StreamOutboundPayload, 'participant_id' | 'timestamp'>): number {
+    let delivered = 0
+    for (const participantId of this.connectedParticipants()) {
+      try {
+        if (this.send(participantId, payload)) delivered += 1
+      } catch (err) {
+        log.warn(`Broadcast to ${participantId} failed:`, err)
+      }
     }
     return delivered
   }

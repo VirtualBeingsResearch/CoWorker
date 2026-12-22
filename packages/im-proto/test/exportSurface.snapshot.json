@@ -1,0 +1,1778 @@
+{
+  "format": 1,
+  "baseline": "76ba52ae pre-split (Phase 4d)",
+  "runtimeExports": {
+    ".": [
+      "ATTACHMENT_CHUNK_BYTES",
+      "ENCRYPTION_CIPHER",
+      "ENCRYPTION_KEY_BINDING_DOMAIN",
+      "EVENT_ID_PATTERN",
+      "EVENT_ID_PREFIX",
+      "IM_A2A_PEER_EXTENSION_URI",
+      "IM_A2A_PROTOCOL_VERSION",
+      "IM_NODE_ID_PATTERN",
+      "IM_NODE_ID_PREFIX",
+      "IM_PAIRING_BUNDLE_PREFIX",
+      "IM_ROOM_DM_EXTENSION_URI",
+      "ImNode",
+      "MemoryJsonKeyValueStore",
+      "MemoryStorage",
+      "PEER_ENVELOPE_DOMAIN",
+      "PEER_EVENT_TYPES",
+      "PEER_HOP_DOMAIN",
+      "SQLiteStorage",
+      "SqliteStorage",
+      "assertValidNodeCapabilities",
+      "buildImA2aAgentCard",
+      "buildImAddress",
+      "canonicalJson",
+      "createEventId",
+      "createImNode",
+      "createImNodeIdentity",
+      "createPeerEventId",
+      "createPeerRelayFrame",
+      "decodeImPairingBundle",
+      "decodePairingBundle",
+      "decryptAttachmentChunks",
+      "decryptEnvelopeForRecipient",
+      "decryptForRecipient",
+      "deriveIdentityExportKey",
+      "deriveImNodeId",
+      "deriveNodeId",
+      "encodeImPairingBundle",
+      "encodePairingBundle",
+      "encryptAttachmentChunks",
+      "encryptEnvelopeForRecipients",
+      "encryptForRecipients",
+      "exportEncryptedIdentity",
+      "extractImA2aPeerExtension",
+      "formatImAddress",
+      "getEncryptionKeyBindingMessage",
+      "getEnvelopeEncryptionContext",
+      "getHopRequestSigningText",
+      "importEncryptedIdentity",
+      "isEncryptedAttachment",
+      "isEncryptedAttachmentTransfer",
+      "isEncryptedPayload",
+      "isImAddress",
+      "isImNodeIdentityPublic",
+      "isNodeCapabilities",
+      "isPeerEnvelope",
+      "isPeerHostEvictionNotice",
+      "isPeerRelayFrame",
+      "isSignedEnvelope",
+      "isSignedInviteTicket",
+      "parseImAddress",
+      "parseImUri",
+      "publicImIdentity",
+      "signEnvelope",
+      "signHop",
+      "signHopRequest",
+      "signInviteTicket",
+      "signPeerEnvelope",
+      "signPeerHopRequest",
+      "stripRecipients",
+      "stripRecipientsForBranch",
+      "validateImNodeIdentityPublic",
+      "validateNodeCapabilities",
+      "validatePeerEnvelope",
+      "validatePeerEnvelopeDraft",
+      "validatePeerRelayFrame",
+      "validatePrivateIdentity",
+      "verifyEnvelope",
+      "verifyHop",
+      "verifyHopChain",
+      "verifyHopRequestSignature",
+      "verifyInviteTicket",
+      "verifyPeerEnvelope",
+      "verifyPeerHopRequest"
+    ],
+    "./wire": [
+      "ATTACHMENT_CHUNK_BYTES",
+      "ENCRYPTION_CIPHER",
+      "ENCRYPTION_KEY_BINDING_DOMAIN",
+      "EVENT_ID_PATTERN",
+      "EVENT_ID_PREFIX",
+      "IM_A2A_PEER_EXTENSION_URI",
+      "IM_A2A_PROTOCOL_VERSION",
+      "IM_NODE_ID_PATTERN",
+      "IM_NODE_ID_PREFIX",
+      "IM_PAIRING_BUNDLE_PREFIX",
+      "IM_ROOM_DM_EXTENSION_URI",
+      "PEER_ENVELOPE_DOMAIN",
+      "PEER_EVENT_TYPES",
+      "PEER_HOP_DOMAIN",
+      "buildImA2aAgentCard",
+      "buildImAddress",
+      "canonicalJson",
+      "createEventId",
+      "createImNodeIdentity",
+      "createPeerEventId",
+      "createPeerRelayFrame",
+      "decodeImPairingBundle",
+      "decodePairingBundle",
+      "decryptAttachmentChunks",
+      "decryptEnvelopeForRecipient",
+      "decryptForRecipient",
+      "deriveIdentityExportKey",
+      "deriveImNodeId",
+      "deriveNodeId",
+      "encodeImPairingBundle",
+      "encodePairingBundle",
+      "encryptAttachmentChunks",
+      "encryptEnvelopeForRecipients",
+      "encryptForRecipients",
+      "exportEncryptedIdentity",
+      "extractImA2aPeerExtension",
+      "formatImAddress",
+      "getEncryptionKeyBindingMessage",
+      "getEnvelopeEncryptionContext",
+      "getHopRequestSigningText",
+      "importEncryptedIdentity",
+      "isEncryptedAttachment",
+      "isEncryptedAttachmentTransfer",
+      "isEncryptedPayload",
+      "isImAddress",
+      "isImNodeIdentityPublic",
+      "isNodeCapabilities",
+      "isPeerEnvelope",
+      "isPeerHostEvictionNotice",
+      "isPeerRelayFrame",
+      "isSignedEnvelope",
+      "isSignedInviteTicket",
+      "parseImAddress",
+      "parseImUri",
+      "publicImIdentity",
+      "signEnvelope",
+      "signHop",
+      "signHopRequest",
+      "signInviteTicket",
+      "signPeerEnvelope",
+      "signPeerHopRequest",
+      "stripRecipients",
+      "stripRecipientsForBranch",
+      "validateImNodeIdentityPublic",
+      "validatePeerEnvelope",
+      "validatePeerEnvelopeDraft",
+      "validatePeerRelayFrame",
+      "validatePrivateIdentity",
+      "verifyEnvelope",
+      "verifyHop",
+      "verifyHopChain",
+      "verifyHopRequestSignature",
+      "verifyInviteTicket",
+      "verifyPeerEnvelope",
+      "verifyPeerHopRequest"
+    ],
+    "./node": [
+      "IM_ATTACHMENT_CHUNK_BYTES",
+      "ImAttachmentService",
+      "ImNode",
+      "RoomDmService",
+      "RoomError",
+      "RoomService",
+      "assertValidNodeCapabilities",
+      "createImNode",
+      "isImAttachmentManifest",
+      "memberId",
+      "roomActions",
+      "roomAllowsMultiHop",
+      "roomRelayScope",
+      "roomRelayScopeFromFrame",
+      "validateNodeCapabilities"
+    ],
+    "./storage": ["MemoryJsonKeyValueStore", "MemoryStorage", "SQLiteStorage", "SqliteStorage"],
+    "./storage-memory": ["MemoryJsonKeyValueStore", "MemoryStorage"],
+    "./storage-sqlite": ["SQLiteStorage", "SqliteStorage"]
+  },
+  "declarationSurface": {
+    ".": [
+      {
+        "name": "A2aAgentCard",
+        "kind": "interface"
+      },
+      {
+        "name": "A2aAgentCardExtension",
+        "kind": "interface"
+      },
+      {
+        "name": "ATTACHMENT_CHUNK_BYTES",
+        "kind": "const"
+      },
+      {
+        "name": "CreateImNodeIdentityOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "CreatePeerRelayFrameOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "CreateRoomInput",
+        "kind": "interface"
+      },
+      {
+        "name": "DecodedPairingBundle",
+        "kind": "interface"
+      },
+      {
+        "name": "ENCRYPTION_CIPHER",
+        "kind": "const"
+      },
+      {
+        "name": "ENCRYPTION_KEY_BINDING_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "EVENT_ID_PATTERN",
+        "kind": "const"
+      },
+      {
+        "name": "EVENT_ID_PREFIX",
+        "kind": "const"
+      },
+      {
+        "name": "EncryptAttachmentChunksOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedAttachment",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedAttachmentChunk",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedAttachmentTransfer",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedAttachmentTransferChunk",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedIdentityBundle",
+        "kind": "type"
+      },
+      {
+        "name": "EncryptedPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedRecipientKey",
+        "kind": "interface"
+      },
+      {
+        "name": "EnvelopeEncryptionContext",
+        "kind": "interface"
+      },
+      {
+        "name": "IM_A2A_PEER_EXTENSION_URI",
+        "kind": "const"
+      },
+      {
+        "name": "IM_A2A_PROTOCOL_VERSION",
+        "kind": "const"
+      },
+      {
+        "name": "IM_NODE_ID_PATTERN",
+        "kind": "const"
+      },
+      {
+        "name": "IM_NODE_ID_PREFIX",
+        "kind": "const"
+      },
+      {
+        "name": "IM_PAIRING_BUNDLE_PREFIX",
+        "kind": "const"
+      },
+      {
+        "name": "IM_ROOM_DM_EXTENSION_URI",
+        "kind": "const"
+      },
+      {
+        "name": "ImA2aPeerExtensionParams",
+        "kind": "type"
+      },
+      {
+        "name": "ImAddress",
+        "kind": "type"
+      },
+      {
+        "name": "ImNode",
+        "kind": "class"
+      },
+      {
+        "name": "ImNodeIdentity",
+        "kind": "interface"
+      },
+      {
+        "name": "ImNodeIdentityPublic",
+        "kind": "interface"
+      },
+      {
+        "name": "ImNodeOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "ImRoom",
+        "kind": "interface"
+      },
+      {
+        "name": "InviteAuthenticator",
+        "kind": "interface"
+      },
+      {
+        "name": "InviteRoomInput",
+        "kind": "interface"
+      },
+      {
+        "name": "InviteTicketDraft",
+        "kind": "interface"
+      },
+      {
+        "name": "InviteVerificationContext",
+        "kind": "interface"
+      },
+      {
+        "name": "JsonKeyValueStore",
+        "kind": "interface"
+      },
+      {
+        "name": "JsonObject",
+        "kind": "interface"
+      },
+      {
+        "name": "JsonPrimitive",
+        "kind": "type"
+      },
+      {
+        "name": "JsonValue",
+        "kind": "type"
+      },
+      {
+        "name": "MemoryJsonKeyValueStore",
+        "kind": "class"
+      },
+      {
+        "name": "MemoryStorage",
+        "kind": "class"
+      },
+      {
+        "name": "NodeCapabilities",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeCapabilitiesDeclaration",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeEncryptedPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeEvent",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeEventBus",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeImNodeIdentityPublic",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeMembership",
+        "kind": "interface"
+      },
+      {
+        "name": "NodePeerRelayFrame",
+        "kind": "interface"
+      },
+      {
+        "name": "NodePolicy",
+        "kind": "interface"
+      },
+      {
+        "name": "NodePolicyContext",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeRelayPriority",
+        "kind": "type"
+      },
+      {
+        "name": "NodeRequest",
+        "kind": "type"
+      },
+      {
+        "name": "NodeResponse",
+        "kind": "type"
+      },
+      {
+        "name": "NodeSignedInviteTicket",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeTransport",
+        "kind": "interface"
+      },
+      {
+        "name": "OutboxRecord",
+        "kind": "interface"
+      },
+      {
+        "name": "OutboxTtlPolicy",
+        "kind": "interface"
+      },
+      {
+        "name": "PEER_ENVELOPE_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PEER_EVENT_TYPES",
+        "kind": "const"
+      },
+      {
+        "name": "PEER_HOP_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PeerBlobChunkPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerBlobRequestPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerDmPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerEnvelope",
+        "kind": "type"
+      },
+      {
+        "name": "PeerEnvelopeDraft",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerEventPayloadMap",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerEventType",
+        "kind": "type"
+      },
+      {
+        "name": "PeerHostEvictionNotice",
+        "kind": "type"
+      },
+      {
+        "name": "PeerRelayFrame",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRelayRouteStatusPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomActionAckPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomActionPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomDmPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomEventPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomInviteConfirmedPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomInviteDeliveryPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomInviteResponsePayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomMessagePayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomPingPayload",
+        "kind": "type"
+      },
+      {
+        "name": "PeerRoomPostAckPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomPostPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomReadCursorPayload",
+        "kind": "type"
+      },
+      {
+        "name": "PeerRoomSyncCursor",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomSyncRequestPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomSyncResponsePayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomTypingPayload",
+        "kind": "type"
+      },
+      {
+        "name": "PeerSpaceViewPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerVoicePresencePayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerVoiceSignalPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PendingJoin",
+        "kind": "interface"
+      },
+      {
+        "name": "PendingJoinResult",
+        "kind": "interface"
+      },
+      {
+        "name": "ReceiveFrameResult",
+        "kind": "type"
+      },
+      {
+        "name": "RelayFrameDraft",
+        "kind": "type"
+      },
+      {
+        "name": "RelayPriority",
+        "kind": "type"
+      },
+      {
+        "name": "RoomGovernance",
+        "kind": "type"
+      },
+      {
+        "name": "RoomMember",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomMemberStatus",
+        "kind": "type"
+      },
+      {
+        "name": "RoomType",
+        "kind": "type"
+      },
+      {
+        "name": "SQLiteStorage",
+        "kind": "class"
+      },
+      {
+        "name": "SendDirectMessageInput",
+        "kind": "interface"
+      },
+      {
+        "name": "SendResult",
+        "kind": "interface"
+      },
+      {
+        "name": "SendRoomAttachmentInput",
+        "kind": "interface"
+      },
+      {
+        "name": "SignedEnvelope",
+        "kind": "interface"
+      },
+      {
+        "name": "SignedHop",
+        "kind": "interface"
+      },
+      {
+        "name": "SignedInviteTicket",
+        "kind": "interface"
+      },
+      {
+        "name": "SignedPeerEnvelope",
+        "kind": "type"
+      },
+      {
+        "name": "SpacePolicyRemoval",
+        "kind": "interface"
+      },
+      {
+        "name": "SqliteStorage",
+        "kind": "class"
+      },
+      {
+        "name": "StorageEntry",
+        "kind": "interface"
+      },
+      {
+        "name": "VerifyEnvelopeOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "WrappedDekRecipient",
+        "kind": "interface"
+      },
+      {
+        "name": "assertValidNodeCapabilities",
+        "kind": "function"
+      },
+      {
+        "name": "buildImA2aAgentCard",
+        "kind": "function"
+      },
+      {
+        "name": "buildImAddress",
+        "kind": "const"
+      },
+      {
+        "name": "canonicalJson",
+        "kind": "function"
+      },
+      {
+        "name": "createEventId",
+        "kind": "const"
+      },
+      {
+        "name": "createImNode",
+        "kind": "function"
+      },
+      {
+        "name": "createImNodeIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "createPeerEventId",
+        "kind": "function"
+      },
+      {
+        "name": "createPeerRelayFrame",
+        "kind": "function"
+      },
+      {
+        "name": "decodeImPairingBundle",
+        "kind": "const"
+      },
+      {
+        "name": "decodePairingBundle",
+        "kind": "function"
+      },
+      {
+        "name": "decryptAttachmentChunks",
+        "kind": "function"
+      },
+      {
+        "name": "decryptEnvelopeForRecipient",
+        "kind": "function"
+      },
+      {
+        "name": "decryptForRecipient",
+        "kind": "const"
+      },
+      {
+        "name": "deriveIdentityExportKey",
+        "kind": "function"
+      },
+      {
+        "name": "deriveImNodeId",
+        "kind": "function"
+      },
+      {
+        "name": "deriveNodeId",
+        "kind": "const"
+      },
+      {
+        "name": "encodeImPairingBundle",
+        "kind": "const"
+      },
+      {
+        "name": "encodePairingBundle",
+        "kind": "function"
+      },
+      {
+        "name": "encryptAttachmentChunks",
+        "kind": "function"
+      },
+      {
+        "name": "encryptEnvelopeForRecipients",
+        "kind": "function"
+      },
+      {
+        "name": "encryptForRecipients",
+        "kind": "const"
+      },
+      {
+        "name": "exportEncryptedIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "extractImA2aPeerExtension",
+        "kind": "function"
+      },
+      {
+        "name": "formatImAddress",
+        "kind": "function"
+      },
+      {
+        "name": "getEncryptionKeyBindingMessage",
+        "kind": "function"
+      },
+      {
+        "name": "getEnvelopeEncryptionContext",
+        "kind": "function"
+      },
+      {
+        "name": "getHopRequestSigningText",
+        "kind": "function"
+      },
+      {
+        "name": "importEncryptedIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "isEncryptedAttachment",
+        "kind": "function"
+      },
+      {
+        "name": "isEncryptedAttachmentTransfer",
+        "kind": "function"
+      },
+      {
+        "name": "isEncryptedPayload",
+        "kind": "function"
+      },
+      {
+        "name": "isImAddress",
+        "kind": "function"
+      },
+      {
+        "name": "isImNodeIdentityPublic",
+        "kind": "function"
+      },
+      {
+        "name": "isNodeCapabilities",
+        "kind": "function"
+      },
+      {
+        "name": "isPeerEnvelope",
+        "kind": "function"
+      },
+      {
+        "name": "isPeerHostEvictionNotice",
+        "kind": "function"
+      },
+      {
+        "name": "isPeerRelayFrame",
+        "kind": "function"
+      },
+      {
+        "name": "isSignedEnvelope",
+        "kind": "const"
+      },
+      {
+        "name": "isSignedInviteTicket",
+        "kind": "function"
+      },
+      {
+        "name": "parseImAddress",
+        "kind": "function"
+      },
+      {
+        "name": "parseImUri",
+        "kind": "const"
+      },
+      {
+        "name": "publicImIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "signEnvelope",
+        "kind": "function"
+      },
+      {
+        "name": "signHop",
+        "kind": "function"
+      },
+      {
+        "name": "signHopRequest",
+        "kind": "function"
+      },
+      {
+        "name": "signInviteTicket",
+        "kind": "function"
+      },
+      {
+        "name": "signPeerEnvelope",
+        "kind": "const"
+      },
+      {
+        "name": "signPeerHopRequest",
+        "kind": "const"
+      },
+      {
+        "name": "stripRecipients",
+        "kind": "const"
+      },
+      {
+        "name": "stripRecipientsForBranch",
+        "kind": "function"
+      },
+      {
+        "name": "validateImNodeIdentityPublic",
+        "kind": "function"
+      },
+      {
+        "name": "validateNodeCapabilities",
+        "kind": "function"
+      },
+      {
+        "name": "validatePeerEnvelope",
+        "kind": "function"
+      },
+      {
+        "name": "validatePeerEnvelopeDraft",
+        "kind": "function"
+      },
+      {
+        "name": "validatePeerRelayFrame",
+        "kind": "function"
+      },
+      {
+        "name": "validatePrivateIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "verifyEnvelope",
+        "kind": "function"
+      },
+      {
+        "name": "verifyHop",
+        "kind": "function"
+      },
+      {
+        "name": "verifyHopChain",
+        "kind": "function"
+      },
+      {
+        "name": "verifyHopRequestSignature",
+        "kind": "function"
+      },
+      {
+        "name": "verifyInviteTicket",
+        "kind": "function"
+      },
+      {
+        "name": "verifyPeerEnvelope",
+        "kind": "const"
+      },
+      {
+        "name": "verifyPeerHopRequest",
+        "kind": "const"
+      }
+    ],
+    "./wire": [
+      {
+        "name": "A2aAgentCard",
+        "kind": "interface"
+      },
+      {
+        "name": "A2aAgentCardExtension",
+        "kind": "interface"
+      },
+      {
+        "name": "ATTACHMENT_CHUNK_BYTES",
+        "kind": "const"
+      },
+      {
+        "name": "CreateImNodeIdentityOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "CreatePeerRelayFrameOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "DecodedPairingBundle",
+        "kind": "interface"
+      },
+      {
+        "name": "ENCRYPTION_CIPHER",
+        "kind": "const"
+      },
+      {
+        "name": "ENCRYPTION_KEY_BINDING_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "EVENT_ID_PATTERN",
+        "kind": "const"
+      },
+      {
+        "name": "EVENT_ID_PREFIX",
+        "kind": "const"
+      },
+      {
+        "name": "EncryptAttachmentChunksOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedAttachment",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedAttachmentChunk",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedAttachmentTransfer",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedAttachmentTransferChunk",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedIdentityBundle",
+        "kind": "type"
+      },
+      {
+        "name": "EncryptedPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedRecipientKey",
+        "kind": "interface"
+      },
+      {
+        "name": "EnvelopeEncryptionContext",
+        "kind": "interface"
+      },
+      {
+        "name": "IM_A2A_PEER_EXTENSION_URI",
+        "kind": "const"
+      },
+      {
+        "name": "IM_A2A_PROTOCOL_VERSION",
+        "kind": "const"
+      },
+      {
+        "name": "IM_NODE_ID_PATTERN",
+        "kind": "const"
+      },
+      {
+        "name": "IM_NODE_ID_PREFIX",
+        "kind": "const"
+      },
+      {
+        "name": "IM_PAIRING_BUNDLE_PREFIX",
+        "kind": "const"
+      },
+      {
+        "name": "IM_ROOM_DM_EXTENSION_URI",
+        "kind": "const"
+      },
+      {
+        "name": "ImA2aPeerExtensionParams",
+        "kind": "type"
+      },
+      {
+        "name": "ImAddress",
+        "kind": "type"
+      },
+      {
+        "name": "ImNodeIdentity",
+        "kind": "interface"
+      },
+      {
+        "name": "ImNodeIdentityPublic",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeCapabilities",
+        "kind": "interface"
+      },
+      {
+        "name": "PEER_ENVELOPE_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PEER_EVENT_TYPES",
+        "kind": "const"
+      },
+      {
+        "name": "PEER_HOP_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PeerBlobChunkPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerBlobRequestPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerDmPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerEnvelope",
+        "kind": "type"
+      },
+      {
+        "name": "PeerEnvelopeDraft",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerEventPayloadMap",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerEventType",
+        "kind": "type"
+      },
+      {
+        "name": "PeerHostEvictionNotice",
+        "kind": "type"
+      },
+      {
+        "name": "PeerRelayFrame",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRelayRouteStatusPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomActionAckPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomActionPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomDmPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomEventPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomInviteConfirmedPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomInviteDeliveryPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomInviteResponsePayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomMessagePayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomPingPayload",
+        "kind": "type"
+      },
+      {
+        "name": "PeerRoomPostAckPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomPostPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomReadCursorPayload",
+        "kind": "type"
+      },
+      {
+        "name": "PeerRoomSyncCursor",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomSyncRequestPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomSyncResponsePayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRoomTypingPayload",
+        "kind": "type"
+      },
+      {
+        "name": "PeerSpaceViewPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerVoicePresencePayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerVoiceSignalPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "RelayPriority",
+        "kind": "type"
+      },
+      {
+        "name": "SignedEnvelope",
+        "kind": "interface"
+      },
+      {
+        "name": "SignedHop",
+        "kind": "interface"
+      },
+      {
+        "name": "SignedInviteTicket",
+        "kind": "interface"
+      },
+      {
+        "name": "SignedPeerEnvelope",
+        "kind": "type"
+      },
+      {
+        "name": "SpacePolicyRemoval",
+        "kind": "interface"
+      },
+      {
+        "name": "VerifyEnvelopeOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "buildImA2aAgentCard",
+        "kind": "function"
+      },
+      {
+        "name": "buildImAddress",
+        "kind": "const"
+      },
+      {
+        "name": "canonicalJson",
+        "kind": "function"
+      },
+      {
+        "name": "createEventId",
+        "kind": "const"
+      },
+      {
+        "name": "createImNodeIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "createPeerEventId",
+        "kind": "function"
+      },
+      {
+        "name": "createPeerRelayFrame",
+        "kind": "function"
+      },
+      {
+        "name": "decodeImPairingBundle",
+        "kind": "const"
+      },
+      {
+        "name": "decodePairingBundle",
+        "kind": "function"
+      },
+      {
+        "name": "decryptAttachmentChunks",
+        "kind": "function"
+      },
+      {
+        "name": "decryptEnvelopeForRecipient",
+        "kind": "function"
+      },
+      {
+        "name": "decryptForRecipient",
+        "kind": "const"
+      },
+      {
+        "name": "deriveIdentityExportKey",
+        "kind": "function"
+      },
+      {
+        "name": "deriveImNodeId",
+        "kind": "function"
+      },
+      {
+        "name": "deriveNodeId",
+        "kind": "const"
+      },
+      {
+        "name": "encodeImPairingBundle",
+        "kind": "const"
+      },
+      {
+        "name": "encodePairingBundle",
+        "kind": "function"
+      },
+      {
+        "name": "encryptAttachmentChunks",
+        "kind": "function"
+      },
+      {
+        "name": "encryptEnvelopeForRecipients",
+        "kind": "function"
+      },
+      {
+        "name": "encryptForRecipients",
+        "kind": "const"
+      },
+      {
+        "name": "exportEncryptedIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "extractImA2aPeerExtension",
+        "kind": "function"
+      },
+      {
+        "name": "formatImAddress",
+        "kind": "function"
+      },
+      {
+        "name": "getEncryptionKeyBindingMessage",
+        "kind": "function"
+      },
+      {
+        "name": "getEnvelopeEncryptionContext",
+        "kind": "function"
+      },
+      {
+        "name": "getHopRequestSigningText",
+        "kind": "function"
+      },
+      {
+        "name": "importEncryptedIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "isEncryptedAttachment",
+        "kind": "function"
+      },
+      {
+        "name": "isEncryptedAttachmentTransfer",
+        "kind": "function"
+      },
+      {
+        "name": "isEncryptedPayload",
+        "kind": "function"
+      },
+      {
+        "name": "isImAddress",
+        "kind": "function"
+      },
+      {
+        "name": "isImNodeIdentityPublic",
+        "kind": "function"
+      },
+      {
+        "name": "isNodeCapabilities",
+        "kind": "function"
+      },
+      {
+        "name": "isPeerEnvelope",
+        "kind": "function"
+      },
+      {
+        "name": "isPeerHostEvictionNotice",
+        "kind": "function"
+      },
+      {
+        "name": "isPeerRelayFrame",
+        "kind": "function"
+      },
+      {
+        "name": "isSignedEnvelope",
+        "kind": "const"
+      },
+      {
+        "name": "isSignedInviteTicket",
+        "kind": "function"
+      },
+      {
+        "name": "parseImAddress",
+        "kind": "function"
+      },
+      {
+        "name": "parseImUri",
+        "kind": "const"
+      },
+      {
+        "name": "publicImIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "signEnvelope",
+        "kind": "function"
+      },
+      {
+        "name": "signHop",
+        "kind": "function"
+      },
+      {
+        "name": "signHopRequest",
+        "kind": "function"
+      },
+      {
+        "name": "signInviteTicket",
+        "kind": "function"
+      },
+      {
+        "name": "signPeerEnvelope",
+        "kind": "const"
+      },
+      {
+        "name": "signPeerHopRequest",
+        "kind": "const"
+      },
+      {
+        "name": "stripRecipients",
+        "kind": "const"
+      },
+      {
+        "name": "stripRecipientsForBranch",
+        "kind": "function"
+      },
+      {
+        "name": "validateImNodeIdentityPublic",
+        "kind": "function"
+      },
+      {
+        "name": "validatePeerEnvelope",
+        "kind": "function"
+      },
+      {
+        "name": "validatePeerEnvelopeDraft",
+        "kind": "function"
+      },
+      {
+        "name": "validatePeerRelayFrame",
+        "kind": "function"
+      },
+      {
+        "name": "validatePrivateIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "verifyEnvelope",
+        "kind": "function"
+      },
+      {
+        "name": "verifyHop",
+        "kind": "function"
+      },
+      {
+        "name": "verifyHopChain",
+        "kind": "function"
+      },
+      {
+        "name": "verifyHopRequestSignature",
+        "kind": "function"
+      },
+      {
+        "name": "verifyInviteTicket",
+        "kind": "function"
+      },
+      {
+        "name": "verifyPeerEnvelope",
+        "kind": "const"
+      },
+      {
+        "name": "verifyPeerHopRequest",
+        "kind": "const"
+      }
+    ],
+    "./node": [
+      {
+        "name": "ActorMember",
+        "kind": "interface"
+      },
+      {
+        "name": "CreateActorRoom",
+        "kind": "interface"
+      },
+      {
+        "name": "CreateRoomInput",
+        "kind": "interface"
+      },
+      {
+        "name": "EncryptedPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "IM_ATTACHMENT_CHUNK_BYTES",
+        "kind": "const"
+      },
+      {
+        "name": "ImAttachmentChunkDescriptor",
+        "kind": "interface"
+      },
+      {
+        "name": "ImAttachmentManifest",
+        "kind": "interface"
+      },
+      {
+        "name": "ImAttachmentPrepareOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "ImAttachmentService",
+        "kind": "class"
+      },
+      {
+        "name": "ImAttachmentServiceOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "ImNode",
+        "kind": "class"
+      },
+      {
+        "name": "ImNodeIdentityPublic",
+        "kind": "interface"
+      },
+      {
+        "name": "ImNodeOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "ImRoom",
+        "kind": "interface"
+      },
+      {
+        "name": "InviteAuthenticator",
+        "kind": "interface"
+      },
+      {
+        "name": "InviteRoomInput",
+        "kind": "interface"
+      },
+      {
+        "name": "InviteTicketDraft",
+        "kind": "interface"
+      },
+      {
+        "name": "InviteVerificationContext",
+        "kind": "interface"
+      },
+      {
+        "name": "MemberRole",
+        "kind": "type"
+      },
+      {
+        "name": "NodeCapabilities",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeEvent",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeEventBus",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeMembership",
+        "kind": "interface"
+      },
+      {
+        "name": "NodePolicy",
+        "kind": "interface"
+      },
+      {
+        "name": "NodePolicyContext",
+        "kind": "interface"
+      },
+      {
+        "name": "NodeRequest",
+        "kind": "type"
+      },
+      {
+        "name": "NodeResponse",
+        "kind": "type"
+      },
+      {
+        "name": "NodeTransport",
+        "kind": "interface"
+      },
+      {
+        "name": "OutboxRecord",
+        "kind": "interface"
+      },
+      {
+        "name": "OutboxTtlPolicy",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerRelayFrame",
+        "kind": "interface"
+      },
+      {
+        "name": "PendingJoin",
+        "kind": "interface"
+      },
+      {
+        "name": "PendingJoinResult",
+        "kind": "interface"
+      },
+      {
+        "name": "ReceiveFrameResult",
+        "kind": "type"
+      },
+      {
+        "name": "RelayFrameDraft",
+        "kind": "type"
+      },
+      {
+        "name": "RelayPriority",
+        "kind": "type"
+      },
+      {
+        "name": "RoomDmService",
+        "kind": "class"
+      },
+      {
+        "name": "RoomDmTarget",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomError",
+        "kind": "class"
+      },
+      {
+        "name": "RoomGovernance",
+        "kind": "type"
+      },
+      {
+        "name": "RoomInfo",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomInvite",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomKind",
+        "kind": "type"
+      },
+      {
+        "name": "RoomMember",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomMemberStatus",
+        "kind": "type"
+      },
+      {
+        "name": "RoomMessage",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomRecord",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomRelayScope",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomService",
+        "kind": "class"
+      },
+      {
+        "name": "RoomServiceOptions",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomTag",
+        "kind": "interface"
+      },
+      {
+        "name": "RoomType",
+        "kind": "type"
+      },
+      {
+        "name": "RoomView",
+        "kind": "interface"
+      },
+      {
+        "name": "SendDirectMessageInput",
+        "kind": "interface"
+      },
+      {
+        "name": "SendResult",
+        "kind": "interface"
+      },
+      {
+        "name": "SendRoomAttachmentInput",
+        "kind": "interface"
+      },
+      {
+        "name": "SignedInviteTicket",
+        "kind": "interface"
+      },
+      {
+        "name": "SpaceChild",
+        "kind": "interface"
+      },
+      {
+        "name": "SpaceLifecycleHooks",
+        "kind": "interface"
+      },
+      {
+        "name": "WrappedDekRecipient",
+        "kind": "interface"
+      },
+      {
+        "name": "assertValidNodeCapabilities",
+        "kind": "function"
+      },
+      {
+        "name": "createImNode",
+        "kind": "function"
+      },
+      {
+        "name": "isImAttachmentManifest",
+        "kind": "function"
+      },
+      {
+        "name": "memberId",
+        "kind": "function"
+      },
+      {
+        "name": "roomActions",
+        "kind": "function"
+      },
+      {
+        "name": "roomAllowsMultiHop",
+        "kind": "function"
+      },
+      {
+        "name": "roomRelayScope",
+        "kind": "function"
+      },
+      {
+        "name": "roomRelayScopeFromFrame",
+        "kind": "function"
+      },
+      {
+        "name": "validateNodeCapabilities",
+        "kind": "function"
+      }
+    ],
+    "./storage": [
+      {
+        "name": "JsonKeyValueStore",
+        "kind": "interface"
+      },
+      {
+        "name": "JsonObject",
+        "kind": "interface"
+      },
+      {
+        "name": "JsonPrimitive",
+        "kind": "type"
+      },
+      {
+        "name": "JsonValue",
+        "kind": "type"
+      },
+      {
+        "name": "MemoryJsonKeyValueStore",
+        "kind": "class"
+      },
+      {
+        "name": "MemoryStorage",
+        "kind": "class"
+      },
+      {
+        "name": "SQLiteStorage",
+        "kind": "class"
+      },
+      {
+        "name": "SqliteStorage",
+        "kind": "class"
+      },
+      {
+        "name": "StorageEntry",
+        "kind": "interface"
+      }
+    ],
+    "./storage-memory": [
+      {
+        "name": "JsonKeyValueStore",
+        "kind": "interface"
+      },
+      {
+        "name": "MemoryJsonKeyValueStore",
+        "kind": "class"
+      },
+      {
+        "name": "MemoryStorage",
+        "kind": "class"
+      },
+      {
+        "name": "StorageEntry",
+        "kind": "interface"
+      }
+    ],
+    "./storage-sqlite": [
+      {
+        "name": "JsonKeyValueStore",
+        "kind": "interface"
+      },
+      {
+        "name": "SQLiteStorage",
+        "kind": "class"
+      },
+      {
+        "name": "SqliteStorage",
+        "kind": "class"
+      },
+      {
+        "name": "StorageEntry",
+        "kind": "interface"
+      }
+    ]
+  }
+}

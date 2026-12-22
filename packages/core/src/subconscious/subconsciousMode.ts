@@ -6,7 +6,7 @@ import { tr } from '@coworker/i18n'
 import { asStringList } from '../runtime/assets.js'
 import type { Bubble } from '../bubble/bubble.js'
 import { getLogger } from '../logger.js'
-import { MAIN_PARTICIPANT_ID } from '../sprite/spriteMessaging.js'
+import { ATTENTION_CONTROL_PARTICIPANT_ID, MAIN_PARTICIPANT_ID } from '../sprite/spriteMessaging.js'
 
 const log = getLogger('core.subconsciousMode')
 
@@ -20,13 +20,14 @@ const VALID_PRE_COMPRESS_CONTEXTS = new Set<SubconsciousPreCompressContext>(['fu
 
 /**
  * Targets a mode may open through `allow_communicate`. Deliberately narrow:
- * today only the owning runtime line (`main`), so a silent mode can report
- * mid-run like an ordinary bubble; per-owner internal service addresses join
- * this set deliberately as the runtime grows them. Sprites, rooms, other
- * bubbles, and external channels stay behind the wall no matter what a MODE
- * file asks for.
+ * only the owning runtime line (`main`) and vetted per-owner internal service
+ * addresses (such as `attention:control`). Sprites, rooms, other bubbles, and
+ * external channels stay behind the wall no matter what a MODE file asks for.
  */
-const OPENABLE_COMMUNICATE_TARGETS = new Set<string>([MAIN_PARTICIPANT_ID])
+const OPENABLE_COMMUNICATE_TARGETS = new Set<string>([
+  MAIN_PARTICIPANT_ID,
+  ATTENTION_CONTROL_PARTICIPANT_ID,
+])
 
 export interface SubconsciousModeOptions {
   name: string
