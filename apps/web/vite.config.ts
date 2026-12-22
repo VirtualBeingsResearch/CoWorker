@@ -1,8 +1,12 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
-import { fileURLToPath } from 'node:url'
-import { readFileSync } from 'node:fs'
 import { thirdPartyNoticesPlugin } from '../../scripts/build/third-party-notices.mjs'
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 
 const uiManifest = JSON.parse(
   readFileSync(new URL('../../packages/ui/package.json', import.meta.url), 'utf8'),
@@ -70,6 +74,24 @@ export default defineConfig(({ mode }) => {
           'The web application bundles the following packages. Each is under a permissive licence; the build stops if one is not.',
       }),
     ],
+    css: {
+      modules: {
+        // Keep scoped class names identical across Windows (CRLF) and Linux/macOS (LF)
+        // checkouts so `packages/server/public/` builds deterministically everywhere.
+        generateScopedName(name, filename, css) {
+          const normalized = css.replace(/\r\n?/g, '\n')
+          const index = normalized.indexOf(`.${name}`)
+          const lineNumber = index === -1 ? 1 : normalized.slice(0, index).split('\n').length
+          const relative = path.relative(repoRoot, filename).split(path.sep).join('/')
+          const hash = createHash('sha256')
+            .update(`${relative}\0${normalized}`)
+            .digest('base64url')
+            .replace(/[^a-zA-Z0-9]/g, '')
+            .slice(0, 6)
+          return `_${name}_${hash}_${lineNumber}`
+        },
+      },
+    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: uiAlias,
