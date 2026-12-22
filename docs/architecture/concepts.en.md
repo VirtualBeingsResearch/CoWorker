@@ -138,17 +138,20 @@ coworker/
 ├── .coworker/palaces/       # Memory palaces (domain orientation cards)
 ├── examples/                # API and WebSocket examples
 ├── scripts/                 # TypeScript maintenance and release scripts
+├── pnpm-workspace.yaml      # pnpm workspace definition: packages/* and apps/*
 ├── packages/
 │   ├── contracts/           # Shared types and Zod schemas
 │   ├── i18n/                # Domain TOML catalogs (en / zh-CN) and translator
+│   ├── logging/             # Shared logger (@coworker/logging)
 │   ├── memory/              # Short-term memory, file/Chroma long-term backends, SQLite, indexes
 │   ├── core/                # Agent loop, multi-provider LLM, tools, identity, subconscious
 │   ├── migrate/             # Legacy persistence migration utilities
-│   ├── channels/            # Telegram, WeCom, Weixin, OpenAI, and Desktop Bridge adapters
+│   ├── channels/            # Telegram, WeCom, Weixin, OpenAI, and Desktop Stream adapters
 │   ├── conformance/         # TypeScript API/interop conformance harness
 │   └── server/              # Hono HTTP/WS API, admin routes, static SPA bundle, CLI
-├── web/                     # Web admin frontend source (built into packages/server/public/)
-├── apps/                    # Coworker Desktop and Relay (Rust / Go)
+├── apps/
+│   ├── web/                 # Web admin frontend source, pnpm workspace project @coworker/web (built into packages/server/public/)
+│   └── coworker-relay/      # Relay (Go)
 └── data/                    # Runtime data, created or written after startup
     ├── inbox/               # Incoming file messages
     ├── outbox/              # Outgoing file messages
@@ -221,7 +224,7 @@ distills experience before short-term memory is compressed. An individual sprite
 - **Internal collaboration** reuses `communicate`: the main-line address is `main`, and each sprite's
   canonical address is `sprite:<id>`. Main↔sprite and sprite↔sprite messages reuse the existing
   inboxes, attachments, and interaction logs instead of adding duplicate communication tools.
-- **Foreground direct chat**: the Web/Desktop console talks to any sprite through
+- **Foreground direct chat**: the Web console talks to any sprite through
   `POST /messages` with `target: "sprite:<id>"`. A caretaker message wakes a sleeping sprite and is
   delivered to its inbox; participants are recorded in `web_chat_participants.json`, so replies keep
   working after a restart. This is a first-party foreground channel and is not limited by the

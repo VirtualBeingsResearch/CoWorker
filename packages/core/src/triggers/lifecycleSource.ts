@@ -1,6 +1,6 @@
 import type { TriggerRecord } from '@coworker/contracts'
-import type { BubbleEventKind, BubbleLifecycleEvent, BubbleStore } from '../bubble.js'
-import type { TaskChangeEvent, TaskStore } from '../taskStore.js'
+import type { BubbleEventKind, BubbleLifecycleEvent, BubbleStore } from '../bubble/bubble.js'
+import type { TaskChangeEvent, TaskStore } from '../runtime/taskStore.js'
 import type { CodeJobRunner, CodeJobSnapshot } from '../tools/codeTools.js'
 import { truncateTriggerContext } from './policy.js'
 import type {

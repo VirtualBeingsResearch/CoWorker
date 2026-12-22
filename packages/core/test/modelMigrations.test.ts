@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryEngine, NoopEmbedder, InMemoryMemoryStore } from '@coworker/memory'
-import * as overrides from '../src/overrides.js'
+import * as overrides from '../src/runtime/overrides.js'
 import {
   AgentRuntime,
   Brain,
@@ -19,7 +19,7 @@ import {
 } from '../src/index.js'
 
 // Both writers write for real unless a test makes one of them throw.
-vi.mock('../src/overrides.js', async (importOriginal) => {
+vi.mock('../src/runtime/overrides.js', async (importOriginal) => {
   const actual = await importOriginal<typeof overrides>()
   return {
     ...actual,

@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { MemoryRecord, WireMessage } from '@coworker/contracts'
 import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
-import type { MarkdownAsset, MarkdownAssetLoader } from '../assets.js'
+import type { MarkdownAsset, MarkdownAssetLoader } from '../runtime/assets.js'
 import { THINKING_EFFORT_LEVELS, normalizeThinkingEffort, type Brain } from '../brain.js'
 import {
   BUBBLE_MAX_DEPTH,
@@ -12,31 +12,31 @@ import {
   type BubbleContextMode,
   type BubbleStore,
   isPlainSchemaObject,
-} from '../bubble.js'
-import type { BubbleHandoffMatcher, HandoffCommunicateAdapter } from '../bubbleHandoff.js'
-import { BubbleHandoffMatcher as DefaultHandoffMatcher } from '../bubbleHandoff.js'
-import { readBubbleLog } from '../bubbleLogIndex.js'
+} from '../bubble/bubble.js'
+import type { BubbleHandoffMatcher, HandoffCommunicateAdapter } from '../bubble/bubbleHandoff.js'
+import { BubbleHandoffMatcher as DefaultHandoffMatcher } from '../bubble/bubbleHandoff.js'
+import { readBubbleLog } from '../bubble/bubbleLogIndex.js'
 import {
   BUBBLE_IDENTITY_PIN_ID,
   BubbleMiniLoop,
   bubbleShortTermOptionsFrom,
   type BubbleNestedToolsFactory,
   type BubbleShortTermOptions,
-} from '../bubbleLoop.js'
+} from '../bubble/bubbleLoop.js'
 import {
   BUBBLE_WORKSPACE_MODES,
   prepareBubbleWorkspace,
   type BubbleWorkspaceMode,
-} from '../bubbleWorkspace.js'
-import type { InboxWatcher } from '../inboxWatcher.js'
-import { estimateMessageTokens, type ShortTermMemory } from '../shortTerm.js'
+} from '../bubble/bubbleWorkspace.js'
+import type { InboxWatcher } from '../runtime/inboxWatcher.js'
+import { estimateMessageTokens, type ShortTermMemory } from '../context/shortTerm.js'
 import {
   MAIN_PARTICIPANT_ID,
   bubbleParticipantId,
   parseBubbleParticipantId,
-} from '../spriteMessaging.js'
-import type { SystemPromptBuilder } from '../systemPrompt.js'
-import type { UsageStatsStore } from '../usageStats.js'
+} from '../sprite/spriteMessaging.js'
+import type { SystemPromptBuilder } from '../context/systemPrompt.js'
+import type { UsageStatsStore } from '../runtime/usageStats.js'
 import { RootResolver } from './builtin.js'
 import type { BrowserSessionStore } from './browserTools.js'
 import type { Tool, ToolRegistry } from './registry.js'

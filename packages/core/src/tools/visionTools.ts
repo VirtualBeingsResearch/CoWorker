@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { ContentBlock } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { Brain } from '../brain.js'
-import type { InboxWatcher } from '../inboxWatcher.js'
+import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import { getLogger } from '../logger.js'
 import {
   DEFAULT_IMAGE_MAX_DIMENSION,

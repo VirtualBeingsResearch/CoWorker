@@ -1,5 +1,5 @@
 import { tr } from '@coworker/i18n'
-import { bubbleParticipantId, parseBubbleParticipantId } from '../spriteMessaging.js'
+import { bubbleParticipantId, parseBubbleParticipantId } from '../sprite/spriteMessaging.js'
 import type { Tool } from './registry.js'
 
 export interface CommunicateDispatchRequest {

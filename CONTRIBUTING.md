@@ -12,7 +12,6 @@
 
 - Node.js 24+（CI 与 Dev Container 统一使用 Node 24；运行时 `node:sqlite` 要求 Node ≥ 24）
 - [pnpm](https://pnpm.io/) 10.19+（可通过 `corepack enable` 或 `npm install -g pnpm@10.19.0` 安装）
-- 修改 Bridge 或 Tauri 时需要稳定版 Rust
 - 修改 Relay 时需要 Go 1.27.5+
 - 可选：如需本地离线 Chroma 向量记忆（`uv sync --extra chroma`）或修改容器依赖时，需要 Python 3.13+ 与 [uv](https://docs.astral.sh/uv/)
 
@@ -39,18 +38,31 @@ pnpm run browser:install chromium
 
 Debian 或 Ubuntu 缺少所需系统库时，使用 `pnpm run browser:install --with-deps chromium`。
 
-只安装本次改动所需的额外前端依赖：
+`pnpm install --frozen-lockfile` 安装整个 pnpm workspace 的依赖，包括位于 `apps/web/`、名为 `@coworker/web` 的 Web 管理端项目。只需要安装或更新 Web 端依赖时执行：
 
 ```bash
-npm ci --prefix web
-npm ci --prefix apps/coworker-desktop/desktop
+pnpm install --frozen-lockfile --filter @coworker/web...
 ```
+
+随后可在仓库根目录运行 `pnpm run web:dev`、`pnpm run web:test` 与 `pnpm run web:build`。它们通过 `pnpm --filter @coworker/web run ...` 调用 `apps/web/` 中的同名脚本，Web 构建产物写入 `packages/server/public/`。
 
 不要提交 `.env`、`providers.json`、凭据、日志、导出的配置或运行时数据目录中的文件。可共享配置应使用仓库内的 `*.example` 文件。
 
 ## 检查
 
 运行与改动文件相关的检查。Pull request 会在 CI 中运行全部检查。
+
+```bash
+# 完整检查（本地）
+pnpm run verify
+
+# CI 等价的完整检查（含 web:test 与 packages/server/public/ 新鲜度校验）
+pnpm run verify:ci
+```
+
+`pnpm run verify` 顺序执行 `version:check`、`build`、`typecheck`、`lint`、`format:check`、`test` 与 `conformance`，并在第一个失败的步骤停止。`pnpm run verify:ci` 还会追加 `web:test` 与 `web:build-freshness` 两个步骤（共 9 步）。`web:build-freshness` 会先记录 `packages/server/public/` 的内容哈希，再执行 `pnpm run web:build` 并比较前后目录树；产物有变化说明提交的 Web 构建产物过期，该步骤失败并提示审阅、提交刷新后的 `packages/server/public/`。
+
+也可以单独运行各项检查：
 
 ```bash
 # TypeScript 运行时与维护脚本
@@ -61,19 +73,15 @@ pnpm run lint
 pnpm run format:check
 pnpm test
 pnpm run conformance
+pnpm run server:check  # 通过 tsx 校验源码；node packages/server/dist/cli.js --check 校验已构建 dist
 
 # 容器 Python 锁文件（修改 pyproject.toml 时）
 uv lock --check
 
-# Rust
-cargo fmt --all -- --check
-cargo test --workspace --locked
-
-# Web 应用
-npm --prefix web run build
+# Web 应用（源码在 apps/web/，pnpm workspace 项目 @coworker/web）
+pnpm run web:test
+pnpm run web:build
 git status --short -- packages/server/public
-npm --prefix apps/coworker-desktop/desktop test
-npm --prefix apps/coworker-desktop/desktop run build
 ```
 
 ## Pull request

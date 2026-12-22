@@ -53,9 +53,13 @@ describe('the version the Weixin channel reports', () => {
   it('is the version of the workspace package, from source and from the compiled output', () => {
     expect(rootVersion).toMatch(/^\d+\.\d+\.\d+/)
     expect(CHANNEL_VERSION).toBe(rootVersion)
-    // `src/` is where vitest runs the module from, `dist/` where the server loads it.
-    expect(findWorkspaceVersion(path.join(root, 'packages', 'channels', 'src'))).toBe(rootVersion)
-    expect(findWorkspaceVersion(path.join(root, 'packages', 'channels', 'dist'))).toBe(rootVersion)
+    // `src/shared/` is where vitest runs the module from, `dist/shared/` where the server loads it.
+    expect(findWorkspaceVersion(path.join(root, 'packages', 'channels', 'src', 'shared'))).toBe(
+      rootVersion,
+    )
+    expect(findWorkspaceVersion(path.join(root, 'packages', 'channels', 'dist', 'shared'))).toBe(
+      rootVersion,
+    )
     // Only the workspace package counts, not a workspace member with another version.
     expect(findWorkspaceVersion(path.join(root, 'packages', 'i18n'))).toBe(rootVersion)
   })

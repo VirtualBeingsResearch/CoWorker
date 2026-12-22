@@ -2,20 +2,19 @@
 
 中文 · [English](relay.en.md)
 
-Coworker 中继让内网中的 Coworker 主动建立出站连接，并让新版 Desktop（以及 Relay 协议客户端上的 OpenAI 兼容 `/v1`）通过同一个公网
-入口访问状态、注册、消息、SSE、桌面更新与 OpenAI 兼容接口：
+Coworker 中继让内网中的 Coworker 主动建立出站连接，并让支持 Relay v1 协议的客户端（以及经其转发的 OpenAI 兼容 `/v1`）通过同一个公网
+入口访问状态、注册、消息、SSE 与 OpenAI 兼容接口：
 
 ```text
 http://relay.example.com:8443/i/{instance_id}
 ```
 
-外层可以是普通 HTTP/WebSocket，因为 Desktop 与 Coworker 会在中继转发的字节流内建立
+外层可以是普通 HTTP/WebSocket，因为客户端与 Coworker 会在中继转发的字节流内建立
 固定公钥的 TLS 1.3 连接。中继只能看到来源 IP、实例、连接时间、流量大小和时序，不能
-读取或伪造 Token、路径、Header、消息、附件、SSE 或更新制品。中继仍能丢弃、延迟和
+读取或伪造 Token、路径、Header、消息、附件或 SSE。中继仍能丢弃、延迟和
 限速流量，因此可用性仍取决于中继。
 
-旧版 Desktop 不支持此协议，继续使用 Coworker 直连地址。中继没有旧式 HTTP 代理门面；
-访问 `/i/{instance_id}/status` 等普通路径会返回 `404`。
+中继没有旧式 HTTP 代理门面；访问 `/i/{instance_id}/status` 等普通路径会返回 `404`。
 
 ## 初始化与部署
 
@@ -148,14 +147,12 @@ Relay v1 是单节点服务：多个副本共享同一个 bbolt 数据卷、或�
 
 - 公网只开放 `GET /healthz`、配对 WebSocket、Coworker 控制 WebSocket 和实例 Desktop
   WebSocket。
-- Relay 持久化实例公钥、认证 epoch、配对状态、来源 IP 封禁、审计和聚合流量统计；不缓存
-  更新或业务内容。
+- Relay 持久化实例公钥、认证 epoch、配对状态、来源 IP 封禁、审计和聚合流量统计；不缓存业务内容。
 - Relay 日志、数据库、指标、错误响应和崩溃信息不包含原始 Token、Authorization、请求
-  路径、Header、正文、消息、附件和更新内容。
-- Coworker 解密后只允许 Desktop 通信、OpenAI 兼容 `/v1/models` 与 `/v1/chat/completions`，以及只读更新路由；管理、日志、备份、发布和
+  路径、Header、正文、消息和附件。
+- Coworker 解密后只允许 Desktop Stream 通信以及 OpenAI 兼容 `/v1/models` 与 `/v1/chat/completions`；管理、日志、备份和
   任意 HTTP/TCP 代理路径不会开放。
 - 原始 Bearer 位于密文请求中，并继续由 Coworker 现有接口认证。
-- 更新检查和制品下载同样经过端到端加密，安装包仍由 Tauri updater 验证发布签名。
 - v1 不提供 P2P、WebRTC、WireGuard、离线消息、多设备独立授权或多节点高可用。
 
 协议字节、密钥域和兼容规则见 [Relay v1 协议](relay-protocol.md)。

@@ -1,5 +1,27 @@
-import { describe, expect, it, vi } from 'vitest'
-import { main as checkVersionMain, releaseTagVersion } from '../check_version.js'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { checkVersions, main as checkVersionMain, releaseTagVersion } from '../check_version.js'
+
+const tempDirs: string[] = []
+afterEach(() => {
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true })
+})
+
+function makeTree(webVersion: string): string {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'coworker-check-version-'))
+  tempDirs.push(root)
+  writeFileSync(path.join(root, 'VERSION'), '1.2.3\n', 'utf8')
+  writeFileSync(path.join(root, 'package.json'), '{"version":"1.2.3"}\n', 'utf8')
+  mkdirSync(path.join(root, 'apps', 'web'), { recursive: true })
+  writeFileSync(
+    path.join(root, 'apps', 'web', 'package.json'),
+    `{"version":"${webVersion}"}\n`,
+    'utf8',
+  )
+  return root
+}
 
 describe('scripts/check_version.ts', () => {
   it('accepts canonical vX.Y.Z and prerelease tags and rejects noncanonical tags', () => {
@@ -36,5 +58,25 @@ describe('scripts/check_version.ts', () => {
       logSpy.mockRestore()
       errSpy.mockRestore()
     }
+  })
+})
+
+describe('scripts/check_version.ts workspace manifests', () => {
+  it('checks apps/web/package.json without requiring a web npm lockfile', () => {
+    const root = makeTree('1.2.3')
+    expect(checkVersions({ root, env: {} })).toEqual({ ok: true, version: '1.2.3', errors: [] })
+
+    writeFileSync(path.join(root, 'apps', 'web', 'package.json'), '{"version":"1.2.4"}\n', 'utf8')
+    const result = checkVersions({ root, env: {} })
+    expect(result.ok).toBe(false)
+    expect(result.errors).toContain('apps/web/package.json: expected 1.2.3, got 1.2.4')
+  })
+
+  it('ignores a leftover legacy web/package.json', () => {
+    const root = makeTree('1.2.3')
+    mkdirSync(path.join(root, 'web'), { recursive: true })
+    writeFileSync(path.join(root, 'web', 'package.json'), '{"version":"9.9.9"}\n', 'utf8')
+
+    expect(checkVersions({ root, env: {} }).ok).toBe(true)
   })
 })

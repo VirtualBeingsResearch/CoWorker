@@ -1,7 +1,7 @@
 <a id="readme-top"></a>
 
 <div align="center">
-  <img src="apps/coworker-desktop/desktop/src-tauri/icons/128x128@2x.png" width="128" alt="Coworker logo">
+  <img src="docs/assets/coworker-logo.png" width="128" alt="Coworker logo">
   <h1>Coworker</h1>
   <p><strong>A persistent virtual lifeform that perceives, remembers, acts, and grows</strong></p>
   <p>
@@ -35,7 +35,7 @@
 
 <p align="center"><sub>Web identity page · Review Coworker's identity, current state, and profile.</sub></p>
 
-Most AI tools appear when you ask a question and stop after the answer. Coworker stays present: she has her own identity and memory, uses real tools to get work done, can reflect in the background, and shows up where you already work—through APIs, WeCom, or Coworker Desktop.
+Most AI tools appear when you ask a question and stop after the answer. Coworker stays present: she has her own identity and memory, uses real tools to get work done, can reflect in the background, and shows up where you already work—through Web, APIs, WeCom, Weixin Claw, or Telegram.
 
 She is not another chat window wrapped around a model. She is a **self-hosted, extensible agent runtime built to keep running**.
 
@@ -63,17 +63,13 @@ For an individual, she is a companion who stays present. For a team, she becomes
 
 ## One runtime, multiple ways in
 
-Identity, memory, tasks, and tools all live in the same local-first runtime. Web, Desktop, and communication channels are complementary ways to observe Coworker, care for her, and work with her.
+Identity, memory, tasks, and tools all live in the same local-first runtime. Web and communication channels are complementary ways to observe Coworker, care for her, and work with her.
 
 | Surface | Best for |
 |---|---|
-| **Web identity page and Care Station** | Review identity, current state, memory, Skills, models, and runtime activity, and handle day-to-day configuration. |
-| **Coworker Desktop** | Put the local user, Codex, Claude Code, and Coworker in one workbench while keeping identities and conversations distinct. |
-| **APIs, WeCom, and file channels** | Bring persistent context and execution into existing tools, services, and automation. |
-
-![Coworker Desktop conversation workspace showing collaboration among a local user, Codex, Claude Code, and Coworker](docs/assets/screenshots/desktop-conversations-en.png)
-
-<p align="center"><sub>Coworker Desktop · Switch among identities, projects, and conversations in one workbench.</sub></p>
+| **Web identity page and Care Station** | Review identity, current state, memory, Skills, models, and runtime activity, chat with Coworker or Sprites, and handle day-to-day configuration. |
+| **IM and messaging channels** | Connect Coworker to team and personal conversations through WeCom, Weixin Claw, and Telegram. |
+| **APIs, OpenAI-compatible HTTP, and file channels** | Bring persistent context and execution into existing tools, clients, services, and automation. |
 
 <details>
 <summary><strong>See Web usage and runtime details</strong></summary>
@@ -109,7 +105,7 @@ As a virtual lifeform within a team, Coworker's value is not “one more chat wi
 |---|:---:|---|
 | Hand-offs, onboarding, or picking up an issue the next day | **Project memory** | Captures confirmed context, decisions, and experience as long-term memory, so the next collaboration starts with shared history instead of another retelling. |
 | Research, investigations, reminders, and follow-ups across time zones | **Async operator** | Uses tools, preserves intermediate results, and schedules persistent reminders so work can move forward without everyone being online together. |
-| Product, engineering, and multiple AI tools working together | **Collaboration hub** | Coworker Desktop connects local teammates, Codex, and Claude Code to exchange tasks and results, while `participant_id` keeps their conversation contexts separate. |
+| Product, engineering, and multiple AI tools working together | **Collaboration hub** | Connects teammates and coding tools through OpenAI-compatible HTTP, WebSocket/SSE, and external clients to exchange tasks and results, while `participant_id` keeps their conversation contexts separate. |
 | Repeatable workflows and domain knowledge | **Team work interface** | Encodes ways of working as Skills, organizes domain context in memory palaces, and exposes them through APIs, WeCom, or file-based channels. |
 
 A typical collaboration flow:
@@ -258,8 +254,7 @@ curl -X POST http://127.0.0.1:8000/messages \
 </details>
 
 From there, use the [Web management console](docs/guides/README.en.md) to refine
-the setup, install [Coworker Desktop](docs/channels/desktop.en.md) to collaborate
-with Codex or Claude Code, or connect your own tools through
+the setup, or connect your own tools and messaging channels through
 [API and Channels](docs/channels/api-and-channels.en.md).
 
 > [!TIP]
@@ -296,10 +291,9 @@ data, cleanup scope, and deployment boundaries.
 | [Virtual-Life Philosophy and Life Architecture](docs/architecture/lifeform-philosophy.en.md) | Philosophy, life mechanisms, experimental facilities, and architecture criteria |
 | [Configuration and models](docs/operations/configuration.en.md) | Environment variables, providers, models, and multi-instance configuration |
 | [Data and trust boundaries](docs/architecture/data-boundaries.en.md) | Local storage, external services, permissions, and cleanup |
-| [API and communication channels](docs/channels/api-and-channels.en.md) | REST, SSE, WebSocket, and file messages |
-| [Coworker Desktop](docs/channels/desktop.en.md) | Installation, first connection, conversations, permissions, tray behavior, and updates |
-| [Troubleshooting](docs/operations/troubleshooting.en.md) | Diagnostic order for the service, models, memory, Desktop, Relay, and containers |
-| [Self-hosted Relay](docs/operations/relay.en.md) | End-to-end encrypted Desktop access from a private network; deployment, pairing, backup, and operations |
+| [API and communication channels](docs/channels/api-and-channels.en.md) | REST, SSE, WebSocket, OpenAI-compatible HTTP, and file messages |
+| [Troubleshooting](docs/operations/troubleshooting.en.md) | Diagnostic order for the service, models, memory, Relay, and containers |
+| [Self-hosted Relay](docs/operations/relay.en.md) | End-to-end encrypted remote access from a private network; deployment, pairing, backup, and operations |
 | [Core concepts and capabilities](docs/architecture/concepts.en.md) | Tools, directories, memory tree, restart recovery, and memory palaces |
 | [Development guide](docs/development/development.en.md) | Local development and checks |
 

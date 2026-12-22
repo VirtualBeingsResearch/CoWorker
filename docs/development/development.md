@@ -28,21 +28,37 @@ pnpm test
 # API 一致性测试
 pnpm run conformance
 
+# 完整验证（按顺序执行 version:check / build / typecheck / lint / format:check / test / conformance）
+pnpm run verify
+
+# CI 等价验证（额外运行 web:test 与 packages/server/public/ 产物新鲜度校验）
+pnpm run verify:ci
+
+# 清理构建产物（不触碰 packages/server/public/、data/ 或 outbox/）
+pnpm run build:clean
+
+# 校验启动环境（tsx 源码校验；已构建产物使用 node packages/server/dist/cli.js --check）
+pnpm run server:check
+
 # 本地开发如需离线 Chroma 向量记忆（容器镜像已默认内置）
 uv sync --extra chroma
 ```
+
+`pnpm run verify` 顺序执行 `version:check`、`build`、`typecheck`、`lint`、`format:check`、`test` 与 `conformance`，在第一个失败处停止。`pnpm run verify:ci` 在此基础上追加 `web:test` 与 `web:build-freshness` 两个步骤（共 9 步）；`web:build-freshness` 先记录 `packages/server/public/` 的内容哈希，再运行 `pnpm run web:build` 并比较前后目录树，若产物发生变化（说明提交的构建产物过期）则失败并提示审阅、提交更新后的产物。`pnpm run build:clean` 只清理 `packages/*/dist`、`packages/*/tsconfig.tsbuildinfo` 与根目录 `*.tsbuildinfo`（`--dry-run` 只列出目标），不会触碰 `packages/server/public/`、`data/` 或 `outbox/`。`pnpm run server:check` 通过 tsx 校验源码启动环境；`node packages/server/dist/cli.js --check` 校验已构建的 `dist`，两者验证对象不同。
 
 测试默认设置 `COWORKER_IGNORE_DOTENV=1`，因此不会读取仓库根目录的 `.env`。
 要验证进程会加载 dotenv 时，在该测试里去掉这个变量。
 
 仓库统一使用 **Node.js 24+** 与 **pnpm 10.19+**；`node:sqlite` 等内置能力要求 Node 24 及以上。
-管理界面的构建结果写入 `packages/server/public/`，随服务作为静态资源提供：
+管理界面源码位于 `apps/web/`，是 pnpm workspace 中名为 `@coworker/web` 的项目，与其他工作区包共享根目录的 `pnpm-lock.yaml`、ESLint 与 Prettier 配置。在仓库根执行 `pnpm install --frozen-lockfile` 会一并安装它的依赖；只需要安装或更新 Web 端依赖时执行 `pnpm install --frozen-lockfile --filter @coworker/web...`。`web:dev`、`web:test` 与 `web:build` 通过 `pnpm --filter @coworker/web run ...` 转发到 `apps/web/` 中的同名脚本：
 
 ```bash
-npm ci --prefix web
-npm --prefix web run build
+pnpm run web:test
+pnpm run web:build
 git status --short -- packages/server/public
 ```
+
+管理界面的构建结果写入 `packages/server/public/`，随服务作为静态资源提供并提交到仓库。Web 构建是确定性的，文本产物统一使用 LF 换行（由根目录 `.gitattributes` 约束）。`pnpm run verify:ci` 会核对提交的构建产物与一次新的 `pnpm run web:build` 一致。
 
 Debian/Ubuntu 如果缺少浏览器系统库，使用
 `pnpm run browser:install --with-deps chromium`。
@@ -62,12 +78,11 @@ Silicon 则使用原生 `linux/arm64`，不需要强制模拟 x86。
 - Dev Container 默认不配置端口转发；需要从宿主机浏览器访问时，在 VS Code 的 Ports 视图手动转发 `8000`（CoWorker API），VS Code 检测到容器内监听端口时也可能自动转发。
 
 源码仍由宿主机目录挂载，容器创建完成后会执行 `pnpm install --frozen-lockfile && pnpm run build`，
-随后可直接运行本文中的 `pnpm ...`、`npm ...` 和测试命令。依赖或锁文件发生变化后，
+随后可直接运行本文中的 `pnpm ...` 和测试命令。依赖或锁文件发生变化后，
 执行 **Dev Containers: Rebuild Container** 以刷新缓存层。
 
-Dev Container 是 Linux 环境，适合 TypeScript 服务、Web 和桌面前端测试，但不能生成或
-验证 macOS 专属的 Tauri `.app`/`.dmg`、签名和公证；这些步骤仍需在 macOS 本机或
-对应的 CI runner 上完成。
+Dev Container 是 Linux 环境，适合 TypeScript 服务、Web 管理端与 Relay 测试。仓库不再包含
+Tauri/Rust 桌面客户端或 macOS 专属打包流程。
 
 ### 使用 offline 镜像开发
 

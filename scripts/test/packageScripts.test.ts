@@ -1,0 +1,155 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { CI_VERIFY_SCRIPTS, VERIFY_SCRIPTS, WEB_BUILD_FRESHNESS_STEP } from '../verify.js'
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+interface PackageManifest {
+  name?: string
+  scripts?: Record<string, string>
+}
+
+interface ScriptEntry {
+  source: string
+  name: string
+  command: string
+}
+
+function readManifest(relativePath: string): PackageManifest {
+  return JSON.parse(readFileSync(path.join(repoRoot, relativePath), 'utf8')) as PackageManifest
+}
+
+function scriptSources(): string[] {
+  const sources = ['package.json']
+  for (const group of ['packages', 'apps']) {
+    const groupDir = path.join(repoRoot, group)
+    if (!existsSync(groupDir)) continue
+    for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const relativePath = `${group}/${entry.name}/package.json`
+      if (existsSync(path.join(repoRoot, relativePath))) sources.push(relativePath)
+    }
+  }
+  return sources.sort()
+}
+
+function scriptEntries(): ScriptEntry[] {
+  return scriptSources().flatMap((source) => {
+    const scripts = readManifest(source).scripts ?? {}
+    return Object.entries(scripts).map(([name, command]) => ({ source, name, command }))
+  })
+}
+
+/**
+ * Shell-level single-quoted tokens that cmd.exe cannot interpret: single quotes
+ * are passed through literally there, so a POSIX-only `'./packages/*'` filter or
+ * `'**\/*.test.ts'` glob arrives as a bogus literal argument. Single quotes
+ * inside a double-quoted JS snippet are not shell quoting and are ignored.
+ */
+function cmdBreakingSingleQuotedPatterns(command: string): string[] {
+  const offenders: string[] = []
+  let inDoubleQuotes = false
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!
+    if (char === '"') {
+      inDoubleQuotes = !inDoubleQuotes
+      continue
+    }
+    if (inDoubleQuotes || char !== "'") continue
+    const end = command.indexOf("'", index + 1)
+    if (end === -1) break
+    const token = command.slice(index + 1, end)
+    const before = command.slice(0, index)
+    const isFilterValue =
+      /(?:^|\s)(?:--filter|--exclude|--include|--testNamePattern|-t)(?:=|\s+)$/.test(before)
+    const looksLikePattern = /[*?[\]{}]/.test(token) || token.includes('/') || token.includes('\\')
+    if (looksLikePattern || isFilterValue) offenders.push(command.slice(index, end + 1))
+    index = end
+  }
+  return offenders
+}
+
+describe('package.json scripts', () => {
+  it('scans the root and every workspace package manifest', () => {
+    const sources = scriptSources()
+    expect(sources).toContain('package.json')
+    const workspaceManifests = ['packages', 'apps'].flatMap((group) =>
+      readdirSync(path.join(repoRoot, group), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => `${group}/${entry.name}/package.json`)
+        .filter((relativePath) => existsSync(path.join(repoRoot, relativePath))),
+    )
+    expect(sources).toEqual(expect.arrayContaining(workspaceManifests))
+    expect(sources).toContain('apps/web/package.json')
+    expect(sources).toHaveLength(workspaceManifests.length + 1)
+    expect(scriptEntries().length).toBeGreaterThan(workspaceManifests.length)
+  })
+
+  it('never single-quotes globs, paths, or filters that cmd.exe cannot interpret', () => {
+    const offenders = scriptEntries().flatMap(({ source, name, command }) =>
+      cmdBreakingSingleQuotedPatterns(command).map(
+        (pattern) => `${source} script "${name}" contains ${pattern}`,
+      ),
+    )
+    expect(offenders).toEqual([])
+  })
+
+  it('detects the POSIX-only single-quoted patterns this guard is for', () => {
+    expect(cmdBreakingSingleQuotedPatterns("vitest run --exclude '**/*.browser.test.ts'")).toEqual([
+      "'**/*.browser.test.ts'",
+    ])
+    expect(cmdBreakingSingleQuotedPatterns("pnpm --filter './packages/*' run build")).toEqual([
+      "'./packages/*'",
+    ])
+    expect(cmdBreakingSingleQuotedPatterns("prettier --check 'packages/**/*.ts'")).toEqual([
+      "'packages/**/*.ts'",
+    ])
+    expect(cmdBreakingSingleQuotedPatterns("pnpm --filter 'packages/foo' run build")).toEqual([
+      "'packages/foo'",
+    ])
+    expect(cmdBreakingSingleQuotedPatterns("vitest run -t 'chat'")).toEqual(["'chat'"])
+    expect(cmdBreakingSingleQuotedPatterns("pnpm --filter='foo' run build")).toEqual(["'foo'"])
+
+    // Double quotes work in cmd.exe; single quotes inside JS code are literal.
+    expect(cmdBreakingSingleQuotedPatterns('prettier --check "packages/**/*.ts"')).toEqual([])
+    expect(cmdBreakingSingleQuotedPatterns('pnpm --filter ./packages/* run build')).toEqual([])
+    expect(cmdBreakingSingleQuotedPatterns(`node -e "console.log('ok')"`)).toEqual([])
+    expect(cmdBreakingSingleQuotedPatterns(`node -e "console.log('a/b')"`)).toEqual([])
+  })
+})
+
+describe('root package.json contracts', () => {
+  const scripts = readManifest('package.json').scripts ?? {}
+
+  it('exposes the maintenance and verification entry points', () => {
+    const required = [
+      'verify',
+      'verify:ci',
+      'build:clean',
+      'web:dev',
+      'web:build',
+      'web:test',
+      'server:check',
+    ]
+    expect(required.filter((name) => typeof scripts[name] !== 'string')).toEqual([])
+  })
+
+  it('wires the new entry points to their scripts', () => {
+    expect(scripts.verify).toBe('tsx scripts/verify.ts')
+    expect(scripts['verify:ci']).toBe('tsx scripts/verify.ts --ci')
+    expect(scripts['build:clean']).toBe('tsx scripts/build-clean.ts')
+    expect(scripts['web:dev']).toBe('pnpm --filter @coworker/web run dev')
+    expect(scripts['web:build']).toBe('pnpm --filter @coworker/web run build')
+    expect(scripts['web:test']).toBe('pnpm --filter @coworker/web test')
+    expect(scripts['server:check']).toBe('pnpm --filter @coworker/server run check')
+  })
+
+  it('has a root script for every verify and --ci script step', () => {
+    expect(VERIFY_SCRIPTS.filter((script) => typeof scripts[script] !== 'string')).toEqual([])
+    const ciScriptSteps = CI_VERIFY_SCRIPTS.filter((name) => name !== WEB_BUILD_FRESHNESS_STEP)
+    expect(ciScriptSteps.filter((script) => typeof scripts[script] !== 'string')).toEqual([])
+    expect(ciScriptSteps).toContain('web:test')
+  })
+})

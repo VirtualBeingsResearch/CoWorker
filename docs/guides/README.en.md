@@ -414,24 +414,9 @@ Remote Access pairs the current Coworker with a self-hosted Relay. The page can
 configure Relay, test the connection, reconnect, and rotate the token. Ordinary
 disconnects retry automatically and do not require repeated manual reconnects.
 
-Relay provides a secure Desktop entry point; it is not a general reverse proxy.
+Relay provides a secure end-to-end encrypted remote entry point; it is not a general reverse proxy.
 See [Self-hosted Relay](../operations/relay.en.md) for deployment, backup,
 blocking, and trust boundaries.
-
-### Desktop Releases
-
-Desktop Releases is for release maintainers. It can:
-
-- create a local release draft;
-- upload updater artifacts, installers, and signatures;
-- synchronize drafts from a compatible GitHub Release source;
-- inspect platform coverage and Desktop version distribution;
-- publish or roll back `latest.json`.
-
-Creating or synchronizing a draft does not notify clients. Only an explicit
-Publish changes the update manifest. An online push asks a client to check a
-signed update and does not bypass user confirmation. Ordinary users do not need
-this page.
 
 ## Suggested routine checks
 

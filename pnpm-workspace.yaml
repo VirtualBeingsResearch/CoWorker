@@ -1,5 +1,6 @@
 packages:
   - 'packages/*'
+  - 'apps/*'
 
 # docker-compose.yaml bind-mounts this checkout into a Linux image, so an
 # install on macOS or Windows has to carry the native optional packages of that

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMainModule } from './lib/execTool.mjs'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/
@@ -32,19 +33,6 @@ export function updatePackageJson(filePath: string, version: string): void {
   writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
 }
 
-export function updatePackageLock(filePath: string, version: string): void {
-  const data = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
-  data['version'] = version
-  const packages = data['packages']
-  if (packages && typeof packages === 'object' && !Array.isArray(packages)) {
-    const rootPkg = (packages as Record<string, unknown>)['']
-    if (rootPkg && typeof rootPkg === 'object' && !Array.isArray(rootPkg)) {
-      ;(rootPkg as Record<string, unknown>)['version'] = version
-    }
-  }
-  writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
-}
-
 export function updateUvLock(filePath: string, version: string): void {
   if (!existsSync(filePath)) return
   const text = readFileSync(filePath, 'utf8')
@@ -54,19 +42,6 @@ export function updateUvLock(filePath: string, version: string): void {
     return
   }
   writeFileSync(filePath, text.replace(pattern, `$1"${version}"`), 'utf8')
-}
-
-export function updateCargoLock(filePath: string, version: string): void {
-  for (const pkg of ['coworker-desktop-app', 'coworker-desktop-core']) {
-    replaceText(
-      filePath,
-      new RegExp(
-        `(\\[\\[package\\]\\]\\r?\\nname = "${escapeRegex(pkg)}"\\r?\\nversion = )"[^"]+"`,
-        'm',
-      ),
-      `$1"${version}"`,
-    )
-  }
 }
 
 export function defaultGitOutput(root: string, args: string[]): string | null {
@@ -246,17 +221,7 @@ export function bumpVersion(version: string, root: string = ROOT, deps: BumpDeps
     replaceText(path.join(root, 'pyproject.toml'), /^version = "[^"]+"/m, `version = "${version}"`)
   }
   updateUvLock(path.join(root, 'uv.lock'), version)
-  replaceText(path.join(root, 'Cargo.toml'), /^version = "[^"]+"/m, `version = "${version}"`)
-  updateCargoLock(path.join(root, 'Cargo.lock'), version)
-  replaceText(
-    path.join(root, 'apps/coworker-desktop/desktop/src-tauri/tauri.conf.json'),
-    /("version": )"[^"]+"/,
-    `$1"${version}"`,
-  )
-  updatePackageJson(path.join(root, 'apps/coworker-desktop/desktop/package.json'), version)
-  updatePackageLock(path.join(root, 'apps/coworker-desktop/desktop/package-lock.json'), version)
-  updatePackageJson(path.join(root, 'web/package.json'), version)
-  updatePackageLock(path.join(root, 'web/package-lock.json'), version)
+  updatePackageJson(path.join(root, 'apps/web/package.json'), version)
   ensureChangelog(version, root, deps)
 }
 
@@ -270,8 +235,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   return 0
 }
 
-const isEntrypoint =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isEntrypoint = isMainModule(import.meta.url)
 if (isEntrypoint) {
   process.exitCode = main()
 }

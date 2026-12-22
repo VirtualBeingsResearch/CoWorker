@@ -1,6 +1,6 @@
 import type { TriggerRecord } from '@coworker/contracts'
-import type { IncomingEvent } from '../incomingContent.js'
-import type { InboxWatcher } from '../inboxWatcher.js'
+import type { IncomingEvent } from '../context/incomingContent.js'
+import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import { getLogger } from '../logger.js'
 import { isSystemTriggerSource } from './inboxHelpers.js'
 import type { TriggerStore } from './store.js'

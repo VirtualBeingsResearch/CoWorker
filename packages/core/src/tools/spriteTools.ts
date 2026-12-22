@@ -1,18 +1,18 @@
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import type { Bubble, BubbleStore } from '../bubble.js'
-import type { SpriteManifest } from '../sprite.js'
-import { isHostControlParticipant, spriteParticipantId } from '../spriteMessaging.js'
+import type { Bubble, BubbleStore } from '../bubble/bubble.js'
+import type { SpriteManifest } from '../sprite/sprite.js'
+import { isHostControlParticipant, spriteParticipantId } from '../sprite/spriteMessaging.js'
 import type {
   SpriteCreateOptions,
   SpriteHandle,
   SpriteManager,
   SpriteUpdatePatch,
-} from '../spriteManager.js'
-import { cleanupIncompleteToolCalls } from '../shortTerm.js'
-import { BUBBLE_IDENTITY_PIN_ID } from '../bubbleLoop.js'
+} from '../sprite/spriteManager.js'
+import { cleanupIncompleteToolCalls } from '../context/shortTerm.js'
+import { BUBBLE_IDENTITY_PIN_ID } from '../bubble/bubbleLoop.js'
 import type { Tool } from './registry.js'
-import { describeSpriteConversation } from '../sprite.js'
+import { describeSpriteConversation } from '../sprite/sprite.js'
 import { getLogger } from '../logger.js'
 
 const log = getLogger('core.spriteTools')

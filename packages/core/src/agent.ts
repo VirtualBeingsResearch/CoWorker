@@ -4,21 +4,32 @@ import type { ContentBlock, MemoryRecord } from '@coworker/contracts'
 import type { GraphEdge, MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
 import { ModelCallSuspendedError, type Brain, type LlmUsageEvent } from './brain.js'
-import { classifyCycleError, type ClassifiedCycleError, type CycleErrorCategory } from './errors.js'
-import { ConcurrencyHintTracker, type ConcurrencyHintTrackerOptions } from './concurrencyHint.js'
-import { ContextBudgetMonitor } from './contextBudget.js'
-import { InboxWatcher, type InboxWatcherOptions } from './inboxWatcher.js'
-import { atomicWriteJsonSync } from './jsonPersistence.js'
-import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
-import type { PersonStore } from './persona.js'
-import type { InteractionLogger, InteractionLogStore } from './interactionLog.js'
-import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
-import { createBubbleMessageRouter, type Bubble } from './bubble.js'
-import type { InboundInterceptor } from './inboxWatcher.js'
-import type { BubbleManager } from './subconscious.js'
-import type { SubconsciousScheduler } from './subconsciousScheduler.js'
-import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
-import type { TaskChangeEvent, TaskRecord, TaskStore } from './taskStore.js'
+import {
+  classifyCycleError,
+  type ClassifiedCycleError,
+  type CycleErrorCategory,
+} from './runtime/errors.js'
+import {
+  ConcurrencyHintTracker,
+  type ConcurrencyHintTrackerOptions,
+} from './runtime/concurrencyHint.js'
+import { ContextBudgetMonitor } from './context/contextBudget.js'
+import { InboxWatcher, type InboxWatcherOptions } from './runtime/inboxWatcher.js'
+import { atomicWriteJsonSync } from './runtime/jsonPersistence.js'
+import { buildContentBlocks, type IncomingEvent } from './context/incomingContent.js'
+import type { PersonStore } from './context/persona.js'
+import type { InteractionLogger, InteractionLogStore } from './context/interactionLog.js'
+import {
+  ShortTermMemory,
+  compressionUsageFields,
+  createCompressionUsage,
+} from './context/shortTerm.js'
+import { createBubbleMessageRouter, type Bubble } from './bubble/bubble.js'
+import type { InboundInterceptor } from './runtime/inboxWatcher.js'
+import type { BubbleManager } from './subconscious/subconscious.js'
+import type { SubconsciousScheduler } from './subconscious/subconsciousScheduler.js'
+import { TICK_TAG, type SystemPromptBuilder } from './context/systemPrompt.js'
+import type { TaskChangeEvent, TaskRecord, TaskStore } from './runtime/taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import { TriggerEngine } from './triggers/engine.js'
@@ -34,7 +45,7 @@ import { LifecycleTriggerSource } from './triggers/lifecycleSource.js'
 import { FileWatchTriggerSource } from './triggers/fileWatchSource.js'
 import type { TriggerDeliveryPayload, TriggerRuntimeConfig } from './triggers/types.js'
 import type { CodeJobRunner } from './tools/codeTools.js'
-import type { UsageStatsStore } from './usageStats.js'
+import type { UsageStatsStore } from './runtime/usageStats.js'
 
 const log = getLogger('core.agent')
 /** The memory-tree work this module starts on behalf of `memory/short_term.py`. */

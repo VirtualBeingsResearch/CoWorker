@@ -18,7 +18,6 @@
 | 配置模型与 Provider | [配置与模型](operations/configuration.md) |
 | 通过 HTTP、WebSocket 或文件接入 | [API 与通信入口](channels/api-and-channels.md) |
 | 查询接口字段、认证和错误处理 | [API 参考](channels/api-reference.md) |
-| 连接本机用户、Codex 与 Claude Code | [Coworker Desktop](channels/desktop.md) |
 | 连接一个或多个 Telegram Bot | [Telegram](channels/telegram.md) |
 | 长期部署、升级或恢复实例 | [部署](operations/deployment.md) · [升级](operations/upgrading.md) · [备份](operations/backup-and-restore.md) |
 | 排查启动、模型或连接问题 | [故障排查](operations/troubleshooting.md) |
@@ -32,7 +31,7 @@
 
 ### [首次运行](getting-started/README.md)
 
-从选择运行方式、完成管理端初始化，到验证实例并选择 Desktop、API 或通信入口。
+从选择运行方式、完成管理端初始化，到验证实例并选择 API 或通信入口。
 
 - [平台支持与组件兼容](getting-started/platform-support.md)
 
@@ -55,11 +54,10 @@
 
 ### [通信与客户端](channels/README.md)
 
-REST、SSE、WebSocket、文件、企业微信、Telegram 和 Coworker Desktop 等外部入口。
+REST、SSE、WebSocket、文件、企业微信、微信 Claw 与 Telegram 等外部入口。
 
 - [API 与通信入口](channels/api-and-channels.md)
 - [API 参考](channels/api-reference.md)
-- [Coworker Desktop](channels/desktop.md)
 - [Telegram](channels/telegram.md)
 - [微信 Claw](channels/weixin-claw.md)
 
@@ -83,7 +81,7 @@ REST、SSE、WebSocket、文件、企业微信、Telegram 和 Coworker Desktop �
 本地开发、验证、贡献和安全协作流程。
 
 - [开发指南](development/development.md)
-- [Desktop 开发与发布](development/desktop.md)
+- [Desktop 协议与版本维护](development/desktop.md)
 - [文档维护规范](development/documentation.md)
 - [贡献指南](../CONTRIBUTING.md)
 - [安全策略](../SECURITY.md)

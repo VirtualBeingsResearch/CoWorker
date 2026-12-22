@@ -2,23 +2,22 @@
 
 English · [中文](relay.md)
 
-Coworker Relay lets a Coworker on a private network establish an outbound connection and lets a
-new Desktop (and OpenAI-compatible `/v1` over a Relay-protocol client) reach status, registration,
-messaging, SSE, desktop updates, and the OpenAI-compatible API through one public endpoint:
+Coworker Relay lets a Coworker on a private network establish an outbound connection and lets
+Relay-protocol clients (and OpenAI-compatible `/v1` over a Relay-protocol client) reach status,
+registration, messaging, SSE, and the OpenAI-compatible API through one public endpoint:
 
 ```text
 http://relay.example.com:8443/i/{instance_id}
 ```
 
-The outer endpoint may use plain HTTP/WebSocket because Desktop and Coworker establish a
+The outer endpoint may use plain HTTP/WebSocket because the client and Coworker establish a
 public-key-pinned TLS 1.3 connection inside the relayed byte stream. Relay can observe source IP,
 instance, connection times, sizes, and timing, but cannot read or forge tokens, paths, headers,
-messages, attachments, SSE events, or update artifacts. Availability still depends on Relay,
-which can drop, delay, or rate-limit traffic.
+messages, attachments, or SSE events. Availability still depends on Relay, which can drop, delay,
+or rate-limit traffic.
 
-Older Desktop versions do not support this protocol and must continue connecting directly to
-Coworker. Relay has no legacy HTTP proxy facade; ordinary paths such as
-`/i/{instance_id}/status` return `404`.
+Relay has no legacy HTTP proxy facade; ordinary paths such as `/i/{instance_id}/status` return
+`404`.
 
 ## Initialization and deployment
 
@@ -168,16 +167,14 @@ performs a bounded shutdown.
 - Public endpoints are limited to `GET /healthz`, pairing WebSocket, Coworker control WebSocket,
   and the per-instance Desktop WebSocket.
 - Relay persists instance public keys, authentication epochs, pairing state, source-IP bans,
-  audit events, and aggregate traffic counters. It does not cache updates or business content.
+  audit events, and aggregate traffic counters. It does not cache business content.
 - Relay logs, databases, metrics, errors, and crash output do not contain raw tokens, Authorization,
-  request paths, headers, bodies, messages, attachments, or update content.
-- After decryption, Coworker exposes Desktop communication, OpenAI-compatible `GET /v1/models` and
-  `POST /v1/chat/completions`, and read-only update routes. Administration, logs, backups, release
-  management, and arbitrary HTTP/TCP proxying stay inaccessible.
+  request paths, headers, bodies, messages, or attachments.
+- After decryption, Coworker exposes Desktop Stream communication and OpenAI-compatible
+  `GET /v1/models` and `POST /v1/chat/completions`. Administration, logs, backups, and arbitrary
+  HTTP/TCP proxying stay inaccessible.
 - The original Bearer remains inside the encrypted request and is still authenticated by
   Coworker's existing endpoint authentication.
-- Update checks and artifacts also use end-to-end encryption; Tauri updater still verifies the
-  release signature.
 - v1 does not provide P2P, WebRTC, WireGuard, offline messaging, per-device authorization, or
   multi-node high availability.
 

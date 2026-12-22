@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import type { ContentBlock, MemoryRecord, ToolCall, WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { ExtractedFact, MemoryFactExtractor, ReconciledMemoryOp } from '@coworker/memory'
-import { DEFAULT_PROVIDER_BASE_URLS } from './config.js'
-import { classifyCycleError, shouldFailFastCandidate } from './errors.js'
+import { DEFAULT_PROVIDER_BASE_URLS } from './runtime/config.js'
+import { classifyCycleError, shouldFailFastCandidate } from './runtime/errors.js'
 import { getLogger } from './logger.js'
-import { PiAIProvider, resolveProviderBaseUrl } from './piProvider.js'
+import { PiAIProvider, resolveProviderBaseUrl } from './runtime/piProvider.js'
 
 const log = getLogger('core.brain')
 

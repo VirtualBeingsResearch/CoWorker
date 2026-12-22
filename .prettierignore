@@ -1,16 +1,17 @@
 # Build output and vendored bundles
 **/dist/
-build/
+/build/
 packages/server/public/
+
+# Generated translation bundles
+*.generated.json
 
 # Dependencies and local scratch areas
 node_modules/
 .venv/
 .worktrees/
-coworker-ts/
 outbox/
 scratch/
 
 # Lockfiles and release artifacts
 pnpm-lock.yaml
-Cargo.lock

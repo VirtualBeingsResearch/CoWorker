@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { tr, withLocale } from '@coworker/i18n'
-import { InboxWatcher } from '../src/inboxWatcher.js'
+import { InboxWatcher } from '../src/runtime/inboxWatcher.js'
 import { CronTriggerSource } from '../src/triggers/cronSource.js'
 import { TriggerEngine } from '../src/triggers/engine.js'
 import { IdleTriggerSource } from '../src/triggers/idleSource.js'

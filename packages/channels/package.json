@@ -16,6 +16,6 @@
   "dependencies": {
     "@coworker/contracts": "workspace:*",
     "@coworker/core": "workspace:*",
-    "grammy": "^1.35.0"
+    "grammy": "^1.48.0"
   }
 }

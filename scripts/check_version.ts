@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMainModule } from './lib/execTool.mjs'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/
@@ -33,19 +34,6 @@ export function matchUvLockCoworkerVersion(filePath: string): string | null {
   const text = readFileSync(filePath, 'utf8')
   const match = /^\[\[package\]\]\r?\nname = "coworker"\r?\nversion = "([^"]+)"/m.exec(text)
   return match?.[1] ?? null
-}
-
-export function matchCargoLockVersion(filePath: string, pkg: string): string {
-  const text = readFileSync(filePath, 'utf8')
-  const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const match = new RegExp(
-    `^\\[\\[package\\]\\]\\r?\\nname = "${escaped}"\\r?\\nversion = "([^"]+)"`,
-    'm',
-  ).exec(text)
-  if (!match?.[1]) {
-    throw new Error(`missing ${pkg} version in ${filePath}`)
-  }
-  return match[1]
 }
 
 export function checkVersions(
@@ -92,29 +80,8 @@ export function checkVersions(
     check('uv.lock', uvCoworkerVer)
   }
 
-  check('Cargo.toml', matchTomlVersion(path.join(root, 'Cargo.toml')))
-  for (const pkg of ['coworker-desktop-app', 'coworker-desktop-core']) {
-    check(`Cargo.lock ${pkg}`, matchCargoLockVersion(path.join(root, 'Cargo.lock'), pkg))
-  }
-  check(
-    'tauri.conf.json',
-    String(
-      readJson(path.join(root, 'apps/coworker-desktop/desktop/src-tauri/tauri.conf.json'))[
-        'version'
-      ] ?? '',
-    ),
-  )
-
-  for (const pkg of ['apps/coworker-desktop/desktop', 'web']) {
-    check(
-      `${pkg}/package.json`,
-      String(readJson(path.join(root, pkg, 'package.json'))['version'] ?? ''),
-    )
-    const lock = readJson(path.join(root, pkg, 'package-lock.json'))
-    check(`${pkg}/package-lock.json`, String(lock['version'] ?? ''))
-    const pkgs = lock['packages'] as Record<string, Record<string, unknown>> | undefined
-    check(`${pkg}/package-lock.json packages root`, String(pkgs?.['']?.['version'] ?? ''))
-  }
+  const webPkgPath = path.join(root, 'apps', 'web', 'package.json')
+  check('apps/web/package.json', String(readJson(webPkgPath)['version'] ?? ''))
 
   const refType = env['GITHUB_REF_TYPE'] ?? ''
   const refName = env['GITHUB_REF_NAME'] ?? ''
@@ -142,8 +109,7 @@ export function main(env: NodeJS.ProcessEnv = process.env): number {
   return 0
 }
 
-const isEntrypoint =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isEntrypoint = isMainModule(import.meta.url)
 if (isEntrypoint) {
   process.exitCode = main()
 }

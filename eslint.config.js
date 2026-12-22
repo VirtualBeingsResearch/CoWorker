@@ -2,6 +2,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import js from '@eslint/js'
 import prettier from 'eslint-config-prettier'
+import reactHooks from 'eslint-plugin-react-hooks'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 import { gitIgnored } from './scripts/git-ignored-paths.mjs'
@@ -17,26 +18,24 @@ export default tseslint.config(
     ignores: [
       '**/dist/**',
       '**/node_modules/**',
-      '**/build/**',
       'packages/server/public/**',
+      'packages/dsh-plugin/.artifacts/**',
       '.worktrees/**',
-      'coworker-ts/**',
       'outbox/**',
       '.coworker/**',
       '.zcode/**',
       '.venv/**',
       'data/**',
       'build/**',
-      // Web and Desktop keep their own toolchains.
-      'web/**',
-      'apps/**',
+      // The relay keeps its own Go toolchain; apps/web is linted by this config.
+      'apps/coworker-relay/**',
     ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   prettier,
   {
-    files: ['**/*.{js,mjs,cjs,ts}'],
+    files: ['**/*.{js,mjs,cjs,ts,tsx}'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
@@ -50,22 +49,49 @@ export default tseslint.config(
       ],
       '@typescript-eslint/consistent-type-imports': ['error', { prefer: 'type-imports' }],
       eqeqeq: ['error', 'always', { null: 'ignore' }],
-      // Runtime code logs through @coworker/core's logger; CLI output uses process.stdout.
+      // Runtime code logs through @coworker/logging; CLI output uses process.stdout.
       'no-console': 'error',
       'no-var': 'error',
       'prefer-const': 'error',
     },
   },
   {
+    // The web application bundles to the browser; React hooks rules catch stale closures.
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    languageOptions: {
+      globals: { ...globals.browser },
+    },
+    plugins: {
+      'react-hooks': reactHooks,
+    },
+    rules: {
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
+    },
+  },
+  {
+    // Web tests run in Node but drive browser globals inside pages and fixtures.
+    files: ['apps/web/tests/**/*.mjs'],
+    languageOptions: {
+      globals: { ...globals.browser },
+    },
+  },
+  {
     // The logger is the one runtime module that writes to the console.
-    files: ['packages/core/src/logger.ts'],
+    files: ['packages/logging/src/logger.ts'],
     rules: {
       'no-console': 'off',
     },
   },
   {
     // Tests and scripts may reference the built CLI and repository layout.
-    files: ['**/test/**/*.ts', '**/tests/**/*.ts', 'scripts/**/*.ts', '*.config.ts'],
+    files: [
+      '**/test/**/*.ts',
+      '**/test/**/*.tsx',
+      '**/tests/**/*.ts',
+      'scripts/**/*.ts',
+      '*.config.ts',
+    ],
     rules: {
       '@typescript-eslint/no-unsafe-function-type': 'off',
       // Tests and standalone maintenance scripts report directly.

@@ -385,6 +385,7 @@ describe('Phase 3: Browser tools, mem0 extraction/reconciliation, Tunnel, and Re
     expect(relayRouteAllowed('GET', '/status')).toBe(true)
     expect(relayRouteAllowed('POST', '/v1/chat/completions')).toBe(true)
     expect(relayRouteAllowed('GET', '/api/admin/config')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/desktop-updates/darwin/aarch64/0.4.9')).toBe(false)
     expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/../secret/file')).toBe(false)
 
     // Mock WebSocket for enrollment + control channel

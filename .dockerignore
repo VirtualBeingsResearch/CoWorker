@@ -3,7 +3,6 @@
 .agents/
 .codex/
 .claude/
-.cargo/
 .vscode/
 .idea/
 
@@ -51,7 +50,6 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 node_modules/
-target/
 dist/
 build/
 *.egg-info/

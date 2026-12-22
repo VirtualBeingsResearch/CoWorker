@@ -178,7 +178,7 @@ describe('context budget token estimate', () => {
         return String(inbox.getPending()[0]!.content)
       })
       expect(notice).toContain('estimateTextTokens')
-      expect(notice).toContain('packages/core/src/tokenUtils.ts')
+      expect(notice).toContain('packages/core/src/context/tokenUtils.ts')
       expect(notice).not.toContain('token_utils.py')
     }
   })

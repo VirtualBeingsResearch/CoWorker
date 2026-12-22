@@ -73,8 +73,6 @@ describe('E2E: Full HTTP lifecycle, SPA serving, backups/backfill, and JSON pers
       subconscious: booted.subconscious,
       relayClient: booted.relayClient,
       tunnelManager: booted.tunnelManager,
-      desktopReleaseStore: booted.desktopReleaseStore,
-      desktopUpdateSync: booted.desktopUpdateSync,
       auditStore: booted.auditStore,
       trafficStore: booted.trafficStore,
       interactionLogStore: booted.interactionLogStore,

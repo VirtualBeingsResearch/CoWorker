@@ -1,2 +1,8 @@
-/web/index.html text eol=lf
+/apps/web/index.html text eol=lf
 /scripts/container-entrypoint.sh text eol=lf
+/packages/server/public/**/*.html text eol=lf
+/packages/server/public/**/*.js text eol=lf
+/packages/server/public/**/*.css text eol=lf
+/packages/server/public/**/*.md text eol=lf
+/packages/server/public/**/*.svg text eol=lf
+/packages/server/public/**/*.json text eol=lf
