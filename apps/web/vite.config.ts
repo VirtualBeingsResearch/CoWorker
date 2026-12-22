@@ -1,5 +1,5 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite';
-import react from '@vitejs/plugin-react';
+import { defineConfig, loadEnv, type Plugin } from 'vite'
+import react from '@vitejs/plugin-react'
 
 function coworkerLogPlugin(): Plugin {
   return {
@@ -7,31 +7,35 @@ function coworkerLogPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use('/__coworker_log', (req, res) => {
         if (req.method !== 'POST') {
-          res.statusCode = 405;
-          res.end();
-          return;
+          res.statusCode = 405
+          res.end()
+          return
         }
-        let body = '';
-        req.on('data', chunk => { body += chunk; });
+        let body = ''
+        req.on('data', (chunk) => {
+          body += chunk
+        })
         req.on('end', () => {
           try {
-            const evt = JSON.parse(body || '{}');
-            server.config.logger.info(`[coworker-chat:${evt.type || 'info'}] ${evt.time || ''} ${evt.message || ''}`);
+            const evt = JSON.parse(body || '{}')
+            server.config.logger.info(
+              `[coworker-chat:${evt.type || 'info'}] ${evt.time || ''} ${evt.message || ''}`,
+            )
           } catch {
-            server.config.logger.info(`[coworker-chat:info] ${body}`);
+            server.config.logger.info(`[coworker-chat:info] ${body}`)
           }
-          res.statusCode = 204;
-          res.end();
-        });
-      });
+          res.statusCode = 204
+          res.end()
+        })
+      })
     },
-  };
+  }
 }
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
-  const apiTarget = (env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
-  const wsTarget = (env.VITE_WS_BASE_URL || apiTarget.replace(/^http/, 'ws')).replace(/\/$/, '');
+  const env = loadEnv(mode, process.cwd(), '')
+  const apiTarget = (env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+  const wsTarget = (env.VITE_WS_BASE_URL || apiTarget.replace(/^http/, 'ws')).replace(/\/$/, '')
 
   return {
     plugins: [react(), coworkerLogPlugin()],
@@ -83,5 +87,5 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
-  };
-});
+  }
+})

@@ -127,4 +127,4 @@ export const CONFIG_LABELS: Record<string, string> = {
   'web_search.searxng_categories': 'SearXNG 分类',
   'web_search.keenable_api_key': 'Keenable API Key',
   'web_search.keenable_anonymous': 'Keenable 匿名访问',
-};
+}

@@ -1,23 +1,27 @@
-import type { ChatSpriteSummary, FullStatus, ProfileInfo } from './types';
-import { readAdminToken } from '../lib/adminToken';
-import { t } from '../i18n/admin';
+import type { ChatSpriteSummary, FullStatus, ProfileInfo } from './types'
+import { readAdminToken } from '../lib/adminToken'
+import { t } from '../i18n/admin'
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
 /** 对话的下行通道：EventSource 负责接收搭档的实时回复并自动重连。 */
 export function getChatEventStreamUrl(participantId: string): string {
-  return `${API_BASE}/sse/${encodeURIComponent(participantId)}`;
+  return `${API_BASE}/sse/${encodeURIComponent(participantId)}`
 }
 
 /** Validation failures arrive as a list of issues; show them as one readable line. */
 function describeError(detail: unknown): string {
-  if (typeof detail === 'string') return detail;
+  if (typeof detail === 'string') return detail
   if (Array.isArray(detail)) {
     return detail
-      .map(item => (typeof item === 'string' ? item : String((item as { msg?: string })?.msg ?? JSON.stringify(item))))
-      .join('；');
+      .map((item) =>
+        typeof item === 'string'
+          ? item
+          : String((item as { msg?: string })?.msg ?? JSON.stringify(item)),
+      )
+      .join('；')
   }
-  return detail ? JSON.stringify(detail) : '';
+  return detail ? JSON.stringify(detail) : ''
 }
 
 /**
@@ -32,36 +36,37 @@ export class AdminApiError extends Error {
     readonly code: string = '',
     readonly params: Record<string, unknown> = {},
   ) {
-    super(message);
-    this.name = 'AdminApiError';
+    super(message)
+    this.name = 'AdminApiError'
   }
 }
 
 function readErrorCode(body: Record<string, unknown>): string {
-  return typeof body.code === 'string' ? body.code : '';
+  return typeof body.code === 'string' ? body.code : ''
 }
 
 function readErrorParams(body: Record<string, unknown>): Record<string, unknown> {
-  if (!body.params || typeof body.params !== 'object' || Array.isArray(body.params)) return {};
-  return body.params as Record<string, unknown>;
+  if (!body.params || typeof body.params !== 'object' || Array.isArray(body.params)) return {}
+  return body.params as Record<string, unknown>
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, init);
+  const response = await fetch(`${API_BASE}${path}`, init)
   if (!response.ok) {
-    const detail = await response.json()
-      .then(body => describeError(body.detail || body.message))
-      .catch(() => response.statusText);
-    throw new Error(detail || `请求失败：${response.status}`);
+    const detail = await response
+      .json()
+      .then((body) => describeError(body.detail || body.message))
+      .catch(() => response.statusText)
+    throw new Error(detail || `请求失败：${response.status}`)
   }
-  if (response.status === 204) return undefined as T;
-  const text = await response.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  if (response.status === 204) return undefined as T
+  const text = await response.text()
+  return (text ? JSON.parse(text) : undefined) as T
 }
 
 /** Authenticated JSON request for the same-origin administration console. */
 export async function adminApi<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const isForm = init.body instanceof FormData;
+  const isForm = init.body instanceof FormData
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
@@ -69,32 +74,34 @@ export async function adminApi<T>(path: string, init: RequestInit = {}): Promise
       Authorization: `Bearer ${readAdminToken()}`,
       ...init.headers,
     },
-  });
+  })
   if (!response.ok) {
-    const body = await response.json().catch(() => ({})) as Record<string, unknown>;
-    const detail = describeError(body.detail || body.message) || t('请求失败 {{status}}', { status: response.status });
-    throw new AdminApiError(detail, response.status, readErrorCode(body), readErrorParams(body));
+    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>
+    const detail =
+      describeError(body.detail || body.message) ||
+      t('请求失败 {{status}}', { status: response.status })
+    throw new AdminApiError(detail, response.status, readErrorCode(body), readErrorParams(body))
   }
-  if (response.status === 204) return undefined as T;
-  const text = await response.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  if (response.status === 204) return undefined as T
+  const text = await response.text()
+  return (text ? JSON.parse(text) : undefined) as T
 }
 
 export function postMessage(
   payload: {
-    sender_id: string;
-    content: string;
-    conversation_id?: string;
+    sender_id: string
+    content: string
+    conversation_id?: string
     /** `'sprite:<id>'` opens that sprite's direct Web Chat; main line when omitted. */
-    target?: string;
+    target?: string
   },
   communicationToken = '',
 ) {
   return requestJson<{
-    status: string;
-    sender_id: string;
-    conversation_id?: string;
-    target?: string;
+    status: string
+    sender_id: string
+    conversation_id?: string
+    target?: string
   }>('/messages', {
     method: 'POST',
     headers: {
@@ -102,16 +109,14 @@ export function postMessage(
       ...(communicationToken ? { Authorization: `Bearer ${communicationToken}` } : {}),
     },
     body: JSON.stringify(payload),
-  });
+  })
 }
 
 /** Non-archived sprites the local Web Chat may talk to directly. */
 export function getChatSprites(communicationToken = '') {
   return requestJson<{ sprites: ChatSpriteSummary[] }>('/api/chat/sprites', {
-    headers: communicationToken
-      ? { Authorization: `Bearer ${communicationToken}` }
-      : undefined,
-  });
+    headers: communicationToken ? { Authorization: `Bearer ${communicationToken}` } : undefined,
+  })
 }
 
 export function switchModel(payload: { provider: string; model_id?: string }) {
@@ -119,28 +124,24 @@ export function switchModel(payload: { provider: string; model_id?: string }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
-  });
+  })
 }
 
 /** 完整状态（身份证正面身份 + 生命体征的数据源）。后端动态计算 age_days。 */
 export function getStatus(communicationToken = '') {
   return requestJson<FullStatus>('/status', {
-    headers: communicationToken
-      ? { Authorization: `Bearer ${communicationToken}` }
-      : undefined,
-  });
+    headers: communicationToken ? { Authorization: `Bearer ${communicationToken}` } : undefined,
+  })
 }
 
 /** Agent 基础档案：身份、目标、最早记忆时间戳。变化慢，建议低频轮询。 */
 export function getProfile(communicationToken = '') {
   return requestJson<ProfileInfo>('/profile', {
-    headers: communicationToken
-      ? { Authorization: `Bearer ${communicationToken}` }
-      : undefined,
-  });
+    headers: communicationToken ? { Authorization: `Bearer ${communicationToken}` } : undefined,
+  })
 }
 
 /** 运行日志 SSE 流（身份证背面运行日志的数据源）。同源部署留空 API_BASE，走 Vite /logs 代理。 */
 export function getRuntimeLogStreamUrl(): string {
-  return `${API_BASE}/logs/stream`;
+  return `${API_BASE}/logs/stream`
 }

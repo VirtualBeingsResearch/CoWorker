@@ -3,9 +3,11 @@
 // terminator, such as a window title or a link (ESC ] ... BEL or ESC \), or
 // any other escape of one character (ESC 7, ESC =, ...).
 const ESCAPE_SEQUENCE =
+  // eslint-disable-next-line no-control-regex -- matching terminal control sequences is the point
   /\u001B(?:\[[\x30-\x3F]*[\x20-\x2F]*[\x40-\x7E]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[\x30-\x7E])/g
 
 // Control characters other than tab, newline and carriage return.
+// eslint-disable-next-line no-control-regex -- matching unprintable terminal characters is the point
 const UNPRINTABLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g
 
 /**

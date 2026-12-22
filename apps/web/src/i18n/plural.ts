@@ -8,12 +8,16 @@
  */
 export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '显示全部 {{count}} 种币种': 'Show all {{count}} currency',
-  '定价覆盖 {{rate}} · {{count}} 未定价 Token': '{{rate}} pricing coverage · {{count}} unpriced token',
-  '本地估算 · 定价覆盖率 {{coverage}} · {{count}} Token 未定价': 'Local estimate · {{coverage}} pricing coverage · {{count}} unpriced token',
+  '定价覆盖 {{rate}} · {{count}} 未定价 Token':
+    '{{rate}} pricing coverage · {{count}} unpriced token',
+  '本地估算 · 定价覆盖率 {{coverage}} · {{count}} Token 未定价':
+    'Local estimate · {{coverage}} pricing coverage · {{count}} unpriced token',
   '缓存 Token {{count}}': '{{count}} cached token',
-  '{{count}} Token 尚未定价，金额仅包含已定价部分。': '{{count}} token is unpriced; the amount includes only priced usage.',
+  '{{count}} Token 尚未定价，金额仅包含已定价部分。':
+    '{{count}} token is unpriced; the amount includes only priced usage.',
   '{{count}} 次模型调用没有可记录的 Token。': '{{count}} model call has no trackable token data.',
-  '{{count}} 次调用使用估算 Token，已与精确值分开。': '{{count}} call uses estimated tokens and is separated from exact values.',
+  '{{count}} 次调用使用估算 Token，已与精确值分开。':
+    '{{count}} call uses estimated tokens and is separated from exact values.',
   '{{count}} 次工具调用返回错误。': '{{count}} tool call returned an error.',
   '{{count}} 次显式技能加载失败。': '{{count}} explicit skill load failed.',
   '单次平均 {{count}} Token': '{{count}} token per measurable call',
@@ -24,11 +28,13 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '{{count}} 项需检查': '{{count}} item to inspect',
   '上一周期 {{count}} Token': 'Previous period: {{count}} token',
   '{{count}} 缓存 Token': '{{count}} cached token',
-  '{{count}} 次模型调用没有可记录的 Token；当前合计可能偏低。': '{{count}} model call has no trackable token data; the current total may be low.',
+  '{{count}} 次模型调用没有可记录的 Token；当前合计可能偏低。':
+    '{{count}} model call has no trackable token data; the current total may be low.',
   '{{count}} 次模型响应': '{{count}} model response',
   '{{count}} 次工具调用': '{{count}} tool call',
   '{{count}} 次调用': '{{count}} call',
-  '模型目录刷新完成，但 {{count}} 个 Provider 拉取失败：{{providers}}': 'Model catalog refresh completed, but {{count}} provider failed to load: {{providers}}',
+  '模型目录刷新完成，但 {{count}} 个 Provider 拉取失败：{{providers}}':
+    'Model catalog refresh completed, but {{count}} provider failed to load: {{providers}}',
   '{{count}} 条规则': '{{count}} rule',
   '已配置 {{count}} 条访问规则': '{{count}} access rule configured',
   '{{count}} 个 Bot 实例': '{{count}} Bot instance',
@@ -37,9 +43,12 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '{{count}} 条消息': '{{count}} message',
   '续跑 {{count}} 次': 'Resumed {{count}} time',
   '{{count}} 条结果': '{{count}} result',
-  '正在守候 {{count}} 个提醒，最近一个 {{time}}': 'Watching {{count}} reminder; the next is {{time}}',
-  '本页 {{count}} 条，可继续向更早的记录回溯。': '{{count}} record on this page; earlier history is available.',
-  '本页 {{count}} 条，已到最早记录。': '{{count}} record on this page; this is the earliest history.',
+  '正在守候 {{count}} 个提醒，最近一个 {{time}}':
+    'Watching {{count}} reminder; the next is {{time}}',
+  '本页 {{count}} 条，可继续向更早的记录回溯。':
+    '{{count}} record on this page; earlier history is available.',
+  '本页 {{count}} 条，已到最早记录。':
+    '{{count}} record on this page; this is the earliest history.',
   '{{count}} / 100000 字符': '{{count}} / 100000 character',
   '{{count}} 个空白行': '{{count}} blank line',
   '{{count}} 项能力': '{{count}} capability',
@@ -50,9 +59,11 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '{{count}} 个产物可上传': '{{count}} asset ready to upload',
   '{{count}} 条记录': '{{count}} record',
   '{{count}} 个任务正在等待': '{{count}} task is waiting',
-  '共采样 {{count}} 个后台任务；展开条目查看完整快照。': 'Sampled {{count}} background task; expand an item to see the full snapshot.',
+  '共采样 {{count}} 个后台任务；展开条目查看完整快照。':
+    'Sampled {{count}} background task; expand an item to see the full snapshot.',
   '已保存，{{count}} 项修改已立即生效。': 'Saved. {{count}} change applies now.',
-  '已保存，{{count}} 项修改将在安全重启后生效。': 'Saved. {{count}} change applies after a safe restart.',
+  '已保存，{{count}} 项修改将在安全重启后生效。':
+    'Saved. {{count}} change applies after a safe restart.',
   '{{count}} 个联系地址': '{{count}} contact address',
   '{{count}} 个活跃泡泡': '{{count}} active bubble',
   '活跃泡泡 {{count}}': '{{count}} active bubble',
@@ -62,13 +73,14 @@ export const ENGLISH_SINGULAR_OVERRIDES: Record<string, string> = {
   '{{count}} 个连接已接入': '{{count}} connection',
   '与 {{name}} 对话，{{count}} 条未读消息': 'Chat with {{name}}, {{count}} unread message',
   '{{count}} 条新消息等你查看': '{{count}} new message is waiting',
-  '已保存 {{count}} 条；修改名字后仍会保留在这个浏览器。': '{{count}} message saved; it remains in this browser after renaming.',
+  '已保存 {{count}} 条；修改名字后仍会保留在这个浏览器。':
+    '{{count}} message saved; it remains in this browser after renaming.',
   '{{count}} 条新日志': '{{count}} new log',
-};
+}
 
 /** Own-property check that also works with older TypeScript library targets. */
 export function hasOwn(object: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(object, key);
+  return Object.prototype.hasOwnProperty.call(object, key)
 }
 
 /** Pick the singular override only for an exact count of one. */
@@ -77,8 +89,8 @@ export function selectEnglishPhrase(
   base: string,
   values?: Record<string, string | number>,
 ): string {
-  if (!values || !hasOwn(values, 'count')) return base;
-  const count = Number(values.count);
-  if (count !== 1) return base;
-  return ENGLISH_SINGULAR_OVERRIDES[source] || base;
+  if (!values || !hasOwn(values, 'count')) return base
+  const count = Number(values.count)
+  if (count !== 1) return base
+  return ENGLISH_SINGULAR_OVERRIDES[source] || base
 }

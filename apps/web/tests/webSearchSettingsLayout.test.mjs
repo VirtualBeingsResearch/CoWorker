@@ -1,22 +1,22 @@
-import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import test from 'node:test';
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { ENGLISH_PHRASES, STATUS_ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
 
 const panel = await readFile(
   new URL('../src/admin/settings/panels/WebSearchSettingsPanel.tsx', import.meta.url),
   'utf8',
-);
+)
 const searchBackends = await readFile(
   new URL('../src/admin/settings/searchBackends.tsx', import.meta.url),
   'utf8',
-);
+)
 const registry = await readFile(
   new URL('../src/admin/settings/registry.ts', import.meta.url),
   'utf8',
-);
-const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8');
-const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8');
-const catalog = await readFile(new URL('../src/i18n/catalog.ts', import.meta.url), 'utf8');
+)
+const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
+const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8')
 
 const WEB_SEARCH_FIELDS = [
   'strategy',
@@ -53,7 +53,7 @@ const WEB_SEARCH_FIELDS = [
   'searxng_categories',
   'keenable_api_key',
   'keenable_anonymous',
-];
+]
 
 const WEB_SEARCH_BACKENDS = [
   'bocha',
@@ -68,59 +68,62 @@ const WEB_SEARCH_BACKENDS = [
   'searxng',
   'keenable',
   'ddgs',
-];
+]
 
 test('registers the dedicated web search settings panel', () => {
-  assert.match(registry, /web_search:\s*\{/);
-  assert.match(registry, /component:\s*WebSearchSettingsPanel/);
-});
+  assert.match(registry, /web_search:\s*\{/)
+  assert.match(registry, /component:\s*WebSearchSettingsPanel/)
+})
 
 test('renders every web search field inside the structured panel', () => {
   for (const field of WEB_SEARCH_FIELDS) {
-    assert.ok(panel.includes(`'${field}'`), `missing web search field: ${field}`);
+    assert.ok(panel.includes(`'${field}'`), `missing web search field: ${field}`)
   }
-  assert.ok(searchBackends.includes("'provider_order'"));
-  assert.ok(searchBackends.includes("'disabled_providers'"));
-});
+  assert.ok(searchBackends.includes("'provider_order'"))
+  assert.ok(searchBackends.includes("'disabled_providers'"))
+})
 
 test('covers every search backend with a credential card', () => {
   for (const backend of WEB_SEARCH_BACKENDS) {
-    assert.ok(panel.includes(`${backend}: {`), `missing provider details: ${backend}`);
-    assert.ok(searchBackends.includes(`id: '${backend}'`), `missing backend entry: ${backend}`);
+    assert.ok(panel.includes(`${backend}: {`), `missing provider details: ${backend}`)
+    assert.ok(searchBackends.includes(`id: '${backend}'`), `missing backend entry: ${backend}`)
   }
-});
+})
 
 test('separates strategy, priority, and credentials into distinct sections', () => {
-  assert.match(panel, /className="web-search-hero"/);
-  assert.match(panel, /className="web-search-section"/);
-  assert.match(panel, /className="web-search-policy-grid"/);
-  assert.match(panel, /className="web-search-provider-list"/);
-  assert.match(panel, /className="web-search-order-summary"/);
-  assert.match(panel, /<SearchBackendOrderEditor value=\{value\} onChange=\{change\} heading=\{false\} \/>/);
-  assert.match(panel, /web-search-provider-state/);
-  assert.match(panel, /web-search-provider-active/);
-});
+  assert.match(panel, /className="web-search-hero"/)
+  assert.match(panel, /className="web-search-section"/)
+  assert.match(panel, /className="web-search-policy-grid"/)
+  assert.match(panel, /className="web-search-provider-list"/)
+  assert.match(panel, /className="web-search-order-summary"/)
+  assert.match(
+    panel,
+    /<SearchBackendOrderEditor value=\{value\} onChange=\{change\} heading=\{false\} \/>/,
+  )
+  assert.match(panel, /web-search-provider-state/)
+  assert.match(panel, /web-search-provider-active/)
+})
 
 test('keeps the panel responsive and readable', () => {
-  assert.match(styles, /\.web-search-hero \{/);
-  assert.match(styles, /\.web-search-section \{/);
-  assert.match(styles, /\.web-search-provider-list \{/);
-  assert.match(styles, /\.web-search-provider\.is-active \{/);
-  assert.match(styles, /\.web-search-provider-state\.ok \{/);
+  assert.match(styles, /\.web-search-hero \{/)
+  assert.match(styles, /\.web-search-section \{/)
+  assert.match(styles, /\.web-search-provider-list \{/)
+  assert.match(styles, /\.web-search-provider\.is-active \{/)
+  assert.match(styles, /\.web-search-provider-state\.ok \{/)
   assert.match(
     styles,
     /@media \(max-width: 980px\) \{[\s\S]*?\.web-search-provider-list \{ grid-template-columns: 1fr; \}/,
-  );
+  )
   assert.match(
     styles,
     /@media \(max-width: 560px\) \{[\s\S]*?\.web-search-provider-fields \{ grid-template-columns: 1fr; \}/,
-  );
-});
+  )
+})
 
 test('moves shared config labels out of the monolithic admin app', () => {
-  assert.doesNotMatch(adminApp, /const CONFIG_LABELS: Record<string, string>/);
-  assert.match(adminApp, /from '\.\/settings\/configLabels'/);
-});
+  assert.doesNotMatch(adminApp, /const CONFIG_LABELS: Record<string, string>/)
+  assert.match(adminApp, /from '\.\/settings\/configLabels'/)
+})
 
 test('localizes the new web search layout copy', () => {
   for (const phrase of [
@@ -141,6 +144,9 @@ test('localizes the new web search layout copy', () => {
     'GLM Coding Plan 的联网搜索 MCP，密钥与开放平台不通用。',
     '无需密钥的 DuckDuckGo 搜索，始终可用。',
   ]) {
-    assert.ok(catalog.includes(`'${phrase}':`), `missing English translation: ${phrase}`);
+    assert.ok(
+      Object.hasOwn(ENGLISH_PHRASES, phrase) || Object.hasOwn(STATUS_ENGLISH_PHRASES, phrase),
+      `missing English translation: ${phrase}`,
+    )
   }
-});
+})

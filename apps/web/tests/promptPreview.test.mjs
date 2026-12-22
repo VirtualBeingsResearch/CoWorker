@@ -1,7 +1,7 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import assert from 'node:assert/strict'
+import test from 'node:test'
 
-import { renderPromptPreview } from '../src/admin/promptPreview.ts';
+import { renderPromptPreview } from '../src/admin/promptPreview.ts'
 
 const sections = [
   {
@@ -36,34 +36,34 @@ const sections = [
     content: 'Call a tool.',
     available: true,
   },
-];
+]
 
 test('renders whole sections, body-only sections, escaped tokens, and omits unavailable sections', () => {
   const result = renderPromptPreview(
     '{{OVERLAY}}\n\n{{IDENTITY_CONTENT}}\n\n{{THINKING}}\n\n{{GUIDELINES}}\n\nLiteral \\{{IDENTITY}}',
     sections,
     { defaultTemplate: '{{OVERLAY}}\n\n{{IDENTITY}}\n\n{{GUIDELINES}}' },
-  );
-  assert.deepEqual(result.issues, []);
-  assert.equal(result.usedDefault, false);
+  )
+  assert.deepEqual(result.issues, [])
+  assert.equal(result.usedDefault, false)
   assert.equal(
     result.text,
     'Stay focused on API latency.\n\nYou are Atlas.\n\n[GUIDELINES]\nCall a tool.\n\nLiteral {{IDENTITY}}',
-  );
-  assert.equal(result.lines, 8);
-  assert.equal(result.characters, result.text.length);
-});
+  )
+  assert.equal(result.lines, 8)
+  assert.equal(result.characters, result.text.length)
+})
 
 test('falls back to default template when draft is blank and fallbackToDefault is enabled', () => {
   const result = renderPromptPreview('   ', sections, {
     defaultTemplate: '{{OVERLAY}}\n\n{{IDENTITY}}',
     fallbackToDefault: true,
     mandatoryVariables: ['IDENTITY', 'GUIDELINES'],
-  });
-  assert.equal(result.usedDefault, true);
-  assert.deepEqual(result.issues, []);
-  assert.equal(result.text, 'Stay focused on API latency.\n\n[IDENTITY]\nYou are Atlas.');
-});
+  })
+  assert.equal(result.usedDefault, true)
+  assert.deepEqual(result.issues, [])
+  assert.equal(result.text, 'Stay focused on API latency.\n\n[IDENTITY]\nYou are Atlas.')
+})
 
 test('reports unknown, standalone, duplicate, conflicting, and missing mandatory variables', () => {
   const result = renderPromptPreview(
@@ -73,11 +73,11 @@ test('reports unknown, standalone, duplicate, conflicting, and missing mandatory
       defaultTemplate: '{{IDENTITY}}\n\n{{GUIDELINES}}',
       mandatoryVariables: ['IDENTITY', 'GUIDELINES'],
     },
-  );
-  const codes = result.issues.map(issue => issue.code);
-  assert.ok(codes.includes('standalone_variable'));
-  assert.ok(codes.includes('duplicate_variable'));
-  assert.ok(codes.includes('conflicting_variable'));
-  assert.ok(codes.includes('unknown_variable'));
-  assert.ok(codes.includes('missing_mandatory'));
-});
+  )
+  const codes = result.issues.map((issue) => issue.code)
+  assert.ok(codes.includes('standalone_variable'))
+  assert.ok(codes.includes('duplicate_variable'))
+  assert.ok(codes.includes('conflicting_variable'))
+  assert.ok(codes.includes('unknown_variable'))
+  assert.ok(codes.includes('missing_mandatory'))
+})
