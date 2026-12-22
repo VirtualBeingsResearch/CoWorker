@@ -34,7 +34,6 @@ console and is not a long-term compatibility promise for independent clients.
 | `SSE /sse/{participant_id}` | Requires a Bearer for every connection once a token is explicitly set; otherwise only `coworker-desktop:*` IDs and inner Relay requests require one |
 | Desktop participants, Desktop registration, and inner Relay requests | `Authorization: Bearer <API__COMMUNICATION_TOKEN>` (administrator-token fallback when not explicitly set) |
 | `/api/admin/*` | Administrator token |
-| Desktop release management | Desktop-update administrator token or administrator token |
 
 Communication Bearer checks for ordinary REST messages, full status snapshots, the identity
 profile, the runtime log stream, WebSocket, and SSE connections apply only after
@@ -214,11 +213,10 @@ Ordinary `/messages` has no general idempotency key. Only the Desktop protocol u
 for bounded deduplication; retries therefore produce duplicate side-effecting user messages in
 custom integrations.
 
-## Management and release endpoints
+## Management endpoints
 
-`/api/admin/*` and `/api/desktop-updates/*` can change configuration, restore state, or publish
-artifacts, and they follow the contract of the matching official console. The Web UI is the regular
-entry point for these operations; see
+`/api/admin/*` can change configuration or restore state, and it follows the contract of the
+matching official console. The Web UI is the regular entry point for these operations; see
 [Web Management Console](../guides/README.en.md) and
 [Data and Trust Boundaries](../architecture/data-boundaries.en.md) for context.
 

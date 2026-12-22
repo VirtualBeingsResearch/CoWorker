@@ -114,7 +114,6 @@ which the tunnel provides, so the client needs no changes. Two limits apply:
 | `/v1` short requests (under 100 s) | Works | Works |
 | `/v1` streaming | Works | Does not work |
 | Request bodies under 100 MB | Works | Works |
-| Desktop release upload | Does not work (413) | Does not work (413) |
 | Memory compression, backfill, backup restore | Not recommended (524) | Not recommended |
 | Initial setup | Does not work | Does not work |
 
@@ -125,7 +124,7 @@ which the tunnel provides, so the client needs no changes. Two limits apply:
 | Cloudflare 1033 or local 502 | `cloudflared` cannot reach the edge | Keep `TUNNEL__PROTOCOL=http2`; check outbound network |
 | Cloudflare 530 | The hostname lost its edge registration | The watchdog restarts it; if it persists, check the token and hostname |
 | 524 | No response headers within 100 s | Use streaming `/v1`; run long jobs locally |
-| 413 | Request body over 100 MB | Publish artifacts and restore locally |
+| 413 | Request body over 100 MB | Upload large files and restore locally |
 | Chat or logs connect but receive nothing | A quick tunnel is in use | Switch to named |
 | 401 / 403 | Missing or wrong token, or an Access policy | Check the Bearer token and the Access policy |
 

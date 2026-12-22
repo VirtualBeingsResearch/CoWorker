@@ -16,16 +16,12 @@ model, and can receive messages.
 | Run the Docker image directly | Fastest first evaluation | Docker; the image includes the built runtime, Node.js 24, Chroma, and dependencies |
 | From source | Development and code changes | Node.js 24+, pnpm 10.19+; Chromium for browser tools |
 | Docker Compose plus the current checkout | Run local source in the image environment | Docker; clone and build first or use the named volume |
-| Desktop | A local collaboration workbench | A separately running Coworker service is still required |
 
 See [Platform Support and Component Compatibility](platform-support.en.md) for operating systems,
-CPU architectures, Desktop artifacts, and protocol notes.
-
-Coworker Desktop is not an installer for the Coworker service. It connects to an
-existing instance and integrates Local, Codex, and Claude Code conversations.
+CPU architectures, and protocol notes.
 
 Container images bundle `mem0`/Chroma and the Linux CPU PyTorch stack; for platforms without local PyTorch wheel support (such as Intel macOS), use the [Dev Container](../development/development.en.md#dev-container)
-or Docker. Desktop itself can still use the Intel macOS package.
+or Docker.
 
 ## 2. Start Coworker
 
@@ -211,12 +207,11 @@ restart-required settings.
 
 - Daily care and configuration: continue with the Web identity page and
   management console.
-- Local Codex or Claude Code collaboration: install and configure
-  [Coworker Desktop](../channels/desktop.en.md).
 - Programs and automation: use [API and Channels](../channels/api-and-channels.en.md).
-- Personal WeChat: use [Weixin Claw](../channels/weixin-claw.en.md).
-- Remote Desktop over the public internet: deploy a
-  [self-hosted Relay](../operations/relay.en.md) first.
+- Personal WeChat and Telegram: use [Weixin Claw](../channels/weixin-claw.en.md) or
+  [Telegram](../channels/telegram.en.md).
+- End-to-end encrypted remote access over the public internet: deploy a
+  [self-hosted Relay](../operations/relay.en.md).
 
 ## Next steps and recovery
 

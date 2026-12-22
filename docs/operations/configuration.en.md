@@ -272,15 +272,6 @@ status codes.
 | `CHANNEL_ACCESS` | `{}` | JSON object of per-channel inbound/outbound participant access lists; each entry may contain `inbound_allow`, `inbound_deny`, `outbound_allow`, and `outbound_deny` |
 | `ADMIN__TOKEN` | Generated on first startup | Bearer token for the `/admin` console and `/api/admin/*`; the generated value is saved in the administration configuration file |
 | `ADMIN__CONFIG_FILE` | `data/admin_config.json` | Typed JSON override layer saved by the administration page, with higher priority than `.env`; non-hot-reload settings take effect after a restart |
-| `DESKTOP_UPDATES__DIR` | `data/desktop_updates` | Storage directory for Desktop update releases and assets |
-| `DESKTOP_UPDATES__ADMIN_TOKEN` | Empty | Bearer token for the Desktop update administration API |
-| `DESKTOP_UPDATES__SYNC_SOURCES` | `[]` | JSON array of upstream source instances. Each item has a stable `id`, display `name`, and `type`; multiple GitHub repositories and multiple Coworker instances are supported |
-| `DESKTOP_UPDATES__SYNC_ACTIVE_SOURCE` | Empty | UUID of the active source; empty disables synchronization. Only one active source runs at a time |
-| `DESKTOP_UPDATES__FEED_TOKEN` | Empty | Independent token that lets other Coworker instances sync from this instance's published release feed; empty means the feed endpoint is closed, and it is not the administrator token |
-| `DESKTOP_UPDATES__SYNC_INTERVAL_SECONDS` | `21600` | Upstream check interval, from 300 to 604800 seconds |
-| `DESKTOP_UPDATES__SYNC_ON_START` | `true` | Run one upstream check when the service starts |
-| `DESKTOP_UPDATES__SYNC_MAX_ASSET_BYTES` | `2147483648` | Maximum bytes allowed for one downloaded asset |
-| `DESKTOP_UPDATES__SYNC_MAX_RUN_BYTES` | `4294967296` | Maximum total bytes allowed for one synchronization run |
 | `WECOM__BOTS` | `{}` | JSON object of multiple WeCom Bots keyed by stable `instance_id`; each item accepts `enabled`, `bot_id`, `secret`, `ws_url` (empty uses the SDK default), and `upload_timeout_seconds` (default 60, range 1–3600). The legacy flat form (`WECOM__ENABLED` / `BOT_ID` / `SECRET` / `WS_URL`) is still accepted and folds into a `default` instance |
 | `TELEGRAM__BOTS` | `{}` | JSON object of multiple Telegram Bots keyed by stable `instance_id`; each item accepts `enabled`, `display_name`, `bot_token`, `api_base_url`, `local_mode`, `max_download_mb`, `max_upload_mb`, `upload_timeout_seconds` (default 60, range 1–3600), and `poll_timeout_seconds` |
 | `WEIXIN__ENABLED` | `true` | Enable the personal-Weixin ClawBot channel; no network polling occurs without a connection |

@@ -13,7 +13,6 @@ Requirements:
 
 - Node.js 24+ (CI and Dev Container use Node 24; runtime `node:sqlite` requires Node ≥ 24)
 - [pnpm](https://pnpm.io/) 10.19+ (`corepack enable` or `npm install -g pnpm@10.19.0`)
-- Stable Rust for bridge or Tauri changes
 - Go 1.27.5+ for Relay changes
 - Optional: Python 3.13+ and [uv](https://docs.astral.sh/uv/) if running local offline Chroma (`uv sync --extra chroma`) or editing container dependencies
 
@@ -41,12 +40,13 @@ pnpm run browser:install chromium
 On Debian or Ubuntu, use `pnpm run browser:install --with-deps chromium` when the required system
 libraries are not already installed.
 
-Install only the additional frontend dependencies needed for your change:
+`pnpm install --frozen-lockfile` installs dependencies across the entire pnpm workspace, including the Web management frontend `@coworker/web` under `apps/web/`. To install or refresh only Web dependencies:
 
 ```bash
-npm ci --prefix web
-npm ci --prefix apps/coworker-desktop/desktop
+pnpm install --frozen-lockfile --filter @coworker/web...
 ```
+
+From the repository root, run `pnpm run web:dev`, `pnpm run web:test`, and `pnpm run web:build`. These forward to `apps/web/` through `pnpm --filter @coworker/web run ...`, and Web build output is written to `packages/server/public/`.
 
 Never commit `.env`, `providers.json`, credentials, logs, exported configuration, or files under
 runtime data directories. Use the checked-in `*.example` files for shareable configuration.
@@ -54,6 +54,18 @@ runtime data directories. Use the checked-in `*.example` files for shareable con
 ## Checks
 
 Run the checks relevant to the files you changed. Pull requests run all of these in CI.
+
+```bash
+# Full local verification
+pnpm run verify
+
+# CI-equivalent verification (includes web:test and packages/server/public/ freshness check)
+pnpm run verify:ci
+```
+
+`pnpm run verify` runs `version:check`, `build`, `typecheck`, `lint`, `format:check`, `test`, and `conformance` in order and stops at the first failure. `pnpm run verify:ci` appends `web:test` and `web:build-freshness` (9 steps in total). `web:build-freshness` hashes `packages/server/public/`, runs `pnpm run web:build`, and compares the resulting directory tree; if the output changed, the committed Web bundle was stale and the step fails so you can review and commit the refreshed `packages/server/public/`.
+
+You can also run individual checks directly:
 
 ```bash
 # TypeScript runtime & scripts
@@ -64,19 +76,15 @@ pnpm run lint
 pnpm run format:check
 pnpm test
 pnpm run conformance
+pnpm run server:check  # validates sources through tsx; node packages/server/dist/cli.js --check validates built dist
 
 # Container Python dependency lockfile (when pyproject.toml changes)
 uv lock --check
 
-# Rust
-cargo fmt --all -- --check
-cargo test --workspace --locked
-
-# Web applications
-npm --prefix web run build
+# Web application (source in apps/web/, pnpm workspace project @coworker/web)
+pnpm run web:test
+pnpm run web:build
 git status --short -- packages/server/public
-npm --prefix apps/coworker-desktop/desktop test
-npm --prefix apps/coworker-desktop/desktop run build
 ```
 
 ## Pull requests

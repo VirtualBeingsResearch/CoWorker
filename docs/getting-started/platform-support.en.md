@@ -14,11 +14,7 @@ are the version authority.
 |---|---|---|
 | Coworker service | Node.js 24+ and pnpm 10.19+ | macOS Apple Silicon, Windows, Linux; use Dev Container or Docker on Intel macOS |
 | browser tool | Playwright Chromium | Debian/Ubuntu may require system libraries through `--with-deps` |
-| Coworker Desktop | Node.js ^24.15 or ≥26 and stable Rust to build | Windows NSIS, macOS dmg, Linux AppImage/deb targets |
 | Relay | Go 1.27.5+ to build, or Docker | v1 is single-node; do not share a bbolt volume |
-
-Desktop does not bundle the Coworker service, Codex CLI, or Claude Code CLI. Each is health-checked
-independently. Missing Codex or Claude does not block the local user or other available actors.
 
 ## CPU and models
 
@@ -32,22 +28,10 @@ contain architecture-specific binaries and do not work when copied between archi
 The Docker offline image preloads an embedding model; runtime configuration must match the cache.
 Conversation models normally use external Providers and do not become offline because the image is.
 
-## Desktop artifacts
-
-| System | Typical installer | Automatic-update artifact |
-|---|---|---|
-| Windows | NSIS installer | Tauri updater plus signature |
-| macOS Apple Silicon | `.dmg` | `.app.tar.gz` plus `.sig` |
-| macOS Intel | x64 `.dmg` | x64 `.app.tar.gz` plus `.sig` |
-| Linux | AppImage / deb | Matching updater plus signature |
-
-Each platform normally builds on a matching runner. Desktop must reject a missing or invalid
-signature and retain the installed version.
-
 ## Protocol compatibility
 
-- Desktop registration and message envelopes currently use protocol version `1`.
-- Relay v1 requires compatible Coworker, Desktop, and Relay protocol implementations.
+- Desktop Stream registration and message envelopes currently use protocol version `1`.
+- Relay v1 requires compatible Coworker, client, and Relay protocol implementations.
 - API v0.x responses may add fields; clients that ignore unknown fields stay compatible.
 - `/api/admin/*` is an implementation contract for the matching Web console, not a stable SDK.
 - Older releases do not receive security fixes by default; see the [Security Policy](../../SECURITY.en.md).

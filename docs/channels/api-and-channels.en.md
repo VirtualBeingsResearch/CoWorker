@@ -7,7 +7,7 @@
 > The current v0.x releases target local or trusted-network deployment. Read the
 > [security policy](../../SECURITY.en.md) before deployment.
 
-All outbound communication is first routed by `ChannelRegistry` to an independent transport such as Stream, WeCom, Telegram, or Weixin Claw. Within Stream, `StreamChannel` delegates Desktop participants to the built-in Desktop profile. Coworker Desktop shares Stream Runtime registration, connections, queues, and lifecycle and uses the existing participant IDs and message protocol. `list_connections` aggregates participants that are online or otherwise reachable across channels and profiles. `/status` reports runtime, model, and usage state; `list_connections` provides connection discovery.
+All outbound communication is first routed by `ChannelRegistry` to an independent transport such as Stream, WeCom, Telegram, or Weixin Claw. Within Stream, `StreamChannel` delegates Desktop-protocol participants to the built-in Desktop profile, sharing Stream Runtime registration, connections, queues, and lifecycle with the existing participant IDs and message protocol. `list_connections` aggregates participants that are online or otherwise reachable across channels and profiles. `/status` reports runtime, model, and usage state; `list_connections` provides connection discovery.
 
 When sending through the built-in Stream, Desktop, WeCom, Telegram, or Weixin Claw channels, `communicate` accepts only complete participant IDs present in `list_connections` (an exact shorthand explicitly supported by a channel remains valid). An unknown ID is never corrected automatically and no message is sent. If it is within an edit distance of four characters from a known ID, the tool lists similar complete IDs for the model to choose from; otherwise it treats the ID as nonexistent and asks the model to call `list_connections` again. A registered Stream participant remains known while offline and can still receive outbox delivery.
 
@@ -210,7 +210,6 @@ comes from an explicitly configured dedicated token.
 Browser examples:
 
 - `examples/chat.html`
-- `examples/api_test.html`
 - `examples/openai_compat.py`
 
 ## OpenAI-compatible channel
