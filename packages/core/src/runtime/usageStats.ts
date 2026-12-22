@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import type { ModelPriceSpec } from './config.js'
 import { atomicWriteJsonSync } from './jsonPersistence.js'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 
 const log = getLogger('core.usageStats')
 

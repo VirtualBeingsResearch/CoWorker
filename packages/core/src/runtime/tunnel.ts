@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import type { RuntimeConfig } from './config.js'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 
 const log = getLogger('core.tunnel')
 

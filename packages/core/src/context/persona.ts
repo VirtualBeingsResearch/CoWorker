@@ -2,9 +2,9 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
-import { getLogger } from './logger.js'
-import { writeFileAtomic } from './overrides.js'
-import type { Tool } from './tools/registry.js'
+import { getLogger } from '../logger.js'
+import { writeFileAtomic } from '../runtime/overrides.js'
+import type { Tool } from '../tools/registry.js'
 
 const log = getLogger('core.persona')
 

@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { ContentBlock, WireMessage } from '@coworker/contracts'
 import type { MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
-import type { Brain } from './brain.js'
+import type { Brain } from '../brain.js'
 import {
   BUBBLE_MAX_DEPTH,
   type Bubble,
@@ -22,22 +22,26 @@ import {
 } from './bubbleHandoff.js'
 import { buildCompletedBubbleSummary, upsertCompletedBubbleIndex } from './bubbleLogIndex.js'
 import { finalizeBubbleWorkspace } from './bubbleWorkspace.js'
-import type { InboxWatcher } from './inboxWatcher.js'
-import { buildContentBlocks, type IncomingEvent } from './incomingContent.js'
-import { InteractionLogger } from './interactionLog.js'
-import { getLogger } from './logger.js'
-import { writeFileAtomic } from './overrides.js'
-import { MAIN_PARTICIPANT_ID, bubbleParticipantId } from './spriteMessaging.js'
-import { ShortTermMemory, compressionUsageFields, createCompressionUsage } from './shortTerm.js'
-import { createTaskTools, TaskStore } from './taskStore.js'
-import type { BrowserSessionStore } from './tools/browserTools.js'
-import { createFileTools } from './tools/builtin.js'
-import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
-import type { Tool, ToolRegistry } from './tools/registry.js'
-import { createPinnedContextTool, createSystemTools } from './tools/systemTools.js'
-import { createVisionTools } from './tools/visionTools.js'
-import type { UsageStatsStore } from './usageStats.js'
-import type { AgentState } from './agent.js'
+import type { InboxWatcher } from '../runtime/inboxWatcher.js'
+import { buildContentBlocks, type IncomingEvent } from '../context/incomingContent.js'
+import { InteractionLogger } from '../context/interactionLog.js'
+import { getLogger } from '../logger.js'
+import { writeFileAtomic } from '../runtime/overrides.js'
+import { MAIN_PARTICIPANT_ID, bubbleParticipantId } from '../sprite/spriteMessaging.js'
+import {
+  ShortTermMemory,
+  compressionUsageFields,
+  createCompressionUsage,
+} from '../context/shortTerm.js'
+import { createTaskTools, TaskStore } from '../runtime/taskStore.js'
+import type { BrowserSessionStore } from '../tools/browserTools.js'
+import { createFileTools } from '../tools/builtin.js'
+import { CodeJobRunner, createCodeTools } from '../tools/codeTools.js'
+import type { Tool, ToolRegistry } from '../tools/registry.js'
+import { createPinnedContextTool, createSystemTools } from '../tools/systemTools.js'
+import { createVisionTools } from '../tools/visionTools.js'
+import type { UsageStatsStore } from '../runtime/usageStats.js'
+import type { AgentState } from '../agent.js'
 
 const log = getLogger('core.bubbleLoop')
 

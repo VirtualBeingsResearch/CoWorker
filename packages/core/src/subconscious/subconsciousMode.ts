@@ -3,10 +3,10 @@ import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import type { SupportedLocale } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import { asStringList } from './assets.js'
-import type { Bubble } from './bubble.js'
-import { getLogger } from './logger.js'
-import { MAIN_PARTICIPANT_ID } from './spriteMessaging.js'
+import { asStringList } from '../runtime/assets.js'
+import type { Bubble } from '../bubble/bubble.js'
+import { getLogger } from '../logger.js'
+import { MAIN_PARTICIPANT_ID } from '../sprite/spriteMessaging.js'
 
 const log = getLogger('core.subconsciousMode')
 

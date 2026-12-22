@@ -8,17 +8,17 @@ import {
   type MemoryEngine,
   type ScopedMemoryEngine,
 } from '@coworker/memory'
-import { AgentRuntime } from './agent.js'
-import type { MarkdownAssetLoader } from './assets.js'
-import { Brain } from './brain.js'
-import { BubbleManager } from './subconscious.js'
-import { SubconsciousModeLoader } from './subconsciousMode.js'
-import { SubconsciousScheduler } from './subconsciousScheduler.js'
-import type { RunningBuildDescription } from './envSnapshot.js'
-import { Identity } from './identity.js'
-import type { IncomingAttachment } from './incomingContent.js'
-import { InteractionLogger } from './interactionLog.js'
-import { getLogger } from './logger.js'
+import { AgentRuntime } from '../agent.js'
+import type { MarkdownAssetLoader } from '../runtime/assets.js'
+import { Brain } from '../brain.js'
+import { BubbleManager } from '../subconscious/subconscious.js'
+import { SubconsciousModeLoader } from '../subconscious/subconsciousMode.js'
+import { SubconsciousScheduler } from '../subconscious/subconsciousScheduler.js'
+import type { RunningBuildDescription } from '../runtime/envSnapshot.js'
+import { Identity } from '../context/identity.js'
+import type { IncomingAttachment } from '../context/incomingContent.js'
+import { InteractionLogger } from '../context/interactionLog.js'
+import { getLogger } from '../logger.js'
 import {
   DEFAULT_MAX_ACTIVE_SPRITES,
   assertValidSpriteId,
@@ -53,8 +53,8 @@ import {
   type SpriteParticipantBinding,
   type SpriteStatus,
 } from './sprite.js'
-import { BubbleHandoffMatcher } from './bubbleHandoff.js'
-import type { BubbleStore } from './bubble.js'
+import { BubbleHandoffMatcher } from '../bubble/bubbleHandoff.js'
+import type { BubbleStore } from '../bubble/bubble.js'
 import {
   SpritePromptTemplateError,
   SpriteSystemPromptBuilder,
@@ -69,23 +69,23 @@ import {
   type SpriteMessagingRegistry,
   type SpriteWebChatReply,
 } from './spriteMessaging.js'
-import { createPersonaTools, type PersonStore } from './persona.js'
-import { createBrowserTools, type BrowserSessionStore } from './tools/browserTools.js'
-import { createAlarmTools, AlarmStore } from './tools/alarmTools.js'
-import { createBubbleTools } from './tools/bubbleTools.js'
-import { createFileTools } from './tools/builtin.js'
-import { createCommunicateTools } from './tools/communicateTools.js'
-import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
-import { CodeJobRunner, createCodeTools } from './tools/codeTools.js'
-import { createMemoryTools } from './tools/memoryTools.js'
-import type { Tool } from './tools/registry.js'
-import { ToolRegistry } from './tools/registry.js'
-import { createSystemTools } from './tools/systemTools.js'
-import { createVisionTools } from './tools/visionTools.js'
-import { createWebTools, type WebSearchProviderConfig } from './tools/webTools.js'
-import { createTaskTools, TaskStore } from './taskStore.js'
-import { UsageStatsStore } from './usageStats.js'
-import type { WebhookTriggerSource } from './triggers/webhookSource.js'
+import { createPersonaTools, type PersonStore } from '../context/persona.js'
+import { createBrowserTools, type BrowserSessionStore } from '../tools/browserTools.js'
+import { createAlarmTools, AlarmStore } from '../tools/alarmTools.js'
+import { createBubbleTools } from '../tools/bubbleTools.js'
+import { createFileTools } from '../tools/builtin.js'
+import { createCommunicateTools } from '../tools/communicateTools.js'
+import type { CommunicateDispatchRequest } from '../tools/communicateTools.js'
+import { CodeJobRunner, createCodeTools } from '../tools/codeTools.js'
+import { createMemoryTools } from '../tools/memoryTools.js'
+import type { Tool } from '../tools/registry.js'
+import { ToolRegistry } from '../tools/registry.js'
+import { createSystemTools } from '../tools/systemTools.js'
+import { createVisionTools } from '../tools/visionTools.js'
+import { createWebTools, type WebSearchProviderConfig } from '../tools/webTools.js'
+import { createTaskTools, TaskStore } from '../runtime/taskStore.js'
+import { UsageStatsStore } from '../runtime/usageStats.js'
+import type { WebhookTriggerSource } from '../triggers/webhookSource.js'
 
 const log = getLogger('core.spriteManager')
 

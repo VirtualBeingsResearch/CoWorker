@@ -10,8 +10,8 @@ import {
   statSync,
 } from 'node:fs'
 import path from 'node:path'
-import type { IncomingAttachment, IncomingEvent } from './incomingContent.js'
-import { getLogger } from './logger.js'
+import type { IncomingAttachment, IncomingEvent } from '../context/incomingContent.js'
+import { getLogger } from '../logger.js'
 
 export type InboundInterceptor = (event: IncomingEvent) => boolean
 

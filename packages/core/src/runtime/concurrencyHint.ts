@@ -1,4 +1,4 @@
-import type { IncomingEvent } from './incomingContent.js'
+import type { IncomingEvent } from '../context/incomingContent.js'
 
 const DEFAULT_WINDOW_SECONDS = 180
 const DEFAULT_THRESHOLD = 2

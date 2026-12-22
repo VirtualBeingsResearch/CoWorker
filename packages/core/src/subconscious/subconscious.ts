@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { BubbleStore } from './bubble.js'
+import { BubbleStore } from '../bubble/bubble.js'
 
 export type BubbleStatus =
   'running' | 'completed' | 'cancelled' | 'failed' | 'interrupted' | 'promoted'

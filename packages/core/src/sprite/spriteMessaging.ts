@@ -1,15 +1,15 @@
 import path from 'node:path'
 import { tr } from '@coworker/i18n'
-import type { AgentRuntime } from './agent.js'
-import type { Bubble, BubbleStore } from './bubble.js'
-import type { IncomingEvent } from './incomingContent.js'
-import type { InboundInterceptor, InboxWatcher } from './inboxWatcher.js'
+import type { AgentRuntime } from '../agent.js'
+import type { Bubble, BubbleStore } from '../bubble/bubble.js'
+import type { IncomingEvent } from '../context/incomingContent.js'
+import type { InboundInterceptor, InboxWatcher } from '../runtime/inboxWatcher.js'
 import { findSpriteBinding, isValidSpriteId, type SpriteManifest } from './sprite.js'
 import type {
   CommunicateDispatcher,
   CommunicateDispatchRequest,
   ConnectionSummary,
-} from './tools/communicateTools.js'
+} from '../tools/communicateTools.js'
 
 /** Canonical participant id of the main line inside internal messaging. */
 export const MAIN_PARTICIPANT_ID = 'main'

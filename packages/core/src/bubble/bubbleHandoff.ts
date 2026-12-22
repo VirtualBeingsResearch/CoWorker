@@ -1,14 +1,14 @@
 import { tr } from '@coworker/i18n'
 import type { Bubble } from './bubble.js'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 import {
   bubbleParticipantId,
   parseBubbleParticipantId,
   parseInternalAddress,
   parseSpriteParticipantId,
-} from './spriteMessaging.js'
-import type { CommunicateDispatchRequest } from './tools/communicateTools.js'
-import type { Tool } from './tools/registry.js'
+} from '../sprite/spriteMessaging.js'
+import type { CommunicateDispatchRequest } from '../tools/communicateTools.js'
+import type { Tool } from '../tools/registry.js'
 
 const log = getLogger('core.bubbleHandoff')
 

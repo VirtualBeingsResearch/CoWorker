@@ -16,7 +16,7 @@ import path from 'node:path'
 import type { ToolCall } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
 import type { IncomingAttachment } from './incomingContent.js'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 
 const log = getLogger('core.interactionLog')
 

@@ -14,7 +14,16 @@ const VERSION_RE = /^\d+\.\d+\.\d+/
 export function coworkerVersion(): string {
   if (cachedVersion !== null) return cachedVersion
   const require = createRequire(import.meta.url)
-  for (const candidate of ['../package.json', '../../package.json', './package.json']) {
+  // From `src/runtime` (tsx) or `dist/runtime` (compiled), `../../package.json`
+  // is `packages/core/package.json`; the last candidate is the repository root
+  // manifest, four levels up from either layout.
+  const candidates = [
+    '../package.json',
+    '../../package.json',
+    './package.json',
+    '../../../../package.json',
+  ]
+  for (const candidate of candidates) {
     try {
       const version: unknown = require(candidate)['version']
       if (typeof version === 'string' && VERSION_RE.test(version)) {

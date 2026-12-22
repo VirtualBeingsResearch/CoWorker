@@ -2,19 +2,23 @@ import { existsSync, readdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import type { Brain } from './brain.js'
-import type { IncomingAttachment, IncomingEvent } from './incomingContent.js'
-import type { InboundInterceptor } from './inboxWatcher.js'
+import type { Brain } from '../brain.js'
+import type { IncomingAttachment, IncomingEvent } from '../context/incomingContent.js'
+import type { InboundInterceptor } from '../runtime/inboxWatcher.js'
 import {
   cleanupBubbleWorkspace,
   cleanupOrphanedBubbleWorkspaces,
   normalizeBubbleWorkspaceMode,
   type BubbleWorkspaceMode,
 } from './bubbleWorkspace.js'
-import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
-import { getLogger } from './logger.js'
-import { normalizeMemoryTreeNode } from './memoryTree.js'
-import { cleanupIncompleteToolCalls, type MemoryTreeNode, type PinnedItem } from './shortTerm.js'
+import { atomicWriteJsonSync, readJsonFileSync } from '../runtime/jsonPersistence.js'
+import { getLogger } from '../logger.js'
+import { normalizeMemoryTreeNode } from '../context/memoryTree.js'
+import {
+  cleanupIncompleteToolCalls,
+  type MemoryTreeNode,
+  type PinnedItem,
+} from '../context/shortTerm.js'
 
 const log = getLogger('core.bubble')
 

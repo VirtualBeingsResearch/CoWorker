@@ -4,19 +4,23 @@ import path from 'node:path'
 import type { MemoryRecord, WireMessage } from '@coworker/contracts'
 import { findDuplicateClusters, type DuplicateCluster, type MemoryAccess } from '@coworker/memory'
 import { tr } from '@coworker/i18n'
-import type { MarkdownAsset, MarkdownAssetLoader } from './assets.js'
-import type { Brain } from './brain.js'
-import type { Bubble, BubbleStore } from './bubble.js'
-import { BubbleMiniLoop, bubbleBaseIntercepts, type BubbleShortTermOptions } from './bubbleLoop.js'
-import type { InboxWatcher } from './inboxWatcher.js'
-import type { InteractionLogger } from './interactionLog.js'
-import { getLogger } from './logger.js'
+import type { MarkdownAsset, MarkdownAssetLoader } from '../runtime/assets.js'
+import type { Brain } from '../brain.js'
+import type { Bubble, BubbleStore } from '../bubble/bubble.js'
+import {
+  BubbleMiniLoop,
+  bubbleBaseIntercepts,
+  type BubbleShortTermOptions,
+} from '../bubble/bubbleLoop.js'
+import type { InboxWatcher } from '../runtime/inboxWatcher.js'
+import type { InteractionLogger } from '../context/interactionLog.js'
+import { getLogger } from '../logger.js'
 import { SubconsciousModeLoader, type SubconsciousMode } from './subconsciousMode.js'
-import type { SystemPromptBuilder } from './systemPrompt.js'
-import type { TaskStore } from './taskStore.js'
-import type { BrowserSessionStore } from './tools/browserTools.js'
-import type { ToolRegistry } from './tools/registry.js'
-import type { UsageStatsStore } from './usageStats.js'
+import type { SystemPromptBuilder } from '../context/systemPrompt.js'
+import type { TaskStore } from '../runtime/taskStore.js'
+import type { BrowserSessionStore } from '../tools/browserTools.js'
+import type { ToolRegistry } from '../tools/registry.js'
+import type { UsageStatsStore } from '../runtime/usageStats.js'
 
 const MODE_RELOAD_INTERVAL_SECONDS = 60
 

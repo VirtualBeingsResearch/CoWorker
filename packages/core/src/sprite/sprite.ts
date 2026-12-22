@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
+import { atomicWriteJsonSync, readJsonFileSync } from '../runtime/jsonPersistence.js'
 import { SPRITE_ID_PATTERN } from '@coworker/memory'
 
 /**

@@ -8,7 +8,7 @@ import type {
   TriggerStatus,
 } from '@coworker/contracts'
 import { DEFAULT_TRIGGER_CONFIG, TriggerRecordSchema } from '@coworker/contracts'
-import { atomicWriteJsonSync } from '../jsonPersistence.js'
+import { atomicWriteJsonSync } from '../runtime/jsonPersistence.js'
 import { getLogger } from '../logger.js'
 import { normalizePolicy, projectLegacyAlarmFields } from './policy.js'
 import type { AlarmRecord } from './types.js'

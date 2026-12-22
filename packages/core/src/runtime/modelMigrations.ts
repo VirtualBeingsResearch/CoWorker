@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { loadExternalProviders, type RuntimeConfig } from './config.js'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 import {
   loadAdminOverrides,
   sparseAdminOverrides,

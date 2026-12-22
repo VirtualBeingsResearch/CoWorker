@@ -1,6 +1,6 @@
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 import { estimateTextTokens } from './tokenUtils.js'
 
 const log = getLogger('core.memoryTree')

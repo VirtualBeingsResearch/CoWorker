@@ -2,10 +2,10 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import type { WireMessage } from '@coworker/contracts'
 import { tr } from '@coworker/i18n'
-import type { Brain } from './brain.js'
+import type { Brain } from '../brain.js'
 import type { InteractionLogEntry, InteractionLogStore } from './interactionLog.js'
-import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
-import { getLogger } from './logger.js'
+import { atomicWriteJsonSync, readJsonFileSync } from '../runtime/jsonPersistence.js'
+import { getLogger } from '../logger.js'
 import {
   MemoryBlockTree,
   type MemoryTreeNode,

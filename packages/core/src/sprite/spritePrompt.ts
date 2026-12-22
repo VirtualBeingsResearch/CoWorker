@@ -1,16 +1,16 @@
 import { existsSync, readFileSync } from 'node:fs'
 import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr, withLocale } from '@coworker/i18n'
-import type { MarkdownAssetLoader } from './assets.js'
-import type { RunningBuildDescription } from './envSnapshot.js'
-import type { Identity } from './identity.js'
+import type { MarkdownAssetLoader } from '../runtime/assets.js'
+import type { RunningBuildDescription } from '../runtime/envSnapshot.js'
+import type { Identity } from '../context/identity.js'
 import { describeSpriteConversation, type SpriteManifest } from './sprite.js'
 import { MAIN_PARTICIPANT_ID, spriteParticipantId } from './spriteMessaging.js'
 import {
   createPromptTemplateToolkit,
   type PromptTemplateToolkit,
   SystemPromptBuilder,
-} from './systemPrompt.js'
+} from '../context/systemPrompt.js'
 
 /**
  * The shared prompt pieces a sprite keeps byte-for-byte with the host: tools

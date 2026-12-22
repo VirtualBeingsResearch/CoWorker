@@ -2,7 +2,7 @@ import fs, { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { SupportedLocale } from '@coworker/contracts'
 import { currentLocale, tr } from '@coworker/i18n'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 
 const IDENTITY_FILES = {
   name: 'name.txt',

@@ -2,8 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { tr } from '@coworker/i18n'
 import { atomicWriteJsonSync, readJsonFileSync } from './jsonPersistence.js'
-import { getLogger } from './logger.js'
-import type { Tool } from './tools/registry.js'
+import { getLogger } from '../logger.js'
+import type { Tool } from '../tools/registry.js'
 
 const log = getLogger('core.taskStore')
 

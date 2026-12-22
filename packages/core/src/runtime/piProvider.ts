@@ -39,10 +39,10 @@ import type {
   LLMProvider,
   LLMResponse,
   ModelCapabilityDeclaration,
-} from './brain.js'
+} from '../brain.js'
 import { DEFAULT_PROVIDER_BASE_URLS, DEFAULT_PROVIDER_MODELS } from './config.js'
 import { classifyProviderResponseError, LLMRequestError, parseRetryAfterMs } from './errors.js'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 import { coworkerVersion } from './version.js'
 
 const log = getLogger('core.piProvider')

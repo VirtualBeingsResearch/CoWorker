@@ -1,9 +1,9 @@
 import { tr } from '@coworker/i18n'
-import type { InboxWatcher } from './inboxWatcher.js'
+import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import type { ContextBudgetSnapshotLike, ShortTermMemory } from './shortTerm.js'
 import type { SystemPromptBuilder } from './systemPrompt.js'
 import { estimateTextTokens } from './tokenUtils.js'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 
 const log = getLogger('core.contextBudget')
 

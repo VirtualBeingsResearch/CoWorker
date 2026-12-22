@@ -3,7 +3,7 @@ import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import type { SupportedLocale } from '@coworker/contracts'
 import { tr, withLocale } from '@coworker/i18n'
-import { getLogger } from './logger.js'
+import { getLogger } from '../logger.js'
 
 const log = getLogger('core.assets')
 
