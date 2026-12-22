@@ -5,9 +5,7 @@ __pycache__/
 .venv/
 dist/
 build/
-target/
 .cache/
-.cargo/
 .playwright-cli/
 .mypy_cache/
 .ruff_cache/
@@ -19,6 +17,7 @@ status-app/.vite/
 .claude/settings.local.json
 
 # 本地 agent 配置与并行开发 worktree
+.zcode/
 .pi/
 .worktrees/
 # 命名 provider 配置（含真实 API key），单复数都忽略，避免照 example 创建后误提交

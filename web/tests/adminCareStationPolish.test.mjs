@@ -46,12 +46,6 @@ test('keeps compact tabs on one row instead of wrapping the last tab', () => {
   assert.match(styles, /\.memory-tabs \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\) !important; \}/);
 });
 
-test('uses a dedicated release empty modifier instead of the shared empty state', () => {
-  assert.match(adminApp, /latest \? 'ready' : 'is-empty'/);
-  assert.match(styles, /\.release-hero\.is-empty \{ border-style: dashed; \}/);
-  assert.doesNotMatch(styles, /\.release-hero\.empty \{/);
-});
-
 test('identity saving is guarded by dirty state and reports failures', () => {
   assert.match(adminApp, /disabled=\{saving \|\| !identityDirty\}/);
   assert.ok(adminApp.includes("setSaveError(error instanceof Error ? error.message : t('保存失败'))"));

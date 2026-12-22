@@ -13,4 +13,3 @@ scratch/
 
 # Lockfiles and release artifacts
 pnpm-lock.yaml
-Cargo.lock
