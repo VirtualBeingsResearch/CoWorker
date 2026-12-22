@@ -48,7 +48,7 @@ function makeWorkspace(): string {
   write('packages/server/public/index.html', '<html></html>\n')
   write('packages/server/dist/cli.js', 'console.log("compiled")\n')
   write('docs/guide.md', '# Guide\n')
-  write('web/src/main.ts', 'console.log("web")\n')
+  write('apps/web/src/main.ts', 'console.log("web")\n')
   return root
 }
 
@@ -91,7 +91,7 @@ describe('build stamp', () => {
 
     for (const file of [
       'docs/guide.md',
-      'web/src/main.ts',
+      'apps/web/src/main.ts',
       'packages/server/public/index.html',
       'packages/server/test/cli.test.ts',
       'packages/server/dist/cli.js',

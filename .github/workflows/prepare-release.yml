@@ -112,6 +112,7 @@ jobs:
           for path in \
             VERSION \
             package.json \
+            apps/web/package.json \
             packages/channels/package.json \
             packages/conformance/package.json \
             packages/contracts/package.json \
@@ -122,8 +123,6 @@ jobs:
             packages/server/package.json \
             pyproject.toml \
             uv.lock \
-            web/package.json \
-            web/package-lock.json \
             CHANGELOG.md
           do
             allowed["$path"]=1

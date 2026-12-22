@@ -234,7 +234,7 @@ ensure_typescript_build() {
     return 0
   fi
   echo "Building the TypeScript runtime to match the workspace source"
-  if ! (cd "$workspace_path" && pnpm install --frozen-lockfile && pnpm run build); then
+  if ! (cd "$workspace_path" && pnpm install --frozen-lockfile --filter "./packages/*" && pnpm run build); then
     echo "TypeScript build failed; refusing to start a runtime that may not match the workspace source" >&2
     exit 1
   fi

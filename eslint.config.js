@@ -17,7 +17,6 @@ export default tseslint.config(
     ignores: [
       '**/dist/**',
       '**/node_modules/**',
-      '**/build/**',
       'packages/server/public/**',
       '.worktrees/**',
       'coworker-ts/**',
@@ -27,8 +26,7 @@ export default tseslint.config(
       '.venv/**',
       'data/**',
       'build/**',
-      // Web and Desktop keep their own toolchains.
-      'web/**',
+      // Web and Relay keep their own toolchains until unified.
       'apps/**',
     ],
   },

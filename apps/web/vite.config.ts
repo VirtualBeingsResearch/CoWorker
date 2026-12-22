@@ -38,7 +38,7 @@ export default defineConfig(({ mode }) => {
     build: {
       // Ship the management UI inside @coworker/server/public so source and
       // Docker builds expose the same built SPA.
-      outDir: '../packages/server/public',
+      outDir: '../../packages/server/public',
       emptyOutDir: true,
     },
     server: {

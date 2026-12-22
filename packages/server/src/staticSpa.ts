@@ -99,7 +99,7 @@ async function sendStaticFile(filePath: string, cacheControl: string): Promise<R
 }
 
 /**
- * Mounts the built `web/` SPA (`/`, `/index.html`, `/admin`, `/assets/*`, `/favicon.png`)
+ * Mounts the built `apps/web/` SPA (`/`, `/index.html`, `/admin`, `/assets/*`, `/favicon.png`)
  * cleanly with strict path-traversal protection.
  */
 export function mountStaticSpa(app: Hono, webDistDir?: string): void {

@@ -6,7 +6,7 @@ import {
 } from '../lib/browserCredentials';
 import { clearAdminToken, persistAdminToken, readAdminToken } from '../lib/adminToken';
 import {
-  Activity, AlarmClock, ArchiveRestore, BarChart3, Bot, Brain, CalendarDays, ChevronLeft, ChevronRight,
+  Activity, AlarmClock, ArchiveRestore, BarChart3, Bot, Brain, CalendarDays, ChevronLeft, ChevronRight, CircleGauge,
   Check, Clock3, CloudUpload, Database, ExternalLink, FileCode2, FileCog, FileText, Fingerprint, FolderOpen, HeartPulse, KeyRound, ListTodo, LogOut,
   MessagesSquare, Orbit, Pause, Play, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal,
   Sparkles, TerminalSquare, Trash2, TriangleAlert, Wrench, X, Pencil, Plus, RotateCcw, Users,

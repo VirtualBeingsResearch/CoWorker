@@ -119,7 +119,7 @@ COPY packages/i18n/package.json packages/i18n/
 COPY packages/memory/package.json packages/memory/
 COPY packages/migrate/package.json packages/migrate/
 COPY packages/server/package.json packages/server/
-RUN pnpm install --frozen-lockfile \
+RUN pnpm install --frozen-lockfile --filter "./packages/*" \
     && pnpm run browser:install --with-deps chromium
 
 # The store just populated lives in the image, outside the /app volume. Left to

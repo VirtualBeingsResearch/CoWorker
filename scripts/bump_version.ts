@@ -32,19 +32,6 @@ export function updatePackageJson(filePath: string, version: string): void {
   writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
 }
 
-export function updatePackageLock(filePath: string, version: string): void {
-  const data = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
-  data['version'] = version
-  const packages = data['packages']
-  if (packages && typeof packages === 'object' && !Array.isArray(packages)) {
-    const rootPkg = (packages as Record<string, unknown>)['']
-    if (rootPkg && typeof rootPkg === 'object' && !Array.isArray(rootPkg)) {
-      ;(rootPkg as Record<string, unknown>)['version'] = version
-    }
-  }
-  writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
-}
-
 export function updateUvLock(filePath: string, version: string): void {
   if (!existsSync(filePath)) return
   const text = readFileSync(filePath, 'utf8')
@@ -233,8 +220,7 @@ export function bumpVersion(version: string, root: string = ROOT, deps: BumpDeps
     replaceText(path.join(root, 'pyproject.toml'), /^version = "[^"]+"/m, `version = "${version}"`)
   }
   updateUvLock(path.join(root, 'uv.lock'), version)
-  updatePackageJson(path.join(root, 'web/package.json'), version)
-  updatePackageLock(path.join(root, 'web/package-lock.json'), version)
+  updatePackageJson(path.join(root, 'apps/web/package.json'), version)
   ensureChangelog(version, root, deps)
 }
 

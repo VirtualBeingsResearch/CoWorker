@@ -74,27 +74,6 @@ jobs:
           cache-from: type=gha,scope=coworker-lite
           cache-to: type=gha,mode=max,scope=coworker-lite
 
-  node:
-    name: Node cache (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Web
-            directory: web
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: ${{ matrix.directory }}/package-lock.json
-      - name: Populate npm cache
-        run: npm ci
-        working-directory: ${{ matrix.directory }}
-
   go_relay:
     name: Go Relay and container cache
     runs-on: ubuntu-latest

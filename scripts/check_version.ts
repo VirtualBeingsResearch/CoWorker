@@ -79,12 +79,8 @@ export function checkVersions(
     check('uv.lock', uvCoworkerVer)
   }
 
-  const webDir = path.join(root, 'web')
-  check('web/package.json', String(readJson(path.join(webDir, 'package.json'))['version'] ?? ''))
-  const webLock = readJson(path.join(webDir, 'package-lock.json'))
-  check('web/package-lock.json', String(webLock['version'] ?? ''))
-  const webLockPackages = webLock['packages'] as Record<string, Record<string, unknown>> | undefined
-  check('web/package-lock.json packages root', String(webLockPackages?.['']?.['version'] ?? ''))
+  const webPkgPath = path.join(root, 'apps', 'web', 'package.json')
+  check('apps/web/package.json', String(readJson(webPkgPath)['version'] ?? ''))
 
   const refType = env['GITHUB_REF_TYPE'] ?? ''
   const refName = env['GITHUB_REF_NAME'] ?? ''

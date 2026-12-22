@@ -153,13 +153,8 @@ describe('scripts/bump_version.ts', () => {
       '[project]\nname = "coworker"\nversion = "0.4.9"\n',
       'utf8',
     )
-    mkdirSync(path.join(dir, 'web'), { recursive: true })
-    writeFileSync(path.join(dir, 'web/package.json'), '{"version":"0.4.9"}\n', 'utf8')
-    writeFileSync(
-      path.join(dir, 'web/package-lock.json'),
-      '{"version":"0.4.9","packages":{"":{"version":"0.4.9"}}}\n',
-      'utf8',
-    )
+    mkdirSync(path.join(dir, 'apps', 'web'), { recursive: true })
+    writeFileSync(path.join(dir, 'apps/web/package.json'), '{"version":"0.4.9"}\n', 'utf8')
     writeFileSync(path.join(dir, 'CHANGELOG.md'), '# Changelog\n\n## Unreleased\n\n', 'utf8')
 
     bumpVersion('0.5.0', dir, { gitOutput: () => 'feat(ts): full parity' })
@@ -172,7 +167,6 @@ describe('scripts/bump_version.ts', () => {
     expect(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8')).toContain(
       '- feat(ts): full parity',
     )
-    expect(readFileSync(path.join(dir, 'web/package.json'), 'utf8')).toContain('"0.5.0"')
-    expect(readFileSync(path.join(dir, 'web/package-lock.json'), 'utf8')).toContain('"0.5.0"')
+    expect(readFileSync(path.join(dir, 'apps/web/package.json'), 'utf8')).toContain('"0.5.0"')
   })
 })

@@ -85,7 +85,7 @@ function packageNames(root: string): string[] {
 
 /**
  * Every file `pnpm run build` reads, as `/`-separated workspace-relative paths
- * in sorted order. Tests, docs, `web/`, and the committed admin bundle under
+ * in sorted order. Tests, docs, `apps/web/`, and the committed admin bundle under
  * `packages/server/public` are not build inputs.
  */
 export function listBuildInputs(root: string): string[] {
