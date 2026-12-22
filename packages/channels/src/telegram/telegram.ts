@@ -3,7 +3,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Bot, InputFile } from 'grammy'
 import { getLogger, tr, type ConnectionSummary, type IncomingAttachment } from '@coworker/core'
-import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
+import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from '../shared/access.js'
 import {
   TelegramUpdateFormatError,
   contactFor,
@@ -14,10 +14,14 @@ import {
   type TelegramContactInfo,
   type TelegramMedia,
 } from './telegramAdapter.js'
-import { resolveAttachmentMeta, saveInboundAttachment } from './attachments.js'
-import { ChannelActivityStore, channelActivityPath, channelStateDir } from './activity.js'
-import { ChannelDeliveryError, describeSendError, sendFailedError } from './delivery.js'
-import { partialDeliveryNote, tailDeliveryComplete, type ProgressTailDelivery } from './progress.js'
+import { resolveAttachmentMeta, saveInboundAttachment } from '../shared/attachments.js'
+import { ChannelActivityStore, channelActivityPath, channelStateDir } from '../shared/activity.js'
+import { ChannelDeliveryError, describeSendError, sendFailedError } from '../shared/delivery.js'
+import {
+  partialDeliveryNote,
+  tailDeliveryComplete,
+  type ProgressTailDelivery,
+} from '../shared/progress.js'
 import {
   AttachmentValidationError,
   UploadTracker,
@@ -26,7 +30,7 @@ import {
   pushUploadStatus,
   resolveOutboundAttachmentPath,
   safeUploadError,
-} from './outboundUpload.js'
+} from '../shared/outboundUpload.js'
 import { TelegramStateStore, type TelegramState } from './telegramState.js'
 import type {
   ChannelAccessController,
@@ -37,7 +41,7 @@ import type {
   InboundHandler,
   OutboundChannelMessage,
   ProgressTransport,
-} from './types.js'
+} from '../shared/types.js'
 
 const log = getLogger('channels.telegram')
 

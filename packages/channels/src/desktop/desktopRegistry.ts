@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { atomicWriteJsonSync, tr, getLogger } from '@coworker/core'
-import { DetailStore, safeDetailKey, type DetailStoreOptions } from './detailStore.js'
+import { DetailStore, safeDetailKey, type DetailStoreOptions } from '../shared/detailStore.js'
 
 const log = getLogger('channels.desktopRegistry')
 

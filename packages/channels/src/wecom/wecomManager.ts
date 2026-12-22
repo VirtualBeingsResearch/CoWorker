@@ -8,15 +8,19 @@ import {
   type ConnectionSummary,
   type IncomingAttachment,
 } from '@coworker/core'
-import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from './access.js'
+import { ChannelAccessDeniedError, inboundAccessDeniedMessage } from '../shared/access.js'
 import {
   resolveAttachmentMeta,
   safeAttachmentFilename,
   saveInboundAttachment,
-} from './attachments.js'
-import { ChannelActivityStore, channelActivityPath, channelStateDir } from './activity.js'
-import { ChannelDeliveryError, describeSendError, sendFailedError } from './delivery.js'
-import { partialDeliveryNote, tailDeliveryComplete, type ProgressTailDelivery } from './progress.js'
+} from '../shared/attachments.js'
+import { ChannelActivityStore, channelActivityPath, channelStateDir } from '../shared/activity.js'
+import { ChannelDeliveryError, describeSendError, sendFailedError } from '../shared/delivery.js'
+import {
+  partialDeliveryNote,
+  tailDeliveryComplete,
+  type ProgressTailDelivery,
+} from '../shared/progress.js'
 import {
   AttachmentValidationError,
   UploadTracker,
@@ -25,7 +29,7 @@ import {
   pushUploadStatus,
   resolveOutboundAttachmentPath,
   safeUploadError,
-} from './outboundUpload.js'
+} from '../shared/outboundUpload.js'
 import {
   downloadFailureNotice,
   frameContent,
@@ -41,7 +45,7 @@ import type {
   InboundHandler,
   OutboundChannelMessage,
   ProgressTransport,
-} from './types.js'
+} from '../shared/types.js'
 
 const log = getLogger('channels.wecomManager')
 

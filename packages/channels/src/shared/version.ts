@@ -8,9 +8,9 @@ const log = getLogger('channels.version')
 /** The package whose `version` is the product version (Python `coworker.version.__version__`). */
 const WORKSPACE_PACKAGE_NAME = '@coworker/workspace'
 /**
- * How many directories up to look for it. Both layouts are three levels below
- * the root: `packages/channels/src/` when run from source and
- * `packages/channels/dist/` when compiled.
+ * How many directories up to look for it. Both layouts are four levels below
+ * the root: `packages/channels/src/shared/` when run from source and
+ * `packages/channels/dist/shared/` when compiled.
  */
 const MAX_SEARCH_DEPTH = 8
 

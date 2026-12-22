@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { tr } from '@coworker/core'
-import { safeDetailKey, type DetailStore } from './detailStore.js'
+import { safeDetailKey, type DetailStore } from '../shared/detailStore.js'
 
 /** Window states kept, oldest first (Python `_PROMPT_STATE_LIMIT`). */
 export const OPENAI_PROMPT_STATE_LIMIT = 200
