@@ -23,6 +23,7 @@ import {
 import path from 'node:path'
 import readline from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
+import { isMainModule } from './lib/execTool.mjs'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -388,8 +389,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   return await runCleanup({ action, yes, backupName })
 }
 
-const isEntrypoint =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isEntrypoint = isMainModule(import.meta.url)
 if (isEntrypoint) {
   void main().then((code) => {
     process.exitCode = code
