@@ -70,7 +70,7 @@ responsibility, model choice, short- and long-term memory domains, task board, a
 may spawn bubbles that belong to it alone. Its creation, promotion, wake-up, authorization, and
 archival remain under the main line or a human caretaker. By default a sprite does not receive the
 main line's `<tick>`; it wakes only for a message from the main line, a peer sprite, the caretaker, an
-authorized external participant, or one of its own alarms, then returns to sleep after the
+authorized external participant, or when one of its own alarms rings or its task board changes, then returns to sleep after the
 transaction. A persistent partner therefore expands the relationships and memory scope available to
 the lifeform rather than replicating an autonomously reproducing identity system. Internal
 collaboration uses the `communicate` addresses `main` and `sprite:<id>`; the Web/Desktop console

@@ -209,9 +209,10 @@ and `.coworker/palaces` bases.
 
 A sprite does not receive the main line's `<tick>` by default and does not enable periodic
 `explore`, `meta`, or other free-form subconscious modes. It wakes only for a message from the main
-line, a peer sprite, an authorized external participant, or a human caretaker, or when one of its own
-triggers fires. After the transaction it calls `sleep` and returns to dormancy, making no model calls
-while idle. The only subconscious capability kept by default is pre-compression `summarize`, which
+line, a peer sprite, an authorized external participant, or a human caretaker; when one of its own
+triggers fires; or when its own task board changes. After the transaction it calls `sleep` and
+returns to dormancy, making no model calls while idle. The only subconscious capability kept by
+default is pre-compression `summarize`, which
 distills experience before short-term memory is compressed. An individual sprite can enable
 `enable_periodic_subconscious` explicitly from the console when periodic reflection is wanted.
 

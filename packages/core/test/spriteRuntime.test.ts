@@ -272,7 +272,9 @@ describe('sprite runtime host', () => {
     const memory = await createMemory(dataDir)
     const requests: LLMCompleteRequest[] = []
     const brain = createBrain(requests)
-    const manager = createManager({ dataDir, memory, brain })
+    // Task creation now wakes a sleeping sprite to describe the change; this
+    // test only checks the archived/restored state, so keep the loop stopped.
+    const manager = createManager({ dataDir, memory, brain, startLoops: false })
 
     const sprite = manager.create({
       name: 'Reef Keeper',

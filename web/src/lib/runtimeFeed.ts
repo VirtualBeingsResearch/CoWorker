@@ -323,7 +323,7 @@ function sleepRow(e: RuntimeLogEvent): FeedRow {
     icon: '💤',
     tag: t(waitsForEvent ? '等待事件' : '休息中'),
     text: waitsForEvent
-      ? t('持续等待外部消息或闹钟唤醒')
+      ? t('持续等待外部消息、闹钟或任务变化唤醒')
       : secs
         ? t('休眠 {{seconds}}秒 · 仅保留心跳与轻量监听', { seconds: secs })
         : t('进入低频待机 · 仅保留心跳与轻量监听'),

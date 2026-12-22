@@ -18,7 +18,7 @@ import type { InboundInterceptor } from './inboxWatcher.js'
 import type { BubbleManager } from './subconscious.js'
 import type { SubconsciousScheduler } from './subconsciousScheduler.js'
 import { TICK_TAG, type SystemPromptBuilder } from './systemPrompt.js'
-import type { TaskRecord, TaskStore } from './taskStore.js'
+import type { TaskChangeEvent, TaskRecord, TaskStore } from './taskStore.js'
 import type { AlarmStore } from './tools/alarmTools.js'
 import { RestartRequestedError, ToolRegistry } from './tools/registry.js'
 import { TriggerEngine } from './triggers/engine.js'
@@ -307,6 +307,8 @@ export class AgentRuntime {
   private taskReminderRetryHold = false
   /** The failed first attempt already appended its reminder since the last success. */
   private taskReminderInjectedSinceSuccess = false
+  /** Unsubscribes the task-board change watcher that wakes a sleeping agent. */
+  private unsubscribeTaskChanges: (() => void) | null = null
   /** The active model the context was last told about (`AgentState` in `loop.py`). */
   private announcedModel: { provider: string; model: string } = { provider: '', model: '' }
   private treeRebalancePromise: Promise<void> | null = null
@@ -462,6 +464,8 @@ export class AgentRuntime {
     this.lastCompressGeneration = this.shortTerm.compressGeneration
     this.onRestartRequestedCallback = options.onRestartRequested ?? null
     this.tasks = options.tasks ?? null
+    this.unsubscribeTaskChanges =
+      this.tasks?.onTaskChange((event) => this.handleTaskChange(event)) ?? null
     this.taskReminderIntervalCycles = Math.max(
       0,
       Math.trunc(options.taskReminderIntervalCycles ?? 10),
@@ -1158,6 +1162,40 @@ export class AgentRuntime {
     this.interactionLog?.logTaskReminder(active.map(taskLogRecord), 'cycle')
     log.debug(`Task reminder injected: ${active.length} active tasks`)
     return true
+  }
+
+  /**
+   * Wakes a sleeping agent only when the task board actually changes, and
+   * names the changed task. The passage of time never does this: an unchanged
+   * task set does not interrupt rest or the `sleep` tool.
+   */
+  private handleTaskChange(event: TaskChangeEvent): void {
+    if (!this.state.is_sleeping) return
+    const added = event.previousStatus === null
+    const deleted = event.status === 'deleted'
+    const change = tr(
+      added
+        ? 'loop.task_change_added'
+        : deleted
+          ? 'loop.task_change_deleted'
+          : 'loop.task_change_updated',
+    )
+    const status = deleted
+      ? (event.previousStatus ?? 'deleted')
+      : !added && event.previousStatus !== event.status
+        ? `${event.previousStatus} → ${event.status}`
+        : event.status
+    this.inboxWatcher.push({
+      participant_id: 'system',
+      content: tr('loop.task_change_wakeup', {
+        change,
+        id: event.taskId,
+        status,
+        description: event.description,
+      }),
+      source: 'task_reminder',
+    })
+    log.debug(`Task change interrupted sleep: ${event.taskId} (${event.status})`)
   }
 
   /**
@@ -2150,6 +2188,8 @@ export class AgentRuntime {
     this.unsubscribeBrainUsage = null
     this.unsubscribeBrainModelChange?.()
     this.unsubscribeBrainModelChange = null
+    this.unsubscribeTaskChanges?.()
+    this.unsubscribeTaskChanges = null
     this.wakeErrorBackoff(false)
     this.inboxWatcher.stop()
     this.triggerEngine?.stop()

@@ -15,6 +15,7 @@ import {
   TaskStore,
   createSystemTools,
   tr,
+  withLocale,
 } from '../src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -80,6 +81,14 @@ async function step(runtime: AgentRuntime): Promise<void> {
     source: 'rest',
   })
   await runtime.stepOnce()
+}
+
+async function until(condition: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('condition not reached in time')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
 }
 
 describe('task reminders', () => {
@@ -409,6 +418,77 @@ describe('task reminders and sleep', () => {
     // The reminder arrives only once the sleep is over and the next model
     // request is being prepared; it is not a sleep interruption.
     expect(sawReminderOnWake).toBe(true)
+
+    await runtime.stopLoop()
+  })
+
+  it('wakes a sleeping agent when a task is added and names the task in both locales', async () => {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      await withLocale(locale, async () => {
+        const { runtime, tasks } = await makeRuntime({ seconds: 300, passiveMode: true })
+        runtime.startLoop()
+        await until(() => runtime.state.is_sleeping)
+
+        const task = tasks.create('new thing', 'the details')
+        await until(() => runtime.state.cycle_count >= 1)
+
+        const expected = withLocale(locale, () =>
+          tr('loop.task_change_wakeup', {
+            change: tr('loop.task_change_added'),
+            id: task.id,
+            status: 'pending',
+            description: 'new thing',
+          }),
+        )
+        expect(
+          reminders(runtime).some((message) => String(message.content).includes(expected)),
+        ).toBe(true)
+
+        await runtime.stopLoop()
+      })
+    }
+  })
+
+  it('says which task changed and how when a sleeping agent sees an update', async () => {
+    const { runtime, tasks } = await makeRuntime({ seconds: 300, passiveMode: true })
+    const task = tasks.create('do the thing')
+    runtime.startLoop()
+    await until(() => runtime.state.is_sleeping)
+
+    tasks.update(task.id, { status: 'completed' })
+    await until(() => runtime.state.cycle_count >= 1)
+
+    const expected = tr('loop.task_change_wakeup', {
+      change: tr('loop.task_change_updated'),
+      id: task.id,
+      status: 'pending → completed',
+      description: 'do the thing',
+    })
+    expect(reminders(runtime).some((message) => String(message.content).includes(expected))).toBe(
+      true,
+    )
+
+    await runtime.stopLoop()
+  })
+
+  it('says which task was deleted when a sleeping agent sees a removal', async () => {
+    const { runtime, tasks } = await makeRuntime({ seconds: 300, passiveMode: true })
+    const task = tasks.create('do the thing')
+    runtime.startLoop()
+    await until(() => runtime.state.is_sleeping)
+
+    expect(tasks.delete(task.id)).toBe(true)
+    await until(() => runtime.state.cycle_count >= 1)
+
+    const expected = tr('loop.task_change_wakeup', {
+      change: tr('loop.task_change_deleted'),
+      id: task.id,
+      status: 'pending',
+      description: 'do the thing',
+    })
+    expect(reminders(runtime).some((message) => String(message.content).includes(expected))).toBe(
+      true,
+    )
 
     await runtime.stopLoop()
   })
