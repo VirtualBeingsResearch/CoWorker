@@ -80,9 +80,6 @@
   .cwi-row-more {
     min-inline-size: 32px;
   }
-  .cwim .cwi-row-more[aria-expanded='true'] {
-    background: var(--cw-alias-selected);
-  }
   .cwi-row-actions {
     display: grid;
     gap: 2px;
@@ -100,9 +97,13 @@
   }
   .cwi-menu-action[data-cw-button] {
     inline-size: 100%;
-    gap: 8px;
+    min-block-size: 34px;
+    gap: 6px;
     justify-content: flex-start;
-    padding-inline: 8px;
+    padding: 6px 8px;
+    border-radius: var(--cw-radius-md);
+    font-weight: 400;
+    line-height: 20px;
     text-align: start;
   }
   .cwi-menu-icon {
@@ -112,7 +113,7 @@
     justify-content: center;
     inline-size: 16px;
     block-size: 16px;
-    color: var(--cw-alias-muted);
+    color: var(--cw-alias-menu-icon);
   }
   .cwi-menu-icon > svg {
     display: block;

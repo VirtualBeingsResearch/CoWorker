@@ -21,9 +21,11 @@
   );
   --cw-alias-panel: var(--dsw-alias-bg-layer-1, Canvas);
   --cw-alias-overlay: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1, Canvas));
+  --cw-alias-menu-fill: var(--dsw-menu-surface-fill, var(--cw-alias-overlay));
   --cw-alias-field: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, Field));
   --cw-alias-text: var(--dsw-alias-label-primary, CanvasText);
   --cw-alias-muted: var(--dsw-alias-label-secondary, GrayText);
+  --cw-alias-menu-icon: var(--dsw-alias-menu-icon, var(--cw-alias-muted));
   --cw-alias-border: var(--dsw-alias-border-l2, GrayText);
   --cw-alias-hover: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2, Field));
   --cw-alias-selected: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-bg-layer-3, Field));
@@ -51,6 +53,8 @@
   --cw-alias-action-hover: var(--dsw-alias-button-primary-hover, var(--cw-alias-action-fill));
   --cw-alias-switch-track: var(--dsw-alias-border-l3, var(--cw-alias-border));
   --cw-alias-switch-thumb: var(--dsw-alias-switch-thumb, var(--cw-alias-on-accent));
+  --cw-elevation-menu: var(--dsw-elevation-prominent, var(--cw-elevation-overlay));
+  --cw-menu-backdrop: var(--dsw-menu-backdrop-filter, none);
   /* Accent follows the host's interactive blue (state-business-primary): the
      host's brand-primary is its monochrome primary-button fill, which
      --cw-alias-action-fill already carries. Web and DSH then agree that accent
@@ -107,4 +111,8 @@
 [data-cw-theme='dsh'] > .cw-portal-root {
   position: relative;
   z-index: 1;
+}
+
+[data-cw-theme='dsh'] [data-cw-menu-surface] {
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
 }

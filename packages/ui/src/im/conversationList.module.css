@@ -176,11 +176,34 @@
   .cwi-list .cwi-row-controls:has(.cwi-row-button[aria-current]) {
     background: var(--cw-alias-selected);
   }
+  .cwi-list
+    .cwi-row-controls:has(.cwi-row-more[aria-expanded='true']):not(
+      :has(.cwi-row-button[aria-current])
+    ) {
+    background: var(--cw-alias-hover);
+  }
+  .cwi-list .cwi-row-controls .cwi-row-more[data-cw-button] {
+    color: var(--cw-alias-muted);
+  }
+  .cwi-list
+    .cwi-row-controls
+    .cwi-row-more[data-cw-button]:is(:focus-visible, [aria-expanded='true']) {
+    color: var(--cw-alias-text);
+  }
   @media (hover: hover) {
-    .cwi-list
-      .cwi-row-controls:has(.cwi-row-button:hover):not(
-        :has(.cwi-row-button[aria-current])
-      ) {
+    .cwi-list .cwi-row-more {
+      opacity: 0;
+    }
+    .cwi-list .cwi-row-controls:hover .cwi-row-more,
+    .cwi-list .cwi-row-controls:focus-within .cwi-row-more,
+    .cwi-list .cwi-row-more[aria-expanded='true'] {
+      opacity: 1;
+    }
+    .cwi-list .cwi-row-controls .cwi-row-more[data-cw-button]:hover {
+      color: var(--cw-alias-text);
+      background: transparent;
+    }
+    .cwi-list .cwi-row-controls:hover:not(:has(.cwi-row-button[aria-current])) {
       background: var(--cw-alias-hover);
     }
   }

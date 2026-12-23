@@ -22,6 +22,7 @@ it.skipIf(!ready)(
           import { PortalProvider } from './packages/ui/src/hooks/portal.tsx'
           import { conversationLocale } from './packages/dsh-plugin/src/client/conversationLocale.ts'
           import layout from './packages/ui/src/im/conversationLayout.module.css'
+          import listCss from './packages/ui/src/im/conversationList.module.css'
           import './packages/ui/src/styles/web.css'
 
           const strings = {
@@ -55,10 +56,10 @@ it.skipIf(!ready)(
               read: () => setRow({ ...row, unread: false }),
               room: (_, pane) => setResult(pane),
             }
-            return <div className={layout.scope}>
+            return <div className={listCss.scope + ' ' + layout.scope}>
               <PortalProvider container={portal}>
                 <input ref={search} aria-label="Search chats" />
-                <ul>
+                <ul className={listCss['cwi-list']}>
                   {!removed && <ConversationRowControls row={row} open={open} toggle={toggle}
                     select={select} restoreFocus={() => search.current.focus()} actions={actions}
                     t={t} metadata="Space · Projects">
@@ -121,6 +122,12 @@ it.skipIf(!ready)(
       expect(
         await menu.evaluate((node: Element) => node.closest('[data-test-portal]') !== null),
       ).toBe(true)
+      const openRow = await trigger.evaluate((node: Element) => ({
+        row: getComputedStyle(node.parentElement!).backgroundColor,
+        trigger: getComputedStyle(node).backgroundColor,
+      }))
+      expect(openRow.row).not.toBe('rgba(0, 0, 0, 0)')
+      expect(openRow.trigger).toBe('rgba(0, 0, 0, 0)')
       expect((await following.boundingBox())!.y).toBeCloseTo(followingY, 0)
       expect(await trigger.getAttribute('aria-controls')).toBe(await menu.getAttribute('id'))
       expect(await menu.getByRole('group').getByRole('menuitem').count()).toBe(2)

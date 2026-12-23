@@ -41,9 +41,11 @@
   --cw-alias-side: var(--cw-palette-side);
   --cw-alias-panel: var(--cw-palette-panel);
   --cw-alias-overlay: var(--cw-palette-overlay);
+  --cw-alias-menu-fill: var(--cw-palette-overlay);
   --cw-alias-field: var(--cw-palette-field);
   --cw-alias-text: var(--cw-palette-text);
   --cw-alias-muted: var(--cw-palette-muted);
+  --cw-alias-menu-icon: var(--cw-palette-muted);
   --cw-alias-border: var(--cw-palette-border);
   --cw-alias-hover: var(--cw-palette-hover);
   --cw-alias-selected: var(--cw-palette-selected);
