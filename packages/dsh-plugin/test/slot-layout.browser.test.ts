@@ -408,11 +408,18 @@ it.skipIf(!ready)(
       await directory.getByRole('button', { name: 'conversations.moreFor' }).first().click()
       await page.getByRole('menuitem', { name: 'conversations.mute' }).click()
       await expect.poll(() => unreadBadge.count()).toBe(0)
-      await directory.getByText('conversations.muted', { exact: true }).waitFor()
+      await expect
+        .poll(() => directory.getByText('conversations.muted', { exact: true }).count())
+        .toBe(0)
+      await expect
+        .poll(() => directory.getByText('conversations.deleted', { exact: true }).count())
+        .toBe(0)
       await directory.getByRole('button', { name: 'conversations.moreFor' }).first().click()
       await page.getByRole('menuitem', { name: 'conversations.unmute' }).click()
       await unreadBadge.waitFor()
-      await directory.getByText('conversations.unmuted', { exact: true }).waitFor()
+      await expect
+        .poll(() => directory.getByText('conversations.unmute', { exact: true }).count())
+        .toBe(0)
       await revived.click()
       await detail.getByRole('heading', { name: 'Fixture peer' }).waitFor()
     } finally {

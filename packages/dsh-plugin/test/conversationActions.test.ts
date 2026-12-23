@@ -47,7 +47,5 @@ describe('mark chat read locally', () => {
     expect(zh['conversations.unmute']).toBe('开启未读提醒')
     expect(en['conversations.muted']).toBe('Unread reminders off')
     expect(zh['conversations.muted']).toBe('未读提醒已关闭')
-    expect(en['conversations.unmuted']).toBe('Unread reminders on')
-    expect(zh['conversations.unmuted']).toBe('已开启未读提醒')
   })
 })

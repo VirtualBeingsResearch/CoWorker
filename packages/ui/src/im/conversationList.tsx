@@ -141,7 +141,8 @@ export function ConversationList({
     },
     mute(row, value) {
       actions.mute(row, value)
-      setFeedback(t(value ? 'conversations.muted' : 'conversations.unmuted'))
+      // The dot and the next menu label already show the state, so just clear old feedback.
+      setFeedback('')
     },
     read(row) {
       actions.read(row)

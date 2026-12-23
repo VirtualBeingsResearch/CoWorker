@@ -37,7 +37,6 @@ const strings = {
   'conversations.mute': ['Turn off unread reminders', '关闭未读提醒'],
   'conversations.unmute': ['Turn on unread reminders', '开启未读提醒'],
   'conversations.muted': ['Unread reminders off', '未读提醒已关闭'],
-  'conversations.unmuted': ['Unread reminders on', '已开启未读提醒'],
   'conversations.aliasSaved': ['Local name updated', '已更新本地备注'],
   'conversations.markedRead': ['Messages marked read locally', '已在本地标为已读'],
   'conversations.markRead': ['Mark messages read locally', '在本地标为已读'],
