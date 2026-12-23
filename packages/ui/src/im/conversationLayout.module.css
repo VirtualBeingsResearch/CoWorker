@@ -101,15 +101,46 @@
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-overlay);
   }
+  .cwi-action-menu {
+    padding: 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .cwi-menu-action[data-cw-button] {
+    inline-size: 100%;
+    gap: 8px;
+    justify-content: flex-start;
+    padding-inline: 8px;
+    text-align: start;
+  }
+  .cwi-menu-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    inline-size: 16px;
+    block-size: 16px;
+    color: var(--cw-alias-muted);
+  }
+  .cwi-menu-icon > svg {
+    display: block;
+  }
+  .cwi-menu-separator {
+    block-size: var(--cw-hairline-width);
+    margin: 3px 4px;
+    background: var(--cw-alias-border);
+  }
+  .cwi-sr-only {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .cwi-row-actions > button {
     text-align: start;
     overflow-wrap: anywhere;
-  }
-  .cwi-row-actions form,
-  .cwi-row-actions label {
-    display: grid;
-    gap: 6px;
-    min-inline-size: 0;
   }
   .cwi-row-actions form {
     padding: 4px;
@@ -121,6 +152,26 @@
     display: flex;
     gap: 5px;
     flex-wrap: wrap;
+  }
+  .cwi-alias-popover {
+    display: grid;
+    gap: 6px;
+    padding: 10px;
+    overflow: auto;
+  }
+  .cwi-alias-popover form,
+  .cwi-alias-popover label,
+  .cwi-row-actions form,
+  .cwi-row-actions label {
+    display: grid;
+    gap: 6px;
+    min-inline-size: 0;
+  }
+  .cwi-alias-popover form {
+    padding: 2px;
+  }
+  .cwi-alias-popover p {
+    margin: 0;
   }
   .cwi-dot.cwi-dot-muted {
     background: var(--cw-alias-muted);

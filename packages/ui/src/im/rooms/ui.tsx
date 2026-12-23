@@ -17,7 +17,10 @@ export function useRoomScope() {
   return owner
 }
 
-export function useOperation(t: RoomTranslate) {
+export function useOperation(
+  t: RoomTranslate,
+  { successFeedback = true }: { successFeedback?: boolean } = {},
+) {
   const owner = useRoomScope()
   const running = useRef(false)
   const [pending, setPending] = useState(false)
@@ -33,7 +36,8 @@ export function useOperation(t: RoomTranslate) {
     try {
       const result = await action(signal)
       if (signal.aborted) return
-      setFeedback(localizedOutcome(t, result))
+      const message = localizedOutcome(t, result)
+      setFeedback(!successFeedback && message === t('rooms.saved') ? undefined : message)
       return result
     } catch (error) {
       if (signal.aborted) return

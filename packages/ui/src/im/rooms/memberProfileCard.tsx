@@ -1,5 +1,5 @@
 import { roomClass } from './classes.js'
-import { Button, Modal } from '../../primitives/index.js'
+import { Button, Modal, type ButtonProps } from '../../primitives/index.js'
 import { useId, useRef } from 'react'
 import type { RoomDmScope } from './roomDm.js'
 import type { DirectRecipient, MemberProfile } from './memberProfile.js'
@@ -17,19 +17,24 @@ export function MemberProfileButton({
   name,
   onOpen,
   t,
+  showInitial = true,
+  variant = 'outline',
 }: {
   name: string
   onOpen: () => void
   t: RoomTranslate
+  showInitial?: boolean
+  variant?: ButtonProps['variant']
 }) {
   return (
     <Button
       className={roomClass('cwr-profile-button')}
+      variant={variant}
       aria-label={t('rooms.profile.open', { name })}
       aria-haspopup="dialog"
       onClick={onOpen}
     >
-      <Initial name={name} />
+      {showInitial && <Initial name={name} />}
       <bdi>{name}</bdi>
     </Button>
   )

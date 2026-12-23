@@ -19,6 +19,7 @@ it.skipIf(!ready)(
           import { useRef, useState } from 'react'
           import { createRoot } from 'react-dom/client'
           import { ConversationRowControls } from './packages/ui/src/im/conversationActions.tsx'
+          import { PortalProvider } from './packages/ui/src/hooks/portal.tsx'
           import { conversationLocale } from './packages/dsh-plugin/src/client/conversationLocale.ts'
           import layout from './packages/ui/src/im/conversationLayout.module.css'
           import './packages/ui/src/styles/web.css'
@@ -43,6 +44,7 @@ it.skipIf(!ready)(
             const [row, setRow] = useState(room)
             const [removed, setRemoved] = useState(false)
             const [result, setResult] = useState('Ready')
+            const [portal, setPortal] = useState(null)
             const search = useRef(null)
             const select = () => setResult('Opened')
             const actions = {
@@ -54,19 +56,23 @@ it.skipIf(!ready)(
               room: (_, pane) => setResult(pane),
             }
             return <div className={layout.scope}>
-              <input ref={search} aria-label="Search chats" />
-              <ul>
-                {!removed && <ConversationRowControls row={row} open={open} toggle={toggle}
-                  select={select} restoreFocus={() => search.current.focus()} actions={actions}
-                  t={t} metadata="Space · Projects">
-                  <button onClick={select}>{row.title}</button>
-                </ConversationRowControls>}
-              </ul>
-              <button style={{ position: 'fixed', top: 0, right: 0 }}
-                onClick={() => setRow({ ...row, room: { ...row.room, role: 'member' } })}>
-                Restrict invites
-              </button>
-              <p role="status">{result}</p>
+              <PortalProvider container={portal}>
+                <input ref={search} aria-label="Search chats" />
+                <ul>
+                  {!removed && <ConversationRowControls row={row} open={open} toggle={toggle}
+                    select={select} restoreFocus={() => search.current.focus()} actions={actions}
+                    t={t} metadata="Space · Projects">
+                    <button onClick={select}>{row.title}</button>
+                  </ConversationRowControls>}
+                </ul>
+                <p data-following>Following row</p>
+                <button style={{ position: 'fixed', top: 0, right: 0 }}
+                  onClick={() => setRow({ ...row, room: { ...row.room, role: 'member' } })}>
+                  Restrict invites
+                </button>
+                <p role="status">{result}</p>
+                <div ref={setPortal} data-test-portal />
+              </PortalProvider>
             </div>
           }
           createRoot(document.querySelector('#fixture')).render(<Fixture />)
@@ -105,11 +111,17 @@ it.skipIf(!ready)(
       const menu = page.getByRole('menu', { name: 'Options for Projects' })
       const edit = menu.getByRole('menuitem', { name: 'Edit local name' })
       const active = () => page.locator(':focus').innerText()
+      const following = page.locator('[data-following]')
+      const followingY = (await following.boundingBox())!.y
 
       await trigger.focus()
       expect(await trigger.getAttribute('aria-haspopup')).toBe('menu')
       await page.keyboard.press('ArrowUp')
       await expect.poll(active).toBe('Manage room')
+      expect(
+        await menu.evaluate((node: Element) => node.closest('[data-test-portal]') !== null),
+      ).toBe(true)
+      expect((await following.boundingBox())!.y).toBeCloseTo(followingY, 0)
       expect(await trigger.getAttribute('aria-controls')).toBe(await menu.getAttribute('id'))
       expect(await menu.getByRole('group').getByRole('menuitem').count()).toBe(2)
       await page.keyboard.press('ArrowDown')
@@ -124,6 +136,9 @@ it.skipIf(!ready)(
       await menu.waitFor({ state: 'hidden' })
       const form = page.getByRole('form', { name: 'Edit local name' })
       const input = form.getByRole('textbox', { name: 'Local name' })
+      expect(
+        await form.evaluate((node: Element) => node.closest('[data-test-portal]') !== null),
+      ).toBe(true)
       await expect
         .poll(() => input.evaluate((node: Element) => node === document.activeElement))
         .toBe(true)
@@ -161,7 +176,22 @@ it.skipIf(!ready)(
       await menu.waitFor({ state: 'hidden' })
       await trigger.click()
       expect(await menu.getByRole('menuitem', { name: 'Invite' }).count()).toBe(0)
-      await menu.getByRole('menuitem', { name: 'Manage room' }).click()
+      const manage = menu.getByRole('menuitem', { name: 'Manage room' })
+      await page.setViewportSize({ width: 390, height: 480 })
+      await expect
+        .poll(() =>
+          manage.evaluate((node: Element) => {
+            const rect = node.getBoundingClientRect()
+            const hit = node.ownerDocument.elementFromPoint(
+              rect.left + rect.width / 2,
+              rect.top + rect.height / 2,
+            )
+            return Boolean(hit && (hit === node || node.contains(hit)))
+          }),
+        )
+        .toBe(true)
+      await page.setViewportSize({ width: 390, height: 640 })
+      await manage.click()
       await menu.waitFor({ state: 'hidden' })
       expect(await page.getByRole('status').textContent()).toBe('manage')
       await trigger.click()

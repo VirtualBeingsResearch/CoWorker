@@ -6,10 +6,16 @@ import {
   Menu,
   MenuGroup,
   MenuRow,
+  MenuSurface,
   Tooltip,
   type MenuHandle,
 } from '../primitives/index.js'
 import { useCompositionGuard } from '../hooks/keyboard-composition.js'
+import { usePortalContainer } from '../hooks/portal.js'
+import { observeOutsideDismiss } from '../hooks/outsideDismiss.js'
+import { useAnchoredPopup } from '../hooks/anchoredPopup.js'
+import positionCss from '../hooks/anchoredPopup.module.css'
+import { Bell, Chat, Check, Pencil, Pin, Plus, Settings } from '../icons/index.js'
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { isRoomConversation, type ConversationRow, type Translate } from './model.js'
 
@@ -54,6 +60,7 @@ export function ConversationRowControls({
   const { guards: guardComposition } = useCompositionGuard(item)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const menu = useRef<MenuHandle>(null)
+  const aliasSurface = useRef<HTMLDivElement>(null)
   const aliasInput = useRef<HTMLInputElement>(null)
   const aliasAction = useRef<HTMLButtonElement>(null)
   const press = useRef<{ timer: number; pointerId: number; x: number; y: number } | undefined>(
@@ -63,6 +70,17 @@ export function ConversationRowControls({
   const [alias, setAlias] = useState<string>()
   const focusActions = useRef<'first' | 'last' | false>('first')
   const editingAlias = alias !== undefined
+  const portal = usePortalContainer(trigger.current)
+
+  // The alias form lives in the same popup as the menu. Once we leave the
+  // inline fallback the portal root is the only place it can escape clipping.
+  useAnchoredPopup({
+    container: portal && editingAlias ? portal : null,
+    anchorRef: trigger,
+    surfaceRef: aliasSurface,
+    content: alias,
+    minMenuWidth: 240,
+  })
 
   function cancelPress() {
     if (press.current) window.clearTimeout(press.current.timer)
@@ -71,7 +89,7 @@ export function ConversationRowControls({
 
   useEffect(() => cancelPress, [])
   useEffect(() => {
-    if (!open) return
+    if (!open || editingAlias || portal) return
     function dismiss(event: Event) {
       if (event.target instanceof Node && !item.current?.contains(event.target)) toggle(false)
     }
@@ -81,7 +99,16 @@ export function ConversationRowControls({
       document.removeEventListener('pointerdown', dismiss)
       document.removeEventListener('focusin', dismiss)
     }
-  }, [open, toggle])
+  }, [open, editingAlias, portal, toggle])
+  useEffect(() => {
+    if (!open || !editingAlias || !portal) return
+    const owner = aliasSurface.current?.ownerDocument
+    if (!owner) return
+    return observeOutsideDismiss(owner, {
+      surfaces: () => [aliasSurface.current, trigger.current],
+      onDismiss: () => toggle(false),
+    }).dispose
+  }, [open, editingAlias, portal, toggle])
   useEffect(() => {
     if (open && editingAlias) aliasInput.current?.focus()
   }, [open, editingAlias])
@@ -136,6 +163,128 @@ export function ConversationRowControls({
     action()
     close(true)
   }
+
+  const aliasForm =
+    alias === undefined ? null : (
+      <form
+        id={id}
+        aria-label={t('conversations.editAlias')}
+        aria-describedby={`${id}-details`}
+        onSubmit={(event) => {
+          event.preventDefault()
+          apply(() => actions.saveAlias(row, alias.trim()))
+        }}
+      >
+        <label>
+          {t('rooms.alias')}
+          <Input
+            ref={aliasInput}
+            maxLength={160}
+            value={alias}
+            dir="auto"
+            onChange={(event) => setAlias(event.currentTarget.value)}
+          />
+        </label>
+        <p className={roomClass('cwim-muted')}>{t('rooms.aliasHelp')}</p>
+        <div className={roomClass('cwi-row-actions-footer')}>
+          <Button type="submit">{t('rooms.save')}</Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className={roomClass('cwi-action')}
+            onClick={cancelAlias}
+          >
+            {t('rooms.cancel')}
+          </Button>
+        </div>
+      </form>
+    )
+
+  const actionMenu = (
+    <Menu
+      id={id}
+      ref={menu}
+      className={roomClass('cwi-action-menu')}
+      container={portal ?? undefined}
+      anchor={portal ? trigger.current : undefined}
+      minWidth={224}
+      maxHeight={340}
+      aria-label={t('conversations.moreFor', { name: row.title })}
+      aria-describedby={`${id}-details`}
+      initialFocus={focusActions.current}
+      onDismiss={(reason) => close(reason === 'escape')}
+    >
+      <MenuRow
+        className={roomClass('cwi-menu-action')}
+        onClick={() => {
+          close()
+          select()
+        }}
+      >
+        <MenuActionLabel icon={<Chat />}>{t('conversations.open')}</MenuActionLabel>
+      </MenuRow>
+      <MenuRow
+        className={roomClass('cwi-menu-action')}
+        ref={aliasAction}
+        onClick={() => setAlias(actions.alias(row))}
+      >
+        <MenuActionLabel icon={<Pencil />}>{t('conversations.editAlias')}</MenuActionLabel>
+      </MenuRow>
+      <div className={roomClass('cwi-menu-separator')} role="separator" />
+      <MenuRow
+        className={roomClass('cwi-menu-action')}
+        onClick={() => apply(() => actions.pin(row, !row.pinned))}
+      >
+        <MenuActionLabel icon={<Pin />}>
+          {t(row.pinned ? 'conversations.unpin' : 'conversations.pin')}
+        </MenuActionLabel>
+      </MenuRow>
+      <MenuRow
+        className={roomClass('cwi-menu-action')}
+        onClick={() => apply(() => actions.mute(row, !row.muted))}
+      >
+        <MenuActionLabel icon={<Bell />}>
+          {t(row.muted ? 'conversations.unmute' : 'conversations.mute')}
+        </MenuActionLabel>
+      </MenuRow>
+      {row.unread && (
+        <MenuRow
+          className={roomClass('cwi-menu-action')}
+          onClick={() => apply(() => actions.read(row))}
+        >
+          <MenuActionLabel icon={<Check />}>{t('conversations.markRead')}</MenuActionLabel>
+        </MenuRow>
+      )}
+      {isRoomConversation(row) && (
+        <>
+          <div className={roomClass('cwi-menu-separator')} role="separator" />
+          <MenuGroup>
+            {!row.room.archived &&
+              (row.room.role !== 'member' || row.room.invite_policy !== 'admins_only') && (
+                <MenuRow
+                  className={roomClass('cwi-menu-action')}
+                  onClick={() => {
+                    close()
+                    actions.room(row, 'invite')
+                  }}
+                >
+                  <MenuActionLabel icon={<Plus />}>{t('rooms.invite')}</MenuActionLabel>
+                </MenuRow>
+              )}
+            <MenuRow
+              className={roomClass('cwi-menu-action')}
+              onClick={() => {
+                close()
+                actions.room(row, 'manage')
+              }}
+            >
+              <MenuActionLabel icon={<Settings />}>{t('rooms.manage')}</MenuActionLabel>
+            </MenuRow>
+          </MenuGroup>
+        </>
+      )}
+    </Menu>
+  )
 
   return (
     <li
@@ -232,123 +381,37 @@ export function ConversationRowControls({
         </Tooltip>
         {trailing}
       </div>
-      {open && (
-        <div className={roomClass('cwi-row-actions')}>
-          <p
-            id={`${id}-details`}
-            className={roomClass('cwi-action-metadata cwim-muted')}
-            dir="auto"
+      <p id={`${id}-details`} className={roomClass('cwi-sr-only')} dir="auto">
+        {metadata}
+      </p>
+      {open &&
+        alias === undefined &&
+        (portal ? actionMenu : <div className={roomClass('cwi-row-actions')}>{actionMenu}</div>)}
+      {open &&
+        aliasForm &&
+        (portal ? (
+          <MenuSurface
+            container={portal}
+            ref={aliasSurface}
+            className={`${positionCss.anchored} ${roomClass('cwi-alias-popover')}`}
           >
-            {metadata}
-          </p>
-          {alias === undefined ? (
-            <Menu
-              id={id}
-              ref={menu}
-              aria-label={t('conversations.moreFor', { name: row.title })}
-              aria-describedby={`${id}-details`}
-              initialFocus={focusActions.current}
-              onDismiss={(reason) => close(reason === 'escape')}
-            >
-              <MenuRow
-                className={roomClass('cwi-action')}
-                onClick={() => {
-                  close()
-                  select()
-                }}
-              >
-                {t('conversations.open')}
-              </MenuRow>
-              <MenuRow
-                className={roomClass('cwi-action')}
-                ref={aliasAction}
-                onClick={() => setAlias(actions.alias(row))}
-              >
-                {t('conversations.editAlias')}
-              </MenuRow>
-              <MenuRow
-                className={roomClass('cwi-action')}
-                onClick={() => apply(() => actions.pin(row, !row.pinned))}
-              >
-                {t(row.pinned ? 'conversations.unpin' : 'conversations.pin')}
-              </MenuRow>
-              <MenuRow
-                className={roomClass('cwi-action')}
-                onClick={() => apply(() => actions.mute(row, !row.muted))}
-              >
-                {t(row.muted ? 'conversations.unmute' : 'conversations.mute')}
-              </MenuRow>
-              {row.unread && (
-                <MenuRow
-                  className={roomClass('cwi-action')}
-                  onClick={() => apply(() => actions.read(row))}
-                >
-                  {t('conversations.markRead')}
-                </MenuRow>
-              )}
-              {isRoomConversation(row) && (
-                <MenuGroup>
-                  {!row.room.archived &&
-                    (row.room.role !== 'member' || row.room.invite_policy !== 'admins_only') && (
-                      <MenuRow
-                        className={roomClass('cwi-action')}
-                        onClick={() => {
-                          close()
-                          actions.room(row, 'invite')
-                        }}
-                      >
-                        {t('rooms.invite')}
-                      </MenuRow>
-                    )}
-                  <MenuRow
-                    className={roomClass('cwi-action')}
-                    onClick={() => {
-                      close()
-                      actions.room(row, 'manage')
-                    }}
-                  >
-                    {t('rooms.manage')}
-                  </MenuRow>
-                </MenuGroup>
-              )}
-            </Menu>
-          ) : (
-            <form
-              id={id}
-              aria-label={t('conversations.editAlias')}
-              aria-describedby={`${id}-details`}
-              onSubmit={(event) => {
-                event.preventDefault()
-                apply(() => actions.saveAlias(row, alias.trim()))
-              }}
-            >
-              <label>
-                {t('rooms.alias')}
-                <Input
-                  ref={aliasInput}
-                  maxLength={160}
-                  value={alias}
-                  dir="auto"
-                  onChange={(event) => setAlias(event.currentTarget.value)}
-                />
-              </label>
-              <p className={roomClass('cwim-muted')}>{t('rooms.aliasHelp')}</p>
-              <div className={roomClass('cwi-row-actions-footer')}>
-                <Button type="submit">{t('rooms.save')}</Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={roomClass('cwi-action')}
-                  onClick={cancelAlias}
-                >
-                  {t('rooms.cancel')}
-                </Button>
-              </div>
-            </form>
-          )}
-        </div>
-      )}
+            {aliasForm}
+          </MenuSurface>
+        ) : (
+          <div className={roomClass('cwi-row-actions')}>{aliasForm}</div>
+        ))}
       {nested}
     </li>
+  )
+}
+
+function MenuActionLabel({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <span className={roomClass('cwi-menu-icon')} aria-hidden="true">
+        {icon}
+      </span>
+      <span>{children}</span>
+    </>
   )
 }

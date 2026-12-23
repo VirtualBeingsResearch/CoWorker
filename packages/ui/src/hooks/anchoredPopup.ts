@@ -14,6 +14,8 @@ type AnchoredPopup = {
   listRef?: ElementRef
   /** Width floor for the menu, e.g. so a search field fits a narrow trigger. */
   minMenuWidth?: number
+  /** Override the default height cap; available viewport space still wins. */
+  maxHeight?: number
   content: unknown
   onAnchorClipped?: () => void
 }
@@ -45,6 +47,7 @@ export function useAnchoredPopup({
   surfaceRef,
   listRef,
   minMenuWidth,
+  maxHeight,
   content,
   onAnchorClipped,
 }: AnchoredPopup) {
@@ -68,9 +71,9 @@ export function useAnchoredPopup({
     // Apply a changed width before reading wrapped rows. Geometry stays on this surface.
     setPixels(surface, '--cw-popup-width', menuWidth)
     const list = listRef?.current
-    const heightCap = list
-      ? Math.max(80, Math.min(340, height * 0.55))
-      : Math.min(340, Math.round(height * 0.4))
+    const heightCap =
+      maxHeight ??
+      (list ? Math.max(80, Math.min(340, height * 0.55)) : Math.min(340, Math.round(height * 0.4)))
     const menuHeight = list
       ? Math.max(0, surface.getBoundingClientRect().height - list.clientHeight) + list.scrollHeight
       : surface.scrollHeight + surface.offsetHeight - surface.clientHeight

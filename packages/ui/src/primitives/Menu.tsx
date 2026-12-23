@@ -27,6 +27,10 @@ type MenuProps = Omit<ComponentPropsWithoutRef<'div'>, 'onKeyDown' | 'role'> & {
   container?: HTMLElement
   /** Trigger the floating menu aligns to and escapes clipping with. */
   anchor?: HTMLElement | null
+  /** Width floor for a floating menu; long labels get room without wrapping. */
+  minWidth?: number
+  /** Height cap for a floating menu. The available viewport space still wins. */
+  maxHeight?: number
 }
 
 function menuRows(menu: HTMLDivElement) {
@@ -38,6 +42,22 @@ function menuRows(menu: HTMLDivElement) {
   )
 }
 
+const TAB_STOPS =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
+
+/** Tab follows the trigger's place in the page, not the portal's DOM position. */
+function tabStopAfter(anchor: HTMLElement, menu: HTMLElement | null) {
+  const stops = Array.from(anchor.ownerDocument.querySelectorAll<HTMLElement>(TAB_STOPS)).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !menu?.contains(element) &&
+      !element.closest('[inert], [hidden]') &&
+      element.getClientRects().length > 0,
+  )
+  const current = stops.indexOf(anchor)
+  return stops.slice(current < 0 ? stops.length : current + 1).find((element) => element !== anchor)
+}
+
 /** An inline action menu; pass `container` + `anchor` to float it beside a trigger
     and escape clipped layouts. The caller owns the trigger, mount point, and focus
     after dismissal: restore trigger focus for 'escape'; after 'tab' the browser has
@@ -45,7 +65,16 @@ function menuRows(menu: HTMLDivElement) {
     outside the menu and its anchor dismisses with 'outside', which like 'tab'
     must not grab focus back. */
 export const Menu = forwardRef<MenuHandle, MenuProps>(function Menu(
-  { initialFocus = 'first', onDismiss, className, container, anchor, ...props },
+  {
+    initialFocus = 'first',
+    onDismiss,
+    className,
+    container,
+    anchor,
+    minWidth,
+    maxHeight,
+    ...props
+  },
   ref,
 ) {
   const menu = useRef<HTMLDivElement>(null)
@@ -59,7 +88,8 @@ export const Menu = forwardRef<MenuHandle, MenuProps>(function Menu(
     anchorRef,
     surfaceRef: menu,
     content: props.children,
-    minMenuWidth: ANCHORED_MENU_MIN_WIDTH,
+    minMenuWidth: minWidth ?? ANCHORED_MENU_MIN_WIDTH,
+    maxHeight,
   })
   const focus = useCallback((edge: Edge = 'first') => {
     if (!menu.current) return
@@ -95,6 +125,21 @@ export const Menu = forwardRef<MenuHandle, MenuProps>(function Menu(
       return
     }
     if (event.key === 'Tab') {
+      if (floating && !event.shiftKey) {
+        const next = tabStopAfter(anchorRef.current ?? event.currentTarget, menu.current)
+        if (next) {
+          event.preventDefault()
+          onDismiss('tab')
+          next.focus()
+        }
+        return
+      }
+      if (floating) {
+        event.preventDefault()
+        onDismiss('tab')
+        anchorRef.current?.focus()
+        return
+      }
       // Keep the menu row in the document until the browser moves focus.
       clearTimeout(tabDismissal.current)
       tabDismissal.current = setTimeout(() => onDismiss('tab'), 0)

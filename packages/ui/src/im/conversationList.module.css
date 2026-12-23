@@ -260,12 +260,6 @@
     font-size: 11px;
     line-height: 14px;
   }
-  .cwi-list .cwi-action-metadata {
-    padding: 4px 8px;
-    font-size: 12px;
-    line-height: 18px;
-    overflow-wrap: anywhere;
-  }
   .cwi-list .cwi-row-more {
     margin-inline-end: 2px;
   }

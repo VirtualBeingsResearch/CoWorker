@@ -5,6 +5,7 @@ import {
   AttachmentPicker,
   AttachmentStrip,
   ChatComposer,
+  ConfirmDialog,
   JumpToBottomButton,
   MessageBubble,
   PendingAttachments,
@@ -23,14 +24,31 @@ import {
   Button,
   Checkbox,
   EmptyState,
+  IconButton,
   Input,
+  Menu,
+  MenuGroup,
+  MenuRow,
   Select,
   Textarea,
 } from '../../primitives/index.js'
-import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
-import { ArrowUp, Bubble, Emoji, Members, Plus, Read } from '../../icons/index.js'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import {
+  ArrowUp,
+  Bubble,
+  Comment,
+  Emoji,
+  Members,
+  More,
+  Move,
+  Pencil,
+  Plus,
+  Read,
+  Trash,
+} from '../../icons/index.js'
 import { roomKey, threadKey, type RoomDrafts } from '../model.js'
 import { useStickyMessageScroll } from '../../hooks/stickyMessageScroll.js'
+import { usePortalContainer } from '../../hooks/portal.js'
 import {
   messageAuthor,
   rosterHidden,
@@ -454,7 +472,7 @@ function Composer({
   const content = composerDocumentToText(doc)
   const files = filesByDraft.get(draftKey) ?? []
   const [attachmentError, setAttachmentError] = useState(false)
-  const op = useOperation(t)
+  const op = useOperation(t, { successFeedback: false })
   const prepared = useRef(new Map<File, string>())
   const localEditorRef = useRef<InlineRichEditorHandle | null>(null)
   const activeEditorRef = editorRef ?? localEditorRef
@@ -717,12 +735,47 @@ function Message({
   const [edit, setEdit] = useState(message.content)
   const [forward, setForward] = useState(false)
   const [destination, setDestination] = useState('')
-  const op = useOperation(t)
+  const op = useOperation(t, { successFeedback: false })
   const own = authorId(message) === ownId
   const recalled = Boolean(message.recalled_at)
   const attachments = recalled ? [] : projectAttachments(message.attachments)
   const targets = rooms.filter((entry) => writablePost(entry) && entry.room_id !== room.room_id)
   const group = room.kind === 'group'
+  const [actionsOpen, setActionsOpen] = useState(false)
+  const [reactionsOpen, setReactionsOpen] = useState(false)
+  const [recallOpen, setRecallOpen] = useState(false)
+  const [recallBusy, setRecallBusy] = useState(false)
+  const reactionTrigger = useRef<HTMLButtonElement>(null)
+  const actionsTrigger = useRef<HTMLButtonElement>(null)
+  const editBox = useRef<HTMLTextAreaElement>(null)
+  const forwardSelect = useRef<HTMLInputElement>(null)
+  const reactionMenuId = useId()
+  const actionMenuId = useId()
+  const portal = usePortalContainer(actionsTrigger.current ?? reactionTrigger.current)
+  const reactions = new Map<string, { count: number; selected: boolean }>()
+  for (const reaction of message.reactions) {
+    const state = reactions.get(reaction.emoji)
+    if (state) {
+      state.count += 1
+      state.selected ||= reaction.member_id === ownId
+    } else {
+      reactions.set(reaction.emoji, {
+        count: 1,
+        selected: reaction.member_id === ownId,
+      })
+    }
+  }
+  const canReact = !room.archived
+  const canEdit = own && !room.archived && !editing
+  const canRecall = !room.archived && (own || room.role !== 'member')
+  const canForward = targets.length > 0 && Boolean(message.content)
+  const hasActions = Boolean(onThread || quote || canEdit || canRecall || canForward)
+  useEffect(() => {
+    if (editing) editBox.current?.focus()
+  }, [editing])
+  useEffect(() => {
+    if (forward) forwardSelect.current?.focus()
+  }, [forward])
   const controls = (
     <div className={roomClass('cwr-row')}>
       {REACTIONS.map((emoji) => {
@@ -788,6 +841,196 @@ function Message({
       )}
     </div>
   )
+
+  function closeReactionMenu(reason: 'escape' | 'tab' | 'outside') {
+    setReactionsOpen(false)
+    if (reason === 'escape') requestAnimationFrame(() => reactionTrigger.current?.focus())
+  }
+
+  function closeActionMenu(reason: 'escape' | 'tab' | 'outside') {
+    setActionsOpen(false)
+    if (reason === 'escape') requestAnimationFrame(() => actionsTrigger.current?.focus())
+  }
+
+  const groupFooter =
+    canReact || hasActions ? (
+      <div className={roomClass('cwr-row cwr-group-message-foot')}>
+        {Array.from(reactions, ([emoji, state]) => (
+          <button
+            key={emoji}
+            type="button"
+            className={roomClass('cwr-msg-reaction')}
+            aria-label={t('rooms.chat.reaction', { emoji })}
+            aria-pressed={state.selected}
+            disabled={room.archived}
+            onClick={() =>
+              void action('react', {
+                message_id: message.message_id,
+                emoji,
+                reaction: state.selected ? 'remove' : 'add',
+              })
+            }
+          >
+            <span aria-hidden="true">{emoji}</span>
+            {state.count > 0 && <span>{state.count}</span>}
+          </button>
+        ))}
+        {canReact && (
+          <IconButton
+            ref={reactionTrigger}
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={roomClass('cwr-msg-action-trigger')}
+            aria-label={t('rooms.chat.addReaction')}
+            title={t('rooms.chat.addReaction')}
+            aria-haspopup="menu"
+            aria-expanded={reactionsOpen}
+            aria-controls={reactionsOpen ? reactionMenuId : undefined}
+            onClick={() => {
+              setActionsOpen(false)
+              setReactionsOpen((open) => !open)
+            }}
+          >
+            <Emoji />
+          </IconButton>
+        )}
+        {hasActions && (
+          <IconButton
+            ref={actionsTrigger}
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={roomClass('cwr-msg-action-trigger')}
+            aria-label={t('rooms.chat.messageActions')}
+            title={t('rooms.chat.messageActions')}
+            aria-haspopup="menu"
+            aria-expanded={actionsOpen}
+            aria-controls={actionsOpen ? actionMenuId : undefined}
+            onClick={() => {
+              setReactionsOpen(false)
+              setActionsOpen((open) => !open)
+            }}
+          >
+            <More />
+          </IconButton>
+        )}
+        {reactionsOpen && (
+          <Menu
+            id={reactionMenuId}
+            className={roomClass('cwr-msg-menu')}
+            container={portal ?? undefined}
+            anchor={portal ? reactionTrigger.current : undefined}
+            maxHeight={280}
+            aria-label={t('rooms.chat.reactions')}
+            onDismiss={closeReactionMenu}
+          >
+            <MenuGroup
+              className={roomClass('cwr-msg-reaction-options')}
+              aria-label={t('rooms.chat.reactions')}
+            >
+              {REACTIONS.map((emoji) => {
+                const state = reactions.get(emoji)
+                const selected = state?.selected ?? false
+                return (
+                  <MenuRow
+                    key={emoji}
+                    className={roomClass('cwr-msg-reaction-option')}
+                    aria-label={t(selected ? 'rooms.chat.removeReaction' : 'rooms.chat.reaction', {
+                      emoji,
+                    })}
+                    data-selected={selected || undefined}
+                    onClick={() => {
+                      setReactionsOpen(false)
+                      requestAnimationFrame(() => reactionTrigger.current?.focus())
+                      void action('react', {
+                        message_id: message.message_id,
+                        emoji,
+                        reaction: selected ? 'remove' : 'add',
+                      })
+                    }}
+                  >
+                    <span aria-hidden="true">{emoji}</span>
+                    {state && state.count > 0 && <span aria-hidden="true">{state.count}</span>}
+                  </MenuRow>
+                )
+              })}
+            </MenuGroup>
+          </Menu>
+        )}
+        {actionsOpen && (
+          <Menu
+            id={actionMenuId}
+            className={roomClass('cwr-msg-menu')}
+            container={portal ?? undefined}
+            anchor={portal ? actionsTrigger.current : undefined}
+            maxHeight={280}
+            aria-label={t('rooms.chat.messageActions')}
+            onDismiss={closeActionMenu}
+          >
+            {onThread && (
+              <MenuRow
+                className={roomClass('cwi-menu-action')}
+                disabled={threadDisabled}
+                onClick={() => {
+                  setActionsOpen(false)
+                  onThread()
+                }}
+              >
+                <MessageActionLabel icon={<Bubble />}>
+                  {replies ? t('rooms.chat.replies', { count: replies }) : t('rooms.chat.reply')}
+                </MessageActionLabel>
+              </MenuRow>
+            )}
+            {quote && (
+              <MenuRow
+                className={roomClass('cwi-menu-action')}
+                onClick={() => {
+                  setActionsOpen(false)
+                  quote()
+                }}
+              >
+                <MessageActionLabel icon={<Comment />}>{t('rooms.chat.quote')}</MessageActionLabel>
+              </MenuRow>
+            )}
+            {canEdit && (
+              <MenuRow
+                className={roomClass('cwi-menu-action')}
+                onClick={() => {
+                  setActionsOpen(false)
+                  setEdit(message.content)
+                  setEditing(true)
+                }}
+              >
+                <MessageActionLabel icon={<Pencil />}>{t('rooms.chat.edit')}</MessageActionLabel>
+              </MenuRow>
+            )}
+            {canForward && (
+              <MenuRow
+                className={roomClass('cwi-menu-action')}
+                onClick={() => {
+                  setActionsOpen(false)
+                  setForward(true)
+                }}
+              >
+                <MessageActionLabel icon={<Move />}>{t('rooms.chat.forward')}</MessageActionLabel>
+              </MenuRow>
+            )}
+            {canRecall && (
+              <MenuRow
+                className={roomClass('cwi-menu-action cwr-menu-danger')}
+                onClick={() => {
+                  setActionsOpen(false)
+                  setRecallOpen(true)
+                }}
+              >
+                <MessageActionLabel icon={<Trash />}>{t('rooms.chat.recall')}</MessageActionLabel>
+              </MenuRow>
+            )}
+          </Menu>
+        )}
+      </div>
+    ) : null
   const body = (
     <>
       <div className={roomClass(group ? 'cwr-row cwr-group-byline' : 'cwr-row')}>
@@ -795,6 +1038,8 @@ function Message({
           name={author(message)}
           onOpen={() => props.onProfile({ messageId: message.message_id })}
           t={t}
+          showInitial={!group}
+          variant="plain"
         />
         {author(message) !== authorId(message) && (
           <small className={roomClass('cwim-muted')}>
@@ -842,6 +1087,7 @@ function Message({
             >
               <Label title={t('rooms.chat.message')}>
                 <Textarea
+                  ref={editBox}
                   dir="auto"
                   rows={3}
                   value={edit}
@@ -876,6 +1122,7 @@ function Message({
               copiedLabel={t('rooms.chat.copied')}
               copyCodeLabel={t('rooms.chat.copyCode')}
               copiedCodeLabel={t('rooms.chat.copied')}
+              footer={group ? groupFooter : undefined}
             />
           )}
           {!!attachments.length &&
@@ -890,68 +1137,24 @@ function Message({
                 ))}
               </AttachmentStrip>
             ))}
-          {group ? (
-            <>
-              <div className={roomClass('cwr-row cwr-group-message-meta')}>
-                {onThread && Boolean(replies) && (
-                  <Button
-                    type="button"
-                    className={roomClass('cwr-msg-thread-link')}
-                    onClick={onThread}
-                  >
-                    <Bubble />
-                    {t('rooms.chat.replies', { count: replies ?? 0 })}
-                  </Button>
-                )}
-                {own && room.read_receipts_enabled && (
-                  <ReadReceipts room={room} message={message} t={t} call={call} icon={<Read />} />
-                )}
-              </div>
-              <div className={roomClass('cwr-row cwr-group-message-foot')}>
-                {REACTIONS.map((emoji) => {
-                  const selected = message.reactions.some(
-                    (reaction) => reaction.emoji === emoji && reaction.member_id === ownId,
-                  )
-                  const count = message.reactions.filter(
-                    (reaction) => reaction.emoji === emoji,
-                  ).length
-                  if (!count && !selected) return null
-                  return (
-                    <button
-                      key={emoji}
-                      type="button"
-                      className={roomClass('cwr-msg-reaction')}
-                      aria-label={t('rooms.chat.reaction', { emoji })}
-                      aria-pressed={selected}
-                      disabled={room.archived}
-                      onClick={() =>
-                        void action('react', {
-                          message_id: message.message_id,
-                          emoji,
-                          reaction: selected ? 'remove' : 'add',
-                        })
-                      }
-                    >
-                      <span aria-hidden="true">{emoji}</span>
-                      {count > 0 && <span>{count}</span>}
-                    </button>
-                  )
-                })}
-                <details className={roomClass('cwr-group-message-menu')}>
-                  <summary
-                    className={roomClass('cwr-msg-react-add')}
-                    aria-label={t('rooms.chat.messageActions')}
-                    title={t('rooms.chat.messageActions')}
-                  >
-                    <Emoji />
-                  </summary>
-                  {controls}
-                </details>
-              </div>
-            </>
-          ) : (
-            controls
+          {group && ((onThread && Boolean(replies)) || (own && room.read_receipts_enabled)) && (
+            <div className={roomClass('cwr-row cwr-group-message-meta')}>
+              {onThread && Boolean(replies) && (
+                <Button
+                  type="button"
+                  className={roomClass('cwr-msg-thread-link')}
+                  onClick={onThread}
+                >
+                  <Bubble />
+                  {t('rooms.chat.replies', { count: replies ?? 0 })}
+                </Button>
+              )}
+              {own && room.read_receipts_enabled && (
+                <ReadReceipts room={room} message={message} t={t} call={call} icon={<Read />} />
+              )}
+            </div>
           )}
+          {!group && controls}
           {forward && (
             <form
               className={roomClass('cwr-stack')}
@@ -995,6 +1198,7 @@ function Message({
               <Label title={t('rooms.chat.forwardTo')}>
                 <Select
                   required
+                  triggerRef={forwardSelect}
                   value={destination}
                   onChange={(nextValue) => setDestination(nextValue)}
                   options={[
@@ -1028,7 +1232,39 @@ function Message({
     >
       {group && <Avatar name={author(message)} id={authorId(message)} size={40} />}
       {group ? <div className={roomClass('cwr-msg-body')}>{body}</div> : body}
+      {recallOpen && (
+        <ConfirmDialog
+          title={t('rooms.chat.recallConfirm')}
+          confirmLabel={t('rooms.chat.recall')}
+          cancelLabel={t('rooms.cancel')}
+          busy={recallBusy}
+          onDismiss={() => {
+            setRecallOpen(false)
+            requestAnimationFrame(() => actionsTrigger.current?.focus())
+          }}
+          onConfirm={() => {
+            if (recallBusy) return
+            setRecallBusy(true)
+            void action('recall_message', { message_id: message.message_id }).finally(() => {
+              setRecallBusy(false)
+              setRecallOpen(false)
+              requestAnimationFrame(() => actionsTrigger.current?.focus())
+            })
+          }}
+        />
+      )}
     </li>
+  )
+}
+
+function MessageActionLabel({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <span className={roomClass('cwi-menu-icon')} aria-hidden="true">
+        {icon}
+      </span>
+      <span>{children}</span>
+    </>
   )
 }
 

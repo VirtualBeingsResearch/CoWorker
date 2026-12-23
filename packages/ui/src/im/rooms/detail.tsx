@@ -191,6 +191,7 @@ export function RoomDetail(props: DetailProps) {
   const announcement = useRef<HTMLElement>(null)
   const [profileSource, setProfileSource] = useState<ProfileSource>()
   const op = useOperation(t)
+  const messageOp = useOperation(t, { successFeedback: false })
   const sync = useOperation(t)
   const ownId = `${localActor.actorId}@${localActor.nodeId}`
   const profile =
@@ -250,16 +251,24 @@ export function RoomDetail(props: DetailProps) {
     room.host_node_id === localActor.nodeId
       ? t('rooms.local')
       : peers.find((peer) => peer.nodeId === room.host_node_id)?.name || room.host_node_id
-  async function action(name: string, params: Record<string, unknown> = {}) {
-    return op.run(async (signal) => {
-      const result = await call<RoomOutcome>(
-        'roomAction',
-        { ...target, action: name, params },
-        signal,
-      )
-      if (!signal.aborted) reload()
-      return result
-    })
+  async function requestRoomAction(
+    name: string,
+    params: Record<string, unknown>,
+    signal: AbortSignal,
+  ) {
+    const result = await call<RoomOutcome>(
+      'roomAction',
+      { ...target, action: name, params },
+      signal,
+    )
+    if (!signal.aborted) reload()
+    return result
+  }
+  function action(name: string, params: Record<string, unknown> = {}) {
+    return op.run((signal) => requestRoomAction(name, params, signal))
+  }
+  function messageAction(name: string, params: Record<string, unknown> = {}) {
+    return messageOp.run((signal) => requestRoomAction(name, params, signal))
   }
   const menu: { pane: Pane; label: string }[] = [
     {
@@ -525,6 +534,7 @@ export function RoomDetail(props: DetailProps) {
       </header>
       <Feedback text={op.pending ? t('rooms.working') : op.feedback} />
       <Feedback text={sync.feedback} />
+      <Feedback text={messageOp.feedback} />
       {room.kind === 'space' ? (
         activePane === 'main' && (
           <SpaceOverview
@@ -541,7 +551,8 @@ export function RoomDetail(props: DetailProps) {
         >
           <Chat
             {...props}
-            {...{ ownId, action }}
+            {...{ ownId }}
+            action={messageAction}
             searchOpen={compactChat ? searchOpen : undefined}
             onSearchOpenChange={compactChat ? setSearchOpen : undefined}
             onSearchDismiss={compactChat ? () => searchButton.current?.focus() : undefined}
