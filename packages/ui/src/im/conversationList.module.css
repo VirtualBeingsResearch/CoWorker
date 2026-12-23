@@ -74,11 +74,6 @@
     line-height: 11px;
     font-variant-numeric: tabular-nums;
   }
-  .cwi-inbox-list {
-    margin-block-start: auto;
-    margin-block-end: 6px;
-    padding-block-start: 8px;
-  }
   .cwi-list-footer {
     flex: none;
     border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);

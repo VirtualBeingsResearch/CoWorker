@@ -237,11 +237,19 @@ it.skipIf(!ready)(
         Math.abs(searchBox.y + searchBox.height / 2 - (refreshBox.y + refreshBox.height / 2)),
       ).toBeLessThanOrEqual(1)
       expect(refreshBox.x).toBeGreaterThanOrEqual(searchBox.x + searchBox.width)
-      const inbox = directory.locator('button[data-kind="inbox"]')
+      const footer = directory.locator('footer')
+      const createRoom = footer.getByRole('button', { name: 'rooms.create' })
+      const pairing = footer.getByRole('button', { name: 'conversations.nodes' })
+      const inbox = footer.locator('button[data-kind="inbox"]')
+      const createBox = (await createRoom.boundingBox())!
+      const pairingBox = (await pairing.boundingBox())!
       const inboxBox = (await inbox.boundingBox())!
-      const footerBox = (await directory.locator('footer').boundingBox())!
+      expect(createBox.y + createBox.height).toBeLessThanOrEqual(pairingBox.y)
+      expect(pairingBox.y + pairingBox.height).toBeLessThanOrEqual(inboxBox.y)
       expect(inboxBox.y).toBeGreaterThan(searchBox.y + searchBox.height + 100)
-      expect(footerBox.y - (inboxBox.y + inboxBox.height)).toBeLessThan(16)
+      expect(bounds[0]!.y + bounds[0]!.height - (inboxBox.y + inboxBox.height)).toBeLessThanOrEqual(
+        20,
+      )
       const welcome = detail.getByRole('region', { name: 'conversations.select' })
       await welcome.waitFor()
       expect(await welcome.getByRole('heading', { name: 'conversations.select' }).isVisible()).toBe(

@@ -168,17 +168,25 @@ export function ConversationList({
   }, [locale])
   const today = new Date().toDateString()
   function renderFeatureRow(entry: SecondaryPane, icon: ReactNode) {
+    const count = entry === 'inbox' ? inboxCount : 0
     return (
       <button
         type="button"
         className={roomClass('cwi-feature-row')}
+        data-kind={entry === 'inbox' ? 'inbox' : undefined}
         aria-current={pane === entry ? 'page' : undefined}
+        aria-label={count > 0 ? t('rooms.inboxCount', { count }) : undefined}
         onClick={() => setPane(entry)}
       >
         <span className={roomClass('cwi-feature-icon')} aria-hidden="true">
           {icon}
         </span>
         <span className={roomClass('cwi-feature-label')}>{t(paneLabels[entry])}</span>
+        {count > 0 && (
+          <span className={roomClass('cwi-count-badge')} aria-hidden="true">
+            {count}
+          </span>
+        )}
       </button>
     )
   }
@@ -471,34 +479,6 @@ export function ConversationList({
             )}
           </div>
         )}
-        <ul className={roomClass('cwi-list cwi-inbox-list')}>
-          <li>
-            <button
-              type="button"
-              className={roomClass('cwi-row-button')}
-              data-kind="inbox"
-              aria-current={pane === 'inbox' ? 'page' : undefined}
-              onClick={() => setPane('inbox')}
-            >
-              <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
-                <Inbox />
-              </span>
-              <span className={roomClass('cwi-row-body')}>
-                <span className={roomClass('cwi-row-title')}>
-                  <bdi className={roomClass('cwi-ellipsize')}>{t('rooms.inbox')}</bdi>
-                  {inboxCount > 0 && (
-                    <span
-                      className={roomClass('cwi-count-badge')}
-                      aria-label={t('rooms.inboxCount', { count: inboxCount })}
-                    >
-                      {inboxCount}
-                    </span>
-                  )}
-                </span>
-              </span>
-            </button>
-          </li>
-        </ul>
       </nav>
       <footer className={roomClass('cwi-list-footer')}>
         <nav className={roomClass('cwi-feature-rows')} aria-label={t('settings.tools')}>
@@ -516,8 +496,9 @@ export function ConversationList({
               <span className={roomClass('cwi-feature-label')}>{t('nav.space')}</span>
             </button>
           )}
-          {renderFeatureRow('pairing', <Shield />)}
           {renderFeatureRow('create', <Plus />)}
+          {renderFeatureRow('pairing', <Shield />)}
+          {renderFeatureRow('inbox', <Inbox />)}
         </nav>
       </footer>
     </MasterDetailPane>
