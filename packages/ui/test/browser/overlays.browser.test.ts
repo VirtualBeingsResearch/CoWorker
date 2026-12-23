@@ -85,6 +85,12 @@ it.skipIf(!chromiumReady)(
       await page.keyboard.press('Tab')
       const tip = dialog.getByRole('tooltip', { name: 'More actions' })
       await tip.waitFor()
+      expect(
+        await tip.evaluate((node: Element) => {
+          const style = getComputedStyle(node)
+          return { background: style.backgroundColor, color: style.color }
+        }),
+      ).toEqual({ background: 'rgb(44, 44, 46)', color: 'rgb(255, 255, 255)' })
       expect(await menu.getAttribute('aria-describedby')).toBe(await tip.getAttribute('id'))
       const scroll = dialog.locator('[data-test="menu-scroll"]')
       await scroll.evaluate((element: HTMLElement) => {

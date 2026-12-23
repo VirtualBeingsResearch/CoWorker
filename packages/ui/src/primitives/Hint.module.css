@@ -3,21 +3,31 @@
   position: fixed;
   z-index: 70;
   box-sizing: border-box;
-  max-inline-size: min(320px, calc(100vw - 16px));
-  padding: 6px 9px;
   overflow: auto;
   overflow-wrap: anywhere;
   border: 0;
-  border-radius: var(--cw-radius-sm);
   corner-shape: var(--cw-corner-shape);
+}
+
+.tooltip {
+  max-inline-size: min(50vw, calc(100vw - 24px));
+  padding: 3px 7px;
+  border-radius: var(--cw-radius-sm);
+  background: var(--cw-alias-tooltip-bg);
+  color: var(--cw-alias-tooltip-label);
+  font-size: var(--cw-text-sm);
+  line-height: 20px;
+  white-space: pre-line;
+}
+
+.card {
+  max-inline-size: min(320px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--cw-radius-md);
   background: var(--cw-alias-overlay);
   box-shadow: var(--cw-elevation-overlay);
   color: var(--cw-alias-text);
   font-size: var(--cw-text-sm);
   line-height: 1.45;
-}
-
-.card {
-  padding: 10px 12px;
-  border-radius: var(--cw-radius-md);
 }
