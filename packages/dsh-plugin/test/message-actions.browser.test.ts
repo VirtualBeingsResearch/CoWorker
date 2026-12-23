@@ -36,11 +36,11 @@ afterAll(async () => {
   await browser?.close()
 })
 
-async function fixture() {
+async function fixture(mode?: string) {
   const page = await browser.newPage({ viewport: { width: 840, height: 720 } })
   page.setDefaultTimeout(5_000)
   await page.setContent(
-    '<style>html, body { height: 100%; margin: 0; }</style><main id="fixture"></main>',
+    `<style>html, body { height: 100%; margin: 0; }</style><main id="fixture"${mode ? ` data-mode="${mode}"` : ''}></main>`,
   )
   await page.addStyleTag({ content: css })
   await page.addScriptTag({ content: code })
@@ -140,6 +140,74 @@ it.skipIf(!ready)(
       await expect.poll(() => otherMenu.getByRole('menuitem').count()).toBe(3)
       expect(await otherMenu.getByRole('menuitem', { name: 'Edit' }).count()).toBe(0)
       expect(await otherMenu.getByRole('menuitem', { name: 'Recall' }).count()).toBe(0)
+    } finally {
+      await page.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'uses labeled switches for room policies and submits only changed values',
+  async () => {
+    const page = await fixture('policies')
+    try {
+      const switches = page.getByRole('switch')
+      await expect.poll(() => switches.count()).toBe(5)
+      expect(await page.getByRole('checkbox').count()).toBe(0)
+      const visible = page.getByRole('switch', { name: 'Show the full member list' })
+      const dm = page.getByRole('switch', { name: 'Allow private messages between members' })
+      const comments = page.getByRole('switch', { name: 'Allow thread replies' })
+      for (const name of [
+        'Show the full member list',
+        'Allow private messages between members',
+        'Enable read receipts',
+        'Allow thread replies',
+        'Allow peer multi-hop forwarding',
+      ]) {
+        expect(await page.getByRole('switch', { name, exact: true }).count()).toBe(1)
+      }
+      expect(await visible.isChecked()).toBe(true)
+      expect(await dm.isChecked()).toBe(false)
+      expect(await comments.isChecked()).toBe(true)
+
+      const layout = await visible.evaluate((node: Element) => {
+        const label = node.closest('[data-cw-switch]')!
+        const track = label.querySelector('[aria-hidden="true"]')!
+        const text = label.lastElementChild!
+        const labelRect = label.getBoundingClientRect()
+        const trackRect = track.getBoundingClientRect()
+        const textRect = text.getBoundingClientRect()
+        return {
+          labelRight: labelRect.right,
+          trackLeft: trackRect.left,
+          trackRight: trackRect.right,
+          textRight: textRect.right,
+          width: trackRect.width,
+          height: trackRect.height,
+        }
+      })
+      expect(layout.trackLeft).toBeGreaterThan(layout.textRight)
+      expect(Math.abs(layout.trackRight - layout.labelRight)).toBeLessThanOrEqual(1)
+      expect(layout.width).toBe(36)
+      expect(layout.height).toBe(20)
+
+      await page.getByText('Allow private messages between members', { exact: true }).click()
+      expect(await dm.isChecked()).toBe(true)
+      await comments.focus()
+      await page.keyboard.press('Space')
+      expect(await comments.isChecked()).toBe(false)
+
+      const form = comments.locator('xpath=ancestor::form')
+      await form.getByRole('button', { name: 'Save', exact: true }).click()
+      const lastAction = page.getByLabel('Last action')
+      await expect.poll(() => lastAction.textContent()).toContain('room.settings')
+      expect(JSON.parse((await lastAction.textContent())!)).toEqual({
+        name: 'room.settings',
+        params: { allow_member_dm: true, allow_comments: false },
+      })
+      expect(await dm.isChecked()).toBe(true)
+      expect(await comments.isChecked()).toBe(false)
     } finally {
       await page.close()
     }

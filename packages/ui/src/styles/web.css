@@ -19,6 +19,7 @@
   --cw-palette-on-accent: #000;
   --cw-palette-action-fill: #0f1115;
   --cw-palette-action-text: #fff;
+  --cw-palette-switch-thumb: #fff;
   --cw-palette-danger: #a52e41;
   --cw-palette-success: #296233;
   --cw-palette-warning: #78580d;
@@ -59,6 +60,8 @@
   --cw-alias-action-fill: var(--cw-palette-action-fill);
   --cw-alias-action-text: var(--cw-palette-action-text);
   --cw-alias-action-hover: color-mix(in srgb, var(--cw-alias-action-fill) 88%, var(--cw-alias-action-text));
+  --cw-alias-switch-track: var(--cw-palette-border);
+  --cw-alias-switch-thumb: var(--cw-palette-switch-thumb);
   --cw-alias-peach: var(--cw-palette-peach);
   --cw-alias-lavender: var(--cw-palette-lavender);
   --cw-alias-sky: var(--cw-palette-sky);
@@ -107,6 +110,7 @@
   color-scheme: dark;
   --cw-palette-action-fill: #f9fafb;
   --cw-palette-action-text: #151517;
+  --cw-palette-switch-thumb: #adb2b8;
   --cw-palette-bg: #151517;
   --cw-palette-side: #1a1b1e;
   --cw-palette-panel: #232324;

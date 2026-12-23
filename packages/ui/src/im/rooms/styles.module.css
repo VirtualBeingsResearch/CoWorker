@@ -191,6 +191,18 @@
     gap: 6px;
     align-items: baseline;
   }
+  .cwr-switch[data-cw-switch] {
+    display: flex;
+    inline-size: 100%;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .cwr-switch[data-cw-switch] > span:last-child {
+    order: -1;
+    flex: 1;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
   .cwr details summary {
     cursor: pointer;
     width: fit-content;

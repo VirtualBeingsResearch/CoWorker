@@ -49,6 +49,8 @@
   --cw-alias-action-fill: var(--dsw-alias-button-primary-fill, Highlight);
   --cw-alias-action-text: var(--cw-alias-on-accent);
   --cw-alias-action-hover: var(--dsw-alias-button-primary-hover, var(--cw-alias-action-fill));
+  --cw-alias-switch-track: var(--dsw-alias-border-l3, var(--cw-alias-border));
+  --cw-alias-switch-thumb: var(--dsw-alias-switch-thumb, var(--cw-alias-on-accent));
   /* Accent follows the host's interactive blue (state-business-primary): the
      host's brand-primary is its monochrome primary-button fill, which
      --cw-alias-action-fill already carries. Web and DSH then agree that accent

@@ -1,10 +1,18 @@
 import { roomClass } from './classes.js'
-import { Button, DisclosureRow, Input, JsonTree, Select, Textarea } from '../../primitives/index.js'
+import {
+  Button,
+  DisclosureRow,
+  Input,
+  JsonTree,
+  Select,
+  Switch,
+  Textarea,
+} from '../../primitives/index.js'
 import { useState } from 'react'
 import { Board } from './board.js'
 import { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from './confirmKeys.js'
 import { ChildSpaceBinding } from './spaceManagement.js'
-import { Check, Confirm, Label, RoomSection } from './ui.js'
+import { Confirm, Label, RoomSection } from './ui.js'
 import { succeeded, type RoomAction, type RoomTranslate, type RoomView } from './types.js'
 
 export { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from './confirmKeys.js'
@@ -229,12 +237,14 @@ function Policies({ room, t, action }: SettingsProps) {
       {booleans
         .filter(([key]) => !space || key === 'members_visible' || key === 'allow_multi_hop')
         .map(([key, label]) => (
-          <Check
+          <Switch
             key={key}
-            label={t(`rooms.settings.${label}`)}
+            className={roomClass('cwr-switch')}
             checked={form[key] ?? room[key]}
-            change={(value) => change(key, value)}
-          />
+            onChange={(event) => change(key, event.currentTarget.checked)}
+          >
+            {t(`rooms.settings.${label}`)}
+          </Switch>
         ))}
       <Label title={t('rooms.settings.invitePolicy')}>
         <Select

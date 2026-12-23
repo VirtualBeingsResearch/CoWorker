@@ -4,12 +4,14 @@ import { PortalProvider } from '@coworker/ui/portal'
 import '@coworker/ui/theme/dsh-host.css'
 import {
   RoomDetail,
+  RoomSettings,
   conversationLayoutScope,
   conversationListScope,
   hostScope,
   roomClass,
   roomsScope,
   type RoomCall,
+  type RoomAction,
   type RoomMessage,
   type RoomOutcome,
   type RoomTranslate,
@@ -189,4 +191,50 @@ function Fixture() {
   )
 }
 
-createRoot(document.querySelector('#fixture')!).render(<Fixture />)
+function PolicyFixture() {
+  const [portal, setPortal] = useState<HTMLDivElement | null>(null)
+  const [room, setRoom] = useState(
+    () =>
+      ({
+        ...roomTemplate,
+        role: 'owner',
+        allow_member_dm: false,
+        allow_comments: true,
+        allow_multi_hop: true,
+        slow_mode_seconds: 0,
+        max_attachment_bytes: 0,
+        announcement_version: 0,
+        extensions: {},
+      }) as unknown as RoomView,
+  )
+  const [alias, setAlias] = useState('')
+  const [lastAction, setLastAction] = useState('')
+  const action: RoomAction = async (name, params = {}) => {
+    setLastAction(JSON.stringify({ name, params }))
+    setRoom((current) => ({ ...current, ...params }) as RoomView)
+    return { status: 'accepted' }
+  }
+  return (
+    <div
+      data-cw-theme="dsh"
+      className={`${hostScope} ${roomsScope} ${conversationLayoutScope} ${conversationListScope}`}
+      style={{ width: 760, boxSizing: 'border-box', padding: 16 }}
+    >
+      <PortalProvider container={portal}>
+        <RoomSettings
+          room={room}
+          action={action}
+          t={t}
+          alias={alias}
+          setAlias={setAlias}
+          rooms={[room]}
+        />
+        <output aria-label="Last action">{lastAction}</output>
+        <div ref={setPortal} className="cw-portal-root" />
+      </PortalProvider>
+    </div>
+  )
+}
+
+const target = document.querySelector<HTMLElement>('#fixture')!
+createRoot(target).render(target.dataset.mode === 'policies' ? <PolicyFixture /> : <Fixture />)
