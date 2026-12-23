@@ -141,7 +141,7 @@ export function ConversationList({
     },
     mute(row, value) {
       actions.mute(row, value)
-      setFeedback(t(value ? 'conversations.muted' : 'conversations.unmute'))
+      setFeedback(t(value ? 'conversations.muted' : 'conversations.unmuted'))
     },
     read(row) {
       actions.read(row)
@@ -335,9 +335,9 @@ export function ConversationList({
                   {(time.toDateString() === today ? format.time : format.date).format(time)}
                 </time>
               )}
-              {row.unread && (
+              {row.unread && !row.muted && (
                 <span
-                  className={roomClass(row.muted ? 'cwi-dot cwi-dot-muted' : 'cwi-dot')}
+                  className={roomClass('cwi-dot')}
                   role="img"
                   aria-label={t('conversations.unread')}
                   title={t('conversations.unread')}

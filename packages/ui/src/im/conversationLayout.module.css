@@ -181,9 +181,6 @@
   .cwi-alias-popover p {
     margin: 0;
   }
-  .cwi-dot.cwi-dot-muted {
-    background: var(--cw-alias-muted);
-  }
   .cwi-notice-mark {
     color: var(--cw-alias-status-warning);
     font-weight: 500;

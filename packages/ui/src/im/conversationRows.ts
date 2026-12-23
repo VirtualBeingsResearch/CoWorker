@@ -20,6 +20,16 @@ function isChatHidden(
   )
 }
 
+/** A room-private chat only raises an unread reminder while its own reminders are on. */
+export function hasUnreadRoomDmReminder(
+  localRead: LocalRead,
+  preferences: ConversationPreferences | undefined,
+  message: RoomDmMessage,
+) {
+  const key = roomDmKey(message)
+  return !preferences?.get(key)?.muted && hasUnreadDm(localRead, key, message)
+}
+
 function dmPreview(
   message: HumanImMessage | undefined,
   draft: string | undefined,

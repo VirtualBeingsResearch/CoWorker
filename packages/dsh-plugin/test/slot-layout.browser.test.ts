@@ -332,7 +332,7 @@ it.skipIf(!ready)(
 )
 
 it.skipIf(!ready)(
-  'deletes a private chat from the full panel and shows it again after a new message',
+  'deletes a private chat from the full panel, restores it after new activity, and toggles unread reminders',
   async () => {
     const { host, artifact } = await compileSlots()
     const browser = await chromium.launch({ executablePath: chromium.executablePath() })
@@ -403,6 +403,16 @@ it.skipIf(!ready)(
       await directory.getByRole('button', { name: 'refresh' }).click()
       const revived = directory.locator('button[data-kind]').filter({ hasText: 'New after delete' })
       await revived.waitFor()
+      const unreadBadge = revived.getByRole('img', { name: 'conversations.unread' })
+      await unreadBadge.waitFor()
+      await directory.getByRole('button', { name: 'conversations.moreFor' }).first().click()
+      await page.getByRole('menuitem', { name: 'conversations.mute' }).click()
+      await expect.poll(() => unreadBadge.count()).toBe(0)
+      await directory.getByText('conversations.muted', { exact: true }).waitFor()
+      await directory.getByRole('button', { name: 'conversations.moreFor' }).first().click()
+      await page.getByRole('menuitem', { name: 'conversations.unmute' }).click()
+      await unreadBadge.waitFor()
+      await directory.getByText('conversations.unmuted', { exact: true }).waitFor()
       await revived.click()
       await detail.getByRole('heading', { name: 'Fixture peer' }).waitFor()
     } finally {

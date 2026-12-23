@@ -18,7 +18,11 @@ import {
   isComposerDocumentEmpty,
   type ComposerDocument,
 } from '../patterns/composerDocument.js'
-import { conversationRows, resolveConversation } from './conversationRows.js'
+import {
+  conversationRows,
+  hasUnreadRoomDmReminder,
+  resolveConversation,
+} from './conversationRows.js'
 import {
   dmKey,
   isRoomConversation,
@@ -60,7 +64,6 @@ import { loadPluginDrafts, savePluginDrafts } from './drafts.js'
 import { useRoomAliases } from './useRoomAliases.js'
 import { useConversationPreferences } from './useConversationPreferences.js'
 import { useLocalRead } from './useLocalRead.js'
-import { hasUnreadDm } from './localRead.js'
 import { answeredRoom, askedRoom, subscribeToRoom } from './roomRequest.js'
 
 const WORKSPACE_POLL_MS = 5_000
@@ -375,15 +378,15 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   const privateChatUnavailable =
     !directory.loading && removedPrivateChat && !validRoomDm(removedPrivateChat)
   const hasUnreadPrivateChat = (message: RoomDmMessage) =>
-    hasUnreadDm(localRead, roomDmKey(message), message)
+    hasUnreadRoomDmReminder(localRead, preferences, message)
   const unreadPrivateRooms = useMemo(() => {
     const unread = new Set<string>()
     for (const [key, threads] of roomDms.threads) {
-      if (threads.some((message) => hasUnreadDm(localRead, roomDmKey(message), message)))
+      if (threads.some((message) => hasUnreadRoomDmReminder(localRead, preferences, message)))
         unread.add(key)
     }
     return unread
-  }, [roomDms.threads, localRead])
+  }, [roomDms.threads, localRead, preferences])
   useEffect(() => {
     if (roomDms.inbound.length) receiveRoomDmPreviews(roomDms.inbound)
   }, [roomDms.inbound, receiveRoomDmPreviews])

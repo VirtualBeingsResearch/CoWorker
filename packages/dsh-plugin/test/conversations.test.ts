@@ -20,6 +20,8 @@ import {
   decodeLocalRead,
   DM_HISTORY_LIMIT,
   encodeLocalRead,
+  hasUnreadDm,
+  hasUnreadRoomDmReminder,
   markLocalRead,
   noteIncomingDm,
   pruneDmHistory,
@@ -223,7 +225,7 @@ describe('unified conversation list', () => {
     expect(project().find((row) => row.key === direct)?.title).toBe('Lin')
   })
 
-  it('sorts pinned conversations first by activity and keeps muted rows unread for the UI', () => {
+  it('sorts pinned conversations first by activity and keeps unread state while muted', () => {
     const pinnedRoom = roomKey('latest/shared-id')
     const pinnedDirect = dmKey(peer.nodeId, 'Lin')
     const freshDirect = dmKey(peer.nodeId, 'Qian')
@@ -464,6 +466,28 @@ describe('unified conversation list', () => {
     expect(resolveConversation(list, selected)?.key).toBe(selected)
     expect(isRoomConversation(resolveConversation(list, selected)!)).toBe(true)
     expect(resolveConversation(rows([other]), selected)).toBeUndefined()
+  })
+})
+
+describe('unread reminders', () => {
+  it('suppresses a muted room private chat reminder while keeping the unread state', () => {
+    const key = roomDmKey(scopedRecipient)
+    const otherScope = { ...scopedRecipient, actorId: 'Qian' }
+    const otherPreview: RoomDmMessage = {
+      ...roomDmPreview,
+      actorId: otherScope.actorId,
+      id: 'other-incoming',
+    }
+    let read = noteIncomingDm(new Map(), key, roomDmPreview)
+    read = noteIncomingDm(read, roomDmKey(otherScope), otherPreview)
+    expect(hasUnreadRoomDmReminder(read, undefined, roomDmPreview)).toBe(true)
+    const muted = new Map([[key, { pinned: false, muted: true }]])
+    expect(hasUnreadRoomDmReminder(read, muted, roomDmPreview)).toBe(false)
+    expect(hasUnreadRoomDmReminder(read, muted, otherPreview)).toBe(true)
+    expect(hasUnreadDm(read, key, roomDmPreview)).toBe(true)
+    expect(
+      hasUnreadRoomDmReminder(markLocalRead(read, key, roomDmPreview.id), undefined, roomDmPreview),
+    ).toBe(false)
   })
 })
 
