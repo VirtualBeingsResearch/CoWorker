@@ -55,6 +55,12 @@ export abstract class RoomServiceMembership extends RoomServiceSpaceGrants {
     for (const e of await s.entries<StoredSpaceState<RoomView>>(VIEW)) {
       const key = e.key.slice(VIEW.length)
       const { pending_space_access_notices, ...view } = e.value
+      // Older builds stored a self-addressed projection when syncing a locally
+      // hosted room. Drop it so the room is listed once and is not polled as remote.
+      if (view.host_node_id === this.node) {
+        await s.delete(e.key)
+        continue
+      }
       if (view.room_state_version > (this.removed.get(key) ?? 0)) this.views.set(key, view)
       await this.stageSpaceAccessNotices(e.key, view, pending_space_access_notices)
     }

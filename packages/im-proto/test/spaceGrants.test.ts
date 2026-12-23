@@ -1236,3 +1236,76 @@ describe('Space deletion lifecycle', () => {
     expect(f.alice.rooms.peek('plain', f.hostId, ACTOR)).toBeUndefined()
   })
 })
+
+describe('locally hosted room synchronization', () => {
+  it('lists a locally hosted Space once after syncing it with its own host', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    const listed = () => f.host.rooms.list(ACTOR).filter((room) => room.room_id === SPACE)
+    expect(listed()).toHaveLength(1)
+    await expect(f.host.rooms.sync(SPACE, f.hostId, ACTOR, 750)).resolves.toMatchObject({
+      status: 'accepted',
+    })
+    await expect(f.host.rooms.sync(SPACE, f.hostId, ACTOR, 750)).resolves.toMatchObject({
+      status: 'accepted',
+    })
+    expect(listed()).toHaveLength(1)
+    expect(listed()[0]!.host_node_id).toBe(f.hostId)
+    expect(await f.storage.get(f.hostId)!.entries('rooms:v1:view:')).toEqual([])
+  })
+
+  it('drops a legacy self-addressed group view on hydrate and keeps the room listed once', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'group', room_id: 'general', name: 'General', actor: ACTOR })
+    await expect(f.host.rooms.sync('general', f.hostId, ACTOR, 750)).resolves.toMatchObject({
+      status: 'accepted',
+    })
+    const storage = f.storage.get(f.hostId)!
+    const listed = (rooms: RoomService) =>
+      rooms.list(ACTOR).filter((room) => room.room_id === 'general')
+    expect(listed(f.host.rooms)).toHaveLength(1)
+
+    // An older build saved the hosted view under the local host's own view key.
+    // That projection survives a restart unless hydrate removes it.
+    const legacyKey = `rooms:v1:view:${f.hostId}/general/${ACTOR}`
+    await storage.set(legacyKey, f.peek(f.host, 'general'))
+    expect(await storage.get(legacyKey)).toBeDefined()
+
+    const restored = f.connect(f.host.identity)
+    await restored.rooms.hydrate()
+    expect(await storage.get(legacyKey)).toBeUndefined()
+    expect(listed(restored.rooms)).toHaveLength(1)
+    await expect(restored.rooms.syncNextRemote(ACTOR)).resolves.toBeUndefined()
+  })
+
+  it('drops a legacy self-addressed Space view on hydrate and keeps its child rooms', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: SPACE, name: 'Team', actor: ACTOR })
+    expect(
+      await f.action('space.room.create', { room_id: CHILD, kind: 'group', name: 'Planning' }),
+    ).toMatchObject({ status: 'accepted' })
+    await f.host.rooms.create({
+      kind: 'group',
+      room_id: CHILD,
+      name: 'Planning',
+      actor: ACTOR,
+      parent_space: { room_id: SPACE, host_node_id: f.hostId },
+    })
+    await expect(f.host.rooms.sync(SPACE, f.hostId, ACTOR, 750)).resolves.toMatchObject({
+      status: 'accepted',
+    })
+    const storage = f.storage.get(f.hostId)!
+    const legacyKey = `rooms:v1:view:${f.hostId}/${SPACE}/${ACTOR}`
+    await storage.set(legacyKey, f.peek(f.host, SPACE))
+
+    const restored = f.connect(f.host.identity)
+    await restored.rooms.hydrate()
+    expect(await storage.get(legacyKey)).toBeUndefined()
+    const rooms = restored.rooms.list(ACTOR)
+    const spaces = rooms.filter((room) => room.room_id === SPACE)
+    expect(spaces).toHaveLength(1)
+    expect(spaces[0]!.visible_rooms.map((child) => child.room_id)).toEqual([CHILD])
+    expect(rooms.filter((room) => room.room_id === CHILD)).toHaveLength(1)
+    await expect(restored.rooms.syncNextRemote(ACTOR)).resolves.toBeUndefined()
+  })
+})

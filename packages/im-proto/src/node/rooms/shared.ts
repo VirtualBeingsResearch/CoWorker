@@ -309,6 +309,9 @@ export abstract class RoomServiceBase {
   }
 
   protected async saveView(view: RoomView, authoritative = false, notifyAccess = false) {
+    // Locally hosted rooms are read straight from `hosted`; a self-addressed view
+    // would make `list()` return the same room twice.
+    if (view.host_node_id === this.node) return
     const key = viewKey(view.host_node_id, view.room_id, view.actor)
     const accepted = await this.locked(VIEW + key, async () => {
       const previous = this.views.get(key)
@@ -479,6 +482,7 @@ export abstract class RoomServiceBase {
         [...this.views.values()]
           .filter(
             (v) =>
+              v.host_node_id !== this.node &&
               v.actor === actor &&
               (v.space_access_expires_at === undefined || v.space_access_expires_at > this.now()),
           )

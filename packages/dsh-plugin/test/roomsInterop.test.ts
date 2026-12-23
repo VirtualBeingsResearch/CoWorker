@@ -690,3 +690,29 @@ it('applies Space tags from a remote DSH admin and updates access for both selec
   expect(await changes()).toHaveLength(3)
   expect((await changes()).find((item) => item.id === latest.id)?.read).toBe(true)
 }, 15000)
+
+it('keeps a locally hosted Space listed once after syncing it with the local host', async () => {
+  const host = (await localHuman()).runtime
+  const hostId = host.identity().nodeId
+  const roomId = 'local-team'
+  await host.createRoom({ kind: 'space', name: 'Local team', room_id: roomId })
+  await host.roomAction(roomId, hostId, 'space.room.create', {
+    room_id: 'local-general',
+    kind: 'group',
+    name: 'General',
+  })
+  const listed = () => host.listRooms().filter((room) => room.room_id === roomId)
+  expect(listed()).toMatchObject([
+    {
+      room_id: roomId,
+      host_node_id: hostId,
+      kind: 'space',
+      visible_rooms: [expect.objectContaining({ room_id: 'local-general' })],
+    },
+  ])
+  // The "Sync with host" button is offered on the local host's own Space too.
+  await expect(host.syncRoom(roomId, hostId)).resolves.toMatchObject({ status: 'accepted' })
+  await expect(host.syncRoom(roomId, hostId)).resolves.toMatchObject({ status: 'accepted' })
+  expect(listed()).toHaveLength(1)
+  expect(listed()[0]!.visible_rooms.map((child) => child.room_id)).toEqual(['local-general'])
+}, 15000)

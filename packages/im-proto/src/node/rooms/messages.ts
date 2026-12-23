@@ -93,6 +93,7 @@ export class RoomService extends RoomServiceAttachments {
     const now = this.now()
     const entries = [...this.views.entries()].filter(
       ([, view]) =>
+        view.host_node_id !== this.node &&
         view.actor === actor &&
         (view.space_access_expires_at === undefined || view.space_access_expires_at > now),
     )
