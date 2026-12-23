@@ -10,7 +10,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Members, Pin, Search, Topic } from '../../icons/index.js'
 import { ConversationAvatar } from '../conversationList.js'
 import type { RoomShortcut } from '../conversationActions.js'
-import type { RoomDrafts } from '../model.js'
+import { roomKey, type RoomDrafts } from '../model.js'
 import { Chat } from './chat.js'
 import { EvictionNotice, useRetirementCountdown } from './eviction.js'
 import { Invitation } from './inbox.js'
@@ -52,20 +52,37 @@ export function CreateRoom({
   reload,
   done,
   newRoomId,
+  initialKind,
+  parentSpace,
 }: RoomsPanelProps & {
-  open: (key: string) => void
+  open: (key: string, created?: { kind: RoomKind; parentSpaceKey?: string }) => void
   reload: () => void
   done: () => void
   newRoomId: () => string
+  initialKind?: RoomKind
+  parentSpace?: RoomView
 }) {
+  const childKinds = KINDS.filter((value) => value !== 'space')
+  const availableKinds: readonly RoomKind[] = parentSpace ? childKinds : KINDS
+  const defaultKind: RoomKind =
+    initialKind && availableKinds.includes(initialKind) ? initialKind : 'group'
   const [name, setName] = useState('')
-  const [kind, setKind] = useState<RoomKind>('group')
+  const [kind, setKind] = useState<RoomKind>(defaultKind)
   const [host, setHost] = useState(localActor.nodeId)
   const hosts = peers.filter((peer) => peer.canHost === true)
-  const hostNodeId = hosts.some((peer) => peer.nodeId === host) ? host : localActor.nodeId
+  const hostNodeId = parentSpace
+    ? parentSpace.host_node_id
+    : hosts.some((peer) => peer.nodeId === host)
+      ? host
+      : localActor.nodeId
   const op = useOperation(t)
+  const sectionTitle = parentSpace
+    ? t('rooms.space.createChild')
+    : defaultKind === 'space'
+      ? t('conversations.createSpace')
+      : t('rooms.create')
   return (
-    <RoomSection title={t('rooms.create')}>
+    <RoomSection title={sectionTitle}>
       <form
         className={roomClass('cwr-card cwr-stack')}
         onSubmit={(event) => {
@@ -73,14 +90,33 @@ export function CreateRoom({
           if (!name.trim()) return
           const roomId = newRoomId()
           void op.run(async (signal) => {
-            const result = await call<RoomOutcome>(
-              'createRoom',
-              { input: { name: name.trim(), kind, room_id: roomId }, hostNodeId },
-              signal,
-            )
+            const result = parentSpace
+              ? await call<RoomOutcome>(
+                  'roomAction',
+                  {
+                    ...targetOf(parentSpace),
+                    action: 'space.room.create',
+                    params: {
+                      room_id: roomId,
+                      kind: kind === 'space' ? 'group' : kind,
+                      name: name.trim(),
+                      access_tags: [],
+                      tag_match_mode: 'any',
+                    },
+                  },
+                  signal,
+                )
+              : await call<RoomOutcome>(
+                  'createRoom',
+                  { input: { name: name.trim(), kind, room_id: roomId }, hostNodeId },
+                  signal,
+                )
             if (!signal.aborted && succeeded(result)) {
               reload()
-              open(`${hostNodeId}/${roomId}`)
+              open(`${hostNodeId}/${roomId}`, {
+                kind: parentSpace && kind === 'space' ? 'group' : kind,
+                parentSpaceKey: parentSpace ? roomKey(keyOf(parentSpace)) : undefined,
+              })
               if (result.status !== 'pending') done()
               else setName('')
             }
@@ -88,6 +124,11 @@ export function CreateRoom({
           })
         }}
       >
+        {parentSpace && (
+          <p className={roomClass('cwim-muted')}>
+            <bdi>{parentSpace.name}</bdi>
+          </p>
+        )}
         <Label title={t('rooms.name')}>
           <Input
             required
@@ -102,23 +143,28 @@ export function CreateRoom({
               value={kind}
               onChange={(nextValue) => setKind(nextValue as RoomKind)}
               options={[
-                ...KINDS.map((value) => ({ value: value, label: t(`rooms.kind.${value}`) })),
-              ]}
-            />
-          </Label>
-          <Label title={t('rooms.host')}>
-            <Select
-              value={hostNodeId}
-              onChange={(nextValue) => setHost(nextValue)}
-              options={[
-                { value: localActor.nodeId, label: t('rooms.local') },
-                ...hosts.map((peer) => ({
-                  value: peer.nodeId,
-                  label: peer.name ? `${peer.name} · ${peer.nodeId}` : peer.nodeId,
+                ...availableKinds.map((value) => ({
+                  value: value,
+                  label: t(`rooms.kind.${value}`),
                 })),
               ]}
             />
           </Label>
+          {!parentSpace && (
+            <Label title={t('rooms.host')}>
+              <Select
+                value={hostNodeId}
+                onChange={(nextValue) => setHost(nextValue)}
+                options={[
+                  { value: localActor.nodeId, label: t('rooms.local') },
+                  ...hosts.map((peer) => ({
+                    value: peer.nodeId,
+                    label: peer.name ? `${peer.name} · ${peer.nodeId}` : peer.nodeId,
+                  })),
+                ]}
+              />
+            </Label>
+          )}
         </div>
         <div className={roomClass('cwr-row')}>
           <Button type="submit" variant="primary" disabled={op.pending || !name.trim()}>

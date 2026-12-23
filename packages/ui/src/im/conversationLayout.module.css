@@ -26,7 +26,6 @@
     align-items: center;
     gap: 6px;
     min-inline-size: 0;
-    padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
   }
   .cwi-refresh[data-cw-button] {
     inline-size: 32px;
@@ -496,8 +495,15 @@
     gap: 10px;
     min-inline-size: 0;
   }
-  .cwi-chat-heading > .cwi-avatar {
+  .cwi-chat-heading > .cwi-avatar,
+  .cwi-chat-heading > .cwi-avatar-slot {
     flex: none;
+  }
+  .cwi-avatar-slot {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
   }
   .cwi-chat-identity {
     min-inline-size: 0;

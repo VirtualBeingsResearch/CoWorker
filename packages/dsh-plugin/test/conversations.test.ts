@@ -7,6 +7,7 @@ import type { HumanImMessage, HumanImPeer } from '../src/client/api.js'
 import { conversationLocale } from '../src/client/conversationLocale.js'
 import { createConversationPreferenceStore, type ConversationPreferences } from '@coworker/ui/im'
 import {
+  PERSONAL_SPACE_ID,
   conversationRows,
   conversationSections,
   dmKey,
@@ -14,6 +15,7 @@ import {
   matchesConversation,
   resolveConversation,
   roomKey,
+  spaceContextSections,
   threadKey,
 } from '@coworker/ui/im'
 import {
@@ -467,6 +469,218 @@ describe('unified conversation list', () => {
     expect(isRoomConversation(resolveConversation(list, selected)!)).toBe(true)
     expect(resolveConversation(rows([other]), selected)).toBeUndefined()
   })
+
+  it('partitions personal space and collaboration spaces with Element-style DM projection, pinned mixing, cross-space unread, and global search', () => {
+    const member = (node_id: string, actor: string) => ({
+      member_id: `${actor}@${node_id}`,
+      node_id,
+      actor,
+      role: 'member' as const,
+      tag_ids: [],
+      history_visible_from_seq: 1,
+      last_read_seq: 0,
+      room_dm_key_available: true,
+    })
+    const outsider: HumanImPeer = {
+      nodeId: 'outside',
+      name: 'Outsider',
+      endpoint: 'https://outside.test',
+      actors: ['Bao'],
+    }
+    const childGroup = dmRoom('space-host', {
+      room_id: 'design-group',
+      name: 'Design sync',
+      kind: 'group',
+      parent_space: { host_node_id: 'space-host', room_id: 'studio-space' },
+      members: [member('local', 'human'), member('paired', 'Lin')],
+    })
+    const childChannel = {
+      ...room('space-host', 'channel'),
+      room_id: 'announcements',
+      name: 'Release notes',
+      parent_space: { host_node_id: 'space-host', room_id: 'studio-space' },
+      members: [member('local', 'human')],
+    } as unknown as RoomView
+    const standaloneGroup = {
+      ...room('local', 'group'),
+      room_id: 'friends',
+      name: 'Weekend',
+      members: [member('local', 'human')],
+    } as unknown as RoomView
+    const standaloneDmRoom = dmRoom('local', {
+      room_id: 'book-club',
+      name: 'Book club',
+      members: [member('local', 'human'), member('outside', 'Bao')],
+    })
+    const space = {
+      ...room('space-host', 'space'),
+      room_id: 'studio-space',
+      name: 'Studio Space',
+      member_count: 3,
+      members: [member('local', 'human'), member('paired', 'Lin')],
+      visible_rooms: [childGroup, childChannel].map(
+        ({ host_node_id, room_id, kind, name }, order) => ({
+          host_node_id,
+          room_id,
+          kind: kind as 'group' | 'channel',
+          name,
+          order,
+          access_tags: [],
+          tag_match_mode: 'any' as const,
+        }),
+      ),
+    } as unknown as RoomView
+
+    const spaceRoomDmScope: RoomDmScope = {
+      hostNodeId: 'space-host',
+      roomId: 'design-group',
+      peerNodeId: 'paired',
+      actorId: 'Lin',
+    }
+    const standaloneRoomDmScope: RoomDmScope = {
+      hostNodeId: 'local',
+      roomId: 'book-club',
+      peerNodeId: 'outside',
+      actorId: 'Bao',
+    }
+    const spaceRoomDmMsg: RoomDmMessage = {
+      ...spaceRoomDmScope,
+      id: 'space-room-dm-1',
+      direction: 'inbound',
+      status: 'received',
+      text: 'Can you review the mockup?',
+      timestamp: '2026-03-02T00:00:00.000Z',
+    }
+    const outsiderDmMsg: HumanImMessage = {
+      id: 'outsider-dm-1',
+      peerNodeId: 'outside',
+      actorId: 'Bao',
+      direction: 'inbound',
+      text: 'Coffee later?',
+      timestamp: '2026-03-03T00:00:00.000Z',
+      status: 'received',
+    }
+
+    const store = createConversationPreferenceStore('local')
+    store.setPinned(dmKey('paired', 'Lin'), true)
+    store.setPinned(roomKey(keyOf(standaloneGroup)), true)
+    store.setPinned(roomKey(keyOf(childChannel)), true)
+
+    const allRows = rows([space, childGroup, childChannel, standaloneGroup, standaloneDmRoom], {
+      peers: [peer, outsider],
+      previews: [outsiderDmMsg],
+      preferences: store.getSnapshot(),
+      roomDmMessages: new Map([[keyOf(childGroup), [spaceRoomDmMsg]]]),
+      openedRoomDms: [spaceRoomDmScope, standaloneRoomDmScope],
+      drafts: new Map(),
+    })
+
+    const spaceId = roomKey(keyOf(space))
+    const personalView = spaceContextSections({
+      rows: allRows,
+      activeSpace: PERSONAL_SPACE_ID,
+      query: '',
+      kindLabel: (kind) => kind,
+    })
+
+    // Personal space mixes pinned direct DMs and pinned standalone rooms,
+    // keeps Space child rooms and Space child room-dms out of personal space,
+    // and flags unread activity in Studio Space via hasOtherUnread.
+    expect(personalView.activeSpace).toBe(PERSONAL_SPACE_ID)
+    expect(personalView.pinned.map((row) => row.key)).toEqual([
+      dmKey('paired', 'Lin'),
+      roomKey(keyOf(standaloneGroup)),
+    ])
+    expect(personalView.direct.map((row) => row.key)).toEqual([
+      dmKey('outside', 'Bao'),
+      roomDmKey(standaloneRoomDmScope),
+      dmKey('paired', 'Qian'),
+    ])
+    expect(personalView.groups.map((row) => row.key)).toEqual([roomKey(keyOf(standaloneDmRoom))])
+    expect(personalView.channels).toEqual([])
+    expect(personalView.hasOtherUnread).toBe(true)
+    expect(personalView.spaces).toMatchObject([
+      { id: spaceId, host: 'space-host', memberCount: 3, unreadCount: 1, hasAlert: true },
+    ])
+
+    // Switching to Studio Space projects both its child-room room-dm AND
+    // paired direct DMs for Space members (Lin), without showing non-members (Qian, Bao).
+    const spaceView = spaceContextSections({
+      rows: allRows,
+      activeSpace: spaceId,
+      query: '',
+      kindLabel: (kind) => kind,
+    })
+    expect(spaceView.activeSpace).toBe(spaceId)
+    expect(spaceView.activeSpaceRow?.key).toBe(spaceId)
+    expect(spaceView.pinned.map((row) => row.key)).toEqual([
+      dmKey('paired', 'Lin'),
+      roomKey(keyOf(childChannel)),
+    ])
+    expect(spaceView.groups.map((row) => row.key)).toEqual([roomKey(keyOf(childGroup))])
+    expect(spaceView.channels).toEqual([])
+    expect(spaceView.direct.map((row) => row.key)).toEqual([roomDmKey(spaceRoomDmScope)])
+    // Outsider Bao has an unread DM in personal space that is NOT visible in Studio Space.
+    expect(spaceView.hasOtherUnread).toBe(true)
+
+    // Muting Bao's unread DM suppresses cross-space unread alert when viewing Studio Space.
+    store.setMuted(dmKey('outside', 'Bao'), true)
+    const mutedRows = rows([space, childGroup, childChannel, standaloneGroup, standaloneDmRoom], {
+      peers: [peer, outsider],
+      previews: [outsiderDmMsg],
+      preferences: store.getSnapshot(),
+      roomDmMessages: new Map([[keyOf(childGroup), [spaceRoomDmMsg]]]),
+      openedRoomDms: [spaceRoomDmScope, standaloneRoomDmScope],
+      drafts: new Map(),
+    })
+    const mutedSpaceView = spaceContextSections({
+      rows: mutedRows,
+      activeSpace: spaceId,
+      query: '',
+      kindLabel: (kind) => kind,
+    })
+    expect(mutedSpaceView.hasOtherUnread).toBe(false)
+
+    // Global cross-space search finds Space rooms even when activeSpace is personal,
+    // and attaches the owning Space metadata for automatic switching.
+    const searchView = spaceContextSections({
+      rows: allRows,
+      activeSpace: PERSONAL_SPACE_ID,
+      query: 'Studio Release',
+      kindLabel: (kind) => kind,
+    })
+    expect(searchView.searching).toBe(true)
+    expect(searchView.search.rooms).toMatchObject([
+      {
+        row: { key: roomKey(keyOf(childChannel)) },
+        spaceId,
+        spaceTitle: 'Studio Space',
+      },
+    ])
+
+    // Falling back gracefully when activeSpace points to a removed Space.
+    const fallbackView = spaceContextSections({
+      rows: allRows,
+      activeSpace: roomKey('gone/missing-space'),
+      query: '',
+      kindLabel: (kind) => kind,
+    })
+    expect(fallbackView.activeSpace).toBe(PERSONAL_SPACE_ID)
+  })
+
+  it.each([
+    [0, 'My space', 'Switch space', 'Space overview & governance', 'Pinned'],
+    [1, '我的空间', '切换空间', '空间概览与治理', '置顶 (PINNED)'],
+  ] as const)(
+    'localizes space switcher and pinned section labels in locale %i',
+    (language, mySpace, switchSpace, overview, pinned) => {
+      const strings = conversationLocale(language)
+      expect(strings['conversations.mySpace']).toBe(mySpace)
+      expect(strings['conversations.switchSpace']).toBe(switchSpace)
+      expect(strings['conversations.spaceOverview']).toBe(overview)
+      expect(strings['conversations.sections.pinned']).toBe(pinned)
+    },
+  )
 })
 
 describe('unread reminders', () => {

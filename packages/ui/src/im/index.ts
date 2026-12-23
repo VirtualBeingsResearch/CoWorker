@@ -8,8 +8,10 @@ export {
   ConversationAvatar,
   ConversationList,
   kindLabel,
+  type CreateRoomPreset,
   type SecondaryPane,
 } from './conversationList.js'
+export { SpaceSwitcher } from './spaceSwitcher.js'
 export {
   ConversationRowControls,
   type ConversationActions,

@@ -9,29 +9,26 @@ import {
 } from '../primitives/index.js'
 import { roomClass } from './rooms/classes.js'
 import { MasterDetailPane } from '../patterns/index.js'
-import { useId, useMemo, useState, type ReactNode, type RefObject } from 'react'
+import { useId, useState, type ReactNode, type RefObject } from 'react'
 import { ConversationRowControls, type ConversationActions } from './conversationActions.js'
 import {
-  conversationSections,
+  PERSONAL_SPACE_ID,
   isRoomConversation,
-  matchesConversation,
+  spaceContextSections,
   type ConversationKind,
   type ConversationRow,
+  type SearchConversationHit,
+  type SpaceContextId,
+  type SpaceConversationRow,
+  type Translate,
 } from './model.js'
-import {
-  ChevronDown,
-  ChevronUp,
-  Inbox,
-  Plus,
-  Retry,
-  Shield,
-  Space,
-  Speaker,
-  Topic,
-} from '../icons/index.js'
-import type { Translate } from './model.js'
+import { SpaceSwitcher } from './spaceSwitcher.js'
+import type { RoomKind, RoomView } from './rooms/types.js'
+import { Inbox, Plus, Retry, Settings, Shield, Space, Speaker, Topic } from '../icons/index.js'
 
 export type SecondaryPane = 'inbox' | 'create' | 'pairing'
+export type CreateRoomPreset = { kind?: RoomKind; parentSpace?: RoomView }
+
 const paneLabels = {
   inbox: 'rooms.inbox',
   create: 'rooms.create',
@@ -71,7 +68,11 @@ export function ConversationAvatar({
       </span>
     )
   if (kind === 'direct' || kind === 'room-dm')
-    return <Avatar name={title} id={id ?? title} size={size} />
+    return (
+      <span className={roomClass('cwi-avatar-slot')} aria-hidden="true">
+        <Avatar name={title} id={id ?? title} size={size} />
+      </span>
+    )
   return (
     <span className={roomClass('cwi-avatar cwi-avatar-space')} aria-hidden="true">
       {kindSymbols.space}
@@ -79,14 +80,11 @@ export function ConversationAvatar({
   )
 }
 
-const spaceChildSections = [
-  { key: 'groups', kinds: ['group'] },
-  { key: 'channels', kinds: ['channel'] },
-  { key: 'voice', kinds: ['voice'] },
-] as const
-
 export function ConversationList({
   rows,
+  activeSpace,
+  onSelectSpace,
+  localNodeId,
   selected,
   pane,
   query,
@@ -94,6 +92,7 @@ export function ConversationList({
   select,
   actions,
   setPane,
+  onCreateRoom,
   inboxCount,
   refreshing,
   loading,
@@ -103,16 +102,19 @@ export function ConversationList({
   openSpace,
   searchRef,
   t,
-  locale,
 }: {
   rows: readonly ConversationRow[]
+  activeSpace: SpaceContextId
+  onSelectSpace: (spaceId: SpaceContextId) => void
+  localNodeId: string
   selected: string
   pane: SecondaryPane | undefined
   query: string
   setQuery: (query: string) => void
-  select: (key: string) => void
+  select: (key: string, targetSpace?: SpaceContextId) => void
   actions: ConversationActions
   setPane: (pane: SecondaryPane) => void
+  onCreateRoom: (preset?: CreateRoomPreset) => void
   inboxCount: number
   refreshing: boolean
   loading: boolean
@@ -123,11 +125,10 @@ export function ConversationList({
   openSpace?: () => void
   searchRef: RefObject<HTMLInputElement | null>
   t: Translate
-  locale: string
+  locale?: string
 }) {
   const id = useId()
   const [expanded, setExpanded] = useState<string>()
-  const [collapsedSpaces, setCollapsedSpaces] = useState<ReadonlySet<string>>(() => new Set())
   const [feedback, setFeedback] = useState('')
   const withFeedback: ConversationActions = {
     ...actions,
@@ -154,25 +155,40 @@ export function ConversationList({
       return removed
     },
   }
-  const searching = Boolean(query.trim())
-  const sections = conversationSections(rows, (row) =>
-    matchesConversation(row, query, kindLabel(t, row.kind)),
+
+  const view = spaceContextSections({
+    rows,
+    activeSpace,
+    query,
+    kindLabel: (kind) => kindLabel(t, kind),
+  })
+  const activeSpaceRow = view.activeSpaceRow
+  const isPersonal = view.activeSpace === PERSONAL_SPACE_ID
+  const canManageSpace = Boolean(
+    activeSpaceRow && !activeSpaceRow.room.archived && activeSpaceRow.room.role !== 'member',
   )
-  const hasMatches = sections.direct.length + sections.spaces.length + sections.rooms.length > 0
-  const format = useMemo(() => {
-    const formatter = (options: Intl.DateTimeFormatOptions) => {
-      try {
-        return new Intl.DateTimeFormat(locale, options)
-      } catch {
-        return new Intl.DateTimeFormat(undefined, options)
-      }
+  const hasSearchMatches =
+    view.search.direct.length + view.search.spaces.length + view.search.rooms.length > 0
+  const hasSpaceItems =
+    view.pinned.length +
+      view.direct.length +
+      view.groups.length +
+      view.channels.length +
+      view.voice.length >
+    0
+
+  function triggerSpaceChildCreate(kind: Exclude<RoomKind, 'space'>) {
+    if (!activeSpaceRow) {
+      onCreateRoom({ kind })
+      return
     }
-    return {
-      time: formatter({ timeStyle: 'short' }),
-      date: formatter({ month: 'short', day: 'numeric' }),
+    if (activeSpaceRow.room.host_node_id === localNodeId) {
+      onCreateRoom({ kind, parentSpace: activeSpaceRow.room })
+    } else {
+      actions.room(activeSpaceRow, 'open')
     }
-  }, [locale])
-  const today = new Date().toDateString()
+  }
+
   function renderFeatureRow(entry: SecondaryPane, icon: ReactNode) {
     const count = entry === 'inbox' ? inboxCount : 0
     return (
@@ -182,7 +198,7 @@ export function ConversationList({
         data-kind={entry === 'inbox' ? 'inbox' : undefined}
         aria-current={pane === entry ? 'page' : undefined}
         aria-label={count > 0 ? t('rooms.inboxCount', { count }) : undefined}
-        onClick={() => setPane(entry)}
+        onClick={() => (entry === 'create' ? onCreateRoom() : setPane(entry))}
       >
         <span className={roomClass('cwi-feature-icon')} aria-hidden="true">
           {icon}
@@ -196,37 +212,130 @@ export function ConversationList({
       </button>
     )
   }
-  function renderRow(row: ConversationRow, spaceChildren?: readonly ConversationRow[]) {
-    const nestedId = `${id}-${encodeURIComponent(row.key)}`
-    const hasChildren = Boolean(spaceChildren?.length)
-    const isExpanded = hasChildren && (searching || !collapsedSpaces.has(row.key))
-    const childUnread =
-      !isExpanded &&
-      spaceChildren?.some((child) => child.roomNotice || (child.unread && !child.muted))
+
+  function rowNotices(row: ConversationRow) {
     const eviction =
       isRoomConversation(row) &&
       row.room.role === 'owner' &&
       row.room.eviction_at !== undefined &&
       !row.room.archived
-    const notices = [
+    return [
       eviction && t('rooms.eviction.title'),
       row.roomNotice && t('rooms.inbox.roomUnread'),
-    ].filter(Boolean)
-    const metadata = [
+    ].filter((value): value is string => Boolean(value))
+  }
+
+  function rowMetadata(row: ConversationRow, spaceTitle?: string) {
+    return [
       kindLabel(t, row.kind),
+      spaceTitle,
       row.subtitle !== row.title && row.subtitle,
       row.kind === 'room-dm' && `${row.scope.actorId}@${row.scope.peerNodeId}`,
       row.kind === 'room-dm' && row.scope.hostNodeId,
+      row.state,
       row.pinned && t('conversations.pinned'),
       row.muted && t('conversations.muted'),
     ]
       .filter(Boolean)
       .join(' · ')
-    const preview = row.state ? `${row.state} · ${row.preview}` : row.preview
-    const date = row.time === undefined ? undefined : new Date(row.time)
-    const time = date && Number.isFinite(date.getTime()) ? date : undefined
-    const plainRoom = row.kind !== 'space' && row.kind !== 'direct' && row.kind !== 'room-dm'
-    const spaceSubtitle = isRoomConversation(row) ? row.room.host_node_id : undefined
+  }
+
+  function rowInlineContext(row: ConversationRow, spaceTitle?: string): string | undefined {
+    if (row.kind === 'room-dm') return `#${row.subtitle}`
+    if (row.kind === 'direct' && (row.peer.actors?.length ?? 0) > 1 && row.subtitle !== row.title) {
+      return row.subtitle
+    }
+    if (spaceTitle) return spaceTitle
+    if (row.kind === 'space' && view.searching) return row.room.host_node_id
+    return undefined
+  }
+
+  function renderSpaceOverviewRow(row: SpaceConversationRow) {
+    const noticeList = rowNotices(row)
+    const metadata = rowMetadata(row)
+    const isCurrent = !pane && selected === row.key
+    const showUnread = Boolean(row.unread && !row.muted)
+    return (
+      <div className={roomClass('cwi-space-overview')}>
+        <ul className={roomClass('cwi-list')}>
+          <ConversationRowControls
+            key={row.key}
+            row={row}
+            open={expanded === row.key}
+            toggle={(open) =>
+              setExpanded((key) => (open ? row.key : key === row.key ? undefined : key))
+            }
+            select={() => select(row.key, row.key)}
+            restoreFocus={() => searchRef.current?.focus()}
+            actions={withFeedback}
+            metadata={metadata}
+            t={t}
+          >
+            <button
+              className={roomClass('cwi-row-button')}
+              data-kind="space"
+              data-overview=""
+              type="button"
+              aria-current={isCurrent ? 'page' : undefined}
+              onClick={() => select(row.key, row.key)}
+            >
+              <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
+                <Settings size={16} />
+              </span>
+              <span className={roomClass('cwi-row-body')}>
+                <span className={roomClass('cwi-row-title')}>
+                  <bdi
+                    className={roomClass('cwi-ellipsize cwi-row-name')}
+                    data-unread={showUnread || undefined}
+                    title={`${row.title} · ${metadata}`}
+                  >
+                    {t('conversations.spaceOverview')}
+                  </bdi>
+                  {showUnread && (
+                    <span
+                      className={roomClass('cwi-dot')}
+                      role="img"
+                      aria-label={t('conversations.unread')}
+                      title={t('conversations.unread')}
+                    />
+                  )}
+                  {noticeList.length > 0 && (
+                    <span
+                      className={roomClass('cwi-notice-mark')}
+                      role="img"
+                      aria-label={noticeList.join(' · ')}
+                      title={noticeList.join(' · ')}
+                    >
+                      !
+                    </span>
+                  )}
+                </span>
+                <span className={roomClass('cwi-row-metadata')}>{metadata}</span>
+              </span>
+            </button>
+          </ConversationRowControls>
+        </ul>
+      </div>
+    )
+  }
+
+  function renderRow(
+    row: ConversationRow,
+    options?: { spaceId?: SpaceContextId; spaceTitle?: string },
+  ) {
+    const noticeList = rowNotices(row)
+    const metadata = rowMetadata(row, options?.spaceTitle)
+    const contextTag = rowInlineContext(row, options?.spaceTitle)
+    const isCurrent = !pane && selected === row.key
+    const showUnread = Boolean(row.unread && !row.muted)
+    const tooltip = [row.title, metadata, row.preview].filter(Boolean).join(' · ')
+    const targetSpace =
+      options?.spaceId === undefined
+        ? undefined
+        : row.kind === 'direct' && view.isProjectedInSpace(row, view.activeSpace)
+          ? view.activeSpace
+          : options.spaceId
+
     return (
       <ConversationRowControls
         key={row.key}
@@ -235,108 +344,40 @@ export function ConversationList({
         toggle={(open) =>
           setExpanded((key) => (open ? row.key : key === row.key ? undefined : key))
         }
-        select={() => select(row.key)}
+        select={() => select(row.key, targetSpace)}
         restoreFocus={() => searchRef.current?.focus()}
         actions={withFeedback}
         metadata={metadata}
         t={t}
-        trailing={
-          hasChildren ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={roomClass('cwi-space-toggle')}
-              data-current-child={
-                (!pane && !isExpanded && spaceChildren?.some((child) => child.key === selected)) ||
-                undefined
-              }
-              aria-expanded={isExpanded}
-              aria-controls={nestedId}
-              aria-label={t('conversations.spaceChildren', { name: row.title })}
-              disabled={searching}
-              onClick={() =>
-                setCollapsedSpaces((previous) => {
-                  const next = new Set(previous)
-                  if (!next.delete(row.key)) next.add(row.key)
-                  return next
-                })
-              }
-            >
-              {isExpanded ? <ChevronUp /> : <ChevronDown />}
-            </Button>
-          ) : undefined
-        }
-        nested={
-          hasChildren ? (
-            <ul
-              className={roomClass('cwi-list cwi-space-children')}
-              data-cw-space-children=""
-              id={nestedId}
-              hidden={!isExpanded}
-            >
-              {isExpanded &&
-                spaceChildSections.map(({ key, kinds }) => {
-                  const groupRows = (spaceChildren ?? []).filter((child) =>
-                    (kinds as readonly string[]).includes(child.kind),
-                  )
-                  if (!groupRows.length) return null
-                  const sectionId = `${nestedId}-${key}`
-                  return (
-                    <li key={key} className={roomClass('cwi-space-section')}>
-                      <div className={roomClass('cwi-section-head')} id={sectionId}>
-                        <span className={roomClass('cwi-section-title')}>
-                          {t(`conversations.sections.${key}`)}
-                        </span>
-                        <button
-                          type="button"
-                          className={roomClass('cwi-section-add')}
-                          aria-label={t('rooms.create')}
-                          onClick={() => setPane('create')}
-                        >
-                          <Plus />
-                        </button>
-                      </div>
-                      <ul className={roomClass('cwi-list')} aria-labelledby={sectionId}>
-                        {groupRows.map((child) => renderRow(child))}
-                      </ul>
-                    </li>
-                  )
-                })}
-            </ul>
-          ) : undefined
-        }
       >
         <button
           className={roomClass('cwi-row-button')}
           data-kind={row.kind}
-          data-plain={plainRoom || undefined}
-          data-space-card={row.kind === 'space' || undefined}
           type="button"
-          aria-current={!pane && selected === row.key ? 'page' : undefined}
-          onClick={() => select(row.key)}
+          aria-current={isCurrent ? 'page' : undefined}
+          onClick={() => select(row.key, targetSpace)}
         >
-          <ConversationAvatar kind={row.kind} title={row.title} id={row.key} size={24} />
+          <ConversationAvatar kind={row.kind} title={row.title} id={row.key} size={20} />
           <span className={roomClass('cwi-row-body')}>
             <span className={roomClass('cwi-row-title')}>
-              <bdi className={roomClass('cwi-ellipsize')} title={`${row.title} · ${metadata}`}>
+              <bdi
+                className={roomClass('cwi-ellipsize cwi-row-name')}
+                data-unread={showUnread || undefined}
+                title={tooltip}
+              >
                 {row.title}
               </bdi>
-              {row.pinned && (
-                <span
-                  className={roomClass('cwi-pin-mark')}
-                  aria-hidden="true"
-                  title={t('conversations.pinned')}
-                >
-                  ◆
+              {contextTag && (
+                <bdi className={roomClass('cwi-row-context cwi-ellipsize')} aria-hidden="true">
+                  {contextTag}
+                </bdi>
+              )}
+              {row.state && (
+                <span className={roomClass('cwi-row-state-tag')} aria-hidden="true">
+                  {row.state}
                 </span>
               )}
-              {time && !plainRoom && (
-                <time className={roomClass('cwi-ellipsize')} dateTime={time.toISOString()}>
-                  {(time.toDateString() === today ? format.time : format.date).format(time)}
-                </time>
-              )}
-              {row.unread && !row.muted && (
+              {showUnread && (
                 <span
                   className={roomClass('cwi-dot')}
                   role="img"
@@ -344,72 +385,60 @@ export function ConversationList({
                   title={t('conversations.unread')}
                 />
               )}
-              {childUnread && (
-                <span
-                  className={roomClass('cwi-dot')}
-                  role="img"
-                  aria-label={t('conversations.childUnread')}
-                  title={t('conversations.childUnread')}
-                />
-              )}
-              {notices.length > 0 && (
+              {noticeList.length > 0 && (
                 <span
                   className={roomClass('cwi-notice-mark')}
                   role="img"
-                  aria-label={notices.join(' · ')}
-                  title={notices.join(' · ')}
+                  aria-label={noticeList.join(' · ')}
+                  title={noticeList.join(' · ')}
                 >
                   !
                 </span>
               )}
             </span>
-            {row.kind === 'space' ? (
-              spaceSubtitle && (
-                <span className={roomClass('cwi-space-host cwi-ellipsize')}>
-                  <bdi>{spaceSubtitle}</bdi>
-                </span>
-              )
-            ) : (
-              <>
-                <span className={roomClass('cwi-row-metadata')}>{metadata}</span>
-                {!plainRoom && (
-                  <span className={roomClass('cwi-row-preview')}>
-                    {row.kind === 'room-dm' && (
-                      <bdi
-                        className={roomClass('cwi-preview-scope cwi-ellipsize')}
-                        aria-hidden="true"
-                      >
-                        {row.subtitle}
-                      </bdi>
-                    )}
-                    <span
-                      className={roomClass('cwi-preview cwi-ellipsize')}
-                      dir="auto"
-                      title={preview}
-                    >
-                      {row.state && (
-                        <span className={roomClass('cwi-row-state')}>{row.state} · </span>
-                      )}
-                      {row.preview}
-                    </span>
-                  </span>
-                )}
-              </>
-            )}
+            <span className={roomClass('cwi-row-metadata')}>{metadata}</span>
           </span>
         </button>
       </ConversationRowControls>
     )
   }
 
-  function renderSection(key: 'direct' | 'spaces' | 'rooms', items: ReactNode[]) {
+  function renderSection(
+    key: string,
+    label: string,
+    items: ReactNode[],
+    add?: { label: string; onClick: () => void },
+  ) {
     if (!items.length) return null
     const heading = `${id}-${key}`
     return (
       <section className={roomClass('cwi-list-section')} aria-labelledby={heading}>
-        <h2 id={heading}>{t(`conversations.sections.${key}`)}</h2>
+        <div className={roomClass('cwi-section-head')}>
+          <h2 id={heading} className={roomClass('cwi-section-title')}>
+            {label}
+          </h2>
+          {add && (
+            <button
+              type="button"
+              className={roomClass('cwi-section-add')}
+              aria-label={add.label}
+              title={add.label}
+              onClick={add.onClick}
+            >
+              <Plus size={14} />
+            </button>
+          )}
+        </div>
         <ul className={roomClass('cwi-list')}>{items}</ul>
       </section>
+    )
+  }
+
+  function renderSearchHits(key: string, label: string, hits: readonly SearchConversationHit[]) {
+    return renderSection(
+      `search-${key}`,
+      label,
+      hits.map((hit) => renderRow(hit.row, { spaceId: hit.spaceId, spaceTitle: hit.spaceTitle })),
     )
   }
 
@@ -423,6 +452,16 @@ export function ConversationList({
         <h1 className={roomClass('cwi-sr-only')} tabIndex={-1}>
           {t('conversations.title')}
         </h1>
+        <SpaceSwitcher
+          activeSpace={view.activeSpace}
+          personal={view.personal}
+          spaces={view.spaces}
+          hasOtherUnread={view.hasOtherUnread}
+          localNodeId={localNodeId}
+          onSelectSpace={onSelectSpace}
+          onCreateSpace={() => onCreateRoom({ kind: 'space' })}
+          t={t}
+        />
         <div className={roomClass('cwi-list-tools')}>
           <SearchField
             ref={searchRef}
@@ -453,37 +492,136 @@ export function ConversationList({
         </p>
       </header>
       <nav className={roomClass('cwi-list-scroll')} aria-label={t('conversations.title')}>
-        {hasMatches ? (
-          <>
-            {renderSection(
-              'direct',
-              sections.direct.map((row) => renderRow(row)),
-            )}
-            {renderSection(
-              'spaces',
-              sections.spaces.map(({ row, children }) => renderRow(row, children)),
-            )}
-            {renderSection(
-              'rooms',
-              sections.rooms.map((row) => renderRow(row)),
-            )}
-          </>
+        {view.searching ? (
+          hasSearchMatches ? (
+            <>
+              {renderSearchHits('direct', t('conversations.sections.direct'), view.search.direct)}
+              {renderSearchHits('spaces', t('conversations.sections.spaces'), view.search.spaces)}
+              {renderSearchHits(
+                'rooms',
+                t('conversations.sections.searchRooms'),
+                view.search.rooms,
+              )}
+            </>
+          ) : (
+            <div className={roomClass('cwi-list-empty')}>
+              <EmptyState announce message={t('conversations.noMatches')} />
+            </div>
+          )
+        ) : isPersonal ? (
+          hasSpaceItems ? (
+            <>
+              {renderSection(
+                'pinned',
+                t('conversations.sections.pinned'),
+                view.pinned.map((row) => renderRow(row)),
+              )}
+              {renderSection(
+                'direct',
+                t('conversations.sections.direct'),
+                view.direct.map((row) => renderRow(row)),
+                { label: t('conversations.startDirect'), onClick: () => setPane('pairing') },
+              )}
+              {renderSection(
+                'groups',
+                t('conversations.sections.standaloneGroups'),
+                view.groups.map((row) => renderRow(row)),
+                {
+                  label: t('conversations.createGroup'),
+                  onClick: () => onCreateRoom({ kind: 'group' }),
+                },
+              )}
+              {renderSection(
+                'channels',
+                t('conversations.sections.channels'),
+                view.channels.map((row) => renderRow(row)),
+                {
+                  label: t('conversations.createChannel'),
+                  onClick: () => onCreateRoom({ kind: 'channel' }),
+                },
+              )}
+              {renderSection(
+                'voice',
+                t('conversations.sections.voice'),
+                view.voice.map((row) => renderRow(row)),
+                { label: t('rooms.create'), onClick: () => onCreateRoom({ kind: 'voice' }) },
+              )}
+            </>
+          ) : (
+            <div className={roomClass('cwi-list-empty')}>
+              {loading ? (
+                <LoadingState message={t('loading')} />
+              ) : (
+                <EmptyState announce message={t('conversations.none')} />
+              )}
+              {onboarding && (
+                <Button variant="primary" onClick={() => setPane('pairing')}>
+                  {t('conversations.onboard')}
+                </Button>
+              )}
+            </div>
+          )
         ) : (
-          <div className={roomClass('cwi-list-empty')}>
-            {loading ? (
-              <LoadingState message={t('loading')} />
-            ) : (
-              <EmptyState
-                announce
-                message={t(query.trim() ? 'conversations.noMatches' : 'conversations.none')}
-              />
-            )}
-            {onboarding && !query.trim() && (
-              <Button variant="primary" onClick={() => setPane('pairing')}>
-                {t('conversations.onboard')}
-              </Button>
-            )}
-          </div>
+          activeSpaceRow && (
+            <>
+              {renderSpaceOverviewRow(activeSpaceRow)}
+              {hasSpaceItems ? (
+                <>
+                  {renderSection(
+                    'pinned',
+                    t('conversations.sections.pinned'),
+                    view.pinned.map((row) => renderRow(row)),
+                  )}
+                  {renderSection(
+                    'groups',
+                    t('conversations.sections.groups'),
+                    view.groups.map((row) => renderRow(row)),
+                    canManageSpace
+                      ? {
+                          label: t('conversations.createGroup'),
+                          onClick: () => triggerSpaceChildCreate('group'),
+                        }
+                      : undefined,
+                  )}
+                  {renderSection(
+                    'channels',
+                    t('conversations.sections.channels'),
+                    view.channels.map((row) => renderRow(row)),
+                    canManageSpace
+                      ? {
+                          label: t('conversations.createChannel'),
+                          onClick: () => triggerSpaceChildCreate('channel'),
+                        }
+                      : undefined,
+                  )}
+                  {renderSection(
+                    'voice',
+                    t('conversations.sections.voice'),
+                    view.voice.map((row) => renderRow(row)),
+                    canManageSpace
+                      ? {
+                          label: t('rooms.create'),
+                          onClick: () => triggerSpaceChildCreate('voice'),
+                        }
+                      : undefined,
+                  )}
+                  {renderSection(
+                    'direct',
+                    t('conversations.sections.direct'),
+                    view.direct.map((row) => renderRow(row)),
+                    {
+                      label: t('conversations.startDirect'),
+                      onClick: () => actions.room(activeSpaceRow, 'members'),
+                    },
+                  )}
+                </>
+              ) : (
+                <div className={roomClass('cwi-list-empty')}>
+                  <EmptyState announce message={t('rooms.space.noRooms')} />
+                </div>
+              )}
+            </>
+          )
         )}
       </nav>
       <footer className={roomClass('cwi-list-footer')}>

@@ -282,38 +282,51 @@ it.skipIf(!ready)(
         .toBe(true)
 
       await page.setViewportSize({ width: 1080, height: 800 })
-      const spaces = directory.getByRole('region', { name: 'conversations.sections.spaces' })
-      const child = spaces
-        .locator('[data-cw-space-children] button[data-kind]')
-        .filter({ hasText: 'Team updates' })
-      const disclosure = spaces.getByRole('button', { name: 'conversations.spaceChildren' })
+      const switcher = directory.locator('[data-cw-space-switcher]')
+      await switcher.waitFor()
+      expect(await switcher.textContent()).toContain('conversations.mySpace')
+      expect(
+        await directory.locator('button[data-kind]').filter({ hasText: 'Team updates' }).count(),
+      ).toBe(0)
+
+      // Open the Space Switcher dropdown by keyboard and switch to Team Space.
+      await switcher.focus()
+      await page.keyboard.press('ArrowDown')
+      const switcherMenu = page.getByRole('menu', { name: 'conversations.switchSpace' })
+      await switcherMenu.waitFor()
+      await switcherMenu.getByRole('menuitem', { name: /Team Space/ }).click()
+      await switcherMenu.waitFor({ state: 'hidden' })
+      expect(await switcher.textContent()).toContain('Team Space')
+      const overview = directory.locator('button[data-kind="space"][data-overview]')
+      await overview.waitFor()
+      const child = directory.locator('button[data-kind="channel"]').filter({
+        hasText: 'Team updates',
+      })
       await child.waitFor()
       expect(
         await directory.locator('button[data-kind]').filter({ hasText: 'Team updates' }).count(),
       ).toBe(1)
-      const spaceRow = spaces.locator('[data-with-trailing]')
-      const spaceButton = spaceRow.locator('button[data-kind]')
-      const more = spaceRow.getByRole('button', { name: 'conversations.moreFor' })
-      await spaceButton.focus()
-      await page.keyboard.press('Tab')
-      await expect
-        .poll(() => more.evaluate((node: Element) => node === document.activeElement))
-        .toBe(true)
-      await page.keyboard.press('Tab')
-      await expect
-        .poll(() => disclosure.evaluate((node: Element) => node === document.activeElement))
-        .toBe(true)
-      await disclosure.press('Space')
-      expect(await disclosure.getAttribute('aria-expanded')).toBe('false')
+
+      // Switch back to My Space, then use global cross-space search to jump into Team updates.
+      await switcher.click()
+      await switcherMenu.getByRole('menuitem', { name: /conversations\.mySpace/ }).click()
+      await switcherMenu.waitFor({ state: 'hidden' })
+      expect(await switcher.textContent()).toContain('conversations.mySpace')
       await child.waitFor({ state: 'hidden' })
+
       const search = directory.getByRole('searchbox', { name: 'conversations.search' })
       await search.fill('Team updates')
       await child.waitFor()
-      expect(await spaces.getByText('Team Space', { exact: true }).isVisible()).toBe(true)
+      expect(await child.textContent()).toContain('Team Space')
+      await child.click()
+      expect(await switcher.textContent()).toContain('Team Space')
       await search.clear()
-      await child.waitFor({ state: 'hidden' })
-      expect(await disclosure.getAttribute('aria-expanded')).toBe('false')
+      await child.waitFor()
 
+      // Switch back to My Space and test the conversation options menu keyboard flow.
+      await switcher.click()
+      await switcherMenu.getByRole('menuitem', { name: /conversations\.mySpace/ }).click()
+      await switcherMenu.waitFor({ state: 'hidden' })
       await directory
         .getByRole('button', { name: 'conversations.moreFor' })
         .first()
@@ -401,8 +414,11 @@ it.skipIf(!ready)(
         ]
       })
       await directory.getByRole('button', { name: 'refresh' }).click()
-      const revived = directory.locator('button[data-kind]').filter({ hasText: 'New after delete' })
+      const revived = directory.locator('button[data-kind="direct"]').filter({
+        hasText: 'Fixture peer',
+      })
       await revived.waitFor()
+      expect(await revived.textContent()).not.toContain('New after delete')
       const unreadBadge = revived.getByRole('img', { name: 'conversations.unread' })
       await unreadBadge.waitFor()
       await directory.getByRole('button', { name: 'conversations.moreFor' }).first().click()

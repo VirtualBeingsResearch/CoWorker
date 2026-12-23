@@ -24,12 +24,15 @@ import {
   resolveConversation,
 } from './conversationRows.js'
 import {
+  PERSONAL_SPACE_ID,
   dmKey,
   isRoomConversation,
   roomKey,
+  spaceContextSections,
   type ConversationRow,
   type HumanImIdentity,
   type HumanImPeer,
+  type SpaceContextId,
   type Translate,
 } from './model.js'
 import { projectInbox } from './rooms/inboxProjection.js'
@@ -48,6 +51,7 @@ import {
   type HumanImMessage,
   type RoomAction,
   type RoomCall,
+  type RoomKind,
   type RoomOutcome,
   type RoomsPanelProps,
 } from './rooms/types.js'
@@ -58,7 +62,13 @@ import { CreateRoom, Inbox, RoomDetail, type DirectConversation } from './rooms/
 import { RoomInfoPanel } from './rooms/infoPanel.js'
 import { SpaceAccessBanner } from './rooms/inbox.js'
 import { roomClass, roomSelector } from './rooms/classes.js'
-import { ConversationAvatar, ConversationList, type SecondaryPane } from './conversationList.js'
+import {
+  ConversationAvatar,
+  ConversationList,
+  kindLabel,
+  type CreateRoomPreset,
+  type SecondaryPane,
+} from './conversationList.js'
 import { type ConversationActions, type RoomShortcut } from './conversationActions.js'
 import { loadPluginDrafts, savePluginDrafts } from './drafts.js'
 import { useRoomAliases } from './useRoomAliases.js'
@@ -286,6 +296,11 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   } = components
   const [query, setQuery] = useState('')
   const [selection, setSelection] = useState('')
+  const [activeSpace, setActiveSpace] = useState<SpaceContextId>(PERSONAL_SPACE_ID)
+  const [createIntent, setCreateIntent] = useState<{
+    version: number
+    preset?: CreateRoomPreset
+  }>({ version: 0 })
   const [mobileView, setMobileView] = useState<'list' | 'detail'>(() =>
     secondary && secondary !== 'chat' ? 'detail' : 'list',
   )
@@ -443,6 +458,17 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   )
   const selected = useMemo(() => resolveConversation(rows, selection), [rows, selection])
   const selectedKey = selected?.key ?? selection
+  const spaceContext = useMemo(
+    () =>
+      spaceContextSections({
+        rows,
+        activeSpace,
+        query: '',
+        kindLabel: (kind) => kindLabel(t, kind),
+      }),
+    [rows, activeSpace, t],
+  )
+  const currentSpace = spaceContext.activeSpace
   const onboarding = !directory.loading && !directory.failed && !rows.length && !peers.length
   const pane =
     secondary === 'chat' ? undefined : (secondary ?? (onboarding ? 'pairing' : undefined))
@@ -468,9 +494,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
         `${roomSelector('cwi-feature-row')}[aria-current="page"]`,
       ) ??
       list?.querySelector<HTMLButtonElement>(rowButton) ??
-      list?.querySelector<HTMLButtonElement>(
-        `${roomSelector('cwi-space-toggle')}[data-current-child]`,
-      ) ??
+      list?.querySelector<HTMLButtonElement>(`${roomSelector('cwi-space-trigger')}`) ??
       (searchRef.current?.value.trim() ? searchRef.current : undefined) ??
       list?.querySelector<HTMLHeadingElement>(`${roomSelector('cwi-list-head')} h1`)
     target?.focus()
@@ -508,12 +532,29 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     // Once the node's rooms were read — and not before: a room asked for before the first read is not "not kept".
     if (!asked || directory.loading || directory.failed) return
     const room = rooms.find((room) => room.room_id === asked && !room.archived)
-    if (room) openConversation(roomKey(keyOf(room)), true)
+    if (room) {
+      const key = roomKey(keyOf(room))
+      const row = rows.find((entry) => entry.key === key)
+      if (row) setActiveSpace(spaceContext.resolveOwnerSpace(row))
+      openConversation(key, true)
+    }
     // …and a room this node does not keep is asked for no longer.
     answeredRoom()
   }, [asked, directory.loading, directory.failed, rooms])
 
-  function openConversation(key: string, focusHeading = false) {
+  function focusSpaceForRow(row: ConversationRow | undefined) {
+    if (!row) return
+    if (row.kind === 'direct') {
+      if (!spaceContext.isProjectedInSpace(row, currentSpace)) {
+        setActiveSpace(PERSONAL_SPACE_ID)
+      }
+      return
+    }
+    setActiveSpace(spaceContext.resolveOwnerSpace(row))
+  }
+
+  function openConversation(key: string, focusHeading = false, targetSpace?: SpaceContextId) {
+    if (targetSpace !== undefined) setActiveSpace(targetSpace)
     setRoomShortcut(undefined)
     setDirectFocus(focusHeading ? { key } : undefined)
     setHidden(key, undefined)
@@ -524,10 +565,25 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   function openPrivateChat(target: RoomDmScope) {
     if (!validRoomDm(target)) return
     const key = roomDmKey(target)
+    const roomRow = rows.find(
+      (entry) => entry.key === roomKey(`${target.hostNodeId}/${target.roomId}`),
+    )
+    if (roomRow) setActiveSpace(spaceContext.resolveOwnerSpace(roomRow))
     setOpenedRoomDms((current) => (current.has(key) ? current : new Map(current).set(key, target)))
     openConversation(key, true)
   }
-  const openRoom = (key: string) => openConversation(roomKey(key))
+  const openRoom = (key: string, created?: { kind: RoomKind; parentSpaceKey?: string }) => {
+    const fullKey = roomKey(key)
+    const existing = rows.find((entry) => entry.key === fullKey)
+    if (existing) {
+      setActiveSpace(spaceContext.resolveOwnerSpace(existing))
+    } else if (created) {
+      setActiveSpace(
+        created.kind === 'space' ? fullKey : (created.parentSpaceKey ?? PERSONAL_SPACE_ID),
+      )
+    }
+    openConversation(fullKey)
+  }
   function markChatRead(row: ConversationRow) {
     if (row.kind === 'direct') {
       const known = [...(preview.data?.latest ?? []), ...(preview.data?.inbound ?? [])].filter(
@@ -644,8 +700,16 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     },
   }
   function openSecondary(next: SecondaryPane) {
+    if (next === 'create') {
+      setCreateIntent((current) => ({ version: current.version + 1, preset: undefined }))
+    }
     if (next === pane && mobileView === 'detail') return
     setSecondary(next)
+    setMobileView('detail')
+  }
+  function openCreateRoom(preset?: CreateRoomPreset) {
+    setCreateIntent((current) => ({ version: current.version + 1, preset }))
+    setSecondary('create')
     setMobileView('detail')
   }
   function openFromEmpty(next: SecondaryPane) {
@@ -782,16 +846,21 @@ export function ImWorkspace(props: ImWorkspaceProps) {
           t,
           searchRef,
         }}
+        activeSpace={currentSpace}
+        onSelectSpace={setActiveSpace}
+        localNodeId={identity.nodeId}
         selected={selectedKey}
         openSpace={openSpace}
-        select={(key) => {
+        select={(key, targetSpace) => {
           const row = rows.find((entry) => entry.key === key)
+          if (targetSpace !== undefined) setActiveSpace(targetSpace)
           if (row?.kind === 'room-dm') openPrivateChat(row.scope)
           else if (row && isRoomConversation(row)) actions.room(row, 'open')
-          else openConversation(key, true)
+          else openConversation(key, true, targetSpace)
         }}
         actions={actions}
         setPane={openSecondary}
+        onCreateRoom={openCreateRoom}
         refreshing={snapshot.busy}
         loading={directory.loading && !rows.length}
         notices={
@@ -1004,7 +1073,11 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                     trackSend={(sending) => trackRoomSend(row.key, sending)}
                     readVisible={!pane && row.key === selectedKey}
                     onRead={(id) => readMessage(row.key, id)}
-                    openDirect={({ nodeId, actor }) => openConversation(dmKey(nodeId, actor), true)}
+                    openDirect={({ nodeId, actor }) => {
+                      const key = dmKey(nodeId, actor)
+                      focusSpaceForRow(rows.find((entry) => entry.key === key))
+                      openConversation(key, true)
+                    }}
                     privateChats={roomDms.threads.get(keyOf(row.room)) ?? []}
                     privateChatsBusy={roomDmPreview.busy}
                     privateChatsFailed={Boolean(roomDmPreview.error)}
@@ -1035,8 +1108,11 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                       api={api}
                       t={t}
                       onOpenChat={(peer: HumanImPeer) => {
-                        if (peer.actors[0])
-                          openConversation(dmKey(peer.nodeId, peer.actors[0]), true)
+                        if (peer.actors[0]) {
+                          const key = dmKey(peer.nodeId, peer.actors[0])
+                          focusSpaceForRow(rows.find((entry) => entry.key === key))
+                          openConversation(key, true)
+                        }
                       }}
                       onPaired={(peer: HumanImPeer) => {
                         snapshot.setData(
@@ -1082,8 +1158,11 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                   />
                 ) : (
                   <CreateRoom
+                    key={createIntent.version}
                     {...roomProps}
                     newRoomId={newRoomId}
+                    initialKind={createIntent.preset?.kind}
+                    parentSpace={createIntent.preset?.parentSpace}
                     open={openRoom}
                     reload={directory.refresh}
                     done={() => setSecondary('chat')}
