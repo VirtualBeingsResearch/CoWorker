@@ -444,3 +444,42 @@ it('creates one grant atomically, retains its port, and fails if its identity or
   const reopened = await human(directory, credentials)
   expect(reopened.identity().endpoint).toBe(endpoint)
 })
+
+it('deletes a direct chat locally, keeps the peer and the other copy, and reopens on a new message', async () => {
+  const directory = await tempDir()
+  const credentials = new TestCredentials()
+  const left = await human(directory, credentials)
+  const right = await human(await tempDir())
+  const leftId = left.identity().nodeId
+  const rightPeer = await left.addPairing(right.identity().pairingCode)
+  await right.addPairing(left.identity().pairingCode)
+  expect((await left.sendDm(rightPeer.nodeId, 'default', 'First message')).status).toBe('sent')
+  expect((await right.sendDm(leftId, 'default', 'Second message')).status).toBe('sent')
+  expect(left.listMessages(rightPeer.nodeId, 'default').map((message) => message.text)).toEqual([
+    'First message',
+    'Second message',
+  ])
+  expect(left.listChatPreviews().latest).toHaveLength(1)
+
+  expect(left.deleteDm(rightPeer.nodeId, 'default')).toBe(true)
+  expect(left.listMessages(rightPeer.nodeId, 'default')).toEqual([])
+  expect(left.listChatPreviews()).toEqual({ latest: [], inbound: [] })
+  expect(left.listPeers()).toMatchObject([{ nodeId: rightPeer.nodeId }])
+  expect(() => left.deleteDm(rightPeer.nodeId, 'missing')).toThrow('unknown_actor')
+  expect(right.listMessages(leftId, 'default')).toHaveLength(2)
+  expect(right.listMessages(leftId, 'default').map((message) => message.text)).toEqual([
+    'First message',
+    'Second message',
+  ])
+
+  expect((await right.sendDm(leftId, 'default', 'After deletion')).status).toBe('sent')
+  expect(left.listMessages(rightPeer.nodeId, 'default')).toMatchObject([
+    { text: 'After deletion', direction: 'inbound' },
+  ])
+  expect(left.listChatPreviews().latest).toMatchObject([{ text: 'After deletion' }])
+  await left.close()
+  const reopened = await human(directory, credentials)
+  expect(reopened.listMessages(rightPeer.nodeId, 'default')).toMatchObject([
+    { text: 'After deletion' },
+  ])
+})

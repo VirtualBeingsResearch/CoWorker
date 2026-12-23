@@ -118,6 +118,12 @@
   .cwi-menu-icon > svg {
     display: block;
   }
+  .cwi-menu-danger[data-cw-button] {
+    color: var(--cw-alias-danger);
+  }
+  .cwi-menu-danger[data-cw-button] .cwi-menu-icon {
+    color: inherit;
+  }
   .cwi-menu-separator {
     block-size: var(--cw-hairline-width);
     margin: 3px 4px;
@@ -145,6 +151,15 @@
     display: flex;
     gap: 5px;
     flex-wrap: wrap;
+  }
+  .cwi-delete-confirm {
+    display: grid;
+    gap: 8px;
+    min-inline-size: 0;
+  }
+  .cwi-delete-confirm p {
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   .cwi-alias-popover {
     display: grid;

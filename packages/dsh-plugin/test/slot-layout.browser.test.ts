@@ -330,3 +330,84 @@ it.skipIf(!ready)(
   },
   15_000,
 )
+
+it.skipIf(!ready)(
+  'deletes a private chat from the full panel and shows it again after a new message',
+  async () => {
+    const { host, artifact } = await compileSlots()
+    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    try {
+      const page = await browser.newPage({ viewport: { width: 1080, height: 800 } })
+      page.setDefaultTimeout(3000)
+      await page.setContent('<div id="main" style="height: 780px"></div><div id="settings"></div>')
+      await page.addScriptTag({
+        content: `
+          window.fixtureMessages = []
+          window.fixtureRpc = { call: async (_channel, _endpoint, { method, payload }) => {
+            const ok = (value) => ({ ok: true, value })
+            switch (method) {
+              case 'identity': return ok({ nodeId: 'local', actorId: 'human', endpoint: 'http://local.invalid', pairingCode: 'fixture' })
+              case 'listPeers': return ok([{ nodeId: 'remote', name: 'Fixture peer', endpoint: 'http://remote.invalid', actors: ['contact'] }])
+              case 'listChatPreviews': return ok({
+                latest: window.fixtureMessages,
+                inbound: window.fixtureMessages.filter((message) => message.direction === 'inbound'),
+              })
+              case 'listRoomDmPreviews': return ok({ latest: [], inbound: [] })
+              case 'listRooms': case 'listRoomInvites': case 'listRoomInbox': return ok([])
+              case 'listMessages': return ok([])
+              case 'deleteDm':
+                document.body.dataset.deleted = JSON.stringify(payload)
+                return ok(true)
+              default: return ok([])
+            }
+          } }
+        `,
+      })
+      await page.addScriptTag({ content: host })
+      await page.addScriptTag({ content: artifact })
+      const shell = page.getByRole('region', { name: 'title' })
+      const directory = shell.getByRole('complementary', { name: 'conversations.title' })
+      const detail = shell.locator('[data-cw-im-detail]')
+      await directory.waitFor()
+      await directory.locator('button[data-kind]').filter({ hasText: 'Fixture peer' }).waitFor()
+
+      await directory.getByRole('button', { name: 'conversations.moreFor' }).first().click()
+      await page.getByRole('menuitem', { name: 'conversations.delete' }).click()
+      const dialog = page.getByRole('group', { name: 'conversations.deleteConfirm' })
+      await dialog.waitFor()
+      await dialog.getByRole('button', { name: 'conversations.deleteAction', exact: true }).click()
+      await expect.poll(() => directory.locator('button[data-kind="direct"]').count()).toBe(0)
+      expect(await page.locator('body').getAttribute('data-deleted')).toBe(
+        JSON.stringify({ peerNodeId: 'remote', actorId: 'contact' }),
+      )
+      await directory.getByText('conversations.deleted', { exact: true }).waitFor()
+
+      // A refresh without new activity keeps the chat hidden.
+      await directory.getByRole('button', { name: 'refresh' }).click()
+      await page.waitForTimeout(100)
+      expect(await directory.locator('button[data-kind="direct"]').count()).toBe(0)
+
+      await page.evaluate(() => {
+        ;(window as unknown as { fixtureMessages: unknown[] }).fixtureMessages = [
+          {
+            id: 'after-delete',
+            peerNodeId: 'remote',
+            actorId: 'contact',
+            direction: 'inbound',
+            text: 'New after delete',
+            timestamp: new Date().toISOString(),
+            status: 'received',
+          },
+        ]
+      })
+      await directory.getByRole('button', { name: 'refresh' }).click()
+      const revived = directory.locator('button[data-kind]').filter({ hasText: 'New after delete' })
+      await revived.waitFor()
+      await revived.click()
+      await detail.getByRole('heading', { name: 'Fixture peer' }).waitFor()
+    } finally {
+      await browser.close()
+    }
+  },
+  15_000,
+)

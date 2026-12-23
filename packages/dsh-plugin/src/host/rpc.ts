@@ -5,7 +5,13 @@ export const matchesImRpc = (endpoint: string) => endpoint.startsWith(prefix)
 
 type ImOperations = Pick<
   HumanImRuntime,
-  'identity' | 'listPeers' | 'addPairing' | 'listChatPreviews' | 'listMessages' | 'sendDm'
+  | 'identity'
+  | 'listPeers'
+  | 'addPairing'
+  | 'listChatPreviews'
+  | 'listMessages'
+  | 'deleteDm'
+  | 'sendDm'
 >
 
 export interface RpcPeer {
@@ -72,6 +78,12 @@ export function createImRpc(
           return success((await getRuntime()).listPeers())
         case 'listChatPreviews':
           return success((await getRuntime()).listChatPreviews())
+        case 'deleteDm': {
+          if (typeof peerNodeId !== 'string' || peerNodeId.length > 64)
+            return failure('unknown_peer')
+          if (typeof actorId !== 'string' || actorId.length > 64) return failure('unknown_actor')
+          return success((await getRuntime()).deleteDm(peerNodeId, actorId))
+        }
         case 'addPairing':
           if (typeof code !== 'string' || code.length > 32_768) return failure('invalid_pairing')
           return success(await (await getRuntime()).addPairing(code))

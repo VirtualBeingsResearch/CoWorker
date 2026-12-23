@@ -1,5 +1,5 @@
 import { composerDocumentToText, type ComposerDocument } from '../patterns/composerDocument.js'
-import type { ConversationPreferences } from './conversationPreferences.js'
+import type { ConversationPreference, ConversationPreferences } from './conversationPreferences.js'
 import { hasUnreadDm, type LocalRead } from './localRead.js'
 import { canOpenRoomDm, roomDmKey, type RoomDmMessage, type RoomDmScope } from './rooms/roomDm.js'
 import { rosterNames } from './rooms/memberProfile.js'
@@ -8,6 +8,16 @@ import { dmKey, roomKey, type ConversationRow, type HumanImPeer, type Translate 
 
 function draftText(draft: ComposerDocument | undefined): string {
   return draft ? composerDocumentToText(draft).trim() : ''
+}
+
+function isChatHidden(
+  preference: ConversationPreference | undefined,
+  message: { id: string } | undefined,
+) {
+  return (
+    preference?.hiddenMessageId !== undefined &&
+    (!message || message.id === preference.hiddenMessageId)
+  )
 }
 
 function dmPreview(
@@ -64,22 +74,25 @@ export function conversationRows({
     previews.map((message) => [dmKey(message.peerNodeId, message.actorId), message]),
   )
   const direct = peers.flatMap((peer) =>
-    peer.actors.map((actor): ConversationRow => {
+    peer.actors.flatMap((actor): ConversationRow[] => {
       const key = dmKey(peer.nodeId, actor)
       const preference = preferences?.get(key)
       const message = latest.get(key)
+      if (isChatHidden(preference, message)) return []
       const draft = draftText(drafts.get(key))
-      return {
-        key,
-        kind: 'direct',
-        title: preference?.alias || (peer.actors.length > 1 ? actor : peer.name || actor),
-        pinned: preference?.pinned ?? false,
-        muted: preference?.muted ?? false,
-        subtitle: peer.actors.length > 1 ? peer.name || peer.nodeId : actor,
-        ...dmPreview(message, draft, localRead, key, t),
-        peer,
-        actor,
-      }
+      return [
+        {
+          key,
+          kind: 'direct',
+          title: preference?.alias || (peer.actors.length > 1 ? actor : peer.name || actor),
+          pinned: preference?.pinned ?? false,
+          muted: preference?.muted ?? false,
+          subtitle: peer.actors.length > 1 ? peer.name || peer.nodeId : actor,
+          ...dmPreview(message, draft, localRead, key, t),
+          peer,
+          actor,
+        },
+      ]
     }),
   )
   const groups = rooms.map((room): ConversationRow => {
@@ -146,20 +159,23 @@ export function conversationRows({
     }
     if (!conversations.size) return []
     const names = rosterNames(room)
-    return Array.from(conversations, ([key, { scope, message }]) => {
+    return Array.from(conversations).flatMap(([key, { scope, message }]): ConversationRow[] => {
       const preference = preferences?.get(key)
-      return {
-        key,
-        kind: 'room-dm',
-        title:
-          preference?.alias || names.get(`${scope.actorId}@${scope.peerNodeId}`) || scope.actorId,
-        subtitle: aliases[roomId] || room.name,
-        pinned: preference?.pinned ?? false,
-        muted: preference?.muted ?? false,
-        ...dmPreview(message, draftText(drafts.get(key)), localRead, key, t),
-        room,
-        scope,
-      }
+      if (isChatHidden(preference, message)) return []
+      return [
+        {
+          key,
+          kind: 'room-dm',
+          title:
+            preference?.alias || names.get(`${scope.actorId}@${scope.peerNodeId}`) || scope.actorId,
+          subtitle: aliases[roomId] || room.name,
+          pinned: preference?.pinned ?? false,
+          muted: preference?.muted ?? false,
+          ...dmPreview(message, draftText(drafts.get(key)), localRead, key, t),
+          room,
+          scope,
+        },
+      ]
     })
   })
   let collator: Intl.Collator

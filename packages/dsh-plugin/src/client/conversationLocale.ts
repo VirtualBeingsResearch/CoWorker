@@ -40,6 +40,17 @@ const strings = {
   'conversations.aliasSaved': ['Local name updated', '已更新本地备注'],
   'conversations.markedRead': ['Messages marked read locally', '已在本地标为已读'],
   'conversations.markRead': ['Mark messages read locally', '在本地标为已读'],
+  'conversations.delete': ['Delete chat', '删除私聊'],
+  'conversations.deleteAction': ['Delete', '删除'],
+  'conversations.deleteConfirm': [
+    'Delete this chat from this device? The other participant keeps their copy. New messages will bring the chat back.',
+    '从此设备删除这段私聊？对方仍保留自己的副本；收到新消息后会话会重新出现。',
+  ],
+  'conversations.deleted': ['Chat deleted from this device', '已从此设备删除私聊'],
+  'conversations.deleteFailed': [
+    'Could not delete this chat. Try again.',
+    '无法删除这段私聊，请重试。',
+  ],
   'conversations.openChat': ['Open direct chat', '打开私聊'],
   'conversations.emptySelection': ['This chat is no longer in the list.', '此会话已不在列表中。'],
 } as const

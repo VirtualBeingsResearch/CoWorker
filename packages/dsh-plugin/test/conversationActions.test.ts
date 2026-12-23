@@ -3,6 +3,7 @@ import { conversationLocale } from '../src/client/conversationLocale.js'
 import {
   decodeLocalRead,
   encodeLocalRead,
+  forgetLocalRead,
   hasUnreadDm,
   markConversationRead,
   noteIncomingDm,
@@ -23,6 +24,8 @@ describe('mark chat read locally', () => {
     expect(
       hasUnreadDm(noteIncomingDm(state, 'selected', { id: 'new-id', timestamp }), 'selected'),
     ).toBe(true)
+    expect(forgetLocalRead(state, 'selected').has('selected')).toBe(false)
+    expect(forgetLocalRead(state, 'selected').has('other')).toBe(true)
   })
 
   it('provides keyboard and screen-reader labels in both locales', () => {
@@ -32,5 +35,11 @@ describe('mark chat read locally', () => {
     expect(zh['conversations.moreFor']).toBe('{name} 的会话选项')
     expect(en['conversations.markRead']).toBe('Mark messages read locally')
     expect(zh['conversations.markRead']).toBe('在本地标为已读')
+    expect(en['conversations.delete']).toBe('Delete chat')
+    expect(zh['conversations.delete']).toBe('删除私聊')
+    expect(en['conversations.deleteConfirm']).toContain('other participant')
+    expect(zh['conversations.deleteConfirm']).toContain('对方仍保留自己的副本')
+    expect(en['conversations.deleted']).toBe('Chat deleted from this device')
+    expect(zh['conversations.deleted']).toBe('已从此设备删除私聊')
   })
 })

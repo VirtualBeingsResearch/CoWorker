@@ -15,7 +15,7 @@ import { usePortalContainer } from '../hooks/portal.js'
 import { observeOutsideDismiss } from '../hooks/outsideDismiss.js'
 import { useAnchoredPopup } from '../hooks/anchoredPopup.js'
 import positionCss from '../hooks/anchoredPopup.module.css'
-import { Bell, Chat, Check, Pencil, Pin, Plus, Settings } from '../icons/index.js'
+import { Bell, Chat, Check, Pencil, Pin, Plus, Settings, Trash } from '../icons/index.js'
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { isRoomConversation, type ConversationRow, type Translate } from './model.js'
 
@@ -27,6 +27,8 @@ export type ConversationActions = {
   pin: (row: ConversationRow, value: boolean) => void
   mute: (row: ConversationRow, value: boolean) => void
   read: (row: ConversationRow) => void
+  /** Delete a private chat's local history. Resolves false when the request fails. */
+  remove: (row: ConversationRow) => Promise<boolean>
   room: (row: ConversationRow, pane: RoomShortcut) => void
 }
 
@@ -60,25 +62,33 @@ export function ConversationRowControls({
   const { guards: guardComposition } = useCompositionGuard(item)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const menu = useRef<MenuHandle>(null)
-  const aliasSurface = useRef<HTMLDivElement>(null)
+  const popupSurface = useRef<HTMLDivElement>(null)
   const aliasInput = useRef<HTMLInputElement>(null)
   const aliasAction = useRef<HTMLButtonElement>(null)
+  const deleteAction = useRef<HTMLButtonElement>(null)
+  const deleteCancel = useRef<HTMLButtonElement>(null)
+  const deleteConfirm = useRef<HTMLButtonElement>(null)
+  const deletePending = useRef(false)
   const press = useRef<{ timer: number; pointerId: number; x: number; y: number } | undefined>(
     undefined,
   )
   const heldPointer = useRef<number | undefined>(undefined)
   const [alias, setAlias] = useState<string>()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteFailed, setDeleteFailed] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const focusActions = useRef<'first' | 'last' | false>('first')
   const editingAlias = alias !== undefined
+  const dialogOpen = editingAlias || confirmDelete
   const portal = usePortalContainer(trigger.current)
 
-  // The alias form lives in the same popup as the menu. Once we leave the
-  // inline fallback the portal root is the only place it can escape clipping.
+  // The alias form and delete confirmation live in the menu's popup. Once we
+  // leave the inline fallback, the portal is the only way to escape clipping.
   useAnchoredPopup({
-    container: portal && editingAlias ? portal : null,
+    container: portal && dialogOpen ? portal : null,
     anchorRef: trigger,
-    surfaceRef: aliasSurface,
-    content: alias,
+    surfaceRef: popupSurface,
+    content: dialogOpen ? (editingAlias ? alias : 'delete') : undefined,
     minMenuWidth: 240,
   })
 
@@ -89,7 +99,7 @@ export function ConversationRowControls({
 
   useEffect(() => cancelPress, [])
   useEffect(() => {
-    if (!open || editingAlias || portal) return
+    if (!open || dialogOpen || portal) return
     function dismiss(event: Event) {
       if (event.target instanceof Node && !item.current?.contains(event.target)) toggle(false)
     }
@@ -99,19 +109,24 @@ export function ConversationRowControls({
       document.removeEventListener('pointerdown', dismiss)
       document.removeEventListener('focusin', dismiss)
     }
-  }, [open, editingAlias, portal, toggle])
+  }, [open, dialogOpen, portal, toggle])
   useEffect(() => {
-    if (!open || !editingAlias || !portal) return
-    const owner = aliasSurface.current?.ownerDocument
+    if (!open || !dialogOpen || !portal) return
+    const owner = popupSurface.current?.ownerDocument
     if (!owner) return
     return observeOutsideDismiss(owner, {
-      surfaces: () => [aliasSurface.current, trigger.current],
-      onDismiss: () => toggle(false),
+      surfaces: () => [popupSurface.current, trigger.current],
+      onDismiss: () => {
+        if (!deletePending.current) toggle(false)
+      },
     }).dispose
-  }, [open, editingAlias, portal, toggle])
+  }, [open, dialogOpen, portal, toggle])
   useEffect(() => {
     if (open && editingAlias) aliasInput.current?.focus()
   }, [open, editingAlias])
+  useEffect(() => {
+    if (open && confirmDelete) deleteCancel.current?.focus()
+  }, [open, confirmDelete])
 
   function startPress(event: PointerEvent<HTMLDivElement>) {
     cancelPress()
@@ -138,6 +153,8 @@ export function ConversationRowControls({
   function show(focus: 'first' | 'last' | false = 'first') {
     focusActions.current = focus
     setAlias(undefined)
+    setConfirmDelete(false)
+    setDeleteFailed(false)
     toggle(true)
     if (open && focus) menu.current?.focus(focus)
   }
@@ -148,7 +165,41 @@ export function ConversationRowControls({
     requestAnimationFrame(() => aliasAction.current?.focus())
   }
 
+  function startDelete() {
+    setDeleteFailed(false)
+    setConfirmDelete(true)
+  }
+
+  function cancelDelete() {
+    if (deletePending.current) return
+    focusActions.current = false
+    setConfirmDelete(false)
+    setDeleteFailed(false)
+    requestAnimationFrame(() => deleteAction.current?.focus())
+  }
+
+  async function removeChat() {
+    if (deletePending.current) return
+    deletePending.current = true
+    setDeleting(true)
+    setDeleteFailed(false)
+    const removed = await actions.remove(row).catch(() => false)
+    deletePending.current = false
+    if (removed) {
+      setDeleting(false)
+      setConfirmDelete(false)
+      setDeleteFailed(false)
+      close(true)
+    } else {
+      setDeleting(false)
+      setDeleteFailed(true)
+      requestAnimationFrame(() => deleteConfirm.current?.focus())
+    }
+  }
+
   function close(focus = false) {
+    setConfirmDelete(false)
+    setDeleteFailed(false)
     toggle(false)
     if (focus) {
       // Reordering or renaming can move the button or remove the current search match.
@@ -199,6 +250,43 @@ export function ConversationRowControls({
         </div>
       </form>
     )
+
+  const deleteForm = (
+    <div
+      id={id}
+      className={roomClass('cwi-delete-confirm')}
+      role="group"
+      aria-labelledby={`${id}-delete-question`}
+    >
+      <p id={`${id}-delete-question`}>{t('conversations.deleteConfirm')}</p>
+      <div className={roomClass('cwi-row-actions-footer')}>
+        <Button
+          ref={deleteCancel}
+          variant="ghost"
+          size="sm"
+          disabled={deleting}
+          onClick={cancelDelete}
+        >
+          {t('rooms.cancel')}
+        </Button>
+        <Button
+          ref={deleteConfirm}
+          variant="danger"
+          size="sm"
+          disabled={deleting}
+          aria-busy={deleting || undefined}
+          onClick={() => void removeChat()}
+        >
+          {t('conversations.deleteAction')}
+        </Button>
+      </div>
+      {deleteFailed && (
+        <p className={roomClass('cwim-error')} role="alert">
+          {t('conversations.deleteFailed')}
+        </p>
+      )}
+    </div>
+  )
 
   const actionMenu = (
     <Menu
@@ -255,6 +343,20 @@ export function ConversationRowControls({
           <MenuActionLabel icon={<Check />}>{t('conversations.markRead')}</MenuActionLabel>
         </MenuRow>
       )}
+      {!isRoomConversation(row) && (
+        <>
+          <div className={roomClass('cwi-menu-separator')} role="separator" />
+          <MenuGroup>
+            <MenuRow
+              ref={deleteAction}
+              className={roomClass('cwi-menu-action cwi-menu-danger')}
+              onClick={startDelete}
+            >
+              <MenuActionLabel icon={<Trash />}>{t('conversations.delete')}</MenuActionLabel>
+            </MenuRow>
+          </MenuGroup>
+        </>
+      )}
       {isRoomConversation(row) && (
         <>
           <div className={roomClass('cwi-menu-separator')} role="separator" />
@@ -294,7 +396,9 @@ export function ConversationRowControls({
         if (event.key === 'Escape' && open) {
           event.preventDefault()
           event.stopPropagation()
+          if (deleting) return
           if (editingAlias) cancelAlias()
+          else if (confirmDelete) cancelDelete()
           else close(true)
         }
       }}
@@ -304,6 +408,7 @@ export function ConversationRowControls({
         data-with-trailing={trailing ? true : undefined}
         onContextMenu={(event) => {
           event.preventDefault()
+          if (deletePending.current) return
           if (heldPointer.current !== undefined) return
           if (press.current) {
             heldPointer.current = press.current.pointerId
@@ -315,6 +420,7 @@ export function ConversationRowControls({
         }}
         onKeyDown={(event) => {
           if (guardComposition(event.nativeEvent)) return
+          if (deletePending.current) return
           if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
             event.preventDefault()
             show()
@@ -357,12 +463,12 @@ export function ConversationRowControls({
               variant="ghost"
               size="sm"
               className={roomClass('cwi-row-more')}
-              aria-haspopup={open && editingAlias ? undefined : 'menu'}
+              aria-haspopup={open && dialogOpen ? undefined : 'menu'}
               aria-expanded={open}
               aria-controls={open ? id : undefined}
               aria-label={t('conversations.moreFor', { name: row.title })}
               onKeyDown={(event) => {
-                if (guardComposition(event.nativeEvent) || (open && editingAlias)) return
+                if (guardComposition(event.nativeEvent) || (open && dialogOpen)) return
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   event.preventDefault()
                   dismissHint()
@@ -371,8 +477,9 @@ export function ConversationRowControls({
               }}
               onClick={() => {
                 dismissHint()
-                if (open) close()
-                else show()
+                if (open) {
+                  if (!deletePending.current) close()
+                } else show()
               }}
             >
               ⋯
@@ -385,20 +492,22 @@ export function ConversationRowControls({
         {metadata}
       </p>
       {open &&
-        alias === undefined &&
+        !dialogOpen &&
         (portal ? actionMenu : <div className={roomClass('cwi-row-actions')}>{actionMenu}</div>)}
       {open &&
-        aliasForm &&
+        dialogOpen &&
         (portal ? (
           <MenuSurface
             container={portal}
-            ref={aliasSurface}
+            ref={popupSurface}
             className={`${positionCss.anchored} ${roomClass('cwi-alias-popover')}`}
           >
-            {aliasForm}
+            {editingAlias ? aliasForm : deleteForm}
           </MenuSurface>
         ) : (
-          <div className={roomClass('cwi-row-actions')}>{aliasForm}</div>
+          <div className={roomClass('cwi-row-actions')}>
+            {editingAlias ? aliasForm : deleteForm}
+          </div>
         ))}
       {nested}
     </li>

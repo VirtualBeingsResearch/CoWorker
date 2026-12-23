@@ -168,6 +168,14 @@ export class HumanImStore {
     return (rows as unknown as HumanImMessage[]).reverse()
   }
 
+  /** Delete one direct conversation's local history, including any queued delivery rows. */
+  deleteDm(peerNodeId: string, actorId: string): number {
+    const result = this.db
+      .prepare('DELETE FROM human_dm WHERE peer_node_id = ? AND actor_id = ?')
+      .run(peerNodeId, actorId)
+    return Number(result.changes)
+  }
+
   chatPreviews(): { latest: HumanImMessage[]; inbound: HumanImMessage[] } {
     const latest = this.db.prepare(`
       SELECT id, peer_node_id AS peerNodeId, actor_id AS actorId, direction, substr(text, 1, 240) AS text,
@@ -206,6 +214,14 @@ export class HumanImStore {
       )
       .all(...roomDmScopeArgs(scope), limit)
     return (rows as unknown as HumanRoomDmMessage[]).reverse()
+  }
+
+  /** Delete one room-scoped private conversation without touching the room or other threads. */
+  deleteRoomDm(scope: RoomDmScope): number {
+    const result = this.db
+      .prepare(`DELETE FROM human_room_dm WHERE ${ROOM_DM_SCOPE_WHERE}`)
+      .run(...roomDmScopeArgs(scope))
+    return Number(result.changes)
   }
 
   roomDmPreviews(): { latest: HumanRoomDmMessage[]; inbound: HumanRoomDmMessage[] } {

@@ -9,5 +9,6 @@ export function useConversationPreferences(nodeId: string, storage: Storage | un
     setAlias: store.setAlias,
     setPinned: store.setPinned,
     setMuted: store.setMuted,
+    setHidden: store.setHidden,
   }
 }

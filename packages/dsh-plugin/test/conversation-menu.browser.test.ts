@@ -3,12 +3,14 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { expect, it } from 'vitest'
 import { chromiumReady } from './browser-gate.js'
+import { conversationLocale } from '../src/client/conversationLocale.js'
 
 const repo = fileURLToPath(new URL('../../..', import.meta.url))
 const requirePlugin = createRequire(new URL('../package.json', import.meta.url))
 const requireUi = createRequire(new URL('../../ui/package.json', import.meta.url))
 const { chromium } = requirePlugin('playwright')
 const ready = chromiumReady(chromium)
+const en = conversationLocale(0)
 
 it.skipIf(!ready)(
   'keeps the conversation menu and inline alias editing usable by keyboard, mouse, and touch',
@@ -54,6 +56,7 @@ it.skipIf(!ready)(
               pin: (_, value) => setRow({ ...row, pinned: value }),
               mute: (_, value) => setRow({ ...row, muted: value }),
               read: () => setRow({ ...row, unread: false }),
+              remove: async () => true,
               room: (_, pane) => setResult(pane),
             }
             return <div className={listCss.scope + ' ' + layout.scope}>
@@ -215,6 +218,163 @@ it.skipIf(!ready)(
       await expect
         .poll(() => search.evaluate((node: Element) => node === document.activeElement))
         .toBe(true)
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'deletes a private chat after confirmation and keeps failed attempts retryable',
+  async () => {
+    const bundle = await build({
+      stdin: {
+        contents: `
+          import { useRef, useState } from 'react'
+          import { createRoot } from 'react-dom/client'
+          import { ConversationRowControls } from './packages/ui/src/im/conversationActions.tsx'
+          import { PortalProvider } from './packages/ui/src/hooks/portal.tsx'
+          import { conversationLocale } from './packages/dsh-plugin/src/client/conversationLocale.ts'
+          import layout from './packages/ui/src/im/conversationLayout.module.css'
+          import listCss from './packages/ui/src/im/conversationList.module.css'
+          import './packages/ui/src/styles/web.css'
+
+          const strings = { ...conversationLocale(0), 'rooms.cancel': 'Cancel' }
+          const t = (key, args) => (strings[key] ?? key).replace('{name}', args?.name ?? '')
+          const row = {
+            key: '["dm","paired","Lin"]', kind: 'direct', title: 'Lin', subtitle: 'Workstation',
+            preview: 'Hello', pinned: false, muted: false, unread: true,
+            peer: { nodeId: 'paired', name: 'Workstation', endpoint: 'https://example.test', actors: ['Lin'] },
+            actor: 'Lin',
+          }
+          function Fixture() {
+            const [open, toggle] = useState(false)
+            const [removed, setRemoved] = useState(false)
+            const [outcome, setOutcome] = useState('success')
+            const [status, setStatus] = useState('Ready')
+            const [calls, setCalls] = useState(0)
+            const [portal, setPortal] = useState(null)
+            const search = useRef(null)
+            const select = () => setStatus('Opened')
+            const actions = {
+              alias: () => '',
+              saveAlias: () => {},
+              pin: () => {},
+              mute: () => {},
+              read: () => {},
+              room: () => {},
+              remove: async () => {
+                setCalls((count) => count + 1)
+                await new Promise((resolve) => setTimeout(resolve, 200))
+                if (outcome === 'failure') {
+                  setStatus('Failed')
+                  return false
+                }
+                setRemoved(true)
+                setStatus('Deleted')
+                return true
+              },
+            }
+            return <div className={listCss.scope + ' ' + layout.scope}>
+              <PortalProvider container={portal}>
+                <input ref={search} aria-label="Search chats" />
+                <ul className={listCss['cwi-list']}>
+                  {!removed && <ConversationRowControls row={row} open={open} toggle={toggle}
+                    select={select} restoreFocus={() => search.current.focus()} actions={actions}
+                    t={t} metadata="Direct message · Workstation">
+                    <button onClick={select}>{row.title}</button>
+                  </ConversationRowControls>}
+                </ul>
+                <button onClick={() => setOutcome('failure')}>Fail next delete</button>
+                <button onClick={() => setOutcome('success')}>Succeed next delete</button>
+                <p role="status">{status}</p>
+                <p data-calls>{calls}</p>
+                <div ref={setPortal} data-test-portal />
+              </PortalProvider>
+            </div>
+          }
+          createRoot(document.querySelector('#fixture')).render(<Fixture />)
+        `,
+        loader: 'tsx',
+        resolveDir: repo,
+      },
+      bundle: true,
+      jsx: 'automatic',
+      outfile: 'private-chat-delete.js',
+      alias: Object.fromEntries(
+        ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'].map((name) => [
+          name,
+          requireUi.resolve(name),
+        ]),
+      ),
+      write: false,
+    })
+    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 640 } })
+      await page.setContent('<main data-cw-theme="web"><div id="fixture"></div></main>')
+      await page.addStyleTag({
+        content: bundle.outputFiles.find((file) => file.path.endsWith('.css'))!.text,
+      })
+      await page.addScriptTag({
+        content: bundle.outputFiles.find((file) => file.path.endsWith('.js'))!.text,
+      })
+      const trigger = page.getByRole('button', { name: 'Options for Lin' })
+      const search = page.getByRole('textbox', { name: 'Search chats' })
+      const menu = page.getByRole('menu', { name: 'Options for Lin' })
+      const dialog = page.getByRole('group', { name: en['conversations.deleteConfirm'] })
+      const confirm = dialog.getByRole('button', {
+        name: en['conversations.deleteAction'],
+        exact: true,
+      })
+      const active = () => page.locator(':focus').innerText()
+
+      await trigger.click()
+      await menu.getByRole('menuitem', { name: en['conversations.delete'] }).click()
+      await menu.waitFor({ state: 'hidden' })
+      await expect.poll(active).toBe('Cancel')
+      expect(await dialog.isVisible()).toBe(true)
+      expect(await trigger.getAttribute('aria-controls')).toBe(await dialog.getAttribute('id'))
+      expect(await trigger.getAttribute('aria-haspopup')).toBe(null)
+      await page.keyboard.press('Escape')
+      await menu.waitFor()
+      await expect.poll(active).toBe(en['conversations.delete']!)
+      await page.keyboard.press('Escape')
+      await menu.waitFor({ state: 'hidden' })
+      await expect
+        .poll(() => trigger.evaluate((node: Element) => node === document.activeElement))
+        .toBe(true)
+
+      await page.getByRole('button', { name: 'Fail next delete' }).click()
+      await trigger.click()
+      await menu.getByRole('menuitem', { name: en['conversations.delete'] }).click()
+      await confirm.click()
+      await expect.poll(() => confirm.isDisabled()).toBe(true)
+      const alert = dialog.getByRole('alert')
+      await alert.waitFor()
+      expect(await alert.textContent()).toBe(en['conversations.deleteFailed'])
+      expect(await confirm.isDisabled()).toBe(false)
+      expect(await page.getByRole('status').textContent()).toBe('Failed')
+      await expect.poll(active).toBe(en['conversations.deleteAction']!)
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect.poll(active).toBe(en['conversations.delete']!)
+      await page.keyboard.press('Escape')
+      await expect
+        .poll(() => trigger.evaluate((node: Element) => node === document.activeElement))
+        .toBe(true)
+
+      await page.getByRole('button', { name: 'Succeed next delete' }).click()
+      await trigger.click()
+      await menu.getByRole('menuitem', { name: en['conversations.delete'] }).click()
+      await confirm.click()
+      await expect.poll(() => confirm.isDisabled()).toBe(true)
+      await expect.poll(() => page.getByRole('status').textContent()).toBe('Deleted')
+      await expect
+        .poll(() => search.evaluate((node: Element) => node === document.activeElement))
+        .toBe(true)
+      expect(await page.getByRole('button', { name: 'Options for Lin' }).count()).toBe(0)
+      expect(await page.locator('[data-calls]').textContent()).toBe('2')
     } finally {
       await browser.close()
     }

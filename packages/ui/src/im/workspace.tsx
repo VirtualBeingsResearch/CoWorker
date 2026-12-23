@@ -158,6 +158,11 @@ export interface WorkspaceApi {
     text: string,
     signal: AbortSignal,
   ): Promise<HumanImMessage>
+  deleteDm(
+    recipient: { peerNodeId: string; actorId: string },
+    signal: AbortSignal,
+  ): Promise<boolean>
+  deleteRoomDm(scope: RoomDmScope, signal: AbortSignal): Promise<boolean>
   sendRoomDm(scope: RoomDmScope, text: string, signal: AbortSignal): Promise<RoomDmMessage>
 }
 
@@ -331,6 +336,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     setAlias: setDirectAlias,
     setPinned,
     setMuted,
+    setHidden,
   } = useConversationPreferences(identity.nodeId, storage)
   const [roomShortcut, setRoomShortcut] = useState<{ key: string; pane: RoomShortcut }>()
   const clearRoomShortcut = useCallback((shortcut: { pane: RoomShortcut }) => {
@@ -348,6 +354,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     receiveRoomDmPreviews,
     readMessage,
     readConversations,
+    forgetConversation,
   } = useLocalRead(identity.nodeId, storage)
   const roomDmPreview = useWorkspaceRead(
     api.roomDmPreviews,
@@ -506,6 +513,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   function openConversation(key: string, focusHeading = false) {
     setRoomShortcut(undefined)
     setDirectFocus(focusHeading ? { key } : undefined)
+    setHidden(key, undefined)
     setSelection(key)
     setSecondary('chat')
     setMobileView('detail')
@@ -559,6 +567,72 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     pin: (given, value) => setPinned(given.key, value),
     mute: (given, value) => setMuted(given.key, value),
     read: (given) => markChatRead(given as ConversationRow),
+    remove: async (given) => {
+      const row = given as ConversationRow
+      if (isRoomConversation(row)) return false
+      const signal = scope.current?.signal
+      if (!signal) return false
+      const previousMessageId =
+        row.kind === 'direct'
+          ? preview.data?.latest.find(
+              (message) => message.peerNodeId === row.peer.nodeId && message.actorId === row.actor,
+            )?.id
+          : roomDms.threads.get(keyOf(row.room))?.find((message) => roomDmKey(message) === row.key)
+              ?.id
+      try {
+        if (row.kind === 'direct') {
+          await api.deleteDm({ peerNodeId: row.peer.nodeId, actorId: row.actor }, signal)
+          if (signal.aborted) return false
+          preview.setData((previous) =>
+            previous
+              ? {
+                  latest: previous.latest.filter(
+                    (message) =>
+                      message.peerNodeId !== row.peer.nodeId || message.actorId !== row.actor,
+                  ),
+                  inbound: previous.inbound.filter(
+                    (message) =>
+                      message.peerNodeId !== row.peer.nodeId || message.actorId !== row.actor,
+                  ),
+                }
+              : previous,
+          )
+        } else {
+          await api.deleteRoomDm(row.scope, signal)
+          if (signal.aborted) return false
+          roomDmPreview.setData((previous) =>
+            previous
+              ? {
+                  latest: previous.latest.filter((message) => roomDmKey(message) !== row.key),
+                  inbound: previous.inbound.filter((message) => roomDmKey(message) !== row.key),
+                }
+              : previous,
+          )
+          setOpenedRoomDms((previous) => {
+            if (!previous.has(row.key)) return previous
+            const next = new Map(previous)
+            next.delete(row.key)
+            return next
+          })
+        }
+      } catch {
+        return false
+      }
+      setHidden(row.key, previousMessageId ?? '')
+      updateDraft(row.key, emptyComposerDocument())
+      forgetConversation(row.key)
+      setSendStates((previous) => {
+        if (!previous.has(row.key)) return previous
+        const next = new Map(previous)
+        next.delete(row.key)
+        return next
+      })
+      if (selection === row.key) {
+        setSelection('')
+        setMobileView('list')
+      }
+      return true
+    },
     room: (given, next) => {
       const row = given as ConversationRow
       if (!isRoomConversation(row)) return

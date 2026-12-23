@@ -171,6 +171,25 @@ describe('room private chat client', () => {
     ])
   })
 
+  it('deletes direct and room-scoped history through validated RPCs', async () => {
+    const call = vi
+      .fn<ConnectionRpc['call']>()
+      .mockResolvedValueOnce({ ok: true, value: true })
+      .mockResolvedValueOnce({ ok: true, value: true })
+      .mockResolvedValueOnce({ ok: true, value: [] })
+    const api = createImApi({ call })
+    const signal = new AbortController().signal
+    const direct = { peerNodeId: 'peer', actorId: 'human' }
+    await expect(api.deleteDm(direct, signal)).resolves.toBe(true)
+    await expect(api.deleteRoomDm(scope, signal)).resolves.toBe(true)
+    await expect(api.deleteRoomDm(scope, signal)).rejects.toThrow('unavailable')
+    expect(call.mock.calls.map((call) => call[2])).toEqual([
+      { method: 'deleteDm', payload: direct },
+      { method: 'deleteRoomDm', payload: scope },
+      { method: 'deleteRoomDm', payload: scope },
+    ])
+  })
+
   it('provides English and Chinese encryption and delivery feedback', () => {
     expect(roomEn['rooms.dm.help']).toContain('end-to-end encrypted')
     expect(roomZh['rooms.dm.help']).toContain('端到端加密')

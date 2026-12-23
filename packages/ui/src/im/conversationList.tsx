@@ -147,6 +147,11 @@ export function ConversationList({
       actions.read(row)
       setFeedback(t('conversations.markedRead'))
     },
+    async remove(row) {
+      const removed = await actions.remove(row)
+      if (removed) setFeedback(t('conversations.deleted'))
+      return removed
+    },
   }
   const searching = Boolean(query.trim())
   const sections = conversationSections(rows, (row) =>

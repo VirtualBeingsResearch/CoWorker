@@ -324,6 +324,17 @@ it('delivers sealed private text between unpaired room members through their sha
     text: 'Reply',
     status: 'received',
   })
+  expect(alice.deleteRoomDm(target(bobId))).toBe(true)
+  expect(alice.listRoomDmMessages(target(bobId))).toEqual([])
+  expect(alice.listRoomDmPreviews()).toEqual({ latest: [], inbound: [] })
+  expect(restartedBob.listRoomDmMessages(target(aliceId))).toHaveLength(2)
+  expect(await restartedBob.sendRoomDm(target(aliceId), 'After local deletion')).toMatchObject({
+    status: 'sent',
+  })
+  expect(alice.listRoomDmMessages(target(bobId))).toMatchObject([
+    { text: 'After local deletion', direction: 'inbound' },
+  ])
+  expect(alice.listRoomDmPreviews().latest).toMatchObject([{ text: 'After local deletion' }])
   expect(await setPolicy(false)).toMatchObject({ status: 'accepted' })
   await expect.poll(() => alice.listRooms()[0]?.allow_member_dm).toBe(false)
   await expect(

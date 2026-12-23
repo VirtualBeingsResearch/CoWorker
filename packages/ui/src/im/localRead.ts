@@ -66,6 +66,14 @@ export function pruneDmHistory(
     : put(state, key, { ...current, pending })
 }
 
+/** Drop the local read markers for a conversation whose messages were deleted. */
+export function forgetLocalRead(state: LocalRead, key: string): LocalRead {
+  if (!state.has(key)) return state
+  const next = new Map(state)
+  next.delete(key)
+  return next
+}
+
 export function hasUnreadDm(state: LocalRead, key: string, preview?: HumanImMessage): boolean {
   const local = state.get(key) ?? empty
   return (

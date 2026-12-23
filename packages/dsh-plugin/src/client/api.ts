@@ -169,6 +169,8 @@ export function createImApi(rpc: ConnectionRpc) {
           value.every((row) => roomDmMessage(row) && sameRoomDmScope(row, scope)),
         signal,
       ),
+    deleteRoomDm: (scope: RoomDmScope, signal: AbortSignal) =>
+      call('deleteRoomDm', scope, (value): value is true => value === true, signal),
     sendRoomDm: (scope: RoomDmScope, text: string, signal: AbortSignal) =>
       call(
         'sendRoomDm',
@@ -197,6 +199,8 @@ export function createImApi(rpc: ConnectionRpc) {
         },
         signal,
       ),
+    deleteDm: (recipient: Recipient, signal: AbortSignal) =>
+      call('deleteDm', recipient, (value): value is true => value === true, signal),
     send: (recipient: Recipient, text: string, signal: AbortSignal) =>
       call(
         'sendDm',

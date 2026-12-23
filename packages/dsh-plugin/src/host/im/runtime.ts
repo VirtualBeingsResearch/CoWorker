@@ -518,6 +518,12 @@ export class HumanImRuntime {
     return this.store.messages(peerNodeId, actorId, limit)
   }
 
+  deleteDm(peerNodeId: string, actorId: string): boolean {
+    this.peerActor(peerNodeId, actorId)
+    this.store.deleteDm(peerNodeId, actorId)
+    return true
+  }
+
   sendDm(peerNodeId: string, actorId: string, text: string): Promise<HumanImMessage> {
     const peer = this.peerActor(peerNodeId, actorId)
     if (!validText(text)) throw new HumanImError('invalid_message')
@@ -545,6 +551,12 @@ export class HumanImRuntime {
     this.assertActive()
     if (!this.roomDmView(scope)) throw new RoomError('dm_not_allowed')
     return this.store.roomDmMessages(scope, DM_HISTORY_LIMIT)
+  }
+
+  deleteRoomDm(scope: RoomDmScope): boolean {
+    this.assertActive()
+    this.store.deleteRoomDm(scope)
+    return true
   }
 
   listRoomDmPreviews() {

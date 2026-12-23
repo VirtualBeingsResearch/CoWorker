@@ -5,6 +5,7 @@ import { roomDmKey, type RoomDmMessage } from './rooms/roomDm.js'
 import {
   decodeLocalRead,
   encodeLocalRead,
+  forgetLocalRead,
   markConversationRead,
   markLocalRead,
   noteIncomingDm,
@@ -78,5 +79,18 @@ export function useLocalRead(nodeId: string, storage: Storage | undefined) {
     },
     [update],
   )
-  return { state, receiveDms, receiveRoomDmPreviews, readMessage, readConversations }
+  const forgetConversation = useCallback(
+    (key: string) => {
+      update((current) => forgetLocalRead(current, key))
+    },
+    [update],
+  )
+  return {
+    state,
+    receiveDms,
+    receiveRoomDmPreviews,
+    readMessage,
+    readConversations,
+    forgetConversation,
+  }
 }

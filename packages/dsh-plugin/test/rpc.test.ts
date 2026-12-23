@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createImApi } from '../src/client/api.js'
 import { createImFetch } from '../src/host/fetch.js'
-import { HumanImError } from '../src/host/im/runtime.js'
+import { HumanImError, type HumanImRuntime } from '../src/host/im/runtime.js'
 import { createImRpc, matchesImRpc } from '../src/host/rpc.js'
+import { roomMethods, roomRpc } from '../src/host/roomRpc.js'
 import { IM_ENDPOINT, IM_ROUTE } from '../src/wire.js'
 
 const browser = { id: 'browser', principal: { kind: 'owner' } }
@@ -16,6 +17,7 @@ function setup() {
     addPairing: vi.fn(),
     listChatPreviews: vi.fn(() => ({ latest: [], inbound: [] })),
     listMessages: vi.fn(() => []),
+    deleteDm: vi.fn(() => true),
     sendDm: vi.fn(),
   }
   const open = vi.fn(async () => ops)
@@ -23,6 +25,18 @@ function setup() {
 }
 
 describe('Coworker IM RPC', () => {
+  it('routes validated room-scoped private chat deletion through the room RPC table', () => {
+    expect(roomMethods.has('deleteRoomDm')).toBe(true)
+    const deleteRoomDm = vi.fn(() => true)
+    const runtime = { deleteRoomDm } as unknown as HumanImRuntime
+    const fields = { roomId: 'room', hostNodeId: 'host', peerNodeId: 'peer', actorId: 'human' }
+    expect(roomRpc(runtime, 'deleteRoomDm', fields)).toBe(true)
+    expect(deleteRoomDm).toHaveBeenCalledWith(fields)
+    expect(() => roomRpc(runtime, 'deleteRoomDm', { ...fields, roomId: '' })).toThrow(
+      'invalid_request',
+    )
+  })
+
   it('admits authenticated owner peers by principal, not by the in-process browserPeer id', async () => {
     const { rpc, open } = setup()
     // DSH Desktop authenticates its page as an owner Peer separate from connection.browserPeer.
@@ -92,6 +106,10 @@ describe('Coworker IM RPC', () => {
       rpc('coworkerIm.listMessages', { peerNodeId: 'im_peer', actorId: 'main' }, signal, browser),
     ).resolves.toEqual({ ok: true, value: [] })
     expect(ops.listMessages).toHaveBeenCalledWith('im_peer', 'main')
+    await expect(
+      rpc('coworkerIm.deleteDm', { peerNodeId: 'im_peer', actorId: 'main' }, signal, browser),
+    ).resolves.toEqual({ ok: true, value: true })
+    expect(ops.deleteDm).toHaveBeenCalledWith('im_peer', 'main')
   })
 
   it('returns known failure codes and keeps internal error details on the Host', async () => {

@@ -467,6 +467,105 @@ describe('unified conversation list', () => {
   })
 })
 
+describe('local private chat deletion', () => {
+  it('hides a deleted direct chat until a different latest message arrives', () => {
+    const values = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    }
+    const direct = dmKey(peer.nodeId, 'Lin')
+    const old: HumanImMessage = {
+      id: 'deleted-latest',
+      peerNodeId: peer.nodeId,
+      actorId: 'Lin',
+      direction: 'inbound',
+      text: 'Old text',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      status: 'received',
+    }
+    const store = createConversationPreferenceStore('local', storage)
+    store.setHidden(direct, old.id)
+    const project = (preferences: ConversationPreferences, previews: HumanImMessage[]) =>
+      rows([], { preferences, previews })
+    expect(
+      project(createConversationPreferenceStore('local', storage).getSnapshot(), []).map(
+        (row) => row.key,
+      ),
+    ).not.toContain(direct)
+    expect(
+      project(createConversationPreferenceStore('local', storage).getSnapshot(), [old]).map(
+        (row) => row.key,
+      ),
+    ).not.toContain(direct)
+    expect(project(store.getSnapshot(), []).map((row) => row.key)).toContain(
+      dmKey(peer.nodeId, 'Qian'),
+    )
+    expect(
+      project(store.getSnapshot(), [
+        { ...old, id: 'new-latest', text: 'New text', timestamp: '2026-02-01T00:00:00.000Z' },
+      ]).find((row) => row.key === direct),
+    ).toMatchObject({ preview: 'New text', unread: true })
+    store.setHidden(direct, undefined)
+    expect(project(store.getSnapshot(), []).map((row) => row.key)).toContain(direct)
+  })
+
+  it('hides a deleted room-scoped private chat until it receives another message', () => {
+    const group = dmRoom()
+    const key = roomDmKey(scopedRecipient)
+    const store = createConversationPreferenceStore('local')
+    store.setHidden(key, roomDmPreview.id)
+    const project = (
+      messages: readonly RoomDmMessage[] | undefined,
+      openedRoomDms: readonly RoomDmScope[] = [scopedRecipient],
+    ) =>
+      rows([group], {
+        preferences: store.getSnapshot(),
+        ...(messages ? { roomDmMessages: new Map([[keyOf(group), messages]]) } : {}),
+        openedRoomDms,
+      }).filter((row) => row.kind === 'room-dm')
+    expect(project([roomDmPreview])).toEqual([])
+    expect(project(undefined)).toEqual([])
+    const fresh = {
+      ...roomDmPreview,
+      id: 'fresh-room-dm',
+      text: 'New room private text',
+      timestamp: '2026-02-01T00:00:00.000Z',
+    }
+    expect(project([roomDmPreview, fresh])).toMatchObject([
+      { key, preview: fresh.text, title: 'Lin' },
+    ])
+    store.setHidden(key, undefined)
+    expect(project(undefined)).toMatchObject([{ key, preview: 'No messages yet' }])
+  })
+
+  it('persists the hidden message cursor only for private chats and clears empty preferences', () => {
+    const values = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    }
+    const direct = dmKey(peer.nodeId, 'Lin')
+    const room = roomKey('latest/shared-id')
+    const store = createConversationPreferenceStore('local', storage)
+    store.setHidden(direct, 'message-1')
+    store.setHidden(room, 'must-be-ignored')
+    expect(values.has('coworker-im:conversation-preferences:v1:local')).toBe(true)
+    expect(createConversationPreferenceStore('local', storage).getSnapshot().get(direct)).toEqual({
+      hiddenMessageId: 'message-1',
+      pinned: false,
+      muted: false,
+    })
+    expect(
+      createConversationPreferenceStore('local', storage).getSnapshot().get(room),
+    ).toBeUndefined()
+    store.setHidden(direct, '')
+    expect(store.getSnapshot().get(direct)?.hiddenMessageId).toBe('')
+    store.setHidden(direct, undefined)
+    expect(store.getSnapshot().has(direct)).toBe(false)
+  })
+})
+
 describe('local conversation preferences', () => {
   it('reloads scoped DM preferences separately from direct and room preferences', () => {
     const values = new Map<string, string>()

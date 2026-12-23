@@ -2,6 +2,12 @@ export type ConversationPreference = {
   alias?: string
   pinned: boolean
   muted: boolean
+  /**
+   * The latest message id seen when the private chat was deleted locally. The
+   * chat stays hidden while it has no message or that same message, and a
+   * newer message brings it back into the list.
+   */
+  hiddenMessageId?: string
 }
 
 export type ConversationPreferences = ReadonlyMap<string, Readonly<ConversationPreference>>
@@ -26,15 +32,20 @@ function normalize(value: unknown, kind: 'dm' | 'room'): ConversationPreference 
   if (!value || typeof value !== 'object') return { ...defaults }
   const alias =
     kind === 'dm' && 'alias' in value && typeof value.alias === 'string' ? value.alias.trim() : ''
+  const hiddenMessageId =
+    kind === 'dm' && 'hiddenMessageId' in value && typeof value.hiddenMessageId === 'string'
+      ? value.hiddenMessageId
+      : undefined
   return {
     ...(alias ? { alias } : {}),
+    ...(hiddenMessageId === undefined ? {} : { hiddenMessageId }),
     pinned: 'pinned' in value && value.pinned === true,
     muted: 'muted' in value && value.muted === true,
   }
 }
 
-function hasPreference({ alias, pinned, muted }: ConversationPreference): boolean {
-  return Boolean(alias || pinned || muted)
+function hasPreference({ alias, pinned, muted, hiddenMessageId }: ConversationPreference): boolean {
+  return Boolean(alias || pinned || muted) || hiddenMessageId !== undefined
 }
 
 function readPreferences(
@@ -72,7 +83,8 @@ export function createConversationPreferenceStore(nodeId: string, storage?: Pref
     if (
       current.alias === next.alias &&
       current.pinned === next.pinned &&
-      current.muted === next.muted
+      current.muted === next.muted &&
+      current.hiddenMessageId === next.hiddenMessageId
     )
       return
 
@@ -99,5 +111,7 @@ export function createConversationPreferenceStore(nodeId: string, storage?: Pref
     setAlias: (key: string, alias: string) => update(key, { alias }),
     setPinned: (key: string, pinned: boolean) => update(key, { pinned }),
     setMuted: (key: string, muted: boolean) => update(key, { muted }),
+    setHidden: (key: string, messageId: string | undefined) =>
+      update(key, { hiddenMessageId: messageId }),
   }
 }

@@ -11,6 +11,7 @@
 `packages/dsh-plugin/` ships a peer-to-peer IM node plugin for DeepSeek Harness (`0.3.x`). It registers the **Coworker IM** (`coworker-im`) sidebar entry and conversations panel plus a bundle settings page under **Plugins → Coworker IM**:
 
 - **Conversations and rooms**: exchange direct messages with Coworker's `main` actor, exposed Sprites, and other human DSH nodes, and participate in groups, channels, Spaces with managed child rooms, threads, room-scoped private chats, attachments, message search, and the system inbox.
+- **Deleting private chats**: the conversation menu can delete the local history of a direct message or a room-scoped private chat. This only affects the current DSH profile's local records; the other participant keeps their copy, and new messages make the conversation reappear in the list.
 - **Node administration**: manage node pairing, encrypted identity backup and restore, infrastructure Relay settings, explicit multi-hop relay routes, and retirement or deletion of locally hosted rooms.
 - **Data boundary**: RPC routes admit only authenticated DSH Owner principals; chat databases and identity credentials are isolated per DSH profile, and uninstalling never deletes local chat history.
 

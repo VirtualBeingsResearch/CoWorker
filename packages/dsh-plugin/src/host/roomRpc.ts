@@ -46,6 +46,7 @@ export const roomMethods = new Set([
   'listRoomInbox',
   'listRoomDmMessages',
   'listRoomDmPreviews',
+  'deleteRoomDm',
   'sendRoomDm',
   'readRoomInbox',
   'createRoom',
@@ -123,6 +124,7 @@ export function roomRpc(runtime: HumanImRuntime, method: string, fields: Record<
   const host = string(fields.hostNodeId)
   switch (method) {
     case 'listRoomDmMessages':
+    case 'deleteRoomDm':
     case 'sendRoomDm': {
       const scope = {
         roomId: room,
@@ -130,9 +132,9 @@ export function roomRpc(runtime: HumanImRuntime, method: string, fields: Record<
         peerNodeId: string(fields.peerNodeId, 64),
         actorId: string(fields.actorId),
       }
-      return method === 'listRoomDmMessages'
-        ? runtime.listRoomDmMessages(scope)
-        : runtime.sendRoomDm(scope, string(fields.text, 8_000))
+      if (method === 'listRoomDmMessages') return runtime.listRoomDmMessages(scope)
+      if (method === 'deleteRoomDm') return runtime.deleteRoomDm(scope)
+      return runtime.sendRoomDm(scope, string(fields.text, 8_000))
     }
     case 'syncRoom':
       return runtime.syncRoom(room, host)
