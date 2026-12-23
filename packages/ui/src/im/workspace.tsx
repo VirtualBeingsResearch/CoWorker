@@ -462,7 +462,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
         `${roomSelector('cwi-space-toggle')}[data-current-child]`,
       ) ??
       (searchRef.current?.value.trim() ? searchRef.current : undefined) ??
-      list?.querySelector<HTMLHeadingElement>(`${roomSelector('cwi-list-title')} h1`)
+      list?.querySelector<HTMLHeadingElement>(`${roomSelector('cwi-list-head')} h1`)
     target?.focus()
   }, [mobileView])
 

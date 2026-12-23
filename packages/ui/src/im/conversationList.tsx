@@ -1,4 +1,12 @@
-import { Avatar, Button, EmptyState, LoadingState, SearchField } from '../primitives/index.js'
+import {
+  Avatar,
+  Button,
+  EmptyState,
+  IconButton,
+  LoadingState,
+  SearchField,
+  Spinner,
+} from '../primitives/index.js'
 import { roomClass } from './rooms/classes.js'
 import { MasterDetailPane } from '../patterns/index.js'
 import { useId, useMemo, useState, type ReactNode, type RefObject } from 'react'
@@ -15,6 +23,7 @@ import {
   ChevronUp,
   Inbox,
   Plus,
+  Retry,
   Shield,
   Space,
   Speaker,
@@ -397,63 +406,39 @@ export function ConversationList({
       aria-label={t('conversations.title')}
     >
       <header className={roomClass('cwi-list-head')}>
-        <div className={roomClass('cwi-list-title')}>
-          <h1 tabIndex={-1}>{t('conversations.title')}</h1>
-          <div className={roomClass('cwi-title-actions')}>
-            <Button
-              variant="outline"
-              size="sm"
-              className={roomClass('cwi-action')}
-              onClick={onRefresh}
-              disabled={refreshing}
-            >
-              {t(refreshing ? 'refreshing' : 'refresh')}
-            </Button>
-          </div>
+        <h1 className={roomClass('cwi-sr-only')} tabIndex={-1}>
+          {t('conversations.title')}
+        </h1>
+        <div className={roomClass('cwi-list-tools')}>
+          <SearchField
+            ref={searchRef}
+            className={roomClass('cwi-search')}
+            autoComplete="off"
+            aria-label={t('conversations.search')}
+            placeholder={t('conversations.search')}
+            value={query}
+            onChange={setQuery}
+          />
+          <IconButton
+            type="button"
+            variant="outline"
+            size="sm"
+            className={roomClass('cwi-refresh')}
+            onClick={onRefresh}
+            disabled={refreshing}
+            aria-label={t(refreshing ? 'refreshing' : 'refresh')}
+            title={t(refreshing ? 'refreshing' : 'refresh')}
+            aria-busy={refreshing || undefined}
+          >
+            {refreshing ? <Spinner label={t('refreshing')} size={14} /> : <Retry />}
+          </IconButton>
         </div>
-        <SearchField
-          ref={searchRef}
-          className={roomClass('cwi-search')}
-          autoComplete="off"
-          aria-label={t('conversations.search')}
-          placeholder={t('conversations.search')}
-          value={query}
-          onChange={setQuery}
-        />
         {notices}
         <p className={roomClass('cwi-feedback cwim-muted')} role="status">
           {feedback}
         </p>
       </header>
       <nav className={roomClass('cwi-list-scroll')} aria-label={t('conversations.title')}>
-        <ul className={roomClass('cwi-list cwi-inbox-list')}>
-          <li>
-            <button
-              type="button"
-              className={roomClass('cwi-row-button')}
-              data-kind="inbox"
-              aria-current={pane === 'inbox' ? 'page' : undefined}
-              onClick={() => setPane('inbox')}
-            >
-              <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
-                <Inbox />
-              </span>
-              <span className={roomClass('cwi-row-body')}>
-                <span className={roomClass('cwi-row-title')}>
-                  <bdi className={roomClass('cwi-ellipsize')}>{t('rooms.inbox')}</bdi>
-                  {inboxCount > 0 && (
-                    <span
-                      className={roomClass('cwi-count-badge')}
-                      aria-label={t('rooms.inboxCount', { count: inboxCount })}
-                    >
-                      {inboxCount}
-                    </span>
-                  )}
-                </span>
-              </span>
-            </button>
-          </li>
-        </ul>
         {hasMatches ? (
           <>
             {renderSection(
@@ -486,6 +471,34 @@ export function ConversationList({
             )}
           </div>
         )}
+        <ul className={roomClass('cwi-list cwi-inbox-list')}>
+          <li>
+            <button
+              type="button"
+              className={roomClass('cwi-row-button')}
+              data-kind="inbox"
+              aria-current={pane === 'inbox' ? 'page' : undefined}
+              onClick={() => setPane('inbox')}
+            >
+              <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
+                <Inbox />
+              </span>
+              <span className={roomClass('cwi-row-body')}>
+                <span className={roomClass('cwi-row-title')}>
+                  <bdi className={roomClass('cwi-ellipsize')}>{t('rooms.inbox')}</bdi>
+                  {inboxCount > 0 && (
+                    <span
+                      className={roomClass('cwi-count-badge')}
+                      aria-label={t('rooms.inboxCount', { count: inboxCount })}
+                    >
+                      {inboxCount}
+                    </span>
+                  )}
+                </span>
+              </span>
+            </button>
+          </li>
+        </ul>
       </nav>
       <footer className={roomClass('cwi-list-footer')}>
         <nav className={roomClass('cwi-feature-rows')} aria-label={t('settings.tools')}>

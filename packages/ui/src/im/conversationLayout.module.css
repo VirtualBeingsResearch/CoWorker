@@ -20,30 +20,22 @@
     gap: 8px;
     padding: 10px 12px 6px;
   }
-  .cwi-list-title {
-    display: flex;
-    flex-wrap: wrap;
+  .cwi-list-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
+    min-inline-size: 0;
     padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
   }
-  .cwi-title-actions {
-    display: flex;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 4px;
-    min-inline-size: 0;
-  }
-  .cwi-list-title h1 {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    margin: 0;
+  .cwi-refresh[data-cw-button] {
+    inline-size: 32px;
+    min-inline-size: 32px;
+    block-size: 32px;
+    min-block-size: 32px;
+    padding: 0;
+    border-radius: var(--cw-radius-md);
+    corner-shape: var(--cw-corner-shape);
   }
   .cwi-search {
     display: block;
@@ -66,11 +58,16 @@
     color: var(--cw-alias-text);
   }
   .cwi-list-scroll {
+    display: flex;
+    flex-direction: column;
     min-block-size: 0;
     flex: 1;
     overflow: auto;
     overscroll-behavior: contain;
     padding: 0 12px;
+  }
+  .cwi-list-scroll > * {
+    flex: 0 0 auto;
   }
   .cwi-list {
     padding: 0;

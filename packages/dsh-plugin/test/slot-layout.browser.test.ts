@@ -229,6 +229,19 @@ it.skipIf(!ready)(
       const bounds = await Promise.all([directory.boundingBox(), detail.boundingBox()])
       expect(bounds[0]!.width).toBe(288)
       expect(bounds[1]!.x).toBe(bounds[0]!.x + bounds[0]!.width)
+      const searchField = directory.getByRole('searchbox', { name: 'conversations.search' })
+      const refreshButton = directory.getByRole('button', { name: 'refresh' })
+      const searchBox = (await searchField.boundingBox())!
+      const refreshBox = (await refreshButton.boundingBox())!
+      expect(
+        Math.abs(searchBox.y + searchBox.height / 2 - (refreshBox.y + refreshBox.height / 2)),
+      ).toBeLessThanOrEqual(1)
+      expect(refreshBox.x).toBeGreaterThanOrEqual(searchBox.x + searchBox.width)
+      const inbox = directory.locator('button[data-kind="inbox"]')
+      const inboxBox = (await inbox.boundingBox())!
+      const footerBox = (await directory.locator('footer').boundingBox())!
+      expect(inboxBox.y).toBeGreaterThan(searchBox.y + searchBox.height + 100)
+      expect(footerBox.y - (inboxBox.y + inboxBox.height)).toBeLessThan(16)
       const welcome = detail.getByRole('region', { name: 'conversations.select' })
       await welcome.waitFor()
       expect(await welcome.getByRole('heading', { name: 'conversations.select' }).isVisible()).toBe(
