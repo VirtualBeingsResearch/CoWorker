@@ -1,17 +1,43 @@
+import { useState } from 'react'
 import { roomClass } from './classes.js'
 import { NoticeBanner } from '../../patterns/index.js'
-import { Button, Input, Select, Textarea } from '../../primitives/index.js'
-import { useState } from 'react'
+import { Button, Checkbox, Input, Select, Textarea } from '../../primitives/index.js'
 import {
-  eventTicket,
+  Alert,
+  Bubble,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Close,
+  Clock,
+  Eye,
+  Inbox as InboxIcon,
+  Members,
+  Shield,
+  Speaker,
+} from '../../icons/index.js'
+import {
   retirementDeadline,
   spaceAccessChange,
   type ActiveInvite,
   type InboxEntry as InboxEntryModel,
 } from './inboxProjection.js'
+import {
+  buildSystemInbox,
+  hostKeyFingerprint,
+  INBOX_FILTERS,
+  inviteCountdown,
+  isTicketActive,
+  relativeTime,
+  shortNodeId,
+  useInboxClock,
+  type InboxFilter,
+  type InboxTicketView,
+  type SystemInboxItem,
+} from './inboxModel.js'
 import type { AcknowledgeInbox } from './types.js'
 import { useRetirementCountdown } from './eviction.js'
-import { ChoiceChecklist, Feedback, Label, RoomSection, useOperation } from './ui.js'
+import { ChoiceChecklist, Confirm, Feedback, Label, useOperation } from './ui.js'
 import {
   keyOf,
   succeeded,
@@ -235,6 +261,626 @@ export function Invitation({
   )
 }
 
+type Respond = (
+  input: {
+    invite: RoomInvite
+    decision: 'accept' | 'decline'
+    alias: string
+    unreadIds: readonly string[]
+  },
+  signal: AbortSignal,
+) => Promise<RoomOutcome>
+
+interface CardContext {
+  t: RoomTranslate
+  format: FormatDate
+  locale: string
+  now: number
+  localNodeId: string
+  selected?: string
+  onSelect: (view?: InboxTicketView) => void
+  open: (key: string) => void
+  migrate: (key: string) => void
+  setAlias: (key: string, alias: string) => void
+  respond: Respond
+  markRead: (ids: readonly string[], signal: AbortSignal) => Promise<RoomOutcome>
+  remove: (ids: readonly string[], signal: AbortSignal) => Promise<RoomOutcome>
+  aliasOf: (room: { host_node_id: string; room_id: string }) => string
+  batch: boolean
+  checked: ReadonlySet<string>
+  toggleCheck: (key: string, checked: boolean) => void
+}
+
+const TINTS = 6
+
+function InboxAvatar({ name, nodeId }: { name: string; nodeId: string }) {
+  let hash = 0
+  for (const character of nodeId) hash = (hash * 31 + (character.codePointAt(0) ?? 0)) % TINTS
+  return (
+    <span className={roomClass('cwi-inbox-avatar')} data-tint={hash} aria-hidden="true">
+      {(name.trim()[0] ?? '?').toUpperCase()}
+    </span>
+  )
+}
+
+function historyLabel(t: RoomTranslate, mode: InboxTicketView['ticket']['history_mode']) {
+  if (mode === 'recent_20') return t('rooms.inbox.historyRecent')
+  if (mode === 'since_joined') return t('rooms.inbox.historySince')
+  return t('rooms.inbox.historyAll')
+}
+
+function countdownText(
+  t: RoomTranslate,
+  countdown: ReturnType<typeof inviteCountdown>,
+): string | undefined {
+  if (!countdown) return undefined
+  return remainingLabel(t, countdown)
+}
+
+function remainingLabel(
+  t: RoomTranslate,
+  { days, hours, minutes }: { days: number; hours: number; minutes: number },
+) {
+  if (days > 0)
+    return hours > 0
+      ? t('rooms.inbox.remainingDays', { days, hours })
+      : t('rooms.inbox.remainingDaysOnly', { days })
+  if (hours > 0) return t('rooms.inbox.remainingHours', { hours })
+  return t('rooms.inbox.remainingMinutes', { minutes: Math.max(1, minutes) })
+}
+
+function StatusBadge({
+  status,
+  t,
+}: {
+  status: RoomInvite['status'] | undefined
+  t: RoomTranslate
+}) {
+  if (!status) return null
+  const tone =
+    status === 'joined'
+      ? 'success'
+      : status === 'expired'
+        ? 'warning'
+        : status === 'revoked' || status === 'rejected'
+          ? 'danger'
+          : 'neutral'
+  return (
+    <span className={roomClass('cwi-inbox-badge')} data-tone={tone}>
+      {t(`rooms.invite.${status}`)}
+    </span>
+  )
+}
+
+function TicketButton({ view, context }: { view?: InboxTicketView; context: CardContext }) {
+  if (!view) return null
+  const active = context.selected === view.key
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-pressed={active}
+      onClick={() => context.onSelect(active ? undefined : view)}
+    >
+      <Eye />
+      {context.t('rooms.inbox.viewTicket')}
+    </Button>
+  )
+}
+
+function NoteStrip({ note, t }: { note: string; t: RoomTranslate }) {
+  return (
+    <p className={roomClass('cwi-inbox-note')} dir="auto">
+      <Bubble />
+      <span>
+        <span className={roomClass('cwi-inbox-note-label')}>{t('rooms.inbox.note')}</span>
+        <bdi>{note}</bdi>
+      </span>
+    </p>
+  )
+}
+
+function TargetRoom({
+  view,
+  t,
+  localNodeId,
+  action,
+}: {
+  view: InboxTicketView
+  t: RoomTranslate
+  localNodeId: string
+  action?: React.ReactNode
+}) {
+  const host = shortNodeId(view.ticket.host.node_id)
+  return (
+    <div className={roomClass('cwi-inbox-target')}>
+      <span className={roomClass('cwi-inbox-target-icon')} aria-hidden="true">
+        <Speaker />
+      </span>
+      <div className={roomClass('cwi-inbox-target-text')}>
+        <p className={roomClass('cwi-inbox-target-name')}>
+          <bdi>{view.ticket.room_name}</bdi>
+        </p>
+        <p className={roomClass('cwi-inbox-target-meta')}>
+          {t(`rooms.kind.${view.ticket.room_kind}`)}
+          {view.room && view.room.member_count > 0
+            ? ` | ${t('rooms.inbox.members', { count: view.room.member_count })}`
+            : ''}
+          {` | ${
+            view.ticket.host.node_id === localNodeId
+              ? t('rooms.inbox.hostDirect', { host })
+              : t('rooms.inbox.host', { host })
+          }`}
+          {` | ${t('rooms.inbox.history', { mode: historyLabel(t, view.ticket.history_mode) })}`}
+        </p>
+      </div>
+      {action}
+    </div>
+  )
+}
+
+function InviteCard({ item, context }: { item: SystemInboxItem; context: CardContext }) {
+  const { t, now } = context
+  const invite = item.invite!
+  const view = item.ticket!
+  const ticket = invite.ticket
+  const [collapsed, setCollapsed] = useState(false)
+  const [alias, setAlias] = useState('')
+  const op = useOperation(t)
+  const countdown = inviteCountdown(ticket.expires_at, now)
+  const remaining = countdownText(t, countdown)
+  const respond = (decision: 'accept' | 'decline') =>
+    void op.run((signal) =>
+      context.respond({ invite, decision, alias, unreadIds: item.unreadIds }, signal),
+    )
+  return (
+    <article className={roomClass('cwi-inbox-card')} data-kind="invite">
+      <header className={roomClass('cwi-inbox-card-head')}>
+        <div className={roomClass('cwi-inbox-who')}>
+          <InboxAvatar name={view.name} nodeId={view.nodeId} />
+          <div className={roomClass('cwi-inbox-who-text')}>
+            <p className={roomClass('cwi-inbox-line')}>
+              <bdi className={roomClass('cwi-inbox-name')}>{view.name}</bdi>
+              <span className={roomClass('cwi-inbox-id')}>{shortNodeId(view.nodeId)}</span>
+              <span className={roomClass('cwi-inbox-verb')}>{t('rooms.inbox.invitedYou')}</span>
+            </p>
+            {collapsed && (
+              <p className={roomClass('cwi-inbox-subline')}>
+                <Speaker />
+                <bdi className={roomClass('cwi-inbox-room')}>{ticket.room_name}</bdi>
+                <span className={roomClass('cwi-inbox-room-meta')}>
+                  {t(`rooms.kind.${ticket.room_kind}`)}
+                  {item.room && item.room.member_count > 0
+                    ? ` · ${t('rooms.inbox.members', { count: item.room.member_count })}`
+                    : ''}
+                </span>
+              </p>
+            )}
+          </div>
+        </div>
+        <div className={roomClass('cwi-inbox-card-actions')}>
+          {countdown?.urgent && (
+            <span className={roomClass('cwi-inbox-badge')} data-tone="danger">
+              {t('rooms.inbox.expiringSoon')}
+            </span>
+          )}
+          {remaining && (
+            <span
+              className={roomClass('cwi-inbox-remaining')}
+              data-urgent={countdown?.urgent || undefined}
+            >
+              <Clock />
+              {remaining}
+            </span>
+          )}
+          <TicketButton view={view} context={context} />
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={!collapsed}
+            aria-label={t(collapsed ? 'rooms.inbox.expand' : 'rooms.inbox.collapse')}
+            onClick={() => setCollapsed((current) => !current)}
+          >
+            {collapsed ? <ChevronDown /> : <ChevronUp />}
+          </Button>
+        </div>
+      </header>
+      {!collapsed && (
+        <>
+          {view.note && <NoteStrip note={view.note} t={t} />}
+          <TargetRoom view={view} t={t} localNodeId={context.localNodeId} />
+          <div className={roomClass('cwi-inbox-foot')}>
+            <label className={roomClass('cwi-inbox-alias')}>
+              <span>{t('rooms.inbox.alias')}</span>
+              <Input
+                value={alias}
+                maxLength={160}
+                readOnly={op.pending}
+                placeholder={ticket.room_name}
+                onChange={(event) => setAlias(event.currentTarget.value)}
+              />
+            </label>
+            <div className={roomClass('cwi-inbox-foot-actions')}>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={op.pending}
+                onClick={() => respond('decline')}
+              >
+                <Close />
+                {t('rooms.invite.decline')}
+              </Button>
+              <Button variant="primary" disabled={op.pending} onClick={() => respond('accept')}>
+                <Check />
+                {t('rooms.inbox.acceptInvite')}
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
+      <Feedback text={op.feedback} />
+    </article>
+  )
+}
+
+function PendingCard({ item, context }: { item: SystemInboxItem; context: CardContext }) {
+  const { t, now } = context
+  const view = item.ticket!
+  const op = useOperation(t)
+  const countdown = inviteCountdown(view.ticket.expires_at, now)
+  return (
+    <article className={roomClass('cwi-inbox-card')} data-kind="pending">
+      <header className={roomClass('cwi-inbox-card-head')}>
+        <div className={roomClass('cwi-inbox-who')}>
+          <span className={roomClass('cwi-inbox-tile')} aria-hidden="true">
+            <Members />
+          </span>
+          <div className={roomClass('cwi-inbox-who-text')}>
+            <p className={roomClass('cwi-inbox-line')}>
+              <bdi className={roomClass('cwi-inbox-name')}>{view.ticket.room_name}</bdi>
+              <span className={roomClass('cwi-inbox-badge')} data-tone="info">
+                {t('rooms.inbox.processing')}
+              </span>
+            </p>
+            <p className={roomClass('cwi-inbox-subline')}>
+              <span>{t(`rooms.kind.${view.ticket.room_kind}`)}</span>
+              <span aria-hidden="true">·</span>
+              <span className={roomClass('cwi-inbox-hint')}>
+                {t('rooms.inbox.pendingDescription')}
+              </span>
+            </p>
+          </div>
+        </div>
+        <div className={roomClass('cwi-inbox-card-actions')}>
+          {countdown && (
+            <span className={roomClass('cwi-inbox-remaining')}>{countdownText(t, countdown)}</span>
+          )}
+          {item.room && (
+            <Button variant="ghost" size="sm" onClick={() => context.open(keyOf(item.room!))}>
+              {t('rooms.inbox.viewRoom')}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            aria-disabled={op.pending || !item.unreadIds.length}
+            onClick={() => {
+              if (op.pending || !item.unreadIds.length) return
+              void op.run((signal) => context.markRead(item.unreadIds, signal))
+            }}
+          >
+            {t(item.unreadIds.length ? 'rooms.inbox.read' : 'rooms.inbox.wasRead')}
+          </Button>
+        </div>
+      </header>
+      <Feedback text={op.feedback} />
+    </article>
+  )
+}
+
+function NoticeFacts({
+  change,
+  t,
+}: {
+  change: NonNullable<ReturnType<typeof spaceAccessChange>>
+  t: RoomTranslate
+}) {
+  const facts: { key: string; label: string; tone: 'success' | 'danger' | 'neutral' }[] = []
+  for (const tag of change.addedTags.slice(0, 4))
+    facts.push({
+      key: `tag+:${tag}`,
+      label: t('rooms.inbox.tagAddedChip', { name: tag }),
+      tone: 'success',
+    })
+  for (const tag of change.removedTags.slice(0, 4))
+    facts.push({
+      key: `tag-:${tag}`,
+      label: t('rooms.inbox.tagRemovedChip', { name: tag }),
+      tone: 'danger',
+    })
+  const hiddenTags =
+    change.addedTagsMore +
+    change.removedTagsMore +
+    Math.max(0, change.addedTags.length - 4) +
+    Math.max(0, change.removedTags.length - 4)
+  if (hiddenTags)
+    facts.push({
+      key: 'tags-more',
+      label: t('rooms.inbox.moreChips', { count: hiddenTags }),
+      tone: 'neutral',
+    })
+  if (change.addedRooms)
+    facts.push({
+      key: 'rooms+',
+      label: t('rooms.inbox.roomAddedChip', { count: change.addedRooms }),
+      tone: 'success',
+    })
+  if (change.removedRooms)
+    facts.push({
+      key: 'rooms-',
+      label: t('rooms.inbox.roomRemovedChip', { count: change.removedRooms }),
+      tone: 'danger',
+    })
+  if (!facts.length) return null
+  return (
+    <ul className={roomClass('cwi-inbox-facts')}>
+      {facts.map((fact) => (
+        <li key={fact.key} className={roomClass('cwi-inbox-fact')} data-tone={fact.tone}>
+          {fact.label}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function NoticeCard({ item, context }: { item: SystemInboxItem; context: CardContext }) {
+  const { t, format, locale, now } = context
+  const op = useOperation(t)
+  const entry = item.entry!
+  const deadline = retirementDeadline(entry.event)
+  const countdown = useRetirementCountdown(entry.activeRetirement ? deadline : undefined)
+  const access = spaceAccessChange(entry.event)
+  const details = entry.event.details ?? {}
+  const roomName =
+    item.room?.name ??
+    (typeof details.room_name === 'string' ? details.room_name : undefined) ??
+    (typeof details.room === 'string' ? details.room : undefined) ??
+    t('rooms.inbox.event')
+  const retirement = Boolean(deadline)
+  const tone = retirement ? 'warning' : 'neutral'
+  const handled = relativeTime(entry.event.timestamp, locale, now) ?? format(entry.event.timestamp)
+  const title = retirement
+    ? countdown
+      ? t('rooms.inbox.evictionTitle', {
+          remaining: remainingLabel(t, countdown),
+        })
+      : t('rooms.eviction.title')
+    : roomName
+  const description = retirement
+    ? deadline && entry.activeRetirement
+      ? t('rooms.inbox.evictionDescription', {
+          host: shortNodeId(entry.event.host_node_id ?? item.room?.host_node_id ?? ''),
+          room: roomName,
+          date: format(deadline),
+        })
+      : deadline
+        ? t('rooms.eviction.record', { date: format(deadline) })
+        : undefined
+    : access
+      ? t('rooms.inbox.spaceAccess')
+      : entry.event.type === 'room.removed'
+        ? t('rooms.inbox.removed')
+        : details.status === 'rejected' ||
+            details.status === 'failed' ||
+            typeof details.error_code === 'string'
+          ? t('rooms.err.failed')
+          : t('rooms.inbox.event')
+  const openLabel =
+    entry.event.type === 'space.access_changed' ? 'rooms.inbox.openSpace' : 'rooms.inbox.open'
+  return (
+    <article className={roomClass('cwi-inbox-card')} data-kind="notice" data-tone={tone}>
+      <header className={roomClass('cwi-inbox-notice-head')}>
+        {context.batch && (
+          <span className={roomClass('cwi-inbox-select')}>
+            <Checkbox
+              checked={context.checked.has(item.key)}
+              aria-label={t('rooms.inbox.batchSelect', { room: roomName })}
+              onChange={(event) => context.toggleCheck(item.key, event.currentTarget.checked)}
+            />
+          </span>
+        )}
+        <span className={roomClass('cwi-inbox-tile')} data-tone={tone} aria-hidden="true">
+          <Alert />
+        </span>
+        <div className={roomClass('cwi-inbox-notice-body')}>
+          <div className={roomClass('cwi-inbox-notice-top')}>
+            <p className={roomClass('cwi-inbox-line')}>
+              <bdi className={roomClass('cwi-inbox-name')}>{title}</bdi>
+              {retirement && (
+                <span className={roomClass('cwi-inbox-badge')} data-tone="warning">
+                  {t('rooms.inbox.important')}
+                </span>
+              )}
+              <span className={roomClass('cwi-inbox-time')}>{handled}</span>
+            </p>
+            <div className={roomClass('cwi-inbox-card-actions')}>
+              {item.room && (
+                <Button variant="ghost" size="sm" onClick={() => context.open(keyOf(item.room!))}>
+                  {t(openLabel)}
+                </Button>
+              )}
+              {retirement && item.room && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => context.migrate(keyOf(item.room!))}
+                >
+                  {t('rooms.inbox.migrate')}
+                </Button>
+              )}
+              {!!item.unreadIds.length && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={op.pending}
+                  onClick={() => void op.run((signal) => context.markRead(item.unreadIds, signal))}
+                >
+                  {t(retirement ? 'rooms.inbox.gotIt' : 'rooms.inbox.read')}
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={op.pending}
+                onClick={() => void op.run((signal) => context.remove(item.eventIds, signal))}
+              >
+                {t('rooms.delete')}
+              </Button>
+            </div>
+          </div>
+          {description && <p className={roomClass('cwi-inbox-description')}>{description}</p>}
+          {access && <NoticeFacts change={access} t={t} />}
+          <Feedback text={op.feedback} />
+        </div>
+      </header>
+    </article>
+  )
+}
+
+function HistoryCard({ item, context }: { item: SystemInboxItem; context: CardContext }) {
+  const { t, format, locale, now } = context
+  const entry = item.entry!
+  const op = useOperation(t)
+  const [expanded, setExpanded] = useState(false)
+  const view = item.ticket
+  const name = view?.name ?? item.room?.name ?? t('rooms.inbox.event')
+  const nodeId = view?.nodeId ?? entry.event.host_node_id ?? ''
+  const roomName = view?.ticket.room_name ?? item.room?.name ?? t('rooms.inbox.event')
+  const status = item.ticket?.status ?? entry.inviteStatus
+  const handled = relativeTime(entry.event.timestamp, locale, now) ?? format(entry.event.timestamp)
+  const alias = item.room ? context.aliasOf(item.room) : ''
+  return (
+    <article
+      className={roomClass('cwi-inbox-card')}
+      data-kind="history"
+      data-selected={view && context.selected === view.key ? '' : undefined}
+    >
+      <header className={roomClass('cwi-inbox-card-head')}>
+        <div className={roomClass('cwi-inbox-who')}>
+          {context.batch && (
+            <Checkbox
+              checked={context.checked.has(item.key)}
+              aria-label={t('rooms.inbox.batchSelect', { room: roomName })}
+              onChange={(event) => context.toggleCheck(item.key, event.currentTarget.checked)}
+            />
+          )}
+          <InboxAvatar name={name} nodeId={nodeId} />
+          <div className={roomClass('cwi-inbox-who-text')}>
+            <p className={roomClass('cwi-inbox-line')}>
+              <bdi className={roomClass('cwi-inbox-name')}>{name}</bdi>
+              {view && <span className={roomClass('cwi-inbox-id')}>{shortNodeId(nodeId)}</span>}
+              <span className={roomClass('cwi-inbox-verb')}>{t('rooms.inbox.invitedYou')}</span>
+            </p>
+            <p className={roomClass('cwi-inbox-subline')}>
+              <Speaker />
+              <bdi className={roomClass('cwi-inbox-room')}>{roomName}</bdi>
+              <span className={roomClass('cwi-inbox-room-meta')}>
+                {view ? t(`rooms.kind.${view.ticket.room_kind}`) : t('rooms.inbox.event')}
+                {item.room && item.room.member_count > 0
+                  ? ` · ${t('rooms.inbox.members', { count: item.room.member_count })}`
+                  : ''}
+              </span>
+            </p>
+          </div>
+        </div>
+        <div className={roomClass('cwi-inbox-card-actions')}>
+          <StatusBadge status={status} t={t} />
+          <span className={roomClass('cwi-inbox-time')}>{handled}</span>
+          {!context.batch && <TicketButton view={view} context={context} />}
+          {!context.batch && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={op.pending}
+              onClick={() => void op.run((signal) => context.remove(item.eventIds, signal))}
+            >
+              {t('rooms.inbox.removeRecord')}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={expanded}
+            aria-label={t(expanded ? 'rooms.inbox.collapse' : 'rooms.inbox.expand')}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            {expanded ? <ChevronUp /> : <ChevronDown />}
+          </Button>
+        </div>
+      </header>
+      {expanded && (
+        <>
+          {view?.note && <NoteStrip note={view.note} t={t} />}
+          {view && (
+            <TargetRoom
+              view={view}
+              t={t}
+              localNodeId={context.localNodeId}
+              action={
+                item.room ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => context.open(keyOf(item.room!))}
+                  >
+                    {t('rooms.inbox.enterRoom')}
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+          {item.room && alias && (
+            <p className={roomClass('cwi-inbox-alias-note')}>
+              {t('rooms.inbox.aliasNote')} <bdi>{alias}</bdi>
+            </p>
+          )}
+        </>
+      )}
+      <Feedback text={op.feedback} />
+    </article>
+  )
+}
+
+function InboxEmpty({ t, onHistory }: { t: RoomTranslate; onHistory: () => void }) {
+  return (
+    <div className={roomClass('cwi-inbox-empty')}>
+      <span className={roomClass('cwi-inbox-empty-icon')} aria-hidden="true">
+        <InboxIcon size={24} />
+      </span>
+      <h3>{t('rooms.inbox.emptyTitle')}</h3>
+      <p>{t('rooms.inbox.emptyDescription')}</p>
+      <Button variant="ghost" size="sm" onClick={onHistory}>
+        {t('rooms.inbox.emptyAction')}
+      </Button>
+    </div>
+  )
+}
+
+function filterLabel(t: RoomTranslate, filter: InboxFilter) {
+  switch (filter) {
+    case 'pending':
+      return t('rooms.inbox.filterPending')
+    case 'processing':
+      return t('rooms.inbox.filterProcessing')
+    case 'notice':
+      return t('rooms.inbox.filterNotice')
+    case 'history':
+      return t('rooms.inbox.filterHistory')
+    default:
+      return t('rooms.inbox.filterAll')
+  }
+}
+
 export function Inbox({
   entries,
   activeInvites,
@@ -242,9 +888,15 @@ export function Inbox({
   t,
   call,
   format,
+  locale,
   reload,
   open,
+  migrate,
   setAlias,
+  aliasOf = () => '',
+  selected,
+  onSelect,
+  localNodeId,
 }: {
   entries: InboxEntryModel[]
   activeInvites: ActiveInvite[]
@@ -252,242 +904,424 @@ export function Inbox({
   t: RoomTranslate
   call: RoomCall
   format: FormatDate
+  locale: string
   reload: () => void
   open: (key: string) => void
+  migrate: (key: string) => void
   setAlias: (key: string, alias: string) => void
+  aliasOf?: (room: { host_node_id: string; room_id: string }) => string
+  selected?: InboxTicketView
+  onSelect: (view?: InboxTicketView) => void
+  localNodeId: string
 }) {
-  return (
-    <RoomSection title={t('rooms.inbox')}>
-      {activeInvites.length === 0 && entries.length === 0 && (
-        <p className={roomClass('cwim-muted')}>{t('rooms.inbox.empty')}</p>
-      )}
-      <ul className={roomClass('cwr-list')}>
-        {entries
-          .filter((entry) => entry.activeRetirement)
-          .map((entry) => (
-            <InboxEntry key={entry.event.id} {...{ entry, acknowledge, t, format, open }} />
-          ))}
-        {activeInvites.map(({ invite, room, unreadIds }) => (
-          <InviteCard
-            key={JSON.stringify([
-              invite.ticket.host.node_id,
-              invite.ticket.room_id,
-              invite.ticket.invite_id,
-            ])}
-            {...{ invite, unreadIds, acknowledge, t, call, format, reload, setAlias }}
-            open={room ? () => open(keyOf(room)) : undefined}
-          />
-        ))}
-        {entries
-          .filter((entry) => !entry.activeRetirement)
-          .map((entry) => (
-            <InboxEntry key={entry.event.id} {...{ entry, acknowledge, t, format, open }} />
-          ))}
-      </ul>
-    </RoomSection>
-  )
-}
-
-function InviteCard({
-  invite,
-  unreadIds,
-  acknowledge,
-  t,
-  call,
-  format,
-  reload,
-  setAlias,
-  open,
-}: {
-  invite: RoomInvite
-  unreadIds: string[]
-  acknowledge: AcknowledgeInbox
-  t: RoomTranslate
-  call: RoomCall
-  format: FormatDate
-  reload: () => void
-  setAlias: (key: string, alias: string) => void
-  open?: () => void
-}) {
+  const now = useInboxClock()
+  const view = buildSystemInbox({ invites: activeInvites, entries, now })
+  const [filter, setFilter] = useState<InboxFilter>('all')
+  const [batch, setBatch] = useState(false)
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set())
   const op = useOperation(t)
-  const [alias, setNickname] = useState('')
-  const { ticket } = invite
-  function respond(decision: 'accept' | 'decline') {
-    void op.run(async (signal) => {
-      const result = await call<RoomOutcome>(
-        'respondRoomInvite',
-        { inviteId: ticket.invite_id, decision },
-        signal,
-      )
-      if (!signal.aborted) {
-        if (succeeded(result)) {
-          if (decision === 'accept' && alias.trim())
-            setAlias(`${ticket.host.node_id}/${ticket.room_id}`, alias.trim())
-          await acknowledge(unreadIds, signal)
-        }
-        if (!signal.aborted) reload()
+  const shown = view.items.filter((item) => filter === 'all' || item.filter === filter)
+  const clearable = view.items.filter(
+    (item) => item.filter === 'notice' || item.filter === 'history',
+  )
+  const batchScope = view.items.filter((item) =>
+    filter === 'all'
+      ? item.filter === 'notice' || item.filter === 'history'
+      : item.filter === filter,
+  )
+  const clearScope = filter === 'all' ? clearable : batchScope
+  const listActions =
+    (filter === 'all' || filter === 'notice' || filter === 'history') &&
+    clearScope.length > 0 &&
+    !batch
+  const clearLabel = t(
+    filter === 'notice'
+      ? 'rooms.inbox.clearNotice'
+      : filter === 'history'
+        ? 'rooms.inbox.clearHistory'
+        : 'rooms.inbox.clearAll',
+  )
+  const clearQuestion = t(
+    filter === 'notice'
+      ? 'rooms.inbox.clearNoticeConfirm'
+      : filter === 'history'
+        ? 'rooms.inbox.clearConfirm'
+        : 'rooms.inbox.clearAllConfirm',
+    { count: clearScope.length },
+  )
+  const context: CardContext = {
+    t,
+    format,
+    locale,
+    now,
+    localNodeId,
+    selected: selected?.key,
+    onSelect,
+    open,
+    migrate,
+    setAlias,
+    aliasOf,
+    batch: batch && filter !== 'pending' && filter !== 'processing',
+    checked,
+    toggleCheck: (key, on) =>
+      setChecked((current) => {
+        const next = new Set(current)
+        if (on) next.add(key)
+        else next.delete(key)
+        return next
+      }),
+    markRead: async (ids, signal) => {
+      const result = await acknowledge(ids, signal)
+      if (!signal.aborted) reload()
+      return result
+    },
+    remove: async (ids, signal) => {
+      const result = await call<RoomOutcome>('removeRoomInbox', { ids: [...ids] }, signal)
+      if (!signal.aborted && succeeded(result)) {
+        setChecked(new Set())
+        reload()
       }
       return result
-    })
+    },
+    respond: async ({ invite, decision, alias, unreadIds }, signal) => {
+      const result = await call<RoomOutcome>(
+        'respondRoomInvite',
+        { inviteId: invite.ticket.invite_id, decision },
+        signal,
+      )
+      if (signal.aborted) return result
+      if (succeeded(result)) {
+        const key = `${invite.ticket.host.node_id}/${invite.ticket.room_id}`
+        if (decision === 'accept' && alias.trim()) setAlias(key, alias.trim())
+        await acknowledge(unreadIds, signal)
+      }
+      if (!signal.aborted) reload()
+      return result
+    },
   }
+  const selectedIds = new Set(
+    view.items.filter((item) => checked.has(item.key)).flatMap((item) => item.eventIds),
+  )
   return (
-    <li className={roomClass('cwr-card cwr-stack')}>
-      <div className={roomClass('cwr-row')}>
-        <strong>
-          <bdi>{ticket.room_name}</bdi>
-        </strong>
-        <span>
-          {t(`rooms.kind.${ticket.room_kind}`)} · {t(`rooms.invite.${invite.status}`)}
-        </span>
-      </div>
-      <p>
-        {t('rooms.invite.from', {
-          member: ticket.inviter_actor
-            ? `${ticket.inviter_actor}@${ticket.inviter_node_id}`
-            : ticket.inviter_node_id,
-        })}
-      </p>
-      {invite.inviter_note && (
-        <p className={roomClass('cwr-text')} dir="auto">
-          {invite.inviter_note}
-        </p>
-      )}
-      <dl className={roomClass('cwr-details')}>
-        <dt>{t('rooms.host')}</dt>
-        <dd>
-          <bdi>{ticket.host.node_id}</bdi>
-        </dd>
-      </dl>
-      <p className={roomClass('cwim-muted')}>
-        {t('rooms.invite.expires', { date: format(ticket.expires_at) })}
-      </p>
-      {open ? (
-        <Button type="button" variant="primary" onClick={open}>
-          {t('rooms.inbox.open')}
+    <section className={roomClass('cwi-inbox')} aria-label={t('rooms.inbox.title')}>
+      <header className={roomClass('cwi-inbox-head')}>
+        <div className={roomClass('cwi-inbox-heading')}>
+          <h2>{t('rooms.inbox.title')}</h2>
+          <p>{t('rooms.inbox.subtitle')}</p>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-disabled={op.pending || !view.unreadIds.length}
+          onClick={() => {
+            if (op.pending || !view.unreadIds.length) return
+            void op.run(async (signal) => {
+              const result = await acknowledge(view.unreadIds, signal)
+              if (!signal.aborted) reload()
+              return result
+            })
+          }}
+        >
+          {t('rooms.inbox.markAllRead')}
         </Button>
-      ) : (
-        invite.status === 'pending' && (
-          <>
-            <Label title={t('rooms.alias')}>
-              <Input
-                value={alias}
-                maxLength={160}
-                readOnly={op.pending}
-                onChange={(event) => setNickname(event.currentTarget.value)}
-              />
-            </Label>
-            <div className={roomClass('cwr-row')}>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={op.pending}
-                onClick={() => respond('accept')}
-              >
-                {t('rooms.invite.accept')}
-              </Button>
-              <Button type="button" disabled={op.pending} onClick={() => respond('decline')}>
-                {t('rooms.invite.decline')}
-              </Button>
-            </div>
-          </>
-        )
+      </header>
+      <div
+        className={roomClass('cwi-inbox-filters')}
+        role="group"
+        aria-label={t('rooms.inbox.filters')}
+      >
+        {INBOX_FILTERS.map((entry) => {
+          const count = view.counts[entry]
+          return (
+            <button
+              key={entry}
+              type="button"
+              className={roomClass('cwi-inbox-chip')}
+              aria-pressed={filter === entry}
+              onClick={() => setFilter(entry)}
+            >
+              <span>{filterLabel(t, entry)}</span>
+              {count > 0 && <span className={roomClass('cwi-inbox-chip-count')}>{count}</span>}
+            </button>
+          )
+        })}
+      </div>
+      <ul className={roomClass('cwi-inbox-stream')} data-empty={view.items.length ? undefined : ''}>
+        {shown.map((item) => (
+          <li key={item.key} className={roomClass('cwi-inbox-item')}>
+            {item.kind === 'invite' ? (
+              <InviteCard item={item} context={context} />
+            ) : item.kind === 'pending' ? (
+              <PendingCard item={item} context={context} />
+            ) : item.kind === 'notice' ? (
+              <NoticeCard item={item} context={context} />
+            ) : (
+              <HistoryCard {...{ item, context }} />
+            )}
+          </li>
+        ))}
+        {!shown.length && (
+          <li className={roomClass('cwi-inbox-item')}>
+            {view.items.length ? (
+              <div className={roomClass('cwi-inbox-empty')} data-compact>
+                <h3>{t('rooms.inbox.filterEmptyTitle')}</h3>
+                <Button variant="ghost" size="sm" onClick={() => setFilter('all')}>
+                  {t('rooms.inbox.filterReset')}
+                </Button>
+              </div>
+            ) : (
+              <InboxEmpty t={t} onHistory={() => setFilter('history')} />
+            )}
+          </li>
+        )}
+      </ul>
+      {listActions && (
+        <div className={roomClass('cwi-inbox-list-actions')}>
+          <span className={roomClass('cwi-inbox-clear')}>
+            <Confirm
+              t={t}
+              label={clearLabel}
+              question={clearQuestion}
+              destructive
+              disabled={op.pending}
+              action={() =>
+                op.run((signal) =>
+                  context.remove(
+                    clearScope.flatMap((item) => item.eventIds),
+                    signal,
+                  ),
+                )
+              }
+            />
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => setBatch(true)}>
+            {t('rooms.inbox.batchManage')}
+          </Button>
+        </div>
       )}
       <Feedback text={op.feedback} />
-    </li>
+      {batch && (
+        <div
+          className={roomClass('cwi-inbox-batch')}
+          role="group"
+          aria-label={t('rooms.inbox.batchManage')}
+        >
+          <p className={roomClass('cwi-inbox-batch-count')}>
+            <Check aria-hidden="true" />
+            {t('rooms.inbox.batchSelected', { count: selectedIds.size })}
+          </p>
+          <div className={roomClass('cwi-inbox-batch-actions')}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setChecked(new Set(batchScope.map((item) => item.key)))}
+            >
+              {t('rooms.inbox.batchAll')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={op.pending || !selectedIds.size}
+              onClick={() =>
+                void op.run(async (signal) => {
+                  const result = await context.remove([...selectedIds], signal)
+                  if (!signal.aborted && succeeded(result)) setBatch(false)
+                  return result
+                })
+              }
+            >
+              {t('rooms.inbox.batchRemove')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setBatch(false)
+                setChecked(new Set())
+              }}
+            >
+              {t('rooms.inbox.batchCancel')}
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
   )
 }
 
-function InboxEntry({
-  entry: { event, room, inviteStatus, unreadIds, activeRetirement },
-  acknowledge,
+function AuditField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className={roomClass('cwi-audit-field')}>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  )
+}
+
+function AuditCheck({ label }: { label: string }) {
+  return (
+    <p className={roomClass('cwi-audit-check')}>
+      <span className={roomClass('cwi-audit-check-mark')} aria-hidden="true">
+        <Check />
+      </span>
+      {label}
+    </p>
+  )
+}
+
+export function InboxAudit({
+  selection,
   t,
   format,
-  open,
+  onClose,
 }: {
-  entry: InboxEntryModel
-  acknowledge: AcknowledgeInbox
+  selection?: InboxTicketView
   t: RoomTranslate
   format: FormatDate
-  open: (key: string) => void
+  onClose: () => void
 }) {
-  const op = useOperation(t)
-  const details = event.details ?? {}
-  const ticket = eventTicket(event)
-  const deadline = retirementDeadline(event)
-  const countdown = useRetirementCountdown(activeRetirement ? deadline : undefined)
-  const accessChange = spaceAccessChange(event)
+  const now = useInboxClock()
+  const [copied, setCopied] = useState<'copied' | 'failed'>()
+  const active = isTicketActive(selection, now)
+  const countdown = selection ? inviteCountdown(selection.ticket.expires_at, now) : undefined
+  const publicKey = selection?.ticket.host.public_key
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied('copied')
+    } catch {
+      setCopied('failed')
+    }
+  }
   return (
-    <li
-      className={roomClass(
-        activeRetirement ? 'cwr-card cwr-stack cwr-eviction' : 'cwr-card cwr-stack',
+    <section className={roomClass('cwi-audit')} aria-label={t('rooms.inbox.auditTitle')}>
+      <header className={roomClass('cwi-audit-head')}>
+        <h2>{t('rooms.inbox.auditTitle')}</h2>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={t('rooms.inbox.auditClose')}
+          onClick={onClose}
+        >
+          <Close />
+        </Button>
+      </header>
+      <div className={roomClass('cwi-audit-divider')} />
+      {!selection ? (
+        <div className={roomClass('cwi-audit-empty')}>
+          <span className={roomClass('cwi-audit-empty-icon')} aria-hidden="true">
+            <Shield size={24} />
+          </span>
+          <h3>{t('rooms.inbox.auditEmptyTitle')}</h3>
+          <p>{t('rooms.inbox.auditEmptyDescription')}</p>
+        </div>
+      ) : (
+        <div className={roomClass('cwi-audit-body')}>
+          <div className={roomClass('cwi-audit-context')}>
+            <InboxAvatar name={selection.name} nodeId={selection.nodeId} />
+            <div>
+              <p className={roomClass('cwi-audit-context-title')}>
+                {t('rooms.inbox.auditCurrent', { name: selection.name })}
+              </p>
+              <p className={roomClass('cwi-audit-context-hint')}>
+                {countdown
+                  ? t('rooms.inbox.auditHint', {
+                      remaining: countdownText(t, countdown) ?? '',
+                    })
+                  : t('rooms.inbox.auditHintExpired', {
+                      date: format(selection.ticket.expires_at),
+                    })}
+              </p>
+            </div>
+          </div>
+          <div className={roomClass('cwi-audit-ticket')}>
+            <h3>{t('rooms.inbox.auditDetails')}</h3>
+            <p className={roomClass('cwi-audit-verdict')} data-valid={active || undefined}>
+              <Shield aria-hidden="true" />
+              {t(active ? 'rooms.inbox.auditValid' : 'rooms.inbox.auditExpired')}
+            </p>
+            <dl className={roomClass('cwi-audit-fields')}>
+              <AuditField label={t('rooms.inbox.auditTicketId')}>
+                <span className={roomClass('cwi-audit-mono')}>{selection.ticket.invite_id}</span>
+              </AuditField>
+              <AuditField label={t('rooms.inbox.auditHost')}>
+                <span className={roomClass('cwi-audit-mono')}>
+                  <bdi>{selection.ticket.host.node_id}</bdi>
+                </span>
+              </AuditField>
+              {publicKey && (
+                <AuditField label={t('rooms.inbox.auditKey')}>
+                  <span className={roomClass('cwi-audit-key-row')}>
+                    <span className={roomClass('cwi-audit-mono')}>
+                      ed25519 {hostKeyFingerprint(publicKey)}
+                    </span>
+                    <Button variant="ghost" size="sm" onClick={() => void copy(publicKey)}>
+                      {t('rooms.inbox.auditCopy')}
+                    </Button>
+                  </span>
+                  {copied && (
+                    <span className={roomClass('cwi-audit-copied')} role="status">
+                      {t(
+                        copied === 'copied'
+                          ? 'rooms.inbox.auditCopied'
+                          : 'rooms.inbox.auditCopyFailed',
+                      )}
+                    </span>
+                  )}
+                </AuditField>
+              )}
+              <AuditField label={t('rooms.inbox.auditMode')}>
+                {t(
+                  selection.ticket.mode === 'direct' ? 'rooms.invite.direct' : 'rooms.invite.optIn',
+                )}
+              </AuditField>
+              <AuditField label={t('rooms.inbox.auditHistory')}>
+                {historyLabel(t, selection.ticket.history_mode)}
+              </AuditField>
+            </dl>
+            <div className={roomClass('cwi-audit-block')}>
+              <p className={roomClass('cwi-audit-block-title')}>
+                {t('rooms.inbox.auditSignature')}
+              </p>
+              <AuditCheck label={t('rooms.inbox.auditSignatureLine')} />
+            </div>
+            <div className={roomClass('cwi-audit-block')}>
+              <p className={roomClass('cwi-audit-block-title')}>{t('rooms.inbox.auditBinding')}</p>
+              <AuditCheck label={t('rooms.inbox.auditBindingLine')} />
+            </div>
+            <div className={roomClass('cwi-audit-block')}>
+              <p className={roomClass('cwi-audit-block-title')}>{t('rooms.inbox.auditSecurity')}</p>
+              <p className={roomClass('cwi-audit-security')}>
+                {t('rooms.inbox.auditSecurityLine')}
+              </p>
+            </div>
+            <details className={roomClass('cwi-audit-raw')}>
+              <summary>{t('rooms.inbox.auditRaw')}</summary>
+              <pre>{JSON.stringify(selection.ticket, null, 2)}</pre>
+            </details>
+          </div>
+          {selection.room && (
+            <div className={roomClass('cwi-audit-rules')}>
+              <h3>{t('rooms.inbox.auditRules')}</h3>
+              <dl className={roomClass('cwi-audit-fields')}>
+                <AuditField label={t('rooms.inbox.auditMemberDm')}>
+                  {t(
+                    selection.room.allow_member_dm ? 'rooms.inbox.auditOn' : 'rooms.inbox.auditOff',
+                  )}
+                </AuditField>
+                <AuditField label={t('rooms.inbox.auditMembersVisible')}>
+                  {t(
+                    selection.room.members_visible ? 'rooms.inbox.auditOn' : 'rooms.inbox.auditOff',
+                  )}
+                </AuditField>
+                <AuditField label={t('rooms.inbox.auditHistory')}>
+                  {historyLabel(t, selection.ticket.history_mode)}
+                </AuditField>
+              </dl>
+            </div>
+          )}
+        </div>
       )}
-    >
-      <div className={roomClass('cwr-row')}>
-        <strong>
-          <bdi>
-            {room?.name ??
-              (typeof ticket?.room_name === 'string' ? ticket.room_name : undefined) ??
-              (typeof details.room_name === 'string' ? details.room_name : undefined) ??
-              (typeof details.room === 'string' ? details.room : t('rooms.inbox.event'))}
-          </bdi>
-        </strong>
-        <time>{format(event.timestamp)}</time>
-      </div>
-      {deadline ? (
-        <p>
-          {t(activeRetirement ? 'rooms.eviction.ends' : 'rooms.eviction.record', {
-            date: format(deadline),
-          })}
-        </p>
-      ) : inviteStatus ? (
-        <p>{t(`rooms.invite.${inviteStatus}`)}</p>
-      ) : accessChange ? (
-        <SpaceAccessSummary change={accessChange} t={t} />
-      ) : event.type === 'room.removed' ? (
-        <p>{t('rooms.inbox.removed')}</p>
-      ) : details.status === 'pending' ? (
-        <p>{t('rooms.pending')}</p>
-      ) : details.error_code || details.status === 'rejected' || details.status === 'failed' ? (
-        <p>{t('rooms.err.failed')}</p>
-      ) : null}
-      {countdown && (
-        <p className={roomClass('cwim-muted')}>{t('rooms.eviction.remaining', countdown)}</p>
-      )}
-      {typeof details.inviter_note === 'string' && details.inviter_note && (
-        <p className={roomClass('cwr-text')} dir="auto">
-          {details.inviter_note}
-        </p>
-      )}
-      <div className={roomClass('cwr-row')}>
-        {room && (
-          <Button type="button" disabled={op.pending} onClick={() => open(keyOf(room))}>
-            {t(activeRetirement ? 'rooms.eviction.open' : 'rooms.inbox.open')}
-          </Button>
-        )}
-        {accessChange ? (
-          <Button
-            type="button"
-            aria-disabled={op.pending || !unreadIds.length}
-            onClick={() => {
-              if (!op.pending && unreadIds.length)
-                void op.run((signal) => acknowledge(unreadIds, signal))
-            }}
-          >
-            {t(unreadIds.length ? 'rooms.inbox.read' : 'rooms.inbox.wasRead')}
-          </Button>
-        ) : unreadIds.length > 0 ? (
-          <Button
-            type="button"
-            disabled={op.pending}
-            onClick={() => void op.run((signal) => acknowledge(unreadIds, signal))}
-          >
-            {t('rooms.inbox.read')}
-          </Button>
-        ) : (
-          <span className={roomClass('cwim-muted')}>{t('rooms.inbox.wasRead')}</span>
-        )}
-      </div>
-      <Feedback text={op.feedback} />
-    </li>
+    </section>
   )
 }

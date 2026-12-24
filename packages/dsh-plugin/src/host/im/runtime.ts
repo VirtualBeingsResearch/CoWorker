@@ -342,6 +342,10 @@ export class HumanImRuntime {
     this.assertActive()
     return this.track(this.rooms.readInbox(id))
   }
+  removeRoomInbox(ids: readonly string[]) {
+    this.assertActive()
+    return this.track(this.rooms.removeInbox(ids))
+  }
   createRoom(input: HumanRoomInput, hostNodeId?: string) {
     this.assertActive()
     return this.track(this.rooms.create(input, hostNodeId))

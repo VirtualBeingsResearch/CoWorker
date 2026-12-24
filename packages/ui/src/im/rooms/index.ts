@@ -11,7 +11,24 @@ export { CreateRoom, RoomDetail } from './detail.js'
 export { DirectConversation } from './directConversation.js'
 export { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from './confirmKeys.js'
 export { EvictionNotice, useRetirementCountdown } from './eviction.js'
-export { Inbox, Invitation, SpaceAccessBanner } from './inbox.js'
+export { Inbox, InboxAudit, Invitation, SpaceAccessBanner } from './inbox.js'
+export {
+  INBOX_FILTERS,
+  buildSystemInbox,
+  historyIds,
+  hostKeyFingerprint,
+  inviteCountdown,
+  inviterName,
+  isTicketActive,
+  relativeTime,
+  shortNodeId,
+  useInboxClock,
+  type InboxCardKind,
+  type InboxFilter,
+  type InboxTicketView,
+  type InviteCountdown,
+  type SystemInboxItem,
+} from './inboxModel.js'
 export {
   eventTicket,
   projectInbox,

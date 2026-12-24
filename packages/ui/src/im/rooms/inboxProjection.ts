@@ -106,12 +106,15 @@ export interface InboxEntry {
   activeRetirement?: boolean
   inviteStatus?: RoomInvite['status']
   unreadIds: string[]
+  /** Every row this entry was grouped from, read or not, for removing the record. */
+  eventIds: string[]
 }
 
 export interface ActiveInvite {
   invite: RoomInvite
   room?: RoomView
   unreadIds: string[]
+  eventIds: string[]
 }
 
 /** Derive the single badge destination and associated acknowledgement IDs from one view. */
@@ -178,6 +181,7 @@ export function projectInbox({
       invite,
       room: key && status === 'pending_join' ? roomByKey.get(key) : undefined,
       unreadIds: group.filter(unread).map((event) => event.id),
+      eventIds: group.map((event) => event.id),
     })
     if (status === 'pending') inboxCount++
   }
@@ -210,6 +214,7 @@ export function projectInbox({
       room,
       inviteStatus,
       unreadIds,
+      eventIds: [...group, ...related].map((row) => row.id),
       ...(activeRetirement ? { activeRetirement } : {}),
     }
     entries.push(entry)

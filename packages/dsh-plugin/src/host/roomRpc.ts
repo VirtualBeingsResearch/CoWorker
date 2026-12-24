@@ -49,6 +49,7 @@ export const roomMethods = new Set([
   'deleteRoomDm',
   'sendRoomDm',
   'readRoomInbox',
+  'removeRoomInbox',
   'createRoom',
   'syncRoom',
   'postRoom',
@@ -73,6 +74,8 @@ export function roomRpc(runtime: HumanImRuntime, method: string, fields: Record<
       return runtime.listRoomDmPreviews()
     case 'readRoomInbox':
       return runtime.readRoomInbox(string(fields.id, 256))
+    case 'removeRoomInbox':
+      return runtime.removeRoomInbox(strings(fields.ids, 256) ?? [])
     case 'respondRoomInvite':
       return runtime.respondRoomInvite(
         string(fields.inviteId),

@@ -37,6 +37,19 @@ describe('Coworker IM RPC', () => {
     )
   })
 
+  it('routes inbox record removal through the room RPC table', () => {
+    expect(roomMethods.has('removeRoomInbox')).toBe(true)
+    const removeRoomInbox = vi.fn(() => ({ removed: 2 }))
+    const runtime = { removeRoomInbox } as unknown as HumanImRuntime
+    expect(roomRpc(runtime, 'removeRoomInbox', { ids: ['first', 'second'] })).toEqual({
+      removed: 2,
+    })
+    expect(removeRoomInbox).toHaveBeenCalledWith(['first', 'second'])
+    expect(() => roomRpc(runtime, 'removeRoomInbox', { ids: ['first', ''] })).toThrow(
+      'invalid_request',
+    )
+  })
+
   it('admits authenticated owner peers by principal, not by the in-process browserPeer id', async () => {
     const { rpc, open } = setup()
     // DSH Desktop authenticates its page as an owner Peer separate from connection.browserPeer.

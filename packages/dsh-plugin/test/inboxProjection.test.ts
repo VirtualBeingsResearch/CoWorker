@@ -151,6 +151,8 @@ describe('unified inbox notification projection', () => {
       'pending',
     ])
     expect(awaiting.activeInvites[1]?.room).toBeUndefined()
+    // The waiting invitation keeps the notification it was grouped from.
+    expect(awaiting.activeInvites[0]?.eventIds).toEqual(['early-update'])
     const expired = transition('expired', 'first', 'expired', 3)
     const failure = {
       ...notice('extra-ack', 'first', 'expired'),
@@ -164,6 +166,8 @@ describe('unified inbox notification projection', () => {
       unreadIds: ['expired', 'early-update', 'extra-ack'],
       inviteStatus: 'expired',
     })
+    // Removing the record removes every row the entry was grouped from.
+    expect(changed.entries[0]?.eventIds).toEqual(['expired', 'early-update', 'extra-ack'])
     expect(changed.inboxCount).toBe(2)
     expect(changed.roomNoticeIds.size).toBe(0)
   })

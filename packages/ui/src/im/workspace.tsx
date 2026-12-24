@@ -58,7 +58,14 @@ import {
 import { useRoomNoticeExposure, type AcknowledgeInbox } from './rooms/noticeExposure.js'
 import { useRoomDateFormat } from './rooms/dateFormat.js'
 import { useRoomDirectory } from './rooms/directory.js'
-import { CreateRoom, Inbox, RoomDetail, type DirectConversation } from './rooms/index.js'
+import {
+  CreateRoom,
+  Inbox,
+  InboxAudit,
+  RoomDetail,
+  type DirectConversation,
+  type InboxTicketView,
+} from './rooms/index.js'
 import { RoomInfoPanel } from './rooms/infoPanel.js'
 import { SpaceAccessBanner } from './rooms/inbox.js'
 import { roomClass, roomSelector } from './rooms/classes.js'
@@ -357,6 +364,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     setHidden,
   } = useConversationPreferences(identity.nodeId, storage)
   const [roomShortcut, setRoomShortcut] = useState<{ key: string; pane: RoomShortcut }>()
+  const [auditTicket, setAuditTicket] = useState<InboxTicketView>()
   const clearRoomShortcut = useCallback((shortcut: { pane: RoomShortcut }) => {
     setRoomShortcut((current) => (current === shortcut ? undefined : current))
   }, [])
@@ -832,6 +840,8 @@ export function ImWorkspace(props: ImWorkspaceProps) {
       className={roomClass('cwim cwi-shell')}
       data-mobile-view={mobileView}
       data-info-open={infoRoom ? '' : undefined}
+      data-audit-open={pane === 'inbox' ? '' : undefined}
+      data-audit-selected={pane === 'inbox' && auditTicket ? '' : undefined}
       aria-label={t('title')}
     >
       <ConversationList
@@ -1144,35 +1154,51 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                   }
                 />
               </div>
+            ) : pane === 'inbox' ? (
+              <Inbox
+                entries={inboxProjection.entries}
+                activeInvites={inboxProjection.activeInvites}
+                acknowledge={acknowledgeInbox}
+                {...{ t, format, locale, setAlias }}
+                call={api.invoke}
+                reload={directory.refresh}
+                open={openRoom}
+                migrate={(key) => {
+                  openRoom(key)
+                  setRoomShortcut({ key: roomKey(key), pane: 'manage' })
+                }}
+                aliasOf={(room) => aliases[`${room.host_node_id}/${room.room_id}`] ?? ''}
+                selected={auditTicket}
+                onSelect={setAuditTicket}
+                localNodeId={identity.nodeId}
+              />
             ) : (
               <div className={roomClass('cwr cwr-stack')}>
-                {pane === 'inbox' ? (
-                  <Inbox
-                    entries={inboxProjection.entries}
-                    activeInvites={inboxProjection.activeInvites}
-                    acknowledge={acknowledgeInbox}
-                    {...{ t, format, setAlias }}
-                    call={api.invoke}
-                    reload={directory.refresh}
-                    open={openRoom}
-                  />
-                ) : (
-                  <CreateRoom
-                    key={createIntent.version}
-                    {...roomProps}
-                    newRoomId={newRoomId}
-                    initialKind={createIntent.preset?.kind}
-                    parentSpace={createIntent.preset?.parentSpace}
-                    open={openRoom}
-                    reload={directory.refresh}
-                    done={() => setSecondary('chat')}
-                  />
-                )}
+                <CreateRoom
+                  key={createIntent.version}
+                  {...roomProps}
+                  newRoomId={newRoomId}
+                  initialKind={createIntent.preset?.kind}
+                  parentSpace={createIntent.preset?.parentSpace}
+                  open={openRoom}
+                  reload={directory.refresh}
+                  done={() => setSecondary('chat')}
+                />
               </div>
             )}
           </div>
         )}
       </MasterDetailPane>
+      {pane === 'inbox' && (
+        <MasterDetailPane as="aside" className={roomClass('cwi-audit-pane')}>
+          <InboxAudit
+            selection={auditTicket}
+            t={t}
+            format={format}
+            onClose={() => setAuditTicket(undefined)}
+          />
+        </MasterDetailPane>
+      )}
       {infoRoom && (
         <MasterDetailPane
           as="aside"

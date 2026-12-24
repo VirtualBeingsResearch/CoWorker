@@ -121,7 +121,14 @@ export interface SignedInviteTicket {
   room_id: string
   room_name: string
   room_kind: RoomKind
-  host: { node_id: string }
+  /** The host's public identity; a ticket is only useful if its key can be shown. */
+  host: {
+    node_id: string
+    public_key?: string
+    enc_public_key?: string
+    enc_key_epoch?: number
+    enc_key_binding?: string
+  }
   inviter_node_id: string
   inviter_actor?: string
   target_node_id?: string

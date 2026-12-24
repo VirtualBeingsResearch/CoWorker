@@ -699,9 +699,12 @@ export class HumanRooms {
     })
   }
 
-  private writeInbox(write: () => Promise<void>) {
+  private writeInbox<T>(write: () => Promise<T>): Promise<T> {
     const task = this.inboxWrites.then(write)
-    this.inboxWrites = task.catch(() => undefined)
+    this.inboxWrites = task.then(
+      () => undefined,
+      () => undefined,
+    )
     return task
   }
 
@@ -733,6 +736,27 @@ export class HumanRooms {
         }
       }
       await mark(item)
+    })
+  }
+
+  /**
+   * Drop handled records from the inbox. A removed record leaves no trace of its
+   * own; the room, the invitation it was about, and the signed ticket are kept.
+   */
+  removeInbox(ids: readonly string[]) {
+    const targets = [...new Set(ids)].filter(
+      (id) => typeof id === 'string' && id.length > 0 && id.length <= 256,
+    )
+    if (!targets.length) return Promise.resolve({ removed: 0 })
+    return this.writeInbox(async () => {
+      let removed = 0
+      for (const id of targets) {
+        const key = INBOX_PREFIX + id
+        if (!(await this.storage.get(key))) continue
+        await this.storage.delete(key)
+        removed++
+      }
+      return { removed }
     })
   }
 

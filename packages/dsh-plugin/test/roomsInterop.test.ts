@@ -191,6 +191,10 @@ it('joins CoWorker-hosted Space, posts and persists room state, receipts and inb
     { content: 'Room hello' },
   ])
   expect(await reopened.listRoomInbox()).toContainEqual({ ...inviteNotice, read: true })
+  expect(await reopened.removeRoomInbox([inviteNotice!.id])).toEqual({ removed: 1 })
+  expect(await reopened.listRoomInbox()).not.toContainEqual({ ...inviteNotice, read: true })
+  // A record that is already gone is not an error.
+  expect(await reopened.removeRoomInbox([inviteNotice!.id])).toEqual({ removed: 0 })
 }, 15000)
 
 it('counts silent members in hidden-roster receipts without revealing their identities', async () => {
