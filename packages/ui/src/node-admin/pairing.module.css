@@ -1,0 +1,229 @@
+/*
+ * Styles for the two-step pairing exchange shared by CoWorker Admin and the DSH
+ * Coworker IM panel. The connected-peers collapsible container owns the outer
+ * card and its header; this module owns the two step cards and their contents.
+ */
+
+.pairing {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+/* Two equal-width step cards ---------------------------------------------- */
+
+.steps {
+  display: flex;
+  gap: 16px;
+  align-self: stretch;
+  min-inline-size: 0;
+}
+
+.step {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 14px 16px;
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
+}
+
+/* The host shell styles every h3 as a 500-weight section heading; the design
+   wants the step titles at regular weight, so raise the selector specificity. */
+.step > .stepTitle {
+  margin: 0;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+}
+
+.stepHelp {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-block-start: 2px;
+}
+
+.copyError {
+  margin: 0;
+  color: var(--cw-alias-danger);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.code {
+  inline-size: 100%;
+  font-family: var(--cw-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.localHint {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* Import row -------------------------------------------------------------- */
+
+.importForm {
+  display: grid;
+  gap: 8px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.importRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+/* A one-row textarea keeps the shared [data-pairing-import] focus hook (the
+   collapsing header and the browser tests target it) while painting exactly
+   like the design's single-line input. */
+.importRow > .importInput[data-cw-field] {
+  flex: 1;
+  block-size: 32px;
+  min-block-size: 32px;
+  padding-block: 0;
+  line-height: 31px;
+  overflow: hidden;
+  resize: none;
+  white-space: pre;
+}
+
+.importRow > .importButton[data-cw-button] {
+  flex: none;
+  white-space: nowrap;
+}
+
+.importError {
+  margin: 0;
+  color: var(--cw-alias-danger);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* Imported result --------------------------------------------------------- */
+
+.result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.result > .resultTitle {
+  margin: 0;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+}
+
+/* Standalone page for hosts that do not embed the steps ------------------- */
+
+.page {
+  display: grid;
+  gap: 16px;
+  min-inline-size: 0;
+}
+
+.pageHeading {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.pageTitle {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+}
+
+.pageDescription {
+  margin: 0;
+  max-inline-size: 64ch;
+  color: var(--cw-alias-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.nodeDetails {
+  min-inline-size: 0;
+}
+
+.nodeDetails > summary {
+  cursor: pointer;
+  inline-size: fit-content;
+  color: var(--cw-alias-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.identity {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.identity > div {
+  display: grid;
+  grid-template-columns: minmax(5em, 7em) minmax(0, 1fr);
+  gap: 5px 12px;
+}
+
+.identity dt {
+  color: var(--cw-alias-muted);
+}
+
+.identity dd {
+  margin: 0;
+  font-family: var(--cw-font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* Narrow panels stack the two steps instead of squeezing the help text. */
+
+@media (width < 640px) {
+  .steps {
+    flex-direction: column;
+  }
+}
+
+/* Keep the 44px touch target the shared form control asks for on coarse
+   pointers even though the design's desktop height is 32px. */
+
+@media (pointer: coarse) {
+  .importRow > .importInput[data-cw-field] {
+    block-size: 44px;
+    min-block-size: 44px;
+    line-height: 43px;
+  }
+}

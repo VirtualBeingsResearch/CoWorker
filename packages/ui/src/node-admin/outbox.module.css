@@ -1,0 +1,220 @@
+/*
+ * Outbox queue and retry-status card: the delivery-backlog summary, its four
+ * metric tiles, the per-peer backlog rows, and the retry/cleanup operations.
+ * The node-admin domain owns these rules; hosts only mount the component and
+ * supply tokens.
+ */
+
+/* Card -------------------------------------------------------------------- */
+
+.card {
+  min-inline-size: 0;
+  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+  box-shadow: 0 2px 8px 0 color-mix(in srgb, var(--cw-alias-text) 2%, transparent);
+}
+
+.panel {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+  padding: 20px 22px;
+}
+
+/* Header ------------------------------------------------------------------ */
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.heading {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.title.title {
+  margin: 0;
+  color: var(--cw-alias-text);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.help {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.headActions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Loading, empty and error notes ------------------------------------------ */
+
+.hint {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  margin: 0;
+  color: var(--cw-alias-danger);
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* Metric tiles ------------------------------------------------------------ */
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.metric {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
+}
+
+.metricValue {
+  color: var(--cw-alias-text);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.metricValue[data-tone='warning'] {
+  color: var(--cw-alias-status-warning);
+}
+
+.metricValue[data-tone='danger'] {
+  color: var(--cw-alias-danger);
+}
+
+.metricLabel {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* Per-peer backlog rows --------------------------------------------------- */
+
+.queue {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  list-style: none;
+}
+
+.queueItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+}
+
+.queueText {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.peerTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 4px;
+  row-gap: 2px;
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.peerName {
+  min-inline-size: 0;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.peerRef {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.peerDot {
+  flex: none;
+  color: var(--cw-alias-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.peerNodeCode {
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.queueMeta {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.queueAction {
+  flex: none;
+}
+
+/* Narrow hosts: stack the header actions and keep the metric tiles readable
+   in two columns. ---------------------------------------------------------- */
+
+@media (max-width: 640px) {
+  .head {
+    flex-wrap: wrap;
+  }
+
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

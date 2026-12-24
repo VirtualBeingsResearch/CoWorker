@@ -461,19 +461,23 @@ it.skipIf(!ready)(
       })
       await expectText(peerRow(page, 'im_beta'), 'Renamed Beta')
 
-      // The private-chat list and the relay peer picker both use the effective name.
+      // The settings surface owns the whole panel, so returning to the chat
+      // list is an explicit navigation step.
+      await page.getByRole('button', { name: 'governance.backToChats' }).click()
       const directRow = page
         .locator('button[data-kind="direct"]')
         .filter({ hasText: 'Renamed Beta' })
       await poll(() => directRow.count()).toBe(1)
+      await directRow.click()
+      await page.getByRole('heading', { name: 'Renamed Beta' }).waitFor()
+      await page.getByRole('textbox', { name: 'chat.message' }).waitFor()
+
+      // The relay peer picker uses the same effective name.
       await openGovernance(page)
       await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.relay' }).click()
       const combobox = page.getByRole('combobox', { name: 'chat.peer' })
       await combobox.waitFor()
       expect(await combobox.inputValue()).toBe('Renamed Beta')
-      await directRow.click()
-      await page.getByRole('heading', { name: 'Renamed Beta' }).waitFor()
-      await page.getByRole('textbox', { name: 'chat.message' }).waitFor()
     } finally {
       await browser.close()
     }
@@ -542,7 +546,9 @@ it.skipIf(!ready)(
       await poll(() => toggle.isChecked()).toBe(false)
       await expectText(peerRow(page, 'im_beta'), 'peers.transport.disabled')
 
-      // The direct chat keeps its history but locks the composer behind a re-enable banner.
+      // The direct chat keeps its history but locks the composer behind a
+      // re-enable banner; the chat list is one explicit navigation step away.
+      await page.getByRole('button', { name: 'governance.backToChats' }).click()
       const directory = page.getByRole('complementary', { name: 'conversations.title' })
       const betaChat = directory
         .locator('button[data-kind="direct"]')

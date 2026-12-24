@@ -1,14 +1,14 @@
 import { adminClass } from './classes.js'
-import { StepFlow, StepItem } from '../patterns/index.js'
-import { Button, Textarea } from '../primitives/index.js'
-import { useToast } from '../primitives/index.js'
+import css from './pairing.module.css'
+import { Button, Textarea, useToast } from '../primitives/index.js'
+import { Copy } from '../icons/index.js'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { ErrorCode, HumanImIdentity, HumanImPeer, ImAdminApi, Translate } from './model.js'
 import { errorCode, pairingInput, useOwnedSignal } from './model.js'
 
-/** The two-step pairing exchange. As `embedded` it renders inside the
-    connected-peers collapsible area: no page heading and no duplicate local
-    node details, which the identity top card already shows. */
+/** The two-step pairing exchange. As `embedded` it renders the two step cards
+    inside the connected-peers collapsible area: no page heading and no
+    duplicate local node details, which the identity top card already shows. */
 export function Pairing({
   local,
   api,
@@ -26,9 +26,12 @@ export function Pairing({
   embedded?: boolean
   focusRequest?: number
 }) {
-  const title = useId()
+  const pageTitle = useId()
+  const exportTitle = useId()
+  const importTitle = useId()
   const inputHint = useId()
   const inputError = useId()
+  const codeRegion = useId()
   const importForm = useRef<HTMLFormElement>(null)
   const importInput = useRef<HTMLTextAreaElement>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
@@ -96,132 +99,151 @@ export function Pairing({
     }
   }
 
+  // The embedded variant reuses the peer-facing step copy; the standalone page
+  // keeps the older pairing keys for hosts that still render it unembedded.
+  const stepKey = embedded ? 'peers.pairing' : 'pairing'
   const content = (
-    <div className={adminClass('cwim-pairing')}>
-      <StepFlow variant="cards" className={adminClass('cwim-steps')}>
-        <StepItem>
-          <h2>{t(embedded ? 'peers.pairing.exportTitle' : 'pairing.exportTitle')}</h2>
-          <p className={adminClass('cwim-muted')}>
-            {t(embedded ? 'peers.pairing.exportHelp' : 'pairing.exportHelp')}
-          </p>
-          {local.endpoint.startsWith('http:') && (
-            <p className={adminClass('cwim-muted')}>{t('pairing.localOnly')}</p>
-          )}
-          <Button onClick={() => void copy()}>{t('pairing.copy')}</Button>
-          <p
-            className={adminClass(copyStatus === 'copyFailed' ? 'cwim-error' : 'cwim-muted')}
-            role="status"
-          >
-            {copyStatus && t(`pairing.${copyStatus}`)}
-          </p>
-          <details open={showCode} onToggle={(event) => setShowCode(event.currentTarget.open)}>
-            <summary>{t(embedded ? 'peers.pairing.showCode' : 'pairing.showCode')}</summary>
-            <label className={adminClass('cwim-field')}>
-              {t('pairing.localCode')}
-              <Textarea
-                readOnly
-                dir="ltr"
-                value={local.pairingCode}
-                rows={3}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-            </label>
-          </details>
-        </StepItem>
-        <StepItem>
-          <h2>{t(embedded ? 'peers.pairing.importTitle' : 'pairing.importTitle')}</h2>
-          <form ref={importForm} onSubmit={(event) => void pair(event)}>
-            <p id={inputHint} className={adminClass('cwim-muted')}>
-              {t(embedded ? 'peers.pairing.importHelp' : 'pairing.importHelp')}
+    <div className={css.pairing}>
+      <div className={css.steps}>
+        <section className={css.step} aria-labelledby={exportTitle}>
+          <h3 id={exportTitle} className={css.stepTitle}>
+            {`1. ${t(`${stepKey}.exportTitle`)}`}
+          </h3>
+          <p className={css.stepHelp}>{t(`${stepKey}.exportHelp`)}</p>
+          <div className={css.actions}>
+            <Button variant="outline" size="sm" onClick={() => void copy()}>
+              <Copy size={16} />
+              {t('pairing.copy')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-expanded={showCode}
+              aria-controls={showCode ? codeRegion : undefined}
+              onClick={() => setShowCode((open) => !open)}
+            >
+              {t(showCode ? 'peers.pairing.hideCode' : 'peers.pairing.showCode')}
+            </Button>
+          </div>
+          {copyStatus && (
+            <p className={css.copyError} role="alert">
+              {t(`pairing.${copyStatus}`)}
             </p>
-            <label className={adminClass('cwim-field')}>
-              {t(embedded ? 'peers.pairing.remoteCode' : 'pairing.remoteCode')}
+          )}
+          {showCode && (
+            <Textarea
+              id={codeRegion}
+              className={css.code}
+              readOnly
+              dir="ltr"
+              value={local.pairingCode}
+              rows={3}
+              aria-label={t('pairing.localCode')}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          )}
+          {local.endpoint.startsWith('http:') && (
+            <p className={css.localHint}>{t('pairing.localOnly')}</p>
+          )}
+        </section>
+
+        <section className={css.step} aria-labelledby={importTitle}>
+          <h3 id={importTitle} className={css.stepTitle}>
+            {`2. ${t(`${stepKey}.importTitle`)}`}
+          </h3>
+          <p id={inputHint} className={css.stepHelp}>
+            {t(`${stepKey}.importHelp`)}
+          </p>
+          <form ref={importForm} className={css.importForm} onSubmit={(event) => void pair(event)}>
+            <div className={css.importRow}>
               <Textarea
                 ref={importInput}
+                className={css.importInput}
                 data-pairing-import=""
-                value={code}
-                rows={3}
+                rows={1}
+                wrap="off"
                 dir="ltr"
                 spellCheck={false}
                 autoCapitalize="off"
                 autoComplete="off"
                 readOnly={busy}
-                aria-invalid={tooLong || pairError === 'invalid_pairing'}
+                placeholder={t('peers.pairing.placeholder')}
+                aria-label={t(`${stepKey}.remoteCode`)}
+                aria-invalid={tooLong || pairError ? true : undefined}
                 aria-describedby={tooLong || pairError ? `${inputHint} ${inputError}` : inputHint}
+                value={code}
                 onChange={(event) => {
                   setCode(event.target.value)
                   setPairError(undefined)
                   setImported(undefined)
                 }}
               />
-            </label>
-            <Button
-              type="submit"
-              variant="primary"
-              aria-disabled={busy || !pairing.code || tooLong}
-            >
-              {t(busy ? 'pairing.importing' : 'pairing.import')}
-            </Button>
+              <Button
+                className={css.importButton}
+                type="submit"
+                variant="primary"
+                size="sm"
+                aria-disabled={busy || !pairing.code || tooLong}
+              >
+                {t(busy ? 'pairing.importing' : 'pairing.import')}
+              </Button>
+            </div>
             {(tooLong || pairError) && (
-              <p id={inputError} className={adminClass('cwim-error')} role="alert">
+              <p id={inputError} className={css.importError} role="alert">
                 {t(tooLong ? 'pairing.tooLong' : `error.${pairError}`)}
               </p>
             )}
           </form>
-        </StepItem>
-      </StepFlow>
-      <p className={adminClass('cwim-pairing-status')} role="status">
-        {imported && t('pairing.imported')}
-      </p>
+        </section>
+      </div>
       {imported && (
-        <section className={adminClass('cwim-pairing-result')} aria-labelledby={`${title}-result`}>
-          <h2 id={`${title}-result`} ref={resultHeading} tabIndex={-1}>
+        <div className={css.result}>
+          <h3 ref={resultHeading} tabIndex={-1} className={css.resultTitle}>
             {t('pairing.importedPeer', { name: imported.name })}
-          </h2>
-          <p className={adminClass('cwim-muted')}>{t('pairing.imported')}</p>
+          </h3>
           {imported.actors.length > 0 && (
-            <Button variant="primary" onClick={() => onOpenChat(imported)}>
+            <Button size="sm" onClick={() => onOpenChat(imported)}>
               {t('conversations.openChat')}
             </Button>
           )}
-        </section>
-      )}
-      {!embedded && (
-        <details className={adminClass('cwim-pairing-node')}>
-          <summary>{t('pairing.thisNode')}</summary>
-          <dl className={adminClass('cwim-identity')}>
-            <div>
-              <dt>{t('pairing.nodeId')}</dt>
-              <dd>
-                <bdi>{local.nodeId}</bdi>
-              </dd>
-            </div>
-            <div>
-              <dt>{t('pairing.actorId')}</dt>
-              <dd>
-                <bdi>{local.actorId}</bdi>
-              </dd>
-            </div>
-            <div>
-              <dt>{t('pairing.endpoint')}</dt>
-              <dd>
-                <bdi>{local.endpoint}</bdi>
-              </dd>
-            </div>
-          </dl>
-        </details>
+        </div>
       )}
     </div>
   )
 
   if (embedded) return <div className={adminClass('admin-surface')}>{content}</div>
   return (
-    <section className={adminClass('admin-surface cwim-pairing-page')} aria-labelledby={title}>
-      <header className={adminClass('cwim-pairing-heading')}>
-        <h1 id={title}>{t('pairing.title')}</h1>
-        <p className={adminClass('cwim-muted')}>{t('pairing.description')}</p>
+    <section className={`${adminClass('admin-surface')} ${css.page}`} aria-labelledby={pageTitle}>
+      <header className={css.pageHeading}>
+        <h1 id={pageTitle} className={css.pageTitle}>
+          {t('pairing.title')}
+        </h1>
+        <p className={css.pageDescription}>{t('pairing.description')}</p>
       </header>
       {content}
+      <details className={css.nodeDetails}>
+        <summary>{t('pairing.thisNode')}</summary>
+        <dl className={css.identity}>
+          <div>
+            <dt>{t('pairing.nodeId')}</dt>
+            <dd>
+              <bdi>{local.nodeId}</bdi>
+            </dd>
+          </div>
+          <div>
+            <dt>{t('pairing.actorId')}</dt>
+            <dd>
+              <bdi>{local.actorId}</bdi>
+            </dd>
+          </div>
+          <div>
+            <dt>{t('pairing.endpoint')}</dt>
+            <dd>
+              <bdi>{local.endpoint}</bdi>
+            </dd>
+          </div>
+        </dl>
+      </details>
     </section>
   )
 }

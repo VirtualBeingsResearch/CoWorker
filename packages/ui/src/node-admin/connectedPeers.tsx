@@ -7,14 +7,14 @@ import {
   IconButton,
   Input,
   SearchField,
+  StateDot,
   Switch,
   Tag,
   Textarea,
   useToast,
-  type TagTone,
 } from '../primitives/index.js'
-import { ConfirmDialog, FilterBar, NoticeBanner } from '../patterns/index.js'
-import { Pencil, Plus } from '../icons/index.js'
+import { ConfirmDialog, NoticeBanner } from '../patterns/index.js'
+import { ChevronDown, Copy, Pencil, Plus, Retry, Search } from '../icons/index.js'
 import { adminClass } from './classes.js'
 import css from './connectedPeers.module.css'
 import type {
@@ -36,16 +36,16 @@ import {
 const FILTERS = ['all', 'online', 'attention', 'disabled'] as const
 type PeerFilter = (typeof FILTERS)[number]
 
+const filterTones: Record<PeerFilter, string> = {
+  all: 'accent',
+  online: 'neutral',
+  attention: 'warning',
+  disabled: 'muted',
+}
+
 /** A single in-flight write, shared by every row control so actions never overlap. */
 type Operation = { nodeId: string; kind: 'enable' } | undefined
 type FieldError = { field: 'name' | 'endpoint' | 'pairing'; code: ErrorCode }
-
-const healthTones: Record<PeerHealthStatus, TagTone> = {
-  online: 'success',
-  degraded: 'danger',
-  disabled: 'muted',
-  unknown: 'attention',
-}
 
 function peerState(peer: HumanImPeer): PeerHealthStatus {
   if (peer.enabled === false) return 'disabled'
@@ -86,15 +86,28 @@ function relativeTime(value: string | undefined, t: Translate): string | undefin
   return t('peers.time.days', { count: Math.floor(hours / 24) })
 }
 
-function healthText(peer: HumanImPeer, t: Translate): string {
+function healthPill(peer: HumanImPeer, t: Translate) {
   const state = peerState(peer)
-  if (state === 'degraded') {
-    const queued = peer.outbox?.dmQueued ?? 0
-    return queued > 0
-      ? t('peers.health.degraded', { count: queued })
-      : t('peers.health.degradedPlain')
+  if (state === 'disabled') {
+    return (
+      <span className={css.healthPlain} data-tone="muted">
+        {t('peers.health.disabled')}
+      </span>
+    )
   }
-  return t(`peers.health.${state}`)
+  const tone = state === 'online' ? 'success' : state === 'degraded' ? 'danger' : 'warning'
+  return (
+    <span className={css.health} data-tone={tone}>
+      <StateDot tone={tone} />
+      {t(
+        state === 'online'
+          ? 'peers.health.online'
+          : state === 'degraded'
+            ? 'peers.health.degradedPlain'
+            : 'peers.health.unknown',
+      )}
+    </span>
+  )
 }
 
 function lastErrorText(peer: HumanImPeer, t: Translate): string | undefined {
@@ -114,9 +127,10 @@ function transportVia(
   return peers.find((entry) => entry.nodeId === hop)?.name ?? hop
 }
 
-function transportModeLabel(peer: HumanImPeer, t: Translate): string {
-  const mode = peer.transport?.mode ?? 'direct'
-  return t(`peers.transport.mode.${mode}`)
+function transportModeTag(peer: HumanImPeer) {
+  const mode: 'direct' | 'relay' | 'multi_hop' = peer.transport?.mode ?? 'direct'
+  const tone: 'accent' | 'neutral' = mode === 'relay' ? 'accent' : 'neutral'
+  return { mode, tone }
 }
 
 function transportStatus(peer: HumanImPeer, t: Translate): string | undefined {
@@ -137,22 +151,37 @@ function transportStatus(peer: HumanImPeer, t: Translate): string | undefined {
     .join(' · ')
 }
 
+function transportSummary(peer: HumanImPeer, t: Translate): string {
+  const url = peer.transport?.relayUrl ?? peer.endpoint
+  return [
+    url,
+    peer.transport?.relayInvalid ? t('peers.transport.relayInvalid') : undefined,
+    transportStatus(peer, t),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 function capabilityTags(peer: HumanImPeer, t: Translate) {
-  const tags: { key: string; label: string }[] = []
+  const tags: { key: string; label: string; tone: 'accent' | 'neutral' | 'muted' }[] = []
   if (peer.capabilities?.host || peer.canHost) {
-    tags.push({ key: 'host', label: t('peers.capability.host') })
+    tags.push({ key: 'host', label: t('peers.capability.host'), tone: 'accent' })
   }
-  if (peer.capabilities?.relay) tags.push({ key: 'relay', label: t('peers.capability.relay') })
-  if (peer.roomDm) tags.push({ key: 'roomDm', label: t('peers.capability.roomDm') })
+  if (peer.capabilities?.relay) {
+    tags.push({ key: 'relay', label: t('peers.capability.relay'), tone: 'neutral' })
+  }
+  if (peer.roomDm) {
+    tags.push({ key: 'roomDm', label: t('peers.capability.roomDm'), tone: 'muted' })
+  }
   if (!tags.length) return null
   return (
-    <div className={css.capabilities} role="group" aria-label={t('peers.capabilities')}>
-      {tags.map(({ key, label }) => (
-        <Tag key={key} tone="neutral">
+    <span className={css.capabilities} role="group" aria-label={t('peers.capabilities')}>
+      {tags.map(({ key, label, tone }) => (
+        <Tag key={key} tone={tone}>
           {label}
         </Tag>
       ))}
-    </div>
+    </span>
   )
 }
 
@@ -210,6 +239,7 @@ export function ConnectedPeersPanel({
   const pairingBodyId = useId()
   const pairingArea = useRef<HTMLDivElement>(null)
   const nameInputs = useRef(new Map<string, HTMLInputElement>())
+  const copyingId = useRef(false)
   const scope = useOwnedSignal()
   const notify = useToast()
   const [query, setQuery] = useState('')
@@ -250,9 +280,7 @@ export function ConnectedPeersPanel({
   useEffect(() => {
     if (!pairingFocusPending || !pairingOpen) return
     setPairingFocusPending(false)
-    pairingArea.current
-      ?.querySelector<HTMLTextAreaElement>('textarea[data-pairing-import]')
-      ?.focus()
+    pairingArea.current?.querySelector<HTMLElement>('[data-pairing-import]')?.focus()
   }, [pairingFocusPending, pairingOpen])
 
   useEffect(() => {
@@ -293,9 +321,20 @@ export function ConnectedPeersPanel({
       setPairingFocusPending(true)
       return
     }
-    pairingArea.current
-      ?.querySelector<HTMLTextAreaElement>('textarea[data-pairing-import]')
-      ?.focus()
+    pairingArea.current?.querySelector<HTMLElement>('[data-pairing-import]')?.focus()
+  }
+
+  async function copyNodeId(peer: HumanImPeer) {
+    if (copyingId.current) return
+    copyingId.current = true
+    try {
+      await navigator.clipboard.writeText(peer.nodeId)
+      notify({ message: t('peers.copiedId') })
+    } catch {
+      notify({ message: t('governance.copyFailed') })
+    } finally {
+      copyingId.current = false
+    }
   }
 
   async function setEnabled(peer: HumanImPeer, enabled: boolean) {
@@ -342,10 +381,6 @@ export function ConnectedPeersPanel({
     }
   }
 
-  const filterOptions = FILTERS.map((key) => ({
-    value: key,
-    label: `${t(`peers.filter.${key}`)} ${counts[key]}`,
-  }))
   const busy = Boolean(operation)
 
   return (
@@ -356,26 +391,46 @@ export function ConnectedPeersPanel({
             <div className={css.heading}>
               <h2 id={title} className={css.title}>
                 {t('peers.title')}
-                <Tag tone="neutral">{t('peers.count', { count: peers.length })}</Tag>
+                <Tag tone="accent">{t('peers.count', { count: peers.length })}</Tag>
               </h2>
               <p className={css.description}>{t('peers.description')}</p>
             </div>
             <div className={css.toolbar}>
               <SearchField
-                className={css.search}
+                className={css.searchInput}
+                decoration={{
+                  className: css.search ?? '',
+                  icon: <Search size={14} className={css.searchIcon} />,
+                }}
                 autoComplete="off"
                 aria-label={t('peers.search')}
                 placeholder={t('peers.search')}
                 value={query}
                 onChange={setQuery}
               />
-              <FilterBar
-                className={css.filters}
-                label={t('peers.filter.label')}
-                value={filter}
-                options={filterOptions}
-                onChange={setFilter}
-              />
+              <div className={css.filters} role="group" aria-label={t('peers.filter.label')}>
+                {FILTERS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={css.chip}
+                    data-tone={filterTones[key]}
+                    aria-pressed={filter === key}
+                    onClick={() => setFilter(key)}
+                  >
+                    {t(`peers.filter.${key}`)} {counts[key]}
+                  </button>
+                ))}
+              </div>
+              <IconButton
+                variant="outline"
+                className={css.refresh}
+                aria-label={t('refresh')}
+                title={t('refresh')}
+                onClick={onChanged}
+              >
+                <Retry size={14} />
+              </IconButton>
               <Button variant="primary" size="sm" onClick={openPairing}>
                 <Plus size={14} />
                 {t('peers.pairNew')}
@@ -415,46 +470,67 @@ export function ConnectedPeersPanel({
                 const error = rowError?.nodeId === peer.nodeId ? rowError.code : undefined
                 const expandedHere = expanded === peer.nodeId
                 const via = transportVia(peer, peers, local, t)
-                const mode = transportModeLabel(peer, t)
-                const url = peer.transport?.relayUrl ?? peer.endpoint
-                const status = transportStatus(peer, t)
+                const { mode, tone } = transportModeTag(peer)
+                const queuedRetries = peer.outbox?.dmQueued ?? 0
                 return (
                   <li key={peer.nodeId} className={css.item} data-disabled={!enabled || undefined}>
-                    <div className={css.compact}>
+                    <div className={css.main}>
                       <div className={css.identity}>
-                        <Avatar name={peer.name} id={peer.nodeId} size={40} />
+                        <Avatar
+                          className={css.peerAvatar}
+                          name={peer.name}
+                          id={peer.nodeId}
+                          size={40}
+                        />
                         <div className={css.identityText}>
                           <div className={css.nameRow}>
-                            <strong className={css.name}>{peer.name}</strong>
+                            <span className={css.name}>{peer.name}</span>
                             <IconButton
                               className={css.pencil}
                               variant="ghost"
-                              size="sm"
                               aria-label={t('peers.editName')}
                               title={t('peers.editName')}
                               onClick={() => focusName(peer)}
                             >
-                              <Pencil size={14} />
+                              <Pencil size={13} />
                             </IconButton>
-                            <Tag tone={healthTones[state]}>{healthText(peer, t)}</Tag>
+                            {healthPill(peer, t)}
+                            {state === 'degraded' && queuedRetries > 0 && (
+                              <Tag tone="warning">
+                                {t('peers.pendingRetries', { count: queuedRetries })}
+                              </Tag>
+                            )}
                           </div>
-                          <div className={css.nameRow}>
-                            <p className={css.nodeId}>
+                          <div className={css.idRow}>
+                            <span className={css.nodeId}>
                               <bdi>{peer.nodeId}</bdi>
-                            </p>
+                            </span>
+                            <IconButton
+                              variant="ghost"
+                              aria-label={t('peers.copyId')}
+                              title={t('peers.copyId')}
+                              onClick={() => void copyNodeId(peer)}
+                            >
+                              <Copy size={13} />
+                            </IconButton>
                             {capabilityTags(peer, t)}
                           </div>
                         </div>
                       </div>
                       <div className={css.controls}>
-                        <Switch
-                          checked={enabled}
-                          disabled={busy}
-                          aria-label={t('peers.detail.enableTitle')}
-                          onChange={(event) => void setEnabled(peer, event.currentTarget.checked)}
-                        >
-                          {t(enabled ? 'peers.enabled' : 'peers.disabled')}
-                        </Switch>
+                        <span className={css.enableGroup}>
+                          <span className={css.enableLabel}>
+                            {t(enabled ? 'peers.enabled' : 'peers.disabled')}
+                          </span>
+                          <Switch
+                            checked={enabled}
+                            disabled={busy}
+                            aria-label={t('peers.detail.enableTitle')}
+                            onChange={(event) => void setEnabled(peer, event.currentTarget.checked)}
+                          >
+                            {''}
+                          </Switch>
+                        </span>
                         <div className={css.buttons}>
                           <Button size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
                             {t('peers.relay')}
@@ -472,30 +548,35 @@ export function ConnectedPeersPanel({
                         </div>
                       </div>
                     </div>
+                    <div className={css.divider} />
                     <div className={css.transport}>
                       <div className={css.transportMain}>
-                        <Tag tone="neutral">
-                          {via ? `${mode} · ${t('peers.transport.via', { name: via })}` : mode}
+                        <Tag tone={tone} className={css.transportTag}>
+                          {t(`peers.transport.mode.${mode}`)}
                         </Tag>
-                        <bdi className={css.url}>{url}</bdi>
-                        {status && <span className={css.status}>{status}</span>}
-                        {peer.transport?.relayInvalid && (
-                          <span className={css.status}>{t('peers.transport.relayInvalid')}</span>
+                        {via && (
+                          <Tag tone="warning" className={css.transportTag}>
+                            {t('peers.transport.via', { name: via })}
+                          </Tag>
                         )}
+                        <span className={css.summary}>
+                          <bdi>{transportSummary(peer, t)}</bdi>
+                        </span>
                       </div>
                       <div className={css.chat}>
                         <span className={css.chatLabel}>{t('peers.openChat')}</span>
                         {peer.actors.length > 0 ? (
                           peer.actors.map((actor) => (
-                            <button
+                            <Button
                               key={actor}
-                              type="button"
+                              size="sm"
                               className={css.actor}
                               aria-label={t('peers.openChatWith', { actor })}
                               onClick={() => onOpenChat(peer, actor)}
                             >
+                              <Plus size={12} />
                               {actor}
-                            </button>
+                            </Button>
                           ))
                         ) : (
                           <span className={css.muted}>{t('peers.noActors')}</span>
@@ -533,20 +614,20 @@ export function ConnectedPeersPanel({
       <section className={adminClass('cwg-card')} aria-labelledby={pairingTitle}>
         <div className={css.pairingCard}>
           <div className={css.pairingHead}>
-            <div className={css.pairingText}>
-              <h2 id={pairingTitle} className={css.pairingTitle}>
-                {t('peers.pairing.title')}
-              </h2>
-              <p className={css.hint}>{t('peers.pairing.help')}</p>
-            </div>
-            <Button
-              size="sm"
+            <button
+              type="button"
+              className={css.pairingToggle}
               aria-expanded={pairingOpen}
               aria-controls={pairingBodyId}
               onClick={() => onPairingOpenChange(!pairingOpen)}
             >
-              {t(pairingOpen ? 'peers.pairing.collapse' : 'peers.pairing.expand')}
-            </Button>
+              <ChevronDown
+                size={14}
+                className={pairingOpen ? css.pairingChevronOpen : css.pairingChevron}
+              />
+              <span id={pairingTitle}>{t('peers.pairing.title')}</span>
+            </button>
+            <p className={css.pairingHint}>{t('peers.pairing.help')}</p>
           </div>
           <div
             id={pairingBodyId}
@@ -560,6 +641,7 @@ export function ConnectedPeersPanel({
       </section>
       {unbind && (
         <ConfirmDialog
+          className={css.dialog}
           title={t('peers.unbind.title', { name: unbind.name })}
           cancelLabel={t('peers.unbind.cancel')}
           confirmLabel={t(unbindBusy ? 'peers.unbind.working' : 'peers.unbind.confirm')}
@@ -573,7 +655,7 @@ export function ConnectedPeersPanel({
           onConfirm={() => void confirmUnbind()}
         >
           <div className={css.dialogBody}>
-            <p className={css.hint}>{t('peers.unbind.intro', { nodeId: unbind.nodeId })}</p>
+            <p className={css.dialogIntro}>{t('peers.unbind.intro', { nodeId: unbind.nodeId })}</p>
             <NoticeBanner tone="warning">{t('peers.unbind.warning')}</NoticeBanner>
             <div className={css.impact}>
               <h3 className={css.impactTitle}>{t('peers.unbind.impactTitle')}</h3>
@@ -585,13 +667,16 @@ export function ConnectedPeersPanel({
             </div>
             <label className={css.purge}>
               <Checkbox
+                className={css.purgeBox}
                 checked={purgeDmHistory}
                 disabled={unbindBusy}
                 onChange={(event) => setPurgeDmHistory(event.currentTarget.checked)}
               />
-              <span>{t('peers.unbind.purgeLabel')}</span>
+              <span className={css.purgeText}>
+                <span className={css.purgeLabel}>{t('peers.unbind.purgeLabel')}</span>
+                <span className={css.purgeHint}>{t('peers.unbind.purgeHint')}</span>
+              </span>
             </label>
-            <p className={css.hint}>{t('peers.unbind.purgeHint')}</p>
             {unbindError && (
               <p className={css.error} role="alert">
                 {t(`error.${unbindError}`)}
@@ -774,30 +859,31 @@ function PeerDetail({
     <div className={css.detail}>
       <div className={css.detailHead}>
         <div className={css.detailIdentity}>
-          <Avatar name={peer.name} id={peer.nodeId} size={32} />
-          <div className={css.identityText}>
-            <strong className={css.name}>{peer.name}</strong>
-            <p className={css.nodeId}>
+          <Avatar className={css.peerAvatar} name={peer.name} id={peer.nodeId} size={40} />
+          <div className={css.detailTitles}>
+            <div className={css.nameRow}>
+              <span className={css.detailName}>{peer.name}</span>
+              {healthPill(peer, t)}
+            </div>
+            <p className={css.detailMeta}>
               <bdi>{peer.nodeId}</bdi>
+              {peer.originalName && (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  {t('peers.detail.originalName', { name: peer.originalName })}
+                </>
+              )}
             </p>
-            {peer.customName && peer.originalName && (
-              <p className={css.hint}>
-                {t('peers.detail.originalName', { name: peer.originalName })}
-              </p>
-            )}
           </div>
         </div>
-        <div className={css.detailActions}>
-          <Tag tone={healthTones[peerState(peer)]}>{healthText(peer, t)}</Tag>
-          <Button size="sm" onClick={onCollapse}>
-            {t('peers.hideDetails')}
-          </Button>
-        </div>
+        <Button size="sm" onClick={onCollapse}>
+          {t('peers.hideDetails')}
+        </Button>
       </div>
+      <div className={css.divider} />
 
       <div className={css.section}>
         <h3 className={css.sectionTitle}>{t('peers.detail.nameTitle')}</h3>
-        <p className={css.hint}>{t('peers.detail.nameHint')}</p>
         <div className={css.fieldRow}>
           <Input
             ref={(element) => registerNameInput(peer.nodeId, element)}
@@ -826,6 +912,7 @@ function PeerDetail({
             {t('peers.detail.restoreName')}
           </Button>
         </div>
+        <p className={css.hint}>{t('peers.detail.nameHint')}</p>
         {error?.field === 'name' && (
           <p className={css.error} role="alert">
             {t(`error.${error.code}`)}
@@ -833,20 +920,19 @@ function PeerDetail({
         )}
       </div>
 
-      <div className={css.section}>
-        <div className={css.switchRow}>
-          <div className={css.heading}>
-            <h3 className={css.sectionTitle}>{t('peers.detail.enableTitle')}</h3>
-            <p className={css.hint}>{t('peers.detail.enableHint')}</p>
-          </div>
-          <Switch
-            checked={enabled}
-            disabled={busy !== undefined || rowBusy}
-            onChange={(event) => onSetEnabled(peer, event.currentTarget.checked)}
-          >
-            {t(enabled ? 'peers.enabled' : 'peers.disabled')}
-          </Switch>
+      <div className={css.enableCard}>
+        <div className={css.enableText}>
+          <h3 className={css.sectionTitle}>{t('peers.detail.enableTitle')}</h3>
+          <p className={css.hint}>{t('peers.detail.enableHint')}</p>
         </div>
+        <Switch
+          checked={enabled}
+          disabled={busy !== undefined || rowBusy}
+          aria-label={t('peers.detail.enableTitle')}
+          onChange={(event) => onSetEnabled(peer, event.currentTarget.checked)}
+        >
+          {''}
+        </Switch>
       </div>
 
       <div className={css.section}>
@@ -877,54 +963,50 @@ function PeerDetail({
             {t(`error.${error.code}`)}
           </p>
         )}
-      </div>
-
-      {(peer.transport?.mode === 'relay' || peer.transport?.relayInvalid) && (
-        <NoticeBanner
-          tone={peer.transport.relayInvalid ? 'warning' : 'info'}
-          title={t('relay.title')}
-          actions={
-            <Button size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
-              {t('peers.detail.manageRelay')}
-            </Button>
-          }
-        >
-          <p className={css.hint}>
-            {t(
-              peer.transport.relayInvalid
-                ? 'peers.detail.relayInvalid'
-                : 'peers.detail.relayActive',
+        {(peer.transport?.mode === 'relay' || peer.transport?.relayInvalid) && (
+          <NoticeBanner
+            tone={peer.transport.relayInvalid ? 'warning' : 'info'}
+            actions={
+              <Button variant="ghost" size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
+                {t('peers.detail.manageRelay')}
+              </Button>
+            }
+          >
+            <span className={css.bannerText}>
+              {t(
+                peer.transport.relayInvalid
+                  ? 'peers.detail.relayInvalid'
+                  : 'peers.detail.relayActive',
+              )}
+            </span>
+            {peer.transport.relayUrl && (
+              <>
+                {' '}
+                <bdi className={css.bannerUrl}>{peer.transport.relayUrl}</bdi>
+              </>
             )}
-          </p>
-          {peer.transport.relayUrl && (
-            <p className={css.url}>
-              <bdi>{peer.transport.relayUrl}</bdi>
-            </p>
-          )}
-        </NoticeBanner>
-      )}
-      {peer.transport?.mode === 'multi_hop' && (
-        <NoticeBanner
-          tone="info"
-          title={t('route.title')}
-          actions={
-            <Button size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
-              {t('peers.detail.manageRelay')}
-            </Button>
-          }
-        >
-          <p className={css.hint}>
+          </NoticeBanner>
+        )}
+        {peer.transport?.mode === 'multi_hop' && (
+          <NoticeBanner
+            tone="info"
+            actions={
+              <Button variant="ghost" size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
+                {t('peers.detail.manageRelay')}
+              </Button>
+            }
+          >
             {t('peers.detail.multiHop', {
               name: via ?? peer.transport.nextHopNodeId ?? '',
               count: peer.transport.relatedRouteCount ?? 0,
             })}
-          </p>
-        </NoticeBanner>
-      )}
+          </NoticeBanner>
+        )}
+      </div>
 
-      <div className={css.section}>
+      <div className={css.cryptoCard}>
         <h3 className={css.sectionTitle}>{t('peers.detail.cryptoTitle')}</h3>
-        <dl className={css.crypto}>
+        <dl className={css.cryptoList}>
           {key && (
             <div className={css.cryptoRow}>
               <dt>{t('peers.detail.publicKey')}</dt>
@@ -933,7 +1015,7 @@ function PeerDetail({
                   {key}
                 </code>
                 {peer.encKeyEpoch !== undefined && (
-                  <span className={css.hint}>
+                  <span className={css.cryptoHint}>
                     {' '}
                     （{t('peers.detail.keyEpoch', { epoch: peer.encKeyEpoch })}）
                   </span>
@@ -943,18 +1025,17 @@ function PeerDetail({
           )}
           <div className={css.cryptoRow}>
             <dt>{t('peers.detail.actors')}</dt>
-            <dd>{peer.actors.join(' · ')}</dd>
+            <dd className={css.code}>{peer.actors.join(' · ')}</dd>
           </div>
           <div className={css.cryptoRow}>
             <dt>{t('peers.detail.pairing')}</dt>
-            <dd>{pairingText}</dd>
+            <dd className={css.cryptoTime}>{pairingText}</dd>
           </div>
         </dl>
       </div>
 
       <div className={css.section}>
         <h3 className={css.sectionTitle}>{t('peers.detail.refreshTitle')}</h3>
-        <p className={css.hint}>{t('peers.detail.refreshHelp')}</p>
         <Textarea
           rows={3}
           dir="ltr"
@@ -971,7 +1052,8 @@ function PeerDetail({
             setError((current) => (current?.field === 'pairing' ? undefined : current))
           }}
         />
-        <div className={css.fieldRow}>
+        <div className={css.refreshRow}>
+          <p className={css.hint}>{t('peers.detail.refreshHelp')}</p>
           <Button
             variant="primary"
             disabled={

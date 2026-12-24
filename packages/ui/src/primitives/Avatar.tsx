@@ -32,10 +32,12 @@ export interface AvatarProps {
   id: string
   size?: number
   className?: string
+  /** Overrides the computed initial, for call sites that render a fixed wordmark. */
+  initials?: string
 }
 
 /** A collaborator's initial on a ground chosen from the id alone. */
-export function Avatar({ name, id, size = 24, className }: AvatarProps) {
+export function Avatar({ name, id, size = 24, className, initials }: AvatarProps) {
   return (
     <span
       className={[css.avatar, className].filter(Boolean).join(' ')}
@@ -47,7 +49,7 @@ export function Avatar({ name, id, size = 24, className }: AvatarProps) {
       }}
       aria-hidden="true"
     >
-      {avatarInitials(name)}
+      {initials ?? avatarInitials(name)}
     </span>
   )
 }

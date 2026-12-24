@@ -99,6 +99,10 @@ export interface GovernanceSettingsProps {
   /** Controlled local navigation between the four governance sections. */
   section: GovernanceSection
   onSectionChange: (section: GovernanceSection) => void
+  /** Leave the settings page for the conversation list. */
+  onClose?: () => void
+  /** Open the room/space creation pane. */
+  onCreateRoom?: () => void
   t: Translate
   identity: ReactNode
   hosted: ReactNode
@@ -936,6 +940,106 @@ export function ImWorkspace(props: ImWorkspaceProps) {
           return result
         })
   }
+  // The settings page is a full-height surface of its own: the conversation
+  // list would otherwise take the width the governance sections need.
+  if (pane === 'pairing') {
+    return (
+      <section className={roomClass('cwim cwi-shell cwi-settings')} aria-label={t('title')}>
+        <GovernanceSettings
+          nodeId={identity.nodeId}
+          actorId={identity.actorId}
+          endpoint={identity.endpoint}
+          pairingCode={identity.pairingCode}
+          capabilities={identity.capabilities}
+          section={governanceSection}
+          onSectionChange={setGovernanceSection}
+          onClose={() => {
+            setSecondary('chat')
+            setMobileView('list')
+          }}
+          onCreateRoom={() => openCreateRoom()}
+          t={t}
+          identity={
+            <ConnectedPeersPanel
+              api={api}
+              local={identity}
+              peers={peers}
+              t={t}
+              onChanged={reloadPeers}
+              onOpenChat={openPeerChat}
+              onOpenRelay={(nodeId) => {
+                setRelayNodeId(nodeId)
+                setGovernanceSection('relay')
+              }}
+              onPeerRemoved={handlePeerRemoved}
+              pairingOpen={pairingExpanded}
+              onPairingOpenChange={setPairingOpen}
+              pairing={
+                <Pairing
+                  embedded
+                  focusRequest={pairingFocus}
+                  local={identity}
+                  api={api}
+                  t={t}
+                  onOpenChat={(peer: HumanImPeer) => {
+                    const actor = peer.actors[0]
+                    if (actor) openPeerChat(peer, actor)
+                  }}
+                  onPaired={(peer: HumanImPeer) => {
+                    for (const actor of peer.actors) setHidden(dmKey(peer.nodeId, actor), undefined)
+                    snapshot.setData(
+                      (current) =>
+                        current && {
+                          ...current,
+                          peers: [
+                            ...current.peers.filter((entry) => entry.nodeId !== peer.nodeId),
+                            peer,
+                          ],
+                        },
+                    )
+                    const actor = peer.actors[0]
+                    if (actor) setSelection(dmKey(peer.nodeId, actor))
+                    // Keep the pairing instructions visible for the reciprocal exchange.
+                    setSecondary('pairing')
+                    reloadPeers()
+                  }}
+                />
+              }
+            />
+          }
+          hosted={<HostedRoomsPanel call={api.invoke} {...{ t, format }} />}
+          relay={
+            <>
+              <OutboxPanel api={api} peers={peers} t={t} onChanged={reloadPeers} />
+              <RelayPanel
+                api={api}
+                peers={peers}
+                t={t}
+                selectedNodeId={relayNodeId}
+                onSelectNodeId={setRelayNodeId}
+                onChanged={reloadPeers}
+              />
+              <PeerRoutes
+                api={api}
+                local={identity}
+                peers={peers}
+                t={t}
+                onChanged={reloadPeers}
+                onNavigateToPairing={() => {
+                  setGovernanceSection('identity')
+                  setPairingOpen(true)
+                  setPairingFocus((version) => version + 1)
+                }}
+              />
+            </>
+          }
+          security={
+            <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
+          }
+        />
+      </section>
+    )
+  }
   return (
     <MasterDetailLayout
       as="section"
@@ -1213,100 +1317,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
             ref={secondarySurface}
             tabIndex={-1}
           >
-            {pane === 'pairing' ? (
-              <div className={roomClass('cwim-page')}>
-                <GovernanceSettings
-                  nodeId={identity.nodeId}
-                  actorId={identity.actorId}
-                  endpoint={identity.endpoint}
-                  pairingCode={identity.pairingCode}
-                  capabilities={identity.capabilities}
-                  section={governanceSection}
-                  onSectionChange={setGovernanceSection}
-                  t={t}
-                  identity={
-                    <ConnectedPeersPanel
-                      api={api}
-                      local={identity}
-                      peers={peers}
-                      t={t}
-                      onChanged={reloadPeers}
-                      onOpenChat={openPeerChat}
-                      onOpenRelay={(nodeId) => {
-                        setRelayNodeId(nodeId)
-                        setGovernanceSection('relay')
-                      }}
-                      onPeerRemoved={handlePeerRemoved}
-                      pairingOpen={pairingExpanded}
-                      onPairingOpenChange={setPairingOpen}
-                      pairing={
-                        <Pairing
-                          embedded
-                          focusRequest={pairingFocus}
-                          local={identity}
-                          api={api}
-                          t={t}
-                          onOpenChat={(peer: HumanImPeer) => {
-                            const actor = peer.actors[0]
-                            if (actor) openPeerChat(peer, actor)
-                          }}
-                          onPaired={(peer: HumanImPeer) => {
-                            for (const actor of peer.actors)
-                              setHidden(dmKey(peer.nodeId, actor), undefined)
-                            snapshot.setData(
-                              (current) =>
-                                current && {
-                                  ...current,
-                                  peers: [
-                                    ...current.peers.filter(
-                                      (entry) => entry.nodeId !== peer.nodeId,
-                                    ),
-                                    peer,
-                                  ],
-                                },
-                            )
-                            const actor = peer.actors[0]
-                            if (actor) setSelection(dmKey(peer.nodeId, actor))
-                            // Keep the pairing instructions visible for the reciprocal exchange.
-                            setSecondary('pairing')
-                            reloadPeers()
-                          }}
-                        />
-                      }
-                    />
-                  }
-                  hosted={<HostedRoomsPanel call={api.invoke} {...{ t, format }} />}
-                  relay={
-                    <>
-                      <OutboxPanel api={api} peers={peers} t={t} onChanged={reloadPeers} />
-                      <RelayPanel
-                        api={api}
-                        peers={peers}
-                        t={t}
-                        selectedNodeId={relayNodeId}
-                        onSelectNodeId={setRelayNodeId}
-                        onChanged={reloadPeers}
-                      />
-                      <PeerRoutes
-                        api={api}
-                        local={identity}
-                        peers={peers}
-                        t={t}
-                        onChanged={reloadPeers}
-                        onNavigateToPairing={() => {
-                          setGovernanceSection('identity')
-                          setPairingOpen(true)
-                          setPairingFocus((version) => version + 1)
-                        }}
-                      />
-                    </>
-                  }
-                  security={
-                    <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
-                  }
-                />
-              </div>
-            ) : pane === 'inbox' ? (
+            {pane === 'inbox' ? (
               <Inbox
                 entries={inboxProjection.entries}
                 activeInvites={inboxProjection.activeInvites}

@@ -1,8 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { Button, EmptyState, useToast } from '../primitives/index.js'
 import { ConfirmDialog, NoticeBanner } from '../patterns/index.js'
-import { adminClass } from './classes.js'
-import css from './connectedPeers.module.css'
+import css from './outbox.module.css'
 import type {
   ErrorCode,
   HumanImPeer,
@@ -125,9 +124,21 @@ export function OutboxPanel({
   }
 
   const totals = summary?.totals
-  const metrics = [
-    { key: 'dmQueued', label: t('outbox.metric.dmQueued'), value: totals?.dmQueued ?? 0 },
-    { key: 'dmFailed', label: t('outbox.metric.dmFailed'), value: totals?.dmFailed ?? 0 },
+  const queued = totals?.dmQueued ?? 0
+  const failedSends = totals?.dmFailed ?? 0
+  const metrics: { key: string; label: string; value: number; tone?: 'warning' | 'danger' }[] = [
+    {
+      key: 'dmQueued',
+      label: t('outbox.metric.dmQueued'),
+      value: queued,
+      tone: queued > 0 ? 'warning' : undefined,
+    },
+    {
+      key: 'dmFailed',
+      label: t('outbox.metric.dmFailed'),
+      value: failedSends,
+      tone: failedSends > 0 ? 'danger' : undefined,
+    },
     { key: 'roomPending', label: t('outbox.metric.roomPending'), value: totals?.roomPending ?? 0 },
     { key: 'relayQueued', label: t('outbox.metric.relayQueued'), value: totals?.relayQueued ?? 0 },
   ]
@@ -136,21 +147,18 @@ export function OutboxPanel({
   )
 
   return (
-    <section
-      className={adminClass('cwg-card')}
-      aria-labelledby={title}
-      aria-busy={loading || undefined}
-    >
-      <div className={css.outbox}>
-        <div className={css.outboxHead}>
+    <section className={css.card} aria-labelledby={title} aria-busy={loading || undefined}>
+      <div className={css.panel}>
+        <div className={css.head}>
           <div className={css.heading}>
             <h2 id={title} className={css.title}>
               {t('outbox.title')}
             </h2>
-            <p className={css.description}>{t('outbox.help')}</p>
+            <p className={css.help}>{t('outbox.help')}</p>
           </div>
-          <div className={css.outboxActions}>
+          <div className={css.headActions}>
             <Button
+              variant="outline"
               size="sm"
               disabled={operation !== undefined || loading}
               onClick={() => void flush()}
@@ -158,9 +166,9 @@ export function OutboxPanel({
               {t(operation === 'all' ? 'outbox.retrying' : 'outbox.retryNow')}
             </Button>
             <Button
-              size="sm"
               variant="danger"
-              disabled={operation !== undefined || (totals?.dmFailed ?? 0) === 0}
+              size="sm"
+              disabled={operation !== undefined || failedSends === 0}
               onClick={() => setConfirmDrop(true)}
             >
               {t('outbox.dropFailed')}
@@ -189,9 +197,11 @@ export function OutboxPanel({
         {summary && (
           <>
             <div className={css.metrics}>
-              {metrics.map(({ key, label, value }) => (
+              {metrics.map(({ key, label, value, tone }) => (
                 <div key={key} className={css.metric}>
-                  <span className={css.metricValue}>{value}</span>
+                  <span className={css.metricValue} data-tone={tone}>
+                    {value}
+                  </span>
                   <span className={css.metricLabel}>{label}</span>
                 </div>
               ))}
@@ -206,22 +216,27 @@ export function OutboxPanel({
                   return (
                     <li key={entry.nodeId} className={css.queueItem}>
                       <div className={css.queueText}>
-                        <strong className={css.queueName}>{name}</strong>
-                        <p className={css.nodeId}>
-                          <bdi>{entry.nodeId}</bdi>
+                        <p className={css.peerTitle}>
+                          <span className={css.peerName}>{name}</span>
+                          <span className={css.peerRef}>
+                            <span className={css.peerDot} aria-hidden="true">
+                              ·
+                            </span>
+                            <bdi className={css.peerNodeCode}>{entry.nodeId}</bdi>
+                          </span>
                         </p>
                         <p className={css.queueMeta}>{backlogText(entry, t)}</p>
                       </div>
-                      <div className={css.queueActions}>
-                        <Button
-                          size="sm"
-                          disabled={operation !== undefined}
-                          aria-label={t('outbox.retryFor', { name })}
-                          onClick={() => void flush(entry.nodeId)}
-                        >
-                          {t(operation === entry.nodeId ? 'outbox.retrying' : 'outbox.retry')}
-                        </Button>
-                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className={css.queueAction}
+                        disabled={operation !== undefined}
+                        aria-label={t('outbox.retryFor', { name })}
+                        onClick={() => void flush(entry.nodeId)}
+                      >
+                        {t(operation === entry.nodeId ? 'outbox.retrying' : 'outbox.retry')}
+                      </Button>
                     </li>
                   )
                 })}
