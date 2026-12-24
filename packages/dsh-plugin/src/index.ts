@@ -71,49 +71,125 @@ export function apply(ctx: PluginContext): void {
     return runtime
   }
   const admit = (request: Request) => connection.admit(request)
-  const rpc = createImRpc(open, async (method, fields) => {
-    try {
-      if (method === 'identity.backup') return await backup.export(fields.passphrase)
-      if (method === 'identity.restore') {
-        const result = await backup.restore(fields.bundle, fields.passphrase)
-        void open().catch(() => undefined)
-        return result
-      }
-      if (roomMethods.has(method)) return await roomRpc(await open(), method, fields)
-      if (method === 'relayRoutes.list') return await (await open()).listRelayRoutes()
-      if (method === 'relayRoutes.set') {
-        const { originNodeId, targetNodeId, nextHopNodeId } = fields
-        if (
-          typeof originNodeId !== 'string' ||
-          typeof targetNodeId !== 'string' ||
-          (nextHopNodeId !== null && typeof nextHopNodeId !== 'string')
-        ) {
-          throw new ExtensionRpcError('invalid_relay_route')
+  /**
+   * Peer rows combine data owned by the runtime with relay credentials that live
+   * in DSH storage. One unreadable credential record degrades its own row and
+   * never fails the whole list.
+   */
+  const describePeers = async () => {
+    const peers = await (await open()).describePeers()
+    return Promise.all(
+      peers.map(async (peer) => {
+        try {
+          const { url } = await relay.status(peer.nodeId)
+          return {
+            ...peer,
+            transport: {
+              ...peer.transport,
+              ...(url ? { mode: 'relay' as const, relayUrl: url } : { relayUrl: null }),
+            },
+          }
+        } catch {
+          return { ...peer, transport: { ...peer.transport, relayInvalid: true } }
         }
-        return await (await open()).setRelayRoute({ originNodeId, targetNodeId, nextHopNodeId })
-      }
-      if (['relay.status', 'relay.save', 'relay.remove'].includes(method)) {
-        const { nodeId } = fields
+      }),
+    )
+  }
+  const rpc = createImRpc(
+    open,
+    async (method, fields) => {
+      try {
+        if (method === 'identity.backup') return await backup.export(fields.passphrase)
+        if (method === 'identity.restore') {
+          const result = await backup.restore(fields.bundle, fields.passphrase)
+          void open().catch(() => undefined)
+          return result
+        }
+        if (roomMethods.has(method)) return await roomRpc(await open(), method, fields)
+        if (method === 'updatePeer') {
+          const { nodeId, displayName, enabled, endpoint } = fields
+          if (typeof nodeId !== 'string' || nodeId.length > 64)
+            throw new ExtensionRpcError('unknown_peer')
+          if (displayName !== undefined && displayName !== null && typeof displayName !== 'string')
+            throw new ExtensionRpcError('invalid_request')
+          if (enabled !== undefined && typeof enabled !== 'boolean')
+            throw new ExtensionRpcError('invalid_request')
+          if (endpoint !== undefined && (typeof endpoint !== 'string' || endpoint.length > 2048))
+            throw new ExtensionRpcError('invalid_endpoint')
+          if (displayName === undefined && enabled === undefined && endpoint === undefined)
+            throw new ExtensionRpcError('invalid_request')
+          return await (
+            await open()
+          ).updatePeer(nodeId, {
+            ...(displayName !== undefined ? { displayName } : {}),
+            ...(enabled !== undefined ? { enabled } : {}),
+            ...(endpoint !== undefined ? { endpoint } : {}),
+          })
+        }
+        if (method === 'removePeer') {
+          const { nodeId, purgeDmHistory } = fields
+          if (typeof nodeId !== 'string' || nodeId.length > 64)
+            throw new ExtensionRpcError('unknown_peer')
+          if (purgeDmHistory !== undefined && typeof purgeDmHistory !== 'boolean')
+            throw new ExtensionRpcError('invalid_request')
+          const result = await (
+            await open()
+          ).removePeer(nodeId, {
+            purgeDmHistory: purgeDmHistory === true,
+          })
+          let removedRelay = false
+          try {
+            await relay.remove(nodeId)
+            removedRelay = true
+          } catch {
+            // The peer is already unbound; a missing credential record must not fail the removal.
+          }
+          return { ...result, removedRelay }
+        }
+        if (method === 'outbox.summary') return await (await open()).outboxSummary()
+        if (method === 'outbox.flush' || method === 'outbox.dropFailed') {
+          const { nodeId } = fields
+          if (nodeId !== undefined && typeof nodeId !== 'string')
+            throw new ExtensionRpcError('invalid_request')
+          if (method === 'outbox.flush') return await (await open()).outboxFlush(nodeId)
+          return await (await open()).outboxDropFailed(nodeId)
+        }
+        if (method === 'relayRoutes.list') return await (await open()).listRelayRoutes()
+        if (method === 'relayRoutes.set') {
+          const { originNodeId, targetNodeId, nextHopNodeId } = fields
+          if (
+            typeof originNodeId !== 'string' ||
+            typeof targetNodeId !== 'string' ||
+            (nextHopNodeId !== null && typeof nextHopNodeId !== 'string')
+          ) {
+            throw new ExtensionRpcError('invalid_relay_route')
+          }
+          return await (await open()).setRelayRoute({ originNodeId, targetNodeId, nextHopNodeId })
+        }
+        if (['relay.status', 'relay.save', 'relay.remove'].includes(method)) {
+          const { nodeId } = fields
+          if (
+            typeof nodeId !== 'string' ||
+            !(await open()).listPeers().some((peer) => peer.nodeId === nodeId)
+          )
+            throw new ExtensionRpcError('unknown_peer')
+          if (method === 'relay.save') return await relay.save(nodeId, fields.url, fields.token)
+          if (method === 'relay.remove') return await relay.remove(nodeId)
+          return await relay.status(nodeId)
+        }
+        throw new ExtensionRpcError('invalid_request')
+      } catch (error) {
         if (
-          typeof nodeId !== 'string' ||
-          !(await open()).listPeers().some((peer) => peer.nodeId === nodeId)
+          error instanceof RoomError ||
+          error instanceof RelaySettingsError ||
+          error instanceof IdentityBackupError
         )
-          throw new ExtensionRpcError('unknown_peer')
-        if (method === 'relay.save') return await relay.save(nodeId, fields.url, fields.token)
-        if (method === 'relay.remove') return await relay.remove(nodeId)
-        return await relay.status(nodeId)
+          throw new ExtensionRpcError(error.code)
+        throw error
       }
-      throw new ExtensionRpcError('invalid_request')
-    } catch (error) {
-      if (
-        error instanceof RoomError ||
-        error instanceof RelaySettingsError ||
-        error instanceof IdentityBackupError
-      )
-        throw new ExtensionRpcError(error.code)
-      throw error
-    }
-  })
+    },
+    { listPeers: describePeers },
+  )
   const routes = [
     connection.fetch.register({
       path: IM_ROUTE,

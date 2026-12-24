@@ -163,6 +163,44 @@ it('routes sealed DMs through two explicit HTTP relays and resumes transit after
   expect(resumedSecond.listMessages(aId, 'default')).toEqual([])
 })
 
+it('defers multi-hop delivery while the next hop is disabled and resumes on re-enable', async () => {
+  const { runtime: origin } = await host()
+  const { runtime: hop } = await host()
+  const { runtime: target } = await host()
+  await pair(origin, hop, target)
+  const originId = id(origin)
+  const hopId = id(hop)
+  const targetId = id(target)
+  await origin.setRelayRoute({
+    originNodeId: originId,
+    targetNodeId: targetId,
+    nextHopNodeId: hopId,
+  })
+  await hop.setRelayRoute({
+    originNodeId: originId,
+    targetNodeId: targetId,
+    nextHopNodeId: targetId,
+  })
+
+  // A disabled hop must defer the frame, never silently drop or forward it.
+  await origin.updatePeer(hopId, { enabled: false })
+  const queued = await origin.sendDm(targetId, 'default', 'deferred through disabled hop')
+  expect(queued.status).toBe('queued')
+  expect(target.listMessages(originId, 'default')).toEqual([])
+
+  await origin.updatePeer(hopId, { enabled: true })
+  await vi.waitFor(
+    () =>
+      expect(target.listMessages(originId, 'default')).toMatchObject([
+        { text: 'deferred through disabled hop', direction: 'inbound' },
+      ]),
+    { timeout: 3000 },
+  )
+  expect(origin.listMessages(targetId, 'default')).toMatchObject([
+    { text: 'deferred through disabled hop', status: 'sent' },
+  ])
+})
+
 it('rejects unauthorized transit, invalid hop boundaries, and unknown origins', async () => {
   const { runtime: relay } = await host()
   const { runtime: b } = await host()

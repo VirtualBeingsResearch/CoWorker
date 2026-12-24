@@ -5,10 +5,25 @@ import type { HumanImMessage } from './runtime.js'
 export interface StoredPeer {
   identity: ImNodeIdentityPublic
   endpoint: string
+  /** Remote name from the pairing bundle. */
   name: string
+  /** Local custom display name; does not change the remote cryptographic identity. */
+  displayName?: string
   actors: string[]
   roomDm?: true
+  /** Missing means enabled, for peers stored before this switch existed. */
+  enabled?: boolean
+  /** The user replaced the pairing-bundle endpoint with an explicit direct endpoint. */
+  endpointOverride?: true
+  pairedAt?: string
+  updatedAt?: string
+  lastVerifiedAt?: string
+  lastError?: PeerDeliveryErrorCode
+  lastErrorAt?: string
 }
+
+/** Fixed, non-sensitive failure categories for passive connectivity health. */
+export type PeerDeliveryErrorCode = 'unreachable' | 'unauthorized' | 'relay_error' | 'rejected'
 
 export interface PendingMessage {
   sequence: number
@@ -16,6 +31,14 @@ export interface PendingMessage {
   frame: string
   attempts: number
   expiresAt: number
+}
+
+export interface PeerDmCounts {
+  nodeId: string
+  queued: number
+  failed: number
+  /** Earliest retry time among queued rows, in epoch milliseconds. */
+  nextAttemptAt?: number
 }
 
 export interface RoomDmScope {
@@ -133,7 +156,8 @@ export class HumanImStore {
   savePeer(peer: StoredPeer): boolean {
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      const old = this.peer(peer.identity.node_id)?.identity
+      const current = this.peer(peer.identity.node_id)
+      const old = current?.identity
       const next = peer.identity
       const valid =
         !old ||
@@ -142,12 +166,28 @@ export class HumanImStore {
             (next.enc_key_epoch === old.enc_key_epoch &&
               next.enc_public_key === old.enc_public_key)))
       if (valid) {
+        // Re-pairing refreshes the remote identity, endpoint, and actor list, but
+        // must never discard local notes or the local enable switch.
+        const value = current
+          ? {
+              ...peer,
+              ...(current.displayName !== undefined ? { displayName: current.displayName } : {}),
+              ...(current.enabled !== undefined ? { enabled: current.enabled } : {}),
+              ...(current.pairedAt !== undefined ? { pairedAt: current.pairedAt } : {}),
+              ...(current.lastVerifiedAt !== undefined
+                ? { lastVerifiedAt: current.lastVerifiedAt }
+                : {}),
+              ...(current.lastError !== undefined ? { lastError: current.lastError } : {}),
+              ...(current.lastErrorAt !== undefined ? { lastErrorAt: current.lastErrorAt } : {}),
+              updatedAt: peer.updatedAt ?? new Date().toISOString(),
+            }
+          : peer
         this.db
           .prepare(
             `INSERT INTO human_peers (node_id, value) VALUES (?, ?)
             ON CONFLICT (node_id) DO UPDATE SET value = excluded.value`,
           )
-          .run(next.node_id, JSON.stringify(peer))
+          .run(next.node_id, JSON.stringify(value))
       }
       this.db.exec('COMMIT')
       return valid
@@ -155,6 +195,107 @@ export class HumanImStore {
       this.db.exec('ROLLBACK')
       throw error
     }
+  }
+
+  /** Atomically read, change, and persist one peer. Returns undefined when the peer is gone. */
+  updatePeer(nodeId: string, mutate: (peer: StoredPeer) => StoredPeer): StoredPeer | undefined {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const peer = this.peer(nodeId)
+      let next: StoredPeer | undefined
+      if (peer) {
+        next = mutate(peer)
+        this.db
+          .prepare('UPDATE human_peers SET value = ? WHERE node_id = ?')
+          .run(JSON.stringify(next), nodeId)
+      }
+      this.db.exec('COMMIT')
+      return next
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /**
+   * Remove one peer and its local conversation rows. Without a purge, queued
+   * outbound frames become failed so they can never leak to a re-paired stranger,
+   * while received history and already-sent messages are kept.
+   */
+  deletePeer(nodeId: string, options: { purgeDmHistory?: boolean } = {}): boolean {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const deleted = this.db.prepare('DELETE FROM human_peers WHERE node_id = ?').run(nodeId)
+      if (options.purgeDmHistory === true) {
+        this.db.prepare('DELETE FROM human_dm WHERE peer_node_id = ?').run(nodeId)
+      } else {
+        this.db
+          .prepare(
+            `UPDATE human_dm SET status = 'failed', frame = NULL, next_attempt = NULL,
+              expires_at = NULL
+            WHERE peer_node_id = ? AND status = 'queued'`,
+          )
+          .run(nodeId)
+      }
+      this.db.exec('COMMIT')
+      return Number(deleted.changes) > 0
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /** Outbound direct-message backlog per peer, without exposing frame contents. */
+  dmOutboxCounts(): PeerDmCounts[] {
+    const rows = this.db
+      .prepare(
+        `SELECT peer_node_id AS nodeId,
+          sum(CASE WHEN status = 'queued' THEN 1 ELSE 0 END) AS queued,
+          sum(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+          min(CASE WHEN status = 'queued' THEN next_attempt END) AS nextAttemptAt
+        FROM human_dm WHERE direction = 'outbound'
+        GROUP BY peer_node_id
+        ORDER BY peer_node_id`,
+      )
+      .all() as unknown as PeerDmCounts[]
+    return rows.map((row) => ({
+      nodeId: row.nodeId,
+      queued: Number(row.queued) || 0,
+      failed: Number(row.failed) || 0,
+      ...(typeof row.nextAttemptAt === 'number' ? { nextAttemptAt: row.nextAttemptAt } : {}),
+    }))
+  }
+
+  /** Make queued direct messages due for one peer or all peers. */
+  flushDueDm(now: number, peerNodeId?: string): number {
+    const result =
+      peerNodeId === undefined
+        ? this.db.prepare(`UPDATE human_dm SET next_attempt = ? WHERE status = 'queued'`).run(now)
+        : this.db
+            .prepare(
+              `UPDATE human_dm SET next_attempt = ? WHERE status = 'queued' AND peer_node_id = ?`,
+            )
+            .run(now, peerNodeId)
+    return Number(result.changes)
+  }
+
+  /**
+   * Drop failed outbound rows only. Sent and received history is never touched:
+   * those rows are the user's conversation record, not queue state.
+   */
+  dropFailedDm(peerNodeId?: string): number {
+    const result =
+      peerNodeId === undefined
+        ? this.db
+            .prepare(`DELETE FROM human_dm WHERE status = 'failed' AND direction = 'outbound'`)
+            .run()
+        : this.db
+            .prepare(
+              `DELETE FROM human_dm
+              WHERE status = 'failed' AND direction = 'outbound' AND peer_node_id = ?`,
+            )
+            .run(peerNodeId)
+    return Number(result.changes)
   }
 
   messages(peerNodeId: string, actorId: string, limit: number): HumanImMessage[] {

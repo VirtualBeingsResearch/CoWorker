@@ -1,23 +1,30 @@
 import { adminClass } from './classes.js'
 import { SettingsRow } from '../patterns/index.js'
-import { Button, Select } from '../primitives/index.js'
+import { Button, EmptyState, Select, useToast } from '../primitives/index.js'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { HumanImIdentity, HumanImPeer, ImAdminApi, Translate } from './model.js'
 
 type Route = { originNodeId: string; targetNodeId: string; nextHopNodeId: string }
 const routeErrors = new Set(['invalid_relay_route', 'unknown_peer', 'relay_routes_full'])
 
+/** Explicit multi-hop forwarding routes. Candidates exclude disabled peers, and
+    an empty relay section points the user back at pairing. */
 export function PeerRoutes({
   api,
   local,
   peers,
   t,
+  onChanged,
+  onNavigateToPairing,
 }: {
   api: ImAdminApi
   local: HumanImIdentity
   peers: readonly HumanImPeer[]
   t: Translate
+  onChanged: () => void
+  onNavigateToPairing: () => void
 }) {
+  const notify = useToast()
   const [scope, setScope] = useState<AbortController>()
   const [routes, setRoutes] = useState<Route[]>([])
   const [origin, setOrigin] = useState(local.nodeId)
@@ -25,8 +32,9 @@ export function PeerRoutes({
   const [nextHop, setNextHop] = useState('')
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
-  const destinations = peers.filter(({ nodeId }) => nodeId !== origin)
-  const hops = peers.filter(
+  const activePeers = peers.filter(({ enabled }) => enabled !== false)
+  const destinations = activePeers.filter(({ nodeId }) => nodeId !== origin)
+  const hops = activePeers.filter(
     ({ nodeId }) => nodeId !== origin && (origin !== local.nodeId || nodeId !== target),
   )
   const label = (id: string) =>
@@ -54,7 +62,10 @@ export function PeerRoutes({
     setError('')
     try {
       const items = await api.invoke<Route[]>('relayRoutes.set', route, scope.signal)
-      if (!scope.signal.aborted) setRoutes(items)
+      if (scope.signal.aborted) return
+      setRoutes(items)
+      notify({ message: t(route.nextHopNodeId === null ? 'route.removed' : 'route.saved') })
+      onChanged()
     } catch (failure) {
       if (!scope.signal.aborted) {
         const code = failure instanceof Error ? failure.message : ''
@@ -70,11 +81,33 @@ export function PeerRoutes({
     void save({ originNodeId: origin, targetNodeId: target, nextHopNodeId: nextHop })
   }
 
-  if (peers.length < 2 && routes.length === 0) return null
+  if (peers.length === 0 && routes.length === 0) {
+    if (busy) return null
+    return (
+      <section
+        className={adminClass('admin-surface cwim-card cwim-backup')}
+        aria-label={t('route.title')}
+      >
+        <div className={adminClass('cwim-compose')}>
+          <h2>{t('route.title')}</h2>
+          <EmptyState
+            message={t('route.empty')}
+            action={<Button onClick={onNavigateToPairing}>{t('route.goPairing')}</Button>}
+          />
+          {error && (
+            <p role="alert" className={adminClass('cwim-error')}>
+              {t(`route.${error}`)}
+            </p>
+          )}
+        </div>
+      </section>
+    )
+  }
   return (
     <details className={adminClass('admin-surface cwim-card cwim-backup')}>
       <summary>{t('route.title')}</summary>
       <p className={adminClass('cwim-muted')}>{t('route.help')}</p>
+      {peers.length < 2 && <p className={adminClass('cwim-muted')}>{t('route.needPeers')}</p>}
       <ul className={adminClass('cwim-files')}>
         {routes.map((route) => (
           <li key={JSON.stringify([route.originNodeId, route.targetNodeId])}>
@@ -93,59 +126,61 @@ export function PeerRoutes({
           </li>
         ))}
       </ul>
-      <form className={adminClass('cwim-compose')} onSubmit={submit}>
-        <div className={adminClass('cwim-grid')}>
-          <SettingsRow className={adminClass('cwim-field')} label={t('route.origin')}>
-            <Select
-              value={origin}
-              onChange={(nextValue) => {
-                setOrigin(nextValue)
-                setTarget('')
-                setNextHop('')
-              }}
-              options={[
-                { value: local.nodeId, label: t('route.local') },
-                ...peers.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
-              ]}
-            />
-          </SettingsRow>
-          <SettingsRow className={adminClass('cwim-field')} label={t('route.target')}>
-            <Select
-              value={target}
-              required
-              onChange={(nextValue) => {
-                setTarget(nextValue)
-                setNextHop('')
-              }}
-              options={[
-                { value: '', label: t('route.select') },
-                ...destinations.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
-              ]}
-            />
-          </SettingsRow>
-          <SettingsRow className={adminClass('cwim-field')} label={t('route.next')}>
-            <Select
-              value={nextHop}
-              required
-              onChange={(nextValue) => setNextHop(nextValue)}
-              options={[
-                { value: '', label: t('route.select') },
-                ...hops.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
-              ]}
-            />
-          </SettingsRow>
-        </div>
-        <div className={adminClass('cwim-compose-footer')}>
-          <Button type="submit" variant="primary" disabled={busy || !target || !nextHop}>
-            {t('route.save')}
-          </Button>
-          {error && (
-            <p role="alert" className={adminClass('cwim-error')}>
-              {t(`route.${error}`)}
-            </p>
-          )}
-        </div>
-      </form>
+      {destinations.length > 0 && hops.length > 0 && (
+        <form className={adminClass('cwim-compose')} onSubmit={submit}>
+          <div className={adminClass('cwim-grid')}>
+            <SettingsRow className={adminClass('cwim-field')} label={t('route.origin')}>
+              <Select
+                value={origin}
+                onChange={(nextValue) => {
+                  setOrigin(nextValue)
+                  setTarget('')
+                  setNextHop('')
+                }}
+                options={[
+                  { value: local.nodeId, label: t('route.local') },
+                  ...peers.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
+                ]}
+              />
+            </SettingsRow>
+            <SettingsRow className={adminClass('cwim-field')} label={t('route.target')}>
+              <Select
+                value={target}
+                required
+                onChange={(nextValue) => {
+                  setTarget(nextValue)
+                  setNextHop('')
+                }}
+                options={[
+                  { value: '', label: t('route.select') },
+                  ...destinations.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
+                ]}
+              />
+            </SettingsRow>
+            <SettingsRow className={adminClass('cwim-field')} label={t('route.next')}>
+              <Select
+                value={nextHop}
+                required
+                onChange={(nextValue) => setNextHop(nextValue)}
+                options={[
+                  { value: '', label: t('route.select') },
+                  ...hops.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
+                ]}
+              />
+            </SettingsRow>
+          </div>
+          <div className={adminClass('cwim-compose-footer')}>
+            <Button type="submit" variant="primary" disabled={busy || !target || !nextHop}>
+              {t('route.save')}
+            </Button>
+            {error && (
+              <p role="alert" className={adminClass('cwim-error')}>
+                {t(`route.${error}`)}
+              </p>
+            )}
+          </div>
+        </form>
+      )}
     </details>
   )
 }

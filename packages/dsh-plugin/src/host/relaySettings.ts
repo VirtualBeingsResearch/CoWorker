@@ -1,6 +1,7 @@
 import { isRelaySafeToken } from '@coworker/im-runtime/relay/crypto'
 import type { HumanCredentials } from './im/identity.js'
-import { frameOutcome, type SendOutcome } from './im/transport.js'
+import type { PeerDeliveryErrorCode } from './im/store.js'
+import { frameErrorCode, frameOutcome, type SendOutcome } from './im/transport.js'
 import { parseRelayEndpoint, relayImPost } from './relay.js'
 
 type Credential = Awaited<ReturnType<HumanCredentials['modifyRecord']>>
@@ -71,14 +72,18 @@ export class RelaySettings {
     headers: Record<string, string>,
     signal: AbortSignal,
     fallback: () => Promise<SendOutcome>,
+    onError?: (code: PeerDeliveryErrorCode) => void,
   ): Promise<SendOutcome> => {
     try {
       const record = await this.read(nodeId)
       if (!record) return await fallback()
       const response = await relayImPost(record.endpoint, record.token, body, headers, signal)
+      const code = frameErrorCode(response.status, response.bytes)
+      if (code) onError?.(code)
       return frameOutcome(response.status, response.bytes)
     } catch {
       // Once configured, never downgrade to a different carrier on relay failure.
+      onError?.('relay_error')
       return 'retry'
     }
   }

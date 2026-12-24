@@ -135,6 +135,60 @@ export class HumanRelayStore {
     )
   }
 
+  /**
+   * Remove every route and pending transit record that references one unbound
+   * node, so this node stops advertising or attempting impossible hops.
+   */
+  removeRoutesForNode(nodeId: string): number {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const routes = this.db
+        .prepare(
+          `DELETE FROM human_relay_routes
+          WHERE originNodeId = ? OR targetNodeId = ? OR nextHopNodeId = ?`,
+        )
+        .run(nodeId, nodeId, nodeId)
+      this.db
+        .prepare(
+          `DELETE FROM human_relay_frames
+          WHERE body IS NOT NULL AND (originNodeId = ? OR targetNodeId = ? OR previousHop = ?)`,
+        )
+        .run(nodeId, nodeId, nodeId)
+      this.db.exec('COMMIT')
+      return Number(routes.changes)
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /** Make queued transit due immediately, for one peer or for every route. */
+  flushDue(now: number, nodeId?: string): number {
+    const result =
+      nodeId === undefined
+        ? this.db
+            .prepare('UPDATE human_relay_frames SET nextAttempt = ? WHERE body IS NOT NULL')
+            .run(now)
+        : this.db
+            .prepare(
+              `UPDATE human_relay_frames SET nextAttempt = ?
+              WHERE body IS NOT NULL AND (originNodeId = ? OR targetNodeId = ?)`,
+            )
+            .run(now, nodeId, nodeId)
+    return Number(result.changes)
+  }
+
+  /** Pending transit custody per target node, for the Outbox summary. */
+  pendingCounts(): Map<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT targetNodeId AS nodeId, count(*) AS count FROM human_relay_frames
+        WHERE body IS NOT NULL GROUP BY targetNodeId`,
+      )
+      .all() as unknown as { nodeId: string; count: number }[]
+    return new Map(rows.map((row) => [row.nodeId, Number(row.count)]))
+  }
+
   enqueue(
     frame: PeerRelayFrame,
     previousHop: string,
@@ -362,7 +416,12 @@ export class HumanRooms {
         now,
         // The human explicitly accepts a membership invitation from the inbox.
         canAutoJoin: () => false,
-        resolvePeer: async (nodeId) => peers.peer(nodeId)?.identity,
+        // A disabled peer keeps its identity on disk but must not resolve for
+        // room membership, host selection, or invitation delivery.
+        resolvePeer: async (nodeId) => {
+          const peer = peers.peer(nodeId)
+          return peer && peer.enabled !== false ? peer.identity : undefined
+        },
         events: { publish: (event) => this.record(event) },
       })
       if (databasePath !== ':memory:') {
@@ -776,6 +835,24 @@ export class HumanRooms {
     return project(this.rooms.peekInvites(HUMAN_ACTOR))
   }
 
+  /**
+   * Drop queued room frames that target one unbound peer, together with the
+   * per-frame relay-scope decisions they carried. Without this an unbound node
+   * would be retried every second until the 23-hour envelope TTL expired.
+   */
+  async dropPeerOutbox(peerNodeId: string): Promise<number> {
+    const scoped = (await this.node.getOutbox()).filter(
+      (record) =>
+        record.state !== 'acked' &&
+        record.frame.target_node_ids.length === 1 &&
+        record.frame.target_node_ids[0] === peerNodeId,
+    )
+    for (const record of scoped) {
+      await this.storage.delete(RELAY_SCOPE_PREFIX + record.frame.event_id)
+    }
+    return this.node.dropOutboxForTarget(peerNodeId)
+  }
+
   async create(
     input: HumanRoomInput,
     hostNodeId?: string,
@@ -786,6 +863,7 @@ export class HumanRooms {
     const { kind, room_id, members_visible } = input
     if (hostNodeId && hostNodeId !== this.identity.node_id) {
       const peer = this.peers.peer(hostNodeId)
+      if (peer?.enabled === false) throw new RoomError('peer_disabled')
       if (!peer?.identity.capabilities.host) throw new RoomError('host_disabled')
       return project(
         await this.rooms.createOnRemote(
@@ -859,6 +937,7 @@ export class HumanRooms {
 
   async issueInvite(input: HumanRoomInviteInput): Promise<Record<string, unknown>> {
     const peer = this.peers.peer(input.target_node_id)
+    if (peer?.enabled === false) throw new RoomError('peer_disabled')
     if (
       input.target_node_id !== this.identity.node_id &&
       !peer?.actors.includes(input.target_actor)

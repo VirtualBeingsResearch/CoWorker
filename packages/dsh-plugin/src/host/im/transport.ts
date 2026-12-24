@@ -1,5 +1,6 @@
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
+import type { PeerDeliveryErrorCode } from './store.js'
 
 export const LOOPBACK = '127.0.0.1'
 // CoWorker's /a2a carrier also accepts 20 MiB, including the sealed envelope
@@ -54,6 +55,30 @@ export async function readBody(req: IncomingMessage, limit: number): Promise<Buf
 
 export type SendOutcome = 'sent' | 'retry' | 'failed'
 
+/**
+ * Map one HTTP carrier response onto the fixed, non-sensitive health categories.
+ * Never derive a code from URLs, headers, tokens, or a response body.
+ */
+export function frameErrorCode(status: number, bytes?: Buffer): PeerDeliveryErrorCode | undefined {
+  if (status === 401 || status === 403) return 'unauthorized'
+  if (status === 408 || status === 425 || status === 429 || status >= 500) return 'unreachable'
+  if (status < 200 || status >= 300) return 'rejected'
+  if (!bytes || bytes.length > MAX_ACK_BYTES) return 'rejected'
+  try {
+    const ack: unknown = JSON.parse(bytes.toString('utf8'))
+    return ack !== null &&
+      typeof ack === 'object' &&
+      'accepted' in ack &&
+      ack.accepted === true &&
+      'status' in ack &&
+      (ack.status === 'delivered' || ack.status === 'duplicate' || ack.status === 'forwarded')
+      ? undefined
+      : 'rejected'
+  } catch {
+    return 'rejected'
+  }
+}
+
 export function frameOutcome(status: number, bytes?: Buffer): SendOutcome {
   if (status < 200 || status >= 300) {
     return [401, 403, 408, 425, 429].includes(status) || status >= 500 ? 'retry' : 'failed'
@@ -80,6 +105,7 @@ export function postFrame(
   headers: Record<string, string>,
   signal: AbortSignal,
   onUnavailable?: () => void,
+  onError?: (code: PeerDeliveryErrorCode) => void,
 ): Promise<SendOutcome> {
   const url = new URL(endpoint)
   const request = url.protocol === 'https:' ? httpsRequest : httpRequest
@@ -107,14 +133,19 @@ export function postFrame(
             const status = response.statusCode ?? 500
             if (status < 200 || status >= 300) {
               if (UNAVAILABLE_STATUS.has(status)) onUnavailable?.()
+              const code = frameErrorCode(status)
+              if (code) onError?.(code)
               response.destroy()
               resolve(frameOutcome(status))
               return
             }
             const bytes = await readBody(response, MAX_ACK_BYTES)
             if (!bytes) response.destroy()
+            const code = frameErrorCode(status, bytes)
+            if (code) onError?.(code)
             resolve(frameOutcome(status, bytes))
           } catch {
+            onError?.('rejected')
             resolve('retry')
           }
         })()
@@ -122,6 +153,7 @@ export function postFrame(
     )
     req.once('error', (error: NodeJS.ErrnoException) => {
       if (!signal.aborted && error.code && UNAVAILABLE_ERROR.has(error.code)) onUnavailable?.()
+      onError?.('unreachable')
       resolve('retry')
     })
     req.end(body)

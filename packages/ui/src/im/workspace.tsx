@@ -87,10 +87,18 @@ const WORKSPACE_POLL_MS = 5_000
 
 type WorkspaceAdminApi = Pick<WorkspaceApi, 'invoke' | 'pair'>
 
+export type GovernanceSection = 'identity' | 'hosted' | 'relay' | 'security'
+
 export interface GovernanceSettingsProps {
   nodeId: string
   actorId: string
   endpoint: string
+  /** Local pairing code, used by the top card's copy action. */
+  pairingCode: string
+  capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
+  /** Controlled local navigation between the four governance sections. */
+  section: GovernanceSection
+  onSectionChange: (section: GovernanceSection) => void
   t: Translate
   identity: ReactNode
   hosted: ReactNode
@@ -117,6 +125,10 @@ export interface PairingProps {
   t: Translate
   onPaired: (peer: HumanImPeer) => void
   onOpenChat: (peer: HumanImPeer) => void
+  /** Rendered inside the collapsible pairing area: no page heading or duplicate identity details. */
+  embedded?: boolean
+  /** Incrementing value that focuses the import textarea. */
+  focusRequest?: number
 }
 
 export interface PeerRoutesProps {
@@ -124,12 +136,49 @@ export interface PeerRoutesProps {
   local: HumanImIdentity
   peers: readonly HumanImPeer[]
   t: Translate
+  /** Refresh peers after the route table changed. */
+  onChanged: () => void
+  /** Empty-state action that switches to identity and expands the pairing area. */
+  onNavigateToPairing: () => void
 }
 
 export interface RelayPanelProps {
   api: WorkspaceAdminApi
   peers: readonly HumanImPeer[]
   t: Translate
+  /** Controlled peer preselection, set when a peer row asks for relay management. */
+  selectedNodeId?: string
+  onSelectNodeId?: (nodeId: string) => void
+  /** Refresh peers after relay credentials change. */
+  onChanged: () => void
+}
+
+export interface ConnectedPeersPanelProps {
+  api: WorkspaceAdminApi
+  local: HumanImIdentity
+  peers: readonly HumanImPeer[]
+  t: Translate
+  /** Refresh the peer snapshot and rooms after an update or removal. */
+  onChanged: () => void
+  /** Open a direct conversation with the given peer actor. */
+  onOpenChat: (peer: HumanImPeer, actor: string) => void
+  /** Switch to the relay section with this peer preselected. */
+  onOpenRelay: (nodeId: string) => void
+  /** Clear local conversation state after a peer was unbound. */
+  onPeerRemoved: (nodeId: string, actors: readonly string[]) => void
+  /** Controlled collapsible pairing area. */
+  pairingOpen: boolean
+  onPairingOpenChange: (open: boolean) => void
+  /** The host-provided pairing surface rendered inside the collapsible area. */
+  pairing: ReactNode
+}
+
+export interface OutboxPanelProps {
+  api: WorkspaceAdminApi
+  peers: readonly HumanImPeer[]
+  t: Translate
+  /** Refresh the peer snapshot after the queue changed. */
+  onChanged: () => void
 }
 
 type RoomAttachmentSlotProps = Parameters<NonNullable<RoomsPanelProps['renderAttachments']>>[0]
@@ -149,6 +198,8 @@ export interface WorkspaceComponents {
   Pairing: ComponentType<PairingProps>
   PeerRoutes: ComponentType<PeerRoutesProps>
   RelayPanel: ComponentType<RelayPanelProps>
+  ConnectedPeersPanel: ComponentType<ConnectedPeersPanelProps>
+  OutboxPanel: ComponentType<OutboxPanelProps>
   renderRoomAttachments: (props: RoomAttachmentSlotProps) => ReactNode
   renderConversationSource: (props: ConversationSourceSlotProps) => ReactNode
 }
@@ -298,11 +349,19 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     Pairing,
     PeerRoutes,
     RelayPanel,
+    ConnectedPeersPanel,
+    OutboxPanel,
     renderRoomAttachments,
     renderConversationSource,
   } = components
   const [query, setQuery] = useState('')
   const [selection, setSelection] = useState('')
+  const [governanceSection, setGovernanceSection] = useState<GovernanceSection>('identity')
+  // Undefined keeps the pairing area expanded while the node has no peers, and collapsed after.
+  const [pairingOpen, setPairingOpen] = useState<boolean | undefined>(undefined)
+  const pairingExpanded = pairingOpen ?? peers.length === 0
+  const [relayNodeId, setRelayNodeId] = useState<string | undefined>(undefined)
+  const [pairingFocus, setPairingFocus] = useState(0)
   const [activeSpace, setActiveSpace] = useState<SpaceContextId>(PERSONAL_SPACE_ID)
   const [createIntent, setCreateIntent] = useState<{
     version: number
@@ -465,6 +524,10 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     ],
   )
   const selected = useMemo(() => resolveConversation(rows, selection), [rows, selection])
+  const selectedPeer =
+    selected?.kind === 'direct'
+      ? peers.find((peer) => peer.nodeId === selected.peer.nodeId)
+      : undefined
   const selectedKey = selected?.key ?? selection
   const spaceContext = useMemo(
     () =>
@@ -579,6 +642,43 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     if (roomRow) setActiveSpace(spaceContext.resolveOwnerSpace(roomRow))
     setOpenedRoomDms((current) => (current.has(key) ? current : new Map(current).set(key, target)))
     openConversation(key, true)
+  }
+  function openPeerChat(peer: HumanImPeer, actor: string) {
+    // A chat deleted locally is restored for every actor of the peer we reopen.
+    for (const entry of peer.actors) setHidden(dmKey(peer.nodeId, entry), undefined)
+    const key = dmKey(peer.nodeId, actor)
+    focusSpaceForRow(rows.find((row) => row.key === key))
+    openConversation(key, true)
+  }
+  function handlePeerRemoved(nodeId: string, actors: readonly string[]) {
+    const keys = actors.map((actor) => dmKey(nodeId, actor))
+    setDrafts((previous) => {
+      let next = previous
+      for (const key of keys) {
+        if (!next.has(key)) continue
+        if (next === previous) next = new Map(previous)
+        next.delete(key)
+      }
+      if (next === previous) return previous
+      savePluginDrafts(next, storage)
+      return next
+    })
+    for (const key of keys) {
+      forgetConversation(key)
+      setHidden(key, undefined)
+    }
+    // Re-pairing the same node later must not inherit a stale local read or hidden chat.
+    if (keys.includes(selection)) {
+      setSelection('')
+      setMobileView('list')
+    }
+    refreshAll()
+  }
+  async function enablePeer(peerNodeId: string) {
+    const signal = scope.current?.signal
+    if (!signal) return
+    await api.invoke<HumanImPeer>('updatePeer', { nodeId: peerNodeId, enabled: true }, signal)
+    if (!signal.aborted) reloadPeers()
   }
   const openRoom = (key: string, created?: { kind: RoomKind; parentSpaceKey?: string }) => {
     const fullKey = roomKey(key)
@@ -758,6 +858,8 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     if (!signal || sendingConversations.current.has(key)) return
     const direct = selected?.kind === 'direct' ? selected : undefined
     if (privateScope ? !validRoomDm(privateScope) : !direct) return
+    if (direct && peers.find((peer) => peer.nodeId === direct.peer.nodeId)?.enabled === false)
+      return
     sendingConversations.current.add(key)
     setSendStates((previous) => new Map(previous).set(key, { sending: true }))
     try {
@@ -966,6 +1068,12 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                   actor: selected.kind === 'room-dm' ? selected.scope.actorId : selected.actor,
                   authorName: selected.kind === 'room-dm' ? selected.title : undefined,
                   privateScope: selected.kind === 'room-dm' ? selected.scope : undefined,
+                  ...(selected.kind === 'direct' && selectedPeer?.enabled === false
+                    ? {
+                        peerDisabled: true,
+                        onEnablePeer: () => enablePeer(selected.peer.nodeId),
+                      }
+                    : {}),
                   draft: drafts.get(selected.key) ?? emptyComposerDocument(),
                   setDraft: updateDirectDraft,
                   sending: sendState?.sending ?? false,
@@ -1111,42 +1219,86 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                   nodeId={identity.nodeId}
                   actorId={identity.actorId}
                   endpoint={identity.endpoint}
+                  pairingCode={identity.pairingCode}
+                  capabilities={identity.capabilities}
+                  section={governanceSection}
+                  onSectionChange={setGovernanceSection}
                   t={t}
                   identity={
-                    <Pairing
-                      local={identity}
+                    <ConnectedPeersPanel
                       api={api}
+                      local={identity}
+                      peers={peers}
                       t={t}
-                      onOpenChat={(peer: HumanImPeer) => {
-                        if (peer.actors[0]) {
-                          const key = dmKey(peer.nodeId, peer.actors[0])
-                          focusSpaceForRow(rows.find((entry) => entry.key === key))
-                          openConversation(key, true)
-                        }
+                      onChanged={reloadPeers}
+                      onOpenChat={openPeerChat}
+                      onOpenRelay={(nodeId) => {
+                        setRelayNodeId(nodeId)
+                        setGovernanceSection('relay')
                       }}
-                      onPaired={(peer: HumanImPeer) => {
-                        snapshot.setData(
-                          (current) =>
-                            current && {
-                              ...current,
-                              peers: [
-                                ...current.peers.filter((entry) => entry.nodeId !== peer.nodeId),
-                                peer,
-                              ],
-                            },
-                        )
-                        if (peer.actors[0]) setSelection(dmKey(peer.nodeId, peer.actors[0]))
-                        // Keep the pairing instructions visible for the reciprocal exchange.
-                        setSecondary('pairing')
-                        reloadPeers()
-                      }}
+                      onPeerRemoved={handlePeerRemoved}
+                      pairingOpen={pairingExpanded}
+                      onPairingOpenChange={setPairingOpen}
+                      pairing={
+                        <Pairing
+                          embedded
+                          focusRequest={pairingFocus}
+                          local={identity}
+                          api={api}
+                          t={t}
+                          onOpenChat={(peer: HumanImPeer) => {
+                            const actor = peer.actors[0]
+                            if (actor) openPeerChat(peer, actor)
+                          }}
+                          onPaired={(peer: HumanImPeer) => {
+                            for (const actor of peer.actors)
+                              setHidden(dmKey(peer.nodeId, actor), undefined)
+                            snapshot.setData(
+                              (current) =>
+                                current && {
+                                  ...current,
+                                  peers: [
+                                    ...current.peers.filter(
+                                      (entry) => entry.nodeId !== peer.nodeId,
+                                    ),
+                                    peer,
+                                  ],
+                                },
+                            )
+                            const actor = peer.actors[0]
+                            if (actor) setSelection(dmKey(peer.nodeId, actor))
+                            // Keep the pairing instructions visible for the reciprocal exchange.
+                            setSecondary('pairing')
+                            reloadPeers()
+                          }}
+                        />
+                      }
                     />
                   }
                   hosted={<HostedRoomsPanel call={api.invoke} {...{ t, format }} />}
                   relay={
                     <>
-                      <RelayPanel api={api} peers={peers} t={t} />
-                      <PeerRoutes api={api} local={identity} peers={peers} t={t} />
+                      <OutboxPanel api={api} peers={peers} t={t} onChanged={reloadPeers} />
+                      <RelayPanel
+                        api={api}
+                        peers={peers}
+                        t={t}
+                        selectedNodeId={relayNodeId}
+                        onSelectNodeId={setRelayNodeId}
+                        onChanged={reloadPeers}
+                      />
+                      <PeerRoutes
+                        api={api}
+                        local={identity}
+                        peers={peers}
+                        t={t}
+                        onChanged={reloadPeers}
+                        onNavigateToPairing={() => {
+                          setGovernanceSection('identity')
+                          setPairingOpen(true)
+                          setPairingFocus((version) => version + 1)
+                        }}
+                      />
                     </>
                   }
                   security={

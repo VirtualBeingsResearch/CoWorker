@@ -1,37 +1,51 @@
 import { adminClass } from './classes.js'
 import { SettingsRow } from '../patterns/index.js'
-import { Button, Input, Select } from '../primitives/index.js'
+import { Button, Input, Select, useToast } from '../primitives/index.js'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { HumanImPeer, ImAdminApi, Translate } from './model.js'
 
-type Props = { api: ImAdminApi; peers: readonly HumanImPeer[]; t: Translate }
+type Props = {
+  api: ImAdminApi
+  peers: readonly HumanImPeer[]
+  t: Translate
+  /** Controlled peer preselection, set when a peer row asks for relay management. */
+  selectedNodeId?: string
+  onSelectNodeId?: (nodeId: string) => void
+  /** Refresh peers after relay credentials change. */
+  onChanged: () => void
+}
 type Status = { url: string | null }
 
-export function RelayPanel({ api, peers, t }: Props) {
-  const [selection, setSelection] = useState('')
-  const nodeId = peers.some((entry) => entry.nodeId === selection) ? selection : peers[0]?.nodeId
-  if (!nodeId) return null
+/** Infrastructure-relay credentials for one peer. Expanded by default because
+    it is the first panel of the relay section. */
+export function RelayPanel({ api, peers, t, selectedNodeId, onSelectNodeId, onChanged }: Props) {
+  const selection = peers.some((entry) => entry.nodeId === selectedNodeId)
+    ? selectedNodeId
+    : peers[0]?.nodeId
+  if (!selection) return null
   return (
-    <details className={adminClass('admin-surface cwim-card cwim-backup')}>
+    <details className={adminClass('admin-surface cwim-card cwim-backup')} open>
       <summary>{t('relay.title')}</summary>
       <div className={adminClass('cwim-compose')}>
         <p className={adminClass('cwim-muted')}>{t('relay.help')}</p>
         <SettingsRow className={adminClass('cwim-field')} label={t('chat.peer')}>
           <Select
-            value={nodeId}
-            onChange={(nextValue) => setSelection(nextValue)}
-            options={[
-              ...peers.map((peer) => ({ value: peer.nodeId, label: peer.name || peer.nodeId })),
-            ]}
+            value={selection}
+            onChange={(nextValue) => onSelectNodeId?.(nextValue)}
+            options={peers.map((peer) => ({
+              value: peer.nodeId,
+              label: peer.name || peer.nodeId,
+            }))}
           />
         </SettingsRow>
-        <RelayForm key={nodeId} api={api} nodeId={nodeId} t={t} />
+        <RelayForm key={selection} api={api} nodeId={selection} t={t} onChanged={onChanged} />
       </div>
     </details>
   )
 }
 
-function RelayForm({ api, nodeId, t }: Omit<Props, 'peers'> & { nodeId: string }) {
+function RelayForm({ api, nodeId, t, onChanged }: Omit<Props, 'peers'> & { nodeId: string }) {
+  const notify = useToast()
   const [scope, setScope] = useState<AbortController>()
   const [status, setStatus] = useState<Status>()
   const [url, setUrl] = useState('')
@@ -74,6 +88,8 @@ function RelayForm({ api, nodeId, t }: Omit<Props, 'peers'> & { nodeId: string }
       setStatus(next)
       setUrl(next.url ?? '')
       setToken('')
+      notify({ message: t(event ? 'relay.saved' : 'relay.removed') })
+      onChanged()
     } catch (failure) {
       if (scope.signal.aborted) return
       const code = failure instanceof Error ? failure.message : ''

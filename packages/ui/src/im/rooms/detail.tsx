@@ -69,7 +69,10 @@ export function CreateRoom({
   const [name, setName] = useState('')
   const [kind, setKind] = useState<RoomKind>(defaultKind)
   const [host, setHost] = useState(localActor.nodeId)
-  const hosts = peers.filter((peer) => peer.canHost === true)
+  // Disabled peers keep their history but cannot host new rooms.
+  const hosts = peers.filter(
+    (peer) => peer.canHost === true && !('enabled' in peer && peer.enabled === false),
+  )
   const hostNodeId = parentSpace
     ? parentSpace.host_node_id
     : hosts.some((peer) => peer.nodeId === host)

@@ -4,9 +4,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  buildImA2aAgentCard,
   createImNodeIdentity,
   createPeerEventId,
   createPeerRelayFrame,
+  encodePairingBundle,
   signEnvelope,
   signHopRequest,
   verifyHopRequestSignature,
@@ -32,6 +34,7 @@ import {
 import { HumanImRuntime } from '../src/host/im/runtime.js'
 import { parseRelayEndpoint, relayImPost } from '../src/host/relay.js'
 import { RelaySettings, type RelayCredentials } from '../src/host/relaySettings.js'
+import { okValue, relayCredentialKey, startPlugin } from './pluginHarness.js'
 
 const instanceId = 'cw_relay_fixture'
 const nodeId = 'im_relayFixture'
@@ -563,4 +566,106 @@ it('stores credentials per profile and peer, discloses only the URL, and restore
     settings.post(nodeId, Buffer.from('{}'), {}, AbortSignal.timeout(1000), fallback),
   ).resolves.toBe('sent')
   expect(fallback).toHaveBeenCalledTimes(1)
+})
+
+async function pluginPeerCode(identity: Awaited<ReturnType<typeof createImNodeIdentity>>) {
+  return encodePairingBundle(
+    await buildImA2aAgentCard({ identity, name: 'Relay peer', url: 'http://127.0.0.1:1/a2a' }),
+  )
+}
+
+it('drops a peer relay credential on unbind and aggregates only public relay metadata', async () => {
+  const plugin = await startPlugin()
+  try {
+    const first = await createImNodeIdentity({ actors: ['main'] })
+    const second = await createImNodeIdentity({ actors: ['main'] })
+    for (const identity of [first, second])
+      expect(
+        await plugin.call('addPairing', { code: await pluginPeerCode(identity) }),
+      ).toMatchObject({ ok: true })
+
+    const url = `https://relay.example.test/i/${instanceId}`
+    const token = generateRelayCommunicationToken()
+    await expect(plugin.call('relay.save', { nodeId: first.node_id, url, token })).resolves.toEqual(
+      {
+        ok: true,
+        value: { url },
+      },
+    )
+    const credentialKey = relayCredentialKey(plugin.profileId, first.node_id)
+    expect(plugin.records.has(credentialKey)).toBe(true)
+    expect(plugin.records.size).toBe(2)
+    await expect(plugin.call('relay.status', { nodeId: first.node_id })).resolves.toEqual({
+      ok: true,
+      value: { url },
+    })
+
+    const listed = okValue<Array<Record<string, unknown>>>(await plugin.call('listPeers', {}))
+    expect(listed).toHaveLength(2)
+    expect(listed.find((peer) => peer['nodeId'] === first.node_id)?.['transport']).toMatchObject({
+      mode: 'relay',
+      relayUrl: url,
+    })
+    // The relay token must never cross the Host boundary.
+    expect(JSON.stringify(listed)).not.toContain(token)
+    expect(JSON.stringify(listed)).not.toContain('token')
+
+    await expect(plugin.call('removePeer', { nodeId: first.node_id })).resolves.toMatchObject({
+      ok: true,
+      value: { removed: true, removedRoutes: 0, removedRelay: true, droppedRoomOutbox: 0 },
+    })
+    expect(plugin.records.has(credentialKey)).toBe(false)
+    expect(plugin.records.size).toBe(1)
+    // Only the relay grant is dropped; the peer's local identity grant remains.
+    expect([...plugin.records.keys()]).toContain(`coworker-im/human-${plugin.profileId}`)
+    // The unbound peer no longer resolves for relay management.
+    await expect(plugin.call('relay.status', { nodeId: first.node_id })).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'unknown_peer' },
+    })
+
+    const remaining = okValue<Array<Record<string, unknown>>>(await plugin.call('listPeers', {}))
+    expect(remaining.map((peer) => peer['nodeId'])).toEqual([second.node_id])
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+it('degrades one corrupted relay credential without hiding the other peers', async () => {
+  const plugin = await startPlugin()
+  try {
+    const healthy = await createImNodeIdentity({ actors: ['main'] })
+    const brokenPayload = await createImNodeIdentity({ actors: ['main'] })
+    const brokenUrl = await createImNodeIdentity({ actors: ['main'] })
+    for (const identity of [healthy, brokenPayload, brokenUrl])
+      await plugin.call('addPairing', { code: await pluginPeerCode(identity) })
+    const url = `https://relay.example.test/i/${instanceId}`
+    const token = generateRelayCommunicationToken()
+    await plugin.call('relay.save', { nodeId: healthy.node_id, url, token })
+    // Credential records that no longer decode only degrade their own rows.
+    plugin.records.set(relayCredentialKey(plugin.profileId, brokenPayload.node_id), {
+      kind: 'grant',
+      payload: 'garbage',
+    })
+    plugin.records.set(relayCredentialKey(plugin.profileId, brokenUrl.node_id), {
+      kind: 'grant',
+      payload: { url: 'http://example.com/not-a-relay', token },
+    })
+
+    const listed = okValue<Array<Record<string, unknown>>>(await plugin.call('listPeers', {}))
+    expect(listed).toHaveLength(3)
+    expect(listed.find((peer) => peer['nodeId'] === healthy.node_id)?.['transport']).toMatchObject({
+      mode: 'relay',
+      relayUrl: url,
+    })
+    for (const identity of [brokenPayload, brokenUrl])
+      expect(
+        listed.find((peer) => peer['nodeId'] === identity.node_id)?.['transport'],
+      ).toMatchObject({ relayInvalid: true })
+    expect(JSON.stringify(listed)).not.toContain(token)
+    expect(JSON.stringify(listed)).not.toContain('garbage')
+    expect(JSON.stringify(listed)).not.toContain('not-a-relay')
+  } finally {
+    await plugin.dispose()
+  }
 })

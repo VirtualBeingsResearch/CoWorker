@@ -68,6 +68,17 @@ const strings = {
   ],
   'conversations.openChat': ['Open direct chat', '打开私聊'],
   'conversations.emptySelection': ['This chat is no longer in the list.', '此会话已不在列表中。'],
+  'conversations.peerDisabled.title': ['Peer disabled', '节点已停用'],
+  'conversations.peerDisabled.notice': [
+    'History stays readable. Sending resumes after you re-enable this peer.',
+    '历史消息仍可查看；重新启用该节点后即可继续发送。',
+  ],
+  'conversations.peerDisabled.enable': ['Re-enable', '重新启用'],
+  'conversations.peerDisabled.enabling': ['Re-enabling…', '正在重新启用…'],
+  'conversations.peerDisabled.failed': [
+    'Could not re-enable this peer. Try again.',
+    '无法重新启用该节点，请重试。',
+  ],
 } as const
 
 export const conversationLocale = (language: 0 | 1) =>

@@ -33,6 +33,11 @@ export const errorCodes = [
   'operation_pending',
   'upstream_unreachable',
   'unavailable',
+  'peer_mismatch',
+  'peer_disabled',
+  'invalid_endpoint',
+  'invalid_display_name',
+  'invalid_request',
 ] as const
 
 export type ErrorCode = (typeof errorCodes)[number]
@@ -58,7 +63,54 @@ function identity(value: unknown): value is HumanImIdentity {
     typeof value.nodeId === 'string' &&
     typeof value.actorId === 'string' &&
     typeof value.endpoint === 'string' &&
-    typeof value.pairingCode === 'string'
+    typeof value.pairingCode === 'string' &&
+    (value.capabilities === undefined || capabilities(value.capabilities))
+  )
+}
+
+function capabilities(value: unknown): boolean {
+  return (
+    record(value) &&
+    (value.host === undefined || typeof value.host === 'boolean') &&
+    (value.roomDm === undefined || typeof value.roomDm === 'boolean') &&
+    (value.relay === undefined || typeof value.relay === 'boolean')
+  )
+}
+
+function optional(value: unknown, check: (entry: unknown) => boolean): boolean {
+  return value === undefined || check(value)
+}
+
+const deliveryErrors = ['unreachable', 'unauthorized', 'relay_error', 'rejected']
+const healthStatuses = ['disabled', 'online', 'degraded', 'unknown']
+
+function peerTransport(value: unknown): boolean {
+  return (
+    record(value) &&
+    (value.mode === 'direct' || value.mode === 'relay' || value.mode === 'multi_hop') &&
+    optional(value.relayUrl, (url) => url === null || typeof url === 'string') &&
+    optional(value.relayInvalid, (flag) => typeof flag === 'boolean') &&
+    optional(value.nextHopNodeId, (id) => typeof id === 'string') &&
+    optional(value.relatedRouteCount, (count) => Number.isInteger(count))
+  )
+}
+
+function peerHealth(value: unknown): boolean {
+  return (
+    record(value) &&
+    healthStatuses.includes(String(value.status)) &&
+    optional(value.lastVerifiedAt, (stamp) => typeof stamp === 'string') &&
+    optional(value.lastError, (code) => deliveryErrors.includes(String(code))) &&
+    optional(value.lastErrorAt, (stamp) => typeof stamp === 'string')
+  )
+}
+
+function peerOutbox(value: unknown): boolean {
+  return (
+    record(value) &&
+    ['dmQueued', 'dmFailed', 'roomPending', 'relayQueued'].every((field) =>
+      Number.isInteger(value[field]),
+    )
   )
 }
 
@@ -69,7 +121,20 @@ function peer(value: unknown): value is HumanImPeer {
     typeof value.name === 'string' &&
     typeof value.endpoint === 'string' &&
     Array.isArray(value.actors) &&
-    value.actors.every((actor) => typeof actor === 'string')
+    value.actors.every((actor) => typeof actor === 'string') &&
+    optional(value.originalName, (name) => typeof name === 'string') &&
+    optional(value.customName, (name) => typeof name === 'string') &&
+    optional(value.enabled, (enabled) => typeof enabled === 'boolean') &&
+    optional(value.canHost, (canHost) => typeof canHost === 'boolean') &&
+    optional(value.roomDm, (roomDm) => typeof roomDm === 'boolean') &&
+    optional(value.publicKey, (key) => typeof key === 'string') &&
+    optional(value.encKeyEpoch, (epoch) => Number.isInteger(epoch)) &&
+    optional(value.pairedAt, (stamp) => typeof stamp === 'string') &&
+    optional(value.updatedAt, (stamp) => typeof stamp === 'string') &&
+    optional(value.capabilities, (entry) => record(entry)) &&
+    optional(value.transport, peerTransport) &&
+    optional(value.health, peerHealth) &&
+    optional(value.outbox, peerOutbox)
   )
 }
 

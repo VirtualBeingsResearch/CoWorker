@@ -1,0 +1,575 @@
+/*
+ * Styles for connected-peer management: the peer list and its detail editor,
+ * the collapsible pairing area, the outbox operations panel, and the small
+ * additions to the governance top card. The node-admin domain owns these rules;
+ * hosts only mount the components and supply tokens.
+ */
+
+/* Shared ------------------------------------------------------------------ */
+
+.muted {
+  color: var(--cw-alias-muted);
+}
+
+.error {
+  margin: 0;
+  color: var(--cw-alias-danger);
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.sectionStack {
+  display: grid;
+  gap: 16px;
+  min-inline-size: 0;
+}
+
+/* Governance top card ----------------------------------------------------- */
+
+.govActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.govCaps {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.copyError {
+  margin: 8px 0 0;
+  color: var(--cw-alias-danger);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* Connected peers panel --------------------------------------------------- */
+
+.panel {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-inline-size: 0;
+}
+
+.heading {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+}
+
+.description {
+  margin: 0;
+  max-inline-size: 72ch;
+  color: var(--cw-alias-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.search {
+  flex: 1 1 14rem;
+  min-inline-size: min(100%, 12rem);
+}
+
+.filters {
+  flex: none;
+}
+
+.list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 12px 14px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-panel);
+  overflow-wrap: anywhere;
+}
+
+.item[data-disabled] {
+  background: var(--cw-alias-field);
+}
+
+.compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-inline-size: 0;
+}
+
+.identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.identityText {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.nameRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.name {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.pencil {
+  flex: none;
+}
+
+.nodeId {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.capabilities {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-inline-start: auto;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-block-start: 8px;
+  border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);
+  min-inline-size: 0;
+}
+
+.transportMain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-inline-size: 0;
+}
+
+.url {
+  color: var(--cw-alias-muted);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.status {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.chat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.chatLabel {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.actor {
+  padding: 0 8px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: 999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--cw-alias-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+@media (hover: hover) {
+  .actor:hover {
+    background: var(--cw-alias-hover);
+  }
+}
+
+.actor:focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 1px;
+}
+
+/* Peer detail editor ------------------------------------------------------ */
+
+.detail {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+  padding: 14px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+}
+
+.detailHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-inline-size: 0;
+}
+
+.detailIdentity {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.detailActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.section {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.hint {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.fieldRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.fieldRow > input,
+.fieldRow > textarea {
+  flex: 1 1 16rem;
+  min-inline-size: min(100%, 12rem);
+}
+
+.switchRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-inline-size: 0;
+}
+
+.crypto {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.cryptoRow {
+  display: grid;
+  grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr);
+  gap: 4px 12px;
+  min-inline-size: 0;
+}
+
+.cryptoRow > dt {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.cryptoRow > dd {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.code {
+  font-family: ui-monospace, monospace;
+}
+
+/* Unbind dialog ----------------------------------------------------------- */
+
+.dialogBody {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.impact {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.impactTitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.impactList {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-inline-start: 1.2em;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.purge {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-inline-size: 0;
+  font-size: 13px;
+  line-height: 19px;
+  cursor: pointer;
+}
+
+.purge > input {
+  flex: none;
+  margin-block-start: 3px;
+}
+
+/* Collapsible pairing area ------------------------------------------------ */
+
+.pairingCard {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.pairingHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-inline-size: 0;
+}
+
+.pairingText {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.pairingTitle {
+  margin: 0;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 500;
+}
+
+.pairingBody {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.pairingBody[hidden] {
+  display: none;
+}
+
+/* Outbox operations ------------------------------------------------------- */
+
+.outbox {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+}
+
+.outboxHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-inline-size: 0;
+}
+
+.outboxActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.metric {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-field);
+}
+
+.metricValue {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 500;
+}
+
+.metricLabel {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.queue {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queueItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-panel);
+}
+
+.queueText {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.queueName {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.queueMeta {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.queueActions {
+  display: flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}

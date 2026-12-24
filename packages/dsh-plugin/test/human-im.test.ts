@@ -260,7 +260,10 @@ it('exchanges real CoWorker DMs by actor and persists conversation history', asy
   await expect(fetch(local.endpoint, { method: 'POST' })).rejects.toThrow()
   const reopened = await human(directory, credentials)
   expect(reopened.identity()).toEqual(local)
-  expect(reopened.listPeers()).toEqual([coPeer])
+  // Successful delivery is now tracked as passive connectivity health.
+  expect(reopened.listPeers()).toEqual([
+    { ...coPeer, health: { status: 'online', lastVerifiedAt: expect.any(String) } },
+  ])
   expect(reopened.listMessages(coPeer.nodeId, 'main')).toHaveLength(3)
   expect(reopened.listChatPreviews()).toEqual(previews)
   expect(credentials.writes).toBe(1)
@@ -482,4 +485,391 @@ it('deletes a direct chat locally, keeps the peer and the other copy, and reopen
   expect(reopened.listMessages(rightPeer.nodeId, 'default')).toMatchObject([
     { text: 'After deletion' },
   ])
+})
+
+it('edits a local peer note without changing the paired identity', async () => {
+  const dsh = await human(await tempDir())
+  const cw = await coworker()
+  const peer = await dsh.addPairing(await cw.runtime.pairingCode())
+  expect(peer).toMatchObject({ name: 'CoWorker', originalName: 'CoWorker' })
+  expect(peer.customName).toBeUndefined()
+
+  const renamed = await dsh.updatePeer(peer.nodeId, { displayName: '  搭档  ' })
+  expect(renamed).toMatchObject({
+    nodeId: peer.nodeId,
+    name: '搭档',
+    customName: '搭档',
+    originalName: 'CoWorker',
+    publicKey: peer.publicKey,
+    actors: peer.actors,
+  })
+  expect(dsh.listPeers()).toMatchObject([
+    { nodeId: peer.nodeId, name: '搭档', customName: '搭档', originalName: 'CoWorker' },
+  ])
+
+  // `null` and blank strings both restore the original pairing-bundle name.
+  for (const cleared of [null, '', '   '] as const) {
+    await dsh.updatePeer(peer.nodeId, { displayName: '临时备注' })
+    const restored = await dsh.updatePeer(peer.nodeId, { displayName: cleared })
+    expect(restored.name).toBe('CoWorker')
+    expect(restored.customName).toBeUndefined()
+    expect(restored.originalName).toBe('CoWorker')
+  }
+
+  await dsh.updatePeer(peer.nodeId, { displayName: 'x'.repeat(160) })
+  expect(dsh.listPeers()[0]!.name).toHaveLength(160)
+  await expect(dsh.updatePeer(peer.nodeId, { displayName: 'x'.repeat(161) })).rejects.toMatchObject(
+    { code: 'invalid_display_name' },
+  )
+  await expect(dsh.updatePeer(peer.nodeId, {})).rejects.toMatchObject({
+    code: 'invalid_request',
+  })
+  await expect(dsh.updatePeer(peer.nodeId, { nickname: 'x' } as never)).rejects.toMatchObject({
+    code: 'invalid_request',
+  })
+  await expect(dsh.updatePeer('im_aaaaaaaaaaaa', { displayName: 'x' })).rejects.toMatchObject({
+    code: 'unknown_peer',
+  })
+})
+
+it('disables a peer, refuses outgoing DMs, and resumes its queued backlog on re-enable', async () => {
+  let now = Date.now()
+  const dsh = await human(await tempDir(), new TestCredentials(), { now: () => now })
+  const cw = await coworker()
+  const peer = await dsh.addPairing(await cw.runtime.pairingCode())
+  const queued = await dsh.sendDm(peer.nodeId, 'main', 'queued while unpaired')
+  expect(queued.status).toBe('queued')
+
+  const disabled = await dsh.updatePeer(peer.nodeId, { enabled: false })
+  expect(disabled.enabled).toBe(false)
+  expect(dsh.listPeers()).toMatchObject([
+    { nodeId: peer.nodeId, enabled: false, health: { status: 'disabled' } },
+  ])
+  expect(() => dsh.sendDm(peer.nodeId, 'main', 'blocked')).toThrow('peer_disabled')
+  // Read-only browsing and local deletion stay available while disabled.
+  expect(dsh.listMessages(peer.nodeId, 'main')).toMatchObject([{ id: queued.id, status: 'queued' }])
+
+  await cw.runtime.peers.addCode(dsh.identity().pairingCode)
+  const events: PeerEnvelope[] = []
+  cw.runtime.onEnvelope((envelope) => {
+    events.push(envelope)
+  })
+  now += 1500
+  const reenabled = await dsh.updatePeer(peer.nodeId, { enabled: true })
+  expect(reenabled.enabled).toBe(true)
+  await vi.waitFor(() =>
+    expect(dsh.listMessages(peer.nodeId, 'main')).toMatchObject([
+      { id: queued.id, status: 'sent' },
+    ]),
+  )
+  expect(events).toHaveLength(1)
+})
+
+it('validates and normalizes explicit direct endpoint overrides', async () => {
+  const dsh = await human(await tempDir())
+  const identity = await createImNodeIdentity({ actors: ['main'] })
+  const peer = await dsh.addPairing(await pairing(identity, 'http://127.0.0.1:1'))
+  for (const endpoint of [
+    'http://example.com/a2a',
+    'http://example.com',
+    'ftp://127.0.0.1/a2a',
+    'https://user:secret@example.com/a2a',
+    'https://example.com/a2a?token=abc',
+    'https://example.com/a2a#fragment',
+  ]) {
+    await expect(dsh.updatePeer(peer.nodeId, { endpoint })).rejects.toMatchObject({
+      code: 'invalid_endpoint',
+    })
+  }
+  expect(dsh.listPeers()[0]!.endpoint).toBe('http://127.0.0.1:1/a2a')
+
+  const loopback = await dsh.updatePeer(peer.nodeId, { endpoint: 'http://127.0.0.1:4567' })
+  expect(loopback.endpoint).toBe('http://127.0.0.1:4567/a2a')
+  expect(dsh.listPeers()[0]!.endpoint).toBe('http://127.0.0.1:4567/a2a')
+  const https = await dsh.updatePeer(peer.nodeId, { endpoint: 'https://example.com/base/' })
+  expect(https.endpoint).toBe('https://example.com/base/a2a')
+  expect(https).toMatchObject({ name: 'Test peer', enabled: true, pairedAt: peer.pairedAt })
+})
+
+it('refreshes a pairing code without discarding local notes or the enable switch', async () => {
+  const dsh = await human(await tempDir())
+  const cw = await coworker()
+  const original = await dsh.addPairing(await cw.runtime.pairingCode())
+  await dsh.updatePeer(original.nodeId, { displayName: '旧备注', enabled: false })
+
+  // Re-validating the same remote identity refreshes the pairing bundle but is
+  // never allowed to reset local metadata to defaults.
+  const refreshed = await dsh.addPairing(await cw.runtime.pairingCode())
+  expect(refreshed).toMatchObject({
+    nodeId: original.nodeId,
+    name: '旧备注',
+    customName: '旧备注',
+    originalName: 'CoWorker',
+    enabled: false,
+    pairedAt: original.pairedAt,
+    publicKey: original.publicKey,
+  })
+  expect(dsh.listPeers()).toMatchObject([
+    { nodeId: original.nodeId, health: { status: 'disabled' } },
+  ])
+})
+
+it('requires expectedNodeId to match the decoded pairing identity', async () => {
+  const dsh = await human(await tempDir())
+  const cw = await coworker()
+  const code = await cw.runtime.pairingCode()
+  const nodeId = cw.runtime.identity.node_id
+  for (const expectedNodeId of ['im_aaaaaaaaaaaa', `${nodeId}x`, 'not a node id']) {
+    await expect(dsh.addPairing(code, expectedNodeId)).rejects.toMatchObject({
+      code: 'peer_mismatch',
+    })
+  }
+  expect(dsh.listPeers()).toEqual([])
+  await expect(dsh.addPairing(code, nodeId)).resolves.toMatchObject({ nodeId })
+  expect(dsh.listPeers()).toMatchObject([{ nodeId }])
+})
+
+it('unbinds a peer with its relay routes, queued frames, and capability flag while keeping history', async () => {
+  const dsh = await human(await tempDir())
+  const partner = await human(await tempDir())
+  const bystander = await human(await tempDir())
+  const dshId = dsh.identity().nodeId
+  const partnerPeer = await dsh.addPairing(partner.identity().pairingCode)
+  const partnerId = partnerPeer.nodeId
+  const bystanderId = bystander.identity().nodeId
+  await dsh.addPairing(bystander.identity().pairingCode)
+  await partner.addPairing(dsh.identity().pairingCode)
+  // This node relays for the peer we are about to unbind.
+  await dsh.setRelayRoute({
+    originNodeId: partnerId,
+    targetNodeId: bystanderId,
+    nextHopNodeId: bystanderId,
+  })
+  expect(dsh.identity().capabilities?.relay).toBe(true)
+
+  expect((await partner.sendDm(dshId, 'default', 'inbound history')).status).toBe('sent')
+  expect((await dsh.sendDm(partnerId, 'default', 'sent history')).status).toBe('sent')
+  await partner.updatePeer(dshId, { enabled: false })
+  expect((await dsh.sendDm(partnerId, 'default', 'queued after disable')).status).toBe('queued')
+
+  const removed = await dsh.removePeer(partnerId)
+  expect(removed).toEqual({ removed: true, removedRoutes: 1, droppedRoomOutbox: 0 })
+  expect(await dsh.listRelayRoutes()).toEqual([])
+  // No route originates outside this node anymore, so its relay claim drops.
+  expect(dsh.identity().capabilities?.relay).toBe(false)
+  expect(() => dsh.sendDm(partnerId, 'default', 'after removal')).toThrow('unknown_peer')
+  expect(() => dsh.listMessages(partnerId, 'default')).toThrow('unknown_peer')
+
+  // Without a purge, the conversation record survives; only the queued frame is
+  // marked failed so it can never reach a re-paired stranger.
+  await dsh.addPairing(partner.identity().pairingCode)
+  expect(dsh.listMessages(partnerId, 'default').map(({ text, status }) => [text, status])).toEqual([
+    ['inbound history', 'received'],
+    ['sent history', 'sent'],
+    ['queued after disable', 'failed'],
+  ])
+
+  await dsh.removePeer(partnerId, { purgeDmHistory: true })
+  await dsh.addPairing(partner.identity().pairingCode)
+  expect(dsh.listMessages(partnerId, 'default')).toEqual([])
+  expect(dsh.listChatPreviews()).toEqual({ latest: [], inbound: [] })
+})
+
+it('fails closed for inbound frames from disabled or unknown peers without revealing state', async () => {
+  const dsh = await human(await tempDir())
+  const local = dsh.identity()
+  const receiver = (await decodePairingBundle(local.pairingCode)).peerExtension!
+  const disabled = await createImNodeIdentity({ actors: ['main'] })
+  const unknown = await createImNodeIdentity({ actors: ['main'] })
+  await dsh.addPairing(await pairing(disabled, 'http://127.0.0.1:1'))
+  await dsh.updatePeer(disabled.node_id, { enabled: false })
+  const before = dsh.listMessages(disabled.node_id, 'main')
+  const payload: PeerDmPayload = {
+    dm_id: randomUUID(),
+    from_actor: 'main',
+    from_name: 'Peer',
+    to_actor: 'default',
+    content: 'must not land',
+  }
+
+  const disabledResponse = await fetch(local.endpoint, await signedDm(disabled, receiver, payload))
+  const unknownResponse = await fetch(
+    local.endpoint,
+    await signedDm(unknown, receiver, { ...payload, dm_id: randomUUID() }),
+  )
+  // A disabled peer and an unknown node are indistinguishable from outside.
+  expect(disabledResponse.status).toBe(401)
+  expect(unknownResponse.status).toBe(401)
+  expect(await disabledResponse.text()).toBe('')
+  expect(await unknownResponse.text()).toBe('')
+  expect(dsh.listMessages(disabled.node_id, 'main')).toEqual(before)
+  expect(() => dsh.listMessages(unknown.node_id, 'main')).toThrow('unknown_peer')
+  expect(dsh.listChatPreviews()).toEqual({ latest: [], inbound: [] })
+})
+
+it('tracks passive connectivity and throttles the verification timestamp', async () => {
+  let now = Date.now()
+  const dsh = await human(await tempDir(), new TestCredentials(), { now: () => now })
+  const cw = await coworker()
+  const peer = await dsh.addPairing(await cw.runtime.pairingCode())
+  await cw.runtime.peers.addCode(dsh.identity().pairingCode)
+
+  expect((await dsh.sendDm(peer.nodeId, 'main', 'first')).status).toBe('sent')
+  const first = dsh.listPeers()[0]!.health!
+  expect(first).toEqual({ status: 'online', lastVerifiedAt: new Date(now).toISOString() })
+
+  now += 30_000
+  expect((await dsh.sendDm(peer.nodeId, 'main', 'second')).status).toBe('sent')
+  expect(dsh.listPeers()[0]!.health).toEqual(first)
+
+  // Exactly one 60s window later the success is persisted again.
+  now += 30_000
+  expect((await dsh.sendDm(peer.nodeId, 'main', 'third')).status).toBe('sent')
+  expect(dsh.listPeers()[0]!.health).toEqual({
+    status: 'online',
+    lastVerifiedAt: new Date(now).toISOString(),
+  })
+})
+
+it('records unauthorized and unreachable delivery failures as fixed categories', async () => {
+  const dsh = await human(await tempDir())
+  const unpaired = await coworker()
+  const unauthorizedPeer = await dsh.addPairing(await unpaired.runtime.pairingCode())
+  expect((await dsh.sendDm(unauthorizedPeer.nodeId, 'main', 'not paired yet')).status).toBe(
+    'queued',
+  )
+  expect(
+    dsh.listPeers().find((peer) => peer.nodeId === unauthorizedPeer.nodeId)?.health,
+  ).toMatchObject({
+    status: 'degraded',
+    lastError: 'unauthorized',
+    lastErrorAt: expect.any(String),
+  })
+
+  const unreachableIdentity = await createImNodeIdentity({ actors: ['main'] })
+  const unreachablePeer = await dsh.addPairing(
+    await pairing(unreachableIdentity, 'http://127.0.0.1:1'),
+  )
+  expect((await dsh.sendDm(unreachablePeer.nodeId, 'main', 'no listener')).status).toBe('queued')
+  expect(
+    dsh.listPeers().find((peer) => peer.nodeId === unreachablePeer.nodeId)?.health,
+  ).toMatchObject({ status: 'degraded', lastError: 'unreachable' })
+})
+
+it('summarizes the outbox without frame contents and rejects concurrent flushes', async () => {
+  const now = Date.now()
+  const dsh = await human(await tempDir(), new TestCredentials(), { now: () => now })
+  let requests = 0
+  const target = await listen((req, res) => {
+    requests += 1
+    void (async () => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(chunk as Buffer)
+      res.writeHead(503).end()
+    })()
+  })
+  const identity = await createImNodeIdentity({ actors: ['main'] })
+  const peer = await dsh.addPairing(await pairing(identity, target.endpoint))
+  const queued = await dsh.sendDm(peer.nodeId, 'main', 'secret payload text')
+  expect(queued.status).toBe('queued')
+  expect(requests).toBe(1)
+
+  const summary = await dsh.outboxSummary()
+  expect(summary.totals).toEqual({ dmQueued: 1, dmFailed: 0, roomPending: 0, relayQueued: 0 })
+  expect(summary.byPeer).toHaveLength(1)
+  expect(summary.byPeer[0]).toMatchObject({
+    nodeId: peer.nodeId,
+    dmQueued: 1,
+    dmFailed: 0,
+    nextAttemptAt: new Date(now + 1000).toISOString(),
+  })
+  // Only counts and fixed categories leave the Host, never the queued frame.
+  expect(JSON.stringify(summary)).not.toContain('secret payload text')
+  expect(summary.byPeer[0]).not.toHaveProperty('frame')
+  expect(summary.byPeer[0]).not.toHaveProperty('text')
+
+  const flushing = dsh.outboxFlush()
+  await expect(dsh.outboxFlush()).rejects.toMatchObject({ code: 'operation_pending' })
+  await flushing
+  await vi.waitFor(() => expect(requests).toBe(2))
+  await expect
+    .poll(async () => (await dsh.outboxSummary()).byPeer[0]?.nextAttemptAt)
+    .toBe(new Date(now + 2000).toISOString())
+})
+
+it('drops only failed outbound queue rows, optionally scoped to one peer', async () => {
+  let now = Date.now()
+  const dsh = await human(await tempDir(), new TestCredentials(), { now: () => now })
+  const cw = await coworker()
+  const cwPeer = await dsh.addPairing(await cw.runtime.pairingCode())
+  await cw.runtime.peers.addCode(dsh.identity().pairingCode)
+  expect((await dsh.sendDm(cwPeer.nodeId, 'main', 'sent history')).status).toBe('sent')
+  const tools = new ImToolService({ resolveContext: () => ({ im: cw.runtime }) })
+  await tools.send('main', 'CoWorker', {
+    participant_id: `peer:${dsh.identity().nodeId}:default`,
+    message: 'received history',
+  })
+
+  const firstUnreachable = await createImNodeIdentity({ actors: ['main'] })
+  const secondUnreachable = await createImNodeIdentity({ actors: ['main'] })
+  const firstPeer = await dsh.addPairing(await pairing(firstUnreachable, 'http://127.0.0.1:1'))
+  const secondPeer = await dsh.addPairing(await pairing(secondUnreachable, 'http://127.0.0.1:1'))
+  expect((await dsh.sendDm(firstPeer.nodeId, 'main', 'failed first')).status).toBe('queued')
+  expect((await dsh.sendDm(secondPeer.nodeId, 'main', 'failed second')).status).toBe('queued')
+
+  // Past the 23h envelope TTL the queued rows can only be marked failed.
+  now += 24 * 60 * 60 * 1000
+  await expect.poll(() => dsh.listMessages(firstPeer.nodeId, 'main')[0]?.status).toBe('failed')
+  await expect.poll(() => dsh.listMessages(secondPeer.nodeId, 'main')[0]?.status).toBe('failed')
+  const history = dsh.listMessages(cwPeer.nodeId, 'main')
+  expect(history).toHaveLength(2)
+
+  expect(await dsh.outboxDropFailed(firstPeer.nodeId)).toEqual({ removed: 1 })
+  expect(dsh.listMessages(firstPeer.nodeId, 'main')).toEqual([])
+  expect(dsh.listMessages(secondPeer.nodeId, 'main')).toMatchObject([
+    { text: 'failed second', status: 'failed' },
+  ])
+  const scoped = await dsh.outboxSummary()
+  expect(scoped.byPeer.find((entry) => entry.nodeId === firstPeer.nodeId)?.dmFailed).toBe(0)
+  expect(scoped.byPeer.find((entry) => entry.nodeId === secondPeer.nodeId)?.dmFailed).toBe(1)
+  // The scoped drop must never touch sent or received conversation history.
+  expect(dsh.listMessages(cwPeer.nodeId, 'main')).toEqual(history)
+
+  expect(await dsh.outboxDropFailed()).toEqual({ removed: 1 })
+  expect((await dsh.outboxSummary()).totals).toEqual({
+    dmQueued: 0,
+    dmFailed: 0,
+    roomPending: 0,
+    relayQueued: 0,
+  })
+  expect(dsh.listMessages(cwPeer.nodeId, 'main')).toEqual(history)
+})
+
+it('reports a per-peer room outbox backlog through describePeers', async () => {
+  const dsh = await human(await tempDir())
+  const cw = await coworker()
+  const cwPeer = await dsh.addPairing(await cw.runtime.pairingCode())
+  const deadHost = await createImNodeIdentity({
+    actors: ['main'],
+    capabilities: { participant: true, relay: false, host: true },
+  })
+  const hostPeer = await dsh.addPairing(await pairing(deadHost, 'http://127.0.0.1:1'))
+  expect(hostPeer.canHost).toBe(true)
+
+  const created = await dsh.createRoom(
+    { room_id: 'pending-room', kind: 'group', name: 'Pending room' },
+    hostPeer.nodeId,
+  )
+  expect(created).toMatchObject({ status: 'pending' })
+
+  const peers = await dsh.describePeers()
+  const hostView = peers.find((peer) => peer.nodeId === hostPeer.nodeId)!
+  expect(typeof hostView.outbox?.roomPending).toBe('number')
+  expect(hostView.outbox?.roomPending).toBeGreaterThan(0)
+  expect(hostView.outbox).toMatchObject({ dmQueued: 0, dmFailed: 0, relayQueued: 0 })
+  expect(peers.find((peer) => peer.nodeId === cwPeer.nodeId)?.outbox?.roomPending).toBe(0)
+  // The synchronous view has no access to the sequence-ordered room store.
+  expect(dsh.listPeers().find((peer) => peer.nodeId === hostPeer.nodeId)?.outbox?.roomPending).toBe(
+    0,
+  )
 })

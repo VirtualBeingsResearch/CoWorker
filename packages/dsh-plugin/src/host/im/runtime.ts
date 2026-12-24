@@ -36,6 +36,8 @@ import {
 import {
   DM_HISTORY_LIMIT,
   HumanImStore,
+  type PeerDeliveryErrorCode,
+  type PeerDmCounts,
   type HumanRoomDmMessage,
   type PendingMessage,
   type RoomDmScope,
@@ -60,6 +62,7 @@ import {
 } from './transport.js'
 
 export type { HumanCredentials } from './identity.js'
+export type { PeerDeliveryErrorCode, StoredPeer } from './store.js'
 export { RoomError } from './rooms.js'
 export type {
   HumanImRelayRoute,
@@ -77,14 +80,67 @@ export interface HumanImIdentity {
   actorId: string
   endpoint: string
   pairingCode: string
+  /** Local capability labels for the governance top card. */
+  capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
 }
+
+export type PeerHealthStatus = 'disabled' | 'online' | 'degraded' | 'unknown'
 
 export interface HumanImPeer {
   nodeId: string
+  /** Effective display name: `displayName || name`. */
   name: string
+  /** Original remote name from the pairing bundle. */
+  originalName?: string
+  /** Local custom display name, when one is set. */
+  customName?: string
   endpoint: string
   actors: string[]
   canHost?: boolean
+  /** Missing means enabled, for compatibility with older fixtures. */
+  enabled?: boolean
+  capabilities?: { participant: boolean; relay: boolean; host: boolean }
+  roomDm?: boolean
+  /** Ed25519 public key only; private keys never leave the host. */
+  publicKey?: string
+  encKeyEpoch?: number
+  pairedAt?: string
+  updatedAt?: string
+  transport?: {
+    mode: 'direct' | 'relay' | 'multi_hop'
+    relayUrl?: string | null
+    relayInvalid?: boolean
+    nextHopNodeId?: string
+    relatedRouteCount?: number
+  }
+  health?: {
+    status: PeerHealthStatus
+    lastVerifiedAt?: string
+    lastError?: PeerDeliveryErrorCode
+    lastErrorAt?: string
+  }
+  outbox?: {
+    dmQueued: number
+    dmFailed: number
+    roomPending: number
+    relayQueued: number
+  }
+}
+
+export interface OutboxSummaryPeer {
+  nodeId: string
+  name?: string
+  dmQueued: number
+  dmFailed: number
+  roomPending: number
+  relayQueued: number
+  nextAttemptAt?: string
+  lastError?: PeerDeliveryErrorCode
+}
+
+export interface OutboxSummary {
+  totals: { dmQueued: number; dmFailed: number; roomPending: number; relayQueued: number }
+  byPeer: OutboxSummaryPeer[]
 }
 
 type HumanRoomView = Omit<RoomView, 'members'> & {
@@ -111,6 +167,12 @@ export type HumanImErrorCode =
   | 'outbox_full'
   | 'invalid_relay_route'
   | 'relay_routes_full'
+  | 'peer_mismatch'
+  | 'peer_disabled'
+  | 'invalid_endpoint'
+  | 'invalid_display_name'
+  | 'invalid_request'
+  | 'operation_pending'
 
 export class HumanImError extends Error {
   constructor(readonly code: HumanImErrorCode) {
@@ -133,6 +195,7 @@ export interface HumanImRuntimeOptions<Key extends string = string> {
     headers: Record<string, string>,
     signal: AbortSignal,
     fallback: () => Promise<SendOutcome>,
+    onError?: (code: PeerDeliveryErrorCode) => void,
   ) => Promise<SendOutcome>
   now?: () => number
   retryIntervalMs?: number
@@ -144,19 +207,73 @@ const MAX_REQUESTS = 16
 const MAX_SENDS = 4
 const OUTBOX_TTL = 23 * 60 * 60 * 1000
 const MAX_RELAY_SENDS = 2
+const MAX_DISPLAY_NAME = 160
+const HEALTH_WRITE_INTERVAL = 60_000
 const DECODER = new TextDecoder('utf-8', { fatal: true })
 
 function parseFrame(raw: Buffer): PeerRelayFrame {
   return validatePeerRelayFrame(JSON.parse(DECODER.decode(raw)))
 }
 
-function publicPeer(peer: StoredPeer): HumanImPeer {
+function healthStatus(peer: StoredPeer): PeerHealthStatus {
+  if (peer.enabled === false) return 'disabled'
+  if (peer.lastError !== undefined) return 'degraded'
+  return peer.lastVerifiedAt !== undefined ? 'online' : 'unknown'
+}
+
+function publicPeer(
+  peer: StoredPeer,
+  routes: readonly HumanImRelayRoute[],
+  localNodeId: string,
+  dm?: PeerDmCounts,
+  relayQueued = 0,
+): HumanImPeer {
+  const nodeId = peer.identity.node_id
+  const nextHop = routes.find(
+    (route) => route.originNodeId === localNodeId && route.targetNodeId === nodeId,
+  )?.nextHopNodeId
+  const multiHop = nextHop !== undefined && nextHop !== nodeId
   return {
-    nodeId: peer.identity.node_id,
-    name: peer.name,
+    nodeId,
+    name: peer.displayName ?? peer.name,
+    originalName: peer.name,
+    ...(peer.displayName !== undefined ? { customName: peer.displayName } : {}),
     endpoint: peer.endpoint,
     actors: [...peer.actors],
     canHost: peer.identity.capabilities.host,
+    enabled: peer.enabled !== false,
+    capabilities: {
+      participant: true,
+      relay: peer.identity.capabilities.relay,
+      host: peer.identity.capabilities.host,
+    },
+    ...(peer.roomDm === true ? { roomDm: true } : {}),
+    publicKey: peer.identity.public_key,
+    encKeyEpoch: peer.identity.enc_key_epoch,
+    ...(peer.pairedAt !== undefined ? { pairedAt: peer.pairedAt } : {}),
+    ...(peer.updatedAt !== undefined ? { updatedAt: peer.updatedAt } : {}),
+    transport: {
+      mode: multiHop ? 'multi_hop' : 'direct',
+      ...(multiHop ? { nextHopNodeId: nextHop } : {}),
+      relatedRouteCount: routes.filter(
+        (route) =>
+          route.originNodeId === nodeId ||
+          route.targetNodeId === nodeId ||
+          route.nextHopNodeId === nodeId,
+      ).length,
+    },
+    health: {
+      status: healthStatus(peer),
+      ...(peer.lastVerifiedAt !== undefined ? { lastVerifiedAt: peer.lastVerifiedAt } : {}),
+      ...(peer.lastError !== undefined ? { lastError: peer.lastError } : {}),
+      ...(peer.lastErrorAt !== undefined ? { lastErrorAt: peer.lastErrorAt } : {}),
+    },
+    outbox: {
+      dmQueued: dm?.queued ?? 0,
+      dmFailed: dm?.failed ?? 0,
+      roomPending: 0,
+      relayQueued,
+    },
   }
 }
 
@@ -200,6 +317,7 @@ export class HumanImRuntime {
   private readonly sends = new Set<number>()
   private roomDmSends = 0
   private relayDrain?: Promise<void>
+  private outboxFlushRun?: Promise<void>
   private requests = 0
   private retryTimer?: ReturnType<typeof setInterval>
   private closing?: Promise<void>
@@ -408,7 +526,17 @@ export class HumanImRuntime {
     const card = await buildImA2aAgentCard({ identity, name: this.name, url: endpoint })
     card.capabilities?.extensions?.push({ uri: IM_ROOM_DM_EXTENSION_URI, required: false })
     const pairingCode = await encodePairingBundle(card)
-    this.view = { nodeId: identity.node_id, actorId: HUMAN_ACTOR, endpoint, pairingCode }
+    this.view = {
+      nodeId: identity.node_id,
+      actorId: HUMAN_ACTOR,
+      endpoint,
+      pairingCode,
+      capabilities: {
+        host: identity.capabilities.host,
+        roomDm: true,
+        relay: identity.capabilities.relay,
+      },
+    }
   }
 
   async listRelayRoutes(): Promise<HumanImRelayRoute[]> {
@@ -454,7 +582,124 @@ export class HumanImRuntime {
 
   listPeers(): HumanImPeer[] {
     this.assertActive()
-    return this.store.peers().map(publicPeer)
+    return this.peerViews()
+  }
+
+  private peerViews(dmCounts = this.store.dmOutboxCounts()): HumanImPeer[] {
+    const routes = this.relay.routes()
+    const local = this.#identity.node_id
+    const dm = new Map(dmCounts.map((entry) => [entry.nodeId, entry]))
+    const relayQueued = this.relay.pendingCounts()
+    return this.store
+      .peers()
+      .map((peer) =>
+        publicPeer(
+          peer,
+          routes,
+          local,
+          dm.get(peer.identity.node_id),
+          relayQueued.get(peer.identity.node_id) ?? 0,
+        ),
+      )
+  }
+
+  /**
+   * Peer list enriched with the room Outbox backlog, which lives in the
+   * sequence-ordered node storage and is therefore only readable asynchronously.
+   */
+  async describePeers(): Promise<HumanImPeer[]> {
+    this.assertActive()
+    const dmCounts = this.store.dmOutboxCounts()
+    const roomCounts = await this.roomOutboxCounts()
+    return this.peerViews(dmCounts).map((peer) => ({
+      ...peer,
+      outbox: {
+        dmQueued: peer.outbox?.dmQueued ?? 0,
+        dmFailed: peer.outbox?.dmFailed ?? 0,
+        roomPending: roomCounts.get(peer.nodeId) ?? 0,
+        relayQueued: peer.outbox?.relayQueued ?? 0,
+      },
+    }))
+  }
+
+  private async roomOutboxCounts(): Promise<Map<string, number>> {
+    const counts = new Map<string, number>()
+    const records = await this.rooms.node.getOutbox()
+    for (const record of records) {
+      if (record.state === 'acked') continue
+      const target = record.frame.target_node_ids[0]
+      if (!target) continue
+      counts.set(target, (counts.get(target) ?? 0) + 1)
+    }
+    return counts
+  }
+
+  /** Aggregate queue state for Outbox operations, without frame contents or credentials. */
+  async outboxSummary(): Promise<OutboxSummary> {
+    this.assertActive()
+    const dmCounts = new Map(this.store.dmOutboxCounts().map((entry) => [entry.nodeId, entry]))
+    const roomCounts = await this.roomOutboxCounts()
+    const relayCounts = this.relay.pendingCounts()
+    const byPeer: OutboxSummaryPeer[] = this.store.peers().map((peer) => {
+      const nodeId = peer.identity.node_id
+      const dm = dmCounts.get(nodeId)
+      const roomPending = roomCounts.get(nodeId) ?? 0
+      const relayQueued = relayCounts.get(nodeId) ?? 0
+      return {
+        nodeId,
+        name: peer.displayName ?? peer.name,
+        dmQueued: dm?.queued ?? 0,
+        dmFailed: dm?.failed ?? 0,
+        roomPending,
+        relayQueued,
+        ...(dm?.nextAttemptAt !== undefined
+          ? { nextAttemptAt: new Date(dm.nextAttemptAt).toISOString() }
+          : {}),
+        ...(peer.lastError !== undefined ? { lastError: peer.lastError } : {}),
+      }
+    })
+    const totals = byPeer.reduce(
+      (sum, entry) => ({
+        dmQueued: sum.dmQueued + entry.dmQueued,
+        dmFailed: sum.dmFailed + entry.dmFailed,
+        roomPending: sum.roomPending + entry.roomPending,
+        relayQueued: sum.relayQueued + entry.relayQueued,
+      }),
+      { dmQueued: 0, dmFailed: 0, roomPending: 0, relayQueued: 0 },
+    )
+    return { totals, byPeer }
+  }
+
+  /** Make queued work due immediately; a second call while running is rejected. */
+  async outboxFlush(peerNodeId?: string): Promise<{ triggered: true }> {
+    this.assertActive()
+    if (peerNodeId !== undefined && !this.store.peer(peerNodeId))
+      throw new HumanImError('unknown_peer')
+    if (this.outboxFlushRun) throw new HumanImError('operation_pending')
+    const run = (async () => {
+      const now = this.now()
+      this.store.flushDueDm(now, peerNodeId)
+      this.relay.flushDue(now, peerNodeId)
+      this.retry()
+      await this.rooms.tick()
+    })()
+    this.outboxFlushRun = run
+    try {
+      await run
+    } finally {
+      this.outboxFlushRun = undefined
+    }
+    return { triggered: true }
+  }
+
+  /** Drop failed outbound direct messages; sent and received history is preserved. */
+  async outboxDropFailed(peerNodeId?: string): Promise<{ removed: number }> {
+    this.assertActive()
+    if (peerNodeId !== undefined && !this.store.peer(peerNodeId))
+      throw new HumanImError('unknown_peer')
+    const removed = this.store.dropFailedDm(peerNodeId)
+    const expired = await this.rooms.node.dropExpiredChat()
+    return { removed: removed + expired }
   }
 
   hasPeerIdentity(nodeId: string, publicKey: string): boolean {
@@ -462,12 +707,12 @@ export class HumanImRuntime {
     return this.store.peer(nodeId)?.identity.public_key === publicKey
   }
 
-  addPairing(code: string): Promise<HumanImPeer> {
+  addPairing(code: string, expectedNodeId?: string): Promise<HumanImPeer> {
     this.assertActive()
-    return this.track(this.pair(code))
+    return this.track(this.pair(code, expectedNodeId))
   }
 
-  private async pair(code: string): Promise<HumanImPeer> {
+  private async pair(code: string, expectedNodeId?: string): Promise<HumanImPeer> {
     let peer: StoredPeer
     try {
       if (
@@ -481,6 +726,13 @@ export class HumanImRuntime {
       const { card, peerExtension } = await decodePairingBundle(code)
       if (!peerExtension || peerExtension.node_id === this.#identity.node_id)
         throw new TypeError('invalid_identity')
+      if (
+        expectedNodeId !== undefined &&
+        (typeof expectedNodeId !== 'string' ||
+          !IM_NODE_ID_PATTERN.test(expectedNodeId) ||
+          peerExtension.node_id !== expectedNodeId)
+      )
+        throw new HumanImError('peer_mismatch')
       const actors = [...new Set(peerExtension.actors)]
       if (
         !actors.length ||
@@ -493,21 +745,140 @@ export class HumanImRuntime {
         throw new TypeError('invalid_actor')
       }
       const endpoint = directEndpoint(card.url || peerExtension.endpoints?.[0] || '')
+      const pairedAt = new Date(this.now()).toISOString()
       peer = {
         identity: { ...peerExtension, actors, endpoints: [endpoint] },
         endpoint,
         actors,
         name: card.name.trim().slice(0, 160),
+        pairedAt,
+        updatedAt: pairedAt,
         ...(card.capabilities?.extensions?.some((entry) => entry.uri === IM_ROOM_DM_EXTENSION_URI)
           ? { roomDm: true }
           : {}),
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof HumanImError) throw error
       throw new HumanImError('invalid_pairing')
     }
     this.assertActive()
-    if (!this.store.savePeer(peer)) throw new HumanImError('invalid_pairing')
-    return publicPeer(peer)
+    if (this.store.savePeer(peer))
+      return this.peerViews().find((entry) => entry.nodeId === peer.identity.node_id)!
+    throw new HumanImError('invalid_pairing')
+  }
+
+  /**
+   * Change local metadata for one peer: a local display name, the enable switch,
+   * or an explicit direct endpoint. Never touches the remote cryptographic identity.
+   */
+  async updatePeer(
+    nodeId: string,
+    patch: { displayName?: string | null; enabled?: boolean; endpoint?: string },
+  ): Promise<HumanImPeer> {
+    this.assertActive()
+    const current = this.peerForUpdate(nodeId)
+    const fields = Object.keys(patch)
+    if (
+      !fields.length ||
+      fields.some((field) => !['displayName', 'enabled', 'endpoint'].includes(field)) ||
+      (patch.enabled !== undefined && typeof patch.enabled !== 'boolean')
+    )
+      throw new HumanImError('invalid_request')
+    const now = new Date(this.now()).toISOString()
+    const reenabled = patch.enabled === true && current.enabled === false
+    const updated = this.store.updatePeer(nodeId, (peer) => {
+      const next: StoredPeer = { ...peer, updatedAt: now }
+      if (patch.displayName !== undefined) {
+        if (patch.displayName === null) delete next.displayName
+        else {
+          const displayName = patch.displayName.trim()
+          if (displayName.length > MAX_DISPLAY_NAME) throw new HumanImError('invalid_display_name')
+          if (displayName) next.displayName = displayName
+          else delete next.displayName
+        }
+      }
+      if (patch.enabled !== undefined) {
+        if (patch.enabled) delete next.enabled
+        else next.enabled = false
+      }
+      if (patch.endpoint !== undefined) {
+        let endpoint: string
+        try {
+          endpoint = directEndpoint(patch.endpoint)
+        } catch {
+          throw new HumanImError('invalid_endpoint')
+        }
+        next.endpoint = endpoint
+        next.identity = { ...next.identity, endpoints: [endpoint] }
+        next.endpointOverride = true
+      }
+      return next
+    })
+    if (!updated) throw new HumanImError('unknown_peer')
+    if (reenabled) {
+      this.store.flushDueDm(this.now(), nodeId)
+      this.retry()
+    }
+    return this.peerViews().find((entry) => entry.nodeId === nodeId)!
+  }
+
+  private peerForUpdate(nodeId: string): StoredPeer {
+    const peer = typeof nodeId === 'string' ? this.store.peer(nodeId) : undefined
+    if (!peer) throw new HumanImError('unknown_peer')
+    return peer
+  }
+
+  /**
+   * Unbind one peer and every local artefact that only made sense for it:
+   * multi-hop routes, pending relay transit, and queued room frames. Room
+   * membership history and room-scoped private chats follow room lifecycle.
+   */
+  async removePeer(
+    nodeId: string,
+    options: { purgeDmHistory?: boolean } = {},
+  ): Promise<{ removed: true; removedRoutes: number; droppedRoomOutbox: number }> {
+    this.assertActive()
+    if (typeof nodeId !== 'string' || !IM_NODE_ID_PATTERN.test(nodeId) || !this.store.peer(nodeId))
+      throw new HumanImError('unknown_peer')
+    if (!this.store.deletePeer(nodeId, { purgeDmHistory: options.purgeDmHistory === true }))
+      throw new HumanImError('unknown_peer')
+    const removedRoutes = this.relay.removeRoutesForNode(nodeId)
+    const droppedRoomOutbox = await this.rooms.dropPeerOutbox(nodeId)
+    await this.refreshIdentity(this.view!.endpoint)
+    return { removed: true, removedRoutes, droppedRoomOutbox }
+  }
+
+  /**
+   * Persist passive connectivity health. A state change is written immediately;
+   * repeated successes are throttled so one chatty peer cannot rewrite SQLite.
+   * The peer row is re-read first so a concurrent unbind is never resurrected.
+   */
+  private markHealth(nodeId: string, error: PeerDeliveryErrorCode | undefined): void {
+    const peer = this.store.peer(nodeId)
+    if (!peer) return
+    const now = this.now()
+    const timestamp = new Date(now).toISOString()
+    try {
+      if (error === undefined) {
+        const lastVerified = peer.lastVerifiedAt ? Date.parse(peer.lastVerifiedAt) : 0
+        if (peer.lastError === undefined && now - lastVerified < HEALTH_WRITE_INTERVAL) return
+        this.store.updatePeer(nodeId, (current) => ({
+          ...current,
+          lastVerifiedAt: timestamp,
+          lastError: undefined,
+          lastErrorAt: undefined,
+        }))
+        return
+      }
+      if (peer.lastError === error) return
+      this.store.updatePeer(nodeId, (current) => ({
+        ...current,
+        lastError: error,
+        lastErrorAt: timestamp,
+      }))
+    } catch {
+      // Health is best-effort: a busy or closing database must not fail a delivery.
+    }
   }
 
   listChatPreviews() {
@@ -530,6 +901,7 @@ export class HumanImRuntime {
 
   sendDm(peerNodeId: string, actorId: string, text: string): Promise<HumanImMessage> {
     const peer = this.peerActor(peerNodeId, actorId)
+    if (peer.enabled === false) throw new HumanImError('peer_disabled')
     if (!validText(text)) throw new HumanImError('invalid_message')
     return this.track(this.send(peer, actorId, text))
   }
@@ -575,6 +947,12 @@ export class HumanImRuntime {
   async sendRoomDm(scope: RoomDmScope, text: string) {
     this.assertActive()
     if (!validText(text)) throw new HumanImError('invalid_message')
+    if (
+      (scope.hostNodeId !== this.#identity.node_id &&
+        this.store.peer(scope.hostNodeId)?.enabled === false) ||
+      this.store.peer(scope.peerNodeId)?.enabled === false
+    )
+      throw new HumanImError('peer_disabled')
     if (!this.roomDmView(scope)) throw new RoomError('dm_not_allowed')
     if (this.roomDmSends >= MAX_SENDS) throw new RoomError('operation_pending')
     this.roomDmSends++
@@ -697,8 +1075,9 @@ export class HumanImRuntime {
       typeof signature !== 'string'
     )
       return fail(401, res)
+    // A disabled or unbound hop is indistinguishable from an unknown node.
     const peer = this.store.peer(nodeId)
-    if (!peer) return fail(401, res)
+    if (!peer || peer.enabled === false) return fail(401, res)
     const raw = await readBody(req, MAX_FRAME_BYTES)
     if (!raw) return fail(413, res)
     const now = this.now()
@@ -724,7 +1103,7 @@ export class HumanImRuntime {
         return fail(422, res)
       const origin = frame.origin_node_id === nodeId ? peer : this.store.peer(frame.origin_node_id)
       const isEndpoint = frame.target_node_ids.includes(local)
-      if (!origin) return fail(401, res)
+      if (!origin || origin.enabled === false) return fail(401, res)
       if (!isEndpoint) return this.forward(frame, nodeId, res, now)
       eventId = frame.event_id
       const envelope = await decryptEnvelopeForRecipient(frame.encrypted, this.#identity, {
@@ -749,6 +1128,7 @@ export class HumanImRuntime {
           frame.expires_at === undefined
         )
           return fail(422, res)
+        if (!this.peersStillEnabled(nodeId)) return fail(401, res)
         try {
           const inserted = await this.roomDm.receive(nodeId, envelope.payload)
           this.accept(res, inserted ? 'delivered' : 'duplicate')
@@ -765,6 +1145,8 @@ export class HumanImRuntime {
           (entry) => entry.node_id === this.#identity.node_id,
         )
         if (!recipient) return fail(422, res)
+        // In-flight frames must not land after the sender was disabled or unbound.
+        if (!this.peersStillEnabled(nodeId, frame.origin_node_id)) return fail(401, res)
         this.authenticated.set(recipient, envelope)
         const result = await this.rooms.node.receiveFrame(frame)
         if (result.status !== 'delivered' && result.status !== 'duplicate') return fail(422, res)
@@ -795,8 +1177,19 @@ export class HumanImRuntime {
       return fail(400, res)
     }
     if (this.abort.signal.aborted || res.destroyed) return
+    // A disable or unbind that raced the async read/verify/decrypt must win.
+    if (!this.peersStillEnabled(nodeId, message.peerNodeId)) return fail(401, res)
     const inserted = this.store.receive(message, eventId)
     this.accept(res, inserted ? 'delivered' : 'duplicate')
+  }
+
+  /** Re-read every node a frame depends on after async work, before it is persisted. */
+  private peersStillEnabled(...nodeIds: readonly string[]): boolean {
+    return nodeIds.every((nodeId) => {
+      if (nodeId === this.#identity.node_id) return true
+      const peer = this.store.peer(nodeId)
+      return peer !== undefined && peer.enabled !== false
+    })
   }
 
   private forward(
@@ -814,7 +1207,12 @@ export class HumanImRuntime {
     )
       return fail(422, res)
     const nextHop = this.relay.nextHop(frame.origin_node_id, target)
-    if (!nextHop || !this.store.peer(target) || !this.store.peer(nextHop)) return fail(403, res)
+    const targetPeer = this.store.peer(target)
+    const hopPeer = nextHop ? this.store.peer(nextHop) : undefined
+    const originPeer = this.store.peer(frame.origin_node_id)
+    if (!nextHop || !targetPeer || !hopPeer || !originPeer) return fail(403, res)
+    if (targetPeer.enabled === false || hopPeer.enabled === false || originPeer.enabled === false)
+      return fail(403, res)
     if (frame.route_trace.includes(nextHop) || frame.route_trace.includes(target))
       return fail(422, res)
     const forwarded: PeerRelayFrame = {
@@ -853,6 +1251,7 @@ export class HumanImRuntime {
   private async transmitRoomDm(nodeId: string, payload: PeerRoomDmPayload) {
     const peer = this.store.peer(nodeId)
     if (!peer?.roomDm) throw new RoomError('dm_not_allowed')
+    if (peer.enabled === false) throw new RoomError('upstream_unreachable')
     const now = this.now()
     const envelope = await signEnvelope(
       {
@@ -872,16 +1271,26 @@ export class HumanImRuntime {
       created_at: now,
       expires_at: payload.frame.expires_at,
     })
-    const result = await this.transmit(peer.endpoint, nodeId, Buffer.from(JSON.stringify(frame)))
+    const result = await this.transmit(
+      peer.endpoint,
+      nodeId,
+      Buffer.from(JSON.stringify(frame)),
+      undefined,
+      (code) => this.markHealth(nodeId, code),
+    )
     if (result !== 'sent')
       throw new RoomError(result === 'retry' ? 'upstream_unreachable' : 'dm_not_allowed')
+    this.markHealth(nodeId, undefined)
   }
 
   private async transmitRoom(frame: PeerRelayFrame, multiHop: boolean): Promise<SendOutcome> {
     const target = frame.target_node_ids[0]!
     const body = Buffer.from(JSON.stringify(multiHop ? frame : { ...frame, hop_limit: 0 }))
     if (body.length > MAX_FRAME_BYTES) return 'failed'
-    return this.store.peer(target) ? this.transmitOrigin(target, body, multiHop) : 'failed'
+    const peer = this.store.peer(target)
+    if (!peer) return 'failed'
+    if (peer.enabled === false) return 'retry'
+    return this.transmitOrigin(target, body, multiHop, (code) => this.markHealth(target, code))
   }
 
   private async transmit(
@@ -889,6 +1298,7 @@ export class HumanImRuntime {
     nodeId: string,
     body: Buffer,
     onUnavailable?: () => void,
+    onError?: (code: PeerDeliveryErrorCode) => void,
   ) {
     const timestamp = new Date(this.now()).toISOString()
     const headers = {
@@ -897,21 +1307,31 @@ export class HumanImRuntime {
       'x-im-signature': await signHopRequest(body, this.#identity, timestamp),
     }
     const signal = this.abort.signal
-    const fallback = () => postFrame(endpoint, body, headers, signal, onUnavailable)
-    return this.relayPost ? this.relayPost(nodeId, body, headers, signal, fallback) : fallback()
+    const fallback = () => postFrame(endpoint, body, headers, signal, onUnavailable, onError)
+    return this.relayPost
+      ? this.relayPost(nodeId, body, headers, signal, fallback, onError)
+      : fallback()
   }
 
   private async transmitOrigin(
     target: string,
     body: Buffer,
     multiHop = true,
+    onError?: (code: PeerDeliveryErrorCode) => void,
   ): Promise<SendOutcome> {
     if (body.length > MAX_FRAME_BYTES) return 'failed'
+    const targetPeer = this.store.peer(target)
+    if (!targetPeer) return 'failed'
     const nextHop =
       (multiHop ? this.relay.nextHop(this.#identity.node_id, target) : undefined) ?? target
-    const peer = this.store.peer(nextHop)
-    if (!peer) return 'failed'
-    return this.transmit(peer.endpoint, nextHop, body)
+    const hopPeer = nextHop === target ? targetPeer : this.store.peer(nextHop)
+    if (!hopPeer) return 'failed'
+    // A disabled route endpoint is not a permanent failure: defer until it is
+    // re-enabled or the queued frame expires, and never forward silently.
+    if (targetPeer.enabled === false || hopPeer.enabled === false) return 'retry'
+    const outcome = await this.transmit(hopPeer.endpoint, nextHop, body, undefined, onError)
+    if (outcome === 'sent') this.markHealth(target, undefined)
+    return outcome
   }
 
   private drainRelay(): void {
@@ -930,20 +1350,29 @@ export class HumanImRuntime {
         const frame = parseFrame(body)
         const nextHop = this.relay.nextHop(entry.originNodeId, entry.targetNodeId)
         const peer = nextHop ? this.store.peer(nextHop) : undefined
-        if (
-          !nextHop ||
-          !peer ||
-          nextHop === entry.previousHop ||
-          !this.store.peer(entry.targetNodeId)
-        ) {
+        const targetPeer = this.store.peer(entry.targetNodeId)
+        const originPeer = this.store.peer(entry.originNodeId)
+        if (!nextHop || !peer || nextHop === entry.previousHop || !targetPeer) {
           this.relay.finish(entry, false)
+          return
+        }
+        if (
+          peer.enabled === false ||
+          targetPeer.enabled === false ||
+          originPeer?.enabled === false
+        ) {
+          const delay = Math.min(60_000, 1000 * 2 ** Math.min(entry.attempts, 6))
+          this.relay.defer(entry, Math.min(this.now() + delay, entry.expiresAt))
           return
         }
         if (frame.route_trace.includes(nextHop)) {
           this.relay.finish(entry, false)
           return
         }
-        const outcome = await this.transmit(peer.endpoint, nextHop, body)
+        const outcome = await this.transmit(peer.endpoint, nextHop, body, undefined, (code) =>
+          this.markHealth(entry.targetNodeId, code),
+        )
+        if (outcome === 'sent') this.markHealth(entry.targetNodeId, undefined)
         if (this.abort.signal.aborted) return
         if (outcome === 'retry') {
           const delay = Math.min(60_000, 1000 * 2 ** Math.min(entry.attempts, 6))
@@ -968,7 +1397,12 @@ export class HumanImRuntime {
         this.store.finish(pending.sequence, 'failed')
         return 'failed'
       }
-      const outcome = await this.transmitOrigin(pending.peerNodeId, Buffer.from(pending.frame))
+      const outcome = await this.transmitOrigin(
+        pending.peerNodeId,
+        Buffer.from(pending.frame),
+        true,
+        (code) => this.markHealth(pending.peerNodeId, code),
+      )
       if (this.abort.signal.aborted) return 'queued'
       if (outcome === 'retry') {
         const delay = Math.min(60_000, 1000 * 2 ** Math.min(pending.attempts, 6))

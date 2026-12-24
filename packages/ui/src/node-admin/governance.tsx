@@ -1,8 +1,9 @@
 import { adminClass } from './classes.js'
-import { Avatar, Button, useToast } from '../primitives/index.js'
+import { Avatar, Button, Tag, useToast } from '../primitives/index.js'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { Copy } from '../icons/index.js'
-import type { Translate } from './model.js'
+import css from './connectedPeers.module.css'
+import type { HumanImIdentity, Translate } from './model.js'
 import { useOwnedSignal } from './model.js'
 
 export type GovernanceSectionKey = 'identity' | 'hosted' | 'relay' | 'security'
@@ -14,12 +15,43 @@ const sections = [
   { key: 'security', label: 'governance.security' },
 ] as const
 
-/** The node & governance settings page: a local nav over the identity, hosted
-    rooms, relay and key-backup sections, per the workspace design. */
+const capabilityLabels = [
+  { key: 'host', label: 'governance.capability.host' },
+  { key: 'roomDm', label: 'governance.capability.roomDm' },
+  { key: 'relay', label: 'governance.capability.relay' },
+] as const
+
+function CapabilityTags({
+  capabilities,
+  t,
+}: {
+  capabilities?: HumanImIdentity['capabilities']
+  t: Translate
+}) {
+  const active = capabilityLabels.filter(({ key }) => capabilities?.[key] === true)
+  if (!active.length) return null
+  return (
+    <span className={css.govCaps}>
+      {active.map(({ key, label }) => (
+        <Tag key={key} tone="neutral">
+          {t(label)}
+        </Tag>
+      ))}
+    </span>
+  )
+}
+
+/** The node & governance settings page: a controlled local nav over the
+    identity, hosted rooms, relay and key-backup sections, with the local node
+    card (capabilities and copy actions) above the selected section. */
 export function GovernanceSettings({
   nodeId,
   actorId,
   endpoint,
+  pairingCode,
+  capabilities,
+  section,
+  onSectionChange,
   t,
   identity,
   hosted,
@@ -29,6 +61,10 @@ export function GovernanceSettings({
   nodeId: string
   actorId: string
   endpoint: string
+  pairingCode: string
+  capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
+  section: GovernanceSectionKey
+  onSectionChange: (section: GovernanceSectionKey) => void
   t: Translate
   identity: ReactNode
   hosted: ReactNode
@@ -36,23 +72,31 @@ export function GovernanceSettings({
   security: ReactNode
 }) {
   const title = useId()
-  const [active, setActive] = useState<GovernanceSectionKey>('identity')
   const notify = useToast()
   const scope = useOwnedSignal()
-  const copying = useRef(false)
-  async function copyId() {
+  const copying = useRef<'id' | 'code' | null>(null)
+  const [copyFailed, setCopyFailed] = useState<'id' | 'code'>()
+
+  async function copy(kind: 'id' | 'code') {
     const signal = scope.current?.signal
-    if (!signal || copying.current) return
-    copying.current = true
+    const value = kind === 'id' ? nodeId : pairingCode
+    if (!signal || copying.current || !value) return
+    copying.current = kind
+    setCopyFailed(undefined)
     try {
-      await navigator.clipboard.writeText(nodeId)
-      if (!signal.aborted) notify({ message: t('governance.copiedId') })
+      await navigator.clipboard.writeText(value)
+      if (!signal.aborted) {
+        notify({
+          message: t(kind === 'id' ? 'governance.copiedId' : 'governance.copiedCode'),
+        })
+      }
     } catch {
-      if (!signal.aborted) notify({ message: t('governance.copyFailed') })
+      if (!signal.aborted) setCopyFailed(kind)
     } finally {
-      copying.current = false
+      copying.current = null
     }
   }
+
   return (
     <div className={adminClass('admin-surface cwg-shell')}>
       <nav className={adminClass('cwg-nav')} aria-labelledby={title}>
@@ -65,8 +109,8 @@ export function GovernanceSettings({
               key={key}
               type="button"
               className={adminClass('cwg-item')}
-              aria-current={active === key ? 'page' : undefined}
-              onClick={() => setActive(key)}
+              aria-current={section === key ? 'page' : undefined}
+              onClick={() => onSectionChange(key)}
             >
               {t(label)}
             </button>
@@ -95,25 +139,44 @@ export function GovernanceSettings({
                 </p>
               </div>
             </div>
-            <span className={adminClass('cwg-pill')} data-tone="success">
-              {t('governance.online')}
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={adminClass('cwg-chip')}
-              onClick={() => void copyId()}
-            >
-              <Copy />
-              {t('governance.copyId')}
-            </Button>
+            <div className={css.govActions}>
+              <span className={adminClass('cwg-pill')} data-tone="success">
+                {t('governance.online')}
+              </span>
+              <CapabilityTags capabilities={capabilities} t={t} />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={adminClass('cwg-chip')}
+                onClick={() => void copy('id')}
+              >
+                <Copy />
+                {t('governance.copyId')}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={adminClass('cwg-chip')}
+                disabled={!pairingCode}
+                onClick={() => void copy('code')}
+              >
+                <Copy />
+                {t('governance.copyCode')}
+              </Button>
+            </div>
           </header>
+          {copyFailed && (
+            <p className={css.copyError} role="status">
+              {t('governance.copyFailed')}
+            </p>
+          )}
         </section>
-        {active === 'identity' && identity}
-        {active === 'hosted' && <section className={adminClass('cwg-card')}>{hosted}</section>}
-        {active === 'relay' && <section className={adminClass('cwg-card')}>{relay}</section>}
-        {active === 'security' && <section className={adminClass('cwg-card')}>{security}</section>}
+        {section === 'identity' && identity}
+        {section === 'hosted' && <section className={adminClass('cwg-card')}>{hosted}</section>}
+        {section === 'relay' && <div className={css.sectionStack}>{relay}</div>}
+        {section === 'security' && <section className={adminClass('cwg-card')}>{security}</section>}
       </div>
     </div>
   )

@@ -6,6 +6,8 @@
  */
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { roomClass } from './classes.js'
+import { Button } from '../../primitives/index.js'
+import { NoticeBanner } from '../../patterns/index.js'
 import { ChatComposer } from '../../patterns/Chat.js'
 import { composerDocumentToText, type ComposerDocument } from '../../patterns/composerDocument.js'
 import type { Translate } from '../../i18n.js'
@@ -89,6 +91,8 @@ export function DirectConversation({
   actor,
   authorName = actor,
   privateScope,
+  peerDisabled = false,
+  onEnablePeer,
   draft,
   setDraft,
   sending,
@@ -107,6 +111,10 @@ export function DirectConversation({
   actor: string
   authorName?: string
   privateScope?: RoomDmScope
+  /** The paired peer is disabled: the history stays readable and sending is paused. */
+  peerDisabled?: boolean
+  /** Re-enables the paired peer; the workspace refreshes peers after it resolves. */
+  onEnablePeer?: () => Promise<void> | void
   draft: ComposerDocument
   setDraft: (value: ComposerDocument) => void
   sending: boolean
@@ -123,6 +131,8 @@ export function DirectConversation({
 }) {
   const scope = useOwnedSignal()
   const inputHint = useId()
+  const [enabling, setEnabling] = useState(false)
+  const [enableFailed, setEnableFailed] = useState(false)
   const historyKey = privateScope ? roomDmKey(privateScope) : dmKey(nodeId, actor)
   const draftText = composerDocumentToText(draft)
   const tooLong = privateScope
@@ -136,13 +146,25 @@ export function DirectConversation({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const signal = scope.current?.signal
-    if (!signal || sending || tooLong || !draftText.trim()) return
+    if (!signal || sending || peerDisabled || tooLong || !draftText.trim()) return
     const sent = await send(draftText)
     if (sent && !signal.aborted) {
       setData((rows) => [
         ...(rows ?? []).filter((row) => row.direction !== sent.direction || row.id !== sent.id),
         sent,
       ])
+    }
+  }
+  async function enablePeer() {
+    if (!onEnablePeer || enabling) return
+    setEnabling(true)
+    setEnableFailed(false)
+    try {
+      await onEnablePeer()
+    } catch {
+      if (scope.current) setEnableFailed(true)
+    } finally {
+      if (scope.current) setEnabling(false)
     }
   }
 
@@ -175,6 +197,32 @@ export function DirectConversation({
         failed={Boolean(error)}
         {...{ actor: authorName, t, locale, readVisible, onRead }}
       />
+      {peerDisabled && (
+        <NoticeBanner
+          as="aside"
+          tone="warning"
+          title={t('conversations.peerDisabled.title')}
+          aria-label={t('conversations.peerDisabled.title')}
+          actions={
+            onEnablePeer ? (
+              <Button type="button" size="sm" disabled={enabling} onClick={() => void enablePeer()}>
+                {t(
+                  enabling
+                    ? 'conversations.peerDisabled.enabling'
+                    : 'conversations.peerDisabled.enable',
+                )}
+              </Button>
+            ) : undefined
+          }
+        >
+          <p>{t('conversations.peerDisabled.notice')}</p>
+          {enableFailed && (
+            <p className={roomClass('cwim-error')} role="alert">
+              {t('conversations.peerDisabled.failed')}
+            </p>
+          )}
+        </NoticeBanner>
+      )}
       <ChatComposer
         className={roomClass('cwim-compose cwim-dm-compose')}
         surfaceClassName={roomClass('cwim-composer-surface')}
@@ -183,7 +231,7 @@ export function DirectConversation({
         editor={{
           value: draft,
           maxLength: MAX_MESSAGE_LENGTH + 1,
-          readOnly: sending,
+          readOnly: sending || peerDisabled,
           submitShortcut: 'enter',
           'aria-label': t('chat.message'),
           placeholder: t('chat.message'),
@@ -192,7 +240,7 @@ export function DirectConversation({
           onChange: setDraft,
         }}
         send={{
-          disabled: sending || !draftText.trim() || tooLong,
+          disabled: sending || peerDisabled || !draftText.trim() || tooLong,
           children: t(sending ? 'chat.sending' : 'chat.send'),
         }}
       >

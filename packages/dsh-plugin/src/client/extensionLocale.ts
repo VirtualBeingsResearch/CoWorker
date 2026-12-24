@@ -92,6 +92,7 @@ const entries = {
   'nav.direct': ['Direct messages', '私信'],
   'nav.rooms': ['Rooms & Spaces', '房间与空间'],
   'nav.pairing': ['Pairing', '节点配对'],
+  'nav.space': ['Collaboration space', '协作空间'],
   'nav.workbench': ['CoWorker Workbench', 'CoWorker 工作台'],
   'governance.title': ['Nodes & governance', '节点与治理设置'],
   'governance.identity': ['Identity & network', '身份与网络'],

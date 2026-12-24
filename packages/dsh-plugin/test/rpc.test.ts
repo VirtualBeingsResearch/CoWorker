@@ -1,3 +1,8 @@
+import {
+  buildImA2aAgentCard,
+  createImNodeIdentity,
+  encodePairingBundle,
+} from '@virtualbeings/im-proto/wire'
 import { describe, expect, it, vi } from 'vitest'
 import { createImApi } from '../src/client/api.js'
 import { createImFetch } from '../src/host/fetch.js'
@@ -5,6 +10,7 @@ import { HumanImError, type HumanImRuntime } from '../src/host/im/runtime.js'
 import { createImRpc, matchesImRpc } from '../src/host/rpc.js'
 import { roomMethods, roomRpc } from '../src/host/roomRpc.js'
 import { IM_ENDPOINT, IM_ROUTE } from '../src/wire.js'
+import { errorCode, okValue, startPlugin } from './pluginHarness.js'
 
 const browser = { id: 'browser', principal: { kind: 'owner' } }
 const signal = new AbortController().signal
@@ -141,6 +147,145 @@ describe('Coworker IM RPC', () => {
       ok: false,
       error: { code: 'unavailable', message: 'unavailable', details: {} },
     })
+  })
+})
+
+describe('Coworker IM owner peer administration', () => {
+  it('keeps the new peer and outbox methods behind the owner check', async () => {
+    const { open } = setup()
+    const extension = vi.fn(async () => ({ configured: true }))
+    const rpc = createImRpc(open, extension)
+    const guest = { id: 'guest', principal: { kind: 'guest' } }
+    for (const method of [
+      'updatePeer',
+      'removePeer',
+      'outbox.summary',
+      'outbox.flush',
+      'outbox.dropFailed',
+    ]) {
+      await expect(rpc(`coworkerIm.${method}`, {}, signal, guest)).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'forbidden' },
+      })
+    }
+    expect(extension).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('keeps legacy ImOperations mocks working and lets the Host override listPeers', async () => {
+    const { rpc, ops } = setup()
+    await expect(rpc('coworkerIm.listPeers', {}, signal, browser)).resolves.toEqual({
+      ok: true,
+      value: [],
+    })
+    expect(ops.listPeers).toHaveBeenCalledTimes(1)
+    const overridden = [{ nodeId: 'im_overridden' }]
+    const hostRpc = createImRpc(async () => ops, undefined, {
+      listPeers: async () => overridden,
+    })
+    await expect(hostRpc('coworkerIm.listPeers', {}, signal, browser)).resolves.toEqual({
+      ok: true,
+      value: overridden,
+    })
+    expect(ops.listPeers).toHaveBeenCalledTimes(1)
+    // A runtime-only mock has no handler for the new Host administration methods.
+    for (const method of ['updatePeer', 'removePeer', 'outbox.summary', 'outbox.flush']) {
+      await expect(
+        rpc(`coworkerIm.${method}`, { nodeId: 'im_peer' }, signal, browser),
+      ).resolves.toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+    }
+  })
+
+  async function pluginPeerCode(identity: Awaited<ReturnType<typeof createImNodeIdentity>>) {
+    return encodePairingBundle(
+      await buildImA2aAgentCard({ identity, name: 'Peer', url: 'http://127.0.0.1:1/a2a' }),
+    )
+  }
+
+  it('validates peer and outbox payloads before dispatching to the Host', async () => {
+    const plugin = await startPlugin()
+    try {
+      const identity = await createImNodeIdentity({ actors: ['main'] })
+      const code = await pluginPeerCode(identity)
+      const cases: Array<[method: string, payload: Record<string, unknown>, expected: string]> = [
+        ['updatePeer', {}, 'unknown_peer'],
+        ['updatePeer', { nodeId: 5, displayName: 'x' }, 'unknown_peer'],
+        ['updatePeer', { nodeId: 'im_aaaaaaaaaaaa' }, 'invalid_request'],
+        ['updatePeer', { nodeId: 'im_aaaaaaaaaaaa', displayName: 5 }, 'invalid_request'],
+        ['updatePeer', { nodeId: 'im_aaaaaaaaaaaa', enabled: 'yes' }, 'invalid_request'],
+        ['updatePeer', { nodeId: 'im_aaaaaaaaaaaa', endpoint: 5 }, 'invalid_endpoint'],
+        ['removePeer', {}, 'unknown_peer'],
+        ['removePeer', { nodeId: 'im_aaaaaaaaaaaa', purgeDmHistory: 'yes' }, 'invalid_request'],
+        ['addPairing', { code, expectedNodeId: 5 }, 'invalid_request'],
+        ['addPairing', { code, expectedNodeId: 'x'.repeat(65) }, 'invalid_request'],
+        ['addPairing', { code, expectedNodeId: 'im_aaaaaaaaaaaa' }, 'peer_mismatch'],
+        ['outbox.flush', { nodeId: 5 }, 'invalid_request'],
+        ['outbox.flush', { nodeId: 'im_aaaaaaaaaaaa' }, 'unknown_peer'],
+        ['outbox.dropFailed', { nodeId: 5 }, 'invalid_request'],
+      ]
+      for (const [method, payload, expected] of cases)
+        expect({ method, code: errorCode(await plugin.call(method, payload)) }).toEqual({
+          method,
+          code: expected,
+        })
+      expect(okValue<unknown[]>(await plugin.call('listPeers', {}))).toEqual([])
+    } finally {
+      await plugin.dispose()
+    }
+  })
+
+  it('passes HumanImError codes through and performs peer operations over RPC', async () => {
+    const plugin = await startPlugin()
+    try {
+      const identity = await createImNodeIdentity({ actors: ['main'] })
+      const code = await pluginPeerCode(identity)
+      const paired = okValue<Record<string, unknown>>(await plugin.call('addPairing', { code }))
+      expect(paired['nodeId']).toBe(identity.node_id)
+
+      const renamed = okValue<Record<string, unknown>>(
+        await plugin.call('updatePeer', { nodeId: identity.node_id, displayName: '备注' }),
+      )
+      expect(renamed).toMatchObject({ name: '备注', customName: '备注', originalName: 'Peer' })
+      expect(
+        errorCode(
+          await plugin.call('updatePeer', {
+            nodeId: identity.node_id,
+            displayName: 'x'.repeat(161),
+          }),
+        ),
+      ).toBe('invalid_display_name')
+      expect(
+        errorCode(
+          await plugin.call('updatePeer', {
+            nodeId: identity.node_id,
+            endpoint: 'ftp://example.com',
+          }),
+        ),
+      ).toBe('invalid_endpoint')
+      const disabled = okValue<Record<string, unknown>>(
+        await plugin.call('updatePeer', { nodeId: identity.node_id, enabled: false }),
+      )
+      expect(disabled['enabled']).toBe(false)
+
+      expect(okValue(await plugin.call('outbox.summary', {}))).toMatchObject({
+        totals: { dmQueued: 0, dmFailed: 0, roomPending: 0, relayQueued: 0 },
+      })
+      expect(okValue(await plugin.call('outbox.flush', {}))).toEqual({ triggered: true })
+      expect(okValue(await plugin.call('outbox.dropFailed', {}))).toEqual({ removed: 0 })
+
+      const removed = okValue<Record<string, unknown>>(
+        await plugin.call('removePeer', { nodeId: identity.node_id, purgeDmHistory: true }),
+      )
+      expect(removed).toMatchObject({
+        removed: true,
+        removedRoutes: 0,
+        removedRelay: true,
+        droppedRoomOutbox: 0,
+      })
+      expect(okValue<unknown[]>(await plugin.call('listPeers', {}))).toEqual([])
+    } finally {
+      await plugin.dispose()
+    }
   })
 })
 

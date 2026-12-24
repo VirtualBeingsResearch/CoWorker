@@ -6,9 +6,11 @@ import en from '../../locale/en.json' with { type: 'json' }
 import zh from '../../locale/zh.json' with { type: 'json' }
 import { createImApi, errorCode, type ConnectionRpc, type ImApi } from './api.js'
 import {
+  ConnectedPeersPanel,
   GovernanceSettings,
   HostedRoomsPanel,
   IdentityBackupPanel,
+  OutboxPanel,
   Pairing,
   PeerRoutes,
   RelayPanel,
@@ -29,6 +31,7 @@ import { conversationLocale } from './conversationLocale.js'
 import { extensionLocale } from './extensionLocale.js'
 import { createSurfaceLifecycle } from './lifecycle.js'
 import { hostedRoomsLocale } from './hostedRoomsLocale.js'
+import { peersLocale } from './peersLocale.js'
 import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
 
 const NS = 'coworker.im'
@@ -127,6 +130,7 @@ export function apply(ctx: ClientContext): void {
       ctx.locale.register(NS, {
         en: {
           ...en.ui,
+          ...peersLocale(0),
           ...extensionLocale(0),
           ...roomEn,
           ...conversationLocale(0),
@@ -134,6 +138,7 @@ export function apply(ctx: ClientContext): void {
         },
         zh: {
           ...zh.ui,
+          ...peersLocale(1),
           ...extensionLocale(1),
           ...roomZh,
           ...conversationLocale(1),
@@ -244,9 +249,11 @@ function ImPage({
   initialPane?: SettingsDestination | undefined
 }) {
   const components: WorkspaceComponents = {
+    ConnectedPeersPanel,
     GovernanceSettings,
     HostedRoomsPanel,
     IdentityBackupPanel,
+    OutboxPanel,
     Pairing,
     PeerRoutes,
     RelayPanel,

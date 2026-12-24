@@ -2,19 +2,87 @@ import { useEffect, useRef } from 'react'
 
 export type Translate = (key: string, args?: Record<string, string | number>) => string
 
+/** Failure categories persisted for a peer's passive connectivity health. */
+export type PeerDeliveryErrorCode = 'unreachable' | 'unauthorized' | 'relay_error' | 'rejected'
+
+export type PeerHealthStatus = 'disabled' | 'online' | 'degraded' | 'unknown'
+
 export interface HumanImIdentity {
   nodeId: string
   actorId: string
   endpoint: string
   pairingCode: string
+  /** Local capability labels; omitted by older hosts. */
+  capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
 }
 
 export interface HumanImPeer {
   nodeId: string
+  /** Effective display name: `stored.displayName || stored.name`. */
   name: string
+  /** Original name from the pairing bundle, kept for "restore original name". */
+  originalName?: string
+  /** Local custom display name, when one is set. */
+  customName?: string
   endpoint: string
   actors: string[]
   canHost?: boolean
+  /** Missing means enabled, for compatibility with older hosts and fixtures. */
+  enabled?: boolean
+  capabilities?: { participant: boolean; relay: boolean; host: boolean }
+  roomDm?: boolean
+  /** Ed25519 public key only; private keys never leave the host. */
+  publicKey?: string
+  encKeyEpoch?: number
+  pairedAt?: string
+  updatedAt?: string
+  transport?: {
+    mode: 'direct' | 'relay' | 'multi_hop'
+    relayUrl?: string | null
+    relayInvalid?: boolean
+    nextHopNodeId?: string
+    relatedRouteCount?: number
+  }
+  health?: {
+    status: PeerHealthStatus
+    lastVerifiedAt?: string
+    lastError?: PeerDeliveryErrorCode
+    lastErrorAt?: string
+  }
+  outbox?: {
+    dmQueued: number
+    dmFailed: number
+    roomPending: number
+    relayQueued: number
+  }
+}
+
+export interface OutboxSummaryPeer {
+  nodeId: string
+  name?: string
+  dmQueued: number
+  dmFailed: number
+  roomPending: number
+  relayQueued: number
+  nextAttemptAt?: string
+  lastError?: PeerDeliveryErrorCode
+}
+
+export interface OutboxSummary {
+  totals: { dmQueued: number; dmFailed: number; roomPending: number; relayQueued: number }
+  byPeer: OutboxSummaryPeer[]
+}
+
+export const PEER_DISPLAY_NAME_MAX = 160
+
+/** Mirrors the host validation: empty clears the note, non-empty is trimmed and length-capped. */
+export function peerDisplayName(value: string): { displayName: string | null; tooLong: boolean } {
+  const trimmed = value.trim()
+  const encoder = new TextEncoder()
+  return {
+    displayName: trimmed || null,
+    tooLong: encoder.encode(trimmed).length > PEER_DISPLAY_NAME_MAX,
+  }
 }
 
 export const errorCodes = [
@@ -28,6 +96,11 @@ export const errorCodes = [
   'operation_pending',
   'upstream_unreachable',
   'unavailable',
+  'peer_mismatch',
+  'peer_disabled',
+  'invalid_endpoint',
+  'invalid_display_name',
+  'invalid_request',
 ] as const
 
 export type ErrorCode = (typeof errorCodes)[number]

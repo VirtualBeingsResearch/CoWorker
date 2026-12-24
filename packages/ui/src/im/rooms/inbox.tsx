@@ -150,19 +150,24 @@ export function Invitation({
   const [history, setHistory] = useState<'all' | 'recent_20' | 'since_joined'>('all')
   const [note, setNote] = useState('')
   const op = useOperation(t)
-  const candidates = peers.flatMap((peer) =>
-    peer.actors
-      .filter(
-        (actor) =>
-          !room.members.some((member) => member.node_id === peer.nodeId && member.actor === actor),
-      )
-      .map((actor) => ({
-        id: `${actor}@${peer.nodeId}`,
-        node: peer.nodeId,
-        actor,
-        label: peer.name,
-      })),
-  )
+  // Disabled peers stay paired, but they cannot accept new invitations.
+  const candidates = peers
+    .filter((peer) => !('enabled' in peer && peer.enabled === false))
+    .flatMap((peer) =>
+      peer.actors
+        .filter(
+          (actor) =>
+            !room.members.some(
+              (member) => member.node_id === peer.nodeId && member.actor === actor,
+            ),
+        )
+        .map((actor) => ({
+          id: `${actor}@${peer.nodeId}`,
+          node: peer.nodeId,
+          actor,
+          label: peer.name,
+        })),
+    )
   return (
     <form
       className={roomClass('cwr-stack')}

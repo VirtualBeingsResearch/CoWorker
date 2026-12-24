@@ -645,6 +645,30 @@ export class ImNode {
     return dropped
   }
 
+  /**
+   * Remove every unacknowledged outbox record addressed solely to one peer.
+   * Used when the application unbinds that peer; the internal storage prefix
+   * stays private and the removal is reported as a count.
+   */
+  async dropOutboxForTarget(peerNodeId: string): Promise<number> {
+    const records = await this.storage.entries<OutboxRecord>(OUTBOX_PREFIX)
+    let dropped = 0
+    for (const { key, value } of records) {
+      if (value.state === 'acked') continue
+      if (value.frame.target_node_ids.length !== 1) continue
+      if (value.frame.target_node_ids[0] !== peerNodeId) continue
+      await this.storage.delete(key)
+      dropped += 1
+      await this.emit({
+        type: 'outbox.expired',
+        at: this.now(),
+        node_id: this.nodeId,
+        event_id: value.frame.event_id,
+      })
+    }
+    return dropped
+  }
+
   async acknowledge(eventId: string, peerNodeId: string): Promise<boolean> {
     const key = this.outboxKey(eventId)
     const record = await this.storage.get<OutboxRecord>(key)

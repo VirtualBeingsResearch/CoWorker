@@ -5,19 +5,56 @@ import type { RoomDmScope } from './rooms/roomDm.js'
 
 export type Translate = (key: string, args?: Record<string, string | number>) => string
 
+/** Failure categories persisted for a peer's passive connectivity health. */
+export type PeerDeliveryErrorCode = 'unreachable' | 'unauthorized' | 'relay_error' | 'rejected'
+
+export type PeerHealthStatus = 'disabled' | 'online' | 'degraded' | 'unknown'
+
 export interface HumanImIdentity {
   nodeId: string
   actorId: string
   endpoint: string
   pairingCode: string
+  /** Local capability labels; omitted by older hosts. */
+  capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
 }
 
 export interface HumanImPeer {
   nodeId: string
+  /** Effective display name: `stored.displayName || stored.name`. */
   name: string
+  originalName?: string
+  customName?: string
   endpoint: string
   actors: string[]
   canHost?: boolean
+  /** Missing means enabled, for compatibility with older hosts and fixtures. */
+  enabled?: boolean
+  capabilities?: { participant: boolean; relay: boolean; host: boolean }
+  roomDm?: boolean
+  publicKey?: string
+  encKeyEpoch?: number
+  pairedAt?: string
+  updatedAt?: string
+  transport?: {
+    mode: 'direct' | 'relay' | 'multi_hop'
+    relayUrl?: string | null
+    relayInvalid?: boolean
+    nextHopNodeId?: string
+    relatedRouteCount?: number
+  }
+  health?: {
+    status: PeerHealthStatus
+    lastVerifiedAt?: string
+    lastError?: PeerDeliveryErrorCode
+    lastErrorAt?: string
+  }
+  outbox?: {
+    dmQueued: number
+    dmFailed: number
+    roomPending: number
+    relayQueued: number
+  }
 }
 
 export interface ConversationPeer {

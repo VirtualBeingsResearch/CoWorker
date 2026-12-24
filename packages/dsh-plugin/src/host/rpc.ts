@@ -14,6 +14,16 @@ type ImOperations = Pick<
   | 'sendDm'
 >
 
+/**
+ * Optional host-level projections. The DSH plugin aggregates relay credentials
+ * and room backlog outside the runtime, while existing callers and test mocks
+ * keep using the plain runtime operations.
+ */
+export interface ImRpcOptions {
+  listPeers?: () => Promise<unknown>
+  identity?: () => Promise<unknown>
+}
+
 export interface RpcPeer {
   readonly id: string
   readonly principal: { readonly kind: string }
@@ -54,6 +64,7 @@ export function createImRpc(
     signal: AbortSignal,
     context: RpcContext,
   ) => Promise<unknown>,
+  options?: ImRpcOptions,
 ) {
   return async (
     endpoint: string,
@@ -73,9 +84,13 @@ export function createImRpc(
     try {
       switch (action) {
         case 'identity':
-          return success((await getRuntime()).identity())
+          return success(
+            options?.identity ? await options.identity() : (await getRuntime()).identity(),
+          )
         case 'listPeers':
-          return success((await getRuntime()).listPeers())
+          return success(
+            options?.listPeers ? await options.listPeers() : (await getRuntime()).listPeers(),
+          )
         case 'listChatPreviews':
           return success((await getRuntime()).listChatPreviews())
         case 'deleteDm': {
@@ -84,9 +99,19 @@ export function createImRpc(
           if (typeof actorId !== 'string' || actorId.length > 64) return failure('unknown_actor')
           return success((await getRuntime()).deleteDm(peerNodeId, actorId))
         }
-        case 'addPairing':
+        case 'addPairing': {
           if (typeof code !== 'string' || code.length > 32_768) return failure('invalid_pairing')
-          return success(await (await getRuntime()).addPairing(code))
+          const { expectedNodeId } = fields
+          if (expectedNodeId !== undefined && typeof expectedNodeId !== 'string')
+            return failure('invalid_request')
+          if (typeof expectedNodeId === 'string' && expectedNodeId.length > 64)
+            return failure('invalid_request')
+          return success(
+            await (
+              await getRuntime()
+            ).addPairing(code, typeof expectedNodeId === 'string' ? expectedNodeId : undefined),
+          )
+        }
         case 'listMessages':
         case 'sendDm': {
           if (typeof peerNodeId !== 'string' || peerNodeId.length > 64)

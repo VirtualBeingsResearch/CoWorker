@@ -36,15 +36,18 @@ function dmPreview(
   localRead: LocalRead,
   key: string,
   t: Translate,
+  peerDisabled = false,
 ) {
   return {
     preview: draft || message?.text || t('conversations.noMessages'),
     time: message && Date.parse(message.timestamp),
     state: draft
       ? t('conversations.draft')
-      : message?.status === 'queued' || message?.status === 'failed'
-        ? t(`status.${message.status}`)
-        : undefined,
+      : peerDisabled
+        ? t('peers.status.disabled')
+        : message?.status === 'queued' || message?.status === 'failed'
+          ? t(`status.${message.status}`)
+          : undefined,
     unread: hasUnreadDm(localRead, key, message),
   }
 }
@@ -98,7 +101,7 @@ export function conversationRows({
           pinned: preference?.pinned ?? false,
           muted: preference?.muted ?? false,
           subtitle: peer.actors.length > 1 ? peer.name || peer.nodeId : actor,
-          ...dmPreview(message, draft, localRead, key, t),
+          ...dmPreview(message, draft, localRead, key, t, peer.enabled === false),
           peer,
           actor,
         },

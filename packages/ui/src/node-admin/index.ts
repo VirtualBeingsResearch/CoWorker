@@ -1,3 +1,5 @@
+export { ConnectedPeersPanel } from './connectedPeers.js'
+export { OutboxPanel } from './outbox.js'
 export { GovernanceSettings, type GovernanceSectionKey } from './governance.js'
 export { HostedRoomsPanel } from './hostedRooms.js'
 export { IdentityBackupPanel } from './identityBackup.js'

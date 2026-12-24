@@ -1,0 +1,749 @@
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import type { Browser, Locator, Page } from 'playwright'
+import { expect, it } from 'vitest'
+import { chromiumReady, webReactReady } from './browser-gate.js'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const repo = path.resolve(here, '../../..')
+const web = path.join(repo, 'apps/web')
+const requirePlugin = createRequire(path.join(repo, 'packages/dsh-plugin/package.json'))
+const { chromium } = requirePlugin('playwright')
+const ready = chromiumReady(chromium) && webReactReady(repo)
+
+// A minimal DSH client context mounts the plugin's main slot into its own React root.
+const mountSlots = `
+import * as React from 'react'
+import * as Jsx from 'react/jsx-runtime'
+import * as ReactDOM from 'react-dom'
+import { createRoot } from 'react-dom/client'
+const runtime = { react: React, 'react/jsx-runtime': Jsx, 'react-dom': ReactDOM }
+window.__ModuleLoader__ = {
+  load({ factory }) {
+    const { apply } = factory((name) => runtime[name])
+    const entries = new Map()
+    apply({
+      connection: { rpc: window.fixtureRpc },
+      layout: {},
+      locale: { register: () => () => {}, bind: () => (key) => key, getLocale: () => ({ active: 'en' }) },
+      effect: (setup) => setup(),
+      slots: {
+        inject: (_, setup) => setup(),
+        register({ name }, component) {
+          entries.set(name, component)
+          return () => entries.delete(name)
+        },
+      },
+    })
+    const root = createRoot(document.getElementById('main'))
+    root.render(React.createElement(entries.get('main'), { view: 'page', t: (key) => key }))
+  },
+}
+`
+
+const HOUR = 3_600_000
+const MINUTE = 60_000
+const NOW = Date.now()
+const at = (offsetMs: number) => new Date(NOW + offsetMs).toISOString()
+
+/** Four peers covering every row state: online, blocked, disabled, and unknown. */
+function peersFixture(): Record<string, unknown>[] {
+  return [
+    {
+      nodeId: 'im_alpha',
+      name: 'Alpha Node',
+      originalName: 'Alpha Node',
+      endpoint: 'https://alpha.example.test/a2a',
+      actors: ['alpha'],
+      enabled: true,
+      canHost: true,
+      roomDm: true,
+      capabilities: { participant: true, relay: false, host: true },
+      publicKey: 'A'.repeat(64),
+      encKeyEpoch: 1,
+      pairedAt: at(-48 * HOUR),
+      updatedAt: at(-HOUR),
+      transport: { mode: 'direct' },
+      health: { status: 'online', lastVerifiedAt: at(-5 * MINUTE) },
+      outbox: { dmQueued: 0, dmFailed: 0, roomPending: 0, relayQueued: 0 },
+    },
+    {
+      nodeId: 'im_beta',
+      name: 'Beta Node',
+      originalName: 'Beta Node',
+      endpoint: 'https://beta.example.test/a2a',
+      actors: ['beta'],
+      enabled: true,
+      canHost: true,
+      roomDm: true,
+      capabilities: { participant: true, relay: true, host: true },
+      publicKey: 'B'.repeat(64),
+      pairedAt: at(-24 * HOUR),
+      updatedAt: at(-10 * MINUTE),
+      transport: { mode: 'relay', relayUrl: 'https://relay.example.test/cw/beta' },
+      health: { status: 'degraded', lastError: 'unreachable', lastErrorAt: at(-2 * MINUTE) },
+      outbox: { dmQueued: 2, dmFailed: 1, roomPending: 1, relayQueued: 2 },
+    },
+    {
+      nodeId: 'im_gamma',
+      name: 'Gamma Node',
+      originalName: 'Gamma Node',
+      endpoint: 'https://gamma.example.test/a2a',
+      actors: ['gamma'],
+      enabled: false,
+      canHost: false,
+      capabilities: { participant: true, relay: false, host: false },
+      publicKey: 'C'.repeat(64),
+      pairedAt: at(-72 * HOUR),
+      transport: { mode: 'direct' },
+      health: { status: 'disabled' },
+      outbox: { dmQueued: 0, dmFailed: 0, roomPending: 0, relayQueued: 0 },
+    },
+    {
+      nodeId: 'im_delta',
+      name: 'Delta Node',
+      originalName: 'Delta Node',
+      endpoint: 'https://delta.example.test/a2a',
+      actors: ['delta'],
+      enabled: true,
+      canHost: false,
+      capabilities: { participant: true, relay: false, host: false },
+      publicKey: 'D'.repeat(64),
+      transport: { mode: 'direct' },
+      outbox: { dmQueued: 0, dmFailed: 0, roomPending: 0, relayQueued: 0 },
+    },
+  ]
+}
+
+function betaMessage(): Record<string, unknown> {
+  return {
+    id: 'msg-beta-1',
+    peerNodeId: 'im_beta',
+    actorId: 'beta',
+    direction: 'inbound',
+    text: 'Hello from beta',
+    timestamp: at(-2 * MINUTE),
+    status: 'received',
+  }
+}
+
+type FixtureOptions = {
+  peers?: readonly Record<string, unknown>[]
+  messages?: readonly Record<string, unknown>[]
+  outbox?: Record<string, unknown>
+  pairingError?: string
+  routes?: readonly Record<string, unknown>[]
+}
+
+/**
+ * The DSH RPC fixture for the connected-peer surfaces. Mutating handlers write
+ * back into `window.fixturePeers` / `window.fixtureMessages` so the workspace's
+ * snapshot reload sees the change, and every mutating call is recorded in
+ * `window.fixtureCalls` for payload assertions.
+ */
+function fixtureScript(options: FixtureOptions = {}): string {
+  const peers = options.peers ?? peersFixture()
+  const messages = options.messages ?? [betaMessage()]
+  const outbox = options.outbox ?? null
+  const pairingError = options.pairingError ?? ''
+  const routes = options.routes ?? []
+  return `(() => {
+  window.fixtureCalls = []
+  window.fixturePeers = ${JSON.stringify(peers)}
+  window.fixtureMessages = ${JSON.stringify(messages)}
+  window.fixtureOutbox = ${JSON.stringify(outbox)}
+  window.fixtureRoutes = ${JSON.stringify(routes)}
+  window.fixturePairingError = ${JSON.stringify(pairingError)}
+  const ok = (value) => ({ ok: true, value })
+  const fail = (code) => ({ ok: false, error: { code } })
+  const record = (method, payload) => { window.fixtureCalls.push({ method, payload }) }
+  // The real RPC boundary serializes: hand every read a fresh graph so memoized
+  // views recompute exactly as they do against the host.
+  const clone = (value) => JSON.parse(JSON.stringify(value))
+  const peerOf = (nodeId) => window.fixturePeers.find((peer) => peer.nodeId === nodeId)
+  window.fixtureRpc = {
+    call: async (_channel, _endpoint, { method, payload }) => {
+      const data = payload ?? {}
+      switch (method) {
+        case 'identity':
+          return ok({
+            nodeId: 'im_local',
+            actorId: 'human',
+            endpoint: 'http://localhost:43120/a2a',
+            pairingCode: 'im-id.v1.local-fixture',
+            capabilities: { host: true, roomDm: true, relay: true },
+          })
+        case 'listPeers':
+          return ok(clone(window.fixturePeers))
+        case 'listChatPreviews':
+          return ok(clone({
+            latest: window.fixtureMessages,
+            inbound: window.fixtureMessages.filter((message) => message.direction === 'inbound'),
+          }))
+        case 'listRoomDmPreviews':
+          return ok({ latest: [], inbound: [] })
+        case 'listMessages':
+          return ok(clone(
+            window.fixtureMessages.filter(
+              (message) =>
+                message.peerNodeId === data.peerNodeId && message.actorId === data.actorId,
+            ),
+          ))
+        case 'deleteDm':
+          record('deleteDm', payload)
+          window.fixtureMessages = window.fixtureMessages.filter(
+            (message) =>
+              message.peerNodeId !== data.peerNodeId || message.actorId !== data.actorId,
+          )
+          return ok(true)
+        case 'sendDm': {
+          record('sendDm', payload)
+          const sent = {
+            id: 'sent-' + window.fixtureMessages.length,
+            peerNodeId: data.peerNodeId,
+            actorId: data.actorId,
+            direction: 'outbound',
+            text: data.text,
+            timestamp: new Date().toISOString(),
+            status: 'sent',
+          }
+          window.fixtureMessages = [sent, ...window.fixtureMessages]
+          return ok(sent)
+        }
+        case 'listRooms':
+        case 'listRoomInvites':
+        case 'listRoomInbox':
+        case 'listHostedRooms':
+          return ok([])
+        case 'relayRoutes.list':
+          return ok(clone(window.fixtureRoutes))
+        case 'relay.status':
+          record('relay.status', payload)
+          return ok({ url: null })
+        case 'relay.save':
+          record('relay.save', payload)
+          return ok({ url: data.url })
+        case 'relay.remove':
+          record('relay.remove', payload)
+          return ok({ url: null })
+        case 'updatePeer': {
+          record('updatePeer', payload)
+          const peer = peerOf(data.nodeId)
+          if (!peer) return fail('unknown_peer')
+          if (data.enabled !== undefined) peer.enabled = data.enabled
+          if (data.displayName !== undefined) {
+            if (data.displayName === null) {
+              peer.name = peer.originalName || peer.name
+              delete peer.customName
+            } else {
+              peer.customName = data.displayName
+              peer.name = data.displayName
+            }
+          }
+          if (data.endpoint !== undefined) peer.endpoint = data.endpoint
+          return ok(clone(peer))
+        }
+        case 'removePeer':
+          record('removePeer', payload)
+          window.fixturePeers = window.fixturePeers.filter((peer) => peer.nodeId !== data.nodeId)
+          return ok({
+            removed: true,
+            removedRoutes: 0,
+            removedRelay: false,
+            droppedRoomOutbox: 0,
+          })
+        case 'addPairing':
+          record('addPairing', payload)
+          return window.fixturePairingError
+            ? fail(window.fixturePairingError)
+            : ok(clone(peerOf(data.expectedNodeId)))
+        case 'outbox.summary':
+          return ok(clone(
+            window.fixtureOutbox ?? {
+              totals: { dmQueued: 0, dmFailed: 0, roomPending: 0, relayQueued: 0 },
+              byPeer: [],
+            },
+          ))
+        case 'outbox.flush':
+          record('outbox.flush', payload)
+          return ok({ triggered: true })
+        case 'outbox.dropFailed':
+          record('outbox.dropFailed', payload)
+          return ok({ removed: 3 })
+        case 'deleteRoomDm':
+          record('deleteRoomDm', payload)
+          return ok(true)
+        case 'sendRoomDm':
+          record('sendRoomDm', payload)
+          return ok({
+            ...data,
+            direction: 'outbound',
+            status: 'sent',
+            timestamp: new Date().toISOString(),
+          })
+        case 'listRoomDmMessages':
+          return ok([])
+        default:
+          return ok([])
+      }
+    },
+  }
+})()`
+}
+
+async function compileSlots() {
+  const [host, client] = await Promise.all([
+    build({
+      stdin: { contents: mountSlots, resolveDir: web },
+      bundle: true,
+      write: false,
+    }),
+    build({
+      entryPoints: [path.join(here, '../src/client/index.tsx')],
+      bundle: true,
+      jsx: 'automatic',
+      target: 'chrome120',
+      format: 'cjs',
+      external: ['react', 'react/jsx-runtime', 'react-dom'],
+      outfile: path.join(here, 'peer-management.js'),
+      write: false,
+    }),
+  ])
+  const css = client.outputFiles.find((file) => file.path.endsWith('.css'))!.text
+  const js = client.outputFiles.find((file) => file.path.endsWith('.js'))!.text
+  return {
+    host: host.outputFiles[0]!.text,
+    artifact: `window.__ModuleLoader__.load({ factory(require) {
+      const module = { exports: {} }
+      const exports = module.exports
+      const __COWORKER_UI_CSS__ = ${JSON.stringify(css)}
+      ${js}
+      return module.exports
+    } })`,
+  }
+}
+
+let prepared: Promise<{ host: string; artifact: string }> | undefined
+
+/** Compile the real plugin client once; every case mounts its own browser page. */
+function slots() {
+  prepared ??= compileSlots()
+  return prepared
+}
+
+type FixtureCall = { method: string; payload?: unknown }
+
+async function fixtureCalls(page: Page): Promise<FixtureCall[]> {
+  return page.evaluate(() => [
+    ...((window as unknown as { fixtureCalls?: FixtureCall[] }).fixtureCalls ?? []),
+  ])
+}
+
+async function payloadsOf(page: Page, method: string): Promise<unknown[]> {
+  const calls = await fixtureCalls(page)
+  return calls.filter((call) => call.method === method).map((call) => call.payload)
+}
+
+/** A short poll for state the snapshot reload delivers asynchronously. */
+function poll<T>(read: () => T | Promise<T>) {
+  return expect.poll(read, { timeout: 8_000 })
+}
+
+function peerRow(page: Page, nodeId: string): Locator {
+  return page.getByRole('listitem').filter({ hasText: nodeId }).first()
+}
+
+async function expectText(locator: Locator, text: string) {
+  await poll(() => locator.textContent()).toContain(text)
+}
+
+async function openPanel(fixture: string): Promise<{ browser: Browser; page: Page }> {
+  const { host, artifact } = await slots()
+  const browser = (await chromium.launch({
+    executablePath: chromium.executablePath(),
+  })) as Browser
+  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } })
+  page.setDefaultTimeout(10_000)
+  await page.setContent('<div id="main" style="height:980px"></div>')
+  await page.addScriptTag({ content: fixture })
+  await page.addScriptTag({ content: host })
+  await page.addScriptTag({ content: artifact })
+  await page.getByRole('region', { name: 'title' }).waitFor()
+  return { browser, page }
+}
+
+/** Open the identity & network section that hosts the connected-peer list. */
+async function openGovernance(page: Page, count = 4) {
+  const nodes = page.getByRole('button', { name: 'conversations.nodes' })
+  await nodes.waitFor()
+  await nodes.click()
+  await poll(() => page.getByRole('button', { name: `peers.filter.all ${count}` }).count()).toBe(1)
+}
+
+it.skipIf(!ready)(
+  'renders the connected-peer rows and filters them by status and query',
+  async () => {
+    const { browser, page } = await openPanel(fixtureScript())
+    try {
+      await openGovernance(page)
+      const editName = page.getByRole('button', { name: 'peers.editName' })
+      await poll(() => editName.count()).toBe(4)
+
+      // Every row carries its passive health and transport state.
+      await expectText(peerRow(page, 'im_alpha'), 'peers.health.online')
+      await expectText(peerRow(page, 'im_alpha'), 'peers.verifiedAt')
+      await expectText(peerRow(page, 'im_beta'), 'peers.health.degraded')
+      await expectText(peerRow(page, 'im_beta'), 'peers.error.unreachable')
+      await expectText(peerRow(page, 'im_gamma'), 'peers.health.disabled')
+      await expectText(peerRow(page, 'im_gamma'), 'peers.transport.disabled')
+      await expectText(peerRow(page, 'im_delta'), 'peers.health.unknown')
+
+      // The chips count every row once.
+      expect(await page.getByRole('button', { name: 'peers.filter.all 4' }).count()).toBe(1)
+      expect(await page.getByRole('button', { name: 'peers.filter.online 1' }).count()).toBe(1)
+      expect(await page.getByRole('button', { name: 'peers.filter.attention 1' }).count()).toBe(1)
+      expect(await page.getByRole('button', { name: 'peers.filter.disabled 1' }).count()).toBe(1)
+
+      // The disabled chip narrows the list to the disabled row.
+      await page.getByRole('button', { name: 'peers.filter.disabled 1' }).click()
+      await poll(() => editName.count()).toBe(1)
+      await expectText(peerRow(page, 'im_gamma'), 'peers.health.disabled')
+      expect(await peerRow(page, 'im_alpha').count()).toBe(0)
+      expect(await peerRow(page, 'im_beta').count()).toBe(0)
+      expect(await page.getByText('peers.filterEmpty', { exact: true }).count()).toBe(0)
+
+      // Search combines with the active filter; a mismatch offers to clear both.
+      const search = page.getByRole('searchbox', { name: 'peers.search' })
+      await search.fill('delta')
+      await poll(() => page.getByText('peers.filterEmpty', { exact: true }).count()).toBe(1)
+      await page.getByRole('button', { name: 'peers.clearFilters' }).click()
+      await poll(() => editName.count()).toBe(4)
+      expect(
+        await page.getByRole('button', { name: 'peers.filter.all 4' }).getAttribute('aria-pressed'),
+      ).toBe('true')
+
+      // Search matches either the node id or the display name.
+      await search.fill('im_delta')
+      await poll(() => editName.count()).toBe(1)
+      await expectText(peerRow(page, 'im_delta'), 'peers.health.unknown')
+      expect(await peerRow(page, 'im_alpha').count()).toBe(0)
+      await search.fill('beta node')
+      await poll(() => editName.count()).toBe(1)
+      await expectText(peerRow(page, 'im_beta'), 'peers.health.degraded')
+      await search.fill('')
+      await poll(() => editName.count()).toBe(4)
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'saves a local display name and shows it as the direct-chat title',
+  async () => {
+    const { browser, page } = await openPanel(fixtureScript())
+    try {
+      await openGovernance(page)
+      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.editName' }).click()
+      const nameInput = page.getByRole('textbox', { name: 'peers.detail.nameLabel' })
+      await nameInput.waitFor()
+      await poll(() => nameInput.evaluate((node) => node === document.activeElement)).toBe(true)
+      await nameInput.fill('Renamed Beta')
+      await page.getByRole('button', { name: 'peers.detail.save' }).click()
+
+      await poll(async () => (await payloadsOf(page, 'updatePeer')).length).toBe(1)
+      expect(await payloadsOf(page, 'updatePeer')).toContainEqual({
+        nodeId: 'im_beta',
+        displayName: 'Renamed Beta',
+      })
+      await expectText(peerRow(page, 'im_beta'), 'Renamed Beta')
+
+      // The private-chat list and the relay peer picker both use the effective name.
+      const directRow = page
+        .locator('button[data-kind="direct"]')
+        .filter({ hasText: 'Renamed Beta' })
+      await poll(() => directRow.count()).toBe(1)
+      await openGovernance(page)
+      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.relay' }).click()
+      const combobox = page.getByRole('combobox', { name: 'chat.peer' })
+      await combobox.waitFor()
+      expect(await combobox.inputValue()).toBe('Renamed Beta')
+      await directRow.click()
+      await page.getByRole('heading', { name: 'Renamed Beta' }).waitFor()
+      await page.getByRole('textbox', { name: 'chat.message' }).waitFor()
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'deletes a direct chat and reopens it from the peer row actor chip',
+  async () => {
+    const { browser, page } = await openPanel(fixtureScript())
+    try {
+      const directory = page.getByRole('complementary', { name: 'conversations.title' })
+      const betaRow = directory.locator('button[data-kind="direct"]').filter({
+        hasText: 'Beta Node',
+      })
+      await betaRow.waitFor()
+      await betaRow.click()
+      await page.getByRole('textbox', { name: 'chat.message' }).waitFor()
+
+      // Delete the chat from its conversation menu.
+      const betaControls = directory.locator('li').filter({ hasText: 'Beta Node' })
+      await betaControls.getByRole('button', { name: 'conversations.moreFor' }).click()
+      await page.getByRole('menuitem', { name: 'conversations.delete' }).click()
+      const confirm = page.getByRole('group', { name: 'conversations.deleteConfirm' })
+      await confirm.getByRole('button', { name: 'conversations.deleteAction' }).click()
+      await poll(() => betaRow.count()).toBe(0)
+      expect(await directory.locator('button[data-kind="direct"]').count()).toBe(3)
+      await poll(async () => (await payloadsOf(page, 'deleteDm')).length).toBe(1)
+      expect(await payloadsOf(page, 'deleteDm')).toContainEqual({
+        peerNodeId: 'im_beta',
+        actorId: 'beta',
+      })
+
+      // Re-opening from the peer row restores the chat and clears the hidden marker.
+      await openGovernance(page)
+      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.openChatWith' }).click()
+      await page.getByRole('heading', { name: 'Beta Node' }).waitFor()
+      await page.getByRole('textbox', { name: 'chat.message' }).waitFor()
+      await poll(() => betaRow.count()).toBe(1)
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'disables a peer from its row and pauses sending in its direct chat',
+  async () => {
+    const { browser, page } = await openPanel(fixtureScript())
+    try {
+      await openGovernance(page)
+      const toggle = peerRow(page, 'im_beta').getByRole('switch', {
+        name: 'peers.detail.enableTitle',
+      })
+      expect(await toggle.isChecked()).toBe(true)
+      await toggle.focus()
+      await page.keyboard.press('Space')
+
+      await poll(async () => (await payloadsOf(page, 'updatePeer')).length).toBe(1)
+      expect(await payloadsOf(page, 'updatePeer')).toContainEqual({
+        nodeId: 'im_beta',
+        enabled: false,
+      })
+      await poll(() => toggle.isChecked()).toBe(false)
+      await expectText(peerRow(page, 'im_beta'), 'peers.transport.disabled')
+
+      // The direct chat keeps its history but locks the composer behind a re-enable banner.
+      const directory = page.getByRole('complementary', { name: 'conversations.title' })
+      const betaChat = directory
+        .locator('button[data-kind="direct"]')
+        .filter({ hasText: 'Beta Node' })
+      await expectText(betaChat, 'peers.status.disabled')
+      await betaChat.click()
+      const composer = page.locator('[data-cw-inline-editor]')
+      await composer.waitFor()
+      await poll(() => composer.getAttribute('aria-readonly')).toBe('true')
+      expect(await page.getByRole('button', { name: 'chat.send' }).isDisabled()).toBe(true)
+      const banner = page.getByRole('complementary', {
+        name: 'conversations.peerDisabled.title',
+      })
+      await banner.waitFor()
+
+      // The banner's re-enable entry sends an enabled=true update and unlocks the composer.
+      await banner.getByRole('button', { name: 'conversations.peerDisabled.enable' }).click()
+      await poll(async () => (await payloadsOf(page, 'updatePeer')).length).toBe(2)
+      expect(await payloadsOf(page, 'updatePeer')).toContainEqual({
+        nodeId: 'im_beta',
+        enabled: true,
+      })
+      await poll(() => banner.count()).toBe(0)
+      await poll(() => composer.getAttribute('aria-readonly')).toBe(null)
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'keeps the refresh-pairing input and shows peer_mismatch inline',
+  async () => {
+    const { browser, page } = await openPanel(fixtureScript({ pairingError: 'peer_mismatch' }))
+    try {
+      await openGovernance(page)
+      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.details' }).click()
+      const codeInput = page.getByRole('textbox', {
+        name: 'peers.detail.refreshPlaceholder',
+      })
+      await codeInput.fill('im-id.v1.refresh-fixture')
+      await page.getByRole('button', { name: 'peers.detail.refreshSubmit' }).click()
+
+      const alert = page.getByRole('alert')
+      await alert.waitFor()
+      await poll(() => alert.textContent()).toBe('error.peer_mismatch')
+      expect(await codeInput.inputValue()).toBe('im-id.v1.refresh-fixture')
+      await poll(async () => (await payloadsOf(page, 'addPairing')).length).toBe(1)
+      expect(await payloadsOf(page, 'addPairing')).toContainEqual({
+        code: 'im-id.v1.refresh-fixture',
+        expectedNodeId: 'im_beta',
+      })
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'confirms unbind with purge unchecked and returns focus to the trigger',
+  async () => {
+    const { browser, page } = await openPanel(fixtureScript())
+    try {
+      await openGovernance(page)
+      const trigger = peerRow(page, 'im_delta').getByRole('button', { name: 'peers.unbind' })
+      await trigger.click()
+      const dialog = page.getByRole('dialog', { name: 'peers.unbind.title' })
+      await dialog.waitFor()
+      const purge = dialog.getByRole('checkbox', { name: 'peers.unbind.purgeLabel' })
+      expect(await purge.isChecked()).toBe(false)
+      await expectText(dialog, 'peers.unbind.impactTitle')
+      const cancel = dialog.getByRole('button', { name: 'peers.unbind.cancel' })
+      await poll(() => cancel.evaluate((node) => node === document.activeElement)).toBe(true)
+
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      await poll(() => trigger.evaluate((node) => node === document.activeElement)).toBe(true)
+
+      // Confirming without the checkbox removes the peer but keeps local history.
+      await trigger.click()
+      await dialog.waitFor()
+      expect(await purge.isChecked()).toBe(false)
+      await dialog.getByRole('button', { name: 'peers.unbind.confirm' }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      await poll(async () => (await payloadsOf(page, 'removePeer')).length).toBe(1)
+      const [removed] = await payloadsOf(page, 'removePeer')
+      expect(removed).toMatchObject({ nodeId: 'im_delta' })
+      expect((removed as { purgeDmHistory?: boolean }).purgeDmHistory).not.toBe(true)
+      await poll(() => page.getByRole('button', { name: 'peers.editName' }).count()).toBe(3)
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'jumps to the relay section with the peer preselected',
+  async () => {
+    const { browser, page } = await openPanel(fixtureScript())
+    try {
+      await openGovernance(page)
+      await peerRow(page, 'im_delta').getByRole('button', { name: 'peers.relay' }).click()
+
+      await poll(() => page.getByText('relay.title', { exact: true }).count()).toBe(1)
+      expect(
+        await page.getByRole('button', { name: 'governance.relay' }).getAttribute('aria-current'),
+      ).toBe('page')
+      const combobox = page.getByRole('combobox', { name: 'chat.peer' })
+      await combobox.waitFor()
+      expect(await combobox.inputValue()).toBe('Delta Node')
+      await poll(async () =>
+        (await payloadsOf(page, 'relay.status')).some(
+          (payload) => (payload as { nodeId?: string } | undefined)?.nodeId === 'im_delta',
+        ),
+      ).toBe(true)
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'offers pairing from the empty relay section of a zero-peer node',
+  async () => {
+    const { browser, page } = await openPanel(fixtureScript({ peers: [], messages: [] }))
+    try {
+      const relayNav = page.getByRole('button', { name: 'governance.relay' })
+      await relayNav.waitFor()
+      await relayNav.click()
+
+      const empty = page.getByText('route.empty', { exact: true })
+      await poll(() => empty.count()).toBe(1)
+      await page.getByRole('button', { name: 'route.goPairing' }).click()
+
+      const importBox = page.locator('textarea[data-pairing-import]')
+      await importBox.waitFor()
+      await poll(() => importBox.evaluate((node) => node === document.activeElement)).toBe(true)
+      await poll(() => page.getByText('peers.empty', { exact: true }).count()).toBe(1)
+      expect(
+        await page
+          .getByRole('button', { name: 'governance.identity' })
+          .getAttribute('aria-current'),
+      ).toBe('page')
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'summarizes outbox backlog and confirms its retry and cleanup operations',
+  async () => {
+    const outbox = {
+      totals: { dmQueued: 5, dmFailed: 3, roomPending: 2, relayQueued: 4 },
+      byPeer: [
+        {
+          nodeId: 'im_beta',
+          name: 'Beta Node',
+          dmQueued: 5,
+          dmFailed: 3,
+          roomPending: 2,
+          relayQueued: 4,
+          nextAttemptAt: at(30_000),
+          lastError: 'unreachable',
+        },
+      ],
+    }
+    const { browser, page } = await openPanel(fixtureScript({ outbox }))
+    try {
+      await openGovernance(page)
+      await page.getByRole('button', { name: 'governance.relay' }).click()
+      const retryNow = page.getByRole('button', { name: 'outbox.retryNow' })
+      await retryNow.waitFor()
+
+      const metric = (label: string) =>
+        page.getByText(label, { exact: true }).locator('..').textContent()
+      expect((await metric('outbox.metric.dmQueued')) ?? '').toContain('5')
+      expect((await metric('outbox.metric.dmFailed')) ?? '').toContain('3')
+      expect((await metric('outbox.metric.roomPending')) ?? '').toContain('2')
+      expect((await metric('outbox.metric.relayQueued')) ?? '').toContain('4')
+      await expectText(page.getByRole('listitem').filter({ hasText: 'im_beta' }), 'outbox.peer')
+
+      await retryNow.click()
+      await poll(async () => (await payloadsOf(page, 'outbox.flush')).length).toBe(1)
+      expect(await payloadsOf(page, 'outbox.flush')).toContainEqual({})
+
+      await page.getByRole('button', { name: 'outbox.dropFailed' }).click()
+      const dialog = page.getByRole('dialog', { name: 'outbox.dropTitle' })
+      await dialog.waitFor()
+      await dialog.getByRole('button', { name: 'outbox.dropConfirm' }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      await poll(async () => (await payloadsOf(page, 'outbox.dropFailed')).length).toBe(1)
+      expect(await payloadsOf(page, 'outbox.dropFailed')).toContainEqual({})
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
