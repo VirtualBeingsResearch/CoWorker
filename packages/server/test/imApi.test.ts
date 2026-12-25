@@ -445,7 +445,99 @@ describe('authenticated IM server API', () => {
       expect(goodNet.status).toBe(200)
       expect(await goodNet.json()).toMatchObject({
         public_endpoint: 'https://im.example.test/a2a',
+        effective_endpoint: 'https://im.example.test/a2a',
+        endpoint_source: 'manual',
         scope: 'direct_https',
+      })
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('automatically derives the IM endpoint from an active Cloudflare Tunnel when unset', async () => {
+    const harness = await createHarness({ adminToken: 'adm-tok' })
+    let publicEndpoint: string | null = null
+    let tunnelUrl = 'https://demo-node.trycloudflare.com'
+    const resolvedPublic = () =>
+      publicEndpoint ?? (tunnelUrl ? `${tunnelUrl.replace(/\/+$/u, '')}/a2a` : null)
+    const im = {
+      identity: { node_id: 'im_tunnel123456' },
+      diagnose: vi.fn(async () => {
+        const eff = resolvedPublic()
+        return {
+          node: {
+            node_id: 'im_tunnel123456',
+            name: 'TunnelNode',
+            reachability: 'direct',
+            endpoints: [...(eff ? [eff] : []), 'http://127.0.0.1:8000'],
+            scope: eff ? 'direct_https' : 'loopback_only',
+            capabilities: { participant: true, relay: true, host: true },
+          },
+          peers: [],
+          issues: [],
+        }
+      }),
+      pairingCode: vi.fn(async () => `im-id:v1:${resolvedPublic() ?? 'local'}`),
+      card: vi.fn(async () => ({
+        name: 'TunnelNode',
+        url: resolvedPublic() ?? 'http://127.0.0.1:8000',
+      })),
+    } as unknown as NonNullable<ServerAppOptions['im']>
+    const app = mountApp(harness, {
+      im,
+      getTunnelUrl: () => tunnelUrl,
+      getImPublicEndpoint: () => publicEndpoint,
+      setImPublicEndpoint: (next) => {
+        publicEndpoint = next
+      },
+      detectEndpointCandidates: async () => [],
+    })
+    try {
+      const autoNet = await app.request('/api/admin/im/network', { headers: ADMIN })
+      expect(autoNet.status).toBe(200)
+      expect(await autoNet.json()).toMatchObject({
+        public_endpoint: null,
+        effective_endpoint: 'https://demo-node.trycloudflare.com/a2a',
+        endpoint_source: 'tunnel',
+        tunnel_mode: 'quick',
+        scope: 'direct_https',
+        candidates: [],
+      })
+
+      const overridden = await app.request('/api/admin/im/network', {
+        method: 'PATCH',
+        headers: { ...ADMIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ public_endpoint: 'https://custom.example.test' }),
+      })
+      expect(overridden.status).toBe(200)
+      expect(await overridden.json()).toMatchObject({
+        public_endpoint: 'https://custom.example.test/a2a',
+        effective_endpoint: 'https://custom.example.test/a2a',
+        endpoint_source: 'manual',
+        candidates: [{ kind: 'tunnel', url: 'https://demo-node.trycloudflare.com/a2a' }],
+      })
+
+      const restored = await app.request('/api/admin/im/network', {
+        method: 'PATCH',
+        headers: { ...ADMIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ public_endpoint: null }),
+      })
+      expect(restored.status).toBe(200)
+      expect(await restored.json()).toMatchObject({
+        public_endpoint: null,
+        effective_endpoint: 'https://demo-node.trycloudflare.com/a2a',
+        endpoint_source: 'tunnel',
+        candidates: [],
+      })
+
+      tunnelUrl = ''
+      const stopped = await app.request('/api/admin/im/network', { headers: ADMIN })
+      expect(stopped.status).toBe(200)
+      expect(await stopped.json()).toMatchObject({
+        public_endpoint: null,
+        effective_endpoint: null,
+        endpoint_source: 'none',
+        scope: 'loopback_only',
       })
     } finally {
       await harness.close()

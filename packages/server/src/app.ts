@@ -1680,29 +1680,65 @@ export function createApp(options: ServerAppOptions): Hono {
     if (!options.im) return imUnavailable(c)
     return c.json(await options.im.diagnose(imDiagnoseContext()))
   })
+  const normalizeImA2aEndpoint = (raw: string | null | undefined): string | null => {
+    const trimmed = raw?.trim()
+    if (!trimmed || !trimmed.toLowerCase().startsWith('https://')) return null
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.username || parsed.password) return null
+      const base = parsed.pathname.replace(/\/+$/u, '')
+      parsed.pathname = base.endsWith('/a2a') ? base : `${base}/a2a`
+      return parsed.href
+    } catch {
+      return null
+    }
+  }
+  const inferTunnelMode = (tunnelUrl: string | null): 'named' | 'quick' | null => {
+    if (!tunnelUrl) return null
+    const snapMode = options.tunnelManager?.snapshot()?.['mode']
+    if (snapMode === 'quick' || snapMode === 'named') return snapMode
+    try {
+      return new URL(tunnelUrl).hostname.toLowerCase().endsWith('.trycloudflare.com')
+        ? 'quick'
+        : 'named'
+    } catch {
+      return 'named'
+    }
+  }
   const buildImNetworkView = async () => {
     const ctx = imDiagnoseContext()
     const diagnosis = await options.im!.diagnose(ctx)
+    const manualEndpoint = options.getImPublicEndpoint?.() ?? null
+    const autoTunnelEndpoint = normalizeImA2aEndpoint(ctx.tunnelUrl)
+    const effectiveEndpoint = manualEndpoint ?? autoTunnelEndpoint ?? null
+    const endpointSource: 'manual' | 'tunnel' | 'none' = manualEndpoint
+      ? 'manual'
+      : autoTunnelEndpoint
+        ? 'tunnel'
+        : 'none'
     const detect = options.detectEndpointCandidates ?? detectTailscaleHttpsCandidates
-    const tailscaleCandidates = await detect()
+    const tailscaleCandidates = (await detect()).filter((c) => c.url !== effectiveEndpoint)
     const candidates = [
-      ...(ctx.tunnelUrl
+      ...(autoTunnelEndpoint && manualEndpoint && manualEndpoint !== autoTunnelEndpoint
         ? [
             {
               kind: 'tunnel' as const,
               label: 'Cloudflare Tunnel',
-              url: `${ctx.tunnelUrl.replace(/\/+$/u, '')}/a2a`,
+              url: autoTunnelEndpoint,
             },
           ]
         : []),
       ...tailscaleCandidates,
     ]
     return {
-      public_endpoint: options.getImPublicEndpoint?.() ?? null,
+      public_endpoint: manualEndpoint,
+      effective_endpoint: effectiveEndpoint,
+      endpoint_source: endpointSource,
       endpoints: diagnosis.node.endpoints,
       scope: diagnosis.node.scope,
       reachability: diagnosis.node.reachability,
       tunnel_url: ctx.tunnelUrl,
+      tunnel_mode: inferTunnelMode(ctx.tunnelUrl),
       relay_connected: ctx.relayConnected,
       relay_url: ctx.relayUrl,
       candidates,

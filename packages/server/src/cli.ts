@@ -1600,14 +1600,40 @@ export async function createRuntimeFromConfig(
     recordPath: path.join(config.dataDir, 'tunnel_child.json'),
   })
 
+  const normalizeImA2aEndpoint = (raw: string | null | undefined): string | null => {
+    const trimmed = raw?.trim()
+    if (!trimmed || !trimmed.toLowerCase().startsWith('https://')) return null
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.username || parsed.password) return null
+      const base = parsed.pathname.replace(/\/+$/u, '')
+      parsed.pathname = base.endsWith('/a2a') ? base : `${base}/a2a`
+      return parsed.href
+    } catch {
+      return null
+    }
+  }
+
+  const activeTunnelUrl = (): string => {
+    if (tunnelManager.url) return tunnelManager.url
+    if (
+      tunnelManager.phase === 'starting' &&
+      config.tunnel.mode === 'named' &&
+      config.tunnel.publicUrl
+    ) {
+      return config.tunnel.publicUrl
+    }
+    return ''
+  }
+
   const effIm = asRec(overrides['im'])
   let imPublicEndpoint: string | null =
     typeof effIm['public_endpoint'] === 'string' && effIm['public_endpoint'].trim()
-      ? effIm['public_endpoint'].trim()
+      ? (normalizeImA2aEndpoint(effIm['public_endpoint']) ?? effIm['public_endpoint'].trim())
       : null
   const getImPublicEndpoint = () => imPublicEndpoint
   const setImPublicEndpoint = (next: string | null) => {
-    imPublicEndpoint = next?.trim() ? next.trim() : null
+    imPublicEndpoint = next?.trim() ? (normalizeImA2aEndpoint(next) ?? next.trim()) : null
     const overrides = loadAdminOverrides(config.admin.configFile)
     const nextIm = { ...asRec(overrides['im']) }
     if (imPublicEndpoint) nextIm['public_endpoint'] = imPublicEndpoint
@@ -1623,11 +1649,8 @@ export async function createRuntimeFromConfig(
     endpoints: () => {
       const host =
         effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
-      return [
-        ...(imPublicEndpoint ? [imPublicEndpoint] : []),
-        ...(tunnelManager.url ? [tunnelManager.url] : []),
-        `http://${host}:${effectivePort}`,
-      ]
+      const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
+      return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
     },
   })
   const imBridge = new ImProtoAttentionBridge({ runtime: im, router: attentionRouter, mailbox })
@@ -1639,7 +1662,7 @@ export async function createRuntimeFromConfig(
             diagnoseContext: () => {
               const snap = relayClientRef.current?.snapshot(false)
               return {
-                tunnelUrl: tunnelManager.url || null,
+                tunnelUrl: activeTunnelUrl() || null,
                 relayConnected: snap?.['status'] === 'connected',
                 relayUrl:
                   typeof snap?.['public_base_url'] === 'string' && snap['public_base_url']
@@ -2114,7 +2137,9 @@ async function main(): Promise<void> {
     }
     if (sub === 'status' || sub === 'doctor') {
       const overrides = loadAdminOverrides(config.admin.configFile)
-      const effApi = asRec(buildEffectiveConfig(config, '').effective['api'])
+      const effectiveCfg = buildEffectiveConfig(config, '').effective
+      const effApi = asRec(effectiveCfg['api'])
+      const effTunnel = asRec(effectiveCfg['tunnel'])
       const effHost =
         (typeof effApi['host'] === 'string' && effApi['host'].trim()) || config.api.host
       const effPort =
@@ -2125,13 +2150,23 @@ async function main(): Promise<void> {
         typeof asRec(overrides['im'])['public_endpoint'] === 'string'
           ? String(asRec(overrides['im'])['public_endpoint']).trim()
           : ''
+      const configuredTunnelUrl =
+        effTunnel['mode'] === 'named' && typeof effTunnel['public_url'] === 'string'
+          ? effTunnel['public_url'].trim().replace(/\/+$/u, '')
+          : ''
+      const autoTunnelEndpoint =
+        !customPublic && configuredTunnelUrl.toLowerCase().startsWith('https://')
+          ? `${configuredTunnelUrl}/a2a`
+          : ''
+      const publicEndpoint = customPublic || autoTunnelEndpoint
       const host = effHost === '0.0.0.0' || effHost === '::' ? '127.0.0.1' : effHost
       const imRuntime = await createImRuntime({
         dataDir: config.dataDir,
-        endpoints: [...(customPublic ? [customPublic] : []), `http://${host}:${effPort}`],
+        endpoints: [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effPort}`],
       })
       try {
         const diagnosis = await imRuntime.diagnose({
+          tunnelUrl: configuredTunnelUrl || null,
           relayConnected: false,
           relayUrl:
             config.relay.url && config.relay.instanceId
@@ -2251,7 +2286,13 @@ async function main(): Promise<void> {
     // The webhook route uses the same guardrails as the runtime's trigger engine.
     triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
-    getTunnelUrl: () => tunnelManager.url,
+    getTunnelUrl: () =>
+      tunnelManager.url ||
+      (tunnelManager.phase === 'starting' &&
+      config.tunnel.mode === 'named' &&
+      config.tunnel.publicUrl
+        ? config.tunnel.publicUrl
+        : ''),
     onWebSearchChange: updateWebSearchConfig,
     onBubbleThinkingChange,
     // Served once by GET /api/bootstrap/reconnect so the console that finished
