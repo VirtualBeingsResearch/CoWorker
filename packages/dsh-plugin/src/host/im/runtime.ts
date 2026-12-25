@@ -1,7 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { dirname } from 'node:path'
+import {
+  inspectPairingCode as inspectRawPairingCode,
+  type PairingCodeInspection,
+} from '@coworker/im-runtime'
 import {
   isImAttachmentManifest,
   RoomDmService,
@@ -34,6 +45,7 @@ import {
   signEnvelope,
   signHopRequest,
   signPairingHopProof,
+  signStreamRequest,
   validPairTokenId,
   validatePeerRelayFrame,
   verifyEnvelope,
@@ -60,6 +72,7 @@ import {
   HumanImStore,
   publicDmAttachments,
   type DmAttachmentRef,
+  type HumanInboundMode,
   type HumanPairInviteMode,
   type HumanPairInviteStatus,
   type HumanPairRequestStatus,
@@ -73,6 +86,14 @@ import {
   type StoredPairRequest,
   type StoredPeer,
 } from './store.js'
+import {
+  directImAck,
+  directImStream,
+  ReverseStreamManager,
+  type ReversePeerTarget,
+  type ReverseStreamHandlers,
+} from './reverseStream.js'
+import { detectTailscaleHttpsCandidates, type HumanEndpointCandidate } from './tailscale.js'
 import { MAX_DM_FILE_BYTES } from '../../wire.js'
 import {
   HumanRelayStore,
@@ -96,6 +117,7 @@ import {
 export type { HumanCredentials } from './identity.js'
 export type {
   DmAttachmentRef,
+  HumanInboundMode,
   HumanPairInviteMode,
   HumanPairInviteStatus,
   HumanPairRequestStatus,
@@ -103,6 +125,8 @@ export type {
   PeerPairingState,
   StoredPeer,
 } from './store.js'
+export type { HumanEndpointCandidate } from './tailscale.js'
+export type { PairingCodeInspection } from '@coworker/im-runtime'
 export { RoomError } from './rooms.js'
 export type {
   HumanImRelayRoute,
@@ -115,13 +139,68 @@ export type {
   RoomInvite,
 } from './rooms.js'
 
+export type HumanReachabilityScope = 'loopback_only' | 'direct_https' | 'outbound_only'
+
 export interface HumanImIdentity {
   nodeId: string
   actorId: string
   endpoint: string
   pairingCode: string
+  listenPort?: number
+  publicEndpoint?: string | null
+  inboundMode?: HumanInboundMode
+  scope?: HumanReachabilityScope
+  managedByEnv?: { endpoint: boolean; port: boolean }
   /** Local capability labels for the governance top card. */
   capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
+}
+
+export interface HumanNetworkConfig {
+  mode: HumanInboundMode
+  listenHost: string
+  listenPort: number
+  publicEndpoint: string | null
+  advertisedEndpoint: string
+  scope: HumanReachabilityScope
+  managedByEnv: { endpoint: boolean; port: boolean }
+  candidates: HumanEndpointCandidate[]
+}
+
+export interface HumanSelfProbeResult {
+  ok: boolean
+  endpoint: string
+  checkedAt: string
+  error?: 'invalid_endpoint' | 'unreachable' | 'mismatch' | 'rejected'
+}
+
+export interface HumanNodeDiagnosis {
+  node: {
+    nodeId: string
+    endpoint: string
+    listenPort: number
+    inboundMode: HumanInboundMode
+    scope: HumanReachabilityScope
+    publicEndpoint: string | null
+    managedByEnv: { endpoint: boolean; port: boolean }
+  }
+  peers: Array<{
+    nodeId: string
+    name: string
+    enabled: boolean
+    pairingState?: PeerPairingState
+    endpoint: string
+    transportMode: 'direct' | 'relay' | 'multi_hop'
+    reverseConnected: boolean
+    healthStatus: PeerHealthStatus
+    lastError?: PeerDeliveryErrorCode
+    issues: string[]
+  }>
+  issues: Array<{
+    code: string
+    severity: 'info' | 'warning' | 'error'
+    peerNodeId?: string
+    remediation: string
+  }>
 }
 
 export type PeerHealthStatus = 'disabled' | 'online' | 'degraded' | 'unknown'
@@ -165,6 +244,7 @@ export interface HumanImPeer {
     mode: 'direct' | 'relay' | 'multi_hop'
     relayUrl?: string | null
     relayInvalid?: boolean
+    reverseConnected?: boolean
     nextHopNodeId?: string
     relatedRouteCount?: number
   }
@@ -247,6 +327,7 @@ export interface HumanPairRequest {
   requesterName: string
   requesterPublicKey: string
   requesterEndpoint?: string
+  requesterReachability?: 'direct' | 'outbound_only'
   requesterActors: string[]
   requesterCapabilities: { participant: boolean; relay: boolean; host: boolean }
   requesterRoomDm?: boolean
@@ -280,6 +361,8 @@ export type HumanImErrorCode =
   | 'pair_request_expired'
   | 'pair_queue_full'
   | 'invalid_note'
+  | 'port_unavailable'
+  | 'managed_by_env'
 
 export class HumanImError extends Error {
   constructor(readonly code: HumanImErrorCode) {
@@ -305,6 +388,24 @@ export interface HumanImRuntimeOptions<Key extends string = string> {
     onError?: (code: PeerDeliveryErrorCode) => void,
     onPairStatus?: (status: 'paired' | 'pending' | undefined) => void,
   ) => Promise<SendOutcome>
+  relayStream?: (
+    peerNodeId: string,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+    handlers: ReverseStreamHandlers,
+    fallback: () => Promise<{ status: number }>,
+  ) => Promise<{ status: number }>
+  relayAck?: (
+    peerNodeId: string,
+    body: Buffer,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+    fallback: () => Promise<boolean>,
+  ) => Promise<boolean>
+  hasRelay?: (peerNodeId: string) => Promise<boolean>
+  detectEndpointCandidates?: () => Promise<HumanEndpointCandidate[]>
+  enableReverseStream?: boolean
+  reverseStreamBackoffMs?: number
   now?: () => number
   retryIntervalMs?: number
 }
@@ -358,6 +459,7 @@ function publicPeer(
   localNodeId: string,
   dm?: PeerDmCounts,
   relayQueued = 0,
+  reverseConnected = false,
 ): HumanImPeer {
   const nodeId = peer.identity.node_id
   const nextHop = routes.find(
@@ -387,6 +489,7 @@ function publicPeer(
     ...(peer.updatedAt !== undefined ? { updatedAt: peer.updatedAt } : {}),
     transport: {
       mode: multiHop ? 'multi_hop' : 'direct',
+      ...(reverseConnected ? { reverseConnected: true } : {}),
       ...(multiHop ? { nextHopNodeId: nextHop } : {}),
       relatedRouteCount: routes.filter(
         (route) =>
@@ -396,7 +499,8 @@ function publicPeer(
       ).length,
     },
     health: {
-      status: healthStatus(peer),
+      status:
+        peer.enabled === false ? 'disabled' : reverseConnected ? 'online' : healthStatus(peer),
       ...(peer.lastVerifiedAt !== undefined ? { lastVerifiedAt: peer.lastVerifiedAt } : {}),
       ...(peer.lastError !== undefined ? { lastError: peer.lastError } : {}),
       ...(peer.lastErrorAt !== undefined ? { lastErrorAt: peer.lastErrorAt } : {}),
@@ -442,9 +546,10 @@ function listen(server: Server, port: number): Promise<number> {
 export class HumanImRuntime {
   readonly #identity: ImNodeIdentity
   private view?: HumanImIdentity
-  private readonly server: Server
+  private server: Server
   private readonly rooms: HumanRooms
   private readonly roomDm: RoomDmService
+  private readonly reverseStreams: ReverseStreamManager
   private readonly authenticated = new WeakMap<
     PeerRelayFrame['encrypted']['recipients'][number],
     PeerEnvelope
@@ -453,7 +558,13 @@ export class HumanImRuntime {
   private readonly operations = new Set<Promise<unknown>>()
   private readonly sends = new Set<number>()
   private readonly probes = new Map<string, Promise<PeerProbeResult>>()
+  private readonly selfProbes = new Map<string, { expiresAt: number; matched: boolean }>()
   private readonly pairFailAttempts: number[] = []
+  private listenPort = 0
+  private inboundMode: HumanInboundMode = 'auto'
+  private persistedPublicEndpoint: string | null = null
+  private envPublicEndpoint?: string
+  private envPort?: number
   private roomDmSends = 0
   private relayDrain?: Promise<void>
   private outboxFlushRun?: Promise<void>
@@ -469,6 +580,12 @@ export class HumanImRuntime {
     private readonly now: () => number,
     databasePath: string,
     private readonly relayPost?: HumanImRuntimeOptions['relayPost'],
+    private readonly relayStream?: HumanImRuntimeOptions['relayStream'],
+    private readonly relayAck?: HumanImRuntimeOptions['relayAck'],
+    private readonly hasRelay?: HumanImRuntimeOptions['hasRelay'],
+    private readonly detectCandidatesImpl?: HumanImRuntimeOptions['detectEndpointCandidates'],
+    private readonly enableReverseStream = true,
+    reverseStreamBackoffMs?: number,
   ) {
     this.#identity = identity
     this.rooms = new HumanRooms(
@@ -503,7 +620,45 @@ export class HumanImRuntime {
         )
       },
     })
-    this.server = createServer(
+    this.reverseStreams = new ReverseStreamManager({
+      signal: this.abort.signal,
+      ...(reverseStreamBackoffMs !== undefined ? { baseBackoffMs: reverseStreamBackoffMs } : {}),
+      signStreamHeaders: async (method, routePath, body) => {
+        const timestamp = new Date(this.now()).toISOString()
+        return {
+          'x-im-node-id': this.#identity.node_id,
+          'x-im-timestamp': timestamp,
+          'x-im-signature': await signStreamRequest(
+            method,
+            routePath,
+            body,
+            this.#identity,
+            timestamp,
+          ),
+        }
+      },
+      openStream: (target, headers, signal, handlers) => {
+        const fallback = () => directImStream(target.endpoint, headers, signal, handlers)
+        return this.relayStream
+          ? this.relayStream(target.nodeId, headers, signal, handlers, fallback)
+          : fallback()
+      },
+      sendAck: (target, body, headers, signal) => {
+        const fallback = () => directImAck(target.endpoint, body, headers, signal)
+        return this.relayAck
+          ? this.relayAck(target.nodeId, body, headers, signal, fallback)
+          : fallback()
+      },
+      onFrame: (peerNodeId, rawJson) => this.handleReverseStreamFrame(peerNodeId, rawJson),
+      onStateChange: (peerNodeId, connected) => {
+        if (connected) this.markHealth(peerNodeId, undefined)
+      },
+    })
+    this.server = this.createHttpServer()
+  }
+
+  private createHttpServer(): Server {
+    const server = createServer(
       {
         maxHeaderSize: 8192,
         headersTimeout: 5000,
@@ -512,8 +667,9 @@ export class HumanImRuntime {
       },
       (req, res) => this.handle(req, res),
     )
-    this.server.maxConnections = MAX_REQUESTS * 2
-    this.server.setTimeout(10000, (socket) => socket.destroy())
+    server.maxConnections = MAX_REQUESTS * 2
+    server.setTimeout(10000, (socket) => socket.destroy())
+    return server
   }
 
   static async start<Key extends string>(
@@ -533,6 +689,7 @@ export class HumanImRuntime {
         saved?.node_id,
       )
       store.bindIdentity(identity.node_id)
+      const persisted = store.settings()
       relay = new HumanRelayStore(options.databasePath)
       const name = options.label?.trim().slice(0, 160) || identity.node_id
       runtime = new HumanImRuntime(
@@ -543,20 +700,32 @@ export class HumanImRuntime {
         options.now ?? Date.now,
         options.databasePath,
         options.relayPost,
+        options.relayStream,
+        options.relayAck,
+        options.hasRelay,
+        options.detectEndpointCandidates,
+        options.enableReverseStream ?? true,
+        options.reverseStreamBackoffMs,
       )
       await runtime.rooms.start()
-      const port = await listen(runtime.server, options.port ?? saved?.port ?? 0)
+      const port = await listen(runtime.server, options.port ?? persisted?.port ?? 0)
       if (options.port === undefined) store.retainPort(port)
-      const endpoint = options.publicEndpoint
-        ? directEndpoint(options.publicEndpoint)
-        : `http://${LOOPBACK}:${port}/a2a`
-      if (options.publicEndpoint && !endpoint.startsWith('https://'))
-        throw new TypeError('invalid_endpoint')
-      identity.endpoints = [endpoint]
-      await runtime.refreshIdentity(endpoint)
+      runtime.listenPort = port
+      runtime.envPort = options.port
+      runtime.inboundMode = persisted?.inbound_mode ?? 'auto'
+      runtime.persistedPublicEndpoint = persisted?.public_endpoint ?? null
+      if (options.publicEndpoint) {
+        const normalizedEnv = directEndpoint(options.publicEndpoint)
+        if (!normalizedEnv.startsWith('https://')) throw new TypeError('invalid_endpoint')
+        runtime.envPublicEndpoint = normalizedEnv
+      }
+      const advertised = runtime.computeAdvertisedEndpoint()
+      identity.endpoints = advertised ? [advertised] : []
+      await runtime.refreshIdentity(advertised)
       runtime.retryTimer = setInterval(() => runtime?.retry(), options.retryIntervalMs ?? 1000)
       runtime.retryTimer.unref()
       runtime.retry()
+      void runtime.syncReverseStreams()
       return runtime
     } catch (error) {
       if (runtime) await runtime.close()
@@ -566,6 +735,26 @@ export class HumanImRuntime {
       }
       throw error
     }
+  }
+
+  private effectivePublicEndpoint(): string | null {
+    return this.envPublicEndpoint ?? this.persistedPublicEndpoint
+  }
+
+  private computeReachabilityScope(): HumanReachabilityScope {
+    const publicEp = this.effectivePublicEndpoint()
+    if (this.inboundMode === 'outbound_only' && !this.envPublicEndpoint) {
+      return 'outbound_only'
+    }
+    if (publicEp) return 'direct_https'
+    return 'loopback_only'
+  }
+
+  private computeAdvertisedEndpoint(): string {
+    const scope = this.computeReachabilityScope()
+    if (scope === 'outbound_only') return ''
+    if (scope === 'direct_https') return this.effectivePublicEndpoint()!
+    return `http://${LOOPBACK}:${this.listenPort}/a2a`
   }
 
   listRooms(): HumanRoomView[] {
@@ -683,10 +872,17 @@ export class HumanImRuntime {
   }
 
   private async refreshIdentity(endpoint: string) {
+    const scope = this.computeReachabilityScope()
     const identity = publicImIdentity(this.#identity)
     identity.capabilities.relay = this.relay
       .routes()
       .some((route) => route.originNodeId !== identity.node_id)
+    identity.endpoints = endpoint ? [endpoint] : []
+    if (scope === 'outbound_only') identity.reachability = 'outbound_only'
+    else delete identity.reachability
+    this.#identity.endpoints = identity.endpoints
+    if (scope === 'outbound_only') this.#identity.reachability = 'outbound_only'
+    else delete this.#identity.reachability
     const card = await buildImA2aAgentCard({ identity, name: this.name, url: endpoint })
     card.capabilities?.extensions?.push({ uri: IM_ROOM_DM_EXTENSION_URI, required: false })
     const pairingCode = await encodePairingBundle(card)
@@ -695,12 +891,342 @@ export class HumanImRuntime {
       actorId: HUMAN_ACTOR,
       endpoint,
       pairingCode,
+      listenPort: this.listenPort,
+      publicEndpoint: this.effectivePublicEndpoint(),
+      inboundMode: this.inboundMode,
+      scope,
+      managedByEnv: {
+        endpoint: this.envPublicEndpoint !== undefined,
+        port: this.envPort !== undefined,
+      },
       capabilities: {
         host: identity.capabilities.host,
         roomDm: true,
         relay: identity.capabilities.relay,
       },
     }
+  }
+
+  async getNetworkConfig(
+    options: { detectCandidates?: boolean } = {},
+  ): Promise<HumanNetworkConfig> {
+    this.assertActive()
+    const detect = this.detectCandidatesImpl ?? detectTailscaleHttpsCandidates
+    const candidates = options.detectCandidates === false ? [] : await detect().catch(() => [])
+    return {
+      mode: this.inboundMode,
+      listenHost: LOOPBACK,
+      listenPort: this.listenPort,
+      publicEndpoint: this.effectivePublicEndpoint(),
+      advertisedEndpoint: this.view!.endpoint,
+      scope: this.computeReachabilityScope(),
+      managedByEnv: {
+        endpoint: this.envPublicEndpoint !== undefined,
+        port: this.envPort !== undefined,
+      },
+      candidates,
+    }
+  }
+
+  updateNetworkConfig(patch: {
+    mode?: HumanInboundMode
+    publicEndpoint?: string | null
+    port?: number | null
+  }): Promise<{ config: HumanNetworkConfig; identity: HumanImIdentity }> {
+    this.assertActive()
+    return this.track(this.applyNetworkConfig(patch))
+  }
+
+  private async applyNetworkConfig(patch: {
+    mode?: HumanInboundMode
+    publicEndpoint?: string | null
+    port?: number | null
+  }): Promise<{ config: HumanNetworkConfig; identity: HumanImIdentity }> {
+    if (
+      patch.mode !== undefined &&
+      patch.mode !== 'auto' &&
+      patch.mode !== 'direct_https' &&
+      patch.mode !== 'outbound_only'
+    ) {
+      throw new HumanImError('invalid_request')
+    }
+    if (patch.publicEndpoint !== undefined && this.envPublicEndpoint !== undefined) {
+      throw new HumanImError('managed_by_env')
+    }
+    if (patch.port !== undefined && this.envPort !== undefined) {
+      throw new HumanImError('managed_by_env')
+    }
+
+    let nextPublicEndpoint = this.persistedPublicEndpoint
+    if (patch.publicEndpoint !== undefined) {
+      if (patch.publicEndpoint === null || patch.publicEndpoint.trim() === '') {
+        nextPublicEndpoint = null
+      } else {
+        let normalized: string
+        try {
+          normalized = directEndpoint(patch.publicEndpoint.trim())
+        } catch {
+          throw new HumanImError('invalid_endpoint')
+        }
+        if (!normalized.startsWith('https://')) throw new HumanImError('invalid_endpoint')
+        nextPublicEndpoint = normalized
+      }
+    }
+
+    const nextMode: HumanInboundMode = patch.mode ?? this.inboundMode
+    if (nextMode === 'direct_https' && !(this.envPublicEndpoint ?? nextPublicEndpoint)) {
+      throw new HumanImError('invalid_endpoint')
+    }
+
+    if (patch.port !== undefined && patch.port !== null && patch.port !== this.listenPort) {
+      if (!Number.isInteger(patch.port) || patch.port < 0 || patch.port > 65_535) {
+        throw new HumanImError('invalid_request')
+      }
+      const replacement = this.createHttpServer()
+      let boundPort: number
+      try {
+        boundPort = await listen(replacement, patch.port)
+      } catch {
+        try {
+          replacement.close()
+        } catch {
+          // ignore
+        }
+        throw new HumanImError('port_unavailable')
+      }
+      const previous = this.server
+      this.server = replacement
+      this.listenPort = boundPort
+      this.store.setPort(boundPort)
+      previous.close()
+      previous.closeAllConnections()
+    }
+
+    this.persistedPublicEndpoint = nextPublicEndpoint
+    this.inboundMode = nextMode
+    this.store.setNetworkSettings({
+      publicEndpoint: nextPublicEndpoint,
+      inboundMode: nextMode,
+    })
+    const advertised = this.computeAdvertisedEndpoint()
+    await this.refreshIdentity(advertised)
+    await this.syncReverseStreams()
+    return {
+      config: await this.getNetworkConfig({ detectCandidates: false }),
+      identity: this.identity(),
+    }
+  }
+
+  probeSelfEndpoint(candidateUrl?: string): Promise<HumanSelfProbeResult> {
+    this.assertActive()
+    return this.track(this.runSelfProbe(candidateUrl))
+  }
+
+  private async runSelfProbe(candidateUrl?: string): Promise<HumanSelfProbeResult> {
+    const checkedAt = new Date(this.now()).toISOString()
+    const rawTarget = (candidateUrl ?? this.effectivePublicEndpoint() ?? this.view!.endpoint).trim()
+    let endpoint: string
+    try {
+      endpoint = directEndpoint(rawTarget)
+    } catch {
+      return { ok: false, endpoint: rawTarget, checkedAt, error: 'invalid_endpoint' }
+    }
+    const nonce = randomUUID()
+    const expiresAt = this.now() + 10_000
+    const entry = { expiresAt, matched: false }
+    this.selfProbes.set(nonce, entry)
+    const body = Buffer.from(JSON.stringify({ self_probe: nonce }), 'utf8')
+    const url = new URL(endpoint)
+    const reqFn = url.protocol === 'https:' ? httpsRequest : httpRequest
+    try {
+      const outcome = await new Promise<{ status: number; bytes: Buffer } | { networkError: true }>(
+        (resolve) => {
+          const req = reqFn(
+            url,
+            {
+              method: 'POST',
+              agent: false,
+              signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(5_000)]),
+              ...(url.protocol === 'http:' && url.hostname === 'localhost'
+                ? { hostname: LOOPBACK, setHost: false }
+                : {}),
+              headers: {
+                host: url.host,
+                'content-type': 'application/json',
+                'content-length': String(body.length),
+                'x-im-self-probe': nonce,
+              },
+            },
+            (response) => {
+              void (async () => {
+                try {
+                  const bytes = (await readBody(response, 4096)) ?? Buffer.alloc(0)
+                  resolve({ status: response.statusCode ?? 500, bytes })
+                } catch {
+                  resolve({ networkError: true })
+                }
+              })()
+            },
+          )
+          req.once('error', () => resolve({ networkError: true }))
+          req.end(body)
+        },
+      )
+      const doneAt = new Date(this.now()).toISOString()
+      if ('networkError' in outcome) {
+        return { ok: false, endpoint, checkedAt: doneAt, error: 'unreachable' }
+      }
+      if (outcome.status !== 200) {
+        return {
+          ok: false,
+          endpoint,
+          checkedAt: doneAt,
+          error: outcome.status >= 500 || outcome.status === 408 ? 'unreachable' : 'rejected',
+        }
+      }
+      try {
+        const parsed = JSON.parse(outcome.bytes.toString('utf8')) as {
+          ok?: unknown
+          node_id?: unknown
+          nonce?: unknown
+        }
+        if (
+          entry.matched &&
+          parsed?.ok === true &&
+          parsed.node_id === this.#identity.node_id &&
+          parsed.nonce === nonce
+        ) {
+          return { ok: true, endpoint, checkedAt: doneAt }
+        }
+        return { ok: false, endpoint, checkedAt: doneAt, error: 'mismatch' }
+      } catch {
+        return { ok: false, endpoint, checkedAt: doneAt, error: 'mismatch' }
+      }
+    } finally {
+      this.selfProbes.delete(nonce)
+    }
+  }
+
+  inspectPairingCode(code: string): Promise<PairingCodeInspection> {
+    this.assertActive()
+    return inspectRawPairingCode(code, {
+      localNodeId: this.#identity.node_id,
+      nowMs: this.now(),
+    })
+  }
+
+  async diagnose(): Promise<HumanNodeDiagnosis> {
+    this.assertActive()
+    const scope = this.computeReachabilityScope()
+    const peers = this.peerViews()
+    const issues: HumanNodeDiagnosis['issues'] = []
+    if (scope === 'loopback_only') {
+      issues.push({
+        code: 'local_loopback_only',
+        severity: 'info',
+        remediation:
+          'Local node advertises loopback only (ideal for same-machine pairing). For remote CoWorker peers, connect via outbound-only reverse stream or configure a public HTTPS endpoint in network settings.',
+      })
+    }
+    const peerSummaries: HumanNodeDiagnosis['peers'] = []
+    for (const peer of peers) {
+      const hasRelayGrant = this.hasRelay ? await this.hasRelay(peer.nodeId) : false
+      const transportMode: 'direct' | 'relay' | 'multi_hop' =
+        peer.transport?.mode === 'multi_hop' ? 'multi_hop' : hasRelayGrant ? 'relay' : 'direct'
+      const reverseConnected = this.reverseStreams.isConnected(peer.nodeId)
+      const peerIssues: string[] = []
+      if (peer.enabled === false) {
+        peerIssues.push('peer_disabled')
+      } else if (peer.pairingState === 'pending_outbound') {
+        peerIssues.push('peer_pending_approval')
+        issues.push({
+          code: 'peer_pending_approval',
+          severity: 'info',
+          peerNodeId: peer.nodeId,
+          remediation: 'Waiting for the remote node to approve the friend request.',
+        })
+      } else if (peer.health?.lastError === 'unauthorized') {
+        peerIssues.push('half_paired_401')
+        issues.push({
+          code: 'half_paired_401',
+          severity: 'warning',
+          peerNodeId: peer.nodeId,
+          remediation:
+            'Remote node rejected authentication (401). Import this node’s code on the remote node or re-pair using a one-time invite.',
+        })
+      } else if (peer.health?.lastError === 'relay_error') {
+        peerIssues.push('relay_error')
+        issues.push({
+          code: 'relay_error',
+          severity: 'error',
+          peerNodeId: peer.nodeId,
+          remediation:
+            'Configured infrastructure relay failed. Check the Relay Base URL and token.',
+        })
+      } else if (peer.health?.lastError === 'unreachable' && !reverseConnected) {
+        peerIssues.push('endpoint_unreachable')
+        issues.push({
+          code: 'endpoint_unreachable',
+          severity: 'warning',
+          peerNodeId: peer.nodeId,
+          remediation:
+            'Cannot reach the remote endpoint. Verify network connectivity or configure an infrastructure relay.',
+        })
+      }
+      peerSummaries.push({
+        nodeId: peer.nodeId,
+        name: peer.name,
+        enabled: peer.enabled !== false,
+        ...(peer.pairingState ? { pairingState: peer.pairingState } : {}),
+        endpoint: peer.endpoint,
+        transportMode,
+        reverseConnected,
+        healthStatus: peer.health?.status ?? 'unknown',
+        ...(peer.health?.lastError ? { lastError: peer.health.lastError } : {}),
+        issues: peerIssues,
+      })
+    }
+    return {
+      node: {
+        nodeId: this.#identity.node_id,
+        endpoint: this.view!.endpoint,
+        listenPort: this.listenPort,
+        inboundMode: this.inboundMode,
+        scope,
+        publicEndpoint: this.effectivePublicEndpoint(),
+        managedByEnv: {
+          endpoint: this.envPublicEndpoint !== undefined,
+          port: this.envPort !== undefined,
+        },
+      },
+      peers: peerSummaries,
+      issues,
+    }
+  }
+
+  async syncReverseStreams(): Promise<void> {
+    if (!this.enableReverseStream || this.abort.signal.aborted) return
+    const hasPublicInbound =
+      Boolean(this.effectivePublicEndpoint()) && this.inboundMode !== 'outbound_only'
+    const targets: ReversePeerTarget[] = []
+    for (const peer of this.store.peers()) {
+      if (peer.enabled === false) continue
+      const peerNodeId = peer.identity.node_id
+      const hasRelayGrant = this.hasRelay ? await this.hasRelay(peerNodeId) : false
+      const hasDirectEndpoint = Boolean(peer.endpoint)
+      if (!hasDirectEndpoint && !hasRelayGrant) continue
+      const isRemoteTarget =
+        hasRelayGrant || (hasDirectEndpoint && !isLoopbackDirectEndpoint(peer.endpoint))
+      const shouldStream =
+        this.inboundMode === 'outbound_only' || (!hasPublicInbound && isRemoteTarget)
+      if (!shouldStream) continue
+      targets.push({
+        nodeId: peerNodeId,
+        endpoint: peer.endpoint,
+        pendingOutbound: peer.pairingState === 'pending_outbound',
+      })
+    }
+    this.reverseStreams.sync(targets)
   }
 
   async listRelayRoutes(): Promise<HumanImRelayRoute[]> {
@@ -769,6 +1295,7 @@ export class HumanImRuntime {
           local,
           dm.get(peer.identity.node_id),
           relayQueued.get(peer.identity.node_id) ?? 0,
+          this.reverseStreams.isConnected(peer.identity.node_id),
         ),
       )
   }
@@ -912,15 +1439,21 @@ export class HumanImRuntime {
     return this.store.peer(nodeId)?.identity.public_key === publicKey
   }
 
-  private async localCard(): Promise<A2aAgentCard> {
+  private async localCard(options: { forceOutboundOnly?: boolean } = {}): Promise<A2aAgentCard> {
     const identity = publicImIdentity(this.#identity)
     identity.capabilities.relay = this.relay
       .routes()
       .some((route) => route.originNodeId !== identity.node_id)
+    const outboundOnly =
+      options.forceOutboundOnly === true || this.computeReachabilityScope() === 'outbound_only'
+    const url = outboundOnly ? '' : (this.view?.endpoint ?? identity.endpoints?.[0] ?? '')
+    identity.endpoints = url ? [url] : []
+    if (outboundOnly) identity.reachability = 'outbound_only'
+    else delete identity.reachability
     const card = await buildImA2aAgentCard({
       identity,
       name: this.name,
-      url: this.view?.endpoint ?? identity.endpoints?.[0] ?? '',
+      url,
     })
     card.capabilities?.extensions?.push({ uri: IM_ROOM_DM_EXTENSION_URI, required: false })
     return card
@@ -968,6 +1501,7 @@ export class HumanImRuntime {
       requesterName: req.requesterName,
       requesterPublicKey: req.requesterIdentity.public_key,
       ...(req.requesterEndpoint ? { requesterEndpoint: req.requesterEndpoint } : {}),
+      ...(req.requesterReachability ? { requesterReachability: req.requesterReachability } : {}),
       requesterActors: [...req.requesterActors],
       requesterCapabilities: { ...req.requesterIdentity.capabilities },
       ...(req.requesterRoomDm ? { requesterRoomDm: true } : {}),
@@ -1232,6 +1766,7 @@ export class HumanImRuntime {
     }
     this.assertActive()
     if (this.store.savePeer(peer)) {
+      void this.syncReverseStreams()
       return this.peerViews().find((entry) => entry.nodeId === peer.identity.node_id)!
     }
     throw new HumanImError('invalid_pairing')
@@ -1312,11 +1847,14 @@ export class HumanImRuntime {
     const saved = this.store.peer(nodeId)!
 
     const requestId = randomUUID()
+    const useOutboundOnlyCard =
+      this.computeReachabilityScope() === 'outbound_only' ||
+      (!this.effectivePublicEndpoint() && Boolean(endpoint) && !isLoopbackDirectEndpoint(endpoint))
     const payload: PeerPairRequestPayload = {
       request_id: requestId,
       token_id: decoded.token_id,
       token_secret: decoded.token_secret,
-      requester_card: await this.localCard(),
+      requester_card: await this.localCard({ forceOutboundOnly: useOutboundOnlyCard }),
       ...(note ? { note } : {}),
     }
     const envelope = await signEnvelope(
@@ -1377,6 +1915,7 @@ export class HumanImRuntime {
     if (outcome === 'sent') {
       if (receivedPairStatus === 'paired') {
         this.store.markPeerPaired(nodeId, new Date(this.now()).toISOString())
+        void this.syncReverseStreams()
         return {
           ...this.peerViews().find((entry) => entry.nodeId === nodeId)!,
           pairStatus: 'paired',
@@ -1385,11 +1924,13 @@ export class HumanImRuntime {
       const current = this.store.peer(nodeId)
       if (current && current.pairingState !== 'pending_outbound') {
         this.store.clearOutboundPairAttempt(nodeId)
+        void this.syncReverseStreams()
         return {
           ...this.peerViews().find((entry) => entry.nodeId === nodeId)!,
           pairStatus: 'paired',
         }
       }
+      void this.syncReverseStreams()
       return {
         ...this.peerViews().find((entry) => entry.nodeId === nodeId)!,
         pairStatus: 'pending',
@@ -1398,9 +1939,11 @@ export class HumanImRuntime {
     if (capturedError === 'unauthorized') {
       this.store.clearOutboundPairAttempt(nodeId)
       if (rollbackOnAuthFail) this.store.deletePeer(nodeId, { purgeDmHistory: false })
+      void this.syncReverseStreams()
       throw new HumanImError('invite_rejected')
     }
     if (capturedError) this.markHealth(nodeId, capturedError)
+    void this.syncReverseStreams()
     return {
       ...this.peerViews().find((entry) => entry.nodeId === nodeId)!,
       pairStatus: 'unreachable',
@@ -1532,6 +2075,7 @@ export class HumanImRuntime {
       return next
     })
     if (!updated) throw new HumanImError('unknown_peer')
+    void this.syncReverseStreams()
     if (reenabled) {
       const now = this.now()
       const targets = this.flushDueForPeerOrHop(now, nodeId)
@@ -1575,6 +2119,7 @@ export class HumanImRuntime {
     const removedRoutes = this.relay.removeRoutesForNode(nodeId)
     const droppedRoomOutbox = await this.rooms.dropPeerOutbox(nodeId)
     await this.refreshIdentity(this.view!.endpoint)
+    await this.syncReverseStreams()
     return { removed: true, removedRoutes, droppedRoomOutbox }
   }
 
@@ -1807,6 +2352,18 @@ export class HumanImRuntime {
     if (req.method !== 'POST') return fail(405, res)
     if (!this.view || this.abort.signal.aborted || this.requests >= MAX_REQUESTS)
       return fail(503, res)
+    const selfProbeNonce = req.headers['x-im-self-probe']
+    if (typeof selfProbeNonce === 'string' && selfProbeNonce) {
+      const pending = this.selfProbes.get(selfProbeNonce)
+      if (pending && pending.expiresAt > this.now()) {
+        pending.matched = true
+        req.resume()
+        res
+          .writeHead(200, { 'content-type': 'application/json', connection: 'close' })
+          .end(JSON.stringify({ ok: true, node_id: this.#identity.node_id, nonce: selfProbeNonce }))
+        return
+      }
+    }
     this.requests += 1
     const timeout = setTimeout(() => req.destroy(), 10000)
     void this.track(
@@ -1955,6 +2512,7 @@ export class HumanImRuntime {
         validEndpoint = ''
       }
     }
+    const requesterReachability = requesterIdentity.reachability
     const loopbackWarning =
       Boolean(validEndpoint) && isLoopbackDirectEndpoint(validEndpoint) && !isSocketLoopback(req)
     const nowIso = new Date(now).toISOString()
@@ -1989,6 +2547,7 @@ export class HumanImRuntime {
         requesterIdentity,
         requesterName,
         ...(validEndpoint ? { requesterEndpoint: validEndpoint } : {}),
+        ...(requesterReachability ? { requesterReachability } : {}),
         requesterActors: actors,
         ...(supportsRoomDm ? { requesterRoomDm: true } : {}),
         ...(note ? { note } : {}),
@@ -2045,13 +2604,54 @@ export class HumanImRuntime {
       }))
     )
       return fail(401, res)
+    let frame: PeerRelayFrame
+    try {
+      frame = parseFrame(raw)
+    } catch {
+      return fail(400, res)
+    }
+    const outcome = await this.ingestAuthenticatedFrame(frame, nodeId, peer, now, res)
+    if (this.abort.signal.aborted || res.destroyed) return
+    if (outcome.kind === 'forwarded') return
+    if (outcome.kind === 'fail') return fail(outcome.status, res)
+    this.accept(res, outcome.status)
+  }
+
+  private async handleReverseStreamFrame(
+    peerNodeId: string,
+    rawJson: string,
+  ): Promise<string | null> {
+    if (this.abort.signal.aborted) return null
+    const peer = this.store.peer(peerNodeId)
+    if (!peer || peer.enabled === false) return null
+    let frame: PeerRelayFrame
+    try {
+      frame = validatePeerRelayFrame(JSON.parse(rawJson))
+    } catch {
+      return null
+    }
+    const outcome = await this.ingestAuthenticatedFrame(frame, peerNodeId, peer, this.now())
+    if (outcome.kind === 'accept') return frame.event_id
+    return null
+  }
+
+  private async ingestAuthenticatedFrame(
+    frame: PeerRelayFrame,
+    nodeId: string,
+    peer: StoredPeer,
+    now: number,
+    res?: ServerResponse,
+  ): Promise<
+    | { kind: 'accept'; status: 'delivered' | 'duplicate' }
+    | { kind: 'forwarded' }
+    | { kind: 'fail'; status: number }
+  > {
     let message: HumanImMessage
     let inboundManifests: ImAttachmentManifest[]
     let eventId: string
     try {
-      const frame = parseFrame(raw)
       if (frame.route_trace[0] !== frame.origin_node_id || frame.route_trace.at(-1) !== nodeId)
-        return fail(401, res)
+        return { kind: 'fail', status: 401 }
       const local = this.#identity.node_id
       if (
         frame.route_trace.includes(local) ||
@@ -2059,11 +2659,15 @@ export class HumanImRuntime {
         frame.route_trace.length + frame.hop_limit > HUMAN_MAX_HOPS + 1 ||
         (frame.expires_at !== undefined && frame.expires_at <= now)
       )
-        return fail(422, res)
+        return { kind: 'fail', status: 422 }
       const origin = frame.origin_node_id === nodeId ? peer : this.store.peer(frame.origin_node_id)
       const isEndpoint = frame.target_node_ids.includes(local)
-      if (!origin || origin.enabled === false) return fail(401, res)
-      if (!isEndpoint) return this.forward(frame, nodeId, res, now)
+      if (!origin || origin.enabled === false) return { kind: 'fail', status: 401 }
+      if (!isEndpoint) {
+        if (!res) return { kind: 'fail', status: 422 }
+        this.forward(frame, nodeId, res, now)
+        return { kind: 'forwarded' }
+      }
       eventId = frame.event_id
       const envelope = await decryptEnvelopeForRecipient(frame.encrypted, this.#identity, {
         event_id: eventId,
@@ -2074,7 +2678,7 @@ export class HumanImRuntime {
         envelope.from_node_id !== frame.origin_node_id ||
         !(await verifyEnvelope(envelope, origin.identity, { nowMs: now }))
       )
-        return fail(401, res)
+        return { kind: 'fail', status: 401 }
       if (envelope.type === 'peer.room.dm') {
         if (
           !peer.roomDm ||
@@ -2086,21 +2690,21 @@ export class HumanImRuntime {
           frame.priority !== 'chat' ||
           frame.expires_at === undefined
         )
-          return fail(422, res)
-        if (!this.peersStillEnabled(nodeId)) return fail(401, res)
+          return { kind: 'fail', status: 422 }
+        if (!this.peersStillEnabled(nodeId)) return { kind: 'fail', status: 401 }
         try {
           const inserted = await this.roomDm.receive(nodeId, envelope.payload)
           this.markHealth(nodeId, undefined)
-          this.accept(res, inserted ? 'delivered' : 'duplicate')
+          return { kind: 'accept', status: inserted ? 'delivered' : 'duplicate' }
         } catch (error) {
           if (error instanceof RoomError && error.code === 'upstream_unreachable')
-            return fail(503, res)
-          return fail(422, res)
+            return { kind: 'fail', status: 503 }
+          return { kind: 'fail', status: 422 }
         }
-        return
       }
-      if (frame.route_trace.length > 1 && !this.rooms.acceptsRelay(envelope)) return fail(422, res)
-      if (envelope.type === 'peer.pair.request') return fail(422, res)
+      if (frame.route_trace.length > 1 && !this.rooms.acceptsRelay(envelope))
+        return { kind: 'fail', status: 422 }
+      if (envelope.type === 'peer.pair.request') return { kind: 'fail', status: 422 }
       if (envelope.type === 'peer.pair.result') {
         if (
           nodeId !== envelope.from_node_id ||
@@ -2110,13 +2714,13 @@ export class HumanImRuntime {
           frame.hop_limit !== 0 ||
           frame.room_id
         )
-          return fail(422, res)
-        if (!this.peersStillEnabled(nodeId)) return fail(401, res)
+          return { kind: 'fail', status: 422 }
+        if (!this.peersStillEnabled(nodeId)) return { kind: 'fail', status: 401 }
         const responderIdentity = await extractImA2aPeerExtension(envelope.payload.responder_card)
-        if (!responderIdentity || responderIdentity.node_id !== nodeId) return fail(422, res)
+        if (!responderIdentity || responderIdentity.node_id !== nodeId)
+          return { kind: 'fail', status: 422 }
         this.store.markPeerPaired(nodeId, new Date(now).toISOString())
-        this.accept(res, 'delivered')
-        return
+        return { kind: 'accept', status: 'delivered' }
       }
       if (envelope.type === 'peer.room.ping') {
         if (
@@ -2127,34 +2731,35 @@ export class HumanImRuntime {
           frame.encrypted.recipients.length !== 1 ||
           frame.expires_at === undefined
         )
-          return fail(422, res)
-        if (!this.peersStillEnabled(nodeId, frame.origin_node_id)) return fail(401, res)
+          return { kind: 'fail', status: 422 }
+        if (!this.peersStillEnabled(nodeId, frame.origin_node_id))
+          return { kind: 'fail', status: 401 }
         this.markHealth(nodeId, undefined)
         if (frame.origin_node_id !== nodeId) this.markHealth(frame.origin_node_id, undefined)
-        this.accept(res, 'delivered')
-        return
+        return { kind: 'accept', status: 'delivered' }
       }
       if (envelope.type !== 'peer.dm') {
         const recipient = frame.encrypted.recipients.find(
           (entry) => entry.node_id === this.#identity.node_id,
         )
-        if (!recipient) return fail(422, res)
+        if (!recipient) return { kind: 'fail', status: 422 }
         // In-flight frames must not land after the sender was disabled or unbound.
-        if (!this.peersStillEnabled(nodeId, frame.origin_node_id)) return fail(401, res)
+        if (!this.peersStillEnabled(nodeId, frame.origin_node_id))
+          return { kind: 'fail', status: 401 }
         this.authenticated.set(recipient, envelope)
         const result = await this.rooms.node.receiveFrame(frame)
-        if (result.status !== 'delivered' && result.status !== 'duplicate') return fail(422, res)
+        if (result.status !== 'delivered' && result.status !== 'duplicate')
+          return { kind: 'fail', status: 422 }
         this.markHealth(nodeId, undefined)
         if (frame.origin_node_id !== nodeId) this.markHealth(frame.origin_node_id, undefined)
-        this.accept(res, result.status)
-        return
+        return { kind: 'accept', status: result.status }
       }
       if (frame.target_node_ids.length !== 1 || frame.priority !== 'chat' || frame.room_id)
-        return fail(422, res)
+        return { kind: 'fail', status: 422 }
       const payload = envelope.payload as PeerDmPayload
       const rawAttachments = payload.attachments ?? []
       if (!Array.isArray(rawAttachments) || rawAttachments.length > MAX_DM_ATTACHMENTS)
-        return fail(422, res)
+        return { kind: 'fail', status: 422 }
       const dmManifests: ImAttachmentManifest[] = []
       for (const item of rawAttachments) {
         if (
@@ -2163,7 +2768,7 @@ export class HumanImRuntime {
           item.source_node_id !== frame.origin_node_id ||
           item.target_node_id !== local
         )
-          return fail(422, res)
+          return { kind: 'fail', status: 422 }
         dmManifests.push(item)
       }
       if (
@@ -2173,7 +2778,7 @@ export class HumanImRuntime {
         !origin.actors.includes(payload.from_actor) ||
         (dmManifests.length ? !validOptionalText(payload.content) : !validText(payload.content))
       )
-        return fail(422, res)
+        return { kind: 'fail', status: 422 }
       const attachments = publicDmAttachments(dmManifests)
       message = {
         id: payload.dm_id,
@@ -2187,16 +2792,16 @@ export class HumanImRuntime {
       }
       inboundManifests = dmManifests
     } catch {
-      return fail(400, res)
+      return { kind: 'fail', status: 400 }
     }
-    if (this.abort.signal.aborted || res.destroyed) return
+    if (this.abort.signal.aborted || res?.destroyed) return { kind: 'fail', status: 503 }
     // A disable or unbind that raced the async read/verify/decrypt must win.
-    if (!this.peersStillEnabled(nodeId, message.peerNodeId)) return fail(401, res)
+    if (!this.peersStillEnabled(nodeId, message.peerNodeId)) return { kind: 'fail', status: 401 }
     for (const manifest of inboundManifests) this.rooms.registerDmAttachment(manifest)
     const inserted = this.store.receive(message, eventId, inboundManifests)
     this.markHealth(nodeId, undefined)
     if (message.peerNodeId !== nodeId) this.markHealth(message.peerNodeId, undefined)
-    this.accept(res, inserted ? 'delivered' : 'duplicate')
+    return { kind: 'accept', status: inserted ? 'delivered' : 'duplicate' }
   }
 
   /** Re-read every node a frame depends on after async work, before it is persisted. */
@@ -2491,7 +3096,8 @@ export class HumanImRuntime {
     const closed = new Promise<void>((resolve) => this.server.close(() => resolve()))
     this.server.closeAllConnections()
     const closingRooms = this.rooms.stopTransfers()
-    await Promise.all([closed, closingRooms, Promise.allSettled(this.operations)])
+    const closingStreams = this.reverseStreams.close()
+    await Promise.all([closed, closingRooms, closingStreams, Promise.allSettled(this.operations)])
     await this.rooms.close()
     this.relay.close()
     this.store.close()

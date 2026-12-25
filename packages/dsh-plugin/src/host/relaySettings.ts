@@ -2,7 +2,8 @@ import { isRelaySafeToken } from '@coworker/im-runtime/relay/crypto'
 import type { HumanCredentials } from './im/identity.js'
 import type { PeerDeliveryErrorCode } from './im/store.js'
 import { frameErrorCode, frameOutcome, framePairStatus, type SendOutcome } from './im/transport.js'
-import { parseRelayEndpoint, relayImPost } from './relay.js'
+import type { ReverseStreamHandlers } from './im/reverseStream.js'
+import { parseRelayEndpoint, relayImPost, relayImStream } from './relay.js'
 
 type Credential = Awaited<ReturnType<HumanCredentials['modifyRecord']>>
 
@@ -97,6 +98,54 @@ export class RelaySettings {
       // Once configured, never downgrade to a different carrier on relay failure.
       onError?.('relay_error')
       return 'retry'
+    }
+  }
+
+  hasGrant = async (nodeId: string): Promise<boolean> => {
+    try {
+      return (await this.read(nodeId)) !== undefined
+    } catch {
+      return true
+    }
+  }
+
+  stream = async (
+    nodeId: string,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+    handlers: ReverseStreamHandlers,
+    fallback: () => Promise<{ status: number }>,
+  ): Promise<{ status: number }> => {
+    try {
+      const record = await this.read(nodeId)
+      if (!record) return await fallback()
+      return await relayImStream(record.endpoint, record.token, headers, signal, handlers)
+    } catch {
+      return { status: 0 }
+    }
+  }
+
+  ack = async (
+    nodeId: string,
+    body: Buffer,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+    fallback: () => Promise<boolean>,
+  ): Promise<boolean> => {
+    try {
+      const record = await this.read(nodeId)
+      if (!record) return await fallback()
+      const response = await relayImPost(
+        record.endpoint,
+        record.token,
+        body,
+        headers,
+        signal,
+        '/a2a/ack',
+      )
+      return response.status >= 200 && response.status < 300
+    } catch {
+      return false
     }
   }
 }

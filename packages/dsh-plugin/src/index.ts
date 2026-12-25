@@ -67,6 +67,9 @@ export function apply(ctx: PluginContext): void {
         credentialKey,
         databasePath,
         relayPost: relay.post,
+        relayStream: relay.stream,
+        relayAck: relay.ack,
+        hasRelay: relay.hasGrant,
         ...(publicEndpoint ? { publicEndpoint } : {}),
         ...(port === undefined ? {} : { port }),
       })
@@ -256,6 +259,59 @@ export function apply(ctx: PluginContext): void {
           }
           return await (await open()).setRelayRoute({ originNodeId, targetNodeId, nextHopNodeId })
         }
+        if (method === 'network.get') {
+          const detectCandidates = fields.detectCandidates !== false
+          return await (await open()).getNetworkConfig({ detectCandidates })
+        }
+        if (method === 'network.update') {
+          const { mode, publicEndpoint, port } = fields
+          if (
+            mode !== undefined &&
+            mode !== 'auto' &&
+            mode !== 'direct_https' &&
+            mode !== 'outbound_only'
+          ) {
+            throw new ExtensionRpcError('invalid_request')
+          }
+          if (
+            publicEndpoint !== undefined &&
+            publicEndpoint !== null &&
+            (typeof publicEndpoint !== 'string' || publicEndpoint.length > 2048)
+          ) {
+            throw new ExtensionRpcError('invalid_endpoint')
+          }
+          if (
+            port !== undefined &&
+            port !== null &&
+            (typeof port !== 'number' || !Number.isInteger(port) || port < 0 || port > 65_535)
+          ) {
+            throw new ExtensionRpcError('invalid_request')
+          }
+          return await (
+            await open()
+          ).updateNetworkConfig({
+            ...(mode !== undefined ? { mode } : {}),
+            ...(publicEndpoint !== undefined ? { publicEndpoint } : {}),
+            ...(port !== undefined ? { port } : {}),
+          })
+        }
+        if (method === 'network.probeSelf') {
+          const { endpoint } = fields
+          if (endpoint !== undefined && (typeof endpoint !== 'string' || endpoint.length > 2048)) {
+            throw new ExtensionRpcError('invalid_endpoint')
+          }
+          return await (await open()).probeSelfEndpoint(endpoint)
+        }
+        if (method === 'pairing.inspect') {
+          const { code } = fields
+          if (typeof code !== 'string' || code.length > 32_768) {
+            throw new ExtensionRpcError('invalid_pairing')
+          }
+          return await (await open()).inspectPairingCode(code)
+        }
+        if (method === 'network.diagnose') {
+          return await (await open()).diagnose()
+        }
         if (['relay.status', 'relay.save', 'relay.remove'].includes(method)) {
           const { nodeId } = fields
           if (
@@ -263,8 +319,16 @@ export function apply(ctx: PluginContext): void {
             !(await open()).listPeers().some((peer) => peer.nodeId === nodeId)
           )
             throw new ExtensionRpcError('unknown_peer')
-          if (method === 'relay.save') return await relay.save(nodeId, fields.url, fields.token)
-          if (method === 'relay.remove') return await relay.remove(nodeId)
+          if (method === 'relay.save') {
+            const saved = await relay.save(nodeId, fields.url, fields.token)
+            await (await open()).syncReverseStreams()
+            return saved
+          }
+          if (method === 'relay.remove') {
+            const removed = await relay.remove(nodeId)
+            await (await open()).syncReverseStreams()
+            return removed
+          }
           return await relay.status(nodeId)
         }
         throw new ExtensionRpcError('invalid_request')

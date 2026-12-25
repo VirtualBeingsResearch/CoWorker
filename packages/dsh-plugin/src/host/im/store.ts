@@ -41,6 +41,7 @@ export interface StoredPeer {
   lastErrorAt?: string
 }
 
+export type HumanInboundMode = 'auto' | 'direct_https' | 'outbound_only'
 export type HumanPairInviteMode = 'confirm' | 'auto_accept'
 export type HumanPairInviteStatus = 'active' | 'claimed' | 'consumed' | 'revoked' | 'expired'
 export type HumanPairRequestStatus = 'pending' | 'accepted' | 'declined' | 'expired'
@@ -66,6 +67,7 @@ export interface StoredPairRequest {
   requesterIdentity: ImNodeIdentityPublic
   requesterName: string
   requesterEndpoint?: string
+  requesterReachability?: 'direct' | 'outbound_only'
   requesterActors: string[]
   requesterRoomDm?: true
   note?: string
@@ -231,6 +233,15 @@ export class HumanImStore {
       if (!dmColumns.some((column) => column.name === 'attachments_json')) {
         db.exec('ALTER TABLE human_dm ADD COLUMN attachments_json TEXT')
       }
+      const identityColumns = db.prepare('PRAGMA table_info(human_identity)').all() as Array<{
+        name?: string
+      }>
+      if (!identityColumns.some((column) => column.name === 'public_endpoint')) {
+        db.exec('ALTER TABLE human_identity ADD COLUMN public_endpoint TEXT')
+      }
+      if (!identityColumns.some((column) => column.name === 'inbound_mode')) {
+        db.exec("ALTER TABLE human_identity ADD COLUMN inbound_mode TEXT NOT NULL DEFAULT 'auto'")
+      }
     } catch (error) {
       db.close()
       throw error
@@ -238,9 +249,37 @@ export class HumanImStore {
     this.db = db
   }
 
-  settings(): { node_id: string; port: number | null } | undefined {
-    return this.db.prepare('SELECT node_id, port FROM human_identity WHERE slot = 1').get() as
-      { node_id: string; port: number | null } | undefined
+  settings():
+    | {
+        node_id: string
+        port: number | null
+        public_endpoint: string | null
+        inbound_mode: HumanInboundMode
+      }
+    | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT node_id, port, public_endpoint, inbound_mode FROM human_identity WHERE slot = 1',
+      )
+      .get() as
+      | {
+          node_id: string
+          port: number | null
+          public_endpoint?: string | null
+          inbound_mode?: string | null
+        }
+      | undefined
+    if (!row) return undefined
+    const mode =
+      row.inbound_mode === 'direct_https' || row.inbound_mode === 'outbound_only'
+        ? row.inbound_mode
+        : 'auto'
+    return {
+      node_id: row.node_id,
+      port: row.port,
+      public_endpoint: row.public_endpoint ?? null,
+      inbound_mode: mode,
+    }
   }
 
   bindIdentity(nodeId: string): void {
@@ -253,6 +292,26 @@ export class HumanImStore {
   retainPort(port: number): void {
     this.db.prepare('UPDATE human_identity SET port = ? WHERE slot = 1 AND port IS NULL').run(port)
     if (this.settings()?.port !== port) throw new Error('human_im_port_changed')
+  }
+
+  setPort(port: number): void {
+    this.db.prepare('UPDATE human_identity SET port = ? WHERE slot = 1').run(port)
+  }
+
+  setNetworkSettings(patch: {
+    publicEndpoint?: string | null
+    inboundMode?: HumanInboundMode
+  }): void {
+    if (patch.publicEndpoint !== undefined) {
+      this.db
+        .prepare('UPDATE human_identity SET public_endpoint = ? WHERE slot = 1')
+        .run(patch.publicEndpoint)
+    }
+    if (patch.inboundMode !== undefined) {
+      this.db
+        .prepare('UPDATE human_identity SET inbound_mode = ? WHERE slot = 1')
+        .run(patch.inboundMode)
+    }
   }
 
   peers(): StoredPeer[] {

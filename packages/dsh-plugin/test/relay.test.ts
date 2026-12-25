@@ -32,7 +32,7 @@ import {
   verifyRelayText,
 } from '../../core/src/relay/crypto.js'
 import { HumanImRuntime } from '../src/host/im/runtime.js'
-import { parseRelayEndpoint, relayImPost } from '../src/host/relay.js'
+import { parseRelayEndpoint, relayImPost, relayImStream } from '../src/host/relay.js'
 import { RelaySettings, type RelayCredentials } from '../src/host/relaySettings.js'
 import { okValue, relayCredentialKey, startPlugin } from './pluginHarness.js'
 
@@ -733,5 +733,77 @@ it('probes relay-configured peers with relay transportMode and reports relay_err
     })
   } finally {
     await plugin.dispose()
+  }
+})
+
+it('streams SSE frames from GET /a2a/stream through Relay TLS 1.3 and posts /a2a/ack', async () => {
+  const receivedAcks: string[][] = []
+  const relay = await startRelay(async (request) => {
+    const pathname = new URL(request.url).pathname
+    if (pathname === '/a2a/stream' && request.method === 'GET') {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode('event: ready\ndata: {"node_id":"im_server123456"}\n\n'),
+          )
+          controller.enqueue(
+            encoder.encode(
+              'event: frame\nid: evt_relay_sse_1\ndata: {"type":"peer.relay","event_id":"evt_relay_sse_1"}\n\n',
+            ),
+          )
+          controller.close()
+        },
+      })
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      })
+    }
+    if (pathname === '/a2a/ack' && request.method === 'POST') {
+      const parsed = (await request.json()) as { event_ids: string[] }
+      receivedAcks.push(parsed.event_ids)
+      return new Response(JSON.stringify({ ok: true, acked: parsed.event_ids }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    return new Response('not found', { status: 404 })
+  })
+  try {
+    const endpoint = parseRelayEndpoint(relay.url)
+    const frames: string[] = []
+    let readyCount = 0
+    const abort = new AbortController()
+    const streamRes = await relayImStream(
+      endpoint,
+      relay.communicationToken,
+      { 'x-im-node-id': nodeId },
+      abort.signal,
+      {
+        onReady: () => {
+          readyCount += 1
+        },
+        onFrame: (raw) => {
+          frames.push(raw)
+        },
+      },
+    )
+    expect(streamRes.status).toBe(200)
+    expect(readyCount).toBe(1)
+    expect(frames).toEqual(['{"type":"peer.relay","event_id":"evt_relay_sse_1"}'])
+
+    const ackRes = await relayImPost(
+      endpoint,
+      relay.communicationToken,
+      Buffer.from(JSON.stringify({ event_ids: ['evt_relay_sse_1'] }), 'utf8'),
+      { 'x-im-node-id': nodeId },
+      abort.signal,
+      '/a2a/ack',
+    )
+    expect(ackRes.status).toBe(200)
+    expect(receivedAcks).toEqual([['evt_relay_sse_1']])
+  } finally {
+    await relay.close()
   }
 })

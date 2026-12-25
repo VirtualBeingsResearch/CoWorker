@@ -16,6 +16,7 @@ import {
   RelayFrameType,
   type RelayFrame,
 } from '@coworker/im-runtime/relay/protocol'
+import { SseParser, type ReverseStreamHandlers } from './im/reverseStream.js'
 
 const ACK_LIMIT = 2048
 const CHUNK_SIZE = 64 * 1024
@@ -150,6 +151,7 @@ export async function relayImPost(
   body: Buffer,
   headers: Record<string, string>,
   signal: AbortSignal,
+  targetPath = '/a2a',
 ): Promise<{ status: number; bytes: Buffer }> {
   if (!isRelaySafeToken(token)) throw new Error('invalid_relay_token')
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)])
@@ -221,8 +223,8 @@ export async function relayImPost(
         throw new Error('relay_client_proof_rejected')
       const request = {
         method: 'POST',
-        path: '/a2a',
-        target: '/a2a',
+        path: targetPath,
+        target: targetPath,
         headers: Object.entries({
           'content-type': 'application/json',
           'content-length': String(body.length),
@@ -280,6 +282,152 @@ export async function relayImPost(
     }
   } finally {
     deadline.removeEventListener('abort', abort)
+    abort()
+  }
+}
+
+/** Long-lived SSE reverse stream over mutually authenticated TLS 1.3 through Infra Relay. */
+export async function relayImStream(
+  endpoint: ReturnType<typeof parseRelayEndpoint>,
+  token: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  handlers: ReverseStreamHandlers,
+): Promise<{ status: number }> {
+  if (!isRelaySafeToken(token)) throw new Error('invalid_relay_token')
+  if (signal.aborted) return { status: 0 }
+  const { instanceId, socketUrl } = endpoint
+  const handshakeDeadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)])
+  const ws = new WebSocket(socketUrl, {
+    handshakeTimeout: 8_000,
+    maxPayload: 256 * 1024,
+    perMessageDeflate: false,
+    followRedirects: false,
+  })
+  ws.on('error', () => undefined)
+  let socket: TLSSocket | undefined
+  let stream: ReturnType<typeof createWebSocketStream> | undefined
+  const abort = () => {
+    socket?.destroy()
+    stream?.destroy()
+    ws.terminate()
+  }
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    const sessionId = await openOuter(ws, instanceId, token, handshakeDeadline)
+    stream = createWebSocketStream(ws, { highWaterMark: 256 * 1024 })
+    stream.on('error', () => socket?.destroy())
+    socket = connect({
+      socket: stream,
+      servername: 'coworker-relay-inner.invalid',
+      minVersion: 'TLSv1.3',
+      maxVersion: 'TLSv1.3',
+      rejectUnauthorized: false,
+    })
+    socket.on('error', () => undefined)
+    await once(socket, 'secureConnect', { signal: handshakeDeadline })
+    checkPin(socket, deriveRelayServerCertificate(token, instanceId).publicKeyPin)
+    const frames = readFrames(socket)
+    try {
+      const challenge = await frames.next()
+      if (
+        challenge.done ||
+        challenge.value.streamId !== 0 ||
+        challenge.value.kind !== RelayFrameType.CLIENT_PROOF_CHALLENGE
+      ) {
+        throw new Error('invalid_relay_client_challenge')
+      }
+      const proof = json(challenge.value.payload)
+      if (
+        proof.instance_id !== instanceId ||
+        proof.session_id !== sessionId ||
+        typeof proof.nonce !== 'string' ||
+        !proof.nonce ||
+        proof.nonce.length > 128
+      ) {
+        throw new Error('invalid_relay_client_challenge')
+      }
+      const signature = signRelayText(
+        deriveRelayPrivateKey(token, instanceId, 'inner-client-proof'),
+        relayClientProofPayload(instanceId, sessionId, proof.nonce),
+      )
+      await writeFrame(socket, {
+        kind: RelayFrameType.CLIENT_PROOF,
+        streamId: 0,
+        payload: Buffer.from(JSON.stringify({ signature })),
+      })
+      const ready = await frames.next()
+      if (
+        ready.done ||
+        ready.value.streamId !== 0 ||
+        ready.value.kind !== RelayFrameType.CLIENT_READY
+      ) {
+        throw new Error('relay_client_proof_rejected')
+      }
+      await writeFrame(socket, {
+        kind: RelayFrameType.REQUEST_START,
+        streamId: STREAM_ID,
+        payload: Buffer.from(
+          JSON.stringify({
+            method: 'GET',
+            path: '/a2a/stream',
+            target: '/a2a/stream',
+            headers: Object.entries({
+              accept: 'text/event-stream',
+              'cache-control': 'no-cache',
+              ...headers,
+            }),
+          }),
+        ),
+      })
+      await writeFrame(socket, {
+        kind: RelayFrameType.REQUEST_END,
+        streamId: STREAM_ID,
+        payload: Buffer.alloc(0),
+      })
+
+      let status: number | undefined
+      let chain = Promise.resolve()
+      const parser = new SseParser((msg) => {
+        if (msg.event === 'frame' && msg.data) {
+          chain = chain.then(() => handlers.onFrame(msg.data)).catch(() => undefined)
+        }
+      })
+
+      for await (const frame of frames) {
+        if (frame.kind === RelayFrameType.PING && frame.streamId === 0) {
+          await writeFrame(socket, {
+            kind: RelayFrameType.PONG,
+            streamId: 0,
+            payload: frame.payload,
+          })
+          continue
+        }
+        if (frame.streamId !== STREAM_ID) throw new Error('invalid_relay_response_id')
+        if (frame.kind === RelayFrameType.RESPONSE_START && status === undefined) {
+          const value = json(frame.payload).status
+          if (typeof value !== 'number' || !Number.isInteger(value) || value < 200 || value > 599) {
+            throw new Error('invalid_relay_status')
+          }
+          status = value
+          if (status === 200) handlers.onReady?.()
+        } else if (status === 200 && frame.kind === RelayFrameType.RESPONSE_BODY) {
+          parser.feed(frame.payload)
+        } else if (status !== undefined && frame.kind === RelayFrameType.RESPONSE_END) {
+          await chain
+          return { status }
+        } else if (frame.kind === RelayFrameType.RESPONSE_ERROR) {
+          await chain
+          return { status: status ?? 502 }
+        }
+      }
+      await chain
+      return { status: status ?? 0 }
+    } finally {
+      await frames.return(undefined)
+    }
+  } finally {
+    signal.removeEventListener('abort', abort)
     abort()
   }
 }
