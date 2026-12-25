@@ -140,6 +140,10 @@ function ticketView(
 
 function entryStatus(entry: InboxEntry): RoomInvite['status'] | undefined {
   if (entry.inviteStatus) return entry.inviteStatus
+  // Only invitation outcomes read like invitation statuses: a rejected room
+  // operation is not a handled invite, so it stays in the notices.
+  const ticket = eventTicket(entry.event)
+  if (!ticket && entry.event.type !== 'room.invite.result') return undefined
   const status = entry.event.details?.status
   if (typeof status !== 'string') return undefined
   return TERMINAL.find((known) => known === status)

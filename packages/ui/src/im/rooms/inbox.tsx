@@ -929,7 +929,9 @@ function HistoryCard({ item, context }: { item: SystemInboxItem; context: CardCo
             <p className={roomClass('cwi-inbox-line')}>
               <bdi className={roomClass('cwi-inbox-name')}>{name}</bdi>
               {view && <span className={roomClass('cwi-inbox-id')}>{shortNodeId(nodeId)}</span>}
-              <span className={roomClass('cwi-inbox-verb')}>{t('rooms.inbox.invitedYou')}</span>
+              {view && (
+                <span className={roomClass('cwi-inbox-verb')}>{t('rooms.inbox.invitedYou')}</span>
+              )}
             </p>
             <p className={roomClass('cwi-inbox-subline')}>
               <Speaker />

@@ -167,6 +167,29 @@ describe('the system inbox model', () => {
     expect(view.items[1]?.eventIds).toEqual(['joined', 'joined-related'])
   })
 
+  it('routes failed room operations to notices, never to invite history', () => {
+    const failedPost: InboxEntry = {
+      event: {
+        id: 'post-failed',
+        type: 'room.result',
+        room_id: 'room-1',
+        host_node_id: 'host-1',
+        timestamp: now - HOUR,
+        details: { status: 'rejected', error_code: 'unknown_peer', client_msg_id: 'c-1' },
+      },
+      room: room(),
+      unreadIds: ['post-failed'],
+      eventIds: ['post-failed'],
+    }
+    const view = buildSystemInbox({
+      invites: [],
+      entries: [failedPost, handled('joined', 'joined')],
+      now,
+    })
+    expect(view.items.map((item) => item.kind)).toEqual(['notice', 'history'])
+    expect(historyIds(view.items)).toEqual(['joined', 'joined-related'])
+  })
+
   it('reads a ticket deadline, its urgency window, and a grouped host key', () => {
     expect(inviteCountdown(ticket().expires_at, now)).toMatchObject({
       days: 0,
