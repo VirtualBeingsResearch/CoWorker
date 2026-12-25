@@ -14,7 +14,7 @@ import {
   useToast,
 } from '../primitives/index.js'
 import { ConfirmDialog, NoticeBanner } from '../patterns/index.js'
-import { ChevronDown, Copy, Pencil, Plus, Retry, Search } from '../icons/index.js'
+import { ChevronDown, Copy, Pencil, Plus, Retry } from '../icons/index.js'
 import { adminClass } from './classes.js'
 import css from './connectedPeers.module.css'
 import type {
@@ -55,7 +55,7 @@ type PeerFilter = (typeof FILTERS)[number]
 
 const filterTones: Record<PeerFilter, string> = {
   all: 'accent',
-  online: 'neutral',
+  online: 'success',
   attention: 'warning',
   disabled: 'muted',
 }
@@ -453,10 +453,6 @@ export function ConnectedPeersPanel({
             <div className={css.toolbar}>
               <SearchField
                 className={css.searchInput}
-                decoration={{
-                  className: css.search ?? '',
-                  icon: <Search size={14} className={css.searchIcon} />,
-                }}
                 autoComplete="off"
                 aria-label={t('peers.search')}
                 placeholder={t('peers.search')}
