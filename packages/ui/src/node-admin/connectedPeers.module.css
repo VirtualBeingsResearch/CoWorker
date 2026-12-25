@@ -437,58 +437,13 @@
 
 /* Peer detail editor ------------------------------------------------------ */
 
+/* The inline detail editor lives in the peer card itself: no own frame, only a
+   divider on top separating it from the transport row above. */
 .detail {
   display: grid;
   gap: 18px;
   min-inline-size: 0;
   margin-block-start: 2px;
-  padding: 22px 24px;
-  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
-  border-radius: var(--cw-radius-lg);
-  corner-shape: var(--cw-corner-shape);
-  background: var(--cw-alias-card-fill);
-  box-shadow:
-    0 0 24px 0 color-mix(in srgb, var(--cw-alias-text) 3%, transparent),
-    0 4px 16px 0 color-mix(in srgb, var(--cw-alias-text) 3%, transparent);
-}
-
-.detailHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-inline-size: 0;
-}
-
-.detailIdentity {
-  display: flex;
-  flex: 1 1 20rem;
-  align-items: center;
-  gap: 12px;
-  min-inline-size: 0;
-}
-
-.detailTitles {
-  display: grid;
-  gap: 2px;
-  min-inline-size: 0;
-}
-
-.detailName {
-  font-size: 18px;
-  line-height: 24px;
-  font-weight: 400;
-  color: var(--cw-alias-text);
-  overflow-wrap: anywhere;
-}
-
-.detailMeta {
-  margin: 0;
-  color: var(--cw-alias-muted);
-  font-size: 13px;
-  line-height: 20px;
-  overflow-wrap: anywhere;
 }
 
 .section {

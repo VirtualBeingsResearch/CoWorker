@@ -659,7 +659,6 @@ export function ConnectedPeersPanel({
                         rowBusy={rowBusy || busy}
                         onSetEnabled={setEnabled}
                         onOpenRelay={onOpenRelay}
-                        onCollapse={() => toggleDetails(peer)}
                         onChanged={onChanged}
                         registerNameInput={registerNameInput}
                       />
@@ -760,7 +759,6 @@ function PeerDetail({
   rowBusy,
   onSetEnabled,
   onOpenRelay,
-  onCollapse,
   onChanged,
   registerNameInput,
 }: {
@@ -772,7 +770,6 @@ function PeerDetail({
   rowBusy: boolean
   onSetEnabled: (peer: HumanImPeer, enabled: boolean) => void
   onOpenRelay: (nodeId: string) => void
-  onCollapse: () => void
   onChanged: () => void
   registerNameInput: (nodeId: string, element: HTMLInputElement | null) => void
 }) {
@@ -932,29 +929,6 @@ function PeerDetail({
 
   return (
     <div className={css.detail}>
-      <div className={css.detailHead}>
-        <div className={css.detailIdentity}>
-          <Avatar className={css.peerAvatar} name={peer.name} id={peer.nodeId} size={40} />
-          <div className={css.detailTitles}>
-            <div className={css.nameRow}>
-              <span className={css.detailName}>{peer.name}</span>
-              {healthPill(peer, t)}
-            </div>
-            <p className={css.detailMeta}>
-              <bdi>{peer.nodeId}</bdi>
-              {peer.originalName && (
-                <>
-                  <span aria-hidden="true"> · </span>
-                  {t('peers.detail.originalName', { name: peer.originalName })}
-                </>
-              )}
-            </p>
-          </div>
-        </div>
-        <Button size="sm" onClick={onCollapse}>
-          {t('peers.hideDetails')}
-        </Button>
-      </div>
       <div className={css.divider} />
 
       <div className={css.section}>
@@ -988,6 +962,9 @@ function PeerDetail({
           </Button>
         </div>
         <p className={css.hint}>{t('peers.detail.nameHint')}</p>
+        {peer.originalName && (
+          <p className={css.hint}>{t('peers.detail.originalName', { name: peer.originalName })}</p>
+        )}
         {error?.field === 'name' && (
           <p className={css.error} role="alert">
             {t(`error.${error.code}`)}
