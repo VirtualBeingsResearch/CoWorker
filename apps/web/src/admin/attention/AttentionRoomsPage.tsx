@@ -193,7 +193,13 @@ export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }
   ])
   return (
     <div className="attention-rooms-page page-stack">
-      {view === 'network' && <NetworkPeersView node={node} refreshKey={refreshKey} />}
+      {view === 'network' && (
+        <NetworkPeersView
+          node={node}
+          refreshKey={refreshKey}
+          onRoomsChanged={() => void rooms.reload()}
+        />
+      )}
       {view === 'rooms' && <HostedRoomsView node={node} rooms={rooms} refreshKey={refreshKey} />}
       {view === 'relay' && <RelayView refreshKey={refreshKey} />}
       {view === 'attention' && <AttentionPolicyView node={node} refreshKey={refreshKey} />}
@@ -205,7 +211,16 @@ function shortFingerprint(publicKey: string): string {
   return (publicKey.match(/.{1,4}/g) ?? []).slice(0, 5).join(' ')
 }
 
-function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refreshKey: number }) {
+function NetworkPeersView({
+  node,
+  refreshKey,
+  onRoomsChanged,
+}: {
+  node: LoadResult<ImNode>
+  refreshKey: number
+  /** Called after an unbind so the hosted-rooms view reflects the removals. */
+  onRoomsChanged: () => void
+}) {
   const peerList = useLoad(fetchPeers, [])
   const pairing = useLoad(fetchPairingBundle, [])
   const imNetwork = useLoad(fetchImNetwork, [])
@@ -1119,8 +1134,19 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                       type="button"
                       disabled={busyPeers.has(peer.node_id)}
                       onClick={() => {
-                        if (window.confirm(t('移除这个好友节点？')))
-                          void operatePeer(peer.node_id, () => deletePeer(peer.node_id))
+                        if (
+                          window.confirm(
+                            t(
+                              '移除这个好友节点？该节点会被移出你托管的房间，你替它托管的房间会被终止并删除，本机也会退出由它托管的房间。',
+                            ),
+                          )
+                        )
+                          void operatePeer(peer.node_id, async () => {
+                            await deletePeer(peer.node_id)
+                            // Unbinding removes rooms on both sides; refresh the
+                            // hosted-rooms view immediately afterwards.
+                            onRoomsChanged()
+                          })
                       }}
                     >
                       <Trash2 size={13} />

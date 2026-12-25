@@ -222,6 +222,22 @@ const strings = {
     '此操作不可撤销；若仅需临时暂停通信，建议改用节点「停用」开关。',
   ],
   'peers.unbind.impactTitle': ['Unbinding also performs:', '本次解绑将同步执行以下清理与影响：'],
+  'peers.unbind.hostedMemberRooms': [
+    'Removes the node from {count} room(s)/Space(s) you host',
+    '会将该节点移出你托管的 {count} 个房间/空间',
+  ],
+  'peers.unbind.hostedOwnerRooms': [
+    'Terminates hosting and deletes {count} room(s)/Space(s) this node owns on your node — to keep one, retire and migrate it from “Locally hosted rooms” first',
+    '会终止托管并删除由你替该节点托管的 {count} 个房间/空间——如需保留，请先在「本机托管房间」发起退役迁移',
+  ],
+  'peers.unbind.remoteHostedRooms': [
+    'Leaves and removes {count} room(s)/Space(s) hosted by the node from this device',
+    '会退出并从本机移除由该节点托管的 {count} 个房间/空间',
+  ],
+  'peers.unbind.remoteOwnedRooms': [
+    '{count} of them you own; unbinding only detaches this device — to disband or transfer one, do it in the room first',
+    '其中 {count} 个由你担任房主，解绑仅从本机脱离——如需彻底解散或转让，请先前往对应房间操作',
+  ],
   'peers.unbind.routes': [
     'Remove {count} related multi-hop routes and refresh this node’s relay capability',
     '清除 {count} 条关联多跳转发路由，并刷新本机 Relay 能力声明',

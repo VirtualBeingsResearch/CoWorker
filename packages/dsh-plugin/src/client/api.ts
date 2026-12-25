@@ -151,6 +151,15 @@ function peerOutbox(value: unknown): boolean {
   )
 }
 
+function peerRooms(value: unknown): boolean {
+  return (
+    record(value) &&
+    ['hostedMemberRooms', 'hostedOwnerRooms', 'remoteHostedRooms', 'remoteOwnedRooms'].every(
+      (field) => Number.isInteger(value[field]),
+    )
+  )
+}
+
 function peer(value: unknown): value is HumanImPeer {
   return (
     record(value) &&
@@ -181,7 +190,8 @@ function peer(value: unknown): value is HumanImPeer {
     optional(value.capabilities, (entry) => record(entry)) &&
     optional(value.transport, peerTransport) &&
     optional(value.health, peerHealth) &&
-    optional(value.outbox, peerOutbox)
+    optional(value.outbox, peerOutbox) &&
+    optional(value.rooms, peerRooms)
   )
 }
 

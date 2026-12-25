@@ -164,6 +164,13 @@ export interface HumanImPeer {
     roomPending: number
     relayQueued: number
   }
+  /** What unbinding this peer would do to rooms on both sides. */
+  rooms?: {
+    hostedMemberRooms: number
+    hostedOwnerRooms: number
+    remoteHostedRooms: number
+    remoteOwnedRooms: number
+  }
 }
 
 export interface OutboxSummaryPeer {

@@ -188,6 +188,16 @@ export type RoomPeer = {
   name: string
   actors: readonly string[]
   canHost?: boolean
+  /** Missing means enabled, for hosts that predate the flag. */
+  enabled?: boolean
+  health?: { status?: string; lastError?: string }
+  /** What unbinding this peer would do to rooms on both sides. */
+  rooms?: {
+    hostedMemberRooms: number
+    hostedOwnerRooms: number
+    remoteHostedRooms: number
+    remoteOwnedRooms: number
+  }
 }
 
 export type AttachmentRef = {
@@ -273,6 +283,13 @@ export function localizedOutcome(t: RoomTranslate, result: RoomOutcome | undefin
       return t('rooms.err.forbidden')
     case 'not_room_member':
       return t('rooms.err.membership')
+    case 'unknown_peer':
+      return t('rooms.err.unknownPeer')
+    case 'peer_disabled':
+      return t('rooms.err.peerDisabled')
+    case 'room_deleted':
+    case 'room_not_found':
+      return t('rooms.err.roomDeleted')
     case 'slow_mode':
       return t('rooms.err.slow')
     case 'rate_limited':

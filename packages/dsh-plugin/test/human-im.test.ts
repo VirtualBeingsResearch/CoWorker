@@ -663,7 +663,14 @@ it('unbinds a peer with its relay routes, queued frames, and capability flag whi
   expect((await dsh.sendDm(partnerId, 'default', 'queued after disable')).status).toBe('queued')
 
   const removed = await dsh.removePeer(partnerId)
-  expect(removed).toEqual({ removed: true, removedRoutes: 1, droppedRoomOutbox: 0 })
+  expect(removed).toEqual({
+    removed: true,
+    removedRoutes: 1,
+    droppedRoomOutbox: 0,
+    removedFromHostedRooms: 0,
+    deletedHostedOwnerRooms: 0,
+    leftRemoteRooms: 0,
+  })
   expect(await dsh.listRelayRoutes()).toEqual([])
   // No route originates outside this node anymore, so its relay claim drops.
   expect(dsh.identity().capabilities?.relay).toBe(false)

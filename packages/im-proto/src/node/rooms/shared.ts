@@ -60,6 +60,25 @@ export function resultCode(error: unknown): string {
   return error instanceof RoomError ? error.message : 'upstream_unreachable'
 }
 
+/**
+ * A send failure the transport already proved permanent for this target: the
+ * peer is unknown (unbound or disabled past resolution). Such an operation can
+ * never be delivered, so callers may fail it immediately instead of parking it
+ * in the pending queue. Temporarily unreachable transports return `undefined`.
+ */
+export function deterministicSendError(error: unknown): string | undefined {
+  if (error instanceof RoomError) return error.code === 'unknown_peer' ? error.code : undefined
+  // The CoWorker runtime throws `ImTransportError` with a `code` property.
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'IM_PEER_UNKNOWN'
+  )
+    return 'unknown_peer'
+  return undefined
+}
+
 export function member(room: RoomRecord, node: string, actor: string): ActorMember {
   const id = memberId(actor, node),
     m = room.members.find((m) => m.member_id === id)
@@ -607,8 +626,12 @@ export abstract class RoomServiceBase {
         clearTimeout(timer)
         resolve(r)
       })
-      void this.dispatch(op).catch(() => {
-        if (op.readonly) void this.finish(op, fallback)
+      void this.dispatch(op).catch((error) => {
+        if (op.readonly) return void this.finish(op, fallback)
+        // A transport-proven unknown peer can never deliver this operation:
+        // fail it now instead of pretending it is pending for the next day.
+        const code = deterministicSendError(error)
+        if (code) void this.finish(op, { status: 'rejected', error_code: code })
       })
     })
   }
@@ -725,62 +748,78 @@ export abstract class RoomServiceBase {
     return this.submit(op, waitMs)
   }
 
-  protected async snapshots(r: RoomRecord, previous: ActorMember[], removals?: PolicyRemovals) {
+  protected async snapshots(
+    r: RoomRecord,
+    previous: ActorMember[],
+    removals?: PolicyRemovals,
+    exclude?: string,
+  ) {
     if (r.kind === 'space') await this.publishSpaceAccessNotices()
     await this.publishHostedEviction(r)
     const members = this.activeMembers(r)
+    // Each member is delivered in isolation: one unbound peer must never abort
+    // the fan-out and starve the healthy members behind it. `exclude` keeps a
+    // peer being unbound off the durable wire; its transient notice covers it.
     for (const m of previous.filter((old) => !members.some((m) => m.member_id === old.member_id))) {
       const current = this.hosted.get(r.room_id)
       if (
         m.node_id !== this.node &&
+        m.node_id !== exclude &&
         current &&
         !this.activeMembers(current).some((entry) => entry.member_id === m.member_id)
       )
-        await this.deliver([m.node_id], 'peer.room.event', {
-          room_id: r.room_id,
-          event_seq: r.latest_event_seq,
-          event_type: 'member_changed',
-          actor: m.actor,
-          removed: true,
-          room_state_version: r.room_state_version,
-          ...(removals?.memberIds.has(m.member_id)
-            ? { space_policy_removal: removals.parent }
-            : {}),
-        })
+        await this.fanOut(() =>
+          this.deliver([m.node_id], 'peer.room.event', {
+            room_id: r.room_id,
+            event_seq: r.latest_event_seq,
+            event_type: 'member_changed',
+            actor: m.actor,
+            removed: true,
+            room_state_version: r.room_state_version,
+            ...(removals?.memberIds.has(m.member_id)
+              ? { space_policy_removal: removals.parent }
+              : {}),
+          }),
+        )
     }
     for (const m of members) {
       const current = this.hosted.get(r.room_id)
       if (
         m.node_id === this.node ||
+        m.node_id === exclude ||
         !current ||
         current.room_state_version > r.room_state_version ||
         !this.activeMembers(current).some((entry) => entry.member_id === m.member_id)
       )
         continue
       const view = this.hostedView(r, m, false)
-      await this.deliver([m.node_id], 'peer.room.event', {
-        room_id: r.room_id,
-        event_seq: r.latest_event_seq,
-        event_type: 'member_changed',
-        actor: m.actor,
-        view,
-      })
+      await this.fanOut(() =>
+        this.deliver([m.node_id], 'peer.room.event', {
+          room_id: r.room_id,
+          event_seq: r.latest_event_seq,
+          event_type: 'member_changed',
+          actor: m.actor,
+          view,
+        }),
+      )
       const latest = this.hosted.get(r.room_id)
       if (
         r.kind === 'space' &&
         latest?.room_state_version === r.room_state_version &&
         latest.members.some((entry) => entry.member_id === m.member_id)
       )
-        await this.deliver([m.node_id], 'peer.space.view', {
-          space_id: r.room_id,
-          actor: m.actor,
-          host_node_id: this.node,
-          space_state_version: r.room_state_version,
-          members_visible: r.members_visible,
-          tags: r.tags,
-          self_tag_ids: m.tag_ids,
-          visible_rooms: view.visible_rooms,
-        })
+        await this.fanOut(() =>
+          this.deliver([m.node_id], 'peer.space.view', {
+            space_id: r.room_id,
+            actor: m.actor,
+            host_node_id: this.node,
+            space_state_version: r.room_state_version,
+            members_visible: r.members_visible,
+            tags: r.tags,
+            self_tag_ids: m.tag_ids,
+            visible_rooms: view.visible_rooms,
+          }),
+        )
     }
   }
 

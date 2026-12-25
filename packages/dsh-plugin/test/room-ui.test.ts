@@ -51,3 +51,31 @@ it('selects the delete and leave confirmation keys by room kind and last-member 
   expect(deleteConfirmKey({ kind: 'voice' })).toBe('rooms.settings.deleteConfirm')
   expect(deleteConfirmKey({ kind: 'space' })).toBe('rooms.settings.deleteSpaceConfirm')
 })
+
+it('keeps the local-removal escape hatch wording aligned across locales', () => {
+  const keys = [
+    'rooms.err.unknownPeer',
+    'rooms.err.peerDisabled',
+    'rooms.err.roomDeleted',
+    'rooms.leave.removeLocal',
+    'rooms.leave.removeLocalConfirm',
+    'rooms.leave.removeLocalReason.unbound',
+    'rooms.leave.removeLocalReason.disabled',
+    'rooms.leave.removeLocalReason.unauthorized',
+    'rooms.leave.removeLocalReason.archived',
+    'rooms.leave.removeLocalSpace',
+    'rooms.leave.removeLocalOwner',
+    'rooms.leave.forceLocal',
+    'rooms.leave.forceLocalConfirm',
+  ] as const
+  for (const key of keys) {
+    expect(roomEn[key], `missing en copy for ${key}`).toBeTruthy()
+    expect(roomZh[key], `missing zh copy for ${key}`).toBeTruthy()
+    const placeholders = (value: string) =>
+      [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort()
+    expect(placeholders(roomZh[key])).toEqual(placeholders(roomEn[key]))
+  }
+  // The removal confirmations disclose the reason placeholder.
+  expect(roomEn['rooms.leave.removeLocalConfirm']).toContain('{reason}')
+  expect(roomZh['rooms.leave.removeLocalConfirm']).toContain('{reason}')
+})

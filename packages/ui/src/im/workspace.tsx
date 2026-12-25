@@ -50,6 +50,7 @@ import {
   type AttachmentRef,
   type FormatDate,
   keyOf,
+  targetOf,
   type HumanImMessage,
   type RoomAction,
   type RoomCall,
@@ -690,7 +691,15 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     openConversation(key, true)
   }
   function handlePeerRemoved(nodeId: string, actors: readonly string[]) {
-    const keys = actors.map((actor) => dmKey(nodeId, actor))
+    // Rooms the removed node hosted, and their private threads, disappear from
+    // this device as well; their local state must not linger.
+    const roomKeys = rooms
+      .filter((room) => room.host_node_id === nodeId)
+      .flatMap((room) => [
+        roomKey(keyOf(room)),
+        ...(roomDms.threads.get(keyOf(room)) ?? []).map((thread) => roomDmKey(thread)),
+      ])
+    const keys = [...actors.map((actor) => dmKey(nodeId, actor)), ...roomKeys]
     setDrafts((previous) => {
       let next = previous
       for (const key of keys) {
@@ -711,6 +720,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
       setSelection('')
       setMobileView('list')
     }
+    // The room list still shows the removed node's rooms until this refresh.
     directory.refresh()
   }
   async function enablePeer(peerNodeId: string) {
@@ -983,12 +993,14 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   const infoRoom =
     !pane && infoOpen && selected && isRoomConversation(selected) ? selected.room : undefined
   let infoAction: RoomAction = async () => ({ status: 'rejected' })
-  if (infoRoom) {
-    const target = { host_node_id: infoRoom.host_node_id, room_id: infoRoom.room_id }
-    const signal = new AbortController().signal
+  const infoSignal = scope.current?.signal
+  if (infoRoom && infoSignal) {
+    // camelCase target + the workspace signal: the drawer's actions are
+    // cancelled on unmount instead of leaking a per-render controller.
+    const target = targetOf(infoRoom)
     infoAction = (name, params = {}) =>
       api
-        .invoke<RoomOutcome>('roomAction', { ...target, action: name, params }, signal)
+        .invoke<RoomOutcome>('roomAction', { ...target, action: name, params }, infoSignal)
         .then((result) => {
           directory.refresh()
           return result

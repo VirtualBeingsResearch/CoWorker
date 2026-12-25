@@ -112,6 +112,35 @@ describe('authenticated IM server API', () => {
     }
   })
 
+  it('unbinds a peer through the runtime and reports the room cleanup summary', async () => {
+    const harness = await createHarness({ adminToken: 'adm-tok' })
+    const removePeer = vi.fn(async (_nodeId: string) => ({
+      removed: true,
+      removedFromHostedRooms: 1,
+      deletedHostedOwnerRooms: 0,
+      leftRemoteRooms: 2,
+    }))
+    const im = { removePeer } as unknown as NonNullable<ServerAppOptions['im']>
+    const app = mountApp(harness, { im })
+    try {
+      const removed = await app.request('/api/admin/im/peers/im_peer0000001', {
+        method: 'DELETE',
+        headers: ADMIN,
+      })
+      expect(removed.status).toBe(200)
+      expect(await removed.json()).toEqual({
+        deleted: true,
+        removed: true,
+        removedFromHostedRooms: 1,
+        deletedHostedOwnerRooms: 0,
+        leftRemoteRooms: 2,
+      })
+      expect(removePeer).toHaveBeenCalledWith('im_peer0000001')
+    } finally {
+      await harness.close()
+    }
+  })
+
   it('writes and clears relay credentials without returning the secret', async () => {
     const harness = await createHarness({ adminToken: 'adm-tok' })
     const update = vi.fn(async (_nodeId: string, patch: Record<string, unknown>) => ({

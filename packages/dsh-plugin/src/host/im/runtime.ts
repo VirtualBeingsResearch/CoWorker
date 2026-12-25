@@ -260,6 +260,16 @@ export interface HumanImPeer {
     roomPending: number
     relayQueued: number
   }
+  /** What unbinding this peer would do to rooms on both sides. */
+  rooms?: PeerRoomImpact
+}
+
+/** Room-relationship counts for the unbind confirmation dialog. */
+export interface PeerRoomImpact {
+  hostedMemberRooms: number
+  hostedOwnerRooms: number
+  remoteHostedRooms: number
+  remoteOwnedRooms: number
 }
 
 export interface OutboxSummaryPeer {
@@ -460,6 +470,7 @@ function publicPeer(
   dm?: PeerDmCounts,
   relayQueued = 0,
   reverseConnected = false,
+  rooms?: PeerRoomImpact,
 ): HumanImPeer {
   const nodeId = peer.identity.node_id
   const nextHop = routes.find(
@@ -511,6 +522,7 @@ function publicPeer(
       roomPending: 0,
       relayQueued,
     },
+    ...(rooms ? { rooms } : {}),
   }
 }
 
@@ -1286,18 +1298,19 @@ export class HumanImRuntime {
     const local = this.#identity.node_id
     const dm = new Map(dmCounts.map((entry) => [entry.nodeId, entry]))
     const relayQueued = this.relay.pendingCounts()
-    return this.store
-      .peers()
-      .map((peer) =>
-        publicPeer(
-          peer,
-          routes,
-          local,
-          dm.get(peer.identity.node_id),
-          relayQueued.get(peer.identity.node_id) ?? 0,
-          this.reverseStreams.isConnected(peer.identity.node_id),
-        ),
-      )
+    return this.store.peers().map((peer) =>
+      publicPeer(
+        peer,
+        routes,
+        local,
+        dm.get(peer.identity.node_id),
+        relayQueued.get(peer.identity.node_id) ?? 0,
+        this.reverseStreams.isConnected(peer.identity.node_id),
+        // Synchronous room-relationship counts, so `listPeers` and
+        // `describePeers` agree on what an unbind would touch.
+        this.rooms.describePeerRoomImpact(peer.identity.node_id),
+      ),
+    )
   }
 
   /**
@@ -2097,12 +2110,22 @@ export class HumanImRuntime {
   /**
    * Unbind one peer and every local artefact that only made sense for it:
    * multi-hop routes, pending relay transit, and queued room frames. Room
-   * membership history and room-scoped private chats follow room lifecycle.
+   * relationships are settled first, while the trust channel still exists:
+   * the peer leaves hosted rooms, rooms it owns on this node terminate, and
+   * our views of its rooms are dropped. Room membership history and
+   * room-scoped private chats follow room lifecycle.
    */
   removePeer(
     nodeId: string,
     options: { purgeDmHistory?: boolean } = {},
-  ): Promise<{ removed: true; removedRoutes: number; droppedRoomOutbox: number }> {
+  ): Promise<{
+    removed: true
+    removedRoutes: number
+    droppedRoomOutbox: number
+    removedFromHostedRooms: number
+    deletedHostedOwnerRooms: number
+    leftRemoteRooms: number
+  }> {
     this.assertActive()
     return this.track(this.unbindPeer(nodeId, options))
   }
@@ -2110,17 +2133,31 @@ export class HumanImRuntime {
   private async unbindPeer(
     nodeId: string,
     options: { purgeDmHistory?: boolean } = {},
-  ): Promise<{ removed: true; removedRoutes: number; droppedRoomOutbox: number }> {
+  ): Promise<{
+    removed: true
+    removedRoutes: number
+    droppedRoomOutbox: number
+    removedFromHostedRooms: number
+    deletedHostedOwnerRooms: number
+    leftRemoteRooms: number
+  }> {
     this.assertActive()
     if (typeof nodeId !== 'string' || !IM_NODE_ID_PATTERN.test(nodeId) || !this.store.peer(nodeId))
       throw new HumanImError('unknown_peer')
+    const peer = this.store.peer(nodeId)
+    // Room cleanup runs before `deletePeer`, so a still-enabled peer is told
+    // (best effort, time-boxed) about the removals it caused on this node.
+    const roomCleanup = await this.rooms.cleanupPeerBeforeUnbind(nodeId, {
+      notifyPeer: peer?.enabled !== false,
+      notifyTimeoutMs: 1500,
+    })
     if (!this.store.deletePeer(nodeId, { purgeDmHistory: options.purgeDmHistory === true }))
       throw new HumanImError('unknown_peer')
     const removedRoutes = this.relay.removeRoutesForNode(nodeId)
     const droppedRoomOutbox = await this.rooms.dropPeerOutbox(nodeId)
     await this.refreshIdentity(this.view!.endpoint)
     await this.syncReverseStreams()
-    return { removed: true, removedRoutes, droppedRoomOutbox }
+    return { removed: true, removedRoutes, droppedRoomOutbox, ...roomCleanup }
   }
 
   /**

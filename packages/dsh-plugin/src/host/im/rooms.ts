@@ -370,6 +370,8 @@ export class HumanRooms {
     { transfer: Promise<Uint8Array>; controller: AbortController; users: number }
   >()
   private readonly busyUploads = new Set<string>()
+  /** Rooms the human asked to leave recently; their removal needs no inbox notice. */
+  private readonly localLeaves = new Map<string, number>()
   private closed = false
 
   constructor(
@@ -622,8 +624,15 @@ export class HumanRooms {
       payload.actor === HUMAN_ACTOR &&
       payload.room_id &&
       this.rooms.peek(payload.room_id, envelope.from_node_id, HUMAN_ACTOR)
+    // Terminal ack rejections and failed posts can converge local views
+    // without any `removed` event from the Host; snapshot the room list so the
+    // disappearance can be reported to the inbox below.
+    const converging =
+      envelope.type === 'peer.room.action_ack' || envelope.type === 'peer.room.post_ack'
+    const beforeViews = converging ? this.rooms.list(HUMAN_ACTOR) : undefined
     const handled = await this.rooms.receive(envelope)
     if (!handled) throw new RoomError('room_event_rejected')
+    if (beforeViews) await this.recordConvergedRemovals(beforeViews)
     const policy = payload.space_policy_removal
     const parent = removal && removal.parent_space
     const policyVersion = policy?.room_state_version
@@ -661,6 +670,41 @@ export class HumanRooms {
     ) {
       this.registerViewManifests(payload.room_id, payload.host_node_id)
     }
+  }
+
+  /**
+   * Report room views that a terminal ack just removed locally. A room the
+   * human deliberately left in the last few seconds is not reported again.
+   */
+  private async recordConvergedRemovals(before: RoomView[]) {
+    const now = this.now()
+    const remaining = new Set(
+      this.rooms.list(HUMAN_ACTOR).map((v) => `${v.host_node_id}/${v.room_id}`),
+    )
+    for (const view of before) {
+      const key = `${view.host_node_id}/${view.room_id}`
+      if (remaining.has(key) || (this.localLeaves.get(key) ?? 0) > now) continue
+      await this.record({
+        type: 'room.removed',
+        room_id: view.room_id,
+        at: now,
+        node_id: this.identity.node_id,
+        details: {
+          actor: HUMAN_ACTOR,
+          host_node_id: view.host_node_id,
+          room: view.name,
+        },
+      })
+    }
+  }
+
+  /** Mark a room as deliberately left so its removal is not reported twice. */
+  private noteLocalLeave(roomId: string, hostNodeId: string) {
+    const key = `${hostNodeId}/${roomId}`
+    const now = this.now()
+    this.localLeaves.set(key, now + 30_000)
+    for (const [stale, expiry] of this.localLeaves)
+      if (expiry <= now) this.localLeaves.delete(stale)
   }
 
   private async record(event: NodeEvent) {
@@ -833,6 +877,24 @@ export class HumanRooms {
     return project(this.rooms.list(HUMAN_ACTOR))
   }
 
+  /** What unbinding one peer would do to rooms on both sides of the pairing. */
+  describePeerRoomImpact(nodeId: string) {
+    return this.rooms.describePeerRoomImpact(nodeId)
+  }
+
+  /**
+   * Settle every room relationship with one peer before the trust is revoked:
+   * hosted memberships and owner rooms, our views of its rooms, invites, and
+   * the cross-node Space bindings. Best-effort notifications to the peer are
+   * time-boxed so an offline peer cannot stall the unbind.
+   */
+  cleanupPeerBeforeUnbind(
+    nodeId: string,
+    options: { notifyPeer?: boolean; notifyTimeoutMs?: number } = {},
+  ) {
+    return this.rooms.cleanupPeerBeforeUnbind(nodeId, options)
+  }
+
   listHosted() {
     return this.rooms.listHosted()
   }
@@ -897,6 +959,7 @@ export class HumanRooms {
     action: string,
     params: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
+    if (action === 'room.leave' || action === 'space.leave') this.noteLocalLeave(roomId, hostNodeId)
     const view = this.view(roomId, hostNodeId)
     if (action === 'space.room.create') {
       if (view.kind !== 'space' || view.role === 'member' || hostNodeId !== this.identity.node_id)

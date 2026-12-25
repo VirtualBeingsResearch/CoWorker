@@ -29,8 +29,8 @@ import {
 } from '../roomState.js'
 import { randomUUID } from 'node:crypto'
 import type { RoomInvite } from './types.js'
-import { SPACE_BINDING_ID, managedLinkKey, resultCode } from './shared.js'
-import { RoomServiceAttachments } from './attachments.js'
+import { SPACE_BINDING_ID, managedLinkKey, resultCode, viewKey } from './shared.js'
+import { RoomServiceUnbind } from './unbind.js'
 
 export const SPACE_TAG_POLICY_ACTIONS = new Set([
   'space.tag.delete',
@@ -38,6 +38,12 @@ export const SPACE_TAG_POLICY_ACTIONS = new Set([
   'space.member.patch_tags',
   'space.room.set_tags',
 ])
+
+/**
+ * Ack error codes proving the remote room can never serve this member again.
+ * A Host-signed rejection with one of these may converge the local view.
+ */
+export const TERMINAL_ROOM_ERRORS = new Set(['not_room_member', 'room_deleted', 'room_not_found'])
 
 export function tagPolicyRemovals(
   previous: RoomRecord,
@@ -91,7 +97,7 @@ export function mergeMessage(view: RoomView, m: RoomMessage): boolean {
   return i < 0
 }
 
-export class RoomService extends RoomServiceAttachments {
+export class RoomService extends RoomServiceUnbind {
   /** Poll one joined remote room at a time, continuing after the caller's previous cursor. */
   async syncNextRemote(actor: string, cursor?: string): Promise<string | undefined> {
     const now = this.now()
@@ -132,6 +138,7 @@ export class RoomService extends RoomServiceAttachments {
   ): Promise<RoomData> {
     const id = input.action_id ?? randomUUID(),
       read = readActions.has(input.action)
+    if (input.params.force_local === true) return this.forceLocalLeave(input, id, waitMs)
     const op = this.operation(
       'peer.room.action',
       id,
@@ -154,6 +161,58 @@ export class RoomService extends RoomServiceAttachments {
     return this.submit(op, waitMs)
   }
 
+  /**
+   * The `force_local` escape hatch: unilaterally drop one remote-hosted room
+   * from this node when the Host is unbound, disabled, or refuses the request.
+   * Never touches locally hosted rooms, so a local owner's `transfer_owner_first`
+   * rule stays intact, and the leave frame never carries the internal flag.
+   */
+  private async forceLocalLeave(
+    input: Omit<PeerRoomActionPayload, 'action_id'> & { action_id?: string },
+    id: string,
+    waitMs: number,
+  ): Promise<RoomData> {
+    requireRoom(input.action === 'room.leave' || input.action === 'space.leave', 'invalid_params')
+    requireRoom(input.host_node_id !== this.node, 'wrong_host')
+    this.actor(input.actor)
+    const room = roomId(input.room_id)
+    // Direct view lookup: a lease that just lapsed must still be droppable.
+    if (!this.views.get(viewKey(input.host_node_id, room, input.actor)))
+      return { status: 'rejected', error_code: 'not_room_member' }
+    // Best-effort transient leave so a live Host learns immediately; the local
+    // drop happens regardless of whether this frame reaches anyone.
+    if (this.options.sendTransient && (await this.options.resolvePeer?.(input.host_node_id))) {
+      const { force_local: _stripped, ...params } = input.params
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          this.fanOut(() =>
+            this.deliver(
+              [input.host_node_id],
+              'peer.room.action',
+              {
+                action_id: id,
+                room_id: room,
+                host_node_id: input.host_node_id,
+                actor: input.actor,
+                action: input.action,
+                params,
+              } satisfies PeerRoomActionPayload,
+              true,
+            ),
+          ),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, Math.max(0, Math.min(2000, waitMs)))
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    await this.forgetRemoteRoom(room, input.host_node_id, input.actor)
+    return { status: 'accepted', action_id: id, room_id: room, local_only: true }
+  }
+
   async sync(room: string, host: string, actor: string, waitMs = 2000) {
     const v = this.peek(room, host, actor)
     requireRoom(v, 'not_room_member')
@@ -171,23 +230,26 @@ export class RoomService extends RoomServiceAttachments {
       if (!member || member.node_id === this.node || message.seq < member.history_visible_from_seq)
         continue
       const node = member.node_id
-      await this.deliver([node], 'peer.room.message', {
-        room_id: room.room_id,
-        host_node_id: this.node,
-        room_state_version: room.room_state_version,
-        message,
-        mentions: message.mentions,
-        actor: member.actor,
-        ...(message.speaker_node_id === node
-          ? {
-              piggyback_ack: {
-                client_msg_id: message.client_msg_id,
-                speaker_node_id: message.speaker_node_id,
-                seq: message.seq,
-              },
-            }
-          : {}),
-      } as unknown as PeerRoomMessagePayload)
+      // Isolated per member: one unbound peer must not starve the members after it.
+      await this.fanOut(() =>
+        this.deliver([node], 'peer.room.message', {
+          room_id: room.room_id,
+          host_node_id: this.node,
+          room_state_version: room.room_state_version,
+          message,
+          mentions: message.mentions,
+          actor: member.actor,
+          ...(message.speaker_node_id === node
+            ? {
+                piggyback_ack: {
+                  client_msg_id: message.client_msg_id,
+                  speaker_node_id: message.speaker_node_id,
+                  seq: message.seq,
+                },
+              }
+            : {}),
+        } as unknown as PeerRoomMessagePayload),
+      )
     }
   }
 
@@ -252,6 +314,14 @@ export class RoomService extends RoomServiceAttachments {
             return false
           if (op?.type === 'peer.room.post') {
             if (op.host !== from || op.room !== p.room_id) return false
+            const errorCode = String(p.error_code)
+            const terminal =
+              p.status === 'rejected' &&
+              op.host !== this.node &&
+              TERMINAL_ROOM_ERRORS.has(errorCode)
+            // Drop the dead view before the caller's promise resolves; the op
+            // itself is finished last, with the truthful rejection preserved.
+            if (terminal) await this.forgetRemoteRoom(op.room, op.host, op.actor, op.id)
             await this.finish(op, {
               status: p.status,
               error_code: p.error_code,
@@ -528,14 +598,41 @@ export class RoomService extends RoomServiceAttachments {
             return true
           }
           const op = this.pending.get(actionId)
-          if (op?.type === 'peer.room.action') {
+          if (op?.type === 'peer.room.action' || op?.type === 'peer.room.sync_request') {
             if (op.host !== from || op.room !== p.room_id) return false
-            await this.finish(op, {
-              status: p.ok ? 'accepted' : 'rejected',
-              error_code: p.error_code,
-              room_id: p.room_id,
-              result: p.result,
-            })
+            const errorCode = String(p.error_code)
+            // A Host-signed terminal failure proves this local view is dead.
+            // `not_room_member` may also describe a *target parameter* (kick,
+            // tag, transfer), so only ops that speak about the caller itself may
+            // converge on it; `room_deleted`/`room_not_found` are unconditional.
+            const leaveOp =
+              op.type === 'peer.room.action' &&
+              ['room.leave', 'space.leave'].includes(String(op.payload.action))
+            const terminal =
+              !p.ok &&
+              op.host !== this.node &&
+              (errorCode === 'room_deleted' ||
+                errorCode === 'room_not_found' ||
+                (errorCode === 'not_room_member' &&
+                  (op.type === 'peer.room.sync_request' || leaveOp)))
+            // Drop the dead view before the caller's promise resolves.
+            if (terminal) await this.forgetRemoteRoom(op.room, op.host, op.actor, op.id)
+            if (terminal && leaveOp)
+              // The caller's intent (leaving) is fulfilled even though the Host
+              // could not process it: converge instead of wedging the leave.
+              await this.finish(op, {
+                status: 'accepted',
+                room_id: p.room_id,
+                local_only: true,
+                result: { room_id: p.room_id, converged_from: errorCode },
+              })
+            else
+              await this.finish(op, {
+                status: p.ok ? 'accepted' : 'rejected',
+                error_code: p.error_code,
+                room_id: p.room_id,
+                result: p.result,
+              })
           }
           return true
         }

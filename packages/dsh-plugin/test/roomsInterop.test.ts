@@ -368,9 +368,16 @@ it('acks a locally hosted post whose broadcast targets an unpaired member', asyn
   expect(await member.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
     status: 'joined',
   })
-  // Unbinding keeps the room membership (room lifecycle owns membership), so a
-  // later broadcast cannot build a frame for that member any more.
-  expect(await host.removePeer(memberId)).toMatchObject({ removed: true })
+  // Unbinding settles the room relationship while the trust channel exists:
+  // the member is removed from the hosted room instead of lingering as a ghost,
+  // and the summary reports what was cleaned up.
+  expect(await host.removePeer(memberId)).toMatchObject({
+    removed: true,
+    removedFromHostedRooms: 1,
+    deletedHostedOwnerRooms: 0,
+    leftRemoteRooms: 0,
+  })
+  expect(host.listRooms().find((room) => room.room_id === roomId)?.member_count).toBe(1)
   const sent = await host.postRoom(roomId, hostId, 'Accepted where it is hosted')
   expect(sent).toMatchObject({ status: 'accepted' })
   expect(host.listRooms().find((room) => room.room_id === roomId)?.messages).toMatchObject([
@@ -380,6 +387,88 @@ it('acks a locally hosted post whose broadcast targets an unpaired member', asyn
   // duplicate it as a room update record.
   const inbox = await host.listRoomInbox()
   expect(inbox.some((item) => item.details.client_msg_id === sent.client_msg_id)).toBe(false)
+}, 15000)
+
+it('notifies an online member and records one room.removed notice when unbound', async () => {
+  const host = (await localHuman()).runtime
+  const member = (await localHuman()).runtime
+  const hostId = host.identity().nodeId
+  const memberId = member.identity().nodeId
+  const roomId = 'online-unbind'
+  await host.createRoom({ kind: 'group', name: 'Online unbind', room_id: roomId })
+  await host.addPairing(member.identity().pairingCode)
+  await member.addPairing(host.identity().pairingCode)
+  expect(
+    await host.issueRoomInvite({
+      room_id: roomId,
+      host_node_id: hostId,
+      target_node_id: memberId,
+      target_actor: 'default',
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  const { ticket } = member.listRoomInvites()[0]!
+  expect(await member.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
+    status: 'joined',
+  })
+  // The peer snapshot discloses the room impact before the unbind.
+  expect(host.listPeers().find((peer) => peer.nodeId === memberId)?.rooms).toMatchObject({
+    hostedMemberRooms: 1,
+  })
+  await expect.poll(() => member.listRooms().length).toBe(1)
+  expect(await host.removePeer(memberId)).toMatchObject({
+    removed: true,
+    removedFromHostedRooms: 1,
+  })
+  // The transient removal reached the online member: view dropped, exactly one
+  // inbox notice, no residue from a later durable copy.
+  await expect.poll(() => member.listRooms().length).toBe(0)
+  const notices = (await member.listRoomInbox()).filter((item) => item.type === 'room.removed')
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toMatchObject({ room_id: roomId, host_node_id: hostId })
+}, 15000)
+
+it('lets a stale member leave locally with force_local after the host forgot it', async () => {
+  const host = (await localHuman()).runtime
+  const member = (await localHuman()).runtime
+  const hostId = host.identity().nodeId
+  const memberId = member.identity().nodeId
+  const roomId = 'zombie-room'
+  await host.createRoom({ kind: 'group', name: 'Zombie room', room_id: roomId })
+  await host.addPairing(member.identity().pairingCode)
+  await member.addPairing(host.identity().pairingCode)
+  expect(
+    await host.issueRoomInvite({
+      room_id: roomId,
+      host_node_id: hostId,
+      target_node_id: memberId,
+      target_actor: 'default',
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  const { ticket } = member.listRoomInvites()[0]!
+  expect(await member.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
+    status: 'joined',
+  })
+  await expect.poll(() => member.listRooms().length).toBe(1)
+  // The host unbinds the disabled member (no notification possible) and then
+  // deletes the room; the member keeps a stale local view of a deleted room.
+  await host.updatePeer(memberId, { enabled: false })
+  expect(await host.removePeer(memberId)).toMatchObject({
+    removed: true,
+    removedFromHostedRooms: 1,
+  })
+  await host.roomAction(roomId, hostId, 'room.delete')
+  expect(member.listRooms().find((room) => room.room_id === roomId)).toBeDefined()
+  // A plain leave can no longer reach the host: it stays queued, never wedging
+  // the member.
+  expect(await member.roomAction(roomId, hostId, 'room.leave')).toMatchObject({
+    status: 'pending',
+  })
+  // The local escape hatch converges the stale view without the host.
+  expect(
+    await member.roomAction(roomId, hostId, 'room.leave', { force_local: true }),
+  ).toMatchObject({ status: 'accepted', local_only: true })
+  expect(member.listRooms().find((room) => room.room_id === roomId)).toBeUndefined()
+  expect((await member.listRoomInbox()).filter((item) => item.type === 'room.removed')).toEqual([])
 }, 15000)
 
 it('auto-joins a paired CoWorker member invited with a direct invite', async () => {

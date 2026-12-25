@@ -1,0 +1,631 @@
+import { describe, expect, it } from 'vitest'
+import { RoomService } from '../src/node/rooms.js'
+import { RoomError } from '../src/node/roomState.js'
+import { MemoryStorage } from '../src/storage/memory.js'
+import {
+  createImNodeIdentity,
+  createPeerEventId,
+  publicImIdentity,
+  signEnvelope,
+  verifyEnvelope,
+  type ImNodeIdentity,
+  type PeerEnvelope,
+  type PeerEventType,
+} from '../src/wire/index.js'
+
+const ACTOR = 'default'
+
+type SendRule = 'unknown_peer' | 'im_peer_unknown' | 'partition' | 'hang'
+
+async function fixture() {
+  const nodes = new Map<string, { identity: ImNodeIdentity; rooms: RoomService }>()
+  const outbound: Array<{ to: string; envelope: PeerEnvelope }> = []
+  const storage = new Map<string, MemoryStorage>()
+  let now = Date.now()
+  // Per-pair send behaviour: `unknown_peer`/`im_peer_unknown` simulate a
+  // transport-proven unknown peer, `partition` drops silently, `hang` black
+  // holes the frame so only a caller-side budget can recover.
+  const sendRules = new Map<string, SendRule>()
+  function connect(identity: ImNodeIdentity) {
+    const state = storage.get(identity.node_id) ?? new MemoryStorage({ now: () => now })
+    storage.set(identity.node_id, state)
+    const send = async (targets: string[], type: PeerEventType, payload: unknown) => {
+      const envelope = (await signEnvelope(
+        {
+          protocol_version: 1,
+          from_node_id: identity.node_id,
+          event_id: createPeerEventId(),
+          timestamp: new Date(now).toISOString(),
+          type,
+          payload: JSON.parse(JSON.stringify(payload)),
+        },
+        identity,
+      )) as PeerEnvelope
+      for (const to of targets) {
+        const rule = sendRules.get(`${identity.node_id}->${to}`)
+        if (rule === 'unknown_peer') throw new RoomError('unknown_peer')
+        if (rule === 'im_peer_unknown')
+          throw Object.assign(new Error('unknown or disabled peer'), {
+            code: 'IM_PEER_UNKNOWN',
+          })
+        if (rule === 'hang') await new Promise<void>(() => undefined)
+        if (rule === 'partition') continue
+        outbound.push({ to, envelope })
+        expect(await verifyEnvelope(envelope, publicImIdentity(identity), { nowMs: now })).toBe(
+          true,
+        )
+        await nodes.get(to)!.rooms.receive(envelope)
+      }
+      return { event_id: envelope.event_id, status: 'sent' }
+    }
+    const rooms = new RoomService({
+      identity,
+      now: () => now,
+      storage: state,
+      sendEvent: send,
+      sendTransient: send,
+      resolvePeer: async (nodeId) => {
+        const peer = nodes.get(nodeId)
+        return peer && publicImIdentity(peer.identity)
+      },
+    })
+    const node = { identity, rooms }
+    nodes.set(identity.node_id, node)
+    return node
+  }
+  const host = connect(
+    await createImNodeIdentity({
+      actors: [ACTOR],
+      capabilities: { host: true, relay: false, participant: true },
+    }),
+  )
+  const hostB = connect(
+    await createImNodeIdentity({
+      actors: [ACTOR],
+      capabilities: { host: true, relay: false, participant: true },
+    }),
+  )
+  const bob = connect(
+    await createImNodeIdentity({
+      actors: [ACTOR],
+      capabilities: { host: true, relay: false, participant: true },
+    }),
+  )
+  const carol = connect(await createImNodeIdentity({ actors: [ACTOR] }))
+  const hostId = host.identity.node_id
+  const hostBId = hostB.identity.node_id
+  const id = (peer: typeof host) => peer.identity.node_id
+  const memberId = (peer: typeof host) => `${ACTOR}@${id(peer)}`
+  const action = (name: string, params: Record<string, unknown>, room: string, peer = host) =>
+    peer.rooms.action(
+      { room_id: room, host_node_id: hostId, actor: ACTOR, action: name, params },
+      750,
+    )
+  const actionOn = (
+    name: string,
+    params: Record<string, unknown>,
+    room: string,
+    hostNodeId: string,
+    peer = host,
+  ) =>
+    peer.rooms.action(
+      { room_id: room, host_node_id: hostNodeId, actor: ACTOR, action: name, params },
+      750,
+    )
+  const post = (content: string, peer = host, room = 'team', hostNodeId = hostId) =>
+    peer.rooms.post(
+      {
+        room_id: room,
+        host_node_id: hostNodeId,
+        speaker_actor: ACTOR,
+        speaker_name: 'Test',
+        content,
+        client_msg_id: `${content}-${room}`,
+      },
+      750,
+    )
+  const peek = (peer: typeof host, room = 'team', hostNodeId = hostId) =>
+    peer.rooms.peek(room, hostNodeId, ACTOR)
+  const invite = (peer: typeof host, room: string, hostNodeId = hostId, inviter = host) =>
+    inviter.rooms.issueInvite(
+      {
+        room_id: room,
+        host_node_id: hostNodeId,
+        actor: ACTOR,
+        target_node_id: id(peer),
+        target_actor: ACTOR,
+      },
+      750,
+    )
+  const accept = async (peer: typeof host, room: string, _hostNodeId = hostId) => {
+    const ticket = peer.rooms
+      .peekInvites(ACTOR)
+      .find((entry) => entry.ticket.room_id === room)!.ticket
+    expect(await peer.rooms.respondInvite(ticket.invite_id, ACTOR, 'accept', 750)).toMatchObject({
+      status: 'joined',
+    })
+  }
+  return {
+    host,
+    hostB,
+    hostBId,
+    bob,
+    carol,
+    hostId,
+    id,
+    memberId,
+    action,
+    actionOn,
+    post,
+    peek,
+    invite,
+    accept,
+    outbound,
+    sendRules,
+    connect,
+    // Yields long enough for the asynchronous join snapshot fan-outs to land.
+    settle: async () => {
+      for (let round = 0; round < 5; round++) await new Promise((resolve) => setTimeout(resolve, 0))
+    },
+    advance: (ms: number) => {
+      now += ms
+    },
+  }
+}
+
+async function joinedRoom(f: Awaited<ReturnType<typeof fixture>>, room = 'team') {
+  await f.host.rooms.create({ kind: 'group', room_id: room, name: 'Team', actor: ACTOR })
+  await f.invite(f.bob, room)
+  await f.accept(f.bob, room)
+  await f.invite(f.carol, room)
+  await f.accept(f.carol, room)
+}
+
+describe('member fan-out isolation', () => {
+  it('delivers snapshots and broadcasts to healthy members when one peer is unknown', async () => {
+    const f = await fixture()
+    await joinedRoom(f)
+    f.sendRules.set(`${f.hostId}->${f.id(f.bob)}`, 'unknown_peer')
+    // Both the broadcast and the state snapshots skip the broken member
+    // without starving carol or forging a failure for the accepted post.
+    expect(await f.post('Hello all', f.host)).toMatchObject({ status: 'accepted', seq: 1 })
+    expect(f.peek(f.carol)?.messages.map((m) => m.content)).toEqual(['Hello all'])
+    expect(f.peek(f.carol)?.member_count).toBe(3)
+    f.sendRules.set(`${f.hostId}->${f.id(f.bob)}`, 'im_peer_unknown')
+    expect(await f.post('Still flows', f.host)).toMatchObject({ status: 'accepted', seq: 2 })
+    expect(f.peek(f.carol)?.messages.map((m) => m.content)).toEqual(['Hello all', 'Still flows'])
+  })
+})
+
+describe('deterministic send errors', () => {
+  it('rejects a post to an unknown peer immediately instead of parking it', async () => {
+    const f = await fixture()
+    await joinedRoom(f)
+    f.sendRules.set(`${f.id(f.bob)}->${f.hostId}`, 'unknown_peer')
+    await expect(f.post('Never delivered', f.bob)).resolves.toMatchObject({
+      status: 'rejected',
+      error_code: 'unknown_peer',
+    })
+    f.sendRules.set(`${f.id(f.bob)}->${f.hostId}`, 'im_peer_unknown')
+    await expect(f.post('Runtime unknown peer', f.bob)).resolves.toMatchObject({
+      status: 'rejected',
+      error_code: 'unknown_peer',
+    })
+    // The parked operations are gone, so no retry loop revives them.
+    await f.advance(30_000)
+    await f.bob.rooms.retryPendingJoins()
+    expect(f.outbound.some(({ envelope }) => envelope.type === 'peer.room.post')).toBe(false)
+  })
+
+  it('rejects deterministic failures during retry without breaking the loop', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'group', room_id: 'room-a', name: 'A', actor: ACTOR })
+    await f.hostB.rooms.create({ kind: 'group', room_id: 'room-b', name: 'B', actor: ACTOR })
+    await f.invite(f.bob, 'room-a')
+    await f.accept(f.bob, 'room-a')
+    await f.hostB.rooms.issueInvite(
+      {
+        room_id: 'room-b',
+        host_node_id: f.hostBId,
+        actor: ACTOR,
+        target_node_id: f.id(f.bob),
+        target_actor: ACTOR,
+      },
+      750,
+    )
+    await f.accept(f.bob, 'room-b', f.hostBId)
+    f.sendRules.set(`${f.id(f.bob)}->${f.hostId}`, 'partition')
+    f.sendRules.set(`${f.id(f.bob)}->${f.hostBId}`, 'partition')
+    const first = f.post('to A', f.bob, 'room-a')
+    const second = f.post('to B', f.bob, 'room-b', f.hostBId)
+    await f.advance(2000)
+    f.sendRules.set(`${f.id(f.bob)}->${f.hostId}`, 'unknown_peer')
+    f.sendRules.delete(`${f.id(f.bob)}->${f.hostBId}`)
+    await f.bob.rooms.retryPendingJoins()
+    await expect(first).resolves.toMatchObject({ status: 'rejected', error_code: 'unknown_peer' })
+    await expect(second).resolves.toMatchObject({ status: 'accepted' })
+    expect(f.peek(f.bob, 'room-b', f.hostBId)?.messages.map((m) => m.content)).toEqual(['to B'])
+  })
+})
+
+describe('terminal ack convergence', () => {
+  it('converges a leave the host refuses because the membership is already gone', async () => {
+    const f = await fixture()
+    await joinedRoom(f)
+    // The kick notification is withheld so bob keeps a stale view.
+    f.sendRules.set(`${f.hostId}->${f.id(f.bob)}`, 'partition')
+    expect(await f.action('members.kick', { member_id: f.memberId(f.bob) }, 'team')).toMatchObject({
+      status: 'accepted',
+    })
+    f.sendRules.delete(`${f.hostId}->${f.id(f.bob)}`)
+    await expect(f.action('room.leave', {}, 'team', f.bob)).resolves.toMatchObject({
+      status: 'accepted',
+      local_only: true,
+      result: { room_id: 'team', converged_from: 'not_room_member' },
+    })
+    expect(f.peek(f.bob, 'team')).toBeUndefined()
+    // A stale snapshot cannot resurrect the converged view.
+    const stale = f.outbound.findLast(
+      ({ envelope }) =>
+        envelope.from_node_id === f.hostId &&
+        envelope.type === 'peer.room.event' &&
+        (envelope.payload as { room_id?: string; view?: unknown }).room_id === 'team' &&
+        (envelope.payload as { view?: unknown }).view,
+    )!.envelope
+    await f.bob.rooms.receive(stale)
+    expect(f.peek(f.bob, 'team')).toBeUndefined()
+  })
+
+  it('never converges a management action whose target parameter is not a member', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'group', room_id: 'crew', name: 'Crew', actor: ACTOR })
+    await f.invite(f.bob, 'crew')
+    await f.accept(f.bob, 'crew')
+    await f.action('members.set_role', { member_id: f.memberId(f.bob), role: 'admin' }, 'crew')
+    await expect(
+      f.actionOn('members.kick', { member_id: 'ghost@nowhere' }, 'crew', f.hostId, f.bob),
+    ).resolves.toMatchObject({ status: 'rejected', error_code: 'not_room_member' })
+    // The admin's own view of the room must survive a target-parameter answer.
+    expect(f.peek(f.bob, 'crew')).toBeDefined()
+  })
+
+  it('matches failed sync request acks and drops the dead view', async () => {
+    const f = await fixture()
+    await joinedRoom(f)
+    f.sendRules.set(`${f.hostId}->${f.id(f.bob)}`, 'partition')
+    expect(await f.action('room.delete', {}, 'team')).toMatchObject({ status: 'accepted' })
+    f.sendRules.delete(`${f.hostId}->${f.id(f.bob)}`)
+    await expect(f.bob.rooms.sync('team', f.hostId, ACTOR, 750)).resolves.toMatchObject({
+      status: 'rejected',
+      error_code: 'room_not_found',
+    })
+    expect(f.peek(f.bob, 'team')).toBeUndefined()
+  })
+
+  it('drops the view when a post is rejected as terminal but keeps the rejection', async () => {
+    const f = await fixture()
+    await joinedRoom(f)
+    f.sendRules.set(`${f.hostId}->${f.id(f.bob)}`, 'partition')
+    expect(await f.action('members.kick', { member_id: f.memberId(f.bob) }, 'team')).toMatchObject({
+      status: 'accepted',
+    })
+    f.sendRules.delete(`${f.hostId}->${f.id(f.bob)}`)
+    await expect(f.post('denied', f.bob)).resolves.toMatchObject({
+      status: 'rejected',
+      error_code: 'not_room_member',
+    })
+    expect(f.peek(f.bob, 'team')).toBeUndefined()
+  })
+})
+
+describe('forgetRemoteRoom', () => {
+  it('refuses locally hosted rooms and unknown local actors', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'group', room_id: 'team', name: 'Team', actor: ACTOR })
+    await expect(f.host.rooms.forgetRemoteRoom('team', f.hostId, ACTOR)).rejects.toThrow(
+      'wrong_host',
+    )
+    await expect(f.host.rooms.forgetRemoteRoom('team', f.id(f.bob), 'nobody')).rejects.toThrow(
+      'unknown_local_actor',
+    )
+  })
+
+  it('drops the view, abandons pending work, and keeps stale snapshots out', async () => {
+    const f = await fixture()
+    await joinedRoom(f)
+    f.sendRules.set(`${f.id(f.bob)}->${f.hostId}`, 'partition')
+    const held = f.post('held', f.bob)
+    const removed = await f.bob.rooms.forgetRemoteRoom('team', f.hostId, ACTOR)
+    expect(removed).toEqual({ removed: true, removed_children: [] })
+    expect(f.peek(f.bob, 'team')).toBeUndefined()
+    await expect(held).resolves.toMatchObject({ status: 'rejected', error_code: 'room_not_found' })
+    const stale = f.outbound.findLast(
+      ({ envelope }) =>
+        envelope.from_node_id === f.hostId &&
+        envelope.type === 'peer.room.event' &&
+        (envelope.payload as { room_id?: string; view?: unknown }).room_id === 'team' &&
+        (envelope.payload as { view?: unknown }).view,
+    )!.envelope
+    await f.bob.rooms.receive(stale)
+    expect(f.peek(f.bob, 'team')).toBeUndefined()
+  })
+
+  it('cascades to same-host Space children', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'space', room_id: 'org', name: 'Org', actor: ACTOR })
+    await f.action('space.room.create', { room_id: 'child', kind: 'group', name: 'Child' }, 'org')
+    await f.host.rooms.create({
+      kind: 'group',
+      room_id: 'child',
+      name: 'Child',
+      actor: ACTOR,
+      parent_space: { room_id: 'org', host_node_id: f.hostId },
+    })
+    await f.invite(f.bob, 'org')
+    await f.accept(f.bob, 'org')
+    // The Space projects the child's membership in a background fan-out.
+    await expect.poll(() => f.peek(f.bob, 'child')).toBeDefined()
+    const removed = await f.bob.rooms.forgetRemoteRoom('org', f.hostId, ACTOR)
+    expect(removed).toEqual({ removed: true, removed_children: ['child'] })
+    expect(f.peek(f.bob, 'org')).toBeUndefined()
+    expect(f.peek(f.bob, 'child')).toBeUndefined()
+  })
+})
+
+describe('force_local leave', () => {
+  it('refuses locally hosted rooms and non-leave actions', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'group', room_id: 'team', name: 'Team', actor: ACTOR })
+    await expect(
+      f.host.rooms.action(
+        {
+          room_id: 'team',
+          host_node_id: f.hostId,
+          actor: ACTOR,
+          action: 'room.leave',
+          params: { force_local: true },
+        },
+        750,
+      ),
+    ).rejects.toThrow('wrong_host')
+    await expect(
+      f.bob.rooms.action(
+        {
+          room_id: 'team',
+          host_node_id: f.hostId,
+          actor: ACTOR,
+          action: 'room.update_meta',
+          params: { force_local: true },
+        },
+        750,
+      ),
+    ).rejects.toThrow('invalid_params')
+  })
+
+  it('rejects when no local view exists', async () => {
+    const f = await fixture()
+    await expect(
+      f.bob.rooms.action(
+        {
+          room_id: 'ghost',
+          host_node_id: f.hostId,
+          actor: ACTOR,
+          action: 'room.leave',
+          params: { force_local: true },
+        },
+        750,
+      ),
+    ).resolves.toMatchObject({ status: 'rejected', error_code: 'not_room_member' })
+  })
+
+  it('leaves locally at once and tells the host without leaking the flag', async () => {
+    const f = await fixture()
+    await joinedRoom(f)
+    const start = f.outbound.length
+    const result = await f.bob.rooms.action(
+      {
+        room_id: 'team',
+        host_node_id: f.hostId,
+        actor: ACTOR,
+        action: 'room.leave',
+        params: { force_local: true },
+      },
+      750,
+    )
+    expect(result).toMatchObject({ status: 'accepted', local_only: true })
+    expect(f.peek(f.bob, 'team')).toBeUndefined()
+    const hosted = await f.host.rooms.listHosted()
+    // host + carol remain after bob's unilateral leave.
+    expect(hosted.find((room) => room.room_id === 'team')?.member_count).toBe(2)
+    // The transient leave frame reaches the host without the internal flag.
+    const leave = f.outbound
+      .slice(start)
+      .find(
+        ({ to, envelope }) =>
+          to === f.hostId &&
+          envelope.from_node_id === f.id(f.bob) &&
+          envelope.type === 'peer.room.action',
+      )!
+    expect((leave.envelope.payload as { params: Record<string, unknown> }).params).toEqual({})
+    expect(JSON.stringify(leave.envelope.payload)).not.toContain('force_local')
+    // The leave op answers with a regular ack that nobody waits for.
+    const ack = f.outbound
+      .slice(start)
+      .find(({ to, envelope }) => to === f.id(f.bob) && envelope.type === 'peer.room.action_ack')
+    expect(ack).toBeDefined()
+  })
+})
+
+describe('cleanupPeerBeforeUnbind', () => {
+  it('settles hosted memberships, owned rooms, remote views, and reports the impact', async () => {
+    const f = await fixture()
+    // Scenario ①: bob is an ordinary member of a room A hosts.
+    await f.host.rooms.create({ kind: 'group', room_id: 'a-room', name: 'A room', actor: ACTOR })
+    await f.invite(f.bob, 'a-room')
+    await f.accept(f.bob, 'a-room')
+    // Scenario ②: bob owns a room A only hosts.
+    await f.bob.rooms.createOnRemote({
+      kind: 'group',
+      name: 'Bob owned',
+      room_id: 'b-owned',
+      actor: ACTOR,
+      host_node_id: f.hostId,
+    })
+    // Scenario ③/④: bob hosts a room where A and carol are members.
+    await f.bob.rooms.create({ kind: 'group', room_id: 'b-room', name: 'B room', actor: ACTOR })
+    await f.invite(f.host, 'b-room', f.id(f.bob), f.bob)
+    await f.accept(f.host, 'b-room', f.id(f.bob))
+    await f.invite(f.carol, 'b-room', f.id(f.bob), f.bob)
+    await f.accept(f.carol, 'b-room', f.id(f.bob))
+
+    expect(f.host.rooms.describePeerRoomImpact(f.id(f.bob))).toEqual({
+      hostedMemberRooms: 1,
+      hostedOwnerRooms: 1,
+      remoteHostedRooms: 1,
+      remoteOwnedRooms: 0,
+    })
+
+    const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), {
+      notifyTimeoutMs: 1000,
+    })
+    expect(summary).toEqual({
+      removedFromHostedRooms: 1,
+      deletedHostedOwnerRooms: 1,
+      leftRemoteRooms: 1,
+    })
+    // ① the membership ended on the hosted room
+    const hosted = await f.host.rooms.listHosted()
+    expect(hosted.find((room) => room.room_id === 'a-room')?.member_count).toBe(1)
+    // ② the room bob owned on A is terminated
+    expect(hosted.find((room) => room.room_id === 'b-owned')).toBeUndefined()
+    // ③/④ A's view of bob's room is gone and the transient leave landed.
+    expect(f.peek(f.host, 'b-room', f.id(f.bob))).toBeUndefined()
+    const bobHosted = await f.bob.rooms.listHosted()
+    expect(bobHosted.find((room) => room.room_id === 'b-room')?.member_count).toBe(2)
+    // bob heard about every removal while still resolvable.
+    const removals = f.outbound.filter(
+      ({ to, envelope }) =>
+        to === f.id(f.bob) &&
+        envelope.type === 'peer.room.event' &&
+        (envelope.payload as { removed?: boolean }).removed,
+    )
+    expect(removals.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('runs without sending any frame to the peer when notifications are off', async () => {
+    const f = await fixture()
+    await f.host.rooms.create({ kind: 'group', room_id: 'a-room', name: 'A room', actor: ACTOR })
+    await f.invite(f.bob, 'a-room')
+    await f.accept(f.bob, 'a-room')
+    await f.bob.rooms.createOnRemote({
+      kind: 'group',
+      name: 'Bob owned',
+      room_id: 'b-owned',
+      actor: ACTOR,
+      host_node_id: f.hostId,
+    })
+    const start = f.outbound.length
+    const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), {
+      notifyPeer: false,
+    })
+    expect(summary).toEqual({
+      removedFromHostedRooms: 1,
+      deletedHostedOwnerRooms: 1,
+      leftRemoteRooms: 0,
+    })
+    expect(f.outbound.slice(start).some(({ to }) => to === f.id(f.bob))).toBe(false)
+    expect(
+      (await f.host.rooms.listHosted()).find((room) => room.room_id === 'b-owned'),
+    ).toBeUndefined()
+  })
+
+  it('finishes within the notification budget when the peer black holes frames', async () => {
+    const f = await fixture()
+    await f.bob.rooms.create({ kind: 'group', room_id: 'b-room', name: 'B room', actor: ACTOR })
+    await f.invite(f.host, 'b-room', f.id(f.bob), f.bob)
+    await f.accept(f.host, 'b-room', f.id(f.bob))
+    f.sendRules.set(`${f.hostId}->${f.id(f.bob)}`, 'hang')
+    const started = Date.now()
+    const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), {
+      notifyTimeoutMs: 120,
+    })
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect(summary).toEqual({
+      removedFromHostedRooms: 0,
+      deletedHostedOwnerRooms: 0,
+      leftRemoteRooms: 1,
+    })
+    expect(f.peek(f.host, 'b-room', f.id(f.bob))).toBeUndefined()
+  })
+
+  it('leaves rooms hosted by third parties untouched', async () => {
+    const f = await fixture()
+    // carol does not host; the third-party host here is hostB.
+    await f.hostB.rooms.create({ kind: 'group', room_id: 'c-room', name: 'C room', actor: ACTOR })
+    await f.hostB.rooms.issueInvite(
+      {
+        room_id: 'c-room',
+        host_node_id: f.hostBId,
+        actor: ACTOR,
+        target_node_id: f.id(f.host),
+        target_actor: ACTOR,
+      },
+      750,
+    )
+    await f.accept(f.host, 'c-room', f.hostBId)
+    await f.hostB.rooms.issueInvite(
+      {
+        room_id: 'c-room',
+        host_node_id: f.hostBId,
+        actor: ACTOR,
+        target_node_id: f.id(f.bob),
+        target_actor: ACTOR,
+      },
+      750,
+    )
+    await f.accept(f.bob, 'c-room', f.hostBId)
+    // bob's membership snapshot lands through a background fan-out.
+    await expect.poll(() => f.peek(f.host, 'c-room', f.hostBId)?.member_count).toBe(3)
+    const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob))
+    expect(summary).toEqual({
+      removedFromHostedRooms: 0,
+      deletedHostedOwnerRooms: 0,
+      leftRemoteRooms: 0,
+    })
+    expect(f.peek(f.host, 'c-room', f.hostBId)).toBeDefined()
+    expect(f.peek(f.host, 'c-room', f.hostBId)?.member_count).toBe(3)
+  })
+
+  it('collapses a cross-node Space binding to the owner', async () => {
+    const f = await fixture()
+    await f.bob.rooms.create({ kind: 'space', room_id: 'b-space', name: 'B space', actor: ACTOR })
+    await f.host.rooms.create({ kind: 'group', room_id: 'tied', name: 'Tied', actor: ACTOR })
+    await f.invite(f.carol, 'tied')
+    await f.accept(f.carol, 'tied')
+    const bind = () =>
+      f.actionOn(
+        'room.space.bind',
+        { space_room_id: 'b-space', space_host_node_id: f.id(f.bob) },
+        'tied',
+        f.hostId,
+        f.host,
+      )
+    // Binding resets membership to the owner while the binding exists.
+    await expect(bind()).resolves.toMatchObject({ status: 'accepted' })
+    expect(
+      (await f.host.rooms.listHosted()).find((room) => room.room_id === 'tied')?.member_count,
+    ).toBe(1)
+    const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), { notifyPeer: false })
+    expect(summary).toEqual({
+      removedFromHostedRooms: 0,
+      deletedHostedOwnerRooms: 0,
+      leftRemoteRooms: 0,
+    })
+    // The collapsed room admits members again.
+    await f.invite(f.carol, 'tied')
+    await f.accept(f.carol, 'tied')
+    expect(
+      (await f.host.rooms.listHosted()).find((room) => room.room_id === 'tied')?.member_count,
+    ).toBe(2)
+  })
+})

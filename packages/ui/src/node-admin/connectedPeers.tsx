@@ -213,18 +213,31 @@ function capabilityTags(peer: HumanImPeer, t: Translate) {
 
 function unbindImpact(peer: HumanImPeer, purgeDmHistory: boolean, t: Translate): string[] {
   const items: string[] = []
+  // Room relationships are the most consequential impact and are reported
+  // first when the host disclosed them.
+  const rooms = peer.rooms
+  if (rooms) {
+    if (rooms.hostedMemberRooms > 0)
+      items.push(t('peers.unbind.hostedMemberRooms', { count: rooms.hostedMemberRooms }))
+    if (rooms.hostedOwnerRooms > 0)
+      items.push(t('peers.unbind.hostedOwnerRooms', { count: rooms.hostedOwnerRooms }))
+    if (rooms.remoteHostedRooms > 0)
+      items.push(t('peers.unbind.remoteHostedRooms', { count: rooms.remoteHostedRooms }))
+    if (rooms.remoteOwnedRooms > 0)
+      items.push(t('peers.unbind.remoteOwnedRooms', { count: rooms.remoteOwnedRooms }))
+  }
   const routes = peer.transport?.relatedRouteCount ?? 0
   if (routes > 0) items.push(t('peers.unbind.routes', { count: routes }))
   if (peer.transport?.relayUrl) items.push(t('peers.unbind.relay'))
   else if (peer.transport?.relayInvalid) items.push(t('peers.unbind.relayInvalid'))
-  const rooms = peer.outbox?.roomPending ?? 0
-  if (rooms > 0) items.push(t('peers.unbind.rooms', { count: rooms }))
+  const queued = peer.outbox?.roomPending ?? 0
+  if (queued > 0) items.push(t('peers.unbind.rooms', { count: queued }))
   const relayQueued = peer.outbox?.relayQueued ?? 0
   if (relayQueued > 0) items.push(t('peers.unbind.relayQueued', { count: relayQueued }))
   const failed = peer.outbox?.dmFailed ?? 0
   if (purgeDmHistory && failed > 0) items.push(t('peers.unbind.dmFailed', { count: failed }))
-  const queued = peer.outbox?.dmQueued ?? 0
-  if (queued > 0) items.push(t('peers.unbind.pendingDm', { count: queued }))
+  const dmQueued = peer.outbox?.dmQueued ?? 0
+  if (dmQueued > 0) items.push(t('peers.unbind.pendingDm', { count: dmQueued }))
   if (!items.length) items.push(t('peers.unbind.none'))
   return items
 }

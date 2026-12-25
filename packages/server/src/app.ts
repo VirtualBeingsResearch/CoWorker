@@ -2028,8 +2028,10 @@ export function createApp(options: ServerAppOptions): Hono {
     if (denied) return denied
     if (!options.im) return imUnavailable(c)
     try {
-      await options.im.peers.remove(c.req.param('node_id') ?? '')
-      return c.json({ deleted: true })
+      // Unbind settles the room graph (memberships, owned rooms, remote views)
+      // before the peer is removed, and reports what it cleaned up.
+      const result = await options.im.removePeer(c.req.param('node_id') ?? '')
+      return c.json({ deleted: true, ...result })
     } catch (error) {
       return imError(c, error)
     }

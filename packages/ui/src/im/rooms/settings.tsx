@@ -10,10 +10,17 @@ import {
 } from '../../primitives/index.js'
 import { useState } from 'react'
 import { Board } from './board.js'
-import { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from './confirmKeys.js'
+import { deleteConfirmKey, deleteLabelKey } from './confirmKeys.js'
+import { RoomLeaveAction } from './leave.js'
 import { ChildSpaceBinding } from './spaceManagement.js'
 import { Confirm, Label, RoomSection } from './ui.js'
-import { succeeded, type RoomAction, type RoomTranslate, type RoomView } from './types.js'
+import {
+  succeeded,
+  type RoomAction,
+  type RoomPeer,
+  type RoomTranslate,
+  type RoomView,
+} from './types.js'
 
 export { deleteConfirmKey, deleteLabelKey, leaveConfirmKey } from './confirmKeys.js'
 
@@ -26,10 +33,14 @@ export function RoomSettings({
   alias,
   setAlias,
   rooms,
+  peers,
+  localActor,
 }: SettingsProps & {
   alias: string
   setAlias: (value: string) => void
   rooms: RoomView[]
+  peers: readonly RoomPeer[]
+  localActor: { nodeId: string }
 }) {
   const [draft, setDraft] = useState<{ base: string; value: string }>()
   const [aliasSaved, setAliasSaved] = useState(false)
@@ -88,15 +99,7 @@ export function RoomSettings({
             {aliasSaved ? t('rooms.aliasSaved') : undefined}
           </p>
         </form>
-        {!room.archived && (
-          <Confirm
-            destructive
-            label={t('rooms.settings.leave')}
-            question={t(leaveConfirmKey(room))}
-            t={t}
-            action={() => action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
-          />
-        )}
+        <RoomLeaveAction {...{ room, action, t, peers, localActor }} />
       </RoomSection>
       {!room.archived && room.role !== 'member' && (
         <RoomSection card title={t('rooms.settings.global')}>

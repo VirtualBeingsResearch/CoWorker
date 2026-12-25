@@ -228,6 +228,8 @@ function PolicyFixture() {
           alias={alias}
           setAlias={setAlias}
           rooms={[room]}
+          peers={[]}
+          localActor={{ actorId: 'user', nodeId: 'host' }}
         />
         <output aria-label="Last action">{lastAction}</output>
         <div ref={setPortal} className="cw-portal-root" />

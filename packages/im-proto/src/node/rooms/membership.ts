@@ -36,6 +36,7 @@ import {
   REMOVED,
   SPACE_ACCESS_NOTICE,
   VIEW,
+  deterministicSendError,
   managedLinkKey,
 } from './shared.js'
 import { RoomServiceSpaceGrants } from './spaceGrants.js'
@@ -612,7 +613,15 @@ export abstract class RoomServiceMembership extends RoomServiceSpaceGrants {
           continue
         }
       }
-      await this.dispatch(op)
+      try {
+        await this.dispatch(op)
+      } catch (error) {
+        // A transport-proven unknown peer can never deliver this operation:
+        // reject it now. Any other transient failure waits for the next cycle
+        // and must never break the loop or the scans that follow it.
+        const code = deterministicSendError(error)
+        if (code) await this.finish(op, { status: 'rejected', error_code: code })
+      }
     }
     await this.refreshSpacePolicies()
     for (const inv of this.invites.values())

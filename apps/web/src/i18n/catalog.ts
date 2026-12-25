@@ -2878,7 +2878,8 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   操作: 'Actions',
   允许好友中继: 'Allow peer relay',
   移除: 'Remove',
-  '移除这个好友节点？': 'Remove this peer node?',
+  '移除这个好友节点？该节点会被移出你托管的房间，你替它托管的房间会被终止并删除，本机也会退出由它托管的房间。':
+    'Remove this peer node? It is removed from rooms you host, rooms it owns on your node are terminated and deleted, and rooms it hosts are left from this device.',
   '还没有直接好友节点。': 'No direct peer nodes yet.',
   '服务端 rooms 列表返回本机托管资源及其存储、序列和迁移状态。':
     'The server rooms endpoint returns resources hosted by this node, with storage, sequence, and migration status.',

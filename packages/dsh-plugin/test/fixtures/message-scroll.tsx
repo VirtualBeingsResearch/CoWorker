@@ -103,6 +103,8 @@ function Fixture() {
         alias={alias}
         setAlias={setAlias}
         rooms={[room]}
+        peers={[]}
+        localActor={{ actorId: 'user', nodeId: 'host' }}
       />
     </>
   )

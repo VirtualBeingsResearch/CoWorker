@@ -148,6 +148,17 @@ export interface ImRuntime {
   diagnose(context?: ImDiagnoseContext): Promise<ImNodeDiagnosis>
   addPairingCode(code: string, options?: { note?: string }): Promise<AddPairingResult>
   resendPairingRequest(nodeId: string): Promise<AddPairingResult>
+  /**
+   * Unbind one peer: settle the room graph while the trust channel still
+   * exists, then remove the peer, its outbox, pairing attempts, and any
+   * frames parked for its reverse stream.
+   */
+  removePeer(nodeId: string): Promise<{
+    removed: boolean
+    removedFromHostedRooms: number
+    deletedHostedOwnerRooms: number
+    leftRemoteRooms: number
+  }>
   createPairInvite(input?: CreatePairInviteInput): Promise<ImPairInviteCreated>
   listPairInvites(): Promise<ImPairInviteView[]>
   revokePairInvite(tokenId: string): Promise<boolean>
@@ -668,6 +679,37 @@ class Runtime implements ImRuntime {
       attempt.hop_auth_key,
       attempt.frame,
     )
+  }
+
+  async removePeer(nodeId: string): Promise<{
+    removed: boolean
+    removedFromHostedRooms: number
+    deletedHostedOwnerRooms: number
+    leftRemoteRooms: number
+  }> {
+    const peer = await this.peers.get(nodeId)
+    if (!peer)
+      return {
+        removed: false,
+        removedFromHostedRooms: 0,
+        deletedHostedOwnerRooms: 0,
+        leftRemoteRooms: 0,
+      }
+    // Room cleanup runs while the peer is still registered, so a peer that is
+    // online through its reverse stream receives the transient removals live.
+    const roomCleanup = await this.rooms.cleanupPeerBeforeUnbind(nodeId, {
+      notifyPeer: peer.enabled === true,
+      notifyTimeoutMs: 1500,
+    })
+    // The registry hook closes the reverse stream for the removed peer.
+    await this.peers.remove(nodeId)
+    await this.node.dropOutboxForTarget(nodeId)
+    await this.pairing.clearOutboundAttempt(nodeId)
+    for (const { key } of await this.storage.entries<PeerRelayFrame>(
+      `im:reverse-pending:${nodeId}:`,
+    ))
+      await this.storage.delete(key)
+    return { removed: true, ...roomCleanup }
   }
   private async transmitOutboundPairAttempt(
     peer: ImPeer,

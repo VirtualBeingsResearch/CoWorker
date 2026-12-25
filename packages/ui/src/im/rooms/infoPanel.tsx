@@ -2,8 +2,9 @@ import { roomClass } from './classes.js'
 import { Button, SegmentedTabPanel, SegmentedTabs } from '../../primitives/index.js'
 import { useId, useState } from 'react'
 import { Close, Members } from '../../icons/index.js'
-import { Confirm } from './ui.js'
-import { RoomSettings, leaveConfirmKey } from './settings.js'
+import { Feedback, useOperation } from './ui.js'
+import { RoomLeaveAction } from './leave.js'
+import { RoomSettings } from './settings.js'
 import type { RoomAction, RoomPeer, RoomTranslate, RoomView } from './types.js'
 
 type InfoTab = 'profile' | 'manage'
@@ -38,6 +39,11 @@ export function RoomInfoPanel({
   const title = useId()
   const tabs = useId()
   const [tab, setTab] = useState<InfoTab>('profile')
+  const op = useOperation(t)
+  // Every action from the drawer reports through this panel's feedback line,
+  // including the shared leave control and the owner's delete confirmation.
+  const trackedAction: RoomAction = (name, params) =>
+    op.run(async () => (await action(name, params)) ?? { status: 'rejected' })
   const hostLabel =
     room.host_node_id === localActor.nodeId
       ? t('rooms.local')
@@ -171,8 +177,13 @@ export function RoomInfoPanel({
         active={tab === 'manage'}
         className={roomClass('cwi-info-scroll')}
       >
-        <RoomSettings {...{ room, action, t, alias, setAlias, rooms }} />
+        <RoomSettings
+          {...{ room, alias, setAlias, rooms, peers, localActor }}
+          action={trackedAction}
+          t={t}
+        />
       </SegmentedTabPanel>
+      <Feedback text={op.pending ? t('rooms.working') : op.feedback} />
       <footer className={roomClass('cwi-info-footer')}>
         {showInvite && (
           <Button
@@ -187,15 +198,7 @@ export function RoomInfoPanel({
           </Button>
         )}
         {showInvite && <div className={roomClass('cwi-info-divider')} role="presentation" />}
-        {!room.archived && (
-          <Confirm
-            destructive
-            label={t('rooms.settings.leave')}
-            question={t(leaveConfirmKey(room))}
-            t={t}
-            action={() => action(room.kind === 'space' ? 'space.leave' : 'room.leave')}
-          />
-        )}
+        <RoomLeaveAction {...{ room, action: trackedAction, t, peers, localActor }} />
       </footer>
     </section>
   )
