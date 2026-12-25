@@ -818,7 +818,7 @@
   .admin-local-preferences .web-theme-switch { display: none; }
   .mobile-settings-link,
   .mobile-hub-back { display: inline-flex !important; align-items: center; justify-content: center; gap: 4px; min-width: 30px; min-height: 30px; padding: 0 6px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-sm); color: var(--cw-alias-muted); background: var(--cw-alias-panel); font-size: 11px; text-decoration: none; }
-  .admin-tabbar { padding: 0 14px; gap: 20px; }
+  .admin-tabbar { position: static; padding: 0 14px; gap: 20px; }
   .admin-tabbar .hub-tabs { gap: 20px; }
   .hub-tab { font-size: 13px; }
   .admin-content.layout-page { padding: 16px 14px 32px; }

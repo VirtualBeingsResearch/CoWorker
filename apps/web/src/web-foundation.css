@@ -36,7 +36,12 @@
 }
 
 :where([data-cw-theme], [data-cw-theme] *) { box-sizing: border-box; }
-html { background: var(--bg); }
+/* Shared controls paint their own hover/active feedback; the UA's Android-blue
+   tap rectangle only reads as a broken selection on custom controls. */
+html {
+  background: var(--bg);
+  -webkit-tap-highlight-color: transparent;
+}
 
 body {
   margin: 0;
