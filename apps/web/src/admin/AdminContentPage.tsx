@@ -1,5 +1,5 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { Button, ShortcutKeys } from '@coworker/ui/primitives'
+import { Button, SearchField, ShortcutKeys } from '@coworker/ui/primitives'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import {
   RefreshCw,
@@ -473,15 +473,14 @@ export function ContentManager() {
   return (
     <div className="content-workbench">
       <aside className="content-rail" aria-label={t('{{label}} 能力目录', { label: kindLabel })}>
-        <label className="content-search">
-          <Search size={14} aria-hidden="true" />
-          <input
-            aria-label={t('搜索能力内容')}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('搜索名称或用途')}
-          />
-        </label>
+        <SearchField
+          className="content-search"
+          aria-label={t('搜索能力内容')}
+          value={query}
+          onChange={setQuery}
+          placeholder={t('搜索名称或用途')}
+          decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
+        />
         {loading ? (
           <Loading />
         ) : error ? (

@@ -58,12 +58,10 @@ export function FiltersSection() {
             onChange={setFiltered}
             placeholder={text('筛选日志', 'Filter logs')}
             decoration={{
-              className: 'demo-search',
               icon: <Search size={14} aria-hidden="true" />,
               clear: {
                 label: text('清除筛选'),
                 title: text('清除筛选'),
-                className: 'demo-search-clear',
                 icon: <X size={12} aria-hidden="true" />,
               },
             }}

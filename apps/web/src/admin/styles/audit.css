@@ -25,11 +25,8 @@
 .hub-audit-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .hub-audit-card .hub-audit-filters { padding: 12px 20px; border-bottom: var(--cw-hairline-width) solid var(--hub-line); }
 .hub-audit-view .hub-audit-filters { margin-bottom: 14px; }
-.hub-audit-search { display: flex; flex: 0 1 360px; align-items: center; gap: 7px; min-height: 34px; padding: 0 11px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-sm); color: var(--cw-alias-muted); background: var(--cw-alias-panel); }
-.hub-audit-search:focus-within { border-color: var(--cw-alias-accent); }
-.hub-audit-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--cw-alias-text); background: transparent; font-size: 12px; }
-/* The wrapper's :focus-within border announces focus; skip the inner ring. */
-.hub-audit-search input:focus-visible { outline: none; }
+/* Framed search chrome is owned by the shared SearchField; sizing stays here. */
+.hub-audit-search { flex: 0 1 360px; }
 .hub-audit-filters [data-cw-select] > [data-cw-select-trigger] { min-height: 34px; font-size: 12px; }
 .hub-audit-reset { margin-left: auto; }
 .hub-audit-reset[data-cw-button] { min-height: 34px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-sm); box-shadow: none; font-size: 12px; }

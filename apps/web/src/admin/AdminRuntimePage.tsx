@@ -28,6 +28,7 @@ import {
   Button,
   CodeSurface,
   Input,
+  SearchField,
   Textarea,
   type SelectOption,
   Select,
@@ -368,15 +369,14 @@ function Tasks({
             {t(note)}
           </p>
           <div className="runtime-card-tools">
-            <div className="runtime-search">
-              <Search size={14} aria-hidden="true" />
-              <input
-                aria-label={t('搜索')}
-                placeholder={`${t('搜索')}…`}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
+            <SearchField
+              className="runtime-search"
+              aria-label={t('搜索')}
+              placeholder={`${t('搜索')}…`}
+              value={query}
+              onChange={setQuery}
+              decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
+            />
             <button
               className="icon-btn"
               type="button"

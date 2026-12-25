@@ -1,6 +1,13 @@
 import { useFollowTail } from '../hooks/useFollowTail'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { Button, CodeSurface, DisclosureRow, Input, Textarea } from '@coworker/ui/primitives'
+import {
+  Button,
+  CodeSurface,
+  DisclosureRow,
+  Input,
+  SearchField,
+  Textarea,
+} from '@coworker/ui/primitives'
 import { useState, useEffect, useRef, type FormEvent, useMemo, useCallback } from 'react'
 import {
   MessagesSquare,
@@ -914,15 +921,14 @@ function ShortTermMemoryView({
               </span>
             </div>
             <div className="hub-stream-tools">
-              <label className="hub-stream-search">
-                <Search size={14} aria-hidden="true" />
-                <input
-                  aria-label={t('筛选消息')}
-                  value={messageQuery}
-                  onChange={(event) => setMessageQuery(event.target.value)}
-                  placeholder={t('筛选消息…')}
-                />
-              </label>
+              <SearchField
+                className="hub-stream-search"
+                aria-label={t('筛选消息')}
+                value={messageQuery}
+                onChange={setMessageQuery}
+                placeholder={t('筛选消息…')}
+                decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
+              />
               <div className="hub-stream-chips" role="group" aria-label={t('消息类型')}>
                 {MESSAGE_FILTERS.map((filter) => (
                   <button

@@ -301,7 +301,6 @@ export function PeopleView() {
               clear: {
                 label: t('清空搜索'),
                 title: t('清空'),
-                className: 'person-search-clear',
                 icon: <X size={13} aria-hidden="true" />,
               },
             }}

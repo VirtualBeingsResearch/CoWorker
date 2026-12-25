@@ -380,23 +380,8 @@
   border-right: var(--cw-hairline-width) solid var(--hub-line);
   background: var(--hub-inset);
 }
-.content-search {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 10px;
-  border: var(--cw-hairline-width) solid var(--hub-line);
-  border-radius: var(--cw-radius-sm);
-  color: var(--cw-alias-muted);
-  background: var(--cw-alias-panel);
-}
-.content-search:focus-within { border-color: var(--cw-alias-accent); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-halo-color, var(--cw-alias-focus-halo)); }
-.content-search input { min-width: 0; width: 100%; border: 0; outline: 0; color: var(--cw-alias-text); background: transparent; font-size: 13px; }
-/* The wrapper's :focus-within ring announces focus; skip the inner outline. */
-.content-search input:focus-visible { outline: none; }
-.content-search input::placeholder { color: color-mix(in srgb, var(--cw-alias-muted) 78%, transparent); }
+/* Framed search chrome is owned by the shared SearchField; sizing stays here. */
+.content-search { flex: none; min-inline-size: 0; }
 .content-items { display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; overflow: auto; }
 .content-items button {
   position: relative;

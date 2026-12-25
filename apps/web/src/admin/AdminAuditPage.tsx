@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react'
 import { Search, Activity, RefreshCw } from 'lucide-react'
-import { type SelectEntry, Select, Button } from '@coworker/ui/primitives'
+import { type SelectEntry, Select, Button, SearchField } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
 import { Panel, Loading, Empty, useLoad, api } from './primitives'
@@ -182,15 +182,14 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
         </span>
       </header>
       <div className="hub-audit-filters">
-        <label className="hub-audit-search">
-          <Search size={14} aria-hidden="true" />
-          <input
-            aria-label={t('搜索信道、对端地址、搭档端或来源')}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('搜索信道、对端地址、搭档端或来源')}
-          />
-        </label>
+        <SearchField
+          className="hub-audit-search"
+          aria-label={t('搜索信道、对端地址、搭档端或来源')}
+          value={query}
+          onChange={setQuery}
+          placeholder={t('搜索信道、对端地址、搭档端或来源')}
+          decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
+        />
         <Select
           aria-label={t('方向')}
           value={direction}
@@ -415,15 +414,14 @@ export function Audit() {
           className="hub-audit-view"
         >
           <div className="hub-audit-filters">
-            <label className="hub-audit-search">
-              <Search size={14} aria-hidden="true" />
-              <input
-                aria-label={t('搜索审计记录')}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t('搜索操作、目标或来源')}
-              />
-            </label>
+            <SearchField
+              className="hub-audit-search"
+              aria-label={t('搜索审计记录')}
+              value={query}
+              onChange={setQuery}
+              placeholder={t('搜索操作、目标或来源')}
+              decoration={{ icon: <Search size={14} aria-hidden="true" /> }}
+            />
             <Select
               aria-label={t('筛选审计结果')}
               value={result}

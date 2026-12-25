@@ -218,44 +218,7 @@
   }
 }
 
-/* SearchField decoration */
-
-.demo-search {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.demo-search input {
-  min-block-size: var(--cw-control-md);
-  padding: 0 10px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-sm);
-  background: var(--cw-alias-panel);
-  color: var(--cw-alias-text);
-  font: inherit;
-  font-size: var(--cw-text-md);
-}
-
-.demo-search-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 24px;
-  block-size: 24px;
-  border: 0;
-  border-radius: var(--cw-radius-xs);
-  background: transparent;
-  color: var(--cw-alias-muted);
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .demo-search-clear:hover {
-    color: var(--cw-alias-text);
-    background: var(--cw-alias-hover);
-  }
-}
+/* SearchField decoration: the framed chrome is owned by the component. */
 
 /* Menus */
 

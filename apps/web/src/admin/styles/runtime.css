@@ -370,34 +370,8 @@
   border-radius: var(--cw-radius-sm);
 }
 
-.runtime-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 10px;
-  border: var(--cw-hairline-width) solid var(--hub-line);
-  border-radius: var(--cw-radius-sm);
-  color: var(--cw-alias-muted);
-  background: var(--cw-alias-panel);
-  transition: border-color .16s ease;
-}
-.runtime-search:focus-within { border-color: var(--cw-alias-accent); }
-.runtime-search svg { flex: 0 0 auto; }
-.runtime-search input {
-  width: 180px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  color: var(--cw-alias-text);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-}
-/* The wrapper's :focus-within border announces focus; skip the inner outline. */
-.runtime-search input:focus-visible { outline: none; }
-.runtime-search input::placeholder { color: var(--cw-alias-muted); }
+/* Framed search chrome is owned by the shared SearchField; sizing stays here. */
+.runtime-search { width: 180px; }
 
 .runtime-task-list { display: grid; }
 .runtime-task {
@@ -852,8 +826,7 @@
   }
   .runtime-card-note { flex-basis: 100%; order: 3; white-space: normal; }
   .runtime-card-tools { order: 2; width: 100%; margin-left: 0; }
-  .runtime-search { flex: 1 1 auto; }
-  .runtime-search input { width: 100%; }
+  .runtime-search { flex: 1 1 auto; width: auto; }
   .runtime-task {
     grid-template-columns: 1fr;
     gap: 10px;

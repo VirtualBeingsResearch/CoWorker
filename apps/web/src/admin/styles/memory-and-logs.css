@@ -112,12 +112,8 @@
 .hub-stream-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .hub-stream-title h2 { margin: 0; color: var(--cw-alias-text); font: 500 16px/1.4 var(--font-display); white-space: nowrap; }
 .hub-stream-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.hub-stream-search { display: flex; align-items: center; gap: 7px; width: min(300px, 30vw); min-height: 32px; padding: 0 10px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-sm); color: var(--cw-alias-muted); background: var(--cw-alias-panel); }
-.hub-stream-search:focus-within { border-color: var(--cw-alias-accent); }
-.hub-stream-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--cw-alias-text); background: transparent; font-size: 12px; }
-/* Focus is announced by the wrapper's :focus-within border; the shared
-   focus-visible outline would double up inside the framed input. */
-.hub-stream-search input:focus-visible { outline: none; }
+/* Framed search chrome is owned by the shared SearchField; sizing stays here. */
+.hub-stream-search { width: min(300px, 30vw); }
 .hub-stream-chips { display: flex; align-items: center; gap: 6px; }
 .hub-stream-chips button { min-height: 32px; padding: 0 12px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-sm); color: var(--cw-alias-text); background: var(--cw-alias-panel); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .hub-stream-chips button.active { border-color: transparent; color: var(--cw-alias-panel); background: var(--cw-alias-text); }

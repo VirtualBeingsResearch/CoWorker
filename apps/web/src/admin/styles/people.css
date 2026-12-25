@@ -18,28 +18,9 @@
 
 .people-directory-tools { display: grid; gap: 8px; margin-bottom: 12px; }
 
-.person-search {
-  display: flex;
-  min-width: 0;
-  min-height: 36px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 8px 0 11px;
-  border: var(--cw-hairline-width) solid var(--hub-line);
-  border-radius: var(--cw-radius-sm);
-  color: var(--cw-alias-muted);
-  background: var(--cw-alias-panel);
-  transition: border-color .16s ease, box-shadow .16s ease;
-}
-.person-search:focus-within { border-color: var(--cw-alias-accent); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-halo-color, var(--cw-alias-focus-halo)); }
-.person-search > svg { flex: 0 0 auto; }
-.person-search input { width: 100%; min-width: 0; height: 34px; padding: 0; border: 0; outline: 0; color: var(--cw-alias-text); background: transparent; appearance: none; font-size: 13px; }
-.person-search input::-webkit-search-cancel-button { display: none; }
-.person-search input:focus-visible { outline: 0; }
-.person-search-clear { display: grid; flex: 0 0 24px; width: 24px; min-height: 24px; padding: 0; place-items: center; border: 0; border-radius: var(--cw-radius-xs); color: var(--cw-alias-muted); background: transparent; }
-@media (hover: hover) {
-  .person-search-clear:hover { color: var(--cw-alias-text); background: var(--cw-alias-hover); }
-}
+/* Framed search chrome is owned by the shared SearchField; sizing stays here. */
+.person-search { min-width: 0; }
+
 
 .person-create { margin: 0 0 12px; padding: 12px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-sm); background: var(--cw-alias-panel); }
 .person-create > label { display: block; margin-bottom: 6px; color: var(--cw-alias-muted); font-size: 11px; font-weight: 500; }

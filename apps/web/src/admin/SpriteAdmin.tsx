@@ -32,6 +32,7 @@ import {
   EditableCombobox,
   IconButton,
   Input,
+  SearchField,
   Textarea,
   Tooltip,
   Select,
@@ -356,25 +357,17 @@ export function SpritesPage() {
     <MasterDetailLayout className="sprite-workbench">
       <MasterDetailPane as="aside" className="sprite-directory">
         <div className="sprite-directory-tools">
-          <div className="person-search">
-            <Search size={14} aria-hidden="true" />
-            <input
-              aria-label={t('搜索精灵')}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t('搜索名字或职责')}
-            />
-            {query && (
-              <button
-                type="button"
-                className="person-search-clear"
-                aria-label={t('清空搜索')}
-                onClick={() => setQuery('')}
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
+          <SearchField
+            className="person-search"
+            aria-label={t('搜索精灵')}
+            value={query}
+            onChange={setQuery}
+            placeholder={t('搜索名字或职责')}
+            decoration={{
+              icon: <Search size={14} aria-hidden="true" />,
+              clear: { label: t('清空搜索'), icon: <X size={13} /> },
+            }}
+          />
           <Tooltip content={t('刷新精灵')}>
             {({ onClick: dismissHint, ...hint }) => (
               <IconButton

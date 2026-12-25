@@ -11,9 +11,9 @@ import { Input } from './FormControl.js'
 import css from './SearchField.module.css'
 
 type SearchDecoration = {
-  className: string
+  className?: string
   icon?: ReactNode
-  clear?: { label: string; title?: string; className: string; icon: ReactNode }
+  clear?: { label: string; title?: string; className?: string; icon: ReactNode }
 }
 
 export type SearchFieldProps = Omit<
@@ -26,8 +26,9 @@ export type SearchFieldProps = Omit<
 }
 
 /** Keeps unfinished IME input visible while publishing only committed search text.
-    With `decoration`, the field stays caller-styled; the component adds only search
-    hygiene (no native cancel button, coarse-pointer zoom guard). */
+    With `decoration`, the field renders inside a framed search box owned by this
+    component (icon slot, focus ring on the frame, optional clear action); the
+    input itself stays the shared Input primitive, so callers only add sizing. */
 export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(function SearchField(
   {
     value,
@@ -55,10 +56,9 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
   const composing = useRef(false)
   const [draft, setDraft] = useState<string | null>(null)
   const current = draft ?? value
-  const Control = decoration ? 'input' : Input
 
   const field = (
-    <Control
+    <Input
       {...inputProps}
       ref={attachInput}
       className={
@@ -97,15 +97,15 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
   if (!decoration) return field
   const { clear } = decoration
   return (
-    <div className={decoration.className}>
-      {decoration.icon}
+    <div className={[css.search, decoration.className].filter(Boolean).join(' ')}>
+      {decoration.icon && <span className={css.searchIcon}>{decoration.icon}</span>}
       {field}
       {/* Hidden while a composition is live: clearing mid-composition would leave
           the pending commit text to diff against the cleared value. */}
       {clear && current && !disabled && !readOnly && !composing.current && (
         <button
           type="button"
-          className={clear.className}
+          className={[css.searchClear, clear.className].filter(Boolean).join(' ')}
           aria-label={clear.label}
           title={clear.title}
           onClick={() => {

@@ -283,29 +283,8 @@
   .admin-back-link:hover { background: var(--cw-alias-hover); }
 }
 
-.settings-sidebar-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 12px;
-  border: var(--cw-hairline-width) solid var(--hub-line);
-  border-radius: var(--cw-radius-sm);
-  color: var(--cw-alias-muted);
-  background: var(--cw-alias-panel);
-}
-.settings-sidebar-search input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  color: var(--cw-alias-text);
-  background: transparent;
-  font: inherit;
-  font-size: 13px;
-}
-.settings-sidebar-search svg { flex: 0 0 auto; }
-
+/* The framed search-box chrome is owned by the shared SearchField; only the
+   sidebar placement stays here. */
 .settings-sidebar-nav { display: grid; gap: 16px; overflow-y: auto; }
 .settings-sidebar-group { display: grid; gap: 4px; }
 .settings-sidebar-group h2 {

@@ -247,7 +247,7 @@ describe('SegmentedTabs markup', () => {
 })
 
 describe('decorated SearchField markup', () => {
-  it('wraps the caller decoration around a search input without extra chrome', () => {
+  it('wraps the shared field in the framed search box with the caller decoration', () => {
     const html = renderToStaticMarkup(
       createElement(SearchField, {
         value: '',
@@ -261,8 +261,10 @@ describe('decorated SearchField markup', () => {
         },
       }),
     )
-    expect(html).toMatch(/^<div class="demo-search"><i><\/i><input/)
+    expect(html).toMatch(/^<div class="[^"]*search[^"]* demo-search">/)
+    expect(html).toContain('data-cw-field')
     expect(html).toContain('type="search"')
+    expect(html).toContain('searchIcon')
     expect(html).not.toContain('<button')
   })
 
