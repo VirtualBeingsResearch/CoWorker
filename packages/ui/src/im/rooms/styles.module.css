@@ -402,13 +402,16 @@
   .cwim-attachment-card [role='alert'] {
     flex: 1 1 100%;
   }
-  .cwim-image {
+  /* `.cwim-files li` from the host/settings modules paints every attachment
+     item as a wrapping flex row; the image preview stacks, so it needs the
+     compound selector to win that cascade. */
+  .cwim-files .cwim-image {
     display: grid;
     gap: 6px;
     justify-items: start;
     max-inline-size: 100%;
   }
-  .cwim-image-frame {
+  .cwim-files .cwim-image-frame {
     display: block;
     max-inline-size: min(320px, 100%);
     margin: 0;
@@ -418,12 +421,12 @@
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-field);
   }
-  .cwim-image-frame img {
+  .cwim-files .cwim-image-frame img {
     display: block;
     max-inline-size: 100%;
     max-block-size: 240px;
   }
-  .cwim-image-meta {
+  .cwim-files .cwim-image-meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -432,15 +435,13 @@
     font-size: 13px;
     color: var(--cw-alias-muted);
   }
-  .cwim-image-meta bdi {
+  .cwim-files .cwim-image-meta bdi {
     min-inline-size: 0;
+    max-inline-size: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--cw-alias-text);
-  }
-  .cwim-image-meta a {
-    color: var(--cw-alias-accent);
   }
   .cwr-msg-files {
     margin: 0;
