@@ -275,3 +275,46 @@ describe('room DM recipient selection', () => {
     expect(authorizeMemberDm).not.toHaveBeenCalled()
   })
 })
+
+describe('ImToolService.listConnections', () => {
+  it('expands peer actors, falls back to main when absent, and skips disabled peers', async () => {
+    const im = {
+      identity: { node_id: localNode, capabilities: { participant: true } },
+      settings: () => ({ wait_timeout_ms: 2000 }),
+      rooms: { list: () => [] },
+      peers: {
+        list: async () => [
+          {
+            node_id: firstPeer,
+            display_name: 'DSH Human',
+            online: true,
+            enabled: true,
+            actors: ['default', 'default', 'sprite:helper'],
+          },
+          {
+            node_id: secondPeer,
+            display_name: 'Legacy Node',
+            online: false,
+            enabled: true,
+            actors: [],
+          },
+          {
+            node_id: hostNode,
+            display_name: 'Disabled Node',
+            online: false,
+            enabled: false,
+            actors: ['default'],
+          },
+        ],
+      },
+    } as unknown as ImRuntime
+    const tool = new ImToolService({ resolveContext: () => ({ im }) })
+    const connections = await tool.listConnections('main')
+    expect(connections.map((entry) => entry.participant_id)).toEqual([
+      `peer:${firstPeer}:default`,
+      `peer:${firstPeer}:sprite:helper`,
+      `peer:${secondPeer}:main`,
+    ])
+    expect(connections.every((entry) => tool.isDestination(entry.participant_id))).toBe(true)
+  })
+})

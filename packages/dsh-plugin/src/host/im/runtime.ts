@@ -86,6 +86,18 @@ export interface HumanImIdentity {
 
 export type PeerHealthStatus = 'disabled' | 'online' | 'degraded' | 'unknown'
 
+export interface PeerProbeResult {
+  nodeId: string
+  ok: boolean
+  status: PeerHealthStatus
+  error?: PeerDeliveryErrorCode
+  checkedAt: string
+  transportMode: 'direct' | 'relay' | 'multi_hop'
+  nextHopNodeId?: string
+  /** True when routed via another peer so `ok` confirms next-hop forwarding custody. */
+  viaHop?: boolean
+}
+
 export interface HumanImPeer {
   nodeId: string
   /** Effective display name: `displayName || name`. */
@@ -315,6 +327,7 @@ export class HumanImRuntime {
   private readonly abort = new AbortController()
   private readonly operations = new Set<Promise<unknown>>()
   private readonly sends = new Set<number>()
+  private readonly probes = new Map<string, Promise<PeerProbeResult>>()
   private roomDmSends = 0
   private relayDrain?: Promise<void>
   private outboxFlushRun?: Promise<void>
@@ -809,6 +822,83 @@ export class HumanImRuntime {
   }
 
   /**
+   * Send one transient, signed `peer.room.ping` probe without queueing or
+   * persisting chat records, then update passive health from the outcome.
+   */
+  probePeer(nodeId: string): Promise<PeerProbeResult> {
+    this.assertActive()
+    if (typeof nodeId !== 'string' || !IM_NODE_ID_PATTERN.test(nodeId) || !this.store.peer(nodeId))
+      throw new HumanImError('unknown_peer')
+    const existing = this.probes.get(nodeId)
+    if (existing) return existing
+    const run = this.track(this.runProbe(nodeId))
+    this.probes.set(nodeId, run)
+    const release = () => {
+      if (this.probes.get(nodeId) === run) this.probes.delete(nodeId)
+    }
+    void run.then(release, release)
+    return run
+  }
+
+  private async runProbe(nodeId: string): Promise<PeerProbeResult> {
+    const peer = this.store.peer(nodeId)
+    if (!peer) throw new HumanImError('unknown_peer')
+    const now = this.now()
+    const checkedAt = new Date(now).toISOString()
+    const local = this.#identity.node_id
+    const nextHop = this.relay.nextHop(local, nodeId) ?? nodeId
+    const viaHop = nextHop !== nodeId
+    const route = viaHop
+      ? { transportMode: 'multi_hop' as const, nextHopNodeId: nextHop, viaHop: true }
+      : { transportMode: 'direct' as const }
+    if (peer.enabled === false) {
+      return { nodeId, ok: false, status: 'disabled', checkedAt, ...route }
+    }
+    const hopPeer = viaHop ? this.store.peer(nextHop) : peer
+    if (!hopPeer || hopPeer.enabled === false) {
+      return { nodeId, ok: false, status: 'degraded', error: 'unreachable', checkedAt, ...route }
+    }
+    const envelope = await signEnvelope(
+      {
+        protocol_version: 1,
+        event_id: createPeerEventId(),
+        from_node_id: local,
+        timestamp: checkedAt,
+        type: 'peer.room.ping',
+        payload: {},
+      },
+      this.#identity,
+    )
+    const frame = await createPeerRelayFrame(envelope, [peer.identity], {
+      target_node_ids: [nodeId],
+      priority: 'control',
+      hop_limit: HUMAN_MAX_HOPS,
+      created_at: now,
+      expires_at: now + 30_000,
+    })
+    this.assertActive()
+    const body = Buffer.from(JSON.stringify(frame))
+    let capturedError: PeerDeliveryErrorCode | undefined
+    const outcome = await this.transmit(hopPeer.endpoint, nextHop, body, undefined, (code) => {
+      capturedError = code
+      this.markHealth(nextHop, code)
+    })
+    const current = this.store.peer(nodeId)
+    if (!current) throw new HumanImError('unknown_peer')
+    const doneAt = new Date(this.now()).toISOString()
+    if (current.enabled === false) {
+      return { nodeId, ok: false, status: 'disabled', checkedAt: doneAt, ...route }
+    }
+    if (outcome === 'sent') {
+      this.markHealth(nextHop, undefined)
+      return { nodeId, ok: true, status: 'online', checkedAt: doneAt, ...route }
+    }
+    const error = capturedError ?? (outcome === 'failed' ? 'rejected' : 'unreachable')
+    if (!capturedError) this.markHealth(nextHop, error)
+    return { nodeId, ok: false, status: 'degraded', error, checkedAt: doneAt, ...route }
+  }
+
+  /**
    * Change local metadata for one peer: a local display name, the enable switch,
    * or an explicit direct endpoint. Never touches the remote cryptographic identity.
    */
@@ -1195,6 +1285,22 @@ export class HumanImRuntime {
         return
       }
       if (frame.route_trace.length > 1 && !this.rooms.acceptsRelay(envelope)) return fail(422, res)
+      if (envelope.type === 'peer.room.ping') {
+        if (
+          frame.target_node_ids.length !== 1 ||
+          frame.target_node_ids[0] !== local ||
+          frame.priority !== 'control' ||
+          frame.room_id ||
+          frame.encrypted.recipients.length !== 1 ||
+          frame.expires_at === undefined
+        )
+          return fail(422, res)
+        if (!this.peersStillEnabled(nodeId, frame.origin_node_id)) return fail(401, res)
+        this.markHealth(nodeId, undefined)
+        if (frame.origin_node_id !== nodeId) this.markHealth(frame.origin_node_id, undefined)
+        this.accept(res, 'delivered')
+        return
+      }
       if (envelope.type !== 'peer.dm') {
         const recipient = frame.encrypted.recipients.find(
           (entry) => entry.node_id === this.#identity.node_id,

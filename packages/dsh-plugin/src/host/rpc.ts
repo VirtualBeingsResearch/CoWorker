@@ -22,6 +22,7 @@ type ImOperations = Pick<
 export interface ImRpcOptions {
   listPeers?: () => Promise<unknown>
   identity?: () => Promise<unknown>
+  addPairing?: (code: string, expectedNodeId?: string) => Promise<unknown>
 }
 
 export interface RpcPeer {
@@ -106,10 +107,11 @@ export function createImRpc(
             return failure('invalid_request')
           if (typeof expectedNodeId === 'string' && expectedNodeId.length > 64)
             return failure('invalid_request')
+          const expected = typeof expectedNodeId === 'string' ? expectedNodeId : undefined
           return success(
-            await (
-              await getRuntime()
-            ).addPairing(code, typeof expectedNodeId === 'string' ? expectedNodeId : undefined),
+            options?.addPairing
+              ? await options.addPairing(code, expected)
+              : await (await getRuntime()).addPairing(code, expected),
           )
         }
         case 'listMessages':

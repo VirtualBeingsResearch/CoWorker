@@ -135,6 +135,8 @@ type FixtureOptions = {
   outbox?: Record<string, unknown>
   pairingError?: string
   routes?: readonly Record<string, unknown>[]
+  addedPeer?: Record<string, unknown>
+  probeResults?: readonly Record<string, unknown>[]
 }
 
 /**
@@ -149,6 +151,8 @@ function fixtureScript(options: FixtureOptions = {}): string {
   const outbox = options.outbox ?? null
   const pairingError = options.pairingError ?? ''
   const routes = options.routes ?? []
+  const addedPeer = options.addedPeer ?? null
+  const probeResults = options.probeResults ?? []
   return `(() => {
   window.fixtureCalls = []
   window.fixturePeers = ${JSON.stringify(peers)}
@@ -156,6 +160,8 @@ function fixtureScript(options: FixtureOptions = {}): string {
   window.fixtureOutbox = ${JSON.stringify(outbox)}
   window.fixtureRoutes = ${JSON.stringify(routes)}
   window.fixturePairingError = ${JSON.stringify(pairingError)}
+  window.fixtureAddedPeer = ${JSON.stringify(addedPeer)}
+  window.fixtureProbes = ${JSON.stringify(probeResults)}
   const ok = (value) => ({ ok: true, value })
   const fail = (code) => ({ ok: false, error: { code } })
   const record = (method, payload) => { window.fixtureCalls.push({ method, payload }) }
@@ -264,11 +270,56 @@ function fixtureScript(options: FixtureOptions = {}): string {
             removedRelay: false,
             droppedRoomOutbox: 0,
           })
-        case 'addPairing':
+        case 'addPairing': {
           record('addPairing', payload)
-          return window.fixturePairingError
-            ? fail(window.fixturePairingError)
-            : ok(clone(peerOf(data.expectedNodeId)))
+          if (window.fixturePairingError) return fail(window.fixturePairingError)
+          if (data.expectedNodeId) return ok(clone(peerOf(data.expectedNodeId)))
+          const created = clone(
+            window.fixtureAddedPeer ?? {
+              nodeId: 'im_new',
+              name: 'New Peer',
+              originalName: 'New Peer',
+              endpoint: 'https://new.example.test/a2a',
+              actors: ['main'],
+              enabled: true,
+              transport: { mode: 'direct' },
+              health: { status: 'unknown' },
+              outbox: { dmQueued: 0, dmFailed: 0, roomPending: 0, relayQueued: 0 },
+            },
+          )
+          window.fixturePeers = [
+            ...window.fixturePeers.filter((peer) => peer.nodeId !== created.nodeId),
+            created,
+          ]
+          return ok(clone(created))
+        }
+        case 'probePeer': {
+          record('probePeer', payload)
+          const peer = peerOf(data.nodeId)
+          if (!peer) return fail('unknown_peer')
+          const now = new Date().toISOString()
+          const result = window.fixtureProbes.length
+            ? clone(window.fixtureProbes.shift())
+            : {
+                nodeId: peer.nodeId,
+                ok: peer.enabled !== false,
+                status: peer.enabled === false ? 'disabled' : 'online',
+                checkedAt: now,
+                transportMode: peer.transport?.mode ?? 'direct',
+              }
+          if (result.ok) {
+            peer.health = { status: 'online', lastVerifiedAt: result.checkedAt ?? now }
+          } else if (result.status === 'disabled') {
+            peer.health = { status: 'disabled' }
+          } else {
+            peer.health = {
+              status: 'degraded',
+              lastError: result.error ?? 'unreachable',
+              lastErrorAt: result.checkedAt ?? now,
+            }
+          }
+          return ok(clone(result))
+        }
         case 'outbox.summary':
           return ok(clone(
             window.fixtureOutbox ?? {
@@ -793,6 +844,189 @@ it.skipIf(!ready)(
       await removeButton.click()
       await poll(async () => (await payloadsOf(page, 'relay.remove')).length).toBe(1)
       expect(await payloadsOf(page, 'relay.remove')).toContainEqual({ nodeId: 'im_beta' })
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'keeps pairing open on 0->1 Enter submit and probes unauthorized then re-checks to online',
+  async () => {
+    const addedPeer = {
+      nodeId: 'im_coworker',
+      name: 'CoWorker Node',
+      originalName: 'CoWorker Node',
+      endpoint: 'https://coworker.example.test/a2a',
+      actors: ['main'],
+      enabled: true,
+      transport: { mode: 'direct' },
+      health: { status: 'unknown' },
+      outbox: { dmQueued: 0, dmFailed: 0, roomPending: 0, relayQueued: 0 },
+    }
+    const { browser, page } = await openPanel(
+      fixtureScript({
+        peers: [],
+        messages: [],
+        addedPeer,
+        probeResults: [
+          {
+            nodeId: 'im_coworker',
+            ok: false,
+            status: 'degraded',
+            error: 'unauthorized',
+            checkedAt: at(0),
+            transportMode: 'direct',
+          },
+          {
+            nodeId: 'im_coworker',
+            ok: true,
+            status: 'online',
+            checkedAt: at(1000),
+            transportMode: 'direct',
+          },
+        ],
+      }),
+    )
+    try {
+      const importBox = page.locator('textarea[data-pairing-import]')
+      await importBox.waitFor()
+      await importBox.fill('im-id:v1:coworker-fixture\n')
+      expect(await importBox.inputValue()).toBe('im-id:v1:coworker-fixture')
+      await importBox.press('Enter')
+
+      await poll(async () => (await payloadsOf(page, 'addPairing')).length).toBe(1)
+      expect(await payloadsOf(page, 'addPairing')).toContainEqual({
+        code: 'im-id:v1:coworker-fixture',
+      })
+      await poll(async () => (await payloadsOf(page, 'probePeer')).length).toBe(1)
+      // Pairing area stays expanded after 0 -> 1 pairing so the instant probe result is visible.
+      expect(await importBox.isVisible()).toBe(true)
+      await page.getByText('peers.probe.unauthorized', { exact: true }).waitFor()
+      await expectText(peerRow(page, 'im_coworker'), 'peers.health.degradedPlain')
+
+      await page.getByRole('button', { name: 'peers.probe.retry' }).click()
+      await poll(async () => (await payloadsOf(page, 'probePeer')).length).toBe(2)
+      await page.getByText('peers.probe.online', { exact: true }).waitFor()
+      await expectText(peerRow(page, 'im_coworker'), 'peers.health.online')
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'resets governance section on sidebar start-direct and keeps a start-chat CTA when all DMs are deleted',
+  async () => {
+    const betaOnly = [peersFixture()[1]!]
+    const { browser, page } = await openPanel(fixtureScript({ peers: betaOnly }))
+    try {
+      await openGovernance(page, 1)
+      await page.getByRole('button', { name: 'governance.relay' }).click()
+      await poll(() => page.getByText('relay.title', { exact: true }).count()).toBe(1)
+      await page.getByRole('button', { name: 'governance.backToChats' }).click()
+
+      const directory = page.getByRole('complementary', { name: 'conversations.title' })
+      await directory.getByRole('button', { name: 'conversations.startDirect' }).click()
+      expect(
+        await page
+          .getByRole('button', { name: 'governance.identity' })
+          .getAttribute('aria-current'),
+      ).toBe('page')
+      const importBox = page.locator('textarea[data-pairing-import]')
+      await importBox.waitFor()
+      expect(await importBox.isVisible()).toBe(true)
+
+      await page.getByRole('button', { name: 'governance.backToChats' }).click()
+      await directory.getByRole('button', { name: 'conversations.moreFor' }).first().click()
+      await page.getByRole('menuitem', { name: 'conversations.delete' }).click()
+      const confirm = page.getByRole('group', { name: 'conversations.deleteConfirm' })
+      await confirm.waitFor()
+      await confirm.getByRole('button', { name: 'conversations.deleteAction', exact: true }).click()
+      await poll(() => directory.locator('button[data-kind="direct"]').count()).toBe(0)
+
+      const startButton = directory.getByRole('button', { name: 'conversations.startDirect' })
+      await startButton.waitFor()
+      await startButton.click()
+      expect(
+        await page
+          .getByRole('button', { name: 'governance.identity' })
+          .getAttribute('aria-current'),
+      ).toBe('page')
+      await importBox.waitFor()
+      expect(await importBox.isVisible()).toBe(true)
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'probes connectivity from a peer row and surfaces queued delivery-blocked guidance in direct chat',
+  async () => {
+    const peers = peersFixture()
+    peers[1]!['health'] = {
+      status: 'degraded',
+      lastError: 'unauthorized',
+      lastErrorAt: at(-MINUTE),
+    }
+    const messages = [
+      {
+        id: 'msg-queued-1',
+        peerNodeId: 'im_beta',
+        actorId: 'beta',
+        direction: 'outbound',
+        text: 'Waiting for mutual pairing',
+        timestamp: at(-MINUTE),
+        status: 'queued',
+      },
+    ]
+    const { browser, page } = await openPanel(
+      fixtureScript({
+        peers,
+        messages,
+        probeResults: [
+          {
+            nodeId: 'im_beta',
+            ok: true,
+            status: 'online',
+            checkedAt: at(0),
+            transportMode: 'direct',
+          },
+        ],
+      }),
+    )
+    try {
+      const directory = page.getByRole('complementary', { name: 'conversations.title' })
+      const betaChat = directory
+        .locator('button[data-kind="direct"]')
+        .filter({ hasText: 'Beta Node' })
+      await betaChat.waitFor()
+      await betaChat.click()
+
+      const banner = page.getByRole('complementary', {
+        name: 'conversations.deliveryBlocked.title',
+      })
+      await banner.waitFor()
+      await expectText(banner, 'conversations.deliveryBlocked.unauthorized')
+      await banner.getByRole('button', { name: 'conversations.deliveryBlocked.action' }).click()
+      expect(
+        await page
+          .getByRole('button', { name: 'governance.identity' })
+          .getAttribute('aria-current'),
+      ).toBe('page')
+
+      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.probe' }).click()
+      await poll(async () => (await payloadsOf(page, 'probePeer')).length).toBe(1)
+      expect(await payloadsOf(page, 'probePeer')).toContainEqual({ nodeId: 'im_beta' })
+      await expectText(peerRow(page, 'im_beta'), 'peers.health.online')
+
+      await page.getByRole('button', { name: 'governance.backToChats' }).click()
+      await betaChat.click()
+      await poll(() => banner.count()).toBe(0)
     } finally {
       await browser.close()
     }

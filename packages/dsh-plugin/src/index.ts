@@ -105,6 +105,10 @@ export function apply(ctx: PluginContext): void {
     const peers = await (await open()).describePeers()
     return Promise.all(peers.map(enrichPeer))
   }
+  const addPairing = async (code: string, expectedNodeId?: string) => {
+    const paired = await (await open()).addPairing(code, expectedNodeId)
+    return await enrichPeer(paired)
+  }
   const rpc = createImRpc(
     open,
     async (method, fields) => {
@@ -116,6 +120,21 @@ export function apply(ctx: PluginContext): void {
           return result
         }
         if (roomMethods.has(method)) return await roomRpc(await open(), method, fields)
+        if (method === 'probePeer') {
+          const { nodeId } = fields
+          if (typeof nodeId !== 'string' || nodeId.length > 64)
+            throw new ExtensionRpcError('unknown_peer')
+          const result = await (await open()).probePeer(nodeId)
+          if (result.transportMode !== 'multi_hop') {
+            try {
+              const { url } = await relay.status(nodeId)
+              if (url) return { ...result, transportMode: 'relay' as const }
+            } catch {
+              return { ...result, transportMode: 'relay' as const }
+            }
+          }
+          return result
+        }
         if (method === 'updatePeer') {
           const { nodeId, displayName, enabled, endpoint } = fields
           if (typeof nodeId !== 'string' || nodeId.length > 64)
@@ -198,7 +217,7 @@ export function apply(ctx: PluginContext): void {
         throw error
       }
     },
-    { listPeers: describePeers },
+    { listPeers: describePeers, addPairing },
   )
   const routes = [
     connection.fetch.register({

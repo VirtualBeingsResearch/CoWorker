@@ -11,7 +11,7 @@ import { NoticeBanner } from '../../patterns/index.js'
 import { ChatComposer } from '../../patterns/Chat.js'
 import { composerDocumentToText, type ComposerDocument } from '../../patterns/composerDocument.js'
 import type { Translate } from '../../i18n.js'
-import { dmKey } from '../model.js'
+import { dmKey, type PeerDeliveryErrorCode } from '../model.js'
 import { ROOM_DM_MAX_BYTES, roomDmKey, type RoomDmScope } from './roomDm.js'
 import { Timeline } from './timeline.js'
 import type { HumanImMessage } from './types.js'
@@ -93,6 +93,8 @@ export function DirectConversation({
   privateScope,
   peerDisabled = false,
   onEnablePeer,
+  peerHealthError,
+  onOpenNodeSettings,
   draft,
   setDraft,
   sending,
@@ -115,6 +117,10 @@ export function DirectConversation({
   peerDisabled?: boolean
   /** Re-enables the paired peer; the workspace refreshes peers after it resolves. */
   onEnablePeer?: () => Promise<void> | void
+  /** Most recent passive or probed delivery error for a paired direct peer. */
+  peerHealthError?: PeerDeliveryErrorCode
+  /** Opens node settings so the user can inspect pairing, connectivity, or relay status. */
+  onOpenNodeSettings?: () => void
   draft: ComposerDocument
   setDraft: (value: ComposerDocument) => void
   sending: boolean
@@ -181,6 +187,15 @@ export function DirectConversation({
     if (code === 'upstream_unreachable' || code === 'unavailable') return t('rooms.dm.unreachable')
     return t('chat.sendFailed', { reason: t(`error.${code}`) })
   }
+  const deliveryBlockedReason =
+    !privateScope &&
+    !peerDisabled &&
+    peerHealthError &&
+    (data ?? []).some(
+      (row) => row.direction === 'outbound' && (row.status === 'queued' || row.status === 'failed'),
+    )
+      ? peerHealthError
+      : undefined
 
   return (
     <>
@@ -221,6 +236,23 @@ export function DirectConversation({
               {t('conversations.peerDisabled.failed')}
             </p>
           )}
+        </NoticeBanner>
+      )}
+      {deliveryBlockedReason && (
+        <NoticeBanner
+          as="aside"
+          tone="warning"
+          title={t('conversations.deliveryBlocked.title')}
+          aria-label={t('conversations.deliveryBlocked.title')}
+          actions={
+            onOpenNodeSettings ? (
+              <Button type="button" size="sm" onClick={onOpenNodeSettings}>
+                {t('conversations.deliveryBlocked.action')}
+              </Button>
+            ) : undefined
+          }
+        >
+          <p>{t(`conversations.deliveryBlocked.${deliveryBlockedReason}`)}</p>
         </NoticeBanner>
       )}
       <ChatComposer

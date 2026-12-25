@@ -61,18 +61,24 @@ export class ImToolService {
     const rooms = context.rooms ?? im.rooms
     const out: ConnectionSummary[] = []
     for (const peer of await im.peers.list()) {
+      if (peer.enabled === false) continue
       const nodeId = peer.node_id
       const name = peer.display_name || nodeId
       const state = peer.online ? tr('im.online') : tr('im.offline')
-      out.push({
-        participant_id: `peer:${nodeId}:main`,
-        channel: 'im',
-        kind: 'peer',
-        display_name: tr('im.peer_summary', { name, state }),
-        active: Boolean(peer.online),
-        last_sent_at: null,
-        last_received_at: null,
-      })
+      const actors = peer.actors?.length ? [...new Set(peer.actors)] : ['main']
+      for (const peerActor of actors) {
+        const participantId = `peer:${nodeId}:${peerActor}`
+        if (!isImAddress(participantId)) continue
+        out.push({
+          participant_id: participantId,
+          channel: 'im',
+          kind: 'peer',
+          display_name: tr('im.peer_summary', { name, state }),
+          active: Boolean(peer.online),
+          last_sent_at: null,
+          last_received_at: null,
+        })
+      }
     }
     for (const view of rooms.list(actor)) {
       if (view.kind === 'space') {

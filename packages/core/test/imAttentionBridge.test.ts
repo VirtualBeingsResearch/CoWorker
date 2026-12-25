@@ -130,6 +130,9 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
       })
     }
   }
+  const receiveEnvelope = async (event: PeerEnvelope) => {
+    for (const listener of onEnvelopes) await listener(event)
+  }
   const receiveDm = async (origin: string, target?: string, roomScoped = true) => {
     const event: PeerEnvelope = {
       protocol_version: 1,
@@ -148,9 +151,9 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
         ...(target !== undefined ? { to_node_id: target } : {}),
       },
     }
-    for (const listener of onEnvelopes) await listener(event)
+    await receiveEnvelope(event)
   }
-  return { mailbox, inbox, emit, channel, receiveDm, router, room, available }
+  return { mailbox, inbox, emit, channel, receiveDm, receiveEnvelope, router, room, available }
 }
 
 describe('ImAttentionBridge room defaults', () => {
@@ -210,5 +213,69 @@ describe('ImAttentionBridge room private replies', () => {
     expect(mailbox.listMessages(`room_dm:room-a@${hostNode}:main:main`)).toMatchObject([
       { speaker_id: `${remoteNode}:main`, message_id: 'shared-dm-id', event_id: 'shared-dm-event' },
     ])
+  })
+})
+
+describe('ImAttentionBridge direct peer DMs', () => {
+  it('uses a canonical peer:<nodeId>:<actor> reply address and keeps legacy rows readable', async () => {
+    const { mailbox, inbox, receiveEnvelope, router } = setup()
+    const observed: Array<{ participant_id: string; content: string }> = []
+    inbox.addObserver((event) =>
+      observed.push({ participant_id: event.participant_id, content: event.content }),
+    )
+    const directChannel = `peer:${remoteNode}:main`
+    mailbox.setChannelMode('main', directChannel, 'immediate')
+
+    await receiveEnvelope({
+      protocol_version: 1,
+      event_id: 'direct-dsh-event',
+      type: 'peer.dm',
+      from_node_id: remoteNode,
+      timestamp: '2025-01-01T12:00:00.000Z',
+      signature: 'fixture',
+      payload: {
+        dm_id: 'direct-dsh-dm',
+        from_actor: 'default',
+        to_actor: 'main',
+        from_name: 'Human',
+        content: 'Hello from DSH',
+      },
+    })
+    expect(mailbox.listMessages(directChannel)).toMatchObject([
+      {
+        speaker_id: `peer:${remoteNode}:default`,
+        message_id: 'direct-dsh-dm',
+        event_id: 'direct-dsh-event',
+      },
+    ])
+    expect(observed).toHaveLength(1)
+    expect(observed[0]!.participant_id).toBe(`peer:${remoteNode}:default`)
+    expect(observed[0]!.content).toContain(remoteNode)
+    expect(observed[0]!.content).toContain('Hello from DSH')
+
+    // Legacy stored mailbox rows without the `peer:` prefix must still render the real node ID.
+    const legacy = mailbox.appendMessage({
+      channel_key: directChannel,
+      channel_label: 'Human',
+      speaker_kind: 'peer',
+      speaker_id: `${remoteNode}:default`,
+      speaker_name: 'Human',
+      content: 'Legacy direct text',
+      attachments: [],
+      recipient_owner_ids: ['main'],
+      message_id: 'legacy-dm-id',
+      event_id: 'legacy-dm-event',
+      created_at: '2025-01-01T12:01:00.000Z',
+      extra: { im: true },
+    })
+    await router.routeInbound('main', legacy, {
+      is_mention: true,
+      is_direct: true,
+      attention_mode: 'immediate',
+      source: 'im',
+    })
+    expect(observed).toHaveLength(2)
+    expect(observed[1]!.content).toContain(remoteNode)
+    expect(observed[1]!.content).toContain('Legacy direct text')
   })
 })

@@ -159,6 +159,7 @@ describe('Coworker IM owner peer administration', () => {
     for (const method of [
       'updatePeer',
       'removePeer',
+      'probePeer',
       'outbox.summary',
       'outbox.flush',
       'outbox.dropFailed',
@@ -189,7 +190,13 @@ describe('Coworker IM owner peer administration', () => {
     })
     expect(ops.listPeers).toHaveBeenCalledTimes(1)
     // A runtime-only mock has no handler for the new Host administration methods.
-    for (const method of ['updatePeer', 'removePeer', 'outbox.summary', 'outbox.flush']) {
+    for (const method of [
+      'updatePeer',
+      'removePeer',
+      'probePeer',
+      'outbox.summary',
+      'outbox.flush',
+    ]) {
       await expect(
         rpc(`coworkerIm.${method}`, { nodeId: 'im_peer' }, signal, browser),
       ).resolves.toMatchObject({ ok: false, error: { code: 'invalid_request' } })
@@ -216,6 +223,9 @@ describe('Coworker IM owner peer administration', () => {
         ['updatePeer', { nodeId: 'im_aaaaaaaaaaaa', endpoint: 5 }, 'invalid_endpoint'],
         ['removePeer', {}, 'unknown_peer'],
         ['removePeer', { nodeId: 'im_aaaaaaaaaaaa', purgeDmHistory: 'yes' }, 'invalid_request'],
+        ['probePeer', {}, 'unknown_peer'],
+        ['probePeer', { nodeId: 5 }, 'unknown_peer'],
+        ['probePeer', { nodeId: 'im_aaaaaaaaaaaa' }, 'unknown_peer'],
         ['addPairing', { code, expectedNodeId: 5 }, 'invalid_request'],
         ['addPairing', { code, expectedNodeId: 'x'.repeat(65) }, 'invalid_request'],
         ['addPairing', { code, expectedNodeId: 'im_aaaaaaaaaaaa' }, 'peer_mismatch'],
@@ -241,6 +251,18 @@ describe('Coworker IM owner peer administration', () => {
       const code = await pluginPeerCode(identity)
       const paired = okValue<Record<string, unknown>>(await plugin.call('addPairing', { code }))
       expect(paired['nodeId']).toBe(identity.node_id)
+      expect(paired['transport']).toMatchObject({ mode: 'direct' })
+
+      const unreachableProbe = okValue<Record<string, unknown>>(
+        await plugin.call('probePeer', { nodeId: identity.node_id }),
+      )
+      expect(unreachableProbe).toMatchObject({
+        nodeId: identity.node_id,
+        ok: false,
+        status: 'degraded',
+        error: 'unreachable',
+        transportMode: 'direct',
+      })
 
       const renamed = okValue<Record<string, unknown>>(
         await plugin.call('updatePeer', { nodeId: identity.node_id, displayName: '备注' }),
@@ -266,6 +288,11 @@ describe('Coworker IM owner peer administration', () => {
         await plugin.call('updatePeer', { nodeId: identity.node_id, enabled: false }),
       )
       expect(disabled['enabled']).toBe(false)
+      expect(okValue(await plugin.call('probePeer', { nodeId: identity.node_id }))).toMatchObject({
+        nodeId: identity.node_id,
+        ok: false,
+        status: 'disabled',
+      })
 
       expect(okValue(await plugin.call('outbox.summary', {}))).toMatchObject({
         totals: { dmQueued: 0, dmFailed: 0, roomPending: 0, relayQueued: 0 },

@@ -1,4 +1,9 @@
-import type { HumanImIdentity, HumanImMessage, HumanImPeer } from '../host/im/runtime.js'
+import type {
+  HumanImIdentity,
+  HumanImMessage,
+  HumanImPeer,
+  PeerProbeResult,
+} from '../host/im/runtime.js'
 import { IM_CHANNEL, IM_ENDPOINT } from '../wire.js'
 import {
   sameRoomDmScope,
@@ -7,7 +12,7 @@ import {
   type RoomDmScope,
 } from '@coworker/ui/im'
 
-export type { HumanImIdentity, HumanImMessage, HumanImPeer }
+export type { HumanImIdentity, HumanImMessage, HumanImPeer, PeerProbeResult }
 
 export type WireResult =
   | { readonly ok: true; readonly value: unknown }

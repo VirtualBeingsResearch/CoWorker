@@ -702,3 +702,36 @@ it('degrades one corrupted relay credential without hiding the other peers', asy
     await plugin.dispose()
   }
 })
+
+it('probes relay-configured peers with relay transportMode and reports relay_error without direct fallback', async () => {
+  const plugin = await startPlugin()
+  try {
+    const peerIdentity = await createImNodeIdentity({ actors: ['main'] })
+    const code = await pluginPeerCode(peerIdentity)
+    const initial = okValue<Record<string, unknown>>(await plugin.call('addPairing', { code }))
+    expect(initial['transport']).toMatchObject({ mode: 'direct' })
+
+    // Corrupt relay credential must keep mode: 'relay', fail with relay_error, and never hit direct.
+    plugin.records.set(relayCredentialKey(plugin.profileId, peerIdentity.node_id), {
+      kind: 'grant',
+      payload: 'unreadable-relay-grant',
+    })
+    const refreshed = okValue<Record<string, unknown>>(
+      await plugin.call('addPairing', { code, expectedNodeId: peerIdentity.node_id }),
+    )
+    expect(refreshed['transport']).toMatchObject({ mode: 'relay', relayInvalid: true })
+
+    const probed = okValue<Record<string, unknown>>(
+      await plugin.call('probePeer', { nodeId: peerIdentity.node_id }),
+    )
+    expect(probed).toMatchObject({
+      nodeId: peerIdentity.node_id,
+      ok: false,
+      status: 'degraded',
+      error: 'relay_error',
+      transportMode: 'relay',
+    })
+  } finally {
+    await plugin.dispose()
+  }
+})

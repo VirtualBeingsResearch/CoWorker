@@ -125,12 +125,31 @@
 
 /* Imported result --------------------------------------------------------- */
 
+.resultCard {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 12px 14px;
+  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+}
+
 .result {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 8px 12px;
   min-inline-size: 0;
+}
+
+.resultActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .result > .resultTitle {
@@ -138,7 +157,17 @@
   color: var(--cw-alias-text);
   font-size: 14px;
   line-height: 22px;
-  font-weight: 400;
+  font-weight: 500;
+}
+
+.probeChecking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 /* Standalone page for hosts that do not embed the steps ------------------- */

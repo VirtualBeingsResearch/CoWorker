@@ -406,3 +406,42 @@ it('delivers through a DSH relay to the real CoWorker runtime over HTTP', async 
   )
   expect(envelopes).toEqual([id(origin)])
 })
+
+it('probes a multi-hop peer via next hop without creating DM history or inbox records', async () => {
+  const { runtime: origin } = await host()
+  const { runtime: relay } = await host()
+  const { runtime: target } = await host()
+  await pair(origin, relay, target)
+  const originId = id(origin)
+  const relayId = id(relay)
+  const targetId = id(target)
+  await origin.setRelayRoute({
+    originNodeId: originId,
+    targetNodeId: targetId,
+    nextHopNodeId: relayId,
+  })
+  await relay.setRelayRoute({
+    originNodeId: originId,
+    targetNodeId: targetId,
+    nextHopNodeId: targetId,
+  })
+
+  const probed = await origin.probePeer(targetId)
+  expect(probed).toMatchObject({
+    nodeId: targetId,
+    ok: true,
+    status: 'online',
+    transportMode: 'multi_hop',
+    nextHopNodeId: relayId,
+    viaHop: true,
+  })
+  await vi.waitFor(() =>
+    expect(target.listPeers().find((peer) => peer.nodeId === originId)?.health?.status).toBe(
+      'online',
+    ),
+  )
+  expect(origin.listMessages(targetId, 'default')).toEqual([])
+  expect(target.listMessages(originId, 'default')).toEqual([])
+  expect(target.listChatPreviews()).toEqual({ latest: [], inbound: [] })
+  expect(await target.listRoomInbox()).toEqual([])
+})

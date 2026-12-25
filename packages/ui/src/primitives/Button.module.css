@@ -42,15 +42,16 @@
     var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 0;
 }
-.button:disabled {
+.button:disabled,
+.button[aria-disabled='true'] {
   opacity: 0.55;
   cursor: default;
 }
 @media (hover: hover) {
-  .button[data-cw-button]:not(:disabled):hover {
+  .button[data-cw-button]:not(:disabled):not([aria-disabled='true']):hover {
     background: var(--cw-alias-hover);
   }
-  .button[data-cw-variant='primary']:not(:disabled):hover {
+  .button[data-cw-variant='primary']:not(:disabled):not([aria-disabled='true']):hover {
     background: var(--cw-alias-action-hover);
   }
 }

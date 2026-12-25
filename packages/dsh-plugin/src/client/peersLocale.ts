@@ -58,6 +58,70 @@ const strings = {
   'peers.status.enabled': ['Enabled', '已启用'],
   'peers.status.disabled': ['Disabled', '已停用'],
   'peers.editName': ['Edit local display name', '修改本地显示名'],
+  'peers.probe': ['Test connection', '检测连通'],
+  'peers.probing': ['Checking…', '检测中…'],
+  'peers.probe.checking': [
+    'Checking connectivity and mutual pairing…',
+    '正在检测节点连通性与双向配对…',
+  ],
+  'peers.probe.retry': ['Check again', '重新检测'],
+  'peers.probe.openRelay': ['Configure relay', '配置中继'],
+  'peers.probe.online': [
+    'Connected and mutually paired. You can start chatting now.',
+    '连通正常，已完成双向配对，可以直接发消息。',
+  ],
+  'peers.probe.onlineViaHop': [
+    'Next hop accepted the check; delivery uses the multi-hop relay route.',
+    '下一跳已接收检测帧，消息将通过多跳路由转发。',
+  ],
+  'peers.probe.unauthorized': [
+    'Node reached, but the other side rejected authentication (401). Copy this node’s pairing code in step 1 and import it on the other node, then check again.',
+    '节点可达，但对方拒绝了鉴权（401）。请复制第 1 步中的本机配对码并导入对方节点，然后点击「重新检测」。',
+  ],
+  'peers.probe.unreachable': [
+    'Cannot reach {endpoint}. Check that the remote node is running and accessible from this device, or configure a relay.',
+    '无法连接到 {endpoint}。请确认对方节点正在运行且当前网络可达，或改用中继连接。',
+  ],
+  'peers.probe.relay_error': [
+    'The configured infrastructure relay returned an error. Check relay settings for this peer.',
+    '已配置的基础设施中继异常，请前往中继设置检查地址与令牌。',
+  ],
+  'peers.probe.rejected': [
+    'The remote node rejected the check. Refresh the pairing code or inspect the remote node status.',
+    '对方节点拒绝了本次连通检测，请刷新配对码或检查对方节点状态。',
+  ],
+  'peers.probe.disabled': [
+    'This peer is disabled. Re-enable it to test connectivity.',
+    '该节点已停用，重新启用后即可检测连通性。',
+  ],
+  'peers.probe.unknown': [
+    'Connectivity has not been verified yet. Click Check again to test.',
+    '尚未确认节点连通性，可点击「重新检测」验证。',
+  ],
+  'peers.probe.toastOnline': [
+    '{name} is online and mutually paired.',
+    '{name} 连通正常，已完成双向配对。',
+  ],
+  'peers.probe.toastOnlineViaHop': [
+    'Next hop accepted the check for {name} (multi-hop route).',
+    '已通过下一跳验证 {name} 的多跳链路。',
+  ],
+  'peers.probe.toastUnauthorized': [
+    '{name} rejected authentication (401). Make sure the other side has imported this node’s pairing code.',
+    '{name} 拒绝了鉴权（401），请确认对方已导入本机配对码。',
+  ],
+  'peers.probe.toastUnreachable': [
+    'Cannot reach {name}. Check its endpoint or configure a relay.',
+    '无法连接到 {name}，请检查端点或配置中继。',
+  ],
+  'peers.probe.toastRelayError': [
+    'Relay delivery failed for {name}. Check relay settings.',
+    '{name} 的中继通道异常，请检查中继设置。',
+  ],
+  'peers.probe.toastRejected': [
+    '{name} rejected the connectivity check.',
+    '{name} 拒绝了本次连通检测。',
+  ],
   'peers.relay': ['Relay', '中继'],
   'peers.details': ['Details', '详情'],
   'peers.hideDetails': ['Hide details', '收起详情'],
@@ -213,8 +277,8 @@ const strings = {
     '在此导入对方节点的配对码',
   ],
   'peers.pairing.importHelp': [
-    'Supports im-id.v1… pairing codes from CoWorker or any other human DSH node. Importing the same node again safely refreshes its endpoint and actors.',
-    '支持导入 CoWorker 或其他人类 DSH 节点的 im-id.v1… 配对码，重复导入同一节点将会安全刷新其端点与角色。',
+    'Supports im-id:v1:… pairing codes from CoWorker or any other human DSH node. Importing the same node again safely refreshes its endpoint and actors.',
+    '支持导入 CoWorker 或其他人类 DSH 节点的 im-id:v1:… 配对码，重复导入同一节点将会安全刷新其端点与角色。',
   ],
   'peers.pairing.showCode': ['Show the pairing code text', '展开配对码文本'],
   'peers.pairing.hideCode': ['Hide the pairing code text', '收起配对码文本'],

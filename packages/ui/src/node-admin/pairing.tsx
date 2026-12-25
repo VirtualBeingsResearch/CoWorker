@@ -1,10 +1,54 @@
 import { adminClass } from './classes.js'
 import css from './pairing.module.css'
-import { Button, Textarea, useToast } from '../primitives/index.js'
+import { Button, Spinner, Textarea, useToast } from '../primitives/index.js'
+import { NoticeBanner } from '../patterns/index.js'
+import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { Copy } from '../icons/index.js'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
-import type { ErrorCode, HumanImIdentity, HumanImPeer, ImAdminApi, Translate } from './model.js'
-import { errorCode, pairingInput, useOwnedSignal } from './model.js'
+import type {
+  ErrorCode,
+  HumanImIdentity,
+  HumanImPeer,
+  ImAdminApi,
+  PeerProbeResult,
+  Translate,
+} from './model.js'
+import { errorCode, isPeerProbeResult, pairingInput, useOwnedSignal } from './model.js'
+
+function probeFeedback(
+  result: PeerProbeResult | undefined,
+  peer: HumanImPeer,
+  t: Translate,
+): { tone: 'info' | 'warning' | 'neutral'; message: string; showRelay: boolean } {
+  if (!result) return { tone: 'neutral', message: t('peers.probe.unknown'), showRelay: false }
+  if (result.ok) {
+    return {
+      tone: 'info',
+      message: t(result.viaHop ? 'peers.probe.onlineViaHop' : 'peers.probe.online'),
+      showRelay: false,
+    }
+  }
+  if (result.status === 'disabled') {
+    return { tone: 'warning', message: t('peers.probe.disabled'), showRelay: false }
+  }
+  if (result.error === 'unauthorized') {
+    return { tone: 'warning', message: t('peers.probe.unauthorized'), showRelay: false }
+  }
+  if (result.error === 'unreachable') {
+    return {
+      tone: 'warning',
+      message: t('peers.probe.unreachable', { endpoint: peer.endpoint }),
+      showRelay: true,
+    }
+  }
+  if (result.error === 'relay_error') {
+    return { tone: 'warning', message: t('peers.probe.relay_error'), showRelay: true }
+  }
+  if (result.error === 'rejected') {
+    return { tone: 'warning', message: t('peers.probe.rejected'), showRelay: false }
+  }
+  return { tone: 'neutral', message: t('peers.probe.unknown'), showRelay: false }
+}
 
 /** The two-step pairing exchange. As `embedded` it renders the two step cards
     inside the connected-peers collapsible area: no page heading and no
@@ -15,6 +59,8 @@ export function Pairing({
   t,
   onPaired,
   onOpenChat,
+  onProbeComplete,
+  onOpenRelay,
   embedded = false,
   focusRequest,
 }: {
@@ -23,6 +69,8 @@ export function Pairing({
   t: Translate
   onPaired: (peer: HumanImPeer) => void
   onOpenChat: (peer: HumanImPeer) => void
+  onProbeComplete?: () => void
+  onOpenRelay?: (nodeId: string) => void
   embedded?: boolean
   focusRequest?: number
 }) {
@@ -35,6 +83,7 @@ export function Pairing({
   const importForm = useRef<HTMLFormElement>(null)
   const importInput = useRef<HTMLTextAreaElement>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
+  const { guards: guardComposition } = useCompositionGuard(importForm)
   const [showCode, setShowCode] = useState(false)
   const [code, setCode] = useState('')
   const notify = useToast()
@@ -42,9 +91,12 @@ export function Pairing({
   const [pairError, setPairError] = useState<ErrorCode>()
   const [imported, setImported] = useState<HumanImPeer>()
   const [busy, setBusy] = useState(false)
+  const [probing, setProbing] = useState(false)
+  const [probeResult, setProbeResult] = useState<PeerProbeResult>()
   const scope = useOwnedSignal()
   const copying = useRef(false)
   const pending = useRef(false)
+  const probeSeq = useRef(0)
   const pairing = useMemo(() => pairingInput(code), [code])
   const { tooLong } = pairing
   useEffect(() => {
@@ -57,6 +109,26 @@ export function Pairing({
     importInput.current?.focus()
     importInput.current?.select()
   }, [focusRequest])
+
+  async function probeImported(target: HumanImPeer) {
+    const signal = scope.current?.signal
+    if (!signal) return
+    const runId = ++probeSeq.current
+    setProbing(true)
+    setProbeResult(undefined)
+    try {
+      const raw = await api.invoke<unknown>('probePeer', { nodeId: target.nodeId }, signal)
+      if (signal.aborted || probeSeq.current !== runId) return
+      if (isPeerProbeResult(raw)) {
+        setProbeResult(raw)
+        onProbeComplete?.()
+      }
+    } catch {
+      // Probing is advisory: hosts without `probePeer` or transient RPC errors keep the imported peer intact.
+    } finally {
+      if (!signal.aborted && probeSeq.current === runId) setProbing(false)
+    }
+  }
 
   async function copy() {
     const signal = scope.current?.signal
@@ -84,12 +156,16 @@ export function Pairing({
     setBusy(true)
     setPairError(undefined)
     setImported(undefined)
+    setProbeResult(undefined)
+    setProbing(false)
+    probeSeq.current += 1
     try {
       const paired = await api.pair(pairing.code, signal)
       if (!signal.aborted) {
         setCode('')
         setImported(paired)
         onPaired(paired)
+        void probeImported(paired)
       }
     } catch (failure) {
       if (!signal.aborted) setPairError(errorCode(failure))
@@ -178,10 +254,20 @@ export function Pairing({
                 aria-invalid={tooLong || pairError ? true : undefined}
                 aria-describedby={tooLong || pairError ? `${inputHint} ${inputError}` : inputHint}
                 value={code}
+                onKeyDown={(event) => {
+                  if (guardComposition(event.nativeEvent)) return
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault()
+                    importForm.current?.requestSubmit()
+                  }
+                }}
                 onChange={(event) => {
-                  setCode(event.target.value)
+                  setCode(event.target.value.replace(/[\r\n]+/g, ''))
                   setPairError(undefined)
                   setImported(undefined)
+                  setProbeResult(undefined)
+                  setProbing(false)
+                  probeSeq.current += 1
                 }}
               />
               <Button
@@ -202,18 +288,61 @@ export function Pairing({
           </form>
         </section>
       </div>
-      {imported && (
-        <div className={css.result}>
-          <h3 ref={resultHeading} tabIndex={-1} className={css.resultTitle}>
-            {t('pairing.importedPeer', { name: imported.name })}
-          </h3>
-          {imported.actors.length > 0 && (
-            <Button size="sm" onClick={() => onOpenChat(imported)}>
-              {t('conversations.openChat')}
-            </Button>
-          )}
-        </div>
-      )}
+      {imported &&
+        (() => {
+          const feedback = probing ? undefined : probeFeedback(probeResult, imported, t)
+          return (
+            <div
+              className={css.resultCard}
+              data-probe-status={
+                probing ? 'checking' : (probeResult?.error ?? probeResult?.status ?? 'unknown')
+              }
+            >
+              <div className={css.result}>
+                <h3 ref={resultHeading} tabIndex={-1} className={css.resultTitle}>
+                  {t('pairing.importedPeer', { name: imported.name })}
+                </h3>
+                <div className={css.resultActions}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={probing}
+                    aria-busy={probing || undefined}
+                    onClick={() => void probeImported(imported)}
+                  >
+                    {t(probing ? 'peers.probing' : 'peers.probe.retry')}
+                  </Button>
+                  {feedback?.showRelay && onOpenRelay && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onOpenRelay(imported.nodeId)}
+                    >
+                      {t('peers.probe.openRelay')}
+                    </Button>
+                  )}
+                  {imported.actors.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant={probeResult?.ok ? 'primary' : 'outline'}
+                      onClick={() => onOpenChat(imported)}
+                    >
+                      {t('conversations.openChat')}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {probing ? (
+                <p className={css.probeChecking} role="status">
+                  <Spinner size={14} label={t('peers.probe.checking')} />
+                  <span>{t('peers.probe.checking')}</span>
+                </p>
+              ) : (
+                feedback && <NoticeBanner tone={feedback.tone}>{feedback.message}</NoticeBanner>
+              )}
+            </div>
+          )
+        })()}
     </div>
   )
 

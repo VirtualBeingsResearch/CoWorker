@@ -79,6 +79,24 @@ const strings = {
     'Could not re-enable this peer. Try again.',
     '无法重新启用该节点，请重试。',
   ],
+  'conversations.deliveryBlocked.title': ['Messages are waiting to be delivered', '消息暂未送达'],
+  'conversations.deliveryBlocked.action': ['Node settings', '前往节点管理'],
+  'conversations.deliveryBlocked.unauthorized': [
+    'The peer rejected authentication (401). Make sure the other side has imported this node’s pairing code.',
+    '对方拒绝了鉴权（401），请确认对方已导入本机配对码完成双向配对。',
+  ],
+  'conversations.deliveryBlocked.unreachable': [
+    'Cannot reach the peer’s endpoint right now. Messages will retry automatically, or you can update the endpoint or relay.',
+    '当前无法连接到对方端点。消息会自动重试，也可前往节点管理更新端点或配置中继。',
+  ],
+  'conversations.deliveryBlocked.relay_error': [
+    'The configured relay failed to forward messages. Check relay settings for this peer.',
+    '已配置的中继通道异常，请前往节点管理检查该节点的中继设置。',
+  ],
+  'conversations.deliveryBlocked.rejected': [
+    'The peer rejected delivery. Check the node status or refresh the pairing code.',
+    '对方拒绝接收消息，请前往节点管理检查节点状态或刷新配对码。',
+  ],
 } as const
 
 export const conversationLocale = (language: 0 | 1) =>

@@ -132,6 +132,10 @@ export interface PairingProps {
   t: Translate
   onPaired: (peer: HumanImPeer) => void
   onOpenChat: (peer: HumanImPeer) => void
+  /** Refresh peers after an active connectivity probe finishes. */
+  onProbeComplete?: () => void
+  /** Switch to the relay section with this peer preselected. */
+  onOpenRelay?: (nodeId: string) => void
   /** Rendered inside the collapsible pairing area: no page heading or duplicate identity details. */
   embedded?: boolean
   /** Incrementing value that focuses the import textarea. */
@@ -821,9 +825,17 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   function openSecondary(next: SecondaryPane) {
     if (next === 'create') {
       setCreateIntent((current) => ({ version: current.version + 1, preset: undefined }))
+    } else if (next === 'pairing') {
+      setGovernanceSection('identity')
     }
     if (next === pane && mobileView === 'detail') return
     setSecondary(next)
+    setMobileView('detail')
+  }
+  function openStartDirect() {
+    setGovernanceSection('identity')
+    setPairingOpen(true)
+    setSecondary('pairing')
     setMobileView('detail')
   }
   function openCreateRoom(preset?: CreateRoomPreset) {
@@ -901,6 +913,13 @@ export function ImWorkspace(props: ImWorkspaceProps) {
           ),
         ],
       }))
+      if (
+        sent.status === 'queued' ||
+        sent.status === 'failed' ||
+        Boolean(selectedPeer?.health?.lastError)
+      ) {
+        reloadPeers()
+      }
       return finishSend(sent)
     } catch (failure) {
       if (!signal.aborted) {
@@ -997,6 +1016,11 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                       const actor = peer.actors[0]
                       if (actor) openPeerChat(peer, actor)
                     }}
+                    onProbeComplete={reloadPeers}
+                    onOpenRelay={(nodeId: string) => {
+                      setRelayNodeId(nodeId)
+                      setGovernanceSection('relay')
+                    }}
                     onPaired={(peer: HumanImPeer) => {
                       for (const actor of peer.actors)
                         setHidden(dmKey(peer.nodeId, actor), undefined)
@@ -1012,7 +1036,9 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                       )
                       const actor = peer.actors[0]
                       if (actor) setSelection(dmKey(peer.nodeId, actor))
-                      // Keep the pairing instructions visible for the reciprocal exchange.
+                      // Keep the pairing area open so the user sees the instant probe result
+                      // and can finish the reciprocal exchange.
+                      setPairingOpen(true)
                       setSecondary('pairing')
                       reloadPeers()
                     }}
@@ -1088,7 +1114,9 @@ export function ImWorkspace(props: ImWorkspaceProps) {
           }}
           actions={actions}
           setPane={openSecondary}
+          onStartDirect={openStartDirect}
           onCreateRoom={openCreateRoom}
+          hasPeers={peers.length > 0}
           refreshing={snapshot.busy}
           loading={directory.loading && !rows.length}
           notices={
@@ -1188,10 +1216,16 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                     actor: selected.kind === 'room-dm' ? selected.scope.actorId : selected.actor,
                     authorName: selected.kind === 'room-dm' ? selected.title : undefined,
                     privateScope: selected.kind === 'room-dm' ? selected.scope : undefined,
-                    ...(selected.kind === 'direct' && selectedPeer?.enabled === false
+                    ...(selected.kind === 'direct'
                       ? {
-                          peerDisabled: true,
-                          onEnablePeer: () => enablePeer(selected.peer.nodeId),
+                          peerHealthError: selectedPeer?.health?.lastError,
+                          onOpenNodeSettings: () => openSecondary('pairing'),
+                          ...(selectedPeer?.enabled === false
+                            ? {
+                                peerDisabled: true,
+                                onEnablePeer: () => enablePeer(selected.peer.nodeId),
+                              }
+                            : {}),
                         }
                       : {}),
                     draft: drafts.get(selected.key) ?? emptyComposerDocument(),

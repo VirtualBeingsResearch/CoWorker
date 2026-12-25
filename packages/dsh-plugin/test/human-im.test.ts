@@ -18,6 +18,15 @@ import {
   type PeerEnvelope,
 } from '@virtualbeings/im-proto/wire'
 import { afterEach, expect, it, vi } from 'vitest'
+import {
+  AttentionFeedbackScheduler,
+  AttentionRouter,
+  HeuristicAttentionScorer,
+  InboxWatcher,
+  MailboxStore,
+  ShortTermMemory,
+} from '../../core/src/index.js'
+import { ImAttentionBridge } from '../../core/src/im/attentionBridge.js'
 import { createImRuntime, type ImRuntime } from '../../core/src/im/runtime.js'
 import { ImToolService } from '../../core/src/im/tools.js'
 import { HumanImRuntime, type HumanCredentials } from '../src/host/im/runtime.js'
@@ -955,4 +964,146 @@ it('flushes backed-off room outbox frames immediately, rejects disabled routes, 
   )
   expect(await dsh.outboxDropFailed()).toEqual({ removed: 1 })
   expect((await dsh.outboxSummary()).totals.dmFailed).toBe(0)
+})
+
+it('probes peer connectivity across unilateral, mutual, unreachable, and disabled states without side effects', async () => {
+  const dsh = await human(await tempDir())
+  const cw = await coworker()
+  const cwPeer = await dsh.addPairing(await cw.runtime.pairingCode())
+
+  // Unilateral pairing: CoWorker has not imported DSH yet -> 401 unauthorized.
+  const unilateral = await dsh.probePeer(cwPeer.nodeId)
+  expect(unilateral).toMatchObject({
+    nodeId: cwPeer.nodeId,
+    ok: false,
+    status: 'degraded',
+    error: 'unauthorized',
+    transportMode: 'direct',
+  })
+  expect(dsh.listPeers().find((peer) => peer.nodeId === cwPeer.nodeId)?.health).toMatchObject({
+    status: 'degraded',
+    lastError: 'unauthorized',
+  })
+  expect(dsh.listMessages(cwPeer.nodeId, 'main')).toEqual([])
+  expect(dsh.listChatPreviews()).toEqual({ latest: [], inbound: [] })
+
+  // Mutual pairing: CoWorker accepts the transient ping without emitting a DM.
+  await cw.runtime.peers.addCode(dsh.identity().pairingCode)
+  const beforeRequests = cw.requests.length
+  const [first, coalesced] = await Promise.all([
+    dsh.probePeer(cwPeer.nodeId),
+    dsh.probePeer(cwPeer.nodeId),
+  ])
+  expect(first).toEqual(coalesced)
+  expect(first).toMatchObject({
+    nodeId: cwPeer.nodeId,
+    ok: true,
+    status: 'online',
+    transportMode: 'direct',
+  })
+  expect(cw.requests.length).toBe(beforeRequests + 1)
+  expect(dsh.listPeers().find((peer) => peer.nodeId === cwPeer.nodeId)?.health?.status).toBe(
+    'online',
+  )
+  expect(dsh.listMessages(cwPeer.nodeId, 'main')).toEqual([])
+  expect(await dsh.listRoomInbox()).toEqual([])
+
+  // DSH <-> DSH probe marks both sides online and leaves DM/inbox untouched.
+  const partner = await human(await tempDir())
+  const partnerPeer = await dsh.addPairing(partner.identity().pairingCode)
+  await partner.addPairing(dsh.identity().pairingCode)
+  expect(await dsh.probePeer(partnerPeer.nodeId)).toMatchObject({
+    nodeId: partnerPeer.nodeId,
+    ok: true,
+    status: 'online',
+    transportMode: 'direct',
+  })
+  expect(
+    partner.listPeers().find((peer) => peer.nodeId === dsh.identity().nodeId)?.health?.status,
+  ).toBe('online')
+  expect(partner.listMessages(dsh.identity().nodeId, 'default')).toEqual([])
+  expect(partner.listChatPreviews()).toEqual({ latest: [], inbound: [] })
+  expect(await partner.listRoomInbox()).toEqual([])
+
+  // Disabled partner fails closed (401) for inbound ping frames too.
+  await partner.updatePeer(dsh.identity().nodeId, { enabled: false })
+  expect(await dsh.probePeer(partnerPeer.nodeId)).toMatchObject({
+    nodeId: partnerPeer.nodeId,
+    ok: false,
+    status: 'degraded',
+    error: 'unauthorized',
+  })
+
+  // Locally disabled peer returns disabled without network I/O.
+  await dsh.updatePeer(partnerPeer.nodeId, { enabled: false })
+  expect(await dsh.probePeer(partnerPeer.nodeId)).toMatchObject({
+    nodeId: partnerPeer.nodeId,
+    ok: false,
+    status: 'disabled',
+  })
+
+  // Unreachable endpoint reports unreachable.
+  const dead = await createImNodeIdentity({ actors: ['main'] })
+  const deadPeer = await dsh.addPairing(await pairing(dead, 'http://127.0.0.1:1'))
+  expect(await dsh.probePeer(deadPeer.nodeId)).toMatchObject({
+    nodeId: deadPeer.nodeId,
+    ok: false,
+    status: 'degraded',
+    error: 'unreachable',
+    transportMode: 'direct',
+  })
+})
+
+it('round-trips direct messages between DSH and CoWorker through ImAttentionBridge and ImToolService', async () => {
+  const dsh = await human(await tempDir())
+  const cw = await coworker()
+  const cwPeer = await dsh.addPairing(await cw.runtime.pairingCode())
+  await cw.runtime.peers.addCode(dsh.identity().pairingCode)
+
+  const mailbox = new MailboxStore(':memory:')
+  const shortTerm = new ShortTermMemory(':memory:')
+  const inbox = new InboxWatcher()
+  const scheduler = new AttentionFeedbackScheduler({ delayMs: 60_000 })
+  const router = new AttentionRouter({ mailbox, feedbackScheduler: scheduler })
+  const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: await tempDir() })
+  router.registerOwner({ ownerId: 'main', shortTerm, inbox, scorer, getIsSleeping: () => false })
+  const bridge = new ImAttentionBridge({ runtime: cw.runtime, router, mailbox })
+  cleanups.push(async () => {
+    bridge.close()
+    router.shutdown()
+    scheduler.close()
+    mailbox.close()
+    shortTerm.close()
+  })
+
+  const observed: Array<{ participant_id: string; content: string }> = []
+  inbox.addObserver((event) =>
+    observed.push({ participant_id: event.participant_id, content: event.content }),
+  )
+
+  expect((await dsh.sendDm(cwPeer.nodeId, 'main', '你好 CoWorker')).status).toBe('sent')
+  await vi.waitFor(() => expect(observed).toHaveLength(1), { timeout: 3000 })
+
+  const tools = new ImToolService({ resolveContext: () => ({ im: cw.runtime }) })
+  const replyAddress = observed[0]!.participant_id
+  expect(replyAddress).toBe(`peer:${dsh.identity().nodeId}:default`)
+  expect(tools.isDestination(replyAddress)).toBe(true)
+
+  const connections = await tools.listConnections('main')
+  expect(connections.map((entry) => entry.participant_id)).toContain(replyAddress)
+
+  await tools.send('main', 'CoWorker', {
+    participant_id: replyAddress,
+    message: '收到，这里是 CoWorker 回复',
+  })
+  await vi.waitFor(
+    () =>
+      expect(dsh.listMessages(cwPeer.nodeId, 'main')).toContainEqual(
+        expect.objectContaining({
+          direction: 'inbound',
+          text: '收到，这里是 CoWorker 回复',
+        }),
+      ),
+    { timeout: 3000 },
+  )
 })

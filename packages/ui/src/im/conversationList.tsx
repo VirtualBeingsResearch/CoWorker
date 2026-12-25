@@ -92,11 +92,13 @@ export function ConversationList({
   select,
   actions,
   setPane,
+  onStartDirect,
   onCreateRoom,
   inboxCount,
   refreshing,
   loading,
   onboarding,
+  hasPeers = false,
   onRefresh,
   notices,
   openSpace,
@@ -114,11 +116,13 @@ export function ConversationList({
   select: (key: string, targetSpace?: SpaceContextId) => void
   actions: ConversationActions
   setPane: (pane: SecondaryPane) => void
+  onStartDirect?: () => void
   onCreateRoom: (preset?: CreateRoomPreset) => void
   inboxCount: number
   refreshing: boolean
   loading: boolean
   onboarding: boolean
+  hasPeers?: boolean
   onRefresh: () => void
   notices: ReactNode
   /** Opens the collaboration space this panel's conversations are beside. Absent where there is none. */
@@ -128,6 +132,7 @@ export function ConversationList({
   locale?: string
 }) {
   const id = useId()
+  const startDirect = onStartDirect ?? (() => setPane('pairing'))
   const [expanded, setExpanded] = useState<string>()
   const [feedback, setFeedback] = useState('')
   const withFeedback: ConversationActions = {
@@ -408,8 +413,9 @@ export function ConversationList({
     label: string,
     items: ReactNode[],
     add?: { label: string; onClick: () => void },
+    options?: { showWhenEmpty?: boolean },
   ) {
-    if (!items.length) return null
+    if (!items.length && !options?.showWhenEmpty) return null
     const heading = `${id}-${key}`
     return (
       <section className={roomClass('cwi-list-section')} aria-labelledby={heading}>
@@ -429,7 +435,7 @@ export function ConversationList({
             </button>
           )}
         </div>
-        <ul className={roomClass('cwi-list')}>{items}</ul>
+        {items.length > 0 && <ul className={roomClass('cwi-list')}>{items}</ul>}
       </section>
     )
   }
@@ -520,7 +526,8 @@ export function ConversationList({
                 'direct',
                 t('conversations.sections.direct'),
                 view.direct.map((row) => renderRow(row)),
-                { label: t('conversations.startDirect'), onClick: () => setPane('pairing') },
+                { label: t('conversations.startDirect'), onClick: startDirect },
+                { showWhenEmpty: true },
               )}
               {renderSection(
                 'groups',
@@ -554,11 +561,16 @@ export function ConversationList({
               ) : (
                 <EmptyState announce message={t('conversations.none')} />
               )}
-              {onboarding && (
-                <Button variant="primary" onClick={() => setPane('pairing')}>
-                  {t('conversations.onboard')}
-                </Button>
-              )}
+              {!loading &&
+                (onboarding ? (
+                  <Button variant="primary" onClick={() => setPane('pairing')}>
+                    {t('conversations.onboard')}
+                  </Button>
+                ) : hasPeers ? (
+                  <Button variant="primary" onClick={startDirect}>
+                    {t('conversations.startDirect')}
+                  </Button>
+                ) : null)}
             </div>
           )
         ) : (
@@ -613,12 +625,25 @@ export function ConversationList({
                       label: t('conversations.startDirect'),
                       onClick: () => actions.room(activeSpaceRow, 'members'),
                     },
+                    { showWhenEmpty: true },
                   )}
                 </>
               ) : (
-                <div className={roomClass('cwi-list-empty')}>
-                  <EmptyState announce message={t('rooms.space.noRooms')} />
-                </div>
+                <>
+                  <div className={roomClass('cwi-list-empty')}>
+                    <EmptyState announce message={t('rooms.space.noRooms')} />
+                  </div>
+                  {renderSection(
+                    'direct',
+                    t('conversations.sections.direct'),
+                    [],
+                    {
+                      label: t('conversations.startDirect'),
+                      onClick: () => actions.room(activeSpaceRow, 'members'),
+                    },
+                    { showWhenEmpty: true },
+                  )}
+                </>
               )}
             </>
           )

@@ -231,6 +231,7 @@ export class ImAttentionBridge {
     const direct = !payload.room_id
     let channel: string
     let label: string
+    let directSpeakerId: string | undefined
     if (payload.room_id) {
       const room = this.runtime.rooms.memberDmRoomView(
         payload.room_id,
@@ -260,6 +261,15 @@ export class ImAttentionBridge {
       }
       label = tr('im.room_dm_label', { room: room.name })
     } else {
+      try {
+        directSpeakerId = formatImAddress({
+          kind: 'peer',
+          node_id: envelope.from_node_id,
+          actor: payload.from_actor,
+        })
+      } catch {
+        return
+      }
       channel = peerChannel(envelope.from_node_id, owner)
       label = tr('im.peer_summary', { name: payload.from_name, state: tr('im.online') })
     }
@@ -274,7 +284,9 @@ export class ImAttentionBridge {
       channel_label: label,
       speaker_kind: 'peer',
       // The router uses speaker_id as the inbound reply address.
-      speaker_id: exact ? channel : `${envelope.from_node_id}:${payload.from_actor}`,
+      speaker_id: exact
+        ? channel
+        : (directSpeakerId ?? `${envelope.from_node_id}:${payload.from_actor}`),
       speaker_name: payload.from_name || payload.from_actor,
       content: payload.content,
       attachments: payload.attachments ?? [],
@@ -508,7 +520,10 @@ export class ImAttentionBridge {
         : content
     }
     if (message.channel_key.startsWith('peer:')) {
-      const nodeId = message.speaker_id.split(':', 1)[0] ?? ''
+      const speaker = message.speaker_id
+      const nodeId = speaker.startsWith('peer:')
+        ? (speaker.slice('peer:'.length).split(':', 1)[0] ?? '')
+        : (speaker.split(':', 1)[0] ?? '')
       return tr('im.dm_inbound', {
         time: shortLocalTime(message.created_at),
         speaker: message.speaker_name,

@@ -23,15 +23,32 @@ import type {
   HumanImPeer,
   ImAdminApi,
   PeerHealthStatus,
+  PeerProbeResult,
   Translate,
 } from './model.js'
 import {
   PEER_DISPLAY_NAME_MAX,
   errorCode,
+  isPeerProbeResult,
   pairingInput,
   peerDisplayName,
   useOwnedSignal,
 } from './model.js'
+
+function probeToastMessage(result: PeerProbeResult, peer: HumanImPeer, t: Translate): string {
+  if (result.ok) {
+    return t(result.viaHop ? 'peers.probe.toastOnlineViaHop' : 'peers.probe.toastOnline', {
+      name: peer.name,
+    })
+  }
+  if (result.status === 'disabled') return t('peers.probe.disabled')
+  if (result.error === 'unauthorized')
+    return t('peers.probe.toastUnauthorized', { name: peer.name })
+  if (result.error === 'unreachable') return t('peers.probe.toastUnreachable', { name: peer.name })
+  if (result.error === 'relay_error') return t('peers.probe.toastRelayError', { name: peer.name })
+  if (result.error === 'rejected') return t('peers.probe.toastRejected', { name: peer.name })
+  return t('peers.probe.unknown')
+}
 
 const FILTERS = ['all', 'online', 'attention', 'disabled'] as const
 type PeerFilter = (typeof FILTERS)[number]
@@ -249,6 +266,7 @@ export function ConnectedPeersPanel({
   const [expanded, setExpanded] = useState<string>()
   const [pendingNameFocus, setPendingNameFocus] = useState<string>()
   const [operation, setOperation] = useState<Operation>()
+  const [probingNodeIds, setProbingNodeIds] = useState<ReadonlySet<string>>(() => new Set())
   const [rowError, setRowError] = useState<{ nodeId: string; code: ErrorCode }>()
   const [unbind, setUnbind] = useState<HumanImPeer>()
   const [purgeDmHistory, setPurgeDmHistory] = useState(false)
@@ -318,12 +336,38 @@ export function ConnectedPeersPanel({
   }
 
   function openPairing() {
+    onPairingOpenChange(true)
     if (!pairingOpen) {
-      onPairingOpenChange(true)
       setPairingFocusPending(true)
       return
     }
     pairingArea.current?.querySelector<HTMLElement>('[data-pairing-import]')?.focus()
+  }
+
+  async function probePeer(peer: HumanImPeer) {
+    const signal = scope.current?.signal
+    if (!signal || peer.enabled === false || probingNodeIds.has(peer.nodeId)) return
+    setProbingNodeIds((current) => new Set(current).add(peer.nodeId))
+    setRowError(undefined)
+    try {
+      const raw = await api.invoke<unknown>('probePeer', { nodeId: peer.nodeId }, signal)
+      if (signal.aborted) return
+      if (isPeerProbeResult(raw)) {
+        notify({ message: probeToastMessage(raw, peer, t) })
+        onChanged()
+      }
+    } catch (failure) {
+      if (!signal.aborted) setRowError({ nodeId: peer.nodeId, code: errorCode(failure) })
+    } finally {
+      if (!signal.aborted) {
+        setProbingNodeIds((current) => {
+          if (!current.has(peer.nodeId)) return current
+          const next = new Set(current)
+          next.delete(peer.nodeId)
+          return next
+        })
+      }
+    }
   }
 
   async function copyNodeId(peer: HumanImPeer) {
@@ -469,6 +513,7 @@ export function ConnectedPeersPanel({
                 const enabled = peer.enabled !== false
                 const state = peerState(peer)
                 const rowBusy = operation?.nodeId === peer.nodeId
+                const probingHere = probingNodeIds.has(peer.nodeId)
                 const error = rowError?.nodeId === peer.nodeId ? rowError.code : undefined
                 const expandedHere = expanded === peer.nodeId
                 const via = transportVia(peer, peers, local, t)
@@ -534,6 +579,14 @@ export function ConnectedPeersPanel({
                           </Switch>
                         </span>
                         <div className={css.buttons}>
+                          <Button
+                            size="sm"
+                            disabled={!enabled || probingHere}
+                            aria-busy={probingHere || undefined}
+                            onClick={() => void probePeer(peer)}
+                          >
+                            {t(probingHere ? 'peers.probing' : 'peers.probe')}
+                          </Button>
                           <Button size="sm" onClick={() => onOpenRelay(peer.nodeId)}>
                             {t('peers.relay')}
                           </Button>
@@ -803,6 +856,19 @@ function PeerDetail({
     }
   }
 
+  function triggerAutoProbe(target: HumanImPeer) {
+    const signal = scope.current?.signal
+    if (!signal || target.enabled === false) return
+    void api
+      .invoke<unknown>('probePeer', { nodeId: target.nodeId }, signal)
+      .then((raw) => {
+        if (signal.aborted || !isPeerProbeResult(raw)) return
+        notify({ message: probeToastMessage(raw, target, t) })
+        onChanged()
+      })
+      .catch(() => undefined)
+  }
+
   async function saveEndpoint() {
     const signal = scope.current?.signal
     if (!signal || busy || rowBusy) return
@@ -823,6 +889,7 @@ function PeerDetail({
       setEndpointValue(updated.endpoint)
       notify({ message: t('peers.endpointSaved') })
       onChanged()
+      triggerAutoProbe(updated)
     } catch (failure) {
       if (!signal.aborted) setError({ field: 'endpoint', code: errorCode(failure) })
     } finally {
@@ -841,7 +908,7 @@ function PeerDetail({
     setError(undefined)
     setPairingTooLong(false)
     try {
-      await api.invoke<HumanImPeer>(
+      const updated = await api.invoke<HumanImPeer>(
         'addPairing',
         { code: pairing.code, expectedNodeId: peer.nodeId },
         signal,
@@ -850,6 +917,7 @@ function PeerDetail({
       setCode('')
       notify({ message: t('peers.pairingRefreshed') })
       onChanged()
+      triggerAutoProbe(updated ?? peer)
     } catch (failure) {
       if (!signal.aborted) setError({ field: 'pairing', code: errorCode(failure) })
     } finally {

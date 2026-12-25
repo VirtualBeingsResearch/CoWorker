@@ -7,6 +7,39 @@ export type PeerDeliveryErrorCode = 'unreachable' | 'unauthorized' | 'relay_erro
 
 export type PeerHealthStatus = 'disabled' | 'online' | 'degraded' | 'unknown'
 
+export interface PeerProbeResult {
+  nodeId: string
+  ok: boolean
+  status: PeerHealthStatus
+  error?: PeerDeliveryErrorCode
+  checkedAt: string
+  transportMode?: 'direct' | 'relay' | 'multi_hop'
+  nextHopNodeId?: string
+  viaHop?: boolean
+}
+
+const PROBE_STATUSES: ReadonlySet<string> = new Set(['disabled', 'online', 'degraded', 'unknown'])
+const PROBE_ERRORS: ReadonlySet<string> = new Set([
+  'unreachable',
+  'unauthorized',
+  'relay_error',
+  'rejected',
+])
+
+export function isPeerProbeResult(value: unknown): value is PeerProbeResult {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.nodeId === 'string' &&
+    typeof record.ok === 'boolean' &&
+    typeof record.status === 'string' &&
+    PROBE_STATUSES.has(record.status) &&
+    typeof record.checkedAt === 'string' &&
+    (record.error === undefined ||
+      (typeof record.error === 'string' && PROBE_ERRORS.has(record.error)))
+  )
+}
+
 export interface HumanImIdentity {
   nodeId: string
   actorId: string
