@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.6.1 - Unreleased
+
+- docs(release): finalize v0.6.0 changelog (#275)
+- fix(memory): repair memories missing from the Chroma vector index at start-up (#276)
+- fix(channels): stop delivering empty inbound messages to the model (#278)
+- feat(bubble,sprite): upgrade Bubble subagent capabilities and add persistent Sprites (#277)
+- feat(triggers): add unified trigger system with 10 sources, admin UI, and v1-to-v2 migration (#279)
+- feat(channels,server): show restarting notice on progress placeholders during restart (#281)
+- fix(channels): call Telegram getUpdates on its receiver (#282)
+- fix(identity,server): read identity files on demand without repeated load logs (#280)
+- fix(memory): unify token estimation across pin listing, compression slicing, and budget notices (#283)
+- feat(core): let subconscious modes open trusted communicate targets (#286)
+- feat(admin): add a continue control for passively sleeping sprites (#289)
+- feat(sprites): complete toolset and align visibility and path guidance (#292)
+- fix(core): avoid task reminders accumulating during model outages (#293)
+- fix(core): make task reminders respect sleep and describe task changes (#295)
+- chore(workspace): retire legacy Tauri desktop app, unify apps/web, refactor modules, and upgrade toolchain (#296)
+- fix(docker): reap orphaned processes with container init (#298)
+
 ## 0.6.0 - 2026-11-29
 
 - docs(release): finalize v0.5.0 changelog (#273)
