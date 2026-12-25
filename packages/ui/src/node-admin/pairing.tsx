@@ -2,9 +2,8 @@ import { adminClass } from './classes.js'
 import css from './pairing.module.css'
 import {
   Button,
-  Checkbox,
   Input,
-  Select,
+  SegmentedControl,
   Spinner,
   Tag,
   Textarea,
@@ -356,22 +355,20 @@ export function Pairing({
                 />
                 {!autoAccept && (
                   <>
-                    <Select
-                      className={css.inviteSelect}
+                    <SegmentedControl
+                      className={css.inviteSegmented}
+                      label={t('peers.invite.ttlLabel')}
                       value={inviteTtl}
-                      disabled={creatingInvite}
-                      aria-label={t('peers.invite.ttlLabel')}
                       onChange={(next) => setInviteTtl(next === '24h' ? '24h' : '15m')}
                       options={[
                         { value: '15m', label: t('peers.invite.ttl15m') },
                         { value: '24h', label: t('peers.invite.ttl24h') },
                       ]}
                     />
-                    <Select
-                      className={css.inviteSelect}
+                    <SegmentedControl
+                      className={css.inviteSegmented}
+                      label={t('peers.invite.usesLabel')}
                       value={inviteMaxUses}
-                      disabled={creatingInvite}
-                      aria-label={t('peers.invite.usesLabel')}
                       onChange={(next) =>
                         setInviteMaxUses(next === '5' || next === '10' ? next : '1')
                       }
@@ -393,21 +390,25 @@ export function Pairing({
                 </Button>
               </div>
               <div className={css.inviteRow}>
-                <label className={css.inviteCheckbox}>
-                  <Checkbox
-                    checked={autoAccept}
-                    disabled={creatingInvite}
-                    onChange={(event) => {
-                      const checked = event.currentTarget.checked
-                      setAutoAccept(checked)
-                      if (checked) {
-                        setInviteTtl('15m')
-                        setInviteMaxUses('1')
-                      }
-                    }}
-                  />
-                  <span>{t('peers.invite.autoAccept')}</span>
-                </label>
+                <SegmentedControl
+                  className={css.inviteMode}
+                  label={t('peers.invite.modeLabel')}
+                  value={autoAccept ? 'auto' : 'confirm'}
+                  disabled={creatingInvite}
+                  onChange={(next) => {
+                    const auto = next === 'auto'
+                    setAutoAccept(auto)
+                    if (auto) {
+                      setInviteTtl('15m')
+                      setInviteMaxUses('1')
+                    }
+                  }}
+                  options={[
+                    { value: 'auto', label: t('peers.invite.modeAuto') },
+                    { value: 'confirm', label: t('peers.invite.modeConfirm') },
+                  ]}
+                />
+                {autoAccept && <p className={css.hint}>{t('peers.invite.autoHint')}</p>}
               </div>
               {inviteError && (
                 <p className={css.copyError} role="alert">

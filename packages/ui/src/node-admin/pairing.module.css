@@ -104,17 +104,14 @@
   min-inline-size: 0;
 }
 
-.inviteSelect {
+.inviteSegmented {
   flex: 0 0 auto;
 }
 
-.inviteCheckbox {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--cw-alias-text);
-  font-size: 13px;
-  line-height: 20px;
+/* The approval-mode control drives which options make sense: auto-approve pins
+   15 minutes / one use, while "recipient confirms" reveals the custom picks. */
+.inviteMode {
+  flex: 0 0 auto;
 }
 
 .inviteCreated {
