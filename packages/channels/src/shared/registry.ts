@@ -14,6 +14,7 @@ import {
   filterOutboundByCapabilities,
   type ChannelAccessController,
   type ChannelAdapter,
+  type ChannelManagementProvider,
   type ChannelStatusSnapshot,
   type InboundChannelMessage,
   type InboundHandler,
@@ -102,7 +103,9 @@ function similarParticipantIds(participantId: string, knownIds: string[]): strin
 
 export class ChannelRegistry {
   private readonly adapters = new Map<string, ChannelAdapter>()
+  private readonly managementProviders = new Map<string, ChannelManagementProvider>()
   private readonly controllers = new Map<string, AbortController>()
+  private inboundHandler: InboundHandler | null = null
   private fallbackAdapter: ChannelAdapter | null = null
   private progressCoordinator: ChannelProgressCoordinator | null = null
   readonly access: ChannelAccessPolicy
@@ -131,11 +134,34 @@ export class ChannelRegistry {
     return this.progressCoordinator
   }
 
-  register(adapter: ChannelAdapter): void {
+  register(adapter: ChannelAdapter, management?: ChannelManagementProvider): void {
     this.adapters.set(adapter.name, adapter)
+    if (management) {
+      this.managementProviders.set(adapter.name, management)
+    } else {
+      this.managementProviders.delete(adapter.name)
+    }
     if (adapter.participantPrefix === '') {
       this.fallbackAdapter = adapter
     }
+  }
+
+  unregister(name: string): boolean {
+    this.managementProviders.delete(name)
+    const adapter = this.adapters.get(name)
+    if (!adapter) return false
+    if (this.fallbackAdapter === adapter) {
+      this.fallbackAdapter = null
+    }
+    return this.adapters.delete(name)
+  }
+
+  getManagement(name: string): ChannelManagementProvider | undefined {
+    return this.managementProviders.get(name)
+  }
+
+  isStarted(): boolean {
+    return this.inboundHandler !== null
   }
 
   get(name: string): ChannelAdapter | undefined {
@@ -365,20 +391,38 @@ export class ChannelRegistry {
   }
 
   async startAll(onInbound: InboundHandler): Promise<void> {
+    this.inboundHandler = onInbound
     this.progressCoordinator?.start()
     for (const adapter of this.adapters.values()) {
-      const controller = new AbortController()
-      this.controllers.set(adapter.name, controller)
-      adapter.setAccessController?.(this.accessController)
-      try {
-        await adapter.start(
-          (msg) => this.deliverInbound(adapter, onInbound, msg),
-          controller.signal,
-        )
-      } catch (err) {
-        log.error('Channel runtime exited with error:', err, { channel: adapter.name })
-        throw err
-      }
+      await this.startOne(adapter.name)
+    }
+  }
+
+  async startOne(name: string): Promise<void> {
+    const adapter = this.adapters.get(name)
+    const onInbound = this.inboundHandler
+    if (!adapter || !onInbound || this.controllers.has(name)) return
+    const controller = new AbortController()
+    this.controllers.set(name, controller)
+    adapter.setAccessController?.(this.accessController)
+    try {
+      await adapter.start((msg) => this.deliverInbound(adapter, onInbound, msg), controller.signal)
+    } catch (err) {
+      this.controllers.delete(name)
+      log.error('Channel runtime exited with error:', err, { channel: adapter.name })
+      throw err
+    }
+  }
+
+  async stopOne(name: string): Promise<void> {
+    const controller = this.controllers.get(name)
+    if (controller) {
+      controller.abort(new Error(`channel ${name} stopping`))
+      this.controllers.delete(name)
+    }
+    const adapter = this.adapters.get(name)
+    if (adapter) {
+      await adapter.stop()
     }
   }
 
@@ -506,6 +550,7 @@ export class ChannelRegistry {
   }
 
   async stopAll(options?: ClosePlaceholdersOptions): Promise<void> {
+    this.inboundHandler = null
     this.progressCoordinator?.stop()
     await this.progressCoordinator?.closeAllPlaceholders(options).catch(() => {})
     for (const [name, controller] of this.controllers.entries()) {

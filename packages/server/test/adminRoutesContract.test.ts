@@ -133,6 +133,11 @@ const ADMIN_ROUTE_ORDER = [
   'POST /tokens/primary',
   'GET /tunnel/qr',
   'GET /tunnel/qr.png',
+  'GET /plugins',
+  'POST /plugins/:id/enable',
+  'POST /plugins/:id/disable',
+  'POST /plugins/:id/reload',
+  'ALL /*',
 ] as const
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -171,7 +176,7 @@ function postJson(app: ReturnType<typeof createAdminRouter>, path: string, body:
 }
 
 describe('admin router route-order contract', () => {
-  it('registers all 109 (method, path) entries in the pinned order', async () => {
+  it('registers all pinned (method, path) entries in the exact order', async () => {
     const { app } = await boot()
     const registered = app.routes.map((route) => `${route.method} ${route.path}`)
 

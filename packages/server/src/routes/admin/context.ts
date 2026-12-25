@@ -66,6 +66,7 @@ import {
   WebhookTriggerSource,
   type WebSearchProviderConfig,
 } from '@coworker/core'
+import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import {
   AdminConfigError,
   buildEffectiveConfig,
@@ -118,6 +119,7 @@ export interface AdminRouterOptions {
   }
   relayClient?: RelayClient
   tunnelManager?: TunnelManager
+  pluginHost?: CoworkerPluginHost
   getTunnelUrl?: () => string
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
@@ -173,6 +175,7 @@ export function createAdminContext(options: AdminRouterOptions) {
     weixinManager,
     relayClient,
     tunnelManager,
+    pluginHost,
   } = options
   const inheritedConfig = structuredClone(options.inheritedConfig ?? config)
   const alarms = options.alarms ?? runtime.alarms ?? new AlarmStore(':memory:')
@@ -227,6 +230,7 @@ export function createAdminContext(options: AdminRouterOptions) {
     onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
     onWebSearchChange: options.onWebSearchChange,
     onBubbleThinkingChange: options.onBubbleThinkingChange,
+    onPluginConfigChange: (pluginId, next) => pluginHost?.updatePluginConfig(pluginId, next),
     onCompatTimeoutChange: (seconds) => openaiChannel?.setTimeoutSeconds(seconds),
     // Reasons accumulate across patches: a path that still differs from the
     // running process keeps requiring a restart until the process restarts,
@@ -1111,6 +1115,7 @@ export function createAdminContext(options: AdminRouterOptions) {
     weixinManager,
     relayClient,
     tunnelManager,
+    pluginHost,
     inheritedConfig,
     alarms,
     bubbles,

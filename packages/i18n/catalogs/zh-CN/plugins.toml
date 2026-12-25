@@ -1,0 +1,4 @@
+[api.plugins]
+unavailable = "插件宿主未启用"
+not_found = "未找到插件：{{id}}"
+action_failed = "插件操作失败：{{error}}"

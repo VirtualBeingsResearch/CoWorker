@@ -68,6 +68,13 @@ export class PluginUpgradeDispatcher {
     }
   }
 
+  hasHandler(url: string | undefined): boolean {
+    const pathname = extractPathname(url)
+    return this.routes.some(
+      (route) => pathname === route.pathPrefix || pathname.startsWith(`${route.pathPrefix}/`),
+    )
+  }
+
   async dispatch(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<boolean> {
     const pathname = extractPathname(req.url)
     for (const route of this.routes) {

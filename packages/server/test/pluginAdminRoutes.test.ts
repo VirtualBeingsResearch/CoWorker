@@ -1,0 +1,206 @@
+import { describe, expect, it } from 'vitest'
+import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import { CoworkerPluginHost } from '@coworker/plugin-host'
+import { registerPluginCatalog, trPlugin, withLocale } from '@coworker/i18n'
+import { createHarness, mountApp } from './helpers/runtimeHarness.js'
+
+const ADMIN_TOKEN = 'plugin-admin-token'
+const AUTH = { authorization: `Bearer ${ADMIN_TOKEN}` }
+
+describe('plugin admin API and dynamic HTTP routing', () => {
+  it('lists, disables (with cascade preview), re-enables, and reloads plugins over /api/admin/plugins', async () => {
+    const harness = await createHarness({ adminToken: ADMIN_TOKEN })
+    const svc = defineServiceToken<string>('demo.service')
+    const host = new CoworkerPluginHost({
+      dataDir: harness.tmp,
+      workspaceRoot: harness.tmp,
+      tools: {
+        registerMany: (tools) => harness.runtime.tools.registerMany(tools),
+        unregister: (names) => {
+          harness.runtime.tools.unregister(names)
+        },
+      },
+      i18n: {
+        register: (ns, dicts) => registerPluginCatalog(ns, dicts),
+        t: (ns, key, params) => trPlugin(ns, key, params),
+      },
+    })
+
+    const basePlugin: CoworkerPlugin = {
+      manifest: {
+        id: 'builtin:demo-base',
+        version: '0.6.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Demo Base',
+        providesServices: [svc.id],
+      },
+      apply(ctx) {
+        ctx.services.provide(svc, 'hello')
+        ctx.i18n.register({
+          'zh-CN': { greeting: '你好 {{who}}' },
+          en: { greeting: 'Hello {{who}}' },
+        })
+        ctx.http.registerRoute({
+          method: 'GET',
+          path: '/demo/ping',
+          allowBeforeSetup: true,
+          handler: () =>
+            new Response(
+              JSON.stringify({
+                zh: withLocale('zh-CN', () => ctx.i18n.t('greeting', { who: '搭档' })),
+                en: withLocale('en', () => ctx.i18n.t('greeting', { who: 'CoWorker' })),
+              }),
+              { headers: { 'content-type': 'application/json' } },
+            ),
+        })
+        ctx.admin.registerRoute({
+          method: 'GET',
+          path: '/demo-admin/info',
+          handler: () =>
+            new Response(JSON.stringify({ ok: true }), {
+              headers: { 'content-type': 'application/json' },
+            }),
+        })
+        ctx.tools.register([
+          {
+            definition: { name: 'demo_ping', description: 'demo', parameters: { type: 'object' } },
+            execute: async () => 'pong',
+          },
+        ])
+      },
+    }
+
+    const childPlugin: CoworkerPlugin = {
+      manifest: {
+        id: 'builtin:demo-child',
+        version: '0.6.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Demo Child',
+        requires: ['builtin:demo-base'],
+      },
+      apply(ctx) {
+        const val = ctx.services.use(svc)
+        ctx.http.registerRoute({
+          method: 'GET',
+          path: '/demo/child',
+          handler: () => new Response(val),
+        })
+      },
+    }
+
+    host.register(basePlugin)
+    host.register(childPlugin)
+    await host.start()
+    const app = mountApp(harness, { pluginHost: host })
+
+    try {
+      // Unauthenticated admin plugin routes are rejected by the top-level Bearer gate.
+      const unauth = await app.request('/api/admin/demo-admin/info')
+      expect(unauth.status).toBe(401)
+
+      // Authenticated dynamic admin and public plugin routes work.
+      const adminHit = await app.request('/api/admin/demo-admin/info', { headers: AUTH })
+      expect(adminHit.status).toBe(200)
+      expect(await adminHit.json()).toEqual({ ok: true })
+
+      const publicHit = await app.request('/demo/ping')
+      expect(publicHit.status).toBe(200)
+      expect(await publicHit.json()).toEqual({ zh: '你好 搭档', en: 'Hello CoWorker' })
+      expect(harness.runtime.tools.get('demo_ping')).toBeDefined()
+
+      // List plugins
+      const listRes = await app.request('/api/admin/plugins', { headers: AUTH })
+      expect(listRes.status).toBe(200)
+      const listBody = (await listRes.json()) as {
+        host_enabled: boolean
+        plugins: Array<{ id: string; state: string; cascadeDependents: string[] }>
+      }
+      expect(listBody.host_enabled).toBe(true)
+      expect(listBody.plugins.find((p) => p.id === 'builtin:demo-base')?.cascadeDependents).toEqual(
+        ['builtin:demo-child'],
+      )
+
+      // Disable base -> cascades to child, tears down routes & tool cleanly
+      const disableRes = await app.request(
+        `/api/admin/plugins/${encodeURIComponent('builtin:demo-base')}/disable`,
+        { method: 'POST', headers: AUTH },
+      )
+      expect(disableRes.status).toBe(200)
+      const disableBody = (await disableRes.json()) as {
+        plugin: { state: string }
+        cascaded: string[]
+      }
+      expect(disableBody.plugin.state).toBe('disabled')
+      expect(disableBody.cascaded).toEqual(['builtin:demo-child'])
+      expect(harness.runtime.tools.get('demo_ping')).toBeUndefined()
+      expect((await app.request('/api/admin/demo-admin/info', { headers: AUTH })).status).toBe(404)
+      expect((await app.request('/demo/child')).status).not.toBe(200)
+
+      // Re-enable base -> restores both base and waiting child
+      const enableRes = await app.request(
+        `/api/admin/plugins/${encodeURIComponent('builtin:demo-base')}/enable`,
+        { method: 'POST', headers: AUTH },
+      )
+      expect(enableRes.status).toBe(200)
+      expect(harness.runtime.tools.get('demo_ping')).toBeDefined()
+      expect(await (await app.request('/demo/child')).text()).toBe('hello')
+
+      // Reload base cleanly
+      const reloadRes = await app.request(
+        `/api/admin/plugins/${encodeURIComponent('builtin:demo-base')}/reload`,
+        { method: 'POST', headers: AUTH },
+      )
+      expect(reloadRes.status).toBe(200)
+      expect(await (await app.request('/demo/child')).text()).toBe('hello')
+    } finally {
+      await host.shutdown()
+      await harness.close()
+    }
+  })
+
+  it('allows allowBeforeSetup plugin routes in setup mode while blocking others', async () => {
+    const harness = await createHarness({ adminToken: ADMIN_TOKEN, setupMode: true })
+    const host = new CoworkerPluginHost({
+      dataDir: harness.tmp,
+      workspaceRoot: harness.tmp,
+    })
+    host.register({
+      manifest: {
+        id: 'builtin:setup-probe',
+        version: '0.6.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Setup Probe',
+      },
+      apply(ctx) {
+        ctx.http.registerRoute({
+          method: 'POST',
+          path: '/probe-open',
+          allowBeforeSetup: true,
+          handler: () => new Response('open-ok'),
+        })
+        ctx.http.registerRoute({
+          method: 'GET',
+          path: '/probe-closed',
+          handler: () => new Response('closed-ok'),
+        })
+      },
+    })
+    await host.start()
+    const app = mountApp(harness, { pluginHost: host })
+
+    try {
+      const open = await app.request('/probe-open', { method: 'POST' })
+      expect(open.status).toBe(200)
+      expect(await open.text()).toBe('open-ok')
+
+      const closed = await app.request('/probe-closed')
+      expect(closed.status).toBe(303)
+    } finally {
+      await host.shutdown()
+      await harness.close()
+    }
+  })
+})

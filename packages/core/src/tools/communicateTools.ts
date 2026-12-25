@@ -29,6 +29,62 @@ export interface CommunicateDispatcher {
   listConnections(): ConnectionSummary[] | Promise<ConnectionSummary[]>
 }
 
+export interface CommunicateDestinationRoute {
+  readonly id: string
+  /** Higher priority runs earlier (e.g. IM = 100, platform = 90). */
+  readonly priority?: number
+  matches(participantId: string): boolean
+  send(actor: string, request: CommunicateDispatchRequest): Promise<string>
+  listConnections(actor: string): Promise<ConnectionSummary[]> | ConnectionSummary[]
+}
+
+/**
+ * Pluggable destination router for `communicate` and `list_connections`.
+ * Plugins (such as IM and the future collaboration platform) register address
+ * matchers here instead of hard-wiring branches into server bootstrap.
+ */
+export class CompositeCommunicateRouter {
+  private readonly routes: Array<CommunicateDestinationRoute & { order: number }> = []
+  private nextOrder = 1
+
+  registerDestination(route: CommunicateDestinationRoute): () => void {
+    if (this.routes.some((existing) => existing.id === route.id)) {
+      throw new Error(`Communicate destination "${route.id}" is already registered`)
+    }
+    const entry = { ...route, order: this.nextOrder++ }
+    this.routes.push(entry)
+    this.routes.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.order - b.order)
+
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      const idx = this.routes.findIndex((item) => item.order === entry.order)
+      if (idx >= 0) this.routes.splice(idx, 1)
+    }
+  }
+
+  match(participantId: string): CommunicateDestinationRoute | undefined {
+    const trimmed = participantId.trim()
+    return this.routes.find((route) => route.matches(trimmed))
+  }
+
+  async send(actor: string, request: CommunicateDispatchRequest): Promise<string | null> {
+    const matched = this.match(request.participant_id)
+    if (!matched) return null
+    return await matched.send(actor, request)
+  }
+
+  async listConnections(actor: string): Promise<ConnectionSummary[]> {
+    const out: ConnectionSummary[] = []
+    for (const route of [...this.routes]) {
+      const items = await route.listConnections(actor)
+      out.push(...items)
+    }
+    return out
+  }
+}
+
 /**
  * Core CoWorker external communication tools (`communicate` and `list_connections`)
  * aligned with Python `src/coworker/tools/communicate_tool.py`:

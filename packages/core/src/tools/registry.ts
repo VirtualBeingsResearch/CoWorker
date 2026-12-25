@@ -144,6 +144,21 @@ export class ToolRegistry {
     this.commit(this.validatedEntries([...tools], 'tool batch'))
   }
 
+  /** Removes tools previously registered by name, returning how many existed. */
+  unregister(names: string | Iterable<string>): number {
+    const list = typeof names === 'string' ? [names] : names
+    let removed = 0
+    for (const rawName of list) {
+      const name = rawName.trim()
+      if (!name) continue
+      if (this.tools.delete(name)) {
+        removed += 1
+        log.debug(`Unregistered tool: ${name}`)
+      }
+    }
+    return removed
+  }
+
   get(name: string): Tool | undefined {
     return this.tools.get(name)
   }

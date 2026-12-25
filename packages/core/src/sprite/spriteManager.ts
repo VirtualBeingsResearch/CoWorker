@@ -76,6 +76,7 @@ import { createBrowserTools, type BrowserSessionStore } from '../tools/browserTo
 import { createAlarmTools, AlarmStore } from '../tools/alarmTools.js'
 import { createBubbleTools } from '../tools/bubbleTools.js'
 import { createFileTools } from '../tools/builtin.js'
+import type { CompositeCommunicateRouter } from '../tools/communicateTools.js'
 import { createCommunicateTools } from '../tools/communicateTools.js'
 import type { CommunicateDispatchRequest } from '../tools/communicateTools.js'
 import { CodeJobRunner, createCodeTools } from '../tools/codeTools.js'
@@ -175,6 +176,7 @@ export interface SpriteManagerOptions {
   messaging?: SpriteMessagingHost | null
   /** Each sprite's own attention controller, resolved when it communicates. */
   getAttentionControl?: () => AttentionControl | null
+  getDestinationRouter?: () => CompositeCommunicateRouter | null
   getIm?: () => ImToolService | null
   /** Registers a newly loaded/created sprite runtime with attention delivery. */
   onRuntimeRegistered?: (handle: SpriteHandle) => void
@@ -1400,6 +1402,7 @@ export class SpriteManager {
         workspaceRoot: context.workspaceRoot,
         getManifest: () => this.getManifest(manifest.id),
         getAttentionControl: this.options.getAttentionControl,
+        getDestinationRouter: this.options.getDestinationRouter,
         getIm: this.options.getIm,
         // A bubble may open a conversation across runtimes, so a reply reaches
         // it wherever it lives: this sprite's own bubbles get their message

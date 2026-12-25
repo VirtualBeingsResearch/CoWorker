@@ -101,6 +101,7 @@ const HOT_RELOADABLE_PATHS = [
   'memory.mem0_llm_provider',
   'memory.mem0_llm_model',
   'memory.mem0_llm_thinking',
+  'plugins',
   'telegram',
   'web_search',
   'wecom',
@@ -506,6 +507,12 @@ export function buildInheritedConfig(
       max_upload_mb: config.weixin.maxUploadMb,
       upload_timeout_seconds: config.weixin.uploadTimeoutSeconds,
     },
+    plugins: {
+      allow_external: config.plugins.allowExternal,
+      disabled: [...config.plugins.disabled],
+      external: [...config.plugins.external],
+      config: deepClone(config.plugins.config),
+    },
     channel_access: parseOptionalJsonObject(env['CHANNEL_ACCESS']),
     desktop_updates: {
       // Legacy administrator-token alias retained for older installations.
@@ -609,7 +616,7 @@ export function buildAdminConfigSnapshot(
   config: RuntimeConfig,
   runtime: AgentRuntime,
   adminToken: string,
-  options?: { pendingRestart?: boolean },
+  options?: { pendingRestart?: boolean; extraSecretPaths?: readonly string[] },
 ): JsonObject {
   const { overrides, effective } = buildEffectiveConfig(config, adminToken)
   // A model ID its provider retired is shown the way start-up replaces it
@@ -648,6 +655,14 @@ export function buildAdminConfigSnapshot(
     const val = getPath(merged, p)
     statuses[p] = secretStatus(val)
     if (val !== undefined) setPath(merged, p, '')
+  }
+
+  for (const p of options?.extraSecretPaths ?? []) {
+    const val = getPath(merged, p)
+    if (val !== undefined) {
+      statuses[p] = secretStatus(val)
+      setPath(merged, p, '')
+    }
   }
 
   const apiSection = merged['api']
@@ -782,6 +797,7 @@ export interface AdminConfigHotHooks {
   onCompatTimeoutChange?: (seconds: number) => void
   onModelPricesChange?: (prices: ModelPriceSpec[]) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
+  onPluginConfigChange?: (pluginId: string, next: Record<string, unknown>) => Promise<void> | void
   onRestartReasons?: (reasons: string[]) => void
   /** Whether an earlier patch is still waiting for a restart. */
   pendingRestart?: boolean
@@ -1515,6 +1531,20 @@ async function patchAdminConfig(
     const bots = isRecord(folded['bots']) ? (folded['bots'] as Record<string, WeComBotEntry>) : {}
     await hooks.wecomManager?.reconfigure(bots)
     appliedNow.push('wecom')
+  }
+
+  // 8) Plugin runtime config hot-reload
+  if ([...changedPaths].some((p) => p === 'plugins' || p.startsWith('plugins.'))) {
+    const desiredPlugins = isRecord(desiredEffective['plugins']) ? desiredEffective['plugins'] : {}
+    const pluginConfigs = isRecord(desiredPlugins['config']) ? desiredPlugins['config'] : {}
+    if (hooks.onPluginConfigChange) {
+      for (const [pluginId, cfg] of Object.entries(pluginConfigs)) {
+        if (isRecord(cfg)) {
+          await hooks.onPluginConfigChange(pluginId, cfg)
+        }
+      }
+    }
+    appliedNow.push('plugins')
   }
 
   // Everything applied cleanly to the running process; persist only now so a

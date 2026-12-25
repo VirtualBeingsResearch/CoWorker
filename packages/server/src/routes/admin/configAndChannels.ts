@@ -29,8 +29,11 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
 
   app.get('/channels/:channel_name/management', (c) => {
     const channelName = c.req.param('channel_name')
-    if (channelName === 'weixin' && weixinManager) {
-      return c.json(weixinManager.managementSnapshot())
+    const provider =
+      channels?.getManagement(channelName) ??
+      (channelName === 'weixin' && weixinManager ? weixinManager : undefined)
+    if (provider) {
+      return c.json(provider.managementSnapshot())
     }
     return c.json({ detail: `Channel management unavailable: ${channelName}` }, 404)
   })
@@ -38,10 +41,13 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
   app.post('/channels/:channel_name/management/:command', async (c) => {
     const channelName = c.req.param('channel_name')
     const command = c.req.param('command')
-    if (channelName === 'weixin' && weixinManager) {
+    const provider =
+      channels?.getManagement(channelName) ??
+      (channelName === 'weixin' && weixinManager ? weixinManager : undefined)
+    if (provider) {
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
       try {
-        const result = await weixinManager.executeManagementCommand(command, body ?? {})
+        const result = await provider.executeManagementCommand(command, body ?? {})
         audit(c, `channel.${channelName}.${command}`, channelName)
         return c.json(result)
       } catch (err) {
@@ -57,6 +63,7 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
     return c.json(
       buildAdminConfigSnapshot(inheritedConfig, runtime, adminToken, {
         pendingRestart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
+        extraSecretPaths: ctx.pluginHost?.listSecretConfigPaths(),
       }),
     )
   })

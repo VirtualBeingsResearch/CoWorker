@@ -39,6 +39,7 @@ import {
   bubbleParticipantId,
   CodeJobRunner,
   CommunicationTokenRegistry,
+  CompositeCommunicateRouter,
   createAlarmTools,
   createBrowserTools,
   configureLogging,
@@ -109,9 +110,10 @@ import {
   type WebSearchProviderConfig,
   writeAdminOverrides,
 } from '@coworker/core'
-import { configureLocale, tr } from '@coworker/i18n'
+import { configureLocale, registerPluginCatalog, tr, trPlugin } from '@coworker/i18n'
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
+import { CoworkerPluginHost, loadExternalPlugins } from '@coworker/plugin-host'
 import { resolveRunningBuild } from './buildStamp.js'
 import {
   createEmbedder,
@@ -493,6 +495,7 @@ export async function createRuntimeFromConfig(
   attentionRouter: AttentionRouter
   attentionControl: AttentionControl
   im: ImRuntime
+  pluginHost: CoworkerPluginHost
   getImPublicEndpoint: () => string | null
   setImPublicEndpoint: (endpoint: string | null) => void
   relayClient: RelayClient
@@ -1161,6 +1164,7 @@ export async function createRuntimeFromConfig(
   }
 
   let imTools: ImToolService | null = null
+  const destinationRouter = new CompositeCommunicateRouter()
 
   // Folded Desktop prompts and actor snapshots live in the configured registry
   // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
@@ -1253,6 +1257,7 @@ export async function createRuntimeFromConfig(
     // adapter only needs it once a message names a `bubble:<id>` address.
     getBubbles: () => bubbles.store,
     getAttentionControl: () => attentionControl,
+    getDestinationRouter: () => destinationRouter,
     getIm: () => imTools,
     getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
@@ -1448,6 +1453,7 @@ export async function createRuntimeFromConfig(
     bubbleStore: bubbles.store,
     handoffMatcher,
     getAttentionControl: () => attentionControl,
+    getDestinationRouter: () => destinationRouter,
     getIm: () => imTools,
     onRuntimeRegistered: registerSpriteAttention,
     onRuntimeUnregistered: (spriteId) => {
@@ -1709,6 +1715,93 @@ export async function createRuntimeFromConfig(
   })
   relayClientRef.current = relayClient
 
+  const effPlugins = asRec(effective['plugins'])
+  const disabledPlugins = Array.isArray(effPlugins['disabled'])
+    ? effPlugins['disabled'].map((item) => String(item).trim()).filter(Boolean)
+    : [...config.plugins.disabled]
+  const externalPlugins = Array.isArray(effPlugins['external'])
+    ? effPlugins['external'].map((item) => String(item).trim()).filter(Boolean)
+    : [...config.plugins.external]
+  const rawPluginConfigs = asRec(effPlugins['config'])
+  const pluginConfigs: Record<string, Record<string, unknown>> = {}
+  for (const [pluginId, cfg] of Object.entries(rawPluginConfigs)) {
+    if (isRecObject(cfg)) {
+      pluginConfigs[pluginId] = { ...cfg }
+    }
+  }
+
+  const pluginHost = new CoworkerPluginHost({
+    dataDir: config.dataDir,
+    workspaceRoot,
+    disabledPlugins,
+    pluginConfigs,
+    onDisabledChange: (nextDisabled) => {
+      const latest = loadAdminOverrides(config.admin.configFile)
+      const prevPlugins = asRec(latest['plugins'])
+      writeAdminOverrides(config.admin.configFile, {
+        ...latest,
+        plugins: {
+          ...prevPlugins,
+          disabled: nextDisabled,
+        },
+      })
+    },
+    core: {
+      identityName: () => identity.name,
+      listActiveSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
+      publicEndpoints: () => {
+        const host =
+          effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
+        const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
+        return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
+      },
+      attention: {
+        router: attentionRouter,
+        mailbox,
+        control: attentionControl,
+      },
+      attentionOwnerExists: (owner) =>
+        owner === 'main' ||
+        (owner.startsWith('sprite:') && Boolean(spriteManager?.get(owner.slice('sprite:'.length)))),
+    },
+    tools: {
+      registerMany: (tools) => runtime.tools.registerMany(tools),
+      unregister: (names) => {
+        runtime.tools.unregister(names)
+      },
+    },
+    communicate: {
+      registerDestination: (provider) => destinationRouter.registerDestination(provider),
+    },
+    channels: {
+      register: (adapter, management) => channels.register(adapter, management),
+      startOne: (name) => channels.startOne(name),
+      stopOne: (name) => channels.stopOne(name),
+      unregister: (name) => {
+        channels.unregister(name)
+      },
+      isStarted: () => channels.isStarted(),
+    },
+    i18n: {
+      register: (namespace, dictionaries) => registerPluginCatalog(namespace, dictionaries),
+      t: (namespace, key, params) => trPlugin(namespace, key, params),
+    },
+  })
+
+  if (config.plugins.allowExternal && externalPlugins.length > 0) {
+    const externalLoaded = await loadExternalPlugins({
+      allowExternal: config.plugins.allowExternal,
+      entries: externalPlugins,
+    })
+    for (const plugin of externalLoaded.loaded) {
+      pluginHost.register(plugin)
+    }
+    for (const failure of externalLoaded.failed) {
+      log.warn(`External plugin "${failure.specifier}" skipped: ${failure.message}`)
+    }
+  }
+  await pluginHost.start()
+
   const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
     ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
     : config.api.corsOrigins
@@ -1739,6 +1832,7 @@ export async function createRuntimeFromConfig(
     attentionRouter,
     attentionControl,
     im,
+    pluginHost,
     getImPublicEndpoint,
     setImPublicEndpoint,
     auditStore,
@@ -1799,6 +1893,7 @@ export async function createRuntimeFromConfig(
       bubbles.cancelAll()
       alarms.close()
       tasks.close()
+      await runTeardownStep('plugins', () => pluginHost.shutdown(), 10_000)
       imBridge?.close()
       await im.close()
       usageStats.close()
@@ -2247,6 +2342,7 @@ async function main(): Promise<void> {
     attentionRouter,
     attentionControl,
     im,
+    pluginHost,
     getImPublicEndpoint,
     setImPublicEndpoint,
     relayClient,
@@ -2298,6 +2394,7 @@ async function main(): Promise<void> {
     attentionRouter,
     attentionControl,
     im,
+    pluginHost,
     getImPublicEndpoint,
     setImPublicEndpoint,
     relayClient,
@@ -2366,6 +2463,7 @@ async function main(): Promise<void> {
     access: channels.access,
     traffic: trafficStore,
     dataDir: config.dataDir,
+    shouldDeferUpgrade: (pathname) => pluginHost.upgrades.hasHandler(pathname),
     onInbound(message) {
       runtime.enqueue({
         sender_id: message.participant_id,
@@ -2375,6 +2473,13 @@ async function main(): Promise<void> {
         ...(message.attachments.length > 0 ? { attachments: message.attachments } : {}),
       })
     },
+  })
+  ;(server as unknown as Server).on('upgrade', (req, socket, head) => {
+    if (!pluginHost.upgrades.hasHandler(req.url)) return
+    void pluginHost.upgrades.dispatch(req, socket, head).catch((err) => {
+      log.warn('Plugin WebSocket upgrade failed:', err)
+      socket.destroy()
+    })
   })
 
   await startChannels()

@@ -62,6 +62,7 @@ import {
 } from '@coworker/core'
 import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
+import type { CoworkerPluginHost } from '@coworker/plugin-host'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import { ackImFrames, receiveImFrame, streamImFrames } from './imRoutes.js'
@@ -186,6 +187,7 @@ export interface ServerAppOptions {
   detectEndpointCandidates?: typeof detectTailscaleHttpsCandidates
   bootstrapReconnectProof?: string
   im?: ImRuntime
+  pluginHost?: CoworkerPluginHost
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
   onBubbleThinkingChange?: (thinking: boolean) => void
 }
@@ -314,7 +316,11 @@ export function createApp(options: ServerAppOptions): Hono {
   // Until the first model connection is configured, every route outside the setup
   // allow-list redirects to the console (Python `set_setup_required` is unconditional).
   app.use('*', async (c, next) => {
-    if (!runtime.state.setup_mode || setupRequestAllowed(c.req.method, c.req.path)) {
+    if (
+      !runtime.state.setup_mode ||
+      setupRequestAllowed(c.req.method, c.req.path) ||
+      Boolean(options.pluginHost?.publicHttp.isAllowedBeforeSetup(c.req.method, c.req.path))
+    ) {
       await next()
       return
     }
@@ -2328,11 +2334,36 @@ export function createApp(options: ServerAppOptions): Hono {
       resolvedDirs: options.resolvedDirs,
       relayClient: options.relayClient,
       tunnelManager: options.tunnelManager,
+      pluginHost: options.pluginHost,
       getTunnelUrl: options.getTunnelUrl,
       onWebSearchChange: options.onWebSearchChange,
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),
   )
+  if (options.pluginHost) {
+    const pluginHost = options.pluginHost
+    app.all('*', async (c, next) => {
+      if (pluginHost.publicHttp.size === 0) {
+        await next()
+        return
+      }
+      const bindings = c.env as
+        | {
+            incoming?: { socket?: { remoteAddress?: string } }
+            server?: { incoming?: { socket?: { remoteAddress?: string } } }
+          }
+        | undefined
+      const remoteAddress =
+        bindings?.incoming?.socket?.remoteAddress ??
+        bindings?.server?.incoming?.socket?.remoteAddress
+      const response = await pluginHost.publicHttp.dispatch(c.req.raw, {
+        pathname: c.req.path,
+        ...(remoteAddress ? { remoteAddress } : {}),
+      })
+      if (response) return response
+      await next()
+    })
+  }
   mountStaticSpa(app, options.webDistDir)
 
   return app

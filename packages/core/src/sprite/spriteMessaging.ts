@@ -10,6 +10,7 @@ import { findSpriteBinding, isValidSpriteId, type SpriteManifest } from './sprit
 import type {
   CommunicateDispatcher,
   CommunicateDispatchRequest,
+  CompositeCommunicateRouter,
   ConnectionSummary,
 } from '../tools/communicateTools.js'
 
@@ -520,6 +521,7 @@ export function createMainCommunicateAdapter(options: {
   getBubbles?: () => BubbleStore | null
   /** The main line's attention controller, resolved per send. */
   getAttentionControl?: () => AttentionControl | null
+  getDestinationRouter?: () => CompositeCommunicateRouter | null
   getIm?: () => ImToolService | null
   workspaceRoot?: string
   getMainDisplayName?: () => string
@@ -532,6 +534,14 @@ export function createMainCommunicateAdapter(options: {
         const control = options.getAttentionControl?.() ?? null
         if (!control) throw new Error(tr('attention.control.control_unavailable'))
         return await deliverToAttentionControl(control, MAIN_PARTICIPANT_ID, request)
+      }
+      const routed = await options.getDestinationRouter?.()?.send(MAIN_PARTICIPANT_ID, {
+        ...request,
+        actor: request.actor ?? MAIN_PARTICIPANT_ID,
+        actor_name: request.actor_name ?? (options.getMainDisplayName?.() || MAIN_PARTICIPANT_ID),
+      })
+      if (routed !== null && routed !== undefined) {
+        return routed
       }
       if (isImDestination(request.participant_id)) {
         return deliverToIm(
@@ -586,12 +596,19 @@ export function createMainCommunicateAdapter(options: {
     },
     async listConnections() {
       const manifests = options.getSpriteManifests?.() ?? options.getRegistry()?.list() ?? []
+      const routerConnections = await (options
+        .getDestinationRouter?.()
+        ?.listConnections(MAIN_PARTICIPANT_ID) ?? Promise.resolve([]))
+      const imConnections =
+        routerConnections.length > 0
+          ? []
+          : await (options.getIm?.()?.listConnections(MAIN_PARTICIPANT_ID) ?? Promise.resolve([]))
       return mergeConnections(
         [
           ...spriteConnectionSummaries(manifests),
           ...bubbleConnectionSummaries(options.getBubbles?.()?.listActive() ?? []),
-          ...(await (options.getIm?.()?.listConnections(MAIN_PARTICIPANT_ID) ??
-            Promise.resolve([]))),
+          ...routerConnections,
+          ...imConnections,
         ],
         await options.fallback.listConnections(),
       )
@@ -616,6 +633,7 @@ export function createSpriteCommunicateAdapter(options: {
   getManifest?: () => SpriteManifest | null
   /** This sprite's attention controller, resolved per send. */
   getAttentionControl?: () => AttentionControl | null
+  getDestinationRouter?: () => CompositeCommunicateRouter | null
   getIm?: () => ImToolService | null
   workspaceRoot?: string
   /**
@@ -658,6 +676,15 @@ export function createSpriteCommunicateAdapter(options: {
         const control = options.getAttentionControl?.() ?? null
         if (!control) throw new Error(tr('attention.control.control_unavailable'))
         return await deliverToAttentionControl(control, spriteParticipantId(manifest.id), request)
+      }
+      const spriteActor = spriteParticipantId(manifest.id)
+      const routed = await options.getDestinationRouter?.()?.send(spriteActor, {
+        ...request,
+        actor: spriteActor,
+        actor_name: manifest.name,
+      })
+      if (routed !== null && routed !== undefined) {
+        return routed
       }
       if (isImDestination(participant)) {
         return deliverToIm(
@@ -774,9 +801,14 @@ export function createSpriteCommunicateAdapter(options: {
           .list()
           .filter((peer) => peer.id !== options.spriteId && peer.status !== 'archived'),
       )
-      const imConnections = await (options
-        .getIm?.()
-        ?.listConnections(spriteParticipantId(options.spriteId)) ?? Promise.resolve([]))
+      const spriteActor = spriteParticipantId(options.spriteId)
+      const routerConnections = await (options
+        .getDestinationRouter?.()
+        ?.listConnections(spriteActor) ?? Promise.resolve([]))
+      const imConnections =
+        routerConnections.length > 0
+          ? []
+          : await (options.getIm?.()?.listConnections(spriteActor) ?? Promise.resolve([]))
       const external = (options.host.external.listConnections?.() ?? []).filter((connection) => {
         const participant = connection.participant_id.trim()
         if (
@@ -789,7 +821,7 @@ export function createSpriteCommunicateAdapter(options: {
         if (spriteMayMessage(manifest, participant)) return true
         return options.resolveWebChatReply?.(participant, null)?.allowed === true
       })
-      return mergeConnections([main, ...peers, ...imConnections], external)
+      return mergeConnections([main, ...peers, ...routerConnections, ...imConnections], external)
     },
   }
 }
