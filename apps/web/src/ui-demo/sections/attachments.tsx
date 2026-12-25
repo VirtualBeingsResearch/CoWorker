@@ -4,6 +4,7 @@ import {
   AttachmentPicker,
   AttachmentStrip,
   PendingAttachments,
+  formatAttachmentSize,
   hasOversizeAttachments,
   type PendingAttachment,
 } from '@coworker/ui/patterns'
@@ -71,6 +72,16 @@ export function AttachmentsSection() {
               'hasOversizeAttachments reports an attachment beyond the 1 KB demo limit.',
             )
           : text('所有附件都在演示上限之内。', 'Every attachment is within the demo limit.')}
+      </p>
+      <p className="demo-caption">
+        {text(
+          `待发合计 ${formatAttachmentSize(
+            entries.reduce((total, entry) => total + entry.file.size, 0),
+          )}，由 formatAttachmentSize 生成人性化体积。`,
+          `${formatAttachmentSize(
+            entries.reduce((total, entry) => total + entry.file.size, 0),
+          )} pending in total, formatted by formatAttachmentSize.`,
+        )}
       </p>
     </Demo>
   )

@@ -68,6 +68,7 @@ export {
   AttachmentPicker,
   PendingAttachments,
   createPendingAttachments,
+  formatAttachmentSize,
   hasOversizeAttachments,
   type PendingAttachment,
 } from './AttachmentPicker.js'

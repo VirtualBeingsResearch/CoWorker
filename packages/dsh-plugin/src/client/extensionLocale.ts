@@ -2,6 +2,7 @@ const entries = {
   'attachment.progress': ['Cached attachment chunks', '已缓存的附件分块'],
   'attachment.save': ['Save file', '保存文件'],
   'attachment.download': ['Download', '下载'],
+  'attachment.viewImage': ['View image', '查看图片'],
   'attachment.resume': ['Resume', '继续下载'],
   'attachment.pause': ['Pause', '暂停'],
   'attachment.cancel': ['Cancel', '取消'],

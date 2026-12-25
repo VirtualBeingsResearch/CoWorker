@@ -31,7 +31,8 @@ export function hasOversizeAttachments(
 
 const BYTE_UNITS = ['KB', 'MB', 'GB', 'TB']
 
-function formatAttachmentSize(size: number): string {
+/** Human-readable attachment size, shared with the IM attachment cards. */
+export function formatAttachmentSize(size: number): string {
   if (size < 1024) return `${size} B`
   let value = size
   let unit = -1

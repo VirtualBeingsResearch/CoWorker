@@ -5,6 +5,7 @@ import {
   AttachmentChip,
   AttachmentPicker,
   PendingAttachments,
+  formatAttachmentSize,
   hasOversizeAttachments,
   type PendingAttachment,
 } from '../src/patterns/AttachmentPicker.js'
@@ -119,6 +120,17 @@ describe('AttachmentChip markup', () => {
     expect(html).toMatch(/class="[^"]*extra"/)
     expect(html).toContain('2.4 MB')
     expect(html).toContain('<a href="/movie.mp4" download="movie.mp4">下载</a>')
+  })
+})
+
+describe('formatAttachmentSize', () => {
+  it('renders bytes as-is and tiers larger sizes to one decimal', () => {
+    expect(formatAttachmentSize(0)).toBe('0 B')
+    expect(formatAttachmentSize(1023)).toBe('1023 B')
+    expect(formatAttachmentSize(1024)).toBe('1 KB')
+    expect(formatAttachmentSize(4300)).toBe('4.2 KB')
+    expect(formatAttachmentSize(2_500_000)).toBe('2.4 MB')
+    expect(formatAttachmentSize(2_077_158)).toBe('2 MB')
   })
 })
 

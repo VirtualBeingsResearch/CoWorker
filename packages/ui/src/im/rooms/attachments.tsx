@@ -1,5 +1,10 @@
 import { roomClass } from './classes.js'
-import { AttachmentItem, AttachmentStrip } from '../../patterns/index.js'
+import {
+  AttachmentChip,
+  AttachmentItem,
+  AttachmentStrip,
+  formatAttachmentSize,
+} from '../../patterns/index.js'
 import { Button } from '../../primitives/index.js'
 import { useEffect, useRef, useState } from 'react'
 import type { Translate } from '../model.js'
@@ -80,6 +85,7 @@ function AttachmentDownload({
   const [bytes, setBytes] = useState(0)
   const [download, setDownload] = useState('')
   const active = useRef<AbortController | undefined>(undefined)
+  const isImage = attachment.mime.startsWith('image/')
   useEffect(() => () => active.current?.abort(), [])
   useEffect(
     () => () => {
@@ -141,38 +147,73 @@ function AttachmentDownload({
     }
   }
 
-  return (
-    <AttachmentItem className={roomClass('cwr-stack')}>
-      <span>
-        <bdi>{attachment.filename}</bdi>{' '}
-        <span className={roomClass('cwim-muted')}>{Math.ceil(attachment.size / 1024)} KiB</span>
-      </span>
-      {(state === 'active' || state === 'paused') && (
-        <progress aria-label={t('attachment.progress')} value={bytes} max={attachment.size || 1} />
-      )}
-      <div className={roomClass('cwim-compose-footer')}>
-        {state === 'ready' && (
+  // 图片下载完成后内联预览；其余状态与普通文件一样走附件卡。
+  if (state === 'ready' && isImage && download) {
+    return (
+      <AttachmentItem className={roomClass('cwim-image')}>
+        <a
+          className={roomClass('cwim-image-frame')}
+          href={download}
+          target="_blank"
+          rel="noreferrer"
+          download={attachment.filename}
+        >
+          <img src={download} alt={attachment.filename} />
+        </a>
+        <span className={roomClass('cwim-image-meta')}>
+          <bdi>{attachment.filename}</bdi>
+          <span className={roomClass('cwim-muted')}>{formatAttachmentSize(attachment.size)}</span>
           <a href={download} download={attachment.filename}>
             {t('attachment.save')}
           </a>
-        )}
-        {state !== 'ready' && state !== 'active' && (
-          <Button onClick={() => void start()}>
-            {t(
-              state === 'paused' || state === 'error' ? 'attachment.resume' : 'attachment.download',
-            )}
-          </Button>
-        )}
-        {state === 'active' && <Button onClick={() => stop(true)}>{t('attachment.pause')}</Button>}
-        {(state === 'active' || state === 'paused') && (
-          <Button onClick={() => stop(false)}>{t('attachment.cancel')}</Button>
-        )}
-      </div>
-      {state === 'error' && (
-        <span role="alert" className={roomClass('cwim-error')}>
-          {t('attachment.downloadFailed')}
         </span>
-      )}
-    </AttachmentItem>
+      </AttachmentItem>
+    )
+  }
+
+  return (
+    <AttachmentChip
+      className={roomClass('cwim-attachment-card')}
+      name={attachment.filename}
+      size={attachment.size}
+      actions={
+        <>
+          {(state === 'active' || state === 'paused') && (
+            <progress
+              aria-label={t('attachment.progress')}
+              value={bytes}
+              max={attachment.size || 1}
+            />
+          )}
+          {state === 'ready' && (
+            <a href={download} download={attachment.filename}>
+              {t('attachment.save')}
+            </a>
+          )}
+          {state !== 'ready' && state !== 'active' && (
+            <Button onClick={() => void start()}>
+              {t(
+                state === 'paused' || state === 'error'
+                  ? 'attachment.resume'
+                  : isImage
+                    ? 'attachment.viewImage'
+                    : 'attachment.download',
+              )}
+            </Button>
+          )}
+          {state === 'active' && (
+            <Button onClick={() => stop(true)}>{t('attachment.pause')}</Button>
+          )}
+          {(state === 'active' || state === 'paused') && (
+            <Button onClick={() => stop(false)}>{t('attachment.cancel')}</Button>
+          )}
+          {state === 'error' && (
+            <span role="alert" className={roomClass('cwim-error')}>
+              {t('attachment.downloadFailed')}
+            </span>
+          )}
+        </>
+      }
+    />
   )
 }
