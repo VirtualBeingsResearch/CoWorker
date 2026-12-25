@@ -125,7 +125,7 @@ export function Pairing({
   const [inviteLabel, setInviteLabel] = useState('')
   const [inviteTtl, setInviteTtl] = useState<'15m' | '24h'>('15m')
   const [inviteMaxUses, setInviteMaxUses] = useState<'1' | '5' | '10'>('1')
-  const [autoAccept, setAutoAccept] = useState(false)
+  const [autoAccept, setAutoAccept] = useState(true)
   const [creatingInvite, setCreatingInvite] = useState(false)
   const [inviteError, setInviteError] = useState<ErrorCode>()
   const [createdInvite, setCreatedInvite] = useState<HumanPairInviteCreated>()
@@ -354,29 +354,43 @@ export function Pairing({
                   placeholder={t('peers.invite.labelPlaceholder')}
                   onChange={(event) => setInviteLabel(event.currentTarget.value)}
                 />
-                <Select
-                  className={css.inviteSelect}
-                  value={autoAccept ? '15m' : inviteTtl}
-                  disabled={creatingInvite || autoAccept}
-                  aria-label={t('peers.invite.ttlLabel')}
-                  onChange={(next) => setInviteTtl(next === '24h' ? '24h' : '15m')}
-                  options={[
-                    { value: '15m', label: t('peers.invite.ttl15m') },
-                    { value: '24h', label: t('peers.invite.ttl24h') },
-                  ]}
-                />
-                <Select
-                  className={css.inviteSelect}
-                  value={autoAccept ? '1' : inviteMaxUses}
-                  disabled={creatingInvite || autoAccept}
-                  aria-label={t('peers.invite.usesLabel')}
-                  onChange={(next) => setInviteMaxUses(next === '5' || next === '10' ? next : '1')}
-                  options={[
-                    { value: '1', label: t('peers.invite.uses1') },
-                    { value: '5', label: t('peers.invite.uses5') },
-                    { value: '10', label: t('peers.invite.uses10') },
-                  ]}
-                />
+                {!autoAccept && (
+                  <>
+                    <Select
+                      className={css.inviteSelect}
+                      value={inviteTtl}
+                      disabled={creatingInvite}
+                      aria-label={t('peers.invite.ttlLabel')}
+                      onChange={(next) => setInviteTtl(next === '24h' ? '24h' : '15m')}
+                      options={[
+                        { value: '15m', label: t('peers.invite.ttl15m') },
+                        { value: '24h', label: t('peers.invite.ttl24h') },
+                      ]}
+                    />
+                    <Select
+                      className={css.inviteSelect}
+                      value={inviteMaxUses}
+                      disabled={creatingInvite}
+                      aria-label={t('peers.invite.usesLabel')}
+                      onChange={(next) =>
+                        setInviteMaxUses(next === '5' || next === '10' ? next : '1')
+                      }
+                      options={[
+                        { value: '1', label: t('peers.invite.uses1') },
+                        { value: '5', label: t('peers.invite.uses5') },
+                        { value: '10', label: t('peers.invite.uses10') },
+                      ]}
+                    />
+                  </>
+                )}
+                <Button
+                  variant="primary"
+                  disabled={creatingInvite}
+                  data-pair-invite-create=""
+                  onClick={() => void createInvite()}
+                >
+                  {t(creatingInvite ? 'peers.invite.creating' : 'peers.invite.create')}
+                </Button>
               </div>
               <div className={css.inviteRow}>
                 <label className={css.inviteCheckbox}>
@@ -394,15 +408,6 @@ export function Pairing({
                   />
                   <span>{t('peers.invite.autoAccept')}</span>
                 </label>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={creatingInvite}
-                  data-pair-invite-create=""
-                  onClick={() => void createInvite()}
-                >
-                  {t(creatingInvite ? 'peers.invite.creating' : 'peers.invite.create')}
-                </Button>
               </div>
               {inviteError && (
                 <p className={css.copyError} role="alert">
