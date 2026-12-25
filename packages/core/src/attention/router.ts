@@ -42,6 +42,8 @@ export interface RouteInboundContext {
   force_badge?: boolean
   /** Model-facing text when the raw mailbox content needs room/speaker framing. */
   render_content?: string
+  /** Address the model should pass to communicate when replying to an immediate wakeup. */
+  reply_participant_id?: string
   source?: string
   person_id?: string
   room_id?: string
@@ -439,7 +441,7 @@ export class AttentionRouter {
     if (route === 'immediate') {
       target.inbox.push(
         {
-          participant_id: message.speaker_id,
+          participant_id: context.reply_participant_id ?? message.speaker_id,
           content: [
             ...this.announcementLines(target.ownerId, message.channel_key, access),
             this.renderInbound(target.ownerId, message) ?? inboxContent,

@@ -15,8 +15,17 @@ import { paginateText } from '../tools/paginate.js'
 import type { ImRuntime } from './runtime.js'
 
 const RESERVED_IM_PREFIX = /^(?:peer|node|room|room_dm|space|invite|im):/i
+/** Bare `<node_id>:<actor>` missing the `peer:` prefix (e.g. legacy inbox headers). */
+const BARE_IM_PEER = /^im_[A-Za-z0-9_-]{12}:[^\s]+$/
 /** A Space's address without the host it is on. */
 const BARE_SPACE = /^space:[^@\s]+$/i
+
+function barePeerSuggestion(value: string): string | null {
+  const trimmed = value.trim()
+  if (!BARE_IM_PEER.test(trimmed)) return null
+  const candidate = `peer:${trimmed}`
+  return isImAddress(candidate) ? candidate : null
+}
 const DEFAULT_WAIT_MS = 2_000
 const MAX_WAIT_MS = 60_000
 
@@ -49,9 +58,9 @@ export class ImToolService {
     this.mainActor = options.mainActor ?? 'main'
   }
 
-  /** True for valid addresses and reserved malformed IM prefixes. */
+  /** True for valid addresses, reserved IM prefixes, and bare `<im_node>:<actor>` typos. */
   isDestination(value: string): boolean {
-    return RESERVED_IM_PREFIX.test(value.trim())
+    return isImDestination(value)
   }
 
   async listConnections(actor: string): Promise<ConnectionSummary[]> {
@@ -134,7 +143,8 @@ export class ImToolService {
     try {
       address = parseImAddress(this.ofThisNode(target, actor))
     } catch {
-      if (RESERVED_IM_PREFIX.test(target)) throw new Error(tr('im.invalid_address', { target }))
+      const suggested = barePeerSuggestion(target)
+      if (suggested) throw new Error(tr('im.invalid_peer_prefix', { target, suggested }))
       throw new Error(tr('im.invalid_address', { target }))
     }
     const context = this.options.resolveContext(actor)
@@ -594,7 +604,10 @@ export class ImToolService {
 }
 
 export function isImDestination(value: string): boolean {
-  return RESERVED_IM_PREFIX.test(value.trim()) || isImAddress(value.trim())
+  const trimmed = value.trim()
+  return (
+    RESERVED_IM_PREFIX.test(trimmed) || isImAddress(trimmed) || barePeerSuggestion(trimmed) !== null
+  )
 }
 
 export function createImToolService(options: ImToolServiceOptions): ImToolService {

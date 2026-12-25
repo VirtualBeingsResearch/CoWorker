@@ -311,7 +311,7 @@ export class ImAttentionBridge {
       is_direct: true,
       attention_mode: this.roomAttentionMode(owner, channel),
       source: 'im',
-      ...(payload.room_id ? { room_id: payload.room_id } : {}),
+      ...(payload.room_id ? { room_id: payload.room_id, reply_participant_id: channel } : {}),
     })
   }
 
@@ -437,6 +437,7 @@ export class ImAttentionBridge {
         is_direct: false,
         force_badge: forceBadge,
         attention_mode: this.roomAttentionMode(owner, channel),
+        reply_participant_id: channel,
         source: 'im',
         room_id: room.room_id,
       })
@@ -509,12 +510,29 @@ export class ImAttentionBridge {
       return room && source ? this.renderRoomMessage(owner, room, source) : undefined
     }
     if (message.channel_key.startsWith('room_dm:')) {
-      const content = tr('im.room_dm_inbound', {
-        room: message.channel_label,
-        time: shortLocalTime(message.created_at),
-        speaker: message.speaker_name,
-        content: message.content,
-      })
+      const parsed = parseRoomAddress(message.channel_key)
+      const roomName =
+        parsed && parsed.kind === 'room_dm'
+          ? this.runtime.rooms.peek(
+              'roomId' in parsed ? parsed.roomId : parsed.room_id,
+              'hostNodeId' in parsed ? parsed.hostNodeId : parsed.host_node_id,
+              owner,
+            )?.name
+          : undefined
+      const time = shortLocalTime(message.created_at)
+      const content = roomName
+        ? tr('im.room_dm_inbound', {
+            room: roomName,
+            time,
+            speaker: message.speaker_name,
+            content: message.content,
+          })
+        : tr('im.room_dm_inbound_labeled', {
+            label: message.channel_label,
+            time,
+            speaker: message.speaker_name,
+            content: message.content,
+          })
       return message.speaker_id === message.channel_key
         ? `[participant_id=${JSON.stringify(message.channel_key)}]\n${content}`
         : content
@@ -524,9 +542,18 @@ export class ImAttentionBridge {
       const nodeId = speaker.startsWith('peer:')
         ? (speaker.slice('peer:'.length).split(':', 1)[0] ?? '')
         : (speaker.split(':', 1)[0] ?? '')
+      const name = message.speaker_name.trim()
+      const time = shortLocalTime(message.created_at)
+      if (!nodeId || !name || name === nodeId) {
+        return tr('im.dm_inbound_plain', {
+          time,
+          speaker: name || nodeId,
+          content: message.content,
+        })
+      }
       return tr('im.dm_inbound', {
-        time: shortLocalTime(message.created_at),
-        speaker: message.speaker_name,
+        time,
+        speaker: name,
         node_id: nodeId,
         content: message.content,
       })

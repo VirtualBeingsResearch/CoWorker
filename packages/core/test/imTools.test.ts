@@ -1,10 +1,10 @@
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { tr } from '@coworker/i18n'
+import { tr, withLocale } from '@coworker/i18n'
 import { RoomError } from '@virtualbeings/im-proto/node'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImRuntime } from '../src/im/runtime.js'
-import { ImToolService } from '../src/im/tools.js'
+import { ImToolService, isImDestination } from '../src/im/tools.js'
 
 const localNode = 'im_aaaaaaaaaaaa'
 const hostNode = 'im_bbbbbbbbbbbb'
@@ -316,5 +316,25 @@ describe('ImToolService.listConnections', () => {
       `peer:${secondPeer}:main`,
     ])
     expect(connections.every((entry) => tool.isDestination(entry.participant_id))).toBe(true)
+  })
+})
+
+describe('bare IM peer address guidance', () => {
+  it('claims bare <im_node>:<actor> addresses and suggests the peer: prefix in both locales', async () => {
+    const { tool, send, sendEvent } = setup()
+    const bare = `${firstPeer}:default`
+    const canonical = `peer:${bare}`
+    expect(isImDestination(bare)).toBe(true)
+    expect(tool.isDestination(bare)).toBe(true)
+    expect(isImDestination('wecom:alice')).toBe(false)
+    expect(isImDestination('coworker-desktop:d:local:1')).toBe(false)
+
+    await withLocale('zh-CN', async () => {
+      await expect(send(bare)).rejects.toThrow(`请改用 ${canonical}`)
+    })
+    await withLocale('en', async () => {
+      await expect(send(bare)).rejects.toThrow(`Use ${canonical} instead.`)
+    })
+    expect(sendEvent).not.toHaveBeenCalled()
   })
 })

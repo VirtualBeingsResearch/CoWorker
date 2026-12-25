@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   AttentionFeedbackScheduler,
@@ -164,11 +165,17 @@ describe('ImAttentionBridge room defaults', () => {
     expect(inbox.size).toBe(0)
   })
 
-  it('preserves an explicitly selected immediate room mode', async () => {
+  it('preserves an explicitly selected immediate room mode and uses the room address for replies', async () => {
     const { mailbox, inbox, emit, channel } = setup('immediate')
+    const observed: Array<{ participant_id: string; content: string }> = []
+    inbox.addObserver((event) =>
+      observed.push({ participant_id: event.participant_id, content: event.content }),
+    )
     await emit()
     expect(mailbox.getCursor('main', channel).attention_mode).toBe('immediate')
     expect(inbox.size).toBe(1)
+    expect(observed[0]!.participant_id).toBe(channel)
+    expect(mailbox.listMessages(channel)).toMatchObject([{ speaker_id: 'remote-node:peer-agent' }])
   })
 })
 
@@ -192,6 +199,10 @@ describe('ImAttentionBridge room private replies', () => {
       expect.stringContaining(`${first}\n[participant_id=${JSON.stringify(first)}]`),
       expect.stringContaining(`${second}\n[participant_id=${JSON.stringify(second)}]`),
     ])
+    for (const rendered of observed) {
+      expect(rendered).not.toContain('成员私信 成员私信')
+      expect(rendered).not.toContain('member DM member DM')
+    }
     const firstRows = mailbox.listMessages(first)
     const secondRows = mailbox.listMessages(second)
     expect(firstRows).toMatchObject([{ seq: 1, extra: { sender_node_id: remoteNode } }])
@@ -277,5 +288,53 @@ describe('ImAttentionBridge direct peer DMs', () => {
     expect(observed).toHaveLength(2)
     expect(observed[1]!.content).toContain(remoteNode)
     expect(observed[1]!.content).toContain('Legacy direct text')
+  })
+
+  it('omits duplicate node IDs in both locales when sender name equals node ID', async () => {
+    const { mailbox, inbox, receiveEnvelope } = setup()
+    const observed: string[] = []
+    inbox.addObserver((event) => observed.push(event.content))
+    const directChannel = `peer:${remoteNode}:main`
+    mailbox.setChannelMode('main', directChannel, 'immediate')
+
+    await withLocale('zh-CN', () =>
+      receiveEnvelope({
+        protocol_version: 1,
+        event_id: 'same-name-zh',
+        type: 'peer.dm',
+        from_node_id: remoteNode,
+        timestamp: '2025-01-01T12:00:00.000Z',
+        signature: 'fixture',
+        payload: {
+          dm_id: 'same-name-zh-dm',
+          from_actor: 'default',
+          to_actor: 'main',
+          from_name: remoteNode,
+          content: '你好',
+        },
+      }),
+    )
+    await withLocale('en', () =>
+      receiveEnvelope({
+        protocol_version: 1,
+        event_id: 'same-name-en',
+        type: 'peer.dm',
+        from_node_id: remoteNode,
+        timestamp: '2025-01-01T12:01:00.000Z',
+        signature: 'fixture',
+        payload: {
+          dm_id: 'same-name-en-dm',
+          from_actor: 'default',
+          to_actor: 'main',
+          from_name: remoteNode,
+          content: 'hello',
+        },
+      }),
+    )
+    expect(observed).toHaveLength(2)
+    expect(observed[0]).toContain(`${remoteNode}：你好`)
+    expect(observed[0]).not.toContain(`${remoteNode}(${remoteNode})`)
+    expect(observed[1]).toContain(`${remoteNode}: hello`)
+    expect(observed[1]).not.toContain(`${remoteNode}(${remoteNode})`)
   })
 })
