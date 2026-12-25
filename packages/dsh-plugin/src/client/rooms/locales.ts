@@ -312,6 +312,7 @@ export const roomEn = {
   'rooms.inbox.pairSelfReported': 'Self-reported name',
   'rooms.inbox.pairInviteLabel': 'Invite: {label}',
   'rooms.inbox.pairNoEndpoint': 'No direct outbound endpoint provided',
+  'rooms.inbox.pairOutboundOnly': 'Outbound-only node (receives via reverse stream)',
   'rooms.inbox.pairActors': 'Actors: {actors}',
   'rooms.inbox.pairLoopbackWarning':
     'This remote request declared a local loopback endpoint. Approving trusts inbound frames from this node without saving the loopback outbound address.',
@@ -789,6 +790,7 @@ export const roomZh: Record<keyof typeof roomEn, string> = {
   'rooms.inbox.pairSelfReported': '对方自报名称',
   'rooms.inbox.pairInviteLabel': '命中邀请码：{label}',
   'rooms.inbox.pairNoEndpoint': '未提供直连出站端点',
+  'rooms.inbox.pairOutboundOnly': '仅出站节点（经反向长连收信）',
   'rooms.inbox.pairActors': '声明角色：{actors}',
   'rooms.inbox.pairLoopbackWarning':
     '该远端请求声明了本机回环端点。同意后默认仅信任其入站连接，不保存不可达的回环出站地址。',

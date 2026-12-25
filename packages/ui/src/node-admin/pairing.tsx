@@ -17,13 +17,18 @@ import type {
   ErrorCode,
   HumanImIdentity,
   HumanImPeer,
+  HumanInboundMode,
+  HumanNetworkConfig,
   HumanPairInvite,
   HumanPairInviteCreated,
+  HumanReachabilityScope,
+  HumanSelfProbeResult,
   ImAdminApi,
   PeerProbeResult,
   Translate,
 } from './model.js'
 import { errorCode, isPeerProbeResult, pairingInput, useOwnedSignal } from './model.js'
+import { parsePairingPreview } from './pairingPreview.js'
 
 const INVITE_PREFIX = 'im-pair:v1:'
 const TTL_15M = 15 * 60 * 1000
@@ -72,6 +77,12 @@ function inviteTimeLeft(expiresAt: string, t: Translate): string {
   return t('peers.invite.leftHours', { count: Math.ceil(minutes / 60) })
 }
 
+function localReachabilityScope(local: HumanImIdentity): HumanReachabilityScope {
+  if (local.scope) return local.scope
+  if (!local.endpoint) return 'outbound_only'
+  return local.endpoint.startsWith('https://') ? 'direct_https' : 'loopback_only'
+}
+
 /** The two-step pairing exchange. As `embedded` it renders the two step cards
     inside the connected-peers collapsible area: no page heading and no
     duplicate local node details, which the identity top card already shows. */
@@ -82,6 +93,7 @@ export function Pairing({
   onPaired,
   onOpenChat,
   onProbeComplete,
+  onIdentityUpdated,
   onOpenRelay,
   embedded = false,
   focusRequest,
@@ -92,6 +104,7 @@ export function Pairing({
   onPaired: (peer: HumanImPeer) => void
   onOpenChat: (peer: HumanImPeer) => void
   onProbeComplete?: () => void
+  onIdentityUpdated?: (identity: HumanImIdentity) => void
   onOpenRelay?: (nodeId: string) => void
   embedded?: boolean
   focusRequest?: number
@@ -130,6 +143,19 @@ export function Pairing({
   const [createdInvite, setCreatedInvite] = useState<HumanPairInviteCreated>()
   const [revokingId, setRevokingId] = useState<string>()
 
+  // Live local network configuration (replaces startup-only env-var instructions).
+  const [networkOpen, setNetworkOpen] = useState(false)
+  const [networkSupported, setNetworkSupported] = useState(true)
+  const [networkLoading, setNetworkLoading] = useState(false)
+  const [networkSaving, setNetworkSaving] = useState(false)
+  const [networkConfig, setNetworkConfig] = useState<HumanNetworkConfig>()
+  const [networkMode, setNetworkMode] = useState<HumanInboundMode>(local.inboundMode ?? 'auto')
+  const [networkEndpoint, setNetworkEndpoint] = useState(local.publicEndpoint ?? '')
+  const [networkPort, setNetworkPort] = useState(local.listenPort ? String(local.listenPort) : '')
+  const [networkError, setNetworkError] = useState<ErrorCode>()
+  const [selfProbing, setSelfProbing] = useState(false)
+  const [selfProbeResult, setSelfProbeResult] = useState<HumanSelfProbeResult>()
+
   const scope = useOwnedSignal()
   const copying = useRef(false)
   const pending = useRef(false)
@@ -137,6 +163,118 @@ export function Pairing({
   const pairing = useMemo(() => pairingInput(code), [code])
   const { tooLong } = pairing
   const isInviteCode = pairing.code.startsWith(INVITE_PREFIX)
+  const preview = useMemo(
+    () => (tooLong ? null : parsePairingPreview(pairing.code, { localNodeId: local.nodeId })),
+    [pairing.code, tooLong, local.nodeId],
+  )
+  const reachabilityScope = localReachabilityScope(local)
+
+  const loadNetworkConfig = useCallback(async () => {
+    const signal = scope.current?.signal
+    if (!signal) return
+    setNetworkLoading(true)
+    setNetworkError(undefined)
+    try {
+      const cfg = await api.invoke<HumanNetworkConfig>(
+        'network.get',
+        { detectCandidates: true },
+        signal,
+      )
+      if (!signal.aborted && cfg && typeof cfg === 'object') {
+        setNetworkConfig(cfg)
+        setNetworkMode(cfg.mode)
+        setNetworkEndpoint(cfg.publicEndpoint ?? '')
+        setNetworkPort(String(cfg.listenPort))
+        setNetworkSupported(true)
+      }
+    } catch {
+      if (!signal.aborted) setNetworkSupported(false)
+    } finally {
+      if (!signal.aborted) setNetworkLoading(false)
+    }
+  }, [api, scope])
+
+  async function toggleNetworkPanel() {
+    const next = !networkOpen
+    setNetworkOpen(next)
+    setSelfProbeResult(undefined)
+    setNetworkError(undefined)
+    if (next) await loadNetworkConfig()
+  }
+
+  async function saveNetworkSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const signal = scope.current?.signal
+    if (!signal || networkSaving) return
+    setNetworkSaving(true)
+    setNetworkError(undefined)
+    try {
+      const patch: Record<string, unknown> = { mode: networkMode }
+      if (!networkConfig?.managedByEnv?.endpoint) {
+        patch.publicEndpoint =
+          networkMode === 'outbound_only' ? null : networkEndpoint.trim() || null
+      }
+      if (!networkConfig?.managedByEnv?.port && networkPort.trim()) {
+        const parsedPort = Number(networkPort.trim())
+        if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65_535) {
+          setNetworkError('invalid_request')
+          setNetworkSaving(false)
+          return
+        }
+        if (parsedPort !== networkConfig?.listenPort) {
+          patch.port = parsedPort
+        }
+      }
+      const updated = await api.invoke<{ config: HumanNetworkConfig; identity: HumanImIdentity }>(
+        'network.update',
+        patch,
+        signal,
+      )
+      if (!signal.aborted) {
+        setNetworkConfig((current) => ({
+          ...updated.config,
+          candidates: current?.candidates ?? updated.config.candidates,
+        }))
+        setNetworkMode(updated.config.mode)
+        setNetworkEndpoint(updated.config.publicEndpoint ?? '')
+        setNetworkPort(String(updated.config.listenPort))
+        onIdentityUpdated?.(updated.identity)
+        notify({ message: t('peers.network.saved') })
+      }
+    } catch (failure) {
+      if (!signal.aborted) setNetworkError(errorCode(failure))
+    } finally {
+      if (!signal.aborted) setNetworkSaving(false)
+    }
+  }
+
+  async function probeSelf() {
+    const signal = scope.current?.signal
+    if (!signal || selfProbing) return
+    const target = networkEndpoint.trim()
+    if (!target) return
+    setSelfProbing(true)
+    setSelfProbeResult(undefined)
+    try {
+      const result = await api.invoke<HumanSelfProbeResult>(
+        'network.probeSelf',
+        { endpoint: target },
+        signal,
+      )
+      if (!signal.aborted) setSelfProbeResult(result)
+    } catch {
+      if (!signal.aborted) {
+        setSelfProbeResult({
+          ok: false,
+          endpoint: target,
+          checkedAt: new Date().toISOString(),
+          error: 'unreachable',
+        })
+      }
+    } finally {
+      if (!signal.aborted) setSelfProbing(false)
+    }
+  }
 
   const loadInvites = useCallback(async () => {
     const signal = scope.current?.signal
@@ -477,7 +615,197 @@ export function Pairing({
             </div>
           )}
 
-          <div className={css.staticBlock}>
+          <div className={css.reachabilityBar} data-network-reachability="">
+            <div className={css.reachabilityHead}>
+              <div className={css.reachabilityMeta}>
+                <Tag tone={reachabilityScope === 'direct_https' ? 'accent' : 'neutral'}>
+                  {t(
+                    reachabilityScope === 'direct_https'
+                      ? 'peers.network.scopeDirect'
+                      : reachabilityScope === 'outbound_only'
+                        ? 'peers.network.scopeOutbound'
+                        : 'peers.network.scopeLoopback',
+                  )}
+                </Tag>
+                {local.endpoint ? (
+                  <span className={css.reachabilityEndpoint}>
+                    <bdi>{local.endpoint}</bdi>
+                  </span>
+                ) : (
+                  <span className={css.reachabilityEndpoint}>
+                    {t('peers.network.noInboundEndpoint')}
+                  </span>
+                )}
+              </div>
+              {networkSupported && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-network-config-toggle=""
+                  aria-expanded={networkOpen}
+                  onClick={() => void toggleNetworkPanel()}
+                >
+                  {t(networkOpen ? 'peers.network.closeConfig' : 'peers.network.configure')}
+                </Button>
+              )}
+            </div>
+            <p className={css.localHint}>
+              {t(
+                reachabilityScope === 'direct_https'
+                  ? 'peers.network.hintDirect'
+                  : reachabilityScope === 'outbound_only'
+                    ? 'peers.network.hintOutbound'
+                    : 'peers.network.hintLoopback',
+              )}
+            </p>
+            {networkOpen && networkSupported && (
+              <form
+                className={css.networkForm}
+                data-network-config-panel=""
+                onSubmit={(event) => void saveNetworkSettings(event)}
+              >
+                {networkLoading && !networkConfig ? (
+                  <p className={css.probeChecking} role="status">
+                    <Spinner size={14} label={t('peers.network.loading')} />
+                    <span>{t('peers.network.loading')}</span>
+                  </p>
+                ) : (
+                  <>
+                    <div className={css.networkRow}>
+                      <SegmentedControl
+                        label={t('peers.network.modeLabel')}
+                        value={networkMode}
+                        disabled={networkSaving}
+                        onChange={(next) => {
+                          const mode =
+                            next === 'direct_https' || next === 'outbound_only' ? next : 'auto'
+                          setNetworkMode(mode)
+                          setNetworkError(undefined)
+                        }}
+                        options={[
+                          { value: 'auto', label: t('peers.network.modeAuto') },
+                          { value: 'outbound_only', label: t('peers.network.modeOutbound') },
+                          { value: 'direct_https', label: t('peers.network.modeDirect') },
+                        ]}
+                      />
+                    </div>
+                    {networkMode !== 'outbound_only' && (
+                      <div className={css.networkFieldGroup}>
+                        <div className={css.networkInputRow}>
+                          <Input
+                            className={css.networkField}
+                            type="url"
+                            dir="ltr"
+                            value={networkEndpoint}
+                            readOnly={
+                              networkSaving || Boolean(networkConfig?.managedByEnv?.endpoint)
+                            }
+                            aria-label={t('peers.network.endpointLabel')}
+                            placeholder={t('peers.network.endpointPlaceholder')}
+                            onChange={(event) => {
+                              setNetworkEndpoint(event.currentTarget.value)
+                              setSelfProbeResult(undefined)
+                              setNetworkError(undefined)
+                            }}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={selfProbing || !networkEndpoint.trim()}
+                            data-network-probe-self=""
+                            onClick={() => void probeSelf()}
+                          >
+                            {t(selfProbing ? 'peers.network.probing' : 'peers.network.probeSelf')}
+                          </Button>
+                        </div>
+                        {networkConfig?.managedByEnv?.endpoint && (
+                          <p className={css.localHint}>{t('peers.network.envManagedEndpoint')}</p>
+                        )}
+                        {Array.isArray(networkConfig?.candidates) &&
+                          networkConfig.candidates.length > 0 && (
+                            <div className={css.candidateRow}>
+                              <span className={css.candidateLabel}>
+                                {t('peers.network.candidates')}
+                              </span>
+                              {networkConfig.candidates.map((candidate) => (
+                                <Button
+                                  key={candidate.url}
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={
+                                    networkSaving || Boolean(networkConfig.managedByEnv?.endpoint)
+                                  }
+                                  onClick={() => {
+                                    setNetworkEndpoint(candidate.url)
+                                    setNetworkMode('direct_https')
+                                    setSelfProbeResult(undefined)
+                                  }}
+                                >
+                                  {candidate.label}
+                                </Button>
+                              ))}
+                            </div>
+                          )}
+                        {selfProbeResult && (
+                          <NoticeBanner tone={selfProbeResult.ok ? 'info' : 'warning'}>
+                            {t(
+                              selfProbeResult.ok
+                                ? 'peers.network.probeOk'
+                                : `peers.network.probeError.${selfProbeResult.error ?? 'unreachable'}`,
+                            )}
+                          </NoticeBanner>
+                        )}
+                      </div>
+                    )}
+                    <div className={css.networkPortRow}>
+                      <Input
+                        className={css.networkPortInput}
+                        inputMode="numeric"
+                        dir="ltr"
+                        value={networkPort}
+                        readOnly={networkSaving || Boolean(networkConfig?.managedByEnv?.port)}
+                        aria-label={t('peers.network.portLabel')}
+                        placeholder={t('peers.network.portPlaceholder')}
+                        onChange={(event) => {
+                          setNetworkPort(event.currentTarget.value.replace(/[^0-9]/g, ''))
+                          setNetworkError(undefined)
+                        }}
+                      />
+                      <span className={css.localHint}>
+                        {t(
+                          networkConfig?.managedByEnv?.port
+                            ? 'peers.network.envManagedPort'
+                            : 'peers.network.portHint',
+                        )}
+                      </span>
+                    </div>
+                    {networkError && (
+                      <p className={css.copyError} role="alert">
+                        {t(`error.${networkError}`)}
+                      </p>
+                    )}
+                    <div className={css.actions}>
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        disabled={networkSaving}
+                        data-network-save=""
+                      >
+                        {t(networkSaving ? 'peers.network.saving' : 'peers.network.save')}
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </form>
+            )}
+          </div>
+
+          <details className={css.staticBlock}>
+            <summary className={css.staticSummary}>{t('peers.pairing.staticSummary')}</summary>
             <div className={css.actions}>
               <Button
                 variant="outline"
@@ -520,10 +848,7 @@ export function Pairing({
                 onFocus={(event) => event.currentTarget.select()}
               />
             )}
-            {local.endpoint.startsWith('http:') && (
-              <p className={css.localHint}>{t('pairing.localOnly')}</p>
-            )}
-          </div>
+          </details>
         </section>
 
         <section className={css.step} aria-labelledby={importTitle}>
@@ -594,6 +919,54 @@ export function Pairing({
                 value={note}
                 onChange={(event) => setNote(event.currentTarget.value)}
               />
+            )}
+            {preview && (
+              <div
+                className={css.previewCard}
+                data-pairing-preview={preview.valid ? preview.scope : 'invalid'}
+              >
+                {preview.valid ? (
+                  <>
+                    <div className={css.previewHead}>
+                      <span className={css.previewName}>{preview.name}</span>
+                      <Tag tone={preview.kind === 'invite' ? 'accent' : 'neutral'}>
+                        {t(
+                          preview.kind === 'invite'
+                            ? 'peers.preview.kindInvite'
+                            : 'peers.preview.kindBundle',
+                        )}
+                      </Tag>
+                      <Tag tone={preview.scope === 'direct_https' ? 'accent' : 'neutral'}>
+                        {t(`peers.preview.scope.${preview.scope}`)}
+                      </Tag>
+                      {preview.expiresAt && (
+                        <span className={css.previewMeta}>
+                          {inviteTimeLeft(preview.expiresAt, t)}
+                        </span>
+                      )}
+                    </div>
+                    <div className={css.previewMetaRow}>
+                      <code>{preview.nodeId}</code>
+                      <span>ed25519 {preview.fingerprint}</span>
+                      {preview.endpoint && (
+                        <span className={css.previewEndpoint}>
+                          <bdi>{preview.endpoint}</bdi>
+                        </span>
+                      )}
+                    </div>
+                    {preview.warnings.map((warning) => (
+                      <NoticeBanner
+                        key={warning}
+                        tone={warning === 'expired' || warning === 'self_node' ? 'warning' : 'info'}
+                      >
+                        {t(`peers.preview.warning.${warning}`)}
+                      </NoticeBanner>
+                    ))}
+                  </>
+                ) : (
+                  <p className={css.localHint}>{t('peers.preview.invalid')}</p>
+                )}
+              </div>
             )}
             {(tooLong || pairError) && (
               <p id={inputError} className={css.importError} role="alert">

@@ -15,6 +15,11 @@ export interface HumanImIdentity {
   actorId: string
   endpoint: string
   pairingCode: string
+  listenPort?: number
+  publicEndpoint?: string | null
+  inboundMode?: 'auto' | 'direct_https' | 'outbound_only'
+  scope?: 'loopback_only' | 'direct_https' | 'outbound_only'
+  managedByEnv?: { endpoint: boolean; port: boolean }
   /** Local capability labels; omitted by older hosts. */
   capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
 }
@@ -43,6 +48,7 @@ export interface HumanImPeer {
     mode: 'direct' | 'relay' | 'multi_hop'
     relayUrl?: string | null
     relayInvalid?: boolean
+    reverseConnected?: boolean
     nextHopNodeId?: string
     relatedRouteCount?: number
   }

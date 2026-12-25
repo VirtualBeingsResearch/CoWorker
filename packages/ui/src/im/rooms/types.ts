@@ -13,6 +13,7 @@ export interface PairRequestItem {
   requesterName: string
   requesterPublicKey: string
   requesterEndpoint?: string
+  requesterReachability?: 'direct' | 'outbound_only'
   requesterActors: string[]
   requesterCapabilities: { participant: boolean; relay: boolean; host: boolean }
   requesterRoomDm?: boolean

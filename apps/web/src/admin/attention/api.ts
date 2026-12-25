@@ -9,6 +9,7 @@ import {
   type AttentionInspection,
   type AttentionMode,
   type ImInvite,
+  type ImNetworkView,
   type ImNode,
   type ImPairInvite,
   type ImPairInviteCreated,
@@ -18,6 +19,23 @@ import {
 } from './model'
 
 export const fetchImNode = () => adminApi<ImNode>('/api/admin/im/node')
+export const fetchImNetwork = async (): Promise<ImNetworkView | null> => {
+  try {
+    const data = await adminApi<Partial<ImNetworkView>>('/api/admin/im/network')
+    if (!data || !Array.isArray(data.endpoints) || !Array.isArray(data.candidates)) return null
+    return data as ImNetworkView
+  } catch {
+    return null
+  }
+}
+export const patchImNetwork = (public_endpoint: string | null) =>
+  adminApi<ImNetworkView & { pairing_code: string; card: Record<string, unknown> }>(
+    '/api/admin/im/network',
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ public_endpoint }),
+    },
+  )
 export const fetchPairingBundle = () =>
   adminApi<{ pairing_code: string; card: Record<string, unknown> }>('/api/admin/im/pairing')
 export const patchImSettings = (patch: Record<string, unknown>) =>

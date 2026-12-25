@@ -138,6 +138,7 @@ const strings = {
   'peers.transport.mode.direct': ['Direct', '直连'],
   'peers.transport.mode.relay': ['Infrastructure relay', '基础设施中继'],
   'peers.transport.mode.multi_hop': ['Multi-hop relay', '多跳转发'],
+  'peers.transport.reverseConnected': ['Reverse stream', '反向长连'],
   'peers.transport.via': ['via {name}', '经由 {name}'],
   'peers.transport.relayInvalid': [
     'Relay credential unreadable; outbound delivery paused (never falls back to direct)',
@@ -287,6 +288,108 @@ const strings = {
   ],
   'peers.pairing.showCode': ['Show the pairing code text', '展开配对码文本'],
   'peers.pairing.hideCode': ['Hide the pairing code text', '收起配对码文本'],
+  'peers.pairing.staticSummary': ['Advanced: offline static pairing code', '高级：离线静态配对码'],
+  'peers.network.scopeDirect': ['Cross-device HTTPS', '跨设备直连'],
+  'peers.network.scopeOutbound': ['Outbound-only', '仅出站模式'],
+  'peers.network.scopeLoopback': ['Same-computer only', '仅本机可达'],
+  'peers.network.noInboundEndpoint': ['No inbound endpoint required', '免配置入站端点'],
+  'peers.network.configure': ['Configure cross-device access', '配置跨设备连接'],
+  'peers.network.closeConfig': ['Hide network settings', '收起网络设置'],
+  'peers.network.hintDirect': [
+    'Reachable over HTTPS. Changes apply immediately without restarting DSH.',
+    '已配置公网 HTTPS 端点；修改后立即生效，无需重启 DSH。',
+  ],
+  'peers.network.hintOutbound': [
+    'No public endpoint needed: paste a remote CoWorker invite and receive messages over an encrypted reverse stream.',
+    '无需配置公网端点：直接粘贴远程 CoWorker 邀请码，通过加密反向长连双向收发消息。',
+  ],
+  'peers.network.hintLoopback': [
+    'Works on the same computer out of the box. To connect to a remote CoWorker, just paste its invite (uses a reverse stream automatically) or configure an HTTPS endpoint here without restarting DSH.',
+    '同机配对可直接使用；连远程 CoWorker 时只需粘贴对方邀请码（自动启用反向长连），也可在此热配置 HTTPS 端点，无需改环境变量或重启 DSH。',
+  ],
+  'peers.network.loading': ['Loading network settings…', '正在加载网络设置…'],
+  'peers.network.modeLabel': ['Inbound reachability mode', '节点可达模式'],
+  'peers.network.modeAuto': ['Auto', '自动'],
+  'peers.network.modeOutbound': ['Outbound-only', '仅出站'],
+  'peers.network.modeDirect': ['Direct HTTPS', '公网直连'],
+  'peers.network.endpointLabel': ['Public HTTPS /a2a endpoint', '公网 HTTPS /a2a 端点'],
+  'peers.network.endpointPlaceholder': [
+    'https://your-host.example/a2a (optional)',
+    'https://your-host.example/a2a（选填）',
+  ],
+  'peers.network.probeSelf': ['Test reachability', '测试可达性'],
+  'peers.network.probing': ['Testing…', '测试中…'],
+  'peers.network.envManagedEndpoint': [
+    'Endpoint is overridden by COWORKER_DSH_IM_ENDPOINT.',
+    '当前端点由环境变量 COWORKER_DSH_IM_ENDPOINT 托管。',
+  ],
+  'peers.network.candidates': ['Detected candidates:', '检测到可用候选：'],
+  'peers.network.probeOk': [
+    'Endpoint is reachable and verified to route to this node.',
+    '端点可达，且已验证转发到当前 DSH 节点。',
+  ],
+  'peers.network.probeError.invalid_endpoint': [
+    'Enter a valid https:// endpoint without credentials, query, or fragment.',
+    '请输入有效的 https:// 端点（不含凭据、查询串与片段）。',
+  ],
+  'peers.network.probeError.unreachable': [
+    'Could not reach this endpoint. Check your reverse proxy, TLS certificate, or Tailscale serve configuration.',
+    '无法连接到该端点，请检查反向代理、TLS 证书或 Tailscale 配置。',
+  ],
+  'peers.network.probeError.mismatch': [
+    'The endpoint responded, but it did not route to this DSH node.',
+    '端点有响应，但未正确转发到当前 DSH 节点。',
+  ],
+  'peers.network.probeError.rejected': [
+    'The endpoint rejected the self-check request.',
+    '端点拒绝了自检请求，请检查 /a2a 路径转发规则。',
+  ],
+  'peers.network.portLabel': ['Local listening port', '本机监听端口'],
+  'peers.network.portPlaceholder': ['Port (1–65535)', '端口（1–65535）'],
+  'peers.network.portHint': [
+    'Persisted automatically across restarts; changing it rebinds live with automatic rollback on conflict.',
+    '端口已自动持久化；修改后立即热重绑，无需重启 DSH（占用时自动保留原端口）。',
+  ],
+  'peers.network.envManagedPort': [
+    'Port is overridden by COWORKER_DSH_IM_PORT.',
+    '当前端口由环境变量 COWORKER_DSH_IM_PORT 托管。',
+  ],
+  'peers.network.save': ['Save & apply live', '保存并立即生效'],
+  'peers.network.saving': ['Applying…', '正在生效…'],
+  'peers.network.saved': [
+    'Network settings applied live without restarting DSH.',
+    '网络设置已热生效，配对码已刷新（无需重启）。',
+  ],
+  'peers.preview.kindInvite': ['One-time invite', '一次性邀请码'],
+  'peers.preview.kindBundle': ['Static pairing code', '静态配对码'],
+  'peers.preview.scope.direct_https': ['Public HTTPS', '公网 HTTPS'],
+  'peers.preview.scope.loopback_only': ['Loopback only', '仅本机回环'],
+  'peers.preview.scope.outbound_only': ['Outbound-only', '仅出站节点'],
+  'peers.preview.scope.missing_endpoint': ['No direct endpoint', '无直连端点'],
+  'peers.preview.invalid': [
+    'This code looks incomplete or malformed. Check that the entire text was copied.',
+    '配对码格式不完整或无法解析，请确认已完整复制。',
+  ],
+  'peers.preview.warning.self_node': [
+    'This code belongs to this node itself and cannot be imported.',
+    '这是当前节点自己的配对码，不能导入自己。',
+  ],
+  'peers.preview.warning.expired': [
+    'This invite has already expired. Ask the other node to create a new one.',
+    '该邀请码已过期，请联系对方重新生成。',
+  ],
+  'peers.preview.warning.loopback_only': [
+    'This code advertises only a loopback address (127.0.0.1) and works on the same computer. For separate computers, use the remote node’s public HTTPS endpoint or configure a relay.',
+    '此配对码仅包含本机回环地址（127.0.0.1），仅限同一台电脑；跨电脑请改用对方的公网端点或配置中继。',
+  ],
+  'peers.preview.warning.outbound_only_invite': [
+    'This invite is from an outbound-only node with no public endpoint. Have that node import your invite instead, or connect via a shared relay.',
+    '对方节点处于仅出站模式且无公网端点；请改由对方导入你的邀请码，或通过中继连接。',
+  ],
+  'peers.preview.warning.missing_endpoint': [
+    'No direct endpoint is embedded in this code. You will need a relay or manual endpoint after importing.',
+    '该配对码未附带直连端点，导入后需要配置中继或手动填写端点。',
+  ],
   'peers.pairing.placeholder': [
     'Paste an invite im-pair:v1:… or pairing code im-id:v1:…',
     '粘贴好友邀请码 im-pair:v1:... 或配对码 im-id:v1:...',
@@ -465,6 +568,14 @@ const strings = {
   'error.invalid_note': [
     'The greeting note must be at most 160 characters.',
     '打招呼附言不能超过 160 个字符。',
+  ],
+  'error.port_unavailable': [
+    'That local port is unavailable; kept the previous listening port active.',
+    '该本地端口不可用或已被占用，已自动保留原监听端口。',
+  ],
+  'error.managed_by_env': [
+    'This field is controlled by a startup environment variable.',
+    '该项当前由启动环境变量托管，无法在界面覆盖。',
   ],
 } as const
 

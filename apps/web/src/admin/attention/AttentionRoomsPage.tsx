@@ -24,6 +24,7 @@ import { t, useAdminI18n } from '../../i18n/admin'
 import { Empty, Loading, useLoad, useUrlTab } from '../primitives'
 import { DataTable, InspectorHeader } from '@coworker/ui/patterns'
 import { Button, Input, Modal, Select } from '@coworker/ui/primitives'
+import { parsePairingPreview } from './pairingPreview'
 import { HubTabs, usePageChrome } from '../pageChrome'
 import {
   addPeer,
@@ -32,6 +33,7 @@ import {
   dropExpiredChat,
   fetchActorAttention,
   fetchActorInvites,
+  fetchImNetwork,
   fetchImNode,
   fetchPairInvites,
   fetchPairRequests,
@@ -41,6 +43,7 @@ import {
   fetchRoomAudit,
   fetchRooms,
   flushOutbox,
+  patchImNetwork,
   patchImSettings,
   patchPeer,
   patchRoomQuota,
@@ -205,10 +208,16 @@ function shortFingerprint(publicKey: string): string {
 function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refreshKey: number }) {
   const peerList = useLoad(fetchPeers, [])
   const pairing = useLoad(fetchPairingBundle, [])
+  const imNetwork = useLoad(fetchImNetwork, [])
   const pairInvites = useLoad(fetchPairInvites, [])
   const pairRequests = useLoad(fetchPairRequests, [])
   const [bundle, setBundle] = useState('')
   const [pairNote, setPairNote] = useState('')
+  const [publicEndpointDraft, setPublicEndpointDraft] = useState('')
+  const [networkTouched, setNetworkTouched] = useState(false)
+  const [networkBusy, setNetworkBusy] = useState(false)
+  const [networkError, setNetworkError] = useState('')
+  const [networkNotice, setNetworkNotice] = useState('')
   const [inviteLabel, setInviteLabel] = useState('')
   const [inviteTtl, setInviteTtl] = useState<'15m' | '24h'>('15m')
   const [inviteMaxUses, setInviteMaxUses] = useState<'1' | '5' | '10'>('1')
@@ -229,11 +238,32 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
     if (refreshKey > 0) {
       void peerList.reload()
       void pairing.reload()
+      void imNetwork.reload()
       void pairInvites.reload()
       void pairRequests.reload()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey])
+  const effectivePublicEndpointDraft = networkTouched
+    ? publicEndpointDraft
+    : (imNetwork.data?.public_endpoint ?? '')
+  const saveNetworkEndpoint = async (event: FormEvent) => {
+    event.preventDefault()
+    setNetworkBusy(true)
+    setNetworkError('')
+    setNetworkNotice('')
+    try {
+      const value = effectivePublicEndpointDraft.trim() || null
+      await patchImNetwork(value)
+      setNetworkTouched(false)
+      await Promise.all([imNetwork.reload(), pairing.reload(), node.reload()])
+      setNetworkNotice(t('公网 IM 端点已更新，配对码已立即刷新'))
+    } catch (cause) {
+      setNetworkError(cause instanceof Error ? cause.message : t('保存失败'))
+    } finally {
+      setNetworkBusy(false)
+    }
+  }
   const copyText = async (value: string, success: string) => {
     try {
       await navigator.clipboard.writeText(value)
@@ -322,6 +352,13 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
     }
   }
   const isInviteInput = bundle.trim().startsWith('im-pair:v1:')
+  const nodeRoot = asRecord(node.data)
+  const identity: Record<string, unknown> = node.data?.identity || {}
+  const nodeId = text(identity.node_id, text(nodeRoot.node_id, '—'))
+  const bundlePreview = useMemo(
+    () => parsePairingPreview(bundle, { localNodeId: nodeId !== '—' ? nodeId : undefined }),
+    [bundle, nodeId],
+  )
   const submitPeer = async (event: FormEvent) => {
     event.preventDefault()
     try {
@@ -344,15 +381,10 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
       setPeerError(cause instanceof Error ? cause.message : t('添加好友失败'))
     }
   }
-  const identity: Record<string, unknown> = node.data?.identity || {}
   const activeInvites = (pairInvites.data || []).filter(
     (inv) => inv.status === 'active' || inv.status === 'claimed',
   )
   const pendingRequests = (pairRequests.data || []).filter((req) => req.status === 'pending')
-  // The node payload carries the identity nested; older fixture-shaped
-  // responses also expose `node_id`/`public_key` at the top level.
-  const nodeRoot = asRecord(node.data)
-  const nodeId = text(identity.node_id, text(nodeRoot.node_id, '—'))
   const publicKey = text(identity.public_key, text(nodeRoot.public_key, '—'))
   const capabilities = (['participant', 'relay', 'host'] as const).filter(
     (key) => settings?.capabilities?.[key],
@@ -435,6 +467,66 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
               <p className={copyError ? 'im-feedback error' : 'im-feedback'}>
                 {copyError || copyNotice}
               </p>
+            )}
+            {imNetwork.data && (
+              <form className="im-network-config" onSubmit={saveNetworkEndpoint}>
+                <div className="im-pairing-copy">
+                  <b>{t('跨设备可达端点（可选）')}</b>
+                  <small>
+                    {imNetwork.data.scope === 'direct_https'
+                      ? t('当前已通告公网 HTTPS 端点，远程 DSH 可直接粘贴邀请码并通过反向流收信。')
+                      : imNetwork.data.relay_connected
+                        ? t('当前已启用自托管中继，也可按需配置直连 HTTPS 端点覆盖。')
+                        : t(
+                            '当前仅通告本机回环地址；跨电脑配对时可配置可达 HTTPS 端点、启用中继或使用 Cloudflare Tunnel（保存立即生效，无需重启）。',
+                          )}
+                  </small>
+                </div>
+                <div className="im-pairing-row">
+                  <input
+                    className="im-mono-field"
+                    type="url"
+                    value={effectivePublicEndpointDraft}
+                    disabled={networkBusy}
+                    aria-label={t('公网 HTTPS /a2a 端点')}
+                    placeholder="https://im.example.com/a2a"
+                    onChange={(event) => {
+                      setPublicEndpointDraft(event.target.value)
+                      setNetworkTouched(true)
+                      setNetworkError('')
+                      setNetworkNotice('')
+                    }}
+                  />
+                  <Button variant="primary" size="sm" type="submit" disabled={networkBusy}>
+                    {t(networkBusy ? '保存中…' : '保存并刷新配对码')}
+                  </Button>
+                </div>
+                {Array.isArray(imNetwork.data.candidates) &&
+                  imNetwork.data.candidates.length > 0 && (
+                    <div className="im-network-candidates">
+                      <small>{t('检测到可用端点候选：')}</small>
+                      {imNetwork.data.candidates.map((candidate) => (
+                        <Button
+                          key={candidate.url}
+                          size="sm"
+                          type="button"
+                          disabled={networkBusy}
+                          onClick={() => {
+                            setPublicEndpointDraft(candidate.url)
+                            setNetworkTouched(true)
+                          }}
+                        >
+                          {candidate.label}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                {(networkError || networkNotice) && (
+                  <p className={networkError ? 'im-feedback error' : 'im-feedback'}>
+                    {networkError || networkNotice}
+                  </p>
+                )}
+              </form>
             )}
             <div className="im-pair-invites">
               <div className="im-pairing-copy">
@@ -576,7 +668,12 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                     </div>
                     <div className="im-pair-request-meta">
                       <span>ed25519 {shortFingerprint(req.requester_public_key)}</span>
-                      <span>{req.requester_endpoint || t('未提供直连端点')}</span>
+                      <span>
+                        {req.requester_endpoint ||
+                          (req.requester_reachability === 'outbound_only'
+                            ? t('仅出站节点（经反向流收信）')
+                            : t('未提供直连端点'))}
+                      </span>
                       {req.invite_label ? <span>{req.invite_label}</span> : null}
                       <span>{formatDateTime(req.expires_at)}</span>
                     </div>
@@ -736,6 +833,56 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
             {t(isInviteInput ? '发送好友请求' : '添加好友')}
           </Button>
         </form>
+        {bundlePreview && (
+          <div
+            className="im-pair-preview"
+            data-pairing-preview={bundlePreview.valid ? bundlePreview.scope : 'invalid'}
+          >
+            {bundlePreview.valid ? (
+              <>
+                <div className="im-pair-request-meta">
+                  <b>{bundlePreview.name}</b>
+                  <code>{bundlePreview.nodeId}</code>
+                  <span className="hub-tag" data-tone="accent">
+                    {t(bundlePreview.kind === 'invite' ? '一次性邀请码' : '静态配对包')}
+                  </span>
+                  <span
+                    className="hub-tag"
+                    data-tone={bundlePreview.scope === 'direct_https' ? 'accent' : 'neutral'}
+                  >
+                    {t(
+                      bundlePreview.scope === 'direct_https'
+                        ? '公网 HTTPS'
+                        : bundlePreview.scope === 'loopback_only'
+                          ? '仅本机回环'
+                          : bundlePreview.scope === 'outbound_only'
+                            ? '仅出站节点'
+                            : '无直连端点',
+                    )}
+                  </span>
+                  <span>ed25519 {bundlePreview.fingerprint}</span>
+                </div>
+                {bundlePreview.warnings.includes('loopback_only') && (
+                  <p className="im-pair-warning">
+                    {t(
+                      '此配对码仅包含本机回环地址（127.0.0.1），仅适用于同一台电脑；跨电脑连接请改用对方公网端点或中继。',
+                    )}
+                  </p>
+                )}
+                {bundlePreview.warnings.includes('expired') && (
+                  <p className="im-pair-warning">{t('此邀请码已过期，请联系对方重新生成。')}</p>
+                )}
+                {bundlePreview.warnings.includes('self_node') && (
+                  <p className="im-pair-warning">{t('这是本节点的配对码，不能导入自己。')}</p>
+                )}
+              </>
+            ) : (
+              <p className="im-feedback error">
+                {t('配对码格式不完整或无法识别，请确认完整粘贴。')}
+              </p>
+            )}
+          </div>
+        )}
         {(peerError || peerNotice) && (
           <p className={peerError ? 'im-feedback error' : 'im-feedback'}>
             {peerError || peerNotice}
@@ -795,7 +942,15 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                     return (
                       <span className="hub-pill" data-tone="neutral">
                         <i />
-                        {t('不可达')}
+                        {peer.reachability === 'outbound_only' ? t('反向流离线') : t('不可达')}
+                      </span>
+                    )
+                  }
+                  if (peer.reverse_connected) {
+                    return (
+                      <span className="hub-pill" data-tone="success">
+                        <i />
+                        {t('反向长连在线')}
                       </span>
                     )
                   }

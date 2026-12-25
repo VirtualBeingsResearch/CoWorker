@@ -37,6 +37,7 @@ test('Admin IM client uses only implemented operations endpoints', async () => {
   const model = await read('../src/admin/attention/model.ts')
   for (const route of [
     '/api/admin/im/node',
+    '/api/admin/im/network',
     '/api/admin/im/pairing',
     '/api/admin/im/settings',
     '/api/admin/im/peers',
@@ -78,6 +79,9 @@ test('Admin IM copy has English catalog coverage', () => {
     '中继健康与队列',
     '注意力与房间策略',
     '0 = 无限制',
+    '跨设备可达端点（可选）',
+    '仅出站节点（经反向流收信）',
+    '反向长连在线',
   ]) {
     assert.ok(Object.hasOwn(ENGLISH_PHRASES, phrase), `missing English catalog entry: ${phrase}`)
   }

@@ -186,6 +186,147 @@
   line-height: 18px;
 }
 
+/* Local reachability & hot network configuration ------------------------- */
+
+.reachabilityBar {
+  display: grid;
+  gap: 8px;
+  inline-size: 100%;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 3%, transparent);
+  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
+}
+
+.reachabilityHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.reachabilityMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.reachabilityEndpoint {
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.networkForm {
+  display: grid;
+  gap: 8px;
+  padding-block-start: 8px;
+  border-block-start: var(--cw-hairline-width) solid
+    color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
+}
+
+.networkRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.networkFieldGroup {
+  display: grid;
+  gap: 6px;
+}
+
+.networkInputRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.networkField {
+  flex: 1 1 200px;
+  min-inline-size: 0;
+}
+
+.candidateRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.candidateLabel {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.networkPortRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.networkPortInput {
+  inline-size: 110px;
+}
+
+/* Zero-network local pairing preview ------------------------------------- */
+
+.previewCard {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 12%, transparent);
+}
+
+.previewHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.previewName {
+  color: var(--cw-alias-text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.previewMeta {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.previewMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.previewEndpoint {
+  overflow-wrap: anywhere;
+}
+
 .noteInput {
   inline-size: 100%;
 }

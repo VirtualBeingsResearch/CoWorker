@@ -174,13 +174,17 @@ function fixtureScript(options: FixtureOptions = {}): string {
       const data = payload ?? {}
       switch (method) {
         case 'identity':
-          return ok({
-            nodeId: 'im_local',
-            actorId: 'human',
-            endpoint: 'http://localhost:43120/a2a',
-            pairingCode: 'im-id.v1.local-fixture',
-            capabilities: { host: true, roomDm: true, relay: true },
-          })
+          return ok(
+            clone(
+              window.fixtureIdentity || {
+                nodeId: 'im_local',
+                actorId: 'human',
+                endpoint: 'http://localhost:43120/a2a',
+                pairingCode: 'im-id.v1.local-fixture',
+                capabilities: { host: true, roomDm: true, relay: true },
+              },
+            ),
+          )
         case 'listPeers':
           return ok(clone(window.fixturePeers))
         case 'listChatPreviews':
@@ -232,6 +236,78 @@ function fixtureScript(options: FixtureOptions = {}): string {
         case 'listRoomInbox':
         case 'listHostedRooms':
           return ok([])
+        case 'network.get':
+          record('network.get', payload)
+          return ok(
+            window.fixtureNetwork || {
+              mode: 'auto',
+              listenHost: '127.0.0.1',
+              listenPort: 45123,
+              publicEndpoint: null,
+              advertisedEndpoint: 'http://127.0.0.1:45123/a2a',
+              scope: 'loopback_only',
+              managedByEnv: { endpoint: false, port: false },
+              candidates: [
+                {
+                  kind: 'tailscale',
+                  label: 'Tailscale (laptop.tail.ts.net)',
+                  url: 'https://laptop.tail.ts.net/a2a',
+                },
+              ],
+            },
+          )
+        case 'network.update': {
+          record('network.update', payload)
+          const nextMode = data.mode || 'auto'
+          const nextPublic = data.publicEndpoint === undefined ? null : data.publicEndpoint
+          const nextPort = data.port || 45123
+          const nextScope =
+            nextMode === 'outbound_only'
+              ? 'outbound_only'
+              : nextPublic
+                ? 'direct_https'
+                : 'loopback_only'
+          const nextEndpoint =
+            nextScope === 'outbound_only'
+              ? ''
+              : nextScope === 'direct_https'
+                ? nextPublic
+                : 'http://127.0.0.1:' + nextPort + '/a2a'
+          window.fixtureNetwork = {
+            mode: nextMode,
+            listenHost: '127.0.0.1',
+            listenPort: nextPort,
+            publicEndpoint: nextPublic,
+            advertisedEndpoint: nextEndpoint,
+            scope: nextScope,
+            managedByEnv: { endpoint: false, port: false },
+            candidates: window.fixtureNetwork?.candidates || [],
+          }
+          const nextIdentity = {
+            nodeId: 'im_local',
+            actorId: 'human',
+            endpoint: nextEndpoint,
+            pairingCode: 'im-id:v1:refreshed-live',
+            listenPort: nextPort,
+            publicEndpoint: nextPublic,
+            inboundMode: nextMode,
+            scope: nextScope,
+            managedByEnv: { endpoint: false, port: false },
+            capabilities: { host: true, roomDm: true, relay: true },
+          }
+          window.fixtureIdentity = nextIdentity
+          return ok({
+            config: window.fixtureNetwork,
+            identity: nextIdentity,
+          })
+        }
+        case 'network.probeSelf':
+          record('network.probeSelf', payload)
+          return ok({
+            ok: true,
+            endpoint: data.endpoint,
+            checkedAt: new Date().toISOString(),
+          })
         case 'relayRoutes.list':
           return ok(clone(window.fixtureRoutes))
         case 'relay.status':
@@ -1156,6 +1232,78 @@ it.skipIf(!ready)(
         attachmentIds: ['att_dm_fixture'],
       })
       await page.getByText('notes.txt', { exact: true }).waitFor()
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'shows zero-network local pairing preview and applies Tailscale HTTPS settings live without restart',
+  async () => {
+    const { browser, page } = await openPanel(fixtureScript({ peers: [], messages: [] }))
+    try {
+      // Zero-network local preview warns on a loopback-only invite before submit.
+      const loopbackInvite =
+        'im-pair:v1:' +
+        Buffer.from(
+          JSON.stringify({
+            v: 1,
+            card: {
+              name: 'Local Aster',
+              description: '',
+              version: '0.6.0',
+              url: 'http://127.0.0.1:8000/a2a',
+              protocolVersion: '0.3.0',
+              capabilities: {
+                extensions: [
+                  {
+                    uri: 'urn:virtualbeings:im-proto:v1',
+                    params: {
+                      node_id: 'im_preview12345',
+                      public_key: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg',
+                      actors: ['main'],
+                      endpoints: ['http://127.0.0.1:8000/a2a'],
+                    },
+                  },
+                ],
+              },
+            },
+            token_id: 'pair_1234567890abcdef',
+            token_secret: 'secret',
+            expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+          }),
+          'utf8',
+        ).toString('base64url')
+
+      const importBox = page.locator('textarea[data-pairing-import]')
+      await importBox.waitFor()
+      await importBox.fill(loopbackInvite)
+      const preview = page.locator('[data-pairing-preview="loopback_only"]')
+      await preview.waitFor()
+      await preview.getByText('Local Aster', { exact: true }).waitFor()
+      await preview.getByText('peers.preview.warning.loopback_only', { exact: true }).waitFor()
+      expect((await payloadsOf(page, 'addPairing')).length).toBe(0)
+
+      // Open live inline network configuration, select Tailscale candidate, self-probe, and save live.
+      await page.locator('[data-network-config-toggle]').click()
+      const panel = page.locator('[data-network-config-panel]')
+      await panel.waitFor()
+      await panel.getByRole('button', { name: 'Tailscale (laptop.tail.ts.net)' }).click()
+      await panel.locator('[data-network-probe-self]').click()
+      await panel.getByText('peers.network.probeOk', { exact: true }).waitFor()
+
+      await panel.locator('[data-network-save]').click()
+      await poll(async () => (await payloadsOf(page, 'network.update')).length).toBe(1)
+      expect(await payloadsOf(page, 'network.update')).toContainEqual({
+        mode: 'direct_https',
+        publicEndpoint: 'https://laptop.tail.ts.net/a2a',
+      })
+      await page
+        .locator('[data-network-reachability]')
+        .getByText('peers.network.scopeDirect', { exact: true })
+        .waitFor()
     } finally {
       await browser.close()
     }

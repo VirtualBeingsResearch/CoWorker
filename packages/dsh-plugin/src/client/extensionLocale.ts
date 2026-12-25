@@ -359,8 +359,8 @@ const entries = {
   ],
   'workbench.removeRemote': ['Remove management access', '移除管理权限'],
   'workbench.remoteHelp': [
-    'Connect an instance you administer. Removing management access keeps existing IM peers. To pair, set COWORKER_DSH_IM_ENDPOINT to this node’s reachable HTTPS /a2a endpoint and restart DSH.',
-    '连接由你管理的实例。移除管理权限会保留已配对的即时消息节点。配对前，请将 COWORKER_DSH_IM_ENDPOINT 设为对方可访问的本节点 HTTPS /a2a 端点，再重启 DSH。',
+    'Connect an instance you administer. Removing management access keeps existing IM peers. Cross-device pairing works via outbound-only reverse stream or an HTTPS endpoint configured live in network settings.',
+    '连接由你管理的实例。移除管理权限会保留已配对的即时消息节点。跨设备配对支持免公网端点的仅出站反向长连，或直接在网络设置中热配置 HTTPS 端点。',
   ],
   'workbench.savedPeer': ['IM peer saved in DSH', 'DSH 已保存此 IM 节点'],
   'workbench.pairAgain': ['Pair IM nodes again', '重新配对即时消息节点'],

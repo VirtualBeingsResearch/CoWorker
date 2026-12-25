@@ -40,11 +40,43 @@ export function isPeerProbeResult(value: unknown): value is PeerProbeResult {
   )
 }
 
+export type HumanInboundMode = 'auto' | 'direct_https' | 'outbound_only'
+export type HumanReachabilityScope = 'loopback_only' | 'direct_https' | 'outbound_only'
+
+export interface HumanEndpointCandidate {
+  kind: 'tailscale'
+  label: string
+  url: string
+}
+
+export interface HumanNetworkConfig {
+  mode: HumanInboundMode
+  listenHost: string
+  listenPort: number
+  publicEndpoint: string | null
+  advertisedEndpoint: string
+  scope: HumanReachabilityScope
+  managedByEnv: { endpoint: boolean; port: boolean }
+  candidates: HumanEndpointCandidate[]
+}
+
+export interface HumanSelfProbeResult {
+  ok: boolean
+  endpoint: string
+  checkedAt: string
+  error?: 'invalid_endpoint' | 'unreachable' | 'mismatch' | 'rejected'
+}
+
 export interface HumanImIdentity {
   nodeId: string
   actorId: string
   endpoint: string
   pairingCode: string
+  listenPort?: number
+  publicEndpoint?: string | null
+  inboundMode?: HumanInboundMode
+  scope?: HumanReachabilityScope
+  managedByEnv?: { endpoint: boolean; port: boolean }
   /** Local capability labels; omitted by older hosts. */
   capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
 }
@@ -77,6 +109,7 @@ export interface HumanPairRequest {
   requesterName: string
   requesterPublicKey: string
   requesterEndpoint?: string
+  requesterReachability?: 'direct' | 'outbound_only'
   requesterActors: string[]
   requesterCapabilities: { participant: boolean; relay: boolean; host: boolean }
   requesterRoomDm?: boolean
@@ -115,6 +148,7 @@ export interface HumanImPeer {
     mode: 'direct' | 'relay' | 'multi_hop'
     relayUrl?: string | null
     relayInvalid?: boolean
+    reverseConnected?: boolean
     nextHopNodeId?: string
     relatedRouteCount?: number
   }
@@ -182,6 +216,8 @@ export const errorCodes = [
   'pair_request_expired',
   'pair_queue_full',
   'invalid_note',
+  'port_unavailable',
+  'managed_by_env',
 ] as const
 
 export type ErrorCode = (typeof errorCodes)[number]

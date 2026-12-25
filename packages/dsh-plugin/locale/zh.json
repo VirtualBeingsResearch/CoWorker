@@ -14,7 +14,7 @@
     "refreshFailed": "无法刷新本地节点或已配对节点。{reason}",
     "pairing.title": "配对 CoWorker 节点",
     "pairing.advanced": "节点设置",
-    "pairing.localOnly": "当前配对码适用于同一台电脑。跨电脑配对时，请用 COWORKER_DSH_IM_ENDPOINT 配置可达的 HTTPS 端点，用 COWORKER_DSH_IM_PORT 设置固定端口，然后重启 DSH 并复制新的配对码。",
+    "pairing.localOnly": "当前配对码适用于同一台电脑。连接远程 CoWorker 时可直接粘贴对方邀请码（自动启用反向长连），或在网络设置中热配置可达的 HTTPS 端点，无需重启 DSH。",
     "pairing.importedPeer": "已添加 {name}",
     "pairing.description": "只与可信节点交换配对码，双方都需要导入对方的配对码。跨电脑连接时，请先配置双方可访问的 HTTPS 端点。",
     "pairing.thisNode": "当前 Harness 节点",

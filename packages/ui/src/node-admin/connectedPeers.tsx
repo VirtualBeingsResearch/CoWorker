@@ -610,6 +610,11 @@ export function ConnectedPeersPanel({
                         <Tag tone={tone} className={css.transportTag}>
                           {t(`peers.transport.mode.${mode}`)}
                         </Tag>
+                        {peer.transport?.reverseConnected && (
+                          <Tag tone="accent" className={css.transportTag}>
+                            {t('peers.transport.reverseConnected')}
+                          </Tag>
+                        )}
                         {via && (
                           <Tag tone="warning" className={css.transportTag}>
                             {t('peers.transport.via', { name: via })}

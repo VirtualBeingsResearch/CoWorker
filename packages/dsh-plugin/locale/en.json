@@ -14,7 +14,7 @@
     "refreshFailed": "Could not refresh the local node or paired peers. {reason}",
     "pairing.title": "Pair a CoWorker node",
     "pairing.advanced": "Node settings",
-    "pairing.localOnly": "This code works on the same computer. For separate computers, configure a reachable HTTPS endpoint with COWORKER_DSH_IM_ENDPOINT and a fixed port with COWORKER_DSH_IM_PORT, then restart DSH and copy the new code.",
+    "pairing.localOnly": "This code works on the same computer. For remote CoWorker nodes, paste their invite to connect over a reverse stream, or configure an HTTPS endpoint directly in network settings without restarting DSH.",
     "pairing.importedPeer": "Added {name}",
     "pairing.description": "Exchange codes only with trusted nodes. Both nodes must import each other’s code. For separate machines, configure reachable HTTPS endpoints before exchanging codes.",
     "pairing.thisNode": "This Harness node",

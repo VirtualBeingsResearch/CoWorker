@@ -26,6 +26,8 @@ export type ImPeer = Record<string, unknown> & {
   name?: string
   endpoint?: string
   endpoints?: string[]
+  reachability?: 'direct' | 'outbound_only'
+  reverse_connected?: boolean
   enabled?: boolean
   reachable?: boolean
   allow_relay?: boolean
@@ -56,6 +58,7 @@ export type ImPairRequest = {
   requester_name: string
   requester_public_key: string
   requester_endpoint?: string
+  requester_reachability?: 'direct' | 'outbound_only'
   requester_actors: string[]
   requester_capabilities: { participant: boolean; relay: boolean; host: boolean }
   requester_room_dm?: boolean
@@ -79,6 +82,21 @@ export type ImNode = {
   name: string
   settings: ImSettings
   card: Record<string, unknown>
+}
+export type ImEndpointCandidate = {
+  kind: 'tailscale' | 'tunnel' | 'configured'
+  label: string
+  url: string
+}
+export type ImNetworkView = {
+  public_endpoint: string | null
+  endpoints: string[]
+  scope: 'direct_https' | 'loopback_only' | 'outbound_only' | 'missing_endpoint'
+  reachability: 'direct' | 'outbound_only'
+  tunnel_url: string | null
+  relay_connected: boolean
+  relay_url: string | null
+  candidates: ImEndpointCandidate[]
 }
 export type ImInvite = Record<string, unknown> & {
   invite_id?: string

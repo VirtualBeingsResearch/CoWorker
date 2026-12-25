@@ -95,6 +95,23 @@
   white-space: nowrap;
 }
 
+.attention-rooms-page .im-network-config,
+.attention-rooms-page .im-pair-preview {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-network-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .attention-rooms-page .im-copy-button {
   flex: 0 0 auto;
   display: inline-grid;

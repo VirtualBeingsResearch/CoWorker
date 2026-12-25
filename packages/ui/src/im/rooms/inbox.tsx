@@ -510,7 +510,14 @@ function PairRequestCard({ item, context }: { item: SystemInboxItem; context: Ca
         </span>
         <div className={roomClass('cwi-inbox-target-text')}>
           <p className={roomClass('cwi-inbox-target-name')}>
-            <bdi>{req.requesterEndpoint || t('rooms.inbox.pairNoEndpoint')}</bdi>
+            <bdi>
+              {req.requesterEndpoint ||
+                t(
+                  req.requesterReachability === 'outbound_only'
+                    ? 'rooms.inbox.pairOutboundOnly'
+                    : 'rooms.inbox.pairNoEndpoint',
+                )}
+            </bdi>
           </p>
           <p className={roomClass('cwi-inbox-target-meta')}>
             {t('rooms.inbox.pairActors', { actors: req.requesterActors.join(', ') })}

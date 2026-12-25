@@ -61,6 +61,8 @@ export const errorCodes = [
   'pair_request_expired',
   'pair_queue_full',
   'invalid_note',
+  'port_unavailable',
+  'managed_by_env',
 ] as const
 
 export type ErrorCode = (typeof errorCodes)[number]
@@ -87,6 +89,17 @@ function identity(value: unknown): value is HumanImIdentity {
     typeof value.actorId === 'string' &&
     typeof value.endpoint === 'string' &&
     typeof value.pairingCode === 'string' &&
+    optional(value.listenPort, (port) => Number.isInteger(port)) &&
+    optional(value.publicEndpoint, (ep) => ep === null || typeof ep === 'string') &&
+    optional(
+      value.inboundMode,
+      (mode) => mode === 'auto' || mode === 'direct_https' || mode === 'outbound_only',
+    ) &&
+    optional(
+      value.scope,
+      (scope) => scope === 'loopback_only' || scope === 'direct_https' || scope === 'outbound_only',
+    ) &&
+    optional(value.managedByEnv, (managed) => record(managed)) &&
     (value.capabilities === undefined || capabilities(value.capabilities))
   )
 }
@@ -113,6 +126,7 @@ function peerTransport(value: unknown): boolean {
     (value.mode === 'direct' || value.mode === 'relay' || value.mode === 'multi_hop') &&
     optional(value.relayUrl, (url) => url === null || typeof url === 'string') &&
     optional(value.relayInvalid, (flag) => typeof flag === 'boolean') &&
+    optional(value.reverseConnected, (flag) => typeof flag === 'boolean') &&
     optional(value.nextHopNodeId, (id) => typeof id === 'string') &&
     optional(value.relatedRouteCount, (count) => Number.isInteger(count))
   )

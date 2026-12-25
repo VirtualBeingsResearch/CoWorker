@@ -135,6 +135,8 @@ export interface PairingProps {
   onOpenChat: (peer: HumanImPeer) => void
   /** Refresh peers after an active connectivity probe finishes. */
   onProbeComplete?: () => void
+  /** Refresh local identity after live network configuration updates. */
+  onIdentityUpdated?: (identity: HumanImIdentity) => void
   /** Switch to the relay section with this peer preselected. */
   onOpenRelay?: (nodeId: string) => void
   /** Rendered inside the collapsible pairing area: no page heading or duplicate identity details. */
@@ -1041,6 +1043,16 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                       if (actor) openPeerChat(peer, actor)
                     }}
                     onProbeComplete={reloadPeers}
+                    onIdentityUpdated={(nextIdentity: HumanImIdentity) => {
+                      snapshot.setData(
+                        (current) =>
+                          current && {
+                            ...current,
+                            local: nextIdentity,
+                          },
+                      )
+                      reloadPeers()
+                    }}
                     onOpenRelay={(nodeId: string) => {
                       setRelayNodeId(nodeId)
                       setGovernanceSection('relay')

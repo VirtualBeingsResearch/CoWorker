@@ -3100,6 +3100,34 @@ export const ENGLISH_PHRASES: Record<string, string> = {
     'Peer saved, but its endpoint could not be reached yet; check network or relay and resend',
   等待对方确认: 'Waiting for approval',
   重发申请: 'Resend request',
+  '公网 IM 端点已更新，配对码已立即刷新': 'Public IM endpoint updated; pairing code refreshed live',
+  '跨设备可达端点（可选）': 'Cross-device reachable endpoint (optional)',
+  '当前已通告公网 HTTPS 端点，远程 DSH 可直接粘贴邀请码并通过反向流收信。':
+    'Public HTTPS endpoint is advertised; remote DSH nodes can paste an invite and receive messages over a reverse stream.',
+  '当前已启用自托管中继，也可按需配置直连 HTTPS 端点覆盖。':
+    'Self-hosted Relay is active; you can optionally set a direct HTTPS endpoint override.',
+  '当前仅通告本机回环地址；跨电脑配对时可配置可达 HTTPS 端点、启用中继或使用 Cloudflare Tunnel（保存立即生效，无需重启）。':
+    'Only a loopback address is advertised. For cross-computer pairing, set a reachable HTTPS endpoint, enable Relay, or use Cloudflare Tunnel (applies live without restart).',
+  '公网 HTTPS /a2a 端点': 'Public HTTPS /a2a endpoint',
+  保存并刷新配对码: 'Save & refresh code',
+  '检测到可用端点候选：': 'Detected endpoint candidates:',
+  '仅出站节点（经反向流收信）': 'Outbound-only node (receives via reverse stream)',
+  一次性邀请码: 'One-time invite',
+  静态配对包: 'Static pairing bundle',
+  '公网 HTTPS': 'Public HTTPS',
+  仅本机回环: 'Loopback only',
+  仅出站节点: 'Outbound-only',
+  无直连端点: 'No direct endpoint',
+  '此配对码仅包含本机回环地址（127.0.0.1），仅适用于同一台电脑；跨电脑连接请改用对方公网端点或中继。':
+    'This code contains only a loopback address (127.0.0.1) for the same computer; for separate computers, use a public endpoint or Relay.',
+  '此邀请码已过期，请联系对方重新生成。':
+    'This invite has expired; ask the other side for a new one.',
+  '这是本节点的配对码，不能导入自己。':
+    'This code belongs to this node itself and cannot be imported.',
+  '配对码格式不完整或无法识别，请确认完整粘贴。':
+    'This pairing code looks incomplete or invalid; check that the full text was pasted.',
+  反向流离线: 'Reverse stream offline',
+  反向长连在线: 'Reverse stream online',
 }
 
 /*
