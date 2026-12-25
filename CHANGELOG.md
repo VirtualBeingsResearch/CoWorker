@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.6.1 - Unreleased
+## 0.6.1 - 2026-12-25
 
 - docs(release): finalize v0.6.0 changelog (#275)
 - fix(memory): repair memories missing from the Chroma vector index at start-up (#276)
