@@ -156,11 +156,12 @@ export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- t() reads module-level active language; language refreshes localized tab labels
     [view, rooms.data, roomCount, language, changeView],
   )
+  const imUnavailable = !node.loading && !node.data && Boolean(node.error)
   const actions = useMemo(
     () => (
       <>
         <Tag shape="pill" tone={online ? 'success' : 'neutral'} dot>
-          {t('节点在线')}
+          {t(imUnavailable ? '已停用' : '节点在线')}
         </Tag>
         <Button
           size="sm"
@@ -175,14 +176,17 @@ export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }
     ),
     // `refresh` only closes over stable `useLoad` reload callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [online, node.loading, rooms.loading, language],
+    [online, imUnavailable, node.loading, rooms.loading, language],
   )
-  usePageChrome({ description: t('本机节点治理、托管房间与点对点策略'), tabs, actions }, [
-    tabs,
-    actions,
-    language,
-  ])
-  if (!node.loading && !node.data && node.error) {
+  usePageChrome(
+    {
+      description: t('本机节点治理、托管房间与点对点策略'),
+      ...(imUnavailable ? {} : { tabs }),
+      actions,
+    },
+    [imUnavailable, tabs, actions, language],
+  )
+  if (imUnavailable) {
     return (
       <div className="attention-rooms-page page-stack">
         <section className="im-card">

@@ -158,6 +158,7 @@ interface PluginRecord {
   cordisCtx?: Context | undefined
   subtreeCordisCtx?: Context | undefined
   cleanups: CleanupEntry[]
+  pendingActivations: Array<Promise<void>>
   providedGlobalServices: Set<string>
   subtreeServices: Map<string, unknown>
   configListeners: Set<(next: Record<string, unknown>) => void | Promise<void>>
@@ -314,8 +315,8 @@ export class CoworkerPluginHost {
   }
 
   /**
-   * Registers a top-level plugin with the host. Does not activate it until
-   * `start()` is called (or activates immediately if the host is already running).
+   * Registers a top-level plugin with the host. Registered plugins are
+   * activated on `start()`, or via `enable(id)` when registered after start.
    */
   register(plugin: CoworkerPlugin): void {
     const manifestIssues = validatePluginManifest(plugin.manifest)
@@ -337,6 +338,7 @@ export class CoworkerPluginHost {
       invalidManifest: manifestIssues.length > 0,
       state: 'registered',
       cleanups: [],
+      pendingActivations: [],
       providedGlobalServices: new Set(),
       subtreeServices: new Map(),
       configListeners: new Set(),
@@ -583,27 +585,35 @@ export class CoworkerPluginHost {
   }
 
   async updatePluginConfig(pluginId: string, nextConfig: Record<string, unknown>): Promise<void> {
-    const copy = { ...nextConfig }
-    this.pluginConfigs.set(pluginId, copy)
-    const record = this.records.get(pluginId)
-    if (!record || record.state !== 'active') return
-    for (const listener of [...record.configListeners]) {
-      try {
-        await listener({ ...copy })
-      } catch (error) {
-        this.logger.warn(`Config listener for plugin "${pluginId}" failed:`, error)
+    return this.serialized(async () => {
+      const copy = { ...nextConfig }
+      this.pluginConfigs.set(pluginId, copy)
+      const record = this.records.get(pluginId)
+      if (!record || record.state !== 'active') return
+      for (const listener of [...record.configListeners]) {
+        try {
+          await listener({ ...copy })
+        } catch (error) {
+          this.logger.warn(`Config listener for plugin "${pluginId}" failed:`, error)
+        }
+      }
+    })
+  }
+
+  listSecretConfigDescriptors(): Array<{ pluginId: string; relPath: string }> {
+    const out: Array<{ pluginId: string; relPath: string }> = []
+    for (const record of this.records.values()) {
+      for (const relPath of record.plugin.manifest.secretConfigPaths ?? []) {
+        out.push({ pluginId: record.id, relPath })
       }
     }
+    return out
   }
 
   listSecretConfigPaths(): string[] {
-    const paths: string[] = []
-    for (const record of this.records.values()) {
-      for (const relPath of record.plugin.manifest.secretConfigPaths ?? []) {
-        paths.push(`plugins.config.${record.id}.${relPath}`)
-      }
-    }
-    return paths
+    return this.listSecretConfigDescriptors().map(
+      ({ pluginId, relPath }) => `plugins.config.${pluginId}.${relPath}`,
+    )
   }
 
   getStatus(pluginId: string): PluginStatusSnapshot | undefined {
@@ -700,6 +710,7 @@ export class CoworkerPluginHost {
     record.state = 'starting'
     record.error = undefined
     record.cleanups = []
+    record.pendingActivations = []
     record.providedGlobalServices.clear()
     record.subtreeServices.clear()
     record.configListeners.clear()
@@ -720,13 +731,19 @@ export class CoworkerPluginHost {
 
     try {
       await runBounded(
-        () => record.plugin.apply(hostCtx),
+        async () => {
+          await record.plugin.apply(hostCtx)
+          if (record.pendingActivations.length > 0) {
+            await Promise.all(record.pendingActivations.splice(0))
+          }
+        },
         this.startupTimeoutMs,
         `${record.id}:apply`,
       )
       record.state = 'active'
       this.logger.info(`Plugin activated: ${record.id}@${record.plugin.manifest.version}`)
     } catch (error) {
+      record.pendingActivations.splice(0)
       const message = errorMessage(error)
       this.logger.error(`Plugin "${record.id}" failed to start: ${message}`, error)
       await this.teardownRecord(record, 'degraded')
@@ -1029,9 +1046,14 @@ export class CoworkerPluginHost {
           }
           this.channels.register(adapter, options?.management)
           if (this.channels.isStarted()) {
-            void this.channels.startOne(adapter.name).catch((error) => {
-              pluginLogger.error(`Channel "${adapter.name}" start failed:`, error)
-            })
+            const startPromise = this.channels.startOne(adapter.name)
+            if (record.state === 'starting') {
+              record.pendingActivations.push(startPromise)
+            } else {
+              void startPromise.catch((error) => {
+                pluginLogger.error(`Channel "${adapter.name}" start failed:`, error)
+              })
+            }
           }
           return track(`channel:${adapter.name}`, async () => {
             await this.channels?.stopOne(adapter.name)
@@ -1141,11 +1163,7 @@ export class CoworkerPluginHost {
           void (result as Promise<void | Dispose>)
             .then((cleanup) => {
               if (typeof cleanup === 'function') {
-                if (
-                  record.state === 'stopping' ||
-                  record.state === 'stopped' ||
-                  record.state === 'disabled'
-                ) {
+                if (record.state !== 'starting' && record.state !== 'active') {
                   void Promise.resolve(cleanup()).catch((err) => {
                     pluginLogger.warn(`Late effect cleanup "${label}" failed:`, err)
                   })
@@ -1190,6 +1208,7 @@ export class CoworkerPluginHost {
       invalidManifest: false,
       state: 'registered',
       cleanups: [],
+      pendingActivations: [],
       providedGlobalServices: new Set(),
       subtreeServices: new Map(),
       configListeners: new Set(),
@@ -1354,7 +1373,11 @@ export class CoworkerPluginHost {
   private dependencyEdges(records: readonly PluginRecord[]): Map<string, Set<string>> {
     const serviceProviders = new Map<string, string[]>()
     for (const record of records) {
-      for (const svc of record.plugin.manifest.providesServices ?? []) {
+      const provided = new Set<string>([
+        ...(record.plugin.manifest.providesServices ?? []),
+        ...record.providedGlobalServices,
+      ])
+      for (const svc of provided) {
         const list = serviceProviders.get(svc) ?? []
         list.push(record.id)
         serviceProviders.set(svc, list)

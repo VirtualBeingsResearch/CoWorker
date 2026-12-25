@@ -460,4 +460,63 @@ describe('CoworkerPluginHost lifecycle, DAG chaining, and nested sub-plugins', (
 
     await host.shutdown()
   })
+
+  it('cleans up late-resolving async effects after degraded startup and awaits channel startOne', async () => {
+    let resolveLateEffect: ((cleanup: () => void) => void) | undefined
+    const lateCleanup = vi.fn()
+    const channelUnregistered: string[] = []
+
+    const host = createHost({
+      channels: {
+        register: () => undefined,
+        startOne: async () => {
+          throw new Error('channel bind failed')
+        },
+        stopOne: async () => undefined,
+        unregister: (name) => {
+          channelUnregistered.push(name)
+        },
+        isStarted: () => true,
+      },
+    })
+
+    host.register(
+      makePlugin('builtin:late-effect', (ctx) => {
+        ctx.effect(
+          () =>
+            new Promise<() => void>((resolve) => {
+              resolveLateEffect = resolve
+            }),
+          'late',
+        )
+        throw new Error('sync fail after launching async effect')
+      }),
+    )
+
+    host.register(
+      makePlugin('builtin:bad-channel', (ctx) => {
+        ctx.channels.register({
+          name: 'broken-chan',
+          participantPrefix: 'broken:',
+          requiresKnownParticipant: false,
+          start: async () => undefined,
+          stop: async () => undefined,
+          send: async () => undefined,
+          status: () => ({ name: 'broken-chan', running: false }),
+        })
+      }),
+    )
+
+    await host.start()
+    expect(host.getStatus('builtin:late-effect')?.state).toBe('degraded')
+    resolveLateEffect?.(lateCleanup)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(lateCleanup).toHaveBeenCalledTimes(1)
+
+    expect(host.getStatus('builtin:bad-channel')?.state).toBe('degraded')
+    expect(host.getStatus('builtin:bad-channel')?.error?.message).toContain('channel bind failed')
+    expect(channelUnregistered).toEqual(['broken-chan'])
+
+    await host.shutdown()
+  })
 })

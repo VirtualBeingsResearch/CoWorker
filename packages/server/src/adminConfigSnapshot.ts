@@ -616,9 +616,14 @@ export function buildAdminConfigSnapshot(
   config: RuntimeConfig,
   runtime: AgentRuntime,
   adminToken: string,
-  options?: { pendingRestart?: boolean; extraSecretPaths?: readonly string[] },
+  options?: {
+    pendingRestart?: boolean
+    extraSecretPaths?: readonly string[]
+    pluginSecretDescriptors?: ReadonlyArray<{ pluginId: string; relPath: string }>
+  },
 ): JsonObject {
   const { overrides, effective } = buildEffectiveConfig(config, adminToken)
+  const redactedOverrides = deepClone(overrides)
   // A model ID its provider retired is shown the way start-up replaces it
   // (`migrate_model_configuration`): the value is rewritten when the new
   // configuration starts, and until then the console would offer an ID the
@@ -663,6 +668,30 @@ export function buildAdminConfigSnapshot(
       statuses[p] = secretStatus(val)
       setPath(merged, p, '')
     }
+    if (getPath(redactedOverrides, p) !== undefined) {
+      setPath(redactedOverrides, p, '')
+    }
+  }
+
+  // Mask plugin-declared secrets by exact pluginId key so IDs containing dots
+  // (e.g. `com.acme.sync`) are redacted accurately in both `config` and `overrides`.
+  for (const { pluginId, relPath } of options?.pluginSecretDescriptors ?? []) {
+    const statusKey = `plugins.config.${pluginId}.${relPath}`
+    const maskInRoot = (root: JsonObject, recordStatus: boolean) => {
+      const pluginsSec = root['plugins']
+      if (!isRecord(pluginsSec)) return
+      const cfgSec = pluginsSec['config']
+      if (!isRecord(cfgSec)) return
+      const pluginCfg = cfgSec[pluginId]
+      if (!isRecord(pluginCfg)) return
+      const val = getPath(pluginCfg, relPath)
+      if (val !== undefined) {
+        if (recordStatus) statuses[statusKey] = secretStatus(val)
+        setPath(pluginCfg, relPath, '')
+      }
+    }
+    maskInRoot(merged, true)
+    maskInRoot(redactedOverrides, false)
   }
 
   const apiSection = merged['api']
@@ -761,7 +790,7 @@ export function buildAdminConfigSnapshot(
 
   return {
     config: merged,
-    overrides,
+    overrides: redactedOverrides,
     effective_providers: effectiveProviders,
     provider_types: listSupportedProviderTypes({ includeModels: false }),
     secret_status: statuses,

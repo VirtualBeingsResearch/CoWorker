@@ -203,4 +203,70 @@ describe('plugin admin API and dynamic HTTP routing', () => {
       await harness.close()
     }
   })
+
+  it('redacts dotted plugin secretConfigPaths in both config and overrides snapshots', async () => {
+    const harness = await createHarness({ adminToken: ADMIN_TOKEN })
+    const host = new CoworkerPluginHost({
+      dataDir: harness.tmp,
+      workspaceRoot: harness.tmp,
+    })
+    const receivedConfigs: Array<Record<string, unknown>> = []
+    host.register({
+      manifest: {
+        id: 'com.acme.secret-sync',
+        version: '1.0.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'local',
+        displayName: 'Secret Sync',
+        secretConfigPaths: ['auth.token'],
+      },
+      apply(ctx) {
+        ctx.config.onChange((next) => {
+          receivedConfigs.push(next)
+        })
+      },
+    })
+    await host.start()
+    const app = mountApp(harness, { pluginHost: host })
+
+    try {
+      const patchRes = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: {
+            plugins: {
+              config: {
+                'com.acme.secret-sync': {
+                  endpoint: 'https://sync.example.com',
+                  auth: { token: 'super-secret-9876' },
+                },
+              },
+            },
+          },
+        }),
+      })
+      expect(patchRes.status).toBe(200)
+      expect(receivedConfigs).toEqual([
+        { endpoint: 'https://sync.example.com', auth: { token: 'super-secret-9876' } },
+      ])
+
+      const snapRes = await app.request('/api/admin/config', { headers: AUTH })
+      expect(snapRes.status).toBe(200)
+      const snap = (await snapRes.json()) as {
+        config: { plugins: { config: Record<string, { auth?: { token?: string } }> } }
+        overrides: { plugins?: { config?: Record<string, { auth?: { token?: string } }> } }
+        secret_status: Record<string, { configured: boolean; last4: string }>
+      }
+      expect(snap.config.plugins.config['com.acme.secret-sync']?.auth?.token).toBe('')
+      expect(snap.overrides.plugins?.config?.['com.acme.secret-sync']?.auth?.token).toBe('')
+      expect(snap.secret_status['plugins.config.com.acme.secret-sync.auth.token']).toEqual({
+        configured: true,
+        last4: '9876',
+      })
+    } finally {
+      await host.shutdown()
+      await harness.close()
+    }
+  })
 })

@@ -72,7 +72,7 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
     return c.json(
       buildAdminConfigSnapshot(inheritedConfig, runtime, adminToken, {
         pendingRestart: runtime.state.restart_requested || pendingRestartReasons.size > 0,
-        extraSecretPaths: ctx.pluginHost?.listSecretConfigPaths(),
+        pluginSecretDescriptors: ctx.pluginHost?.listSecretConfigDescriptors(),
       }),
     )
   })
