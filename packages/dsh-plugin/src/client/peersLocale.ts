@@ -304,8 +304,8 @@ const strings = {
   'peers.invite.uses10': ['10 uses', '限用 10 次'],
   'peers.invite.modeLabel': ['Invite approval mode', '邀请通过方式'],
   'peers.invite.autoHint': [
-    'Auto-approve invites are valid for 15 minutes, one use — best for pairing your own devices.',
-    '免确认邀请 15 分钟有效、限用 1 次，适合自绑多端。',
+    'Auto-approve invites are valid for 15 minutes, one use.',
+    '免确认邀请 15 分钟有效、限用 1 次。',
   ],
   'peers.invite.create': ['Create friend invite', '生成好友邀请码'],
   'peers.invite.creating': ['Creating…', '正在生成…'],
