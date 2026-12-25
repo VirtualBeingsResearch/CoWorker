@@ -1,0 +1,217 @@
+.content {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.content > :first-child {
+  margin-block-start: 0;
+}
+
+.content > :last-child {
+  margin-block-end: 0;
+}
+
+.paragraph {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.heading {
+  margin: 4px 0 0;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.h1 {
+  font-size: 1.25em;
+}
+
+.h2 {
+  font-size: 1.15em;
+}
+
+.h3 {
+  font-size: 1.05em;
+}
+
+.h4,
+.h5,
+.h6 {
+  font-size: 1em;
+}
+
+.strong {
+  font-weight: 500;
+}
+
+.inlineCode {
+  padding: 1px 5px;
+  border-radius: var(--cw-radius-xs);
+  background: color-mix(in srgb, var(--cw-alias-text) 8%, transparent);
+  font-family: var(--cw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 0.9em;
+}
+
+.link {
+  color: var(--cw-alias-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mention {
+  display: inline-block;
+  padding: 0 5px;
+  margin-inline: 1px;
+  border-radius: var(--cw-radius-sm);
+  background: color-mix(in srgb, var(--cw-alias-accent) 14%, transparent);
+  color: var(--cw-alias-accent);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.mention[data-self='true'] {
+  background: color-mix(in srgb, var(--cw-alias-accent) 22%, transparent);
+}
+
+.quote {
+  margin: 0;
+  padding: 4px 10px;
+  border-inline-start: 2px solid var(--cw-alias-accent);
+  border-radius: 0 var(--cw-radius-sm) var(--cw-radius-sm) 0;
+  background: color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
+  color: var(--cw-alias-muted);
+  display: grid;
+  gap: 4px;
+}
+
+.list {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: grid;
+  gap: 3px;
+}
+
+.taskList {
+  list-style: none;
+  padding-inline-start: 0;
+}
+
+.taskItem {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.taskBox {
+  flex: none;
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+
+.taskBox[data-done='true'] {
+  color: var(--cw-alias-accent);
+}
+
+.hr {
+  margin: 4px 0;
+  border: 0;
+  border-block-start: var(--cw-hairline-width) solid var(--cw-alias-border);
+}
+
+.codeBlock {
+  min-inline-size: 0;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  background: var(--cw-alias-field);
+  overflow: hidden;
+}
+
+.codeHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
+  background: color-mix(in srgb, var(--cw-alias-text) 3%, transparent);
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.codeLang {
+  font-family: var(--cw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  text-transform: lowercase;
+}
+
+.codeCopy {
+  min-block-size: 24px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.codePre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--cw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.tableWrap {
+  min-inline-size: 0;
+  overflow-x: auto;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+}
+
+.table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+
+.table th,
+.table td {
+  padding: 6px 10px;
+  border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.table th {
+  background: color-mix(in srgb, var(--cw-alias-text) 4%, transparent);
+  font-weight: 500;
+}
+
+.table tr:last-child td {
+  border-block-end: 0;
+}
+
+.mathInline {
+  display: inline-block;
+  margin-inline: 1px;
+  vertical-align: baseline;
+}
+
+.mathBlock {
+  min-inline-size: 0;
+  padding: 8px 12px;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.mathFallback {
+  margin: 0;
+  padding: 8px 12px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  background: var(--cw-alias-field);
+  overflow-x: auto;
+  font-family: var(--cw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12.5px;
+}

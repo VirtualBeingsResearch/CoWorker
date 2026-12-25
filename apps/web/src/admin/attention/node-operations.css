@@ -1,0 +1,430 @@
+/* 协作网络 → node identity card, global policy switches and direct friends. */
+
+.attention-rooms-page .im-node-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-node-avatar {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--cw-radius-md);
+  color: var(--cw-alias-action-text, var(--cw-alias-on-accent));
+  background: var(--cw-alias-action-fill);
+  font: 500 15px/1 var(--font-mono);
+  letter-spacing: 0.02em;
+}
+
+.attention-rooms-page .im-node-identity {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-node-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-node-id > code {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--cw-alias-text);
+  font: 500 15px/1.35 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention-rooms-page .im-node-identity p {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.attention-rooms-page .im-node-caps {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.attention-rooms-page .im-node-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-node-meta-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 16px;
+}
+
+.attention-rooms-page .im-node-meta-cell + .im-node-meta-cell {
+  border-left: var(--cw-hairline-width) solid var(--hub-line);
+}
+
+.attention-rooms-page .im-node-meta-cell > span {
+  flex: 0 0 auto;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-node-meta-cell > code {
+  flex: 1 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--cw-alias-text);
+  font: 400 12px/1.4 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention-rooms-page .im-network-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: var(--cw-hairline-width) solid var(--hub-line);
+}
+
+.attention-rooms-page .im-pairing-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.attention-rooms-page .im-pair-preview {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-network-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.attention-rooms-page .im-copy-button {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--cw-radius-xs);
+  color: var(--cw-alias-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.attention-rooms-page .im-copy-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .attention-rooms-page .im-copy-button:not(:disabled):hover {
+    color: var(--cw-alias-text);
+    background: var(--cw-alias-hover);
+  }
+}
+
+.attention-rooms-page .im-copy-button:focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 1px;
+}
+
+/* ── Pairing bundle ───────────────────────────────────────────────────────── */
+
+.attention-rooms-page .im-pairing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-pairing-copy {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-pairing-copy b {
+  display: block;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.attention-rooms-page .im-pairing-copy small {
+  display: block;
+  margin-top: 4px;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.attention-rooms-page .im-pairing-row {
+  flex: 0 0 min(560px, 52%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-pairing-row > .im-mono-field {
+  flex: 1 1 auto;
+}
+
+.attention-rooms-page .im-pair-invites,
+.attention-rooms-page .im-pair-requests {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-pair-invites {
+  padding-top: 16px;
+  border-top: var(--cw-hairline-width) solid var(--hub-line);
+}
+
+.attention-rooms-page .im-pair-invite-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.attention-rooms-page .im-pair-invite-form > .im-invite-note {
+  flex: 1 1 220px;
+  min-width: 0;
+  width: auto;
+  height: 36px;
+  min-block-size: 36px;
+  padding: 0 12px;
+  border-color: var(--hub-line);
+  border-radius: var(--cw-radius-sm);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-invite-segmented,
+.attention-rooms-page .im-invite-mode {
+  flex: 0 0 auto;
+}
+
+.attention-rooms-page .im-pair-invite-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.attention-rooms-page .im-pair-invite-mode > small {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.attention-rooms-page .im-pair-invite-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cw-alias-text);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-pair-invite-created {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-pair-invite-list,
+.attention-rooms-page .im-pair-request-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attention-rooms-page .im-pair-invite-item,
+.attention-rooms-page .im-pair-request-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-pair-request-body {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-pair-request-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-pair-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.attention-rooms-page .im-pair-warning {
+  margin: 4px 0 0;
+  color: var(--cw-alias-amber);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ── Direct friends ──────────────────────────────────────────────────────── */
+
+.attention-rooms-page .im-peer-add {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-peer-add > label {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attention-rooms-page .im-friend-id {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-friend-id > b {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention-rooms-page .im-friend-id > code {
+  flex: 1 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--cw-alias-muted);
+  font: 400 11px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention-rooms-page .im-row-actions {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* The friend row reads left-to-right: identity, reachability, capabilities,
+ * relay switch, remove. The first column takes the slack the design leaves. */
+.attention-rooms-page .im-friends-table th:first-child,
+.attention-rooms-page .im-friends-table td:first-child {
+  width: 46%;
+}
+
+.attention-rooms-page .im-friends-table th:not(:first-child),
+.attention-rooms-page .im-friends-table td:not(:first-child) {
+  white-space: nowrap;
+}
+
+@media (max-width: 1260px) {
+  .attention-rooms-page .im-pairing {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .attention-rooms-page .im-pairing-row {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 820px) {
+  .attention-rooms-page .im-node-head {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .attention-rooms-page .im-node-caps {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+
+  .attention-rooms-page .im-node-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .attention-rooms-page .im-node-meta-cell + .im-node-meta-cell {
+    border-top: var(--cw-hairline-width) solid var(--hub-line);
+    border-left: 0;
+  }
+
+  .attention-rooms-page .im-pairing-row,
+  .attention-rooms-page .im-peer-add {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .attention-rooms-page .im-pairing-row > [data-cw-button],
+  .attention-rooms-page .im-peer-add > [data-cw-button] {
+    justify-content: center;
+  }
+}

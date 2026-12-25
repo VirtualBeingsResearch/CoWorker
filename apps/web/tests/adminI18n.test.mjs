@@ -3,12 +3,23 @@ import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
-import { ENGLISH_PHRASES, STATUS_ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
 import { ENGLISH_SINGULAR_OVERRIDES, selectEnglishPhrase } from '../src/i18n/plural.ts'
+import { ENGLISH_PHRASES, STATUS_ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
 
 const sourceRoot = fileURLToPath(new URL('../src', import.meta.url))
 const i18nEngine = await readFile(new URL('../src/i18n/admin.tsx', import.meta.url), 'utf8')
-const adminAppSource = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
+const bootstrapSource = await readFile(
+  new URL('../src/admin/AdminBootstrap.tsx', import.meta.url),
+  'utf8',
+)
+const settingsSource = await readFile(
+  new URL('../src/admin/AdminSettingsPage.tsx', import.meta.url),
+  'utf8',
+)
+const navigationSource = await readFile(
+  new URL('../src/admin/adminNavigation.ts', import.meta.url),
+  'utf8',
+)
 const configLabelsSource = await readFile(
   new URL('../src/admin/settings/configLabels.ts', import.meta.url),
   'utf8',
@@ -20,9 +31,24 @@ const translatedKeys = new Set([
   ...Object.keys(STATUS_ENGLISH_PHRASES),
 ])
 const englishValues = [
-  ...Object.entries(ENGLISH_PHRASES).map(([key, value]) => ({ key, value })),
-  ...Object.entries(STATUS_ENGLISH_PHRASES).map(([key, value]) => ({ key, value })),
-]
+  ...Object.entries(ENGLISH_PHRASES),
+  ...Object.entries(STATUS_ENGLISH_PHRASES),
+].map(([key, value]) => ({ key, value }))
+
+const SIMPLE_ESCAPES = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0' }
+function decodeLiteral(raw) {
+  return raw.replace(
+    /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g,
+    (_, escape) => {
+      if (escape[0] === 'u') {
+        const hex = escape.startsWith('u{') ? escape.slice(2, -1) : escape.slice(1)
+        return String.fromCodePoint(parseInt(hex, 16))
+      }
+      if (escape[0] === 'x') return String.fromCharCode(parseInt(escape.slice(1), 16))
+      return SIMPLE_ESCAPES[escape] ?? escape
+    },
+  )
+}
 
 function blockValues(source, marker) {
   const start = source.indexOf(marker)
@@ -86,11 +112,7 @@ test('translates every Chinese string passed to t()', async () => {
   for (const file of files) {
     const source = await readFile(file, 'utf8')
     for (const match of source.matchAll(/\bt\(\s*(['"])((?:\\.|(?!\1).)*)\1/gs)) {
-      const key = match[2]
-        .replace(/\\n/g, '\n')
-        .replace(/\\'/g, "'")
-        .replace(/\\"/g, '"')
-        .replace(/\\\\/g, '\\')
+      const key = decodeLiteral(match[2])
       if (cjk.test(key) && !translatedKeys.has(key)) {
         const line = source.slice(0, match.index).split('\n').length
         missing.push(`${file.replace(sourceRoot, 'src')}:${line} ${key}`)
@@ -103,20 +125,20 @@ test('translates every Chinese string passed to t()', async () => {
 test('translates every label rendered through the admin label maps', () => {
   const blocks = [
     blockValues(configLabelsSource, 'export const CONFIG_LABELS: Record<string, string> = {'),
-    blockValues(adminAppSource, 'const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {'),
-    blockValues(adminAppSource, 'const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {'),
-    blockValues(adminAppSource, 'const GROUP_LABELS: Record<string, string> = {'),
+    blockValues(bootstrapSource, 'const BOOTSTRAP_CONFIG_GROUP_LABELS: Record<string, string> = {'),
+    blockValues(bootstrapSource, 'const BOOTSTRAP_CONFIG_GROUP_NOTES: Record<string, string> = {'),
+    blockValues(settingsSource, 'const GROUP_LABELS: Record<string, string> = {'),
   ]
-  const navBlock = adminAppSource.slice(
-    adminAppSource.indexOf('const NAV: Array'),
-    adminAppSource.indexOf('const DEFAULT_SECTION_BY_WORKSPACE'),
+  const navBlock = navigationSource.slice(
+    navigationSource.indexOf('export const NAV: Array'),
+    navigationSource.indexOf('export const DEFAULT_SECTION_BY_WORKSPACE'),
   )
   blocks.push(navBlock)
 
   const missing = []
   for (const block of blocks) {
-    for (const match of block.matchAll(/(?:^|:)\s*'((?:[^'\\]|\\.)*)'/gm)) {
-      const label = match[1]
+    for (const match of block.matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g)) {
+      const label = match[2]
       if (cjk.test(label) && !translatedKeys.has(label)) missing.push(label)
     }
   }
@@ -127,10 +149,10 @@ test('prefers the catalog for the active surface and falls back to the other', (
   assert.match(i18nEngine, /activeSurface = surface\b/)
   assert.match(
     i18nEngine,
-    /const primary = activeSurface === 'admin' \? ENGLISH_PHRASES : STATUS_ENGLISH_PHRASES\b/,
+    /const primary = activeSurface === 'admin'\s*\?\s*ENGLISH_PHRASES\s*:\s*STATUS_ENGLISH_PHRASES\b/,
   )
   assert.match(
     i18nEngine,
-    /const secondary = activeSurface === 'admin' \? STATUS_ENGLISH_PHRASES : ENGLISH_PHRASES\b/,
+    /const secondary = activeSurface === 'admin'\s*\?\s*STATUS_ENGLISH_PHRASES\s*:\s*ENGLISH_PHRASES\b/,
   )
 })

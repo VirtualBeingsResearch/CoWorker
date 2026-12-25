@@ -446,9 +446,9 @@ describe('zero-cycle waiting state (bubble_wait_input)', () => {
     const listed = (await harnessed.registry.get('bubble_check')!.execute({}, {})) as string
     expect(listed).toContain(`bubble:${bubble.id}`)
     expect(listed).toContain('waiting')
-    expect(communicate.listConnections().map((connection) => connection.participant_id)).toContain(
-      `bubble:${bubble.id}`,
-    )
+    expect(
+      (await communicate.listConnections()).map((connection) => connection.participant_id),
+    ).toContain(`bubble:${bubble.id}`)
 
     const sent = await communicate.send({
       participant_id: `bubble:${bubble.id}`,

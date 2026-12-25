@@ -1,4 +1,5 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react'
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -20,6 +21,7 @@ export function TelegramSettingsPanel({
   setSecretInputs,
   secretStatus,
 }: SettingsPanelProps) {
+  const { guards: guardComposition } = useCompositionGuard()
   const bots = useMemo(() => (value.bots || {}) as Record<string, Json>, [value.bots])
   const entries = useMemo(() => Object.entries(bots), [bots])
   const [instanceId, setInstanceId] = useState(() => generateTelegramInstanceId(Object.keys(bots)))
@@ -67,22 +69,18 @@ export function TelegramSettingsPanel({
     <div className="telegram-settings">
       <section className="telegram-overview">
         <div>
-          <RadioTower size={23} />
+          <RadioTower size={20} />
           <span>
-            <small>{t('Telegram Bot 信道')}</small>
             <b>
               {entries.length
                 ? t('{{count}} 个 Bot 实例', { count: entries.length })
                 : t('尚未配置 Bot')}
             </b>
-            <p>
-              {t(
-                '每个实例独立保存 Token、长轮询 offset 与已知 chat；同一 chat 可通过多个实例接入。',
-              )}
-            </p>
           </span>
         </div>
-        <em>{t('保存后立即重配')}</em>
+        <span className="hub-tag" data-tone="accent">
+          {t('保存后立即重配')}
+        </span>
       </section>
 
       <section className="telegram-add">
@@ -95,7 +93,7 @@ export function TelegramSettingsPanel({
           value={instanceId}
           onChange={(event) => setInstanceId(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
+            if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) {
               event.preventDefault()
               addBot()
             }

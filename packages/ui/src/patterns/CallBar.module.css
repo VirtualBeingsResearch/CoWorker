@@ -1,0 +1,46 @@
+.bar {
+  display: grid;
+  min-inline-size: 0;
+  gap: 4px;
+  padding: 8px 4px;
+}
+
+.room {
+  justify-content: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.room bdi {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-inline-size: 0;
+  padding: 4px;
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.error {
+  margin: 0;
+  padding-inline: 4px;
+  font-size: 12px;
+  line-height: 18px;
+}

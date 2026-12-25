@@ -1,0 +1,54 @@
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: var(--cw-hairline-width) solid
+    color-mix(in srgb, var(--cw-alias-accent) 18%, var(--cw-alias-border));
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-accent) 6%, var(--cw-alias-card-fill));
+  color: var(--cw-alias-text);
+  min-inline-size: 0;
+}
+
+.banner[data-cw-banner='neutral'] {
+  border-color: var(--cw-alias-border);
+  background: var(--cw-alias-card-fill);
+}
+
+.banner[data-cw-banner='warning'] {
+  border-color: color-mix(in srgb, var(--cw-alias-amber) 34%, var(--cw-alias-border));
+  background: color-mix(in srgb, var(--cw-alias-amber) 8%, var(--cw-alias-card-fill));
+}
+
+.banner[data-cw-banner='danger'] {
+  border-color: color-mix(in srgb, var(--cw-alias-danger) 34%, var(--cw-alias-border));
+  background: color-mix(in srgb, var(--cw-alias-danger) 8%, var(--cw-alias-card-fill));
+}
+
+.body {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+}
+
+.body p {
+  margin: 0;
+}
+
+.title {
+  font-weight: 500;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}

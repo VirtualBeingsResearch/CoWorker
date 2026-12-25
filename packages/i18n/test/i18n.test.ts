@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,10 +8,36 @@ import { catalogKeys, configureLocale, tr, withLocale } from '../src/index.js'
 
 const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const catalogsDir = path.join(pkgDir, 'catalogs')
+const packagesDir = path.resolve(pkgDir, '..')
 
 function extractPlaceholders(template: string): string[] {
   const matches = [...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]!)
   return [...new Set(matches)].sort()
+}
+
+/** Every key that a package's `src` asks `tr` for by name, and the files that ask. A key assembled at run time is not among them. */
+function literalKeys(): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>()
+  const visit = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const at = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && entry.name !== 'dist') visit(at)
+      } else if (/\.(ts|tsx)$/.test(entry.name)) {
+        const where = path.relative(packagesDir, at).split(path.sep).join('/')
+        for (const match of readFileSync(at, 'utf8').matchAll(/\btr\(\s*['"`]([\w.-]+)['"`]/g)) {
+          const files = found.get(match[1]!) ?? new Set<string>()
+          files.add(where)
+          found.set(match[1]!, files)
+        }
+      }
+    }
+  }
+  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
+    const src = path.join(packagesDir, entry.name, 'src')
+    if (entry.isDirectory() && existsSync(src)) visit(src)
+  }
+  return found
 }
 
 describe('@coworker/i18n (packages/i18n/catalogs)', () => {
@@ -44,6 +70,23 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
     expect(mismatches).toEqual([])
   })
 
+  it('answers every key the code asks for by name, in both languages', () => {
+    configureLocale('zh-CN', catalogsDir)
+    // A missing key is answered with its own name, so nothing downstream notices that a line is gone.
+    const entries = new Map<string, Set<string>>([
+      ['zh-CN', new Set(catalogKeys('zh-CN'))],
+      ['en', new Set(catalogKeys('en'))],
+    ])
+    const gone: string[] = []
+    for (const [key, files] of literalKeys()) {
+      for (const [locale, known] of entries) {
+        if (!known.has(key)) gone.push(`${locale}: ${key} <- ${[...files].join(', ')}`)
+      }
+    }
+    expect(gone).toEqual([])
+    expect(literalKeys().size).toBeGreaterThan(800)
+  })
+
   it('keeps the bundled catalogs in sync with source TOMLs', () => {
     configureLocale('zh-CN', catalogsDir)
     const outDir = mkdtempSync(path.join(os.tmpdir(), 'coworker-i18n-bundle-'))
@@ -55,6 +98,61 @@ describe('@coworker/i18n (packages/i18n/catalogs)', () => {
     >
     expect(Object.keys(bundled['zh-CN'] ?? {}).sort()).toEqual(catalogKeys('zh-CN'))
     expect(Object.keys(bundled['en'] ?? {}).sort()).toEqual(catalogKeys('en'))
+    const hub = JSON.parse(
+      readFileSync(path.resolve(pkgDir, '../../apps/web/src/i18n/hub.generated.json'), 'utf8'),
+    ) as typeof bundled
+    for (const locale of ['zh-CN', 'en']) {
+      expect(hub[locale]).toEqual(
+        Object.fromEntries(
+          Object.entries(bundled[locale]!).filter(([key]) => key.startsWith('web.hub.')),
+        ),
+      )
+    }
+  })
+
+  it.each(['zh-CN', 'en'] as const)('renders IM messages and receipts in %s', (locale) => {
+    configureLocale(locale, catalogsDir)
+    const chinese = locale === 'zh-CN'
+    const room = '接口讨论'
+    const content = 'Keep {{node_id}} and #24 verbatim.'
+    const message = tr('im.room_inbound', {
+      kind: 'group',
+      room,
+      time: '12-06 15:20',
+      speaker: 'Ana',
+      content,
+    })
+    expect(message).toBe(`[group ${room} | 12-06 15:20] Ana${chinese ? '：' : ': '}${content}`)
+    expect(tr('im.room_quote_recalled', { target_seq: 142 })).toBe(
+      chinese ? '[引用 #142：[被撤回消息]]' : '[Quote #142: [recalled message]]',
+    )
+    expect(tr('im.help_room')).toBe(chinese ? '房间操作' : 'Room actions')
+    expect(tr('im.help_space')).toBe(chinese ? '空间操作' : 'Space actions')
+    expect(tr('im.help_control')).toBe(chinese ? 'IM 节点操作' : 'IM node actions')
+    expect(tr('im.online')).toBe(chinese ? '在线' : 'online')
+    expect(tr('im.offline')).toBe(chinese ? '离线' : 'offline')
+    expect(tr('im.post_ack', { channel_id: 'room:core@im_ab', seq: 14 })).toBe(
+      chinese ? '已送达 room:core@im_ab (seq=14)。' : 'Delivered to room:core@im_ab (seq=14).',
+    )
+    for (const receipt of [
+      'post_queued',
+      'action_queued',
+      'invite_queued',
+      'query_timeout',
+      'dm_queued',
+    ]) {
+      const result = tr(`im.${receipt}`, {
+        timeout: '125ms',
+        id: 'request-42',
+        expires_local: '12-13 15:20',
+      })
+      expect(result).toMatch(
+        chinese ? /^等待 125ms 上游未响应/ : /^No upstream response after 125ms/,
+      )
+      expect(result).not.toContain('{{')
+      if (receipt === 'query_timeout') expect(result).toContain('error=upstream_unreachable')
+      else expect(result).toContain('request-42')
+    }
   })
 
   it('switches locale cleanly via AsyncLocalStorage without leaking', () => {

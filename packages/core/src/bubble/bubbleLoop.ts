@@ -444,7 +444,8 @@ export interface BubbleMiniLoopOptions {
   ownerAddress?: string
   /**
    * Communicate targets a subconscious mode bubble may reach, on top of the
-   * sealed default: today the owning runtime line (`main`). The owner,
+   * sealed default: the owning runtime line (`main`) and vetted per-owner
+   * internal service addresses (e.g. `attention:control`). The owner,
    * everything else internal, and all external channels stay refused for mode
    * bubbles unless opened here.
    */

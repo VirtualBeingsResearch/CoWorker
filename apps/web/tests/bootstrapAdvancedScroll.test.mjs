@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 
-const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8')
-const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
+const styles = await readAdminStyles()
+const adminApp = await readFile(new URL('../src/admin/AdminBootstrap.tsx', import.meta.url), 'utf8')
 
 test('keeps oversized advanced initialization groups inside a real scroll container', () => {
   assert.match(

@@ -1,0 +1,56 @@
+:where(.statGrid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 8px;
+  inline-size: 100%;
+}
+
+/* MetricCard children stay classless (icon, label span, value strong, note
+   small, in that order): the shared default lays them out as one card —
+   label with a trailing icon on top, value and note below. */
+:where(.metricCard) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  gap: 2px 8px;
+  padding: 8px 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-panel);
+}
+:where(.metricCard > span) {
+  grid-column: 1;
+  grid-row: 1;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+  font-weight: 500;
+}
+:where(.metricCard > svg) {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  color: var(--cw-alias-muted);
+}
+:where(.metricCard > strong) {
+  grid-column: 1 / -1;
+  font-size: var(--cw-text-md);
+  font-variant-numeric: tabular-nums;
+}
+:where(.metricCard > small) {
+  grid-column: 1 / -1;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+  font-style: normal;
+}
+
+:where(.timelineFeed) {
+  min-block-size: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  align-content: start;
+}

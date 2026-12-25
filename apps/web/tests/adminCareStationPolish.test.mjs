@@ -1,10 +1,26 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { readAdminStyles, readImportedStyles } from './helpers/readAdminStyles.mjs'
 import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
 
-const styles = await readFile(new URL('../src/admin/admin.css', import.meta.url), 'utf8')
+const styles = await readAdminStyles()
+const attentionStyles = await readImportedStyles(
+  new URL('../src/admin/attention/AttentionRoomsPage.tsx', import.meta.url),
+)
 const adminApp = await readFile(new URL('../src/admin/AdminApp.tsx', import.meta.url), 'utf8')
+const settings = await readFile(
+  new URL('../src/admin/AdminSettingsPage.tsx', import.meta.url),
+  'utf8',
+)
+const overview = await readFile(
+  new URL('../src/admin/AdminOverviewPages.tsx', import.meta.url),
+  'utf8',
+)
+const identity = await readFile(
+  new URL('../src/admin/AdminIdentityPage.tsx', import.meta.url),
+  'utf8',
+)
 const configPresentation = await readFile(
   new URL('../src/admin/settings/configFieldPresentation.ts', import.meta.url),
   'utf8',
@@ -15,13 +31,10 @@ const configLabels = await readFile(
 )
 
 test('keeps live status actions and long model names readable', () => {
-  assert.match(adminApp, /<span className="overview-name"/)
-  assert.match(adminApp, /className="overview-model-value"/)
-  assert.match(styles, /\.overview-status-actions button \{[^}]*white-space:\s*nowrap;/)
-  assert.match(
-    styles,
-    /@media \(max-width: 620px\) \{\s*\.overview-status-strip \{ grid-template-columns: minmax\(0, 1fr\); \}/,
-  )
+  assert.match(overview, /className="hub-hero-name-row"/)
+  assert.match(overview, /className="hub-hero-model"/)
+  assert.match(styles, /\.hub-hero-actions button \{[^}]*white-space:\s*nowrap;/)
+  assert.match(styles, /@media \(max-width: 1260px\) \{\s*\.hub-hero \{ flex-wrap: wrap; \}/)
 })
 
 test('keeps usage window labels and responsibility filters readable', () => {
@@ -33,12 +46,9 @@ test('keeps usage window labels and responsibility filters readable', () => {
   )
 })
 
-test('floats the settings save bar only while the current group is dirty', () => {
-  assert.match(
-    styles,
-    /\.config-panel:has\(> \.panel-actions \.save-state\.dirty\) > \.panel-actions \{\s*position: sticky;/,
-  )
-  assert.match(styles, /\.config-panel > \.panel-actions \{\s*position: static;/)
+test('pins the settings save bar and marks unsaved groups on its status', () => {
+  assert.match(settings, /<StickyActionBar\s+className="settings-save-bar"\s+sticky\b/)
+  assert.match(settings, /save-state\$\{groupDirty \? ' dirty' : ''\}/)
 })
 
 test('keeps compact tabs on one row instead of wrapping the last tab', () => {
@@ -52,11 +62,29 @@ test('keeps compact tabs on one row instead of wrapping the last tab', () => {
   )
 })
 
+test('removes the retired desktop release page and keeps the attention surface responsive', () => {
+  assert.doesNotMatch(adminApp, /DesktopReleases|DesktopUpdateSettings|\/api\/desktop-updates/)
+  assert.doesNotMatch(styles, /\.release-|\.desktop-update-settings/)
+  assert.match(adminApp, /section === 'attention' && <AttentionRoomsPage/)
+  assert.match(attentionStyles, /\.im-table-scroll\s*\{[^}]*width:\s*100%;[^}]*overflow:\s*auto;/)
+  for (const [breakpoint, selector] of [
+    ['1260px', 'im-switch-grid'],
+    ['900px', 'im-rooms-summary'],
+    ['560px', 'im-kpi-grid'],
+  ]) {
+    assert.match(
+      attentionStyles,
+      new RegExp(
+        `@media \\(max-width: ${breakpoint}\\)\\s*\\{[^}]*\\.attention-rooms-page \\.${selector}\\s*\\{\\s*grid-template-columns:\\s*minmax\\(0, 1fr\\);`,
+      ),
+    )
+  }
+})
+
 test('identity saving is guarded by dirty state and reports failures', () => {
-  assert.match(adminApp, /disabled=\{saving \|\| !identityDirty\}/)
-  assert.ok(
-    adminApp.includes("setSaveError(error instanceof Error ? error.message : t('保存失败'))"),
-  )
+  assert.match(identity, /disabled=\{saving \|\| !identityDirty\}/)
+  assert.match(identity, /error instanceof Error\s*\?\s*error\.message\s*:\s*t\('保存失败'\)/)
+  assert.match(identity, /\{saveError && \(\s*<div className="notice error" role="alert">/)
 })
 
 test('localizes every runtime settings field', () => {
@@ -78,7 +106,7 @@ test('gives memory backend and summary budgets structured controls', () => {
 test('keeps settings actions and single settings full-width on phones', () => {
   assert.match(
     styles,
-    /\.config-panel > \.panel-actions \{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; \}/,
+    /\.settings-page > \.settings-save-bar > div \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); width: 100%; gap: 8px; \}/,
   )
   assert.match(
     styles,

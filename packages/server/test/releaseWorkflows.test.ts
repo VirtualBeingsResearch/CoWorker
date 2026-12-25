@@ -26,11 +26,15 @@ const PACKAGE_MANIFESTS = [
   'packages/conformance/package.json',
   'packages/contracts/package.json',
   'packages/core/package.json',
+  'packages/dsh-plugin/package.json',
   'packages/i18n/package.json',
+  'packages/im-proto/package.json',
+  'packages/im-runtime/package.json',
   'packages/logging/package.json',
   'packages/memory/package.json',
   'packages/migrate/package.json',
   'packages/server/package.json',
+  'packages/ui/package.json',
 ]
 
 const WORKFLOWS = [
@@ -98,7 +102,7 @@ describe('CI and Release GitHub Workflows', () => {
     expect(workflow).toContain('gh pr create')
     expect(workflow).toContain('gh workflow run ci.yml --repo "$GITHUB_REPOSITORY"')
     expect(workflow).toContain('Refusing generated change outside the version file allowlist')
-    expect(PACKAGE_MANIFESTS).toHaveLength(9)
+    expect(PACKAGE_MANIFESTS).toHaveLength(13)
     const allowlist = releaseAllowlist(workflow)
     expect(allowlist).toEqual(
       expect.arrayContaining([
@@ -114,10 +118,67 @@ describe('CI and Release GitHub Workflows', () => {
     expect(allowlist.filter((entry) => entry.startsWith('packages/'))).toEqual(PACKAGE_MANIFESTS)
     expect(allowlist).not.toContain('web/package.json')
     expect(allowlist).not.toContain('web/package-lock.json')
+    expect(workflow).not.toMatch(/^\s*web\/package(?:-lock)?\.json\s*\\?$/m)
     expect(workflow).not.toContain('Cargo.toml')
     expect(workflow).not.toContain('apps/coworker-desktop')
     expect(workflow).toContain('Build CoWorker Release Draft')
     expect(workflow).toContain('Publish CoWorker Release')
+  })
+
+  it('ci.yml builds the web bundle on pnpm and enforces the Web browser tests', () => {
+    const ci = workflowText('ci.yml')
+    const webBundle = ci.slice(
+      ci.indexOf('  web_bundle:'),
+      ci.indexOf('  update_dependabot_bundle:'),
+    )
+    expect(webBundle).toContain('pnpm/action-setup@v4')
+    expect(webBundle).toContain('version: 10.19.0')
+    expect(webBundle).toContain('cache: pnpm')
+    expect(webBundle).toContain('cache-dependency-path: pnpm-lock.yaml')
+    expect(webBundle.indexOf('pnpm/action-setup@v4')).toBeLessThan(
+      webBundle.indexOf('actions/setup-node@v7'),
+    )
+    expect(webBundle).toContain('pnpm install --frozen-lockfile --filter @coworker/web...')
+    expect(webBundle).toContain('pnpm run web:test')
+    expect(webBundle).toContain('pnpm run web:build')
+    expect(webBundle).not.toContain('cache: npm')
+    expect(webBundle).not.toContain('npm ci')
+    expect(webBundle).not.toContain('npm run build')
+    expect(webBundle).not.toContain('web/package-lock.json')
+    expect(webBundle).toContain('git add -- packages/server/public')
+    expect(webBundle).toContain(
+      "Run 'pnpm install && pnpm run web:build' and commit packages/server/public/.",
+    )
+
+    const tsRuntime = ci.slice(ci.indexOf('  ts_runtime:'), ci.indexOf('  container_lock:'))
+    expect(tsRuntime).toContain('Test Web (with Chromium)')
+    expect(tsRuntime).toContain('WEB_BROWSER_TEST_REQUIRED: "1"')
+    expect(tsRuntime).toContain('pnpm run web:test')
+    expect(tsRuntime.indexOf('Test Web (with Chromium)')).toBeLessThan(
+      tsRuntime.indexOf('Run conformance suite'),
+    )
+  })
+
+  it('warm-ci-caches.yml drops the retired npm Web cache and relies on the pnpm store', () => {
+    const content = workflowText('warm-ci-caches.yml')
+    const warm = YAML.parse(content) as { jobs: Record<string, unknown> }
+    expect(warm.jobs.ts_workspace).toBeDefined()
+    expect(warm.jobs.node).toBeUndefined()
+    expect(content).toContain('cache: pnpm')
+    expect(content).toContain('cache-dependency-path: pnpm-lock.yaml')
+    expect(content).not.toContain('Web npm cache')
+    expect(content).not.toContain('cache: npm')
+    expect(content).not.toContain('web/package-lock.json')
+  })
+
+  it('dependabot.yml watches only the root npm workspace', () => {
+    const content = readFileSync(path.join(ROOT, '.github/dependabot.yml'), 'utf8')
+    const config = YAML.parse(content) as {
+      updates: Array<{ 'package-ecosystem': string; directories?: string[] }>
+    }
+    const npm = config.updates.find((update) => update['package-ecosystem'] === 'npm')
+    expect(npm?.directories).toEqual(['/'])
+    expect(content).not.toContain('- /web')
   })
 
   it('draft-release.yml creates a revisable candidate draft without desktop artifacts', () => {

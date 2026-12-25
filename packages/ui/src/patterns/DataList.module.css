@@ -1,0 +1,15 @@
+.list[data-cw-data-list] {
+  margin: 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+:where(.list[data-cw-data-list]) {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.item {
+  min-inline-size: 0;
+}

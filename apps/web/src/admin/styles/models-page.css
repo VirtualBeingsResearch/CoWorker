@@ -1,0 +1,229 @@
+/* 模型编排 — the Pixso design's single-column settings flow with the sticky save bar. */
+
+.hub-models-page,
+.hub-models { display: grid; gap: 18px; min-width: 0; }
+.hub-models > * { min-width: 0; }
+
+/* Cards: 14px radius, 22px inset, and 16px between the heading and its controls. */
+.hub-models .admin-panel[data-cw-settings-section] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 20px 22px 22px;
+  border-radius: var(--cw-radius-md);
+}
+.hub-models .admin-panel[data-cw-settings-section] > header {
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 0;
+}
+.hub-models .admin-panel[data-cw-settings-section] > * { min-width: 0; }
+.hub-model-columns .admin-panel > header h2 { font-size: 14px; }
+
+/* Active model strip: label + full mono id, the connection pill on the trailing edge. */
+.hub-model-active {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  padding: 12px 16px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+.hub-model-active > div { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.hub-model-active > div > span { color: var(--cw-alias-muted); font-size: 11px; }
+.hub-model-active strong {
+  color: var(--cw-alias-text);
+  font: 500 14px/1.45 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.hub-model-active small { color: var(--cw-alias-muted); font-size: 12px; }
+.hub-model-active > .hub-pill { flex: 0 0 auto; margin-left: auto; }
+
+/* The design's switch row is three 38px controls and the action on one line. */
+.hub-model-main {
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr) minmax(0, 220px) auto;
+  align-items: center;
+  gap: 10px;
+}
+.hub-model-main > [data-cw-select-trigger],
+.hub-model-main [data-cw-field] { min-height: 38px; }
+.hub-model-main > [data-cw-button] { min-height: 38px; white-space: nowrap; }
+.hub-model-main-sprite { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto; }
+
+/* The effort control keeps the select frame while the label reads as its prefix. */
+.hub-model-effort-field {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 38px;
+  padding: 0 4px 0 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  background: var(--cw-alias-field);
+}
+.hub-model-effort-field > span { flex: none; color: var(--cw-alias-text); font-size: 13px; white-space: nowrap; }
+.hub-model-effort-field > [data-cw-select] { flex: 1 1 auto; min-width: 0; }
+.hub-model-effort-field [data-cw-select] > span { padding-inline: 0; }
+.hub-model-effort-field [data-cw-select-trigger] {
+  min-height: 36px;
+  padding: 0 20px 0 0;
+  border: 0;
+  background: transparent;
+}
+.hub-model-effort-field [data-cw-select-trigger]:focus-visible { outline-offset: -2px; }
+
+.hub-field-hint { margin: 0; color: var(--cw-alias-muted); font-size: 12px; line-height: 1.5; }
+
+.hub-model-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 18px;
+}
+
+/* Stacked field rows match the design's 88px label + control + hint rhythm. */
+.hub-model-fields { display: grid; gap: 12px; }
+.hub-model-fields [data-cw-settings-row] { gap: 6px; }
+.hub-model-fields [data-cw-settings-row] > span { color: var(--cw-alias-text); font-size: 13px; font-weight: 500; }
+.hub-model-fields [data-cw-settings-row] [data-cw-select-trigger],
+.hub-model-fields [data-cw-settings-row] [data-cw-field] { min-height: 38px; }
+.hub-model-fields [data-cw-settings-row] > small { color: var(--cw-alias-muted); font-size: 12px; line-height: 1.5; }
+
+/* The memory card keeps the design's one-field height by pairing its label
+   with the thinking switch instead of adding a separate toggle row. */
+.hub-memory-field { display: grid; gap: 6px; }
+.hub-memory-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.hub-memory-field-head > span { color: var(--cw-alias-text); font-size: 13px; font-weight: 500; }
+.hub-memory-field-head > [data-cw-switch] { min-height: 26px; color: var(--cw-alias-text); font-size: 13px; }
+.hub-memory-field > [data-cw-select-trigger] { min-height: 38px; }
+.hub-memory-field > small { color: var(--cw-alias-muted); font-size: 12px; line-height: 1.5; }
+
+.hub-model-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 26px;
+}
+.hub-model-toggles > [data-cw-switch] { flex: none; min-height: 26px; color: var(--cw-alias-text); font-size: 13px; }
+.hub-model-toggles > [data-cw-button] { min-height: 36px; }
+
+/* Compact effort picker: text first, frame only while hovered or focused. */
+.hub-effort-inline { display: inline-flex; align-items: center; min-width: 0; color: var(--cw-alias-muted); }
+.hub-effort-inline > span { flex: none; font-size: 12px; white-space: nowrap; }
+.hub-effort-inline > [data-cw-select] { min-width: 0; }
+.hub-effort-inline > [data-cw-select] > span { padding-inline: 6px; }
+.hub-effort-inline > [data-cw-select] > svg { display: none; }
+.hub-effort-inline [data-cw-select-trigger] {
+  min-height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--cw-radius-xs);
+  background: transparent;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.hub-effort-inline [data-cw-select-trigger]:disabled { opacity: 0.55; }
+@media (hover: hover) {
+  .hub-effort-inline [data-cw-select-trigger]:hover:not(:disabled) { color: var(--cw-alias-text); background: var(--cw-alias-hover); }
+}
+.hub-effort-inline [data-cw-select-trigger]:focus-visible { outline-offset: 1px; }
+
+.hub-model-effort { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.hub-model-effort > span { color: var(--cw-alias-muted); font-size: 12px; white-space: nowrap; }
+.hub-model-effort > [data-cw-select] { min-width: 200px; max-width: 320px; }
+.hub-model-effort > [data-cw-select-trigger] { min-height: 38px; }
+
+.hub-model-fallbacks .code-area { min-height: 84px; }
+
+/* The fallback card shares its row height with the memory card; the editor
+   grows into that space instead of leaving a bare gap under the field. */
+.hub-models .hub-model-fallback-panel { grid-template-rows: auto minmax(0, 1fr); }
+.hub-model-fallback-panel .hub-model-fallbacks { display: grid; grid-template-rows: minmax(0, 1fr); height: 100%; }
+.hub-model-fallback-panel .line-number-editor { height: 100%; grid-template-rows: minmax(0, 1fr); }
+.hub-model-fallback-panel .code-area { height: 100%; resize: none; }
+
+/* Sticky save bar: matches the design's 吸底保存条 (56px, amber dot, two actions). */
+.hub-save-bar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 12;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  min-height: 56px;
+  padding: 10px 16px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--cw-alias-panel);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--cw-alias-text) 8%, transparent);
+}
+.hub-save-status { display: inline-flex; align-items: center; gap: 10px; color: var(--cw-alias-text); font-size: 13px; }
+.hub-save-status i { flex: none; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: var(--cw-alias-muted); }
+.hub-save-bar[data-dirty] .hub-save-status i { background: var(--hub-warning-dot); }
+.hub-save-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
+.hub-save-actions [data-cw-button] { min-height: 36px; }
+
+@media (max-width: 1180px) {
+  .hub-model-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Two-up fallback keeps provider + model together and the action on the effort row. */
+@media (max-width: 1120px) {
+  .hub-model-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+  .hub-model-main > .hub-model-effort-field { grid-column: 1; }
+  .hub-model-main > [data-cw-button] { grid-column: 2; justify-self: end; }
+  .hub-model-main-sprite { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); }
+  .hub-model-main-sprite > [data-cw-button] { grid-column: 1 / -1; justify-self: end; }
+}
+
+@media (max-width: 820px) {
+  .hub-save-bar { position: static; }
+  .hub-save-actions { width: 100%; justify-content: flex-end; }
+}
+
+/* The catalog action makes this page's phone topbar wider than one row in
+   English; wrap it instead of clipping the language and exit controls. */
+@media (max-width: 760px) {
+  .admin-main[data-section='models'] .admin-topbar { flex-wrap: wrap; align-items: center; }
+  .admin-main[data-section='models'] .topbar-title { flex-basis: 100%; }
+  .admin-main[data-section='models'] .topbar-actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 4px;
+  }
+}
+
+@media (max-width: 760px) {
+  .hub-model-main,
+  .hub-model-main-sprite { grid-template-columns: minmax(0, 1fr); }
+  .hub-model-main > .hub-model-effort-field,
+  .hub-model-main > [data-cw-button],
+  .hub-model-main-sprite > [data-cw-button] { grid-column: 1; justify-self: stretch; }
+  .hub-model-main > [data-cw-button],
+  .hub-model-main-sprite > [data-cw-button] { width: 100%; }
+}
+
+@media (max-width: 560px) {
+  .hub-models .admin-panel[data-cw-settings-section] { gap: 14px; padding: 18px 16px; }
+  .hub-model-active { gap: 10px; }
+  .hub-model-toggles { align-items: flex-start; }
+  .hub-model-effort { width: 100%; }
+  .hub-model-effort > [data-cw-select] { flex: 1 1 auto; min-width: 0; max-width: none; }
+}

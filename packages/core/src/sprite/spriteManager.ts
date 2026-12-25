@@ -9,6 +9,7 @@ import {
   type ScopedMemoryEngine,
 } from '@coworker/memory'
 import { AgentRuntime } from '../agent.js'
+import type { AttentionControl } from '../attention/control.js'
 import type { MarkdownAssetLoader } from '../runtime/assets.js'
 import { Brain } from '../brain.js'
 import { BubbleManager } from '../subconscious/subconscious.js'
@@ -19,6 +20,7 @@ import { Identity } from '../context/identity.js'
 import type { IncomingAttachment } from '../context/incomingContent.js'
 import { InteractionLogger } from '../context/interactionLog.js'
 import { getLogger } from '../logger.js'
+import type { ImToolService } from '../im/tools.js'
 import {
   DEFAULT_MAX_ACTIVE_SPRITES,
   assertValidSpriteId,
@@ -171,6 +173,13 @@ export interface SpriteManagerOptions {
   toolFactory?: SpriteToolFactory | null
   /** Main inbox and external channel bus used by each sprite's `communicate` tool. */
   messaging?: SpriteMessagingHost | null
+  /** Each sprite's own attention controller, resolved when it communicates. */
+  getAttentionControl?: () => AttentionControl | null
+  getIm?: () => ImToolService | null
+  /** Registers a newly loaded/created sprite runtime with attention delivery. */
+  onRuntimeRegistered?: (handle: SpriteHandle) => void
+  /** Releases attention delivery when a sprite is archived or the host stops. */
+  onRuntimeUnregistered?: (spriteId: string) => void
   /**
    * The main line's bubble store. A conversation an active bubble owns cannot
    * be handed to a sprite until that bubble finishes or is cancelled.
@@ -1287,6 +1296,11 @@ export class SpriteManager {
   private register(entry: SpriteEntry): void {
     this.entries.set(entry.manifest.id, entry)
     if (this.options.startLoops !== false) entry.runtime.startLoop()
+    try {
+      this.options.onRuntimeRegistered?.(handleFor(entry))
+    } catch (err) {
+      log.warn(`Attention registration for sprite ${entry.manifest.id} failed:`, err)
+    }
   }
 
   private async shutdownEntry(entry: SpriteEntry): Promise<void> {
@@ -1313,6 +1327,11 @@ export class SpriteManager {
       entry.alarms.close()
       entry.tasks.close()
       entry.usageStats?.close()
+      try {
+        this.options.onRuntimeUnregistered?.(entry.manifest.id)
+      } catch (err) {
+        log.warn(`Attention unregistration for sprite ${entry.manifest.id} failed:`, err)
+      }
     }
   }
 
@@ -1378,7 +1397,10 @@ export class SpriteManager {
         registry: this.messagingRegistry(),
         host: this.options.messaging,
         dataDir: this.dataDir,
+        workspaceRoot: context.workspaceRoot,
         getManifest: () => this.getManifest(manifest.id),
+        getAttentionControl: this.options.getAttentionControl,
+        getIm: this.options.getIm,
         // A bubble may open a conversation across runtimes, so a reply reaches
         // it wherever it lives: this sprite's own bubbles get their message
         // pinned as an owner instruction, everyone else's arrive as a peer

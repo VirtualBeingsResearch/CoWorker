@@ -1884,7 +1884,11 @@ export class BubbleStore {
 
 const INTERNAL_ROUTER_SOURCES = new Set([
   'alarm',
+  'attention',
+  'attention_digest',
+  'attention_feedback',
   'bubble',
+  'room',
   // A sprite reporting to the main line must never be swallowed by a bubble
   // that happens to be bound to a `sprite:<id>` address.
   'sprite',

@@ -141,8 +141,7 @@ describe('Runtime error_state API exposure and outbound error notices', () => {
         retryBackoffMs: 0,
       })
       cleanups.push(async () => {
-        await booted.runtime.stopLoop()
-        booted.runtime.close()
+        await booted.close()
       })
 
       const sent: OutboundChannelMessage[] = []

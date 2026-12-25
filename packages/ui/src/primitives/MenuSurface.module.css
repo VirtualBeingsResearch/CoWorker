@@ -1,0 +1,22 @@
+.surface[data-cw-menu-surface='floating'] {
+  position: fixed;
+  z-index: 200;
+}
+.surface {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+  box-shadow: var(--cw-elevation-menu, var(--cw-elevation-overlay));
+  backdrop-filter: var(--cw-menu-backdrop, none);
+  background: var(--cw-alias-menu-fill);
+  color: var(--cw-alias-text);
+  font: inherit;
+  font-size: var(--cw-text-sm);
+  line-height: 1.4;
+}

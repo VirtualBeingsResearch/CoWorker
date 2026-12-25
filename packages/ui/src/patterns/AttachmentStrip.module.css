@@ -1,0 +1,18 @@
+:where(.strip) {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+  min-inline-size: 0;
+}
+
+:where(.grid) {
+  gap: 8px;
+  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+}
+
+.item {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

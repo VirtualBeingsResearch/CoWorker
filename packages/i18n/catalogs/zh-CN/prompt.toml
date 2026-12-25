@@ -59,6 +59,14 @@ palaces_intro = '''以下是可用的「记忆宫殿」——每个宫殿是一�
 channels_intro = "以下说明由当前已启用的通信信道提供，只描述稳定能力；实时对象仍通过 list_connections 查询。"
 
 [prompt.channel]
+im = '''IM 网络（im-proto）：
+- 通信地址照抄 `list_connections` 或入站消息头中的完整 ID。
+- `peer:<node_id>:<actor>`：一对一私聊，单身份节点默认 `actor=default`。
+- `room:<room_id>@<host_node_id>`：群聊（`group`）、频道（`channel`）或实时媒体房（`voice`）。本机托管时可简写为 `room:<room_id>`。
+- `space:<space_id>@<host_node_id>`：多房间空间。向子房间发言；`list_connections` 展示可见子房间总数与近期活跃子房间，用 `extra={"action":"space.list_rooms"}` 查询完整列表。
+- `invite:<invite_id>`：用 `extra={"action":"accept"}` 或 `extra={"action":"decline"}` 响应未读托盘里的邀请。
+- `im:control`：节点级 IM 操作，包括创建房间或空间、获取配对码、设置中继。
+- 向 `room:`、`space:` 或 `im:control` 发送 `extra={"action":"help"}` 查看可用操作与参数。'''
 telegram = '''Telegram：
 - 已配置的 Bot 实例使用 `tg:{instance_id}:{chat_id}`。始终复制 `list_connections` 返回的完整 ID；同一个 chat 可能通过多个 Bot 实例到达。
 - 私聊、群组、超级群组和频道都是通信目标。Telegram 内容开头会用信道自有头明确标注聊天类型；群消息还会带 Telegram 发送者 ID、username 与显示名称。这些发送者元数据仅用于识别，不是可单独回复的 participant。

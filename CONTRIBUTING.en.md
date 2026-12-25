@@ -46,7 +46,7 @@ libraries are not already installed.
 pnpm install --frozen-lockfile --filter @coworker/web...
 ```
 
-From the repository root, run `pnpm run web:dev`, `pnpm run web:test`, and `pnpm run web:build`. These forward to `apps/web/` through `pnpm --filter @coworker/web run ...`, and Web build output is written to `packages/server/public/`.
+From the repository root, run `pnpm run web:dev`, `pnpm run web:demo`, `pnpm run web:test`, and `pnpm run web:build`; `pnpm run web:strings` refreshes the generated Web copy. `web:dev`, `web:demo`, `web:test`, and `web:build` forward to `apps/web/` through `pnpm --filter @coworker/web run ...`, and Web build output is written to `packages/server/public/`. Build and manage the DSH IM plugin with `pnpm run dsh:build`, `pnpm run dsh:install -- --profile <name>`, and `pnpm run dsh:uninstall -- --profile <name>`.
 
 Never commit `.env`, `providers.json`, credentials, logs, exported configuration, or files under
 runtime data directories. Use the checked-in `*.example` files for shareable configuration.
@@ -63,27 +63,30 @@ pnpm run verify
 pnpm run verify:ci
 ```
 
-`pnpm run verify` runs `version:check`, `build`, `typecheck`, `lint`, `format:check`, `test`, and `conformance` in order and stops at the first failure. `pnpm run verify:ci` appends `web:test` and `web:build-freshness` (9 steps in total). `web:build-freshness` hashes `packages/server/public/`, runs `pnpm run web:build`, and compares the resulting directory tree; if the output changed, the committed Web bundle was stale and the step fails so you can review and commit the refreshed `packages/server/public/`.
+`pnpm run verify` runs `version:check`, `build`, `typecheck`, `lint`, `format:check`, `test`, and `conformance` in order and stops at the first failure. `pnpm run verify:ci` appends `web:test` and `web:build-freshness` (9 steps in total) and sets `COWORKER_BROWSER_TEST_REQUIRED=1` and `WEB_BROWSER_TEST_REQUIRED=1` so browser tests fail instead of skipping when Chromium is missing. `web:build-freshness` hashes `packages/server/public/`, runs `pnpm run web:build`, and compares the resulting directory tree; if the output changed, the committed Web bundle was stale and the step fails so you can review and commit the refreshed `packages/server/public/`. `pnpm run test:ui` runs the non-browser `@coworker/ui` regression suite.
 
 You can also run individual checks directly:
 
 ```bash
 # TypeScript runtime & scripts
 pnpm run version:check
+pnpm run build:clean   # removes packages/*/dist, packages/*/tsconfig.tsbuildinfo, and root *.tsbuildinfo (--dry-run lists them)
 pnpm run build
 pnpm run typecheck
 pnpm run lint
 pnpm run format:check
 pnpm test
+pnpm run test:ui
 pnpm run conformance
 pnpm run server:check  # validates sources through tsx; node packages/server/dist/cli.js --check validates built dist
 
 # Container Python dependency lockfile (when pyproject.toml changes)
 uv lock --check
 
-# Web application (source in apps/web/, pnpm workspace project @coworker/web)
+# Web application (source in apps/web/, pnpm workspace project @coworker/web) & DSH IM plugin
 pnpm run web:test
 pnpm run web:build
+pnpm run dsh:build
 git status --short -- packages/server/public
 ```
 

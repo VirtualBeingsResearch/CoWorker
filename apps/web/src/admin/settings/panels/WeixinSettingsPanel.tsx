@@ -7,6 +7,7 @@ import {
   TriangleAlert,
   UserRound,
 } from 'lucide-react'
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -87,6 +88,7 @@ export function WeixinSettingsPanel({
   const [loginStatus, setLoginStatus] = useState('')
   const [loginError, setLoginError] = useState('')
   const [managementError, setManagementError] = useState('')
+  const { guards: guardComposition } = useCompositionGuard()
   const [verifyCode, setVerifyCode] = useState('')
   const [starting, setStarting] = useState(false)
   const pollTimerRef = useRef<number | null>(null)
@@ -232,9 +234,8 @@ export function WeixinSettingsPanel({
         }
       >
         <div>
-          <MessagesSquare size={23} />
+          <MessagesSquare size={20} />
           <span>
-            <small>{t('个人微信 ClawBot')}</small>
             <b>
               {value.enabled
                 ? connections.length
@@ -242,7 +243,6 @@ export function WeixinSettingsPanel({
                   : t('等待添加首个连接')
                 : t('微信 Claw 已停用')}
             </b>
-            <p>{t('一个 ClawBot 实例绑定一个微信账号，并对应一个独立 participant。')}</p>
           </span>
         </div>
         <label className="switch">
@@ -302,7 +302,8 @@ export function WeixinSettingsPanel({
                   value={verifyCode}
                   onChange={(event) => setVerifyCode(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') void submitVerifyCode()
+                    if (event.key === 'Enter' && !guardComposition(event.nativeEvent))
+                      void submitVerifyCode()
                   }}
                   placeholder={t('手机上显示的数字')}
                 />

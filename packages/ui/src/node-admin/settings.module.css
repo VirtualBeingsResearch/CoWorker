@@ -1,0 +1,229 @@
+/*
+ * Styles owned by the node & governance controls. These were previously
+ * reached through the IM host stylesheet; keeping them here lets the
+ * node-admin views render on their own.
+ */
+
+.admin-surface {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.admin-surface *,
+.admin-surface *::before,
+.admin-surface *::after {
+  box-sizing: inherit;
+}
+
+.admin-surface :focus-visible {
+  outline: var(--cw-focus-ring-width) solid
+    var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 1px;
+}
+
+.cwim-page {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  max-inline-size: 960px;
+  margin-inline: auto;
+  padding: 18px clamp(12px, 4%, 32px) 28px;
+}
+
+.cwim-card {
+  min-inline-size: 0;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-panel);
+}
+
+.cwim-card > h2 {
+  border-radius: inherit;
+  corner-shape: inherit;
+}
+
+.cwim-pairing-page {
+  display: grid;
+  gap: 16px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.cwim-pairing-heading {
+  display: grid;
+  gap: 4px;
+}
+
+.cwim-pairing-heading p {
+  max-inline-size: 64ch;
+}
+
+.cwim-pairing {
+  display: grid;
+  gap: 16px;
+  min-inline-size: 0;
+}
+
+.cwim-pairing-node > summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--cw-alias-muted);
+}
+
+.cwim-pairing-node .cwim-identity {
+  margin-block-start: 8px;
+}
+
+.cwim-card.cwim-backup {
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-xl);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+}
+
+.cwim-backup > summary {
+  padding: 12px 16px;
+  cursor: pointer;
+}
+
+.cwim-backup > :is(.cwim-compose, .cwim-muted, .cwim-files) {
+  margin-inline: 16px;
+}
+
+.cwim-backup > .cwim-compose:last-child {
+  margin-block-end: 16px;
+}
+
+.cwim-pairing-status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.cwim-pairing-result {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.cwim-pairing .cwim-identity {
+  overflow-wrap: anywhere;
+}
+
+.cwim-muted {
+  color: var(--cw-alias-muted);
+}
+
+.cwim-error {
+  color: var(--cw-alias-danger);
+}
+
+.cwim-identity {
+  display: grid;
+  gap: 6px;
+  background: var(--cw-alias-field);
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  padding: 10px 12px;
+}
+
+.cwim-identity > div {
+  display: grid;
+  grid-template-columns: minmax(5em, 7em) minmax(0, 1fr);
+  gap: 5px 12px;
+}
+
+.cwim-identity dt {
+  color: var(--cw-alias-muted);
+}
+
+.cwim-identity dd {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+.cwim-pairing-result {
+  min-inline-size: 0;
+  padding: 16px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-xl);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+}
+
+.cwim-steps > li > * + *,
+.cwim-steps form > * + * {
+  margin-block-start: 8px;
+}
+
+.cwim-steps [data-cw-button] {
+  margin-block-start: 12px;
+}
+
+.cwim-steps p[role='status']:empty {
+  margin: 0;
+}
+
+.cwim-steps details summary {
+  cursor: pointer;
+  inline-size: fit-content;
+}
+
+.cwim-steps details label {
+  margin-block-start: 6px;
+}
+
+.cwim-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 10px;
+}
+
+.cwim-field {
+  display: grid;
+  gap: 5px;
+  min-inline-size: 0;
+  font-weight: 500;
+}
+
+.cwim-compose {
+  display: grid;
+  gap: 8px;
+}
+
+.cwim-compose-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.cwim-compose-footer p {
+  flex: 1 1 15rem;
+  font-size: 0.86em;
+}
+
+.cwim-files {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.cwim-files li {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.cwim-files a {
+  color: var(--cw-alias-state-business-primary);
+}

@@ -1,0 +1,276 @@
+/* Shared card, control and feedback primitives for the 协作网络 page.
+ * Every view is a vertical stack of white 16px cards with 12px insets, the
+ * controls follow the Hub design's 38px fields and 34px buttons. */
+
+.attention-rooms-page .im-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 18px;
+  min-width: 0;
+  padding: 24px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-lg);
+  background: var(--cw-alias-panel);
+}
+
+.attention-rooms-page .im-card > .hub-section-title {
+  align-items: center;
+  gap: 18px;
+}
+
+.attention-rooms-page .hub-section-title > div {
+  min-width: 0;
+}
+
+.attention-rooms-page .hub-section-title h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-title-count {
+  color: var(--cw-alias-muted);
+  font: 500 13px/1 var(--font-mono);
+}
+
+.attention-rooms-page .im-card .state-box {
+  min-height: 120px;
+  border: 0;
+  background: transparent;
+}
+
+.attention-rooms-page .im-card .empty {
+  min-height: 120px;
+}
+
+/* ── Switch cards ─────────────────────────────────────────────────────────── */
+
+.attention-rooms-page .im-switch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* Five switch cards leave the last one alone in its row; let it span. */
+.attention-rooms-page .im-switch-grid > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.attention-rooms-page .im-switch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-width: 0;
+  min-height: 76px;
+  padding: 16px 18px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-switch-card > span:first-child {
+  min-width: 0;
+}
+
+.attention-rooms-page .im-switch-card b,
+.attention-rooms-page .im-switch-card small {
+  display: block;
+}
+
+.attention-rooms-page .im-switch-card b {
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.attention-rooms-page .im-switch-card small {
+  margin-top: 4px;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.attention-rooms-page .im-switch-card > :is(button, .hub-pill) {
+  flex: 0 0 auto;
+}
+
+/* The checkbox is drawn as the design's pill switch: 42x24 with a 18px knob. */
+.attention-rooms-page .im-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--hub-track);
+  cursor: pointer;
+  transition: background-color .15s ease;
+}
+
+.attention-rooms-page .im-switch::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--cw-alias-panel);
+  transition: translate .15s ease;
+}
+
+.attention-rooms-page .im-switch:checked {
+  background: var(--cw-alias-accent);
+}
+
+.attention-rooms-page .im-switch:checked::before {
+  translate: 18px 0;
+}
+
+.attention-rooms-page .im-switch:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.attention-rooms-page .im-switch:focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 2px;
+}
+
+/* ── Fields and buttons inside cards ──────────────────────────────────────── */
+
+.attention-rooms-page .im-card .im-mono-field,
+.attention-rooms-page .im-card .im-peer-add input,
+.attention-rooms-page .im-card .im-quota-input input,
+.attention-rooms-page .im-card .im-focus-edit input {
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-sm);
+  color: var(--cw-alias-text);
+  background: var(--hub-inset);
+  font-size: 13px;
+}
+
+.attention-rooms-page .im-card .im-mono-field {
+  font: 400 12px var(--font-mono);
+}
+
+.attention-rooms-page .im-card :is(.im-mono-field, .im-peer-add input, .im-quota-input input, .im-focus-edit input):focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 1px;
+}
+
+.attention-rooms-page .im-card [data-cw-button][data-cw-size='sm'] {
+  min-height: 34px;
+  padding-inline: 12px;
+  border-radius: var(--cw-radius-sm);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-card :is(.ghost, .danger-outline).mini {
+  min-height: 32px;
+  border-radius: var(--cw-radius-sm);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-card [data-cw-button][data-cw-size='sm'] > svg {
+  flex: 0 0 auto;
+}
+
+/* ── Feedback, chips and progress tracks ──────────────────────────────────── */
+
+.attention-rooms-page .im-feedback {
+  margin: 0;
+  color: var(--hub-success);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-feedback.error {
+  color: var(--hub-danger);
+}
+
+.attention-rooms-page .im-chip {
+  min-height: 28px;
+  padding: 0 10px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-xs);
+  color: var(--cw-alias-muted);
+  background: var(--cw-alias-panel);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.attention-rooms-page .im-chip.active {
+  border-color: transparent;
+  color: var(--cw-alias-accent);
+  background: var(--cw-alias-selected);
+  font-weight: 500;
+}
+
+.attention-rooms-page .im-chip:focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 2px;
+}
+
+.attention-rooms-page .im-track {
+  display: block;
+  width: 140px;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--hub-track);
+}
+
+.attention-rooms-page .im-track > b {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cw-alias-accent);
+}
+
+.attention-rooms-page .im-track-wide {
+  width: 100%;
+}
+
+.attention-rooms-page .im-muted {
+  color: var(--cw-alias-muted);
+}
+
+.attention-rooms-page .im-actions {
+  min-width: 140px;
+}
+
+.attention-rooms-page .im-actions > button {
+  margin: 0 4px 4px 0;
+}
+
+@media (max-width: 1260px) {
+  .attention-rooms-page .im-switch-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 820px) {
+  .attention-rooms-page .im-card {
+    gap: 14px;
+    padding: 18px;
+  }
+
+  .attention-rooms-page .im-card > .hub-section-title {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px;
+  }
+}

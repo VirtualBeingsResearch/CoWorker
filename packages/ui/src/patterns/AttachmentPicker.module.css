@@ -1,0 +1,48 @@
+:where(.entry) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-sm);
+  background: var(--cw-alias-panel);
+  min-inline-size: 0;
+}
+
+:where(.entry)[data-oversize] {
+  border-color: var(--cw-alias-danger);
+}
+
+:where(.badge) {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--cw-radius-xs);
+  background: var(--cw-alias-field);
+  color: var(--cw-alias-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+:where(.name) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.size) {
+  flex: none;
+  color: var(--cw-alias-muted);
+  white-space: nowrap;
+}
+
+:where(.entry)[data-oversize] :where(.badge),
+:where(.entry)[data-oversize] :where(.size) {
+  color: var(--cw-alias-danger);
+}
+
+:where(.error) {
+  margin: 0;
+  color: var(--cw-alias-danger);
+}

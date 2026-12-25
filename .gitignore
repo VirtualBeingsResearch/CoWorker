@@ -5,6 +5,9 @@ __pycache__/
 .venv/
 dist/
 build/
+!scripts/build/
+!scripts/build/third-party-notices.mjs
+!scripts/build/third-party-notices.d.mts
 .cache/
 .playwright-cli/
 .mypy_cache/
@@ -56,3 +59,6 @@ credentials/
 # Backup / TypeScript incremental build artifacts
 *.tsbuildinfo
 *.remote
+
+# DSH plugin packaged artifacts (kept outside dist/ so build:clean can't break profiles)
+packages/dsh-plugin/.artifacts/

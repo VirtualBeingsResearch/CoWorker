@@ -9,6 +9,7 @@ import {
   InboxWatcher,
   PersonStore,
   relayRouteAllowed,
+  resolveRelayRequestUrl,
   ShortTermMemory,
   SystemPromptBuilder,
 } from '../src/index.js'
@@ -106,9 +107,78 @@ describe('@coworker/core edge cases', () => {
     expect(relayRouteAllowed('GET', '/api/desktop-updates/darwin/aarch64/0.4.9')).toBe(false)
     expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/0.4.9/app.dmg')).toBe(false)
 
+    // Desktop/Workbench read and equal-node im-proto routes.
+    expect(relayRouteAllowed('GET', '/profile')).toBe(true)
+    expect(relayRouteAllowed('GET', '/api/chat/sprites')).toBe(true)
+    expect(relayRouteAllowed('GET', '/api/mailbox/unread')).toBe(true)
+    expect(relayRouteAllowed('GET', '/api/attention/snapshot')).toBe(true)
+    expect(relayRouteAllowed('GET', '/.well-known/agent-card.json')).toBe(true)
+    expect(relayRouteAllowed('POST', '/a2a')).toBe(true)
+
+    // Removed legacy room/peer proxy routes are blocked over Relay.
+    expect(relayRouteAllowed('GET', '/api/rooms')).toBe(false)
+    expect(relayRouteAllowed('POST', '/api/rooms')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/rooms/room-1')).toBe(false)
+    expect(relayRouteAllowed('GET', '/api/peer/card')).toBe(false)
+    expect(relayRouteAllowed('GET', '/a2a')).toBe(false)
+    expect(relayRouteAllowed('POST', '/.well-known/agent-card.json')).toBe(false)
+
     expect(relayRouteAllowed('GET', '/api/admin/config')).toBe(false)
+    expect(relayRouteAllowed('POST', '/api/admin/restart')).toBe(false)
     expect(relayRouteAllowed('GET', '/api/desktop-updates/assets/../0.4.9/app.dmg')).toBe(false)
     expect(relayRouteAllowed('GET', '/sse/a%2Fb')).toBe(false)
+    // Attention policy is a configuration write and stays local.
+    expect(relayRouteAllowed('POST', '/api/attention/policy')).toBe(false)
+    expect(relayRouteAllowed('PUT', '/api/attention/policy')).toBe(false)
+  })
+
+  it('binds the claimed Relay path to the exact dispatch URL, preserving its query', () => {
+    const path = '/api/mailbox/unread'
+    const target = `${path}?actor=main&limit=20`
+    const url = resolveRelayRequestUrl('GET', path, target)
+    expect(url?.href).toBe(`http://127.0.0.1${target}`)
+    expect(resolveRelayRequestUrl('GET', path)?.pathname).toBe(path)
+    // Even two separately permitted routes must agree.
+    expect(resolveRelayRequestUrl('GET', '/status', '/profile')).toBeNull()
+    for (const other of [
+      '/./status',
+      '//status',
+      'http://example.test/status',
+      '/status#',
+      '/status\t',
+    ]) {
+      expect(resolveRelayRequestUrl('GET', '/status', other), other).toBeNull()
+    }
+    expect(resolveRelayRequestUrl('GET', '/api/admin/config')).toBeNull()
+  })
+
+  it('accepts actor ID colons but rejects ambiguous segments in Relay parameters', () => {
+    for (const [method, pattern] of [
+      ['GET', '/sse/{id}'],
+      ['DELETE', '/api/communicate/register/{id}'],
+    ] as const) {
+      for (const id of [
+        '',
+        '.',
+        '..',
+        '%2e',
+        '%2F',
+        '%252F',
+        '%5c',
+        'a\\b',
+        'a?b',
+        'a#b',
+        'a\nb',
+      ]) {
+        const path = pattern.replace('{id}', id)
+        expect(relayRouteAllowed(method, path), path).toBe(false)
+        expect(resolveRelayRequestUrl(method, path), path).toBeNull()
+      }
+    }
+    for (const id of ['actor:main', 'actor%3Amain']) {
+      expect(resolveRelayRequestUrl('GET', `/sse/${id}`)?.pathname).toBe(`/sse/${id}`)
+    }
+    expect(relayRouteAllowed('DELETE', '/api/communicate/register/reg%3A1')).toBe(false)
   })
 
   it('creates, binds, merges, and persists PersonStore records cleanly', () => {

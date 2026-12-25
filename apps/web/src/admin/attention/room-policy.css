@@ -1,0 +1,160 @@
+/* 注意力与房间策略: policy snapshot, focus editor, invites and rollback history. */
+
+.attention-rooms-page .im-policy-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.attention-rooms-page .im-policy-summary > span {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-policy-summary small {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-policy-summary b {
+  overflow-wrap: anywhere;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.attention-rooms-page .im-focus-field {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 6px;
+  min-width: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-focus-field > span {
+  color: var(--cw-alias-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.attention-rooms-page .im-focus-field > [data-cw-field] {
+  width: 100%;
+  min-height: 38px;
+}
+
+.attention-rooms-page .im-focus-edit {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.attention-rooms-page .im-focus-note {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.attention-rooms-page .im-focus-edit > [data-cw-button] {
+  flex: 0 0 auto;
+  min-height: 38px;
+}
+
+.attention-rooms-page .im-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attention-rooms-page .im-badges > span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 9px;
+  border-radius: var(--cw-radius-xs);
+  color: var(--cw-alias-accent);
+  background: var(--cw-alias-selected);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-invite-list,
+.attention-rooms-page .im-history-list {
+  display: grid;
+  gap: 8px;
+}
+
+.attention-rooms-page .im-invite-card {
+  display: grid;
+  gap: 5px;
+  padding: 14px 16px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-md);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-invite-card > b {
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.attention-rooms-page .im-invite-card > span,
+.attention-rooms-page .im-invite-card > small {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+.attention-rooms-page .im-invite-card p {
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+  color: var(--cw-alias-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.attention-rooms-page .im-invite-card .im-readonly-label {
+  color: var(--cw-alias-accent);
+}
+
+.attention-rooms-page .im-history-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 4px 12px;
+  border: var(--cw-hairline-width) solid var(--hub-line);
+  border-radius: var(--cw-radius-sm);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-history-list code {
+  color: var(--cw-alias-text);
+  font: 400 12px var(--font-mono);
+}
+
+@media (max-width: 900px) {
+  .attention-rooms-page .im-policy-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .attention-rooms-page .im-focus-edit {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .attention-rooms-page .im-focus-edit > [data-cw-button] {
+    justify-content: center;
+  }
+}

@@ -1,0 +1,14 @@
+.field {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+.field label {
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+}
+.hint {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+}

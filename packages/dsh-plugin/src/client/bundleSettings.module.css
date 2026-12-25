@@ -1,0 +1,31 @@
+.settings {
+  box-sizing: border-box;
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  color: var(--cw-alias-text);
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.settings *,
+.settings *::before,
+.settings *::after {
+  box-sizing: inherit;
+}
+
+.muted {
+  color: var(--cw-alias-muted);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.error {
+  color: var(--cw-alias-danger);
+}
