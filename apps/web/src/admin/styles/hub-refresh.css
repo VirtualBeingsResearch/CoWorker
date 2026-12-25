@@ -761,7 +761,9 @@
     overflow-x: auto;
     overflow-y: hidden;
     margin: 0;
+    scrollbar-width: none;
   }
+  .admin-sidebar nav.workspace-nav::-webkit-scrollbar { display: none; }
   .workspace-section-link {
     flex: 0 0 auto;
     width: auto;

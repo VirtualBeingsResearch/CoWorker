@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { CommandPalette } from '@coworker/ui/patterns'
 import { Button, SearchField } from '@coworker/ui/primitives'
 import {
@@ -95,6 +95,34 @@ export function AdminShell({
 }: AdminShellProps) {
   const [settingsQuery, setSettingsQuery] = useState('')
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const identityGroupRef = useRef<HTMLDetailsElement | null>(null)
+  // Keep a member section's group open on first paint only; afterwards the
+  // group is a plain disclosure the visitor opens and closes themselves.
+  const identityGroupOpenOnMount = useRef(SECONDARY.includes(section))
+  useEffect(() => {
+    const details = identityGroupRef.current
+    if (!details) return
+    if (identityGroupOpenOnMount.current) {
+      details.open = true
+      identityGroupOpenOnMount.current = false
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!details.open || !(event.target instanceof Node) || details.contains(event.target)) return
+      details.open = false
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented || event.key !== 'Escape' || !details.open)
+        return
+      details.open = false
+      details.querySelector('summary')?.focus()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (
@@ -263,13 +291,17 @@ export function AdminShell({
                   ) : null}
                 </a>
               ))}
-              <details className="identity-nav-group" open={SECONDARY.includes(section)}>
+              <details className="identity-nav-group" ref={identityGroupRef}>
                 <summary>
                   <Fingerprint size={16} />
                   <span>{tr('web.hub.identity_group')}</span>
                   <ChevronRight className="identity-chevron" size={14} />
                 </summary>
-                <div>
+                <div
+                  onClick={() => {
+                    if (identityGroupRef.current) identityGroupRef.current.open = false
+                  }}
+                >
                   {secondaryLink('identity')}
                   {secondaryLink('content')}
                   {secondaryLink('people')}

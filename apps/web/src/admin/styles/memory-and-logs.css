@@ -263,6 +263,12 @@
   .hub-memory-facts { width: 100%; justify-content: space-between; }
   .hub-memory-model { flex: 1 1 auto; }
   .hub-memory-split { grid-template-columns: minmax(0, 1fr); flex: 0 0 auto; min-height: 0; }
+  /* On the folded phone layout these lists size to their content and the page
+     itself scrolls, so the desktop internal-scroller treatment (overflow:auto
+     + contain) would swallow touch panning aimed at the page. */
+  .hub-memory-rail > .hub-tree,
+  .hub-memory-rail > .hub-pins > .hub-pin-list,
+  .hub-memory-stream .hub-message-list { overflow: visible; overscroll-behavior: auto; }
   .hub-memory-rail { border-right: 0; border-bottom: var(--cw-hairline-width) solid var(--hub-line); padding: 14px; }
   .hub-memory-stream { padding: 14px; }
   .hub-stream-head { flex-direction: column; align-items: stretch; gap: 10px; }

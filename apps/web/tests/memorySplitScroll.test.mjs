@@ -38,4 +38,16 @@ test('memory center split keeps both columns viewport-bound with internal scroll
     adminCss,
     /\.hub-memory-split \{ grid-template-columns: minmax\(0, 1fr\); flex: 0 0 auto; min-height: 0; \}/,
   )
+  // The folded lists size to their content and the page itself is the touch
+  // scroller, so the desktop internal-scroller treatment (overflow-y: auto +
+  // contain) must unwind there or it swallows touch panning aimed at the page.
+  assert.match(
+    adminCss,
+    /\.hub-memory-rail > \.hub-tree,\s*\.hub-memory-rail > \.hub-pins > \.hub-pin-list,\s*\.hub-memory-stream \.hub-message-list \{ overflow: visible; overscroll-behavior: auto; \}/,
+  )
+  // The mobile bottom rail scrolls horizontally without painting a scrollbar.
+  assert.match(
+    adminCss,
+    /scrollbar-width: none;\s*\}\s*\.admin-sidebar nav\.workspace-nav::-webkit-scrollbar \{ display: none; \}/,
+  )
 })
