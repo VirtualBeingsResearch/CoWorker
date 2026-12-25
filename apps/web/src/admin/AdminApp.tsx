@@ -42,6 +42,7 @@ import { Maintenance } from './AdminMaintenance'
 import { Models } from './AdminModelsPage'
 import { Overview, UsageAnalyticsPage } from './AdminOverviewPages'
 import { PeopleView } from './AdminPeoplePage'
+import { PluginsPage } from './AdminPluginsPage'
 import { RelayAccess } from './AdminRelayPage'
 import { Runtime } from './AdminRuntimePage'
 import { Settings } from './AdminSettingsPage'
@@ -242,6 +243,7 @@ export default function AdminApp() {
           {section === 'content' && <ContentManager />}
           {section === 'attention' && <AttentionRoomsPage hostName={name} />}
           {section === 'relay' && <RelayAccess />}
+          {section === 'plugins' && <PluginsPage />}
           {section === 'audit' && <Audit />}
         </AdminShell>
       </PageChromeProvider>

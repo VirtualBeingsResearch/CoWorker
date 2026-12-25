@@ -15,7 +15,8 @@ import {
   Tabs,
 } from '@coworker/ui/primitives'
 import { parsePairingPreview } from './pairingPreview'
-import { HubTabs, usePageChrome } from '../pageChrome'
+import { sectionHref } from '../adminNavigation'
+import { HubTabs, useHubNavigate, usePageChrome } from '../pageChrome'
 import {
   addPeer,
   createPairInvite,
@@ -114,6 +115,7 @@ const roomKindLabel = (room: ImRoom) => {
 
 export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }) {
   const { language } = useAdminI18n()
+  const navigate = useHubNavigate()
   const [view, setView] = useUrlTab<OpsView>('im_ops_view', OPS_VIEWS, 'network')
   // `useUrlTab` returns a fresh setter every render; keep the published tab row stable
   // so the shell chrome does not republish on every page render.
@@ -180,6 +182,30 @@ export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }
     actions,
     language,
   ])
+  if (!node.loading && !node.data && node.error) {
+    return (
+      <div className="attention-rooms-page page-stack">
+        <section className="im-card">
+          <div className="hub-section-title">
+            <div>
+              <h2>{t('IM 插件未启用或暂不可用')}</h2>
+              <p className="muted">
+                {t(
+                  '无法访问本机 IM 节点接口（{{error}}）。如果已停用 builtin:im 插件，可前往设置中的插件管理重新启用。',
+                  {
+                    error: node.error,
+                  },
+                )}
+              </p>
+            </div>
+            <Button size="sm" variant="primary" onClick={() => navigate(sectionHref('plugins'))}>
+              {t('前往插件管理')}
+            </Button>
+          </div>
+        </section>
+      </div>
+    )
+  }
   return (
     <div className="attention-rooms-page page-stack">
       {view === 'network' && (

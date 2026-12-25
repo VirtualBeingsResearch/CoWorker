@@ -1,6 +1,7 @@
 import {
   Activity,
   BarChart3,
+  Blocks,
   Bot,
   Brain,
   CloudUpload,
@@ -34,6 +35,7 @@ export type Section =
   | 'attention'
   | 'content'
   | 'relay'
+  | 'plugins'
   | 'audit'
 export type Workspace = 'overview' | 'operations' | 'configuration' | 'relationships' | 'advanced'
 export const NAV: Array<{
@@ -134,6 +136,13 @@ export const NAV: Array<{
     workspace: 'advanced',
     icon: CloudUpload,
   },
+  {
+    id: 'plugins',
+    label: '插件管理',
+    description: '管理外围插件状态、依赖链与运行时启停',
+    workspace: 'advanced',
+    icon: Blocks,
+  },
 ]
 export const WORKSPACES: Array<{
   id: Workspace
@@ -181,7 +190,7 @@ export const WORKSPACES: Array<{
     mobileLabel: '高级',
     description: '能力与远程接入',
     icon: Sparkles,
-    sections: ['content', 'relay'],
+    sections: ['content', 'relay', 'plugins'],
   },
 ]
 export const DEFAULT_SECTION_BY_WORKSPACE: Record<Workspace, Section> = {
@@ -293,6 +302,19 @@ export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[]
     ],
   },
   {
+    labelKey: 'web.hub.plugin_extensions',
+    items: [
+      {
+        id: 'plugins',
+        section: 'plugins',
+        icon: Blocks,
+        labelKey: 'web.hub.plugins',
+        groupLabelKey: 'web.hub.plugin_extensions',
+        breadcrumbGroup: true,
+      },
+    ],
+  },
+  {
     labelKey: 'web.hub.security_diagnostics',
     items: [
       {
@@ -334,6 +356,7 @@ export function isSettingsSection(section: Section, params: URLSearchParams) {
     section === 'settings' ||
     section === 'audit' ||
     section === 'relay' ||
+    section === 'plugins' ||
     (section === 'runtime' && params.get('runtime_tab') === 'maintenance')
   )
 }
@@ -390,6 +413,7 @@ export const SECTION_LABEL_KEY: Partial<Record<Section, string>> = {
   models: 'web.hub.model_orchestration',
   settings: 'web.hub.settings',
   relay: 'web.hub.remote_access',
+  plugins: 'web.hub.plugins',
   audit: 'web.hub.diagnostics',
 }
 

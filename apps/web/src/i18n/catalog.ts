@@ -3148,6 +3148,51 @@ export const ENGLISH_PHRASES: Record<string, string> = {
     'This pairing code looks incomplete or invalid; check that the full text was pasted.',
   反向流离线: 'Reverse stream offline',
   反向长连在线: 'Reverse stream online',
+  插件管理: 'Plugins',
+  '管理外围插件状态、依赖链与运行时启停':
+    'Manage outer plugin status, dependency chains, and live enable/disable',
+  '管理 CoWorker 进程内外围插件的启停、重载与依赖级联状态':
+    'Manage CoWorker in-process plugin enablement, reloads, and cascading dependencies',
+  等待依赖: 'Waiting for dependencies',
+  停止中: 'Stopping',
+  异常降级: 'Degraded',
+  已注册: 'Registered',
+  '运行中 {{active}} / {{total}}': 'Active {{active}} / {{total}}',
+  '已停用插件 {{id}}，并级联停用：{{deps}}':
+    'Disabled plugin {{id}} and cascaded stop to: {{deps}}',
+  '已停用插件 {{id}}': 'Disabled plugin {{id}}',
+  '已启用插件 {{id}}': 'Enabled plugin {{id}}',
+  '已重载插件 {{id}}': 'Reloaded plugin {{id}}',
+  运行时插件列表: 'Runtime Plugins',
+  '停用内置或本地插件会立即回收其注册的路由、工具、信道与定时器，并持久化到本地管理员配置。':
+    'Disabling a built-in or local plugin immediately reclaims its routes, tools, channels, and timers, and persists the choice to admin config.',
+  插件宿主未启用: 'Plugin host is not enabled',
+  '当前服务实例未挂载插件运行时。': 'No plugin runtime is attached to this server instance.',
+  暂无已注册插件: 'No plugins registered',
+  '当前进程中尚未注册任何外围插件。': 'No outer plugins are registered in this process.',
+  内置插件: 'Built-in',
+  本地扩展: 'Local',
+  '隶属 {{parent}}': 'Mounted under {{parent}}',
+  '依赖：{{deps}}': 'Requires: {{deps}}',
+  '提供服务：{{services}}': 'Provides: {{services}}',
+  '最近异常（{{time}}）：{{message}}': 'Last error ({{time}}): {{message}}',
+  重载: 'Reload',
+  外部本地插件安全边界: 'External Local Plugin Security Boundary',
+  '外部本地插件与 CoWorker 运行在同一 Node.js 进程中，拥有本机进程同等信任级别，默认关闭。':
+    'External local plugins run inside the same Node.js process with host-level trust and are disabled by default.',
+  外部白名单加载状态: 'External whitelist loading',
+  '需同时配置环境变量 COWORKER_ALLOW_EXTERNAL_PLUGINS=1 与显式白名单 plugins.external（不支持自动扫描目录或通配符）。':
+    'Requires both COWORKER_ALLOW_EXTERNAL_PLUGINS=1 and explicit plugins.external entries (directory auto-scanning and wildcards are rejected).',
+  已允许白名单加载: 'Whitelist enabled',
+  '已关闭（仅内置插件）': 'Disabled (built-in only)',
+  '确认停用插件 {{name}}？': 'Disable plugin {{name}}?',
+  确认停用: 'Disable plugin',
+  '停用 {{id}} 将同时级联停用以下下游或嵌套插件：':
+    'Disabling {{id}} will also cascade-stop these downstream or nested plugins:',
+  'IM 插件未启用或暂不可用': 'IM plugin is disabled or unavailable',
+  '无法访问本机 IM 节点接口（{{error}}）。如果已停用 builtin:im 插件，可前往设置中的插件管理重新启用。':
+    'Unable to reach the local IM node API ({{error}}). If builtin:im was disabled, re-enable it under Settings → Plugins.',
+  前往插件管理: 'Open Plugins',
 }
 
 /*
