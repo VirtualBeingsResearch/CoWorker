@@ -140,7 +140,7 @@ tool/function calling 的模型服务（通常需要 API Key）。
 ### 1. 启动 Coworker
 
 ```bash
-docker run --name coworker \
+docker run --init --name coworker \
   -p 127.0.0.1:8000:8000 \
   -e API__HOST=0.0.0.0 \
   ghcr.io/virtualbeingsresearch/coworker:offline
