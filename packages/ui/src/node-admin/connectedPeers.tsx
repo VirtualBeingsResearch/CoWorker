@@ -482,10 +482,6 @@ export function ConnectedPeersPanel({
               >
                 <Retry size={14} />
               </IconButton>
-              <Button variant="primary" size="sm" onClick={openPairing}>
-                <Plus size={14} />
-                {t('peers.pairNew')}
-              </Button>
             </div>
           </div>
           {peers.length === 0 ? (
