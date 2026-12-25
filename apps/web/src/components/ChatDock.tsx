@@ -53,10 +53,13 @@ import {
   MAIN_CHAT_TARGET,
   chatHistoryKey,
   clearUnreadCount,
+  dropChatReplyPending,
+  markChatReplyPending,
   nextUnreadCount,
   parseInitialChatTarget,
   parseSpriteChatTarget,
   routeInboundChatTarget,
+  settleChatReplyPending,
   spriteChatTarget,
   totalUnreadCount,
   unreadBadgeText,
@@ -712,10 +715,8 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
         }
       })
       if (bubble?.kind === 'handoff') return
-      setPendingByTarget((current) => ({
-        ...current,
-        [target]: Math.max(0, (current[target] || 0) - 1),
-      }))
+      // 连发多条只等一个回应：对方回复任意一条即视为回应了整批，指示不再逐条抵扣。
+      setPendingByTarget((current) => settleChatReplyPending(current, target))
       const isVisible = openRef.current && activeTargetRef.current === target
       if (isVisible) return
       setUnreadCounts((current) => nextUnreadCount(current, target, false))
@@ -1011,7 +1012,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
     const outgoing = sharedNameTargets[target]
       ? localMessage.content
       : t('我叫{{name}}。\n\n{{content}}', { name: userName, content: localMessage.content })
-    setPendingByTarget((current) => ({ ...current, [target]: (current[target] || 0) + 1 }))
+    setPendingByTarget((current) => markChatReplyPending(current, target))
     setIsSending(true)
     try {
       await postMessage(
@@ -1040,10 +1041,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
         ),
       }))
     } catch {
-      setPendingByTarget((current) => ({
-        ...current,
-        [target]: Math.max(0, (current[target] || 0) - 1),
-      }))
+      setPendingByTarget((current) => dropChatReplyPending(current, target))
       setMessagesByTarget((current) => ({
         ...current,
         [target]: (current[target] || []).map((message) =>

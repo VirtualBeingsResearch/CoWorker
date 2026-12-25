@@ -5,10 +5,13 @@ import {
   MAIN_CHAT_TARGET,
   chatHistoryKey,
   clearUnreadCount,
+  dropChatReplyPending,
+  markChatReplyPending,
   nextUnreadCount,
   parseInitialChatTarget,
   parseSpriteChatTarget,
   routeInboundChatTarget,
+  settleChatReplyPending,
   spriteChatTarget,
   totalUnreadCount,
   unreadBadgeText,
@@ -101,4 +104,33 @@ test('counts unread messages per target and caps the launcher badge', () => {
   assert.equal(unreadBadgeText(9), '9')
   assert.equal(unreadBadgeText(99), '99+')
   assert.equal(unreadBadgeText(120), '99+')
+})
+
+test('tracks one pending reply per outgoing message and floors failed sends', () => {
+  let pending = {}
+  pending = markChatReplyPending(pending, MAIN_CHAT_TARGET)
+  pending = markChatReplyPending(pending, MAIN_CHAT_TARGET)
+  pending = markChatReplyPending(pending, 'sprite:spr_atlas')
+  assert.deepEqual(pending, { main: 2, 'sprite:spr_atlas': 1 })
+  pending = dropChatReplyPending(pending, MAIN_CHAT_TARGET)
+  assert.equal(pending.main, 1)
+  // A failed send with nothing outstanding is a no-op.
+  assert.equal(dropChatReplyPending(pending, 'sprite:spr_b'), pending)
+  assert.equal(dropChatReplyPending({}, MAIN_CHAT_TARGET).main ?? 0, 0)
+})
+
+test('the first real reply settles the whole composing wait for its target', () => {
+  let pending = {}
+  pending = markChatReplyPending(pending, 'sprite:spr_atlas')
+  // A burst of consecutive sends shares one composing indicator…
+  pending = markChatReplyPending(pending, MAIN_CHAT_TARGET)
+  pending = markChatReplyPending(pending, MAIN_CHAT_TARGET)
+  pending = markChatReplyPending(pending, MAIN_CHAT_TARGET)
+  assert.equal(pending.main, 3)
+  // …so one reply must clear it entirely, not leave it queued per send.
+  pending = settleChatReplyPending(pending, MAIN_CHAT_TARGET)
+  assert.equal(pending.main, 0)
+  // Other targets keep waiting, and a target with nothing pending is untouched.
+  assert.equal(pending['sprite:spr_atlas'], 1)
+  assert.equal(settleChatReplyPending(pending, 'sprite:spr_b'), pending)
 })
