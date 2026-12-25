@@ -142,18 +142,20 @@ export function postFrame(
             const bytes = await readBody(response, MAX_ACK_BYTES)
             if (!bytes) response.destroy()
             const code = frameErrorCode(status, bytes)
-            if (code) onError?.(code)
+            if (code && !signal.aborted) onError?.(code)
             resolve(frameOutcome(status, bytes))
           } catch {
-            onError?.('rejected')
+            if (!signal.aborted) onError?.('rejected')
             resolve('retry')
           }
         })()
       },
     )
     req.once('error', (error: NodeJS.ErrnoException) => {
-      if (!signal.aborted && error.code && UNAVAILABLE_ERROR.has(error.code)) onUnavailable?.()
-      onError?.('unreachable')
+      if (!signal.aborted) {
+        if (error.code && UNAVAILABLE_ERROR.has(error.code)) onUnavailable?.()
+        onError?.('unreachable')
+      }
       resolve('retry')
     })
     req.end(body)

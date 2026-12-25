@@ -626,6 +626,11 @@ it('drops a peer relay credential on unbind and aggregates only public relay met
 
     const remaining = okValue<Array<Record<string, unknown>>>(await plugin.call('listPeers', {}))
     expect(remaining.map((peer) => peer['nodeId'])).toEqual([second.node_id])
+    // Unbinding a peer that never had a relay credential reports removedRelay: false.
+    await expect(plugin.call('removePeer', { nodeId: second.node_id })).resolves.toMatchObject({
+      ok: true,
+      value: { removed: true, removedRoutes: 0, removedRelay: false, droppedRoomOutbox: 0 },
+    })
   } finally {
     await plugin.dispose()
   }
@@ -661,10 +666,38 @@ it('degrades one corrupted relay credential without hiding the other peers', asy
     for (const identity of [brokenPayload, brokenUrl])
       expect(
         listed.find((peer) => peer['nodeId'] === identity.node_id)?.['transport'],
-      ).toMatchObject({ relayInvalid: true })
+      ).toMatchObject({ mode: 'relay', relayInvalid: true })
     expect(JSON.stringify(listed)).not.toContain(token)
     expect(JSON.stringify(listed)).not.toContain('garbage')
     expect(JSON.stringify(listed)).not.toContain('not-a-relay')
+
+    // A multi-hop route takes delivery precedence over the target's own relay,
+    // so listPeers keeps mode: 'multi_hop' while retaining relayUrl metadata.
+    const localId = okValue<{ nodeId: string }>(await plugin.call('identity', {})).nodeId
+    expect(
+      await plugin.call('relayRoutes.set', {
+        originNodeId: localId,
+        targetNodeId: healthy.node_id,
+        nextHopNodeId: brokenPayload.node_id,
+      }),
+    ).toMatchObject({ ok: true })
+    const routed = okValue<Array<Record<string, unknown>>>(await plugin.call('listPeers', {}))
+    expect(routed.find((peer) => peer['nodeId'] === healthy.node_id)?.['transport']).toMatchObject({
+      mode: 'multi_hop',
+      nextHopNodeId: brokenPayload.node_id,
+      relayUrl: url,
+    })
+
+    // Unbinding a peer with a corrupt relay record deletes it and reports removedRelay: true.
+    await expect(
+      plugin.call('removePeer', { nodeId: brokenPayload.node_id }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: { removed: true, removedRoutes: 1, removedRelay: true, droppedRoomOutbox: 0 },
+    })
+    expect(plugin.records.has(relayCredentialKey(plugin.profileId, brokenPayload.node_id))).toBe(
+      false,
+    )
   } finally {
     await plugin.dispose()
   }

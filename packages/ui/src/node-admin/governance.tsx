@@ -1,6 +1,6 @@
 import { adminClass } from './classes.js'
 import { Avatar, Button, Tag, useToast } from '../primitives/index.js'
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Bubble, Copy, Folder, Members, Plus, Shield, Wave } from '../icons/index.js'
 import type { HumanImIdentity, Translate } from './model.js'
 import { useOwnedSignal } from './model.js'
@@ -53,6 +53,7 @@ export function GovernanceSettings({
   onSectionChange,
   onClose,
   onCreateRoom,
+  titleRef,
   t,
   identity,
   hosted,
@@ -70,6 +71,8 @@ export function GovernanceSettings({
   onClose?: () => void
   /** Open the room/space creation pane. */
   onCreateRoom?: () => void
+  /** Focus target when another surface opens the settings page. */
+  titleRef?: RefObject<HTMLHeadingElement | null>
   t: Translate
   identity: ReactNode
   hosted: ReactNode
@@ -106,7 +109,7 @@ export function GovernanceSettings({
     <div className={adminClass('admin-surface cwg-shell')}>
       <nav className={adminClass('cwg-nav')} aria-labelledby={title}>
         <div className={adminClass('cwg-nav-main')}>
-          <h1 id={title} className={adminClass('cwg-title')} tabIndex={-1}>
+          <h1 ref={titleRef} id={title} className={adminClass('cwg-title')} tabIndex={-1}>
             {t('governance.title')}
           </h1>
           <div className={adminClass('cwg-items')}>

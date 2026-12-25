@@ -122,7 +122,13 @@ export function Pairing({
               aria-controls={showCode ? codeRegion : undefined}
               onClick={() => setShowCode((open) => !open)}
             >
-              {t(showCode ? 'peers.pairing.hideCode' : 'peers.pairing.showCode')}
+              {t(
+                embedded
+                  ? showCode
+                    ? 'peers.pairing.hideCode'
+                    : 'peers.pairing.showCode'
+                  : 'pairing.showCode',
+              )}
             </Button>
           </div>
           {copyStatus && (
@@ -167,7 +173,7 @@ export function Pairing({
                 autoCapitalize="off"
                 autoComplete="off"
                 readOnly={busy}
-                placeholder={t('peers.pairing.placeholder')}
+                placeholder={embedded ? t('peers.pairing.placeholder') : undefined}
                 aria-label={t(`${stepKey}.remoteCode`)}
                 aria-invalid={tooLong || pairError ? true : undefined}
                 aria-describedby={tooLong || pairError ? `${inputHint} ${inputError}` : inputHint}

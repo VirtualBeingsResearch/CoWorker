@@ -199,6 +199,12 @@ it('defers multi-hop delivery while the next hop is disabled and resumes on re-e
   expect(origin.listMessages(targetId, 'default')).toMatchObject([
     { text: 'deferred through disabled hop', status: 'sent' },
   ])
+  // Multi-hop forwarding verifies reachability of the hop actually contacted,
+  // without falsely marking an unreachable/uncontacted final target as online.
+  expect(origin.listPeers().find((peer) => peer.nodeId === hopId)?.health?.status).toBe('online')
+  expect(origin.listPeers().find((peer) => peer.nodeId === targetId)?.health?.status).toBe(
+    'unknown',
+  )
 })
 
 it('rejects unauthorized transit, invalid hop boundaries, and unknown origins', async () => {

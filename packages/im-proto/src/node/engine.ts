@@ -563,7 +563,12 @@ export class ImNode {
     return { status: 'ignored', event_id: frame.event_id }
   }
 
-  async flushOutbox(): Promise<{ sent: number; expired: number; remaining: number }> {
+  async flushOutbox(options?: {
+    immediate?: boolean
+    targetNodeId?: string
+  }): Promise<{ sent: number; expired: number; remaining: number }> {
+    const immediate = options?.immediate === true
+    const targetNodeId = options?.targetNodeId
     const records = await this.storage.entries<OutboxRecord>(OUTBOX_PREFIX)
     records.sort((left, right) => {
       const tierDifference =
@@ -575,7 +580,9 @@ export class ImNode {
     const now = this.now()
     for (const { key, value } of records) {
       if (value.state === 'acked') continue
-      if (value.next_retry_at !== undefined && value.next_retry_at > now) continue
+      if (targetNodeId !== undefined && !value.frame.target_node_ids.includes(targetNodeId))
+        continue
+      if (!immediate && value.next_retry_at !== undefined && value.next_retry_at > now) continue
       if (value.expires_at !== undefined && value.expires_at <= now) {
         await this.storage.delete(key)
         expired += 1

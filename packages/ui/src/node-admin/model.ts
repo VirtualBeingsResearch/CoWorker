@@ -78,10 +78,9 @@ export const PEER_DISPLAY_NAME_MAX = 160
 /** Mirrors the host validation: empty clears the note, non-empty is trimmed and length-capped. */
 export function peerDisplayName(value: string): { displayName: string | null; tooLong: boolean } {
   const trimmed = value.trim()
-  const encoder = new TextEncoder()
   return {
     displayName: trimmed || null,
-    tooLong: encoder.encode(trimmed).length > PEER_DISPLAY_NAME_MAX,
+    tooLong: trimmed.length > PEER_DISPLAY_NAME_MAX,
   }
 }
 

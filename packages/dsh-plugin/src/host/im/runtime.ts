@@ -574,6 +574,12 @@ export class HumanImRuntime {
     if (nextHopNodeId !== null && ids.some((id) => id !== local && !this.store.peer(id))) {
       throw new HumanImError('unknown_peer')
     }
+    if (
+      nextHopNodeId !== null &&
+      ids.some((id) => id !== local && this.store.peer(id)?.enabled === false)
+    ) {
+      throw new HumanImError('peer_disabled')
+    }
     if (!this.relay.setRoute(originNodeId, targetNodeId, nextHopNodeId))
       throw new HumanImError('relay_routes_full')
     await this.refreshIdentity(this.view!.endpoint)
@@ -640,8 +646,10 @@ export class HumanImRuntime {
     const dmCounts = new Map(this.store.dmOutboxCounts().map((entry) => [entry.nodeId, entry]))
     const roomCounts = await this.roomOutboxCounts()
     const relayCounts = this.relay.pendingCounts()
+    const known = new Set<string>()
     const byPeer: OutboxSummaryPeer[] = this.store.peers().map((peer) => {
       const nodeId = peer.identity.node_id
+      known.add(nodeId)
       const dm = dmCounts.get(nodeId)
       const roomPending = roomCounts.get(nodeId) ?? 0
       const relayQueued = relayCounts.get(nodeId) ?? 0
@@ -658,6 +666,21 @@ export class HumanImRuntime {
         ...(peer.lastError !== undefined ? { lastError: peer.lastError } : {}),
       }
     })
+    // Include failed outbound rows retained after unbinding without purge so
+    // `totals.dmFailed` matches what `outboxDropFailed()` clears.
+    for (const [nodeId, dm] of dmCounts) {
+      if (known.has(nodeId) || dm.queued + dm.failed === 0) continue
+      byPeer.push({
+        nodeId,
+        dmQueued: dm.queued,
+        dmFailed: dm.failed,
+        roomPending: roomCounts.get(nodeId) ?? 0,
+        relayQueued: relayCounts.get(nodeId) ?? 0,
+        ...(dm.nextAttemptAt !== undefined
+          ? { nextAttemptAt: new Date(dm.nextAttemptAt).toISOString() }
+          : {}),
+      })
+    }
     const totals = byPeer.reduce(
       (sum, entry) => ({
         dmQueued: sum.dmQueued + entry.dmQueued,
@@ -676,13 +699,16 @@ export class HumanImRuntime {
     if (peerNodeId !== undefined && !this.store.peer(peerNodeId))
       throw new HumanImError('unknown_peer')
     if (this.outboxFlushRun) throw new HumanImError('operation_pending')
-    const run = (async () => {
-      const now = this.now()
-      this.store.flushDueDm(now, peerNodeId)
-      this.relay.flushDue(now, peerNodeId)
-      this.retry()
-      await this.rooms.tick()
-    })()
+    const run = this.track(
+      (async () => {
+        const now = this.now()
+        this.flushDueForPeerOrHop(now, peerNodeId)
+        this.relay.flushDue(now, peerNodeId)
+        this.retry()
+        await this.rooms.flushPeerOutbox(peerNodeId)
+        if (peerNodeId === undefined) await this.rooms.tick()
+      })(),
+    )
     this.outboxFlushRun = run
     try {
       await run
@@ -690,6 +716,21 @@ export class HumanImRuntime {
       this.outboxFlushRun = undefined
     }
     return { triggered: true }
+  }
+
+  private flushDueForPeerOrHop(now: number, peerNodeId?: string): string[] {
+    if (peerNodeId === undefined) {
+      this.store.flushDueDm(now)
+      return []
+    }
+    const local = this.#identity.node_id
+    const routedTargets = this.relay
+      .routes()
+      .filter((route) => route.originNodeId === local && route.nextHopNodeId === peerNodeId)
+      .map((route) => route.targetNodeId)
+    const targets = [...new Set([peerNodeId, ...routedTargets])]
+    for (const target of targets) this.store.flushDueDm(now, target)
+    return targets
   }
 
   /** Drop failed outbound direct messages; sent and received history is preserved. */
@@ -816,8 +857,13 @@ export class HumanImRuntime {
     })
     if (!updated) throw new HumanImError('unknown_peer')
     if (reenabled) {
-      this.store.flushDueDm(this.now(), nodeId)
+      const now = this.now()
+      const targets = this.flushDueForPeerOrHop(now, nodeId)
+      this.relay.flushDue(now, nodeId)
       this.retry()
+      for (const target of targets) {
+        void this.track(this.rooms.flushPeerOutbox(target)).catch(() => undefined)
+      }
     }
     return this.peerViews().find((entry) => entry.nodeId === nodeId)!
   }
@@ -833,7 +879,15 @@ export class HumanImRuntime {
    * multi-hop routes, pending relay transit, and queued room frames. Room
    * membership history and room-scoped private chats follow room lifecycle.
    */
-  async removePeer(
+  removePeer(
+    nodeId: string,
+    options: { purgeDmHistory?: boolean } = {},
+  ): Promise<{ removed: true; removedRoutes: number; droppedRoomOutbox: number }> {
+    this.assertActive()
+    return this.track(this.unbindPeer(nodeId, options))
+  }
+
+  private async unbindPeer(
     nodeId: string,
     options: { purgeDmHistory?: boolean } = {},
   ): Promise<{ removed: true; removedRoutes: number; droppedRoomOutbox: number }> {
@@ -1131,6 +1185,7 @@ export class HumanImRuntime {
         if (!this.peersStillEnabled(nodeId)) return fail(401, res)
         try {
           const inserted = await this.roomDm.receive(nodeId, envelope.payload)
+          this.markHealth(nodeId, undefined)
           this.accept(res, inserted ? 'delivered' : 'duplicate')
         } catch (error) {
           if (error instanceof RoomError && error.code === 'upstream_unreachable')
@@ -1150,6 +1205,8 @@ export class HumanImRuntime {
         this.authenticated.set(recipient, envelope)
         const result = await this.rooms.node.receiveFrame(frame)
         if (result.status !== 'delivered' && result.status !== 'duplicate') return fail(422, res)
+        this.markHealth(nodeId, undefined)
+        if (frame.origin_node_id !== nodeId) this.markHealth(frame.origin_node_id, undefined)
         this.accept(res, result.status)
         return
       }
@@ -1180,6 +1237,8 @@ export class HumanImRuntime {
     // A disable or unbind that raced the async read/verify/decrypt must win.
     if (!this.peersStillEnabled(nodeId, message.peerNodeId)) return fail(401, res)
     const inserted = this.store.receive(message, eventId)
+    this.markHealth(nodeId, undefined)
+    if (message.peerNodeId !== nodeId) this.markHealth(message.peerNodeId, undefined)
     this.accept(res, inserted ? 'delivered' : 'duplicate')
   }
 
@@ -1230,6 +1289,7 @@ export class HumanImRuntime {
     const outcome = this.relay.enqueue(forwarded, previousHop, body, digest, now)
     if (outcome === 'full') return fail(429, res)
     if (outcome === 'conflict') return fail(409, res)
+    this.markHealth(previousHop, undefined)
     this.accept(res, 'forwarded')
   }
 
@@ -1290,7 +1350,7 @@ export class HumanImRuntime {
     const peer = this.store.peer(target)
     if (!peer) return 'failed'
     if (peer.enabled === false) return 'retry'
-    return this.transmitOrigin(target, body, multiHop, (code) => this.markHealth(target, code))
+    return this.transmitOrigin(target, body, multiHop)
   }
 
   private async transmit(
@@ -1317,7 +1377,6 @@ export class HumanImRuntime {
     target: string,
     body: Buffer,
     multiHop = true,
-    onError?: (code: PeerDeliveryErrorCode) => void,
   ): Promise<SendOutcome> {
     if (body.length > MAX_FRAME_BYTES) return 'failed'
     const targetPeer = this.store.peer(target)
@@ -1329,8 +1388,12 @@ export class HumanImRuntime {
     // A disabled route endpoint is not a permanent failure: defer until it is
     // re-enabled or the queued frame expires, and never forward silently.
     if (targetPeer.enabled === false || hopPeer.enabled === false) return 'retry'
-    const outcome = await this.transmit(hopPeer.endpoint, nextHop, body, undefined, onError)
-    if (outcome === 'sent') this.markHealth(target, undefined)
+    // Attribute transport success/failure to the hop actually contacted: when
+    // direct/relay, nextHop === target; when multi-hop, only nextHop was reached.
+    const outcome = await this.transmit(hopPeer.endpoint, nextHop, body, undefined, (code) =>
+      this.markHealth(nextHop, code),
+    )
+    if (outcome === 'sent') this.markHealth(nextHop, undefined)
     return outcome
   }
 
@@ -1370,9 +1433,9 @@ export class HumanImRuntime {
           return
         }
         const outcome = await this.transmit(peer.endpoint, nextHop, body, undefined, (code) =>
-          this.markHealth(entry.targetNodeId, code),
+          this.markHealth(nextHop, code),
         )
-        if (outcome === 'sent') this.markHealth(entry.targetNodeId, undefined)
+        if (outcome === 'sent') this.markHealth(nextHop, undefined)
         if (this.abort.signal.aborted) return
         if (outcome === 'retry') {
           const delay = Math.min(60_000, 1000 * 2 ** Math.min(entry.attempts, 6))
@@ -1397,12 +1460,7 @@ export class HumanImRuntime {
         this.store.finish(pending.sequence, 'failed')
         return 'failed'
       }
-      const outcome = await this.transmitOrigin(
-        pending.peerNodeId,
-        Buffer.from(pending.frame),
-        true,
-        (code) => this.markHealth(pending.peerNodeId, code),
-      )
+      const outcome = await this.transmitOrigin(pending.peerNodeId, Buffer.from(pending.frame))
       if (this.abort.signal.aborted) return 'queued'
       if (outcome === 'retry') {
         const delay = Math.min(60_000, 1000 * 2 ** Math.min(pending.attempts, 6))

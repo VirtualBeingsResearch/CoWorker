@@ -396,4 +396,88 @@ describe('multi-hop relay safeguards', () => {
     ).rejects.toThrow('Policy denied')
     expect(policyActions).toEqual(['frame.send'])
   })
+
+  it('drops only unacknowledged single-target outbox records for an unbound peer', async () => {
+    const events: Array<{ type: string; event_id?: string }> = []
+    const node = createNode('im_nodea0000001', roles[0], {
+      now: () => 100,
+      transport: { sendFrame: async () => undefined },
+      events: { publish: (event) => void events.push(event) },
+    })
+    const targetPeer = 'im_nodez0000001'
+    const otherPeer = 'im_nodey0000001'
+    const pendingTarget = await node.send({
+      target_node_ids: [targetPeer],
+      priority: 'control',
+      encrypted: encryptedFor([targetPeer]),
+    })
+    const ackedTarget = await node.send({
+      target_node_ids: [targetPeer],
+      priority: 'control',
+      encrypted: encryptedFor([targetPeer]),
+    })
+    await node.acknowledge(ackedTarget.frame.event_id, targetPeer)
+    const pendingOther = await node.send({
+      target_node_ids: [otherPeer],
+      priority: 'control',
+      encrypted: encryptedFor([otherPeer]),
+    })
+    const multiTarget = await node.send({
+      target_node_ids: [targetPeer, otherPeer],
+      priority: 'control',
+      encrypted: encryptedFor([targetPeer, otherPeer]),
+    })
+
+    await expect(node.dropOutboxForTarget(targetPeer)).resolves.toBe(1)
+    expect((await node.getOutbox()).map((record) => record.frame.event_id).sort()).toEqual(
+      [ackedTarget.frame.event_id, pendingOther.frame.event_id, multiTarget.frame.event_id].sort(),
+    )
+    expect(events).toContainEqual({
+      type: 'outbox.expired',
+      at: 100,
+      node_id: 'im_nodea0000001',
+      event_id: pendingTarget.frame.event_id,
+    })
+  })
+
+  it('flushes backed-off outbox records immediately when requested, optionally scoped to one target', async () => {
+    const now = 100
+    const sent: PeerRelayFrame[] = []
+    const node = createNode('im_nodea0000001', roles[0], {
+      now: () => now,
+      retryBaseMs: 10_000,
+      transport: { sendFrame: async (frame) => void sent.push(frame) },
+    })
+    const first = 'im_nodez0000001'
+    const second = 'im_nodey0000001'
+    await node.send({
+      target_node_ids: [first],
+      priority: 'control',
+      encrypted: encryptedFor([first]),
+    })
+    await node.send({
+      target_node_ids: [second],
+      priority: 'control',
+      encrypted: encryptedFor([second]),
+    })
+    sent.length = 0
+
+    // Before backoff elapses, a normal flush skips both records.
+    await expect(node.flushOutbox()).resolves.toMatchObject({ sent: 0, remaining: 2 })
+    expect(sent).toEqual([])
+
+    // An immediate scoped flush retries only the targeted peer right away.
+    await expect(node.flushOutbox({ immediate: true, targetNodeId: first })).resolves.toMatchObject(
+      { sent: 1, remaining: 2 },
+    )
+    expect(sent.map((frame) => frame.target_node_ids)).toEqual([[first]])
+
+    // An immediate global flush retries both peers right away.
+    sent.length = 0
+    await expect(node.flushOutbox({ immediate: true })).resolves.toMatchObject({
+      sent: 2,
+      remaining: 2,
+    })
+    expect(sent.map((frame) => frame.target_node_ids).sort()).toEqual([[second], [first]].sort())
+  })
 })

@@ -221,12 +221,22 @@ function fixtureScript(options: FixtureOptions = {}): string {
           return ok(clone(window.fixtureRoutes))
         case 'relay.status':
           record('relay.status', payload)
-          return ok({ url: null })
+          return peerOf(data.nodeId)?.transport?.relayInvalid
+            ? fail('unavailable')
+            : ok({ url: peerOf(data.nodeId)?.transport?.relayUrl ?? null })
         case 'relay.save':
           record('relay.save', payload)
+          if (peerOf(data.nodeId)?.transport) {
+            peerOf(data.nodeId).transport.relayUrl = data.url
+            delete peerOf(data.nodeId).transport.relayInvalid
+          }
           return ok({ url: data.url })
         case 'relay.remove':
           record('relay.remove', payload)
+          if (peerOf(data.nodeId)?.transport) {
+            peerOf(data.nodeId).transport.relayUrl = null
+            delete peerOf(data.nodeId).transport.relayInvalid
+          }
           return ok({ url: null })
         case 'updatePeer': {
           record('updatePeer', payload)
@@ -747,6 +757,42 @@ it.skipIf(!ready)(
       await dialog.waitFor({ state: 'hidden' })
       await poll(async () => (await payloadsOf(page, 'outbox.dropFailed')).length).toBe(1)
       expect(await payloadsOf(page, 'outbox.dropFailed')).toContainEqual({})
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'updates unbind impact for purge state and lets a corrupt relay credential be cleared directly',
+  async () => {
+    const peers = peersFixture()
+    peers[1]!['transport'] = { mode: 'relay', relayInvalid: true }
+    const { browser, page } = await openPanel(fixtureScript({ peers }))
+    try {
+      await openGovernance(page)
+      // Unbind impact lists relayQueued and only includes dmFailed when purge is checked.
+      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.unbind' }).click()
+      const dialog = page.getByRole('dialog', { name: 'peers.unbind.title' })
+      await dialog.waitFor()
+      await expectText(dialog, 'peers.unbind.relayQueued')
+      await expectText(dialog, 'peers.unbind.relayInvalid')
+      expect(await dialog.textContent()).not.toContain('peers.unbind.dmFailed')
+      const purge = dialog.getByRole('checkbox', { name: 'peers.unbind.purgeLabel' })
+      await purge.click()
+      await expectText(dialog, 'peers.unbind.dmFailed')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+
+      // Navigating to Relay for a peer with a corrupt credential exposes the notice and direct reset.
+      await peerRow(page, 'im_beta').getByRole('button', { name: 'peers.relay' }).click()
+      await poll(() => page.getByText('relay.invalidNotice', { exact: true }).count()).toBe(1)
+      const removeButton = page.getByRole('button', { name: 'relay.remove' })
+      await removeButton.waitFor()
+      await removeButton.click()
+      await poll(async () => (await payloadsOf(page, 'relay.remove')).length).toBe(1)
+      expect(await payloadsOf(page, 'relay.remove')).toContainEqual({ nodeId: 'im_beta' })
     } finally {
       await browser.close()
     }

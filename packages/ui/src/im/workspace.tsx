@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
   type ComponentType,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { Button } from '../primitives/index.js'
 import { MasterDetailLayout, MasterDetailPane } from '../patterns/MasterDetailLayout.js'
@@ -103,6 +104,8 @@ export interface GovernanceSettingsProps {
   onClose?: () => void
   /** Open the room/space creation pane. */
   onCreateRoom?: () => void
+  /** Focus target when another surface opens the settings page. */
+  titleRef?: RefObject<HTMLHeadingElement | null>
   t: Translate
   identity: ReactNode
   hosted: ReactNode
@@ -578,6 +581,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   const unavailablePrivateRef = useRef<HTMLDivElement>(null)
   const emptyTitle = useId()
   const secondarySurface = useRef<HTMLDivElement>(null)
+  const settingsTitleRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (
       !pane &&
@@ -648,10 +652,13 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     openConversation(key, true)
   }
   function openPeerChat(peer: HumanImPeer, actor: string) {
-    // A chat deleted locally is restored for every actor of the peer we reopen.
-    for (const entry of peer.actors) setHidden(dmKey(peer.nodeId, entry), undefined)
     const key = dmKey(peer.nodeId, actor)
-    focusSpaceForRow(rows.find((row) => row.key === key))
+    // Only restore the specific actor chat the user clicked; if it was hidden it
+    // is not yet in `rows`, so fall back to the personal space when needed.
+    setHidden(key, undefined)
+    const row = rows.find((entry) => entry.key === key)
+    if (row) focusSpaceForRow(row)
+    else if (currentSpace !== PERSONAL_SPACE_ID) setActiveSpace(PERSONAL_SPACE_ID)
     openConversation(key, true)
   }
   function handlePeerRemoved(nodeId: string, actors: readonly string[]) {
@@ -676,7 +683,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
       setSelection('')
       setMobileView('list')
     }
-    refreshAll()
+    directory.refresh()
   }
   async function enablePeer(peerNodeId: string) {
     const signal = scope.current?.signal
@@ -826,7 +833,9 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   }
   function openFromEmpty(next: SecondaryPane) {
     openSecondary(next)
-    requestAnimationFrame(() => secondarySurface.current?.focus())
+    requestAnimationFrame(() =>
+      (next === 'pairing' ? settingsTitleRef.current : secondarySurface.current)?.focus(),
+    )
   }
   function refreshAll() {
     reloadPeers()
@@ -940,451 +949,459 @@ export function ImWorkspace(props: ImWorkspaceProps) {
           return result
         })
   }
-  // The settings page is a full-height surface of its own: the conversation
-  // list would otherwise take the width the governance sections need.
-  if (pane === 'pairing') {
-    return (
-      <section className={roomClass('cwim cwi-shell cwi-settings')} aria-label={t('title')}>
-        <GovernanceSettings
-          nodeId={identity.nodeId}
-          actorId={identity.actorId}
-          endpoint={identity.endpoint}
-          pairingCode={identity.pairingCode}
-          capabilities={identity.capabilities}
-          section={governanceSection}
-          onSectionChange={setGovernanceSection}
-          onClose={() => {
-            setSecondary('chat')
-            setMobileView('list')
-          }}
-          onCreateRoom={() => openCreateRoom()}
-          t={t}
-          identity={
-            <ConnectedPeersPanel
-              api={api}
-              local={identity}
-              peers={peers}
-              t={t}
-              onChanged={reloadPeers}
-              onOpenChat={openPeerChat}
-              onOpenRelay={(nodeId) => {
-                setRelayNodeId(nodeId)
-                setGovernanceSection('relay')
-              }}
-              onPeerRemoved={handlePeerRemoved}
-              pairingOpen={pairingExpanded}
-              onPairingOpenChange={setPairingOpen}
-              pairing={
-                <Pairing
-                  embedded
-                  focusRequest={pairingFocus}
-                  local={identity}
-                  api={api}
-                  t={t}
-                  onOpenChat={(peer: HumanImPeer) => {
-                    const actor = peer.actors[0]
-                    if (actor) openPeerChat(peer, actor)
-                  }}
-                  onPaired={(peer: HumanImPeer) => {
-                    for (const actor of peer.actors) setHidden(dmKey(peer.nodeId, actor), undefined)
-                    snapshot.setData(
-                      (current) =>
-                        current && {
-                          ...current,
-                          peers: [
-                            ...current.peers.filter((entry) => entry.nodeId !== peer.nodeId),
-                            peer,
-                          ],
-                        },
-                    )
-                    const actor = peer.actors[0]
-                    if (actor) setSelection(dmKey(peer.nodeId, actor))
-                    // Keep the pairing instructions visible for the reciprocal exchange.
-                    setSecondary('pairing')
-                    reloadPeers()
-                  }}
-                />
-              }
-            />
-          }
-          hosted={<HostedRoomsPanel call={api.invoke} {...{ t, format }} />}
-          relay={
-            <>
-              <OutboxPanel api={api} peers={peers} t={t} onChanged={reloadPeers} />
-              <RelayPanel
-                api={api}
-                peers={peers}
-                t={t}
-                selectedNodeId={relayNodeId}
-                onSelectNodeId={setRelayNodeId}
-                onChanged={reloadPeers}
-              />
-              <PeerRoutes
+  // Keep MasterDetailLayout (and any room with an in-flight send) mounted while
+  // the full-height settings surface is shown, hiding the split cleanly.
+  const settingsOpen = pane === 'pairing'
+  return (
+    <>
+      {settingsOpen && (
+        <section className={roomClass('cwim cwi-shell cwi-settings')} aria-label={t('title')}>
+          <GovernanceSettings
+            nodeId={identity.nodeId}
+            actorId={identity.actorId}
+            endpoint={identity.endpoint}
+            pairingCode={identity.pairingCode}
+            capabilities={identity.capabilities}
+            section={governanceSection}
+            onSectionChange={setGovernanceSection}
+            onClose={() => {
+              setSecondary('chat')
+              setMobileView('list')
+            }}
+            onCreateRoom={() => openCreateRoom()}
+            titleRef={settingsTitleRef}
+            t={t}
+            identity={
+              <ConnectedPeersPanel
                 api={api}
                 local={identity}
                 peers={peers}
                 t={t}
                 onChanged={reloadPeers}
-                onNavigateToPairing={() => {
-                  setGovernanceSection('identity')
-                  setPairingOpen(true)
-                  setPairingFocus((version) => version + 1)
+                onOpenChat={openPeerChat}
+                onOpenRelay={(nodeId) => {
+                  setRelayNodeId(nodeId)
+                  setGovernanceSection('relay')
                 }}
+                onPeerRemoved={handlePeerRemoved}
+                pairingOpen={pairingExpanded}
+                onPairingOpenChange={setPairingOpen}
+                pairing={
+                  <Pairing
+                    embedded
+                    focusRequest={pairingFocus}
+                    local={identity}
+                    api={api}
+                    t={t}
+                    onOpenChat={(peer: HumanImPeer) => {
+                      const actor = peer.actors[0]
+                      if (actor) openPeerChat(peer, actor)
+                    }}
+                    onPaired={(peer: HumanImPeer) => {
+                      for (const actor of peer.actors)
+                        setHidden(dmKey(peer.nodeId, actor), undefined)
+                      snapshot.setData(
+                        (current) =>
+                          current && {
+                            ...current,
+                            peers: [
+                              ...current.peers.filter((entry) => entry.nodeId !== peer.nodeId),
+                              peer,
+                            ],
+                          },
+                      )
+                      const actor = peer.actors[0]
+                      if (actor) setSelection(dmKey(peer.nodeId, actor))
+                      // Keep the pairing instructions visible for the reciprocal exchange.
+                      setSecondary('pairing')
+                      reloadPeers()
+                    }}
+                  />
+                }
               />
+            }
+            hosted={<HostedRoomsPanel call={api.invoke} {...{ t, format }} />}
+            relay={
+              <>
+                <OutboxPanel api={api} peers={peers} t={t} onChanged={reloadPeers} />
+                <RelayPanel
+                  api={api}
+                  peers={peers}
+                  t={t}
+                  selectedNodeId={relayNodeId}
+                  onSelectNodeId={setRelayNodeId}
+                  onChanged={reloadPeers}
+                />
+                <PeerRoutes
+                  api={api}
+                  local={identity}
+                  peers={peers}
+                  t={t}
+                  onChanged={reloadPeers}
+                  onNavigateToPairing={() => {
+                    setGovernanceSection('identity')
+                    setPairingOpen(true)
+                    setPairingFocus((version) => version + 1)
+                  }}
+                />
+              </>
+            }
+            security={
+              <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
+            }
+          />
+        </section>
+      )}
+      <MasterDetailLayout
+        as="section"
+        hidden={settingsOpen}
+        className={roomClass('cwim cwi-shell')}
+        data-mobile-view={mobileView}
+        data-info-open={infoRoom ? '' : undefined}
+        data-audit-open={pane === 'inbox' ? '' : undefined}
+        data-audit-selected={pane === 'inbox' && auditTicket ? '' : undefined}
+        aria-label={t('title')}
+      >
+        <ConversationList
+          {...{
+            rows,
+            pane,
+            query,
+            setQuery,
+            inboxCount,
+            onboarding,
+            locale,
+            t,
+            searchRef,
+          }}
+          activeSpace={currentSpace}
+          onSelectSpace={setActiveSpace}
+          localNodeId={identity.nodeId}
+          selected={selectedKey}
+          openSpace={openSpace}
+          select={(key, targetSpace) => {
+            const row = rows.find((entry) => entry.key === key)
+            if (targetSpace !== undefined) setActiveSpace(targetSpace)
+            if (row?.kind === 'room-dm') openPrivateChat(row.scope)
+            else if (row && isRoomConversation(row)) actions.room(row, 'open')
+            else openConversation(key, true, targetSpace)
+          }}
+          actions={actions}
+          setPane={openSecondary}
+          onCreateRoom={openCreateRoom}
+          refreshing={snapshot.busy}
+          loading={directory.loading && !rows.length}
+          notices={
+            <>
+              {snapshot.error && (
+                <p className={roomClass('cwim-error')} role="status">
+                  {t('refreshFailed', { reason: t(`error.${snapshot.error}`) })}
+                </p>
+              )}
+              {directory.failed && (
+                <p className={roomClass('cwim-error')} role="status">
+                  {t('rooms.err.unreachable')}
+                </p>
+              )}
+              {roomDmPreview.error && (
+                <p className={roomClass('cwim-muted')} role="status">
+                  {t('rooms.dm.loadFailed')}
+                </p>
+              )}
+              {preview.error && (
+                <p className={roomClass('cwim-muted')} role="status">
+                  {t('conversations.previewFailed')}
+                </p>
+              )}
             </>
           }
-          security={
-            <IdentityBackupPanel api={api} t={t} restore={false} onRestored={reloadPeers} />
-          }
+          onRefresh={refreshAll}
         />
-      </section>
-    )
-  }
-  return (
-    <MasterDetailLayout
-      as="section"
-      className={roomClass('cwim cwi-shell')}
-      data-mobile-view={mobileView}
-      data-info-open={infoRoom ? '' : undefined}
-      data-audit-open={pane === 'inbox' ? '' : undefined}
-      data-audit-selected={pane === 'inbox' && auditTicket ? '' : undefined}
-      aria-label={t('title')}
-    >
-      <ConversationList
-        {...{
-          rows,
-          pane,
-          query,
-          setQuery,
-          inboxCount,
-          onboarding,
-          locale,
-          t,
-          searchRef,
-        }}
-        activeSpace={currentSpace}
-        onSelectSpace={setActiveSpace}
-        localNodeId={identity.nodeId}
-        selected={selectedKey}
-        openSpace={openSpace}
-        select={(key, targetSpace) => {
-          const row = rows.find((entry) => entry.key === key)
-          if (targetSpace !== undefined) setActiveSpace(targetSpace)
-          if (row?.kind === 'room-dm') openPrivateChat(row.scope)
-          else if (row && isRoomConversation(row)) actions.room(row, 'open')
-          else openConversation(key, true, targetSpace)
-        }}
-        actions={actions}
-        setPane={openSecondary}
-        onCreateRoom={openCreateRoom}
-        refreshing={snapshot.busy}
-        loading={directory.loading && !rows.length}
-        notices={
-          <>
-            {snapshot.error && (
-              <p className={roomClass('cwim-error')} role="status">
-                {t('refreshFailed', { reason: t(`error.${snapshot.error}`) })}
-              </p>
-            )}
-            {directory.failed && (
-              <p className={roomClass('cwim-error')} role="status">
-                {t('rooms.err.unreachable')}
-              </p>
-            )}
-            {roomDmPreview.error && (
-              <p className={roomClass('cwim-muted')} role="status">
-                {t('rooms.dm.loadFailed')}
-              </p>
-            )}
-            {preview.error && (
-              <p className={roomClass('cwim-muted')} role="status">
-                {t('conversations.previewFailed')}
-              </p>
-            )}
-          </>
-        }
-        onRefresh={refreshAll}
-      />
-      <MasterDetailPane className={roomClass('cwi-main')} data-cw-im-detail="">
-        <div className={roomClass('cwi-mobile-bar')}>
-          <Button
-            ref={backRef}
-            variant="ghost"
-            size="sm"
-            className={roomClass('cwi-back')}
+        <MasterDetailPane className={roomClass('cwi-main')} data-cw-im-detail="">
+          <div className={roomClass('cwi-mobile-bar')}>
+            <Button
+              ref={backRef}
+              variant="ghost"
+              size="sm"
+              className={roomClass('cwi-back')}
 
-            onClick={() => {
-              returningToList.current = true
-              setMobileView('list')
-            }}
-          >
-            <span aria-hidden="true">← </span>
-            {t('conversations.back')}
-          </Button>
-        </div>
-        <div className={roomClass('cwi-main-scroll')} hidden={Boolean(pane)}>
-          {selected && !isRoomConversation(selected) ? (
-            <section className={roomClass('cwi-direct')} aria-label={selected.title}>
-              <header className={roomClass('cwi-chat-header cwi-direct-header')}>
-                <div className={roomClass('cwi-chat-heading')}>
-                  <ConversationAvatar
-                    kind={selected.kind}
-                    title={selected.title}
-                    id={selected.key}
-                    size={36}
-                  />
-                  <div className={roomClass('cwi-chat-identity')}>
-                    <h2 ref={directHeadingRef} tabIndex={-1}>
-                      <bdi>{selected.title}</bdi>
-                    </h2>
-                    <p className={roomClass('cwim-muted')}>
-                      {t(selected.kind === 'room-dm' ? 'rooms.dm.detail' : 'conversations.direct')}
-                      {(selected.kind === 'room-dm' || selected.subtitle !== selected.title) && (
-                        <>
-                          {' '}
-                          ·{' '}
-                          {selected.kind === 'room-dm' ? (
-                            <button
-                              type="button"
-                              className={roomClass('cwi-action cwi-room-dm-source')}
-                              aria-label={t('rooms.dm.back', { room: selected.subtitle })}
-                              onClick={() => {
-                                const key = roomKey(keyOf(selected.room))
-                                openConversation(key)
-                                setRoomShortcut({ key, pane: 'private' })
-                              }}
-                            >
+              onClick={() => {
+                returningToList.current = true
+                setMobileView('list')
+              }}
+            >
+              <span aria-hidden="true">← </span>
+              {t('conversations.back')}
+            </Button>
+          </div>
+          <div className={roomClass('cwi-main-scroll')} hidden={Boolean(pane)}>
+            {selected && !isRoomConversation(selected) ? (
+              <section className={roomClass('cwi-direct')} aria-label={selected.title}>
+                <header className={roomClass('cwi-chat-header cwi-direct-header')}>
+                  <div className={roomClass('cwi-chat-heading')}>
+                    <ConversationAvatar
+                      kind={selected.kind}
+                      title={selected.title}
+                      id={selected.key}
+                      size={36}
+                    />
+                    <div className={roomClass('cwi-chat-identity')}>
+                      <h2 ref={directHeadingRef} tabIndex={-1}>
+                        <bdi>{selected.title}</bdi>
+                      </h2>
+                      <p className={roomClass('cwim-muted')}>
+                        {t(
+                          selected.kind === 'room-dm' ? 'rooms.dm.detail' : 'conversations.direct',
+                        )}
+                        {(selected.kind === 'room-dm' || selected.subtitle !== selected.title) && (
+                          <>
+                            {' '}
+                            ·{' '}
+                            {selected.kind === 'room-dm' ? (
+                              <button
+                                type="button"
+                                className={roomClass('cwi-action cwi-room-dm-source')}
+                                aria-label={t('rooms.dm.back', { room: selected.subtitle })}
+                                onClick={() => {
+                                  const key = roomKey(keyOf(selected.room))
+                                  openConversation(key)
+                                  setRoomShortcut({ key, pane: 'private' })
+                                }}
+                              >
+                                <bdi>{selected.subtitle}</bdi>
+                              </button>
+                            ) : (
                               <bdi>{selected.subtitle}</bdi>
-                            </button>
-                          ) : (
-                            <bdi>{selected.subtitle}</bdi>
-                          )}
-                        </>
-                      )}
-                    </p>
+                            )}
+                          </>
+                        )}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              </header>
-              <Fragment key={selected.key}>
-                {renderConversationSource({
-                  nodeId:
-                    selected.kind === 'room-dm' ? selected.scope.peerNodeId : selected.peer.nodeId,
-                  actor: selected.kind === 'room-dm' ? selected.scope.actorId : selected.actor,
-                  authorName: selected.kind === 'room-dm' ? selected.title : undefined,
-                  privateScope: selected.kind === 'room-dm' ? selected.scope : undefined,
-                  ...(selected.kind === 'direct' && selectedPeer?.enabled === false
-                    ? {
-                        peerDisabled: true,
-                        onEnablePeer: () => enablePeer(selected.peer.nodeId),
-                      }
-                    : {}),
-                  draft: drafts.get(selected.key) ?? emptyComposerDocument(),
-                  setDraft: updateDirectDraft,
-                  sending: sendState?.sending ?? false,
-                  sendError: sendState?.error,
-                  readVisible: !pane,
-                  onRead: (id: string) => readMessage(selected.key, id),
-                  onReceived: receiveDms,
-                  send: (text: string) =>
-                    send(text, selected.kind === 'room-dm' ? selected.scope : undefined),
-                  refresh,
-                  t,
-                  locale,
-                })}
-              </Fragment>
-            </section>
-          ) : (
-            !selected &&
-            (directory.loading || privateChatUnavailable || selection ? (
-              <div
-                className={roomClass('cwi-placeholder cwim-muted')}
-                role="status"
-                ref={privateChatUnavailable ? unavailablePrivateRef : undefined}
-                tabIndex={privateChatUnavailable ? -1 : undefined}
-              >
-                {t(
-                  directory.loading
-                    ? 'loading'
-                    : privateChatUnavailable
-                      ? 'rooms.dm.notAllowed'
-                      : 'conversations.emptySelection',
-                )}
-              </div>
-            ) : (
-              <section
-                className={roomClass('cwi-placeholder cwi-empty-state')}
-                aria-labelledby={emptyTitle}
-              >
-                <svg
-                  className={roomClass('cwi-empty-mark')}
-                  viewBox="0 0 48 48"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M24 6.5a16.5 16.5 0 0 0-9.1 30.3l-1.2 5.1 7.6-2.5c.9.2 1.8.3 2.7.3A16.6 16.6 0 1 0 24 6.5Z"
-                    stroke="currentColor"
-                    strokeWidth="2.4"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M17.5 23.5h.1m6.3 0h.1m6.3 0h.1"
-                    stroke="currentColor"
-                    strokeWidth="3.2"
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <h2 id={emptyTitle}>{t('conversations.select')}</h2>
-                <nav
-                  className={roomClass('cwi-empty-actions')}
-                  aria-label={t('conversations.tools')}
-                >
-                  <Button variant="primary" onClick={() => openFromEmpty('create')}>
-                    {t('rooms.create')}
-                  </Button>
-                  <Button variant="ghost" onClick={() => openFromEmpty('pairing')}>
-                    {t('nav.pairing')}
-                  </Button>
-                </nav>
+                </header>
+                <Fragment key={selected.key}>
+                  {renderConversationSource({
+                    nodeId:
+                      selected.kind === 'room-dm'
+                        ? selected.scope.peerNodeId
+                        : selected.peer.nodeId,
+                    actor: selected.kind === 'room-dm' ? selected.scope.actorId : selected.actor,
+                    authorName: selected.kind === 'room-dm' ? selected.title : undefined,
+                    privateScope: selected.kind === 'room-dm' ? selected.scope : undefined,
+                    ...(selected.kind === 'direct' && selectedPeer?.enabled === false
+                      ? {
+                          peerDisabled: true,
+                          onEnablePeer: () => enablePeer(selected.peer.nodeId),
+                        }
+                      : {}),
+                    draft: drafts.get(selected.key) ?? emptyComposerDocument(),
+                    setDraft: updateDirectDraft,
+                    sending: sendState?.sending ?? false,
+                    sendError: sendState?.error,
+                    readVisible: !pane,
+                    onRead: (id: string) => readMessage(selected.key, id),
+                    onReceived: receiveDms,
+                    send: (text: string) =>
+                      send(text, selected.kind === 'room-dm' ? selected.scope : undefined),
+                    refresh,
+                    t,
+                    locale,
+                  })}
+                </Fragment>
               </section>
-            ))
-          )}
-          {renderedRooms.map(
-            (row) =>
-              isRoomConversation(row) && (
-                <div
-                  className={roomClass(
-                    row.kind === 'group' || row.kind === 'channel' ? 'cwr cwr-chat-frame' : 'cwr',
-                  )}
-                  key={row.key}
-                  ref={keyOf(row.room) === exposedRoom ? roomNoticeSurface : undefined}
-                  data-cwim-room-focus={row.kind === 'space' ? '' : undefined}
-                  tabIndex={row.kind === 'space' ? -1 : undefined}
-                  aria-label={row.kind === 'space' ? row.title : undefined}
-                  hidden={row.key !== selectedKey}
-                >
-                  {(() => {
-                    const entry = inboxProjection.spaceNotices.get(keyOf(row.room))
-                    return (
-                      entry && (
-                        <SpaceAccessBanner
-                          key={entry.event.id}
-                          entry={entry}
-                          acknowledge={acknowledgeInbox}
-                          t={roomProps.t}
-                        />
-                      )
-                    )
-                  })()}
-                  <RoomDetail
-                    {...roomProps}
-                    newRoomId={newRoomId}
-                    room={row.room}
-                    shortcut={roomShortcut?.key === row.key ? roomShortcut : undefined}
-                    onShortcutHandled={clearRoomShortcut}
-                    rooms={rooms}
-                    open={openRoom}
-                    alias={aliases[keyOf(row.room)] ?? ''}
-                    setAlias={(value) => setAlias(keyOf(row.room), value)}
-                    infoOpen={infoOpen}
-                    onToggleInfo={toggleInfo}
-                    reload={directory.refresh}
-                    format={format}
-                    drafts={drafts}
-                    setDraft={updateDraft}
-                    trackSend={(sending) => trackRoomSend(row.key, sending)}
-                    readVisible={!pane && row.key === selectedKey}
-                    onRead={(id) => readMessage(row.key, id)}
-                    openDirect={({ nodeId, actor }) => {
-                      const key = dmKey(nodeId, actor)
-                      focusSpaceForRow(rows.find((entry) => entry.key === key))
-                      openConversation(key, true)
-                    }}
-                    privateChats={roomDms.threads.get(keyOf(row.room)) ?? []}
-                    privateChatsBusy={roomDmPreview.busy}
-                    privateChatsFailed={Boolean(roomDmPreview.error)}
-                    hasUnreadPrivateChat={hasUnreadPrivateChat}
-                    openRoomDm={openPrivateChat}
-                  />
-                </div>
-              ),
-          )}
-        </div>
-        {pane && (
-          <div
-            className={roomClass('cwi-main-scroll')}
-            key={pane}
-            ref={secondarySurface}
-            tabIndex={-1}
-          >
-            {pane === 'inbox' ? (
-              <Inbox
-                entries={inboxProjection.entries}
-                activeInvites={inboxProjection.activeInvites}
-                acknowledge={acknowledgeInbox}
-                {...{ t, format, locale, setAlias }}
-                call={api.invoke}
-                reload={directory.refresh}
-                open={openRoom}
-                migrate={(key) => {
-                  openRoom(key)
-                  setRoomShortcut({ key: roomKey(key), pane: 'manage' })
-                }}
-                aliasOf={(room) => aliases[`${room.host_node_id}/${room.room_id}`] ?? ''}
-                selected={auditTicket}
-                onSelect={setAuditTicket}
-                localNodeId={identity.nodeId}
-              />
             ) : (
-              <div className={roomClass('cwr cwr-stack')}>
-                <CreateRoom
-                  key={createIntent.version}
-                  {...roomProps}
-                  newRoomId={newRoomId}
-                  initialKind={createIntent.preset?.kind}
-                  parentSpace={createIntent.preset?.parentSpace}
-                  open={openRoom}
-                  reload={directory.refresh}
-                  done={() => setSecondary('chat')}
-                />
-              </div>
+              !selected &&
+              (directory.loading || privateChatUnavailable || selection ? (
+                <div
+                  className={roomClass('cwi-placeholder cwim-muted')}
+                  role="status"
+                  ref={privateChatUnavailable ? unavailablePrivateRef : undefined}
+                  tabIndex={privateChatUnavailable ? -1 : undefined}
+                >
+                  {t(
+                    directory.loading
+                      ? 'loading'
+                      : privateChatUnavailable
+                        ? 'rooms.dm.notAllowed'
+                        : 'conversations.emptySelection',
+                  )}
+                </div>
+              ) : (
+                <section
+                  className={roomClass('cwi-placeholder cwi-empty-state')}
+                  aria-labelledby={emptyTitle}
+                >
+                  <svg
+                    className={roomClass('cwi-empty-mark')}
+                    viewBox="0 0 48 48"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M24 6.5a16.5 16.5 0 0 0-9.1 30.3l-1.2 5.1 7.6-2.5c.9.2 1.8.3 2.7.3A16.6 16.6 0 1 0 24 6.5Z"
+                      stroke="currentColor"
+                      strokeWidth="2.4"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M17.5 23.5h.1m6.3 0h.1m6.3 0h.1"
+                      stroke="currentColor"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <h2 id={emptyTitle}>{t('conversations.select')}</h2>
+                  <nav
+                    className={roomClass('cwi-empty-actions')}
+                    aria-label={t('conversations.tools')}
+                  >
+                    <Button variant="primary" onClick={() => openFromEmpty('create')}>
+                      {t('rooms.create')}
+                    </Button>
+                    <Button variant="ghost" onClick={() => openFromEmpty('pairing')}>
+                      {t('nav.pairing')}
+                    </Button>
+                  </nav>
+                </section>
+              ))
+            )}
+            {renderedRooms.map(
+              (row) =>
+                isRoomConversation(row) && (
+                  <div
+                    className={roomClass(
+                      row.kind === 'group' || row.kind === 'channel' ? 'cwr cwr-chat-frame' : 'cwr',
+                    )}
+                    key={row.key}
+                    ref={keyOf(row.room) === exposedRoom ? roomNoticeSurface : undefined}
+                    data-cwim-room-focus={row.kind === 'space' ? '' : undefined}
+                    tabIndex={row.kind === 'space' ? -1 : undefined}
+                    aria-label={row.kind === 'space' ? row.title : undefined}
+                    hidden={row.key !== selectedKey}
+                  >
+                    {(() => {
+                      const entry = inboxProjection.spaceNotices.get(keyOf(row.room))
+                      return (
+                        entry && (
+                          <SpaceAccessBanner
+                            key={entry.event.id}
+                            entry={entry}
+                            acknowledge={acknowledgeInbox}
+                            t={roomProps.t}
+                          />
+                        )
+                      )
+                    })()}
+                    <RoomDetail
+                      {...roomProps}
+                      newRoomId={newRoomId}
+                      room={row.room}
+                      shortcut={roomShortcut?.key === row.key ? roomShortcut : undefined}
+                      onShortcutHandled={clearRoomShortcut}
+                      rooms={rooms}
+                      open={openRoom}
+                      alias={aliases[keyOf(row.room)] ?? ''}
+                      setAlias={(value) => setAlias(keyOf(row.room), value)}
+                      infoOpen={infoOpen}
+                      onToggleInfo={toggleInfo}
+                      reload={directory.refresh}
+                      format={format}
+                      drafts={drafts}
+                      setDraft={updateDraft}
+                      trackSend={(sending) => trackRoomSend(row.key, sending)}
+                      readVisible={!pane && row.key === selectedKey}
+                      onRead={(id) => readMessage(row.key, id)}
+                      openDirect={({ nodeId, actor }) => {
+                        const key = dmKey(nodeId, actor)
+                        focusSpaceForRow(rows.find((entry) => entry.key === key))
+                        openConversation(key, true)
+                      }}
+                      privateChats={roomDms.threads.get(keyOf(row.room)) ?? []}
+                      privateChatsBusy={roomDmPreview.busy}
+                      privateChatsFailed={Boolean(roomDmPreview.error)}
+                      hasUnreadPrivateChat={hasUnreadPrivateChat}
+                      openRoomDm={openPrivateChat}
+                    />
+                  </div>
+                ),
             )}
           </div>
+          {pane && pane !== 'pairing' && (
+            <div
+              className={roomClass('cwi-main-scroll')}
+              key={pane}
+              ref={secondarySurface}
+              tabIndex={-1}
+            >
+              {pane === 'inbox' ? (
+                <Inbox
+                  entries={inboxProjection.entries}
+                  activeInvites={inboxProjection.activeInvites}
+                  acknowledge={acknowledgeInbox}
+                  {...{ t, format, locale, setAlias }}
+                  call={api.invoke}
+                  reload={directory.refresh}
+                  open={openRoom}
+                  migrate={(key) => {
+                    openRoom(key)
+                    setRoomShortcut({ key: roomKey(key), pane: 'manage' })
+                  }}
+                  aliasOf={(room) => aliases[`${room.host_node_id}/${room.room_id}`] ?? ''}
+                  selected={auditTicket}
+                  onSelect={setAuditTicket}
+                  localNodeId={identity.nodeId}
+                />
+              ) : (
+                <div className={roomClass('cwr cwr-stack')}>
+                  <CreateRoom
+                    key={createIntent.version}
+                    {...roomProps}
+                    newRoomId={newRoomId}
+                    initialKind={createIntent.preset?.kind}
+                    parentSpace={createIntent.preset?.parentSpace}
+                    open={openRoom}
+                    reload={directory.refresh}
+                    done={() => setSecondary('chat')}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </MasterDetailPane>
+        {pane === 'inbox' && (
+          <MasterDetailPane as="aside" className={roomClass('cwi-audit-pane')}>
+            <InboxAudit
+              selection={auditTicket}
+              t={t}
+              format={format}
+              onClose={() => setAuditTicket(undefined)}
+            />
+          </MasterDetailPane>
         )}
-      </MasterDetailPane>
-      {pane === 'inbox' && (
-        <MasterDetailPane as="aside" className={roomClass('cwi-audit-pane')}>
-          <InboxAudit
-            selection={auditTicket}
-            t={t}
-            format={format}
-            onClose={() => setAuditTicket(undefined)}
-          />
-        </MasterDetailPane>
-      )}
-      {infoRoom && (
-        <MasterDetailPane
-          as="aside"
-          className={roomClass('cwi-info-pane')}
-          aria-label={t('rooms.info.title')}
-        >
-          <RoomInfoPanel
-            room={infoRoom}
-            t={t}
-            action={infoAction}
-            alias={aliases[keyOf(infoRoom)] ?? ''}
-            setAlias={(value) => setAlias(keyOf(infoRoom), value)}
-            peers={peers}
-            rooms={rooms}
-            localActor={identity}
-            ownId={`${identity.actorId}@${identity.nodeId}`}
-            onClose={() => setInfoOpen(false)}
-            onInvite={() => setRoomShortcut({ key: roomKey(keyOf(infoRoom)), pane: 'invite' })}
-            onMembers={() => setRoomShortcut({ key: roomKey(keyOf(infoRoom)), pane: 'members' })}
-          />
-        </MasterDetailPane>
-      )}
-    </MasterDetailLayout>
+        {infoRoom && (
+          <MasterDetailPane
+            as="aside"
+            className={roomClass('cwi-info-pane')}
+            aria-label={t('rooms.info.title')}
+          >
+            <RoomInfoPanel
+              room={infoRoom}
+              t={t}
+              action={infoAction}
+              alias={aliases[keyOf(infoRoom)] ?? ''}
+              setAlias={(value) => setAlias(keyOf(infoRoom), value)}
+              peers={peers}
+              rooms={rooms}
+              localActor={identity}
+              ownId={`${identity.actorId}@${identity.nodeId}`}
+              onClose={() => setInfoOpen(false)}
+              onInvite={() => setRoomShortcut({ key: roomKey(keyOf(infoRoom)), pane: 'invite' })}
+              onMembers={() => setRoomShortcut({ key: roomKey(keyOf(infoRoom)), pane: 'members' })}
+            />
+          </MasterDetailPane>
+        )}
+      </MasterDetailLayout>
+    </>
   )
 }
 

@@ -279,7 +279,7 @@ describe('Coworker IM owner peer administration', () => {
       expect(removed).toMatchObject({
         removed: true,
         removedRoutes: 0,
-        removedRelay: true,
+        removedRelay: false,
         droppedRoomOutbox: 0,
       })
       expect(okValue<unknown[]>(await plugin.call('listPeers', {}))).toEqual([])

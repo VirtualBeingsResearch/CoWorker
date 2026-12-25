@@ -459,6 +459,15 @@ export class HumanRooms {
     return this.maintenance
   }
 
+  /** Force an immediate retry of queued room frames, bypassing backoff for one peer or all peers. */
+  async flushPeerOutbox(peerNodeId?: string): Promise<void> {
+    if (this.closed) return
+    await this.node.flushOutbox({
+      immediate: true,
+      ...(peerNodeId !== undefined ? { targetNodeId: peerNodeId } : {}),
+    })
+  }
+
   private async syncRemoteRoom() {
     const now = this.now()
     if (this.nextRoomSync > now) return

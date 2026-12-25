@@ -76,24 +76,34 @@ export function apply(ctx: PluginContext): void {
    * in DSH storage. One unreadable credential record degrades its own row and
    * never fails the whole list.
    */
+  const enrichPeer = async (peer: Awaited<ReturnType<HumanImRuntime['describePeers']>>[number]) => {
+    const multiHop = peer.transport?.mode === 'multi_hop'
+    try {
+      const { url } = await relay.status(peer.nodeId)
+      return {
+        ...peer,
+        transport: {
+          ...peer.transport,
+          mode: multiHop ? ('multi_hop' as const) : url ? ('relay' as const) : ('direct' as const),
+          relayUrl: url,
+        },
+      }
+    } catch {
+      return {
+        ...peer,
+        transport: {
+          ...peer.transport,
+          // A corrupt relay grant fails closed (never falls back to direct), so
+          // keep multi-hop when routed or report relay mode with relayInvalid.
+          mode: multiHop ? ('multi_hop' as const) : ('relay' as const),
+          relayInvalid: true,
+        },
+      }
+    }
+  }
   const describePeers = async () => {
     const peers = await (await open()).describePeers()
-    return Promise.all(
-      peers.map(async (peer) => {
-        try {
-          const { url } = await relay.status(peer.nodeId)
-          return {
-            ...peer,
-            transport: {
-              ...peer.transport,
-              ...(url ? { mode: 'relay' as const, relayUrl: url } : { relayUrl: null }),
-            },
-          }
-        } catch {
-          return { ...peer, transport: { ...peer.transport, relayInvalid: true } }
-        }
-      }),
-    )
+    return Promise.all(peers.map(enrichPeer))
   }
   const rpc = createImRpc(
     open,
@@ -118,13 +128,14 @@ export function apply(ctx: PluginContext): void {
             throw new ExtensionRpcError('invalid_endpoint')
           if (displayName === undefined && enabled === undefined && endpoint === undefined)
             throw new ExtensionRpcError('invalid_request')
-          return await (
+          const updated = await (
             await open()
           ).updatePeer(nodeId, {
             ...(displayName !== undefined ? { displayName } : {}),
             ...(enabled !== undefined ? { enabled } : {}),
             ...(endpoint !== undefined ? { endpoint } : {}),
           })
+          return await enrichPeer(updated)
         }
         if (method === 'removePeer') {
           const { nodeId, purgeDmHistory } = fields
@@ -139,10 +150,9 @@ export function apply(ctx: PluginContext): void {
           })
           let removedRelay = false
           try {
-            await relay.remove(nodeId)
-            removedRelay = true
+            removedRelay = await relay.removeIfPresent(nodeId)
           } catch {
-            // The peer is already unbound; a missing credential record must not fail the removal.
+            // The peer is already unbound; a credential read/delete failure must not fail the removal.
           }
           return { ...result, removedRelay }
         }

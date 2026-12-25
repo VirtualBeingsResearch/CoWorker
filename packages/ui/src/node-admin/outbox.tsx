@@ -66,6 +66,20 @@ export function OutboxPanel({
   const [operation, setOperation] = useState<string>()
   const [error, setError] = useState<ErrorCode>()
   const [confirmDrop, setConfirmDrop] = useState(false)
+  const peersSignature = peers
+    .map((peer) =>
+      [
+        peer.nodeId,
+        peer.name,
+        peer.enabled === false ? '0' : '1',
+        peer.health?.lastError ?? '',
+        peer.outbox?.dmQueued ?? 0,
+        peer.outbox?.dmFailed ?? 0,
+        peer.outbox?.roomPending ?? 0,
+        peer.outbox?.relayQueued ?? 0,
+      ].join(':'),
+    )
+    .join('|')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -84,7 +98,7 @@ export function OutboxPanel({
         setLoading(false)
       })
     return () => controller.abort()
-  }, [api, revision])
+  }, [api, revision, peersSignature])
 
   async function flush(nodeId?: string) {
     const signal = scope.current?.signal
@@ -126,6 +140,10 @@ export function OutboxPanel({
   const totals = summary?.totals
   const queued = totals?.dmQueued ?? 0
   const failedSends = totals?.dmFailed ?? 0
+  const roomPending = totals?.roomPending ?? 0
+  const relayQueued = totals?.relayQueued ?? 0
+  const retryableTotal = queued + roomPending + relayQueued
+  const initialLoading = loading && !summary
   const metrics: { key: string; label: string; value: number; tone?: 'warning' | 'danger' }[] = [
     {
       key: 'dmQueued',
@@ -139,15 +157,15 @@ export function OutboxPanel({
       value: failedSends,
       tone: failedSends > 0 ? 'danger' : undefined,
     },
-    { key: 'roomPending', label: t('outbox.metric.roomPending'), value: totals?.roomPending ?? 0 },
-    { key: 'relayQueued', label: t('outbox.metric.relayQueued'), value: totals?.relayQueued ?? 0 },
+    { key: 'roomPending', label: t('outbox.metric.roomPending'), value: roomPending },
+    { key: 'relayQueued', label: t('outbox.metric.relayQueued'), value: relayQueued },
   ]
   const backlog = (summary?.byPeer ?? []).filter(
     (entry) => entry.dmQueued + entry.dmFailed + entry.roomPending + entry.relayQueued > 0,
   )
 
   return (
-    <section className={css.card} aria-labelledby={title} aria-busy={loading || undefined}>
+    <section className={css.card} aria-labelledby={title} aria-busy={initialLoading || undefined}>
       <div className={css.panel}>
         <div className={css.head}>
           <div className={css.heading}>
@@ -160,7 +178,7 @@ export function OutboxPanel({
             <Button
               variant="outline"
               size="sm"
-              disabled={operation !== undefined || loading}
+              disabled={operation !== undefined || initialLoading || retryableTotal === 0}
               onClick={() => void flush()}
             >
               {t(operation === 'all' ? 'outbox.retrying' : 'outbox.retryNow')}
@@ -209,10 +227,11 @@ export function OutboxPanel({
             {backlog.length > 0 ? (
               <ul className={css.queue}>
                 {backlog.map((entry) => {
-                  const name =
-                    entry.name ??
-                    peers.find((peer) => peer.nodeId === entry.nodeId)?.name ??
-                    entry.nodeId
+                  const paired = peers.find((peer) => peer.nodeId === entry.nodeId)
+                  const name = paired?.name ?? entry.name ?? entry.nodeId
+                  const canRetry =
+                    paired !== undefined &&
+                    entry.dmQueued + entry.roomPending + entry.relayQueued > 0
                   return (
                     <li key={entry.nodeId} className={css.queueItem}>
                       <div className={css.queueText}>
@@ -227,16 +246,18 @@ export function OutboxPanel({
                         </p>
                         <p className={css.queueMeta}>{backlogText(entry, t)}</p>
                       </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className={css.queueAction}
-                        disabled={operation !== undefined}
-                        aria-label={t('outbox.retryFor', { name })}
-                        onClick={() => void flush(entry.nodeId)}
-                      >
-                        {t(operation === entry.nodeId ? 'outbox.retrying' : 'outbox.retry')}
-                      </Button>
+                      {canRetry && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className={css.queueAction}
+                          disabled={operation !== undefined}
+                          aria-label={t('outbox.retryFor', { name })}
+                          onClick={() => void flush(entry.nodeId)}
+                        >
+                          {t(operation === entry.nodeId ? 'outbox.retrying' : 'outbox.retry')}
+                        </Button>
+                      )}
                     </li>
                   )
                 })}

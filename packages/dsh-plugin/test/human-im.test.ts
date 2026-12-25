@@ -79,7 +79,7 @@ async function listen(handler: RequestListener, port = 0) {
 async function human(
   directory: string,
   credentials = new TestCredentials(),
-  extra: { now?: () => number; port?: number } = {},
+  extra: { now?: () => number; port?: number; retryIntervalMs?: number } = {},
 ) {
   const runtime = await HumanImRuntime.start({
     credentials,
@@ -872,4 +872,87 @@ it('reports a per-peer room outbox backlog through describePeers', async () => {
   expect(dsh.listPeers().find((peer) => peer.nodeId === hostPeer.nodeId)?.outbox?.roomPending).toBe(
     0,
   )
+})
+
+it('marks a peer online on verified inbound DMs and clears prior delivery errors', async () => {
+  let now = Date.now()
+  const dsh = await human(await tempDir(), new TestCredentials(), { now: () => now })
+  const partner = await human(await tempDir(), new TestCredentials(), { now: () => now })
+  const partnerPeer = await dsh.addPairing(partner.identity().pairingCode)
+  expect(dsh.listPeers()[0]?.health?.status).toBe('unknown')
+
+  // Sending before mutual pairing degrades passive health to unauthorized.
+  expect((await dsh.sendDm(partnerPeer.nodeId, 'default', 'before mutual pair')).status).toBe(
+    'queued',
+  )
+  expect(dsh.listPeers()[0]?.health).toMatchObject({
+    status: 'degraded',
+    lastError: 'unauthorized',
+  })
+
+  // Once the partner pairs and sends a verified inbound DM, passive health recovers.
+  await partner.addPairing(dsh.identity().pairingCode)
+  now += 5_000
+  expect((await partner.sendDm(dsh.identity().nodeId, 'default', 'hello inbound')).status).toBe(
+    'sent',
+  )
+  expect(dsh.listPeers()[0]?.health).toEqual({
+    status: 'online',
+    lastVerifiedAt: new Date(now).toISOString(),
+  })
+})
+
+it('flushes backed-off room outbox frames immediately, rejects disabled routes, and surfaces retained failed rows', async () => {
+  const now = Date.now()
+  let roomAttempts = 0
+  const roomSink = await listen((req, res) => {
+    roomAttempts += 1
+    void (async () => {
+      for await (const chunk of req) {
+        void chunk
+      }
+      res.writeHead(503).end()
+    })()
+  })
+  const dsh = await human(await tempDir(), new TestCredentials(), {
+    now: () => now,
+    retryIntervalMs: 60_000,
+  })
+  const hostId = await createImNodeIdentity({
+    actors: ['main'],
+    capabilities: { participant: true, relay: false, host: true },
+  })
+  const otherId = await createImNodeIdentity({ actors: ['main'] })
+  const hostPeer = await dsh.addPairing(await pairing(hostId, roomSink.endpoint))
+  const otherPeer = await dsh.addPairing(await pairing(otherId, 'http://127.0.0.1:1'))
+
+  // A disabled peer cannot be added to a multi-hop route.
+  await dsh.updatePeer(otherPeer.nodeId, { enabled: false })
+  await expect(
+    dsh.setRelayRoute({
+      originNodeId: dsh.identity().nodeId,
+      targetNodeId: hostPeer.nodeId,
+      nextHopNodeId: otherPeer.nodeId,
+    }),
+  ).rejects.toMatchObject({ code: 'peer_disabled' })
+
+  // A backed-off room frame retries immediately on outboxFlush even before backoff expires.
+  await dsh.createRoom(
+    { room_id: 'backoff-room', kind: 'group', name: 'Backoff room' },
+    hostPeer.nodeId,
+  )
+  expect(roomAttempts).toBe(1)
+  await dsh.outboxFlush(hostPeer.nodeId)
+  expect(roomAttempts).toBe(2)
+
+  // Unbinding without purge turns queued DMs into failed rows that outboxSummary still reports.
+  await dsh.sendDm(hostPeer.nodeId, 'main', 'queued before unbind')
+  await dsh.removePeer(hostPeer.nodeId, { purgeDmHistory: false })
+  const summary = await dsh.outboxSummary()
+  expect(summary.totals.dmFailed).toBe(1)
+  expect(summary.byPeer).toContainEqual(
+    expect.objectContaining({ nodeId: hostPeer.nodeId, dmFailed: 1 }),
+  )
+  expect(await dsh.outboxDropFailed()).toEqual({ removed: 1 })
+  expect((await dsh.outboxSummary()).totals.dmFailed).toBe(0)
 })

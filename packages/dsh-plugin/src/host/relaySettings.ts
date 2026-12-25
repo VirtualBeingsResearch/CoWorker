@@ -66,6 +66,15 @@ export class RelaySettings {
     return { url: null }
   }
 
+  /** Delete one peer's relay grant if any record exists (valid or corrupt), reporting whether one was removed. */
+  async removeIfPresent(nodeId: string): Promise<boolean> {
+    const key = this.key(nodeId)
+    const existed = (await this.credentials.readRecord(key)) !== undefined
+    if (!existed) return false
+    await this.credentials.deleteRecord(key)
+    return true
+  }
+
   post = async (
     nodeId: string,
     body: Buffer,

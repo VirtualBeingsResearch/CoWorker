@@ -12,6 +12,7 @@ const strings = {
   'governance.copiedCode': ['Local pairing code copied', '已复制本机配对码'],
   'governance.backToChats': ['Back to chats', '返回会话列表'],
   'governance.createRoom': ['Create room / space', '创建房间 / 空间'],
+  'governance.capabilities': ['Node capabilities', '本机能力'],
   'governance.capability.host': ['Host', 'Host'],
   'governance.capability.roomDm': ['Room DM', 'Room DM'],
   'governance.capability.relay': ['Relay', 'Relay'],
@@ -74,8 +75,8 @@ const strings = {
   'peers.transport.mode.multi_hop': ['Multi-hop relay', '多跳转发'],
   'peers.transport.via': ['via {name}', '经由 {name}'],
   'peers.transport.relayInvalid': [
-    'Relay credential unreadable; sending over a direct connection',
-    '中继凭据不可读，已回退直连发送',
+    'Relay credential unreadable; outbound delivery paused (never falls back to direct)',
+    '中继凭据不可读，已暂停出站投递（不会降级直连）',
   ],
   'peers.transport.disabled': [
     'Inbound verification and outbound delivery paused; history and configuration kept',
@@ -105,8 +106,8 @@ const strings = {
     '当前已启用基础设施中继，出站消息优先经中继加密传输，失败不降级直连。',
   ],
   'peers.detail.relayInvalid': [
-    'This peer’s relay credential cannot be read; sending falls back to a direct connection.',
-    '该节点的中继凭据不可读，出站消息已回退直连。',
+    'This peer’s relay credential cannot be read. Outbound messages stay queued and never fall back to a direct connection. Save a valid credential or switch back to a direct connection in Relay settings.',
+    '该节点的中继凭据不可读。出站消息会保持排队且绝不降级直连，请前往中继设置重新保存凭据或切换回直连。',
   ],
   'peers.detail.manageRelay': ['Manage relay', '管理中继'],
   'peers.detail.multiHop': [
@@ -121,6 +122,7 @@ const strings = {
   'peers.detail.verified': ['last verified {time}', '最近验证 {time}'],
   'peers.detail.neverVerified': ['not verified yet', '尚未验证'],
   'peers.detail.keyEpoch': ['Key epoch {epoch}', '密钥轮次 {epoch}'],
+  'peers.detail.keyEpochBadge': ['(Key epoch {epoch})', '（密钥轮次 {epoch}）'],
   'peers.detail.refreshTitle': ['Refresh this peer’s pairing code', '刷新此节点的配对码'],
   'peers.detail.refreshHelp': [
     'The Ed25519 public key and node_id are compared strictly, so a pairing code can never overwrite another peer.',
@@ -130,13 +132,10 @@ const strings = {
   'peers.detail.refreshSubmit': ['Verify and refresh pairing', '校验并更新配对'],
   'peers.detail.verifying': ['Verifying…', '正在校验…'],
   'peers.detail.disabledNotice': [
-    'While disabled, direct-message history stays readable, the composer is read-only with a one-click re-enable entry, and room invitations skip disabled peers.',
-    '节点停用期间保留历史私聊只读浏览，输入栏提示已停用并提供一键恢复入口；房间邀请自动过滤停用节点。',
+    'Direct-message history stays readable, sending is paused, and room invitations and host selection skip this peer until you re-enable it.',
+    '停用期间私聊历史仍可查看、发送功能已暂停，且房间邀请与建房托管选择会自动跳过此节点；重新启用后立即恢复。',
   ],
-  'peers.detail.disabledTitle': [
-    'Direct messages · sending is disabled while this peer is disabled',
-    '私聊视图联动 · 节点停用时禁用发送栏',
-  ],
+  'peers.detail.disabledTitle': ['Communication paused', '节点通信已暂停'],
   'peers.detail.outbox': ['Queued {queued} / failed {failed}', '待发 {queued} / 失败 {failed}'],
   'peers.detail.reenable': ['Re-enable', '重新启用'],
   'peers.nameSaved': ['Local display name updated', '已更新本地显示名'],
@@ -168,6 +167,10 @@ const strings = {
   'peers.unbind.rooms': [
     'Stop retrying {count} pending room frames',
     '{count} 条房间待发帧将停止重试',
+  ],
+  'peers.unbind.relayQueued': [
+    'Drop {count} pending relayed frames',
+    '{count} 条待转发的代转帧将被清理',
   ],
   'peers.unbind.dmFailed': [
     'Drop {count} failed direct messages',
@@ -269,6 +272,10 @@ const strings = {
   'outbox.dropWorking': ['Clearing…', '正在清理…'],
   'relay.saved': ['Relay settings saved.', '已保存中继设置。'],
   'relay.removed': ['Switched to a direct connection.', '已切换为直连。'],
+  'relay.invalidNotice': [
+    'The saved relay credential cannot be read. Outbound messages stay paused without falling back to a direct connection. Save valid credentials or switch back to a direct connection to clear it.',
+    '已保存的中继凭据不可读，出站消息已暂停且不会降级直连。请重新保存有效地址与令牌，或点击「使用直连」清除损坏凭据。',
+  ],
   'route.empty': [
     'No connected peers or relay routes yet. After pairing, you can configure infrastructure relay and multi-hop routes per peer.',
     '尚未配对任何节点或路由。完成配对后即可按节点配置基础设施中继与多跳路由。',
@@ -280,6 +287,10 @@ const strings = {
   ],
   'route.saved': ['Route saved.', '已保存路由。'],
   'route.removed': ['Route removed.', '已移除路由。'],
+  'route.peer_disabled': [
+    'Disabled peers cannot be added to a multi-hop route.',
+    '已停用节点不可加入多跳转发路由。',
+  ],
   'error.peer_mismatch': [
     'This pairing code belongs to a different node. Use the code of the peer you are updating.',
     '该配对码属于其他节点，请使用当前节点的配对码。',

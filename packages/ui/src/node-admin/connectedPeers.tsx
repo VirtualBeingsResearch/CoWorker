@@ -185,7 +185,7 @@ function capabilityTags(peer: HumanImPeer, t: Translate) {
   )
 }
 
-function unbindImpact(peer: HumanImPeer, t: Translate): string[] {
+function unbindImpact(peer: HumanImPeer, purgeDmHistory: boolean, t: Translate): string[] {
   const items: string[] = []
   const routes = peer.transport?.relatedRouteCount ?? 0
   if (routes > 0) items.push(t('peers.unbind.routes', { count: routes }))
@@ -193,8 +193,10 @@ function unbindImpact(peer: HumanImPeer, t: Translate): string[] {
   else if (peer.transport?.relayInvalid) items.push(t('peers.unbind.relayInvalid'))
   const rooms = peer.outbox?.roomPending ?? 0
   if (rooms > 0) items.push(t('peers.unbind.rooms', { count: rooms }))
+  const relayQueued = peer.outbox?.relayQueued ?? 0
+  if (relayQueued > 0) items.push(t('peers.unbind.relayQueued', { count: relayQueued }))
   const failed = peer.outbox?.dmFailed ?? 0
-  if (failed > 0) items.push(t('peers.unbind.dmFailed', { count: failed }))
+  if (purgeDmHistory && failed > 0) items.push(t('peers.unbind.dmFailed', { count: failed }))
   const queued = peer.outbox?.dmQueued ?? 0
   if (queued > 0) items.push(t('peers.unbind.pendingDm', { count: queued }))
   if (!items.length) items.push(t('peers.unbind.none'))
@@ -660,7 +662,7 @@ export function ConnectedPeersPanel({
             <div className={css.impact}>
               <h3 className={css.impactTitle}>{t('peers.unbind.impactTitle')}</h3>
               <ul className={css.impactList}>
-                {unbindImpact(unbind, t).map((item) => (
+                {unbindImpact(unbind, purgeDmHistory, t).map((item) => (
                   <li key={item}>{item}</li>
                 ))}
               </ul>
@@ -750,7 +752,7 @@ function PeerDetail({
   const via = transportVia(peer, peers, local, t)
   const key = shortKey(peer.publicKey)
   const displayName = peerDisplayName(nameValue)
-  const nameTooLong = nameValue.trim().length > PEER_DISPLAY_NAME_MAX
+  const nameTooLong = displayName.tooLong
   const pairing = pairingInput(code)
 
   async function saveName() {
@@ -763,13 +765,13 @@ function PeerDetail({
     setBusy('name')
     setError(undefined)
     try {
-      await api.invoke<HumanImPeer>(
+      const updated = await api.invoke<HumanImPeer>(
         'updatePeer',
         { nodeId: peer.nodeId, displayName: displayName.displayName },
         signal,
       )
       if (signal.aborted) return
-      setNameValue(displayName.displayName ?? '')
+      setNameValue(updated.customName ?? updated.name)
       notify({ message: t('peers.nameSaved') })
       onChanged()
     } catch (failure) {
@@ -785,13 +787,13 @@ function PeerDetail({
     setBusy('restore')
     setError(undefined)
     try {
-      await api.invoke<HumanImPeer>(
+      const updated = await api.invoke<HumanImPeer>(
         'updatePeer',
         { nodeId: peer.nodeId, displayName: null },
         signal,
       )
       if (signal.aborted) return
-      setNameValue('')
+      setNameValue(updated.name)
       notify({ message: t('peers.nameRestored') })
       onChanged()
     } catch (failure) {
@@ -1017,7 +1019,7 @@ function PeerDetail({
                 {peer.encKeyEpoch !== undefined && (
                   <span className={css.cryptoHint}>
                     {' '}
-                    （{t('peers.detail.keyEpoch', { epoch: peer.encKeyEpoch })}）
+                    {t('peers.detail.keyEpochBadge', { epoch: peer.encKeyEpoch })}
                   </span>
                 )}
               </dd>

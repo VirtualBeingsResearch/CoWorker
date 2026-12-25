@@ -1,5 +1,5 @@
 import { adminClass } from './classes.js'
-import { SettingsRow } from '../patterns/index.js'
+import { NoticeBanner, SettingsRow } from '../patterns/index.js'
 import { Button, Input, Select, useToast } from '../primitives/index.js'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { HumanImPeer, ImAdminApi, Translate } from './model.js'
@@ -19,10 +19,11 @@ type Status = { url: string | null }
 /** Infrastructure-relay credentials for one peer. Expanded by default because
     it is the first panel of the relay section. */
 export function RelayPanel({ api, peers, t, selectedNodeId, onSelectNodeId, onChanged }: Props) {
-  const selection = peers.some((entry) => entry.nodeId === selectedNodeId)
-    ? selectedNodeId
-    : peers[0]?.nodeId
-  if (!selection) return null
+  const [fallbackNodeId, setFallbackNodeId] = useState<string>()
+  const preferred = selectedNodeId ?? fallbackNodeId
+  const selectedPeer = peers.find((entry) => entry.nodeId === preferred) ?? peers[0]
+  if (!selectedPeer) return null
+  const selection = selectedPeer.nodeId
   return (
     <details className={adminClass('admin-surface cwim-card cwim-backup')} open>
       <summary>{t('relay.title')}</summary>
@@ -31,20 +32,36 @@ export function RelayPanel({ api, peers, t, selectedNodeId, onSelectNodeId, onCh
         <SettingsRow className={adminClass('cwim-field')} label={t('chat.peer')}>
           <Select
             value={selection}
-            onChange={(nextValue) => onSelectNodeId?.(nextValue)}
+            onChange={(nextValue) => {
+              if (onSelectNodeId) onSelectNodeId(nextValue)
+              else setFallbackNodeId(nextValue)
+            }}
             options={peers.map((peer) => ({
               value: peer.nodeId,
               label: peer.name || peer.nodeId,
             }))}
           />
         </SettingsRow>
-        <RelayForm key={selection} api={api} nodeId={selection} t={t} onChanged={onChanged} />
+        <RelayForm
+          key={selection}
+          api={api}
+          nodeId={selection}
+          relayInvalid={Boolean(selectedPeer.transport?.relayInvalid)}
+          t={t}
+          onChanged={onChanged}
+        />
       </div>
     </details>
   )
 }
 
-function RelayForm({ api, nodeId, t, onChanged }: Omit<Props, 'peers'> & { nodeId: string }) {
+function RelayForm({
+  api,
+  nodeId,
+  relayInvalid,
+  t,
+  onChanged,
+}: Omit<Props, 'peers'> & { nodeId: string; relayInvalid: boolean }) {
   const notify = useToast()
   const [scope, setScope] = useState<AbortController>()
   const [status, setStatus] = useState<Status>()
@@ -63,13 +80,13 @@ function RelayForm({ api, nodeId, t, onChanged }: Omit<Props, 'peers'> & { nodeI
         setUrl(next.url ?? '')
       })
       .catch(() => {
-        if (!controller.signal.aborted) setError('unavailable')
+        if (!controller.signal.aborted && !relayInvalid) setError('unavailable')
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false)
       })
     return () => controller.abort()
-  }, [api, nodeId])
+  }, [api, nodeId, relayInvalid])
 
   async function update(event?: FormEvent) {
     event?.preventDefault()
@@ -98,8 +115,10 @@ function RelayForm({ api, nodeId, t, onChanged }: Omit<Props, 'peers'> & { nodeI
       if (!scope.signal.aborted) setBusy(false)
     }
   }
+  const showInvalidBanner = relayInvalid && !status
   return (
     <form className={adminClass('cwim-compose')} onSubmit={(event) => void update(event)}>
+      {showInvalidBanner && <NoticeBanner tone="warning">{t('relay.invalidNotice')}</NoticeBanner>}
       {status && (
         <p role="status">
           <bdi>{status.url ?? t('relay.direct')}</bdi>
@@ -130,7 +149,7 @@ function RelayForm({ api, nodeId, t, onChanged }: Omit<Props, 'peers'> & { nodeI
         <Button variant="primary" type="submit" disabled={busy || !url.trim() || !token.trim()}>
           {t('relay.save')}
         </Button>
-        {status?.url && (
+        {(status?.url || relayInvalid) && (
           <Button disabled={busy} onClick={() => void update()}>
             {t('relay.remove')}
           </Button>

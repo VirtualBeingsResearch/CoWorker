@@ -668,6 +668,10 @@
 
   /* Full-height settings surface: a local navigation column plus section
      content, without the conversation list taking width from it. */
+  .cwim.cwi-shell[hidden] {
+    display: none;
+  }
+
   .cwim.cwi-shell.cwi-settings {
     overflow: hidden;
     background: var(--cw-alias-bg);

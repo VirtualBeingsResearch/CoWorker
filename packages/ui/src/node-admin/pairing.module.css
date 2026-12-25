@@ -5,6 +5,7 @@
  */
 
 .pairing {
+  container: pairing-steps / inline-size;
   display: grid;
   gap: 12px;
   min-inline-size: 0;
@@ -211,7 +212,7 @@
 
 /* Narrow panels stack the two steps instead of squeezing the help text. */
 
-@media (width < 640px) {
+@container pairing-steps (max-width: 640px) {
   .steps {
     flex-direction: column;
   }

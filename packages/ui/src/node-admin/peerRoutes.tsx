@@ -5,7 +5,12 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type { HumanImIdentity, HumanImPeer, ImAdminApi, Translate } from './model.js'
 
 type Route = { originNodeId: string; targetNodeId: string; nextHopNodeId: string }
-const routeErrors = new Set(['invalid_relay_route', 'unknown_peer', 'relay_routes_full'])
+const routeErrors = new Set([
+  'invalid_relay_route',
+  'unknown_peer',
+  'relay_routes_full',
+  'peer_disabled',
+])
 
 /** Explicit multi-hop forwarding routes. Candidates exclude disabled peers, and
     an empty relay section points the user back at pairing. */
@@ -33,10 +38,17 @@ export function PeerRoutes({
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const activePeers = peers.filter(({ enabled }) => enabled !== false)
-  const destinations = activePeers.filter(({ nodeId }) => nodeId !== origin)
+  const selectedOrigin =
+    origin === local.nodeId || activePeers.some(({ nodeId }) => nodeId === origin)
+      ? origin
+      : local.nodeId
+  const destinations = activePeers.filter(({ nodeId }) => nodeId !== selectedOrigin)
+  const selectedTarget = destinations.some(({ nodeId }) => nodeId === target) ? target : ''
   const hops = activePeers.filter(
-    ({ nodeId }) => nodeId !== origin && (origin !== local.nodeId || nodeId !== target),
+    ({ nodeId }) =>
+      nodeId !== selectedOrigin && (selectedOrigin !== local.nodeId || nodeId !== selectedTarget),
   )
+  const selectedNextHop = hops.some(({ nodeId }) => nodeId === nextHop) ? nextHop : ''
   const label = (id: string) =>
     id === local.nodeId ? t('route.local') : peers.find(({ nodeId }) => nodeId === id)?.name || id
   useEffect(() => {
@@ -78,7 +90,11 @@ export function PeerRoutes({
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    void save({ originNodeId: origin, targetNodeId: target, nextHopNodeId: nextHop })
+    void save({
+      originNodeId: selectedOrigin,
+      targetNodeId: selectedTarget,
+      nextHopNodeId: selectedNextHop,
+    })
   }
 
   if (peers.length === 0 && routes.length === 0) {
@@ -131,7 +147,7 @@ export function PeerRoutes({
           <div className={adminClass('cwim-grid')}>
             <SettingsRow className={adminClass('cwim-field')} label={t('route.origin')}>
               <Select
-                value={origin}
+                value={selectedOrigin}
                 onChange={(nextValue) => {
                   setOrigin(nextValue)
                   setTarget('')
@@ -139,13 +155,13 @@ export function PeerRoutes({
                 }}
                 options={[
                   { value: local.nodeId, label: t('route.local') },
-                  ...peers.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
+                  ...activePeers.map(({ nodeId }) => ({ value: nodeId, label: label(nodeId) })),
                 ]}
               />
             </SettingsRow>
             <SettingsRow className={adminClass('cwim-field')} label={t('route.target')}>
               <Select
-                value={target}
+                value={selectedTarget}
                 required
                 onChange={(nextValue) => {
                   setTarget(nextValue)
@@ -159,7 +175,7 @@ export function PeerRoutes({
             </SettingsRow>
             <SettingsRow className={adminClass('cwim-field')} label={t('route.next')}>
               <Select
-                value={nextHop}
+                value={selectedNextHop}
                 required
                 onChange={(nextValue) => setNextHop(nextValue)}
                 options={[
@@ -170,7 +186,11 @@ export function PeerRoutes({
             </SettingsRow>
           </div>
           <div className={adminClass('cwim-compose-footer')}>
-            <Button type="submit" variant="primary" disabled={busy || !target || !nextHop}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busy || !selectedTarget || !selectedNextHop}
+            >
               {t('route.save')}
             </Button>
             {error && (
