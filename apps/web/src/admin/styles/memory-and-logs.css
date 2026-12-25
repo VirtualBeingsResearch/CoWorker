@@ -36,9 +36,14 @@
 .hub-memory-legend b { color: var(--cw-alias-text); font-weight: 500; font-variant-numeric: tabular-nums; }
 .hub-memory-legend small { font-size: 12px; }
 
-.hub-memory-split { display: grid; grid-template-columns: 580px minmax(0, 1fr); min-height: calc(100dvh - 56px - 46px - 126px); }
+.hub-memory-split { display: grid; grid-template-columns: 580px minmax(0, 1fr); height: calc(100dvh - 56px - 46px - 126px); min-height: 480px; }
 .hub-memory-rail { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px; border-right: var(--cw-hairline-width) solid var(--hub-line); background: var(--hub-inset); }
-.hub-memory-stream { display: flex; flex-direction: column; min-width: 0; padding: 16px 24px 24px; background: var(--cw-alias-panel); }
+/* The rail body scrolls inside the viewport-height split so a long spine list
+   stretches neither the page nor the stream column beside it. */
+.hub-memory-rail > .hub-pins { flex: 1 1 auto; min-height: 0; }
+.hub-memory-rail > .hub-tree,
+.hub-memory-rail > .hub-pins > .hub-pin-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 2px; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.hub-memory-stream { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 16px 24px 24px; background: var(--cw-alias-panel); }
 
 .admin-shell .tabbar.hub-memory-switch { width: 100%; padding: 3px; border-radius: var(--cw-radius-sm); background: color-mix(in srgb, var(--cw-alias-text) 4%, var(--cw-alias-panel)); }
 .admin-shell .tabbar.hub-memory-switch button { flex: 1 1 0; justify-content: center; min-height: 32px; border-radius: var(--cw-radius-sm); font-size: 13px; }
@@ -118,7 +123,7 @@
   .hub-stream-chips button.active:hover { border-color: transparent; }
 }
 .hub-message-list { display: grid; gap: 10px; min-height: 0; overflow: auto; padding-right: 2px; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.hub-memory-stream .hub-message-list { margin-top: 12px; max-height: calc(100dvh - 56px - 46px - 126px - 98px); }
+.hub-memory-stream .hub-message-list { flex: 1 1 auto; margin-top: 12px; }
 .bubble-history-messages { max-height: 640px; }
 
 .hub-message { min-width: 0; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-md); background: var(--cw-alias-panel); }
@@ -257,10 +262,9 @@
   .hub-memory-reading { gap: 8px; }
   .hub-memory-facts { width: 100%; justify-content: space-between; }
   .hub-memory-model { flex: 1 1 auto; }
-  .hub-memory-split { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .hub-memory-split { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 0; }
   .hub-memory-rail { border-right: 0; border-bottom: var(--cw-hairline-width) solid var(--hub-line); padding: 14px; }
   .hub-memory-stream { padding: 14px; }
-  .hub-memory-stream .hub-message-list { max-height: none; }
   .hub-stream-head { flex-direction: column; align-items: stretch; gap: 10px; }
   .hub-stream-tools { flex-wrap: wrap; }
   .hub-stream-search { flex: 1 1 160px; width: auto; }
