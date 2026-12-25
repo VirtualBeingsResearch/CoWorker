@@ -236,7 +236,7 @@ export interface WorkspaceSnapshot {
 
 export interface WorkspaceApi {
   invoke<T>(method: string, payload: unknown, signal: AbortSignal): Promise<T>
-  pair(code: string, signal: AbortSignal): Promise<HumanImPeer>
+  pair(code: string, signal: AbortSignal, note?: string): Promise<HumanImPeer>
   snapshot(signal: AbortSignal): Promise<WorkspaceSnapshot>
   chatPreviews(
     signal: AbortSignal,
@@ -409,7 +409,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   const scope = useOwnedSignal()
   const format = useRoomDateFormat(locale)
   const directory = useRoomDirectory(api.invoke)
-  const { rooms, invites, inbox } = directory.data
+  const { rooms, invites, inbox, pairRequests } = directory.data
   const refreshRooms = directory.refresh
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(() => new Set())
   const roomNoticeSurface = useRef<HTMLDivElement>(null)
@@ -572,7 +572,14 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   const exposedRoom = !pane && selected && isRoomConversation(selected) ? keyOf(selected.room) : ''
   const roomNoticeIds = inboxProjection.exposureNoticeIds.get(exposedRoom)
   useRoomNoticeExposure(roomNoticeSurface, exposedRoom, roomNoticeIds, acknowledgeInbox)
-  const { inboxCount } = inboxProjection
+  const pendingPairRequestCount = useMemo(
+    () =>
+      pairRequests.filter(
+        (req) => req.status === 'pending' && Date.parse(req.expiresAt) > Date.now(),
+      ).length,
+    [pairRequests],
+  )
+  const inboxCount = inboxProjection.inboxCount + pendingPairRequestCount
 
   useEffect(() => {
     if (mobileView === 'detail') {
@@ -1403,10 +1410,12 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                 <Inbox
                   entries={inboxProjection.entries}
                   activeInvites={inboxProjection.activeInvites}
+                  pairRequests={pairRequests}
                   acknowledge={acknowledgeInbox}
                   {...{ t, format, locale, setAlias }}
                   call={api.invoke}
                   reload={directory.refresh}
+                  onPeerChanged={reloadPeers}
                   open={openRoom}
                   migrate={(key) => {
                     openRoom(key)

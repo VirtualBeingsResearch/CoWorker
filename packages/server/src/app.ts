@@ -344,6 +344,8 @@ export function createApp(options: ServerAppOptions): Hono {
           'X-IM-Node-Id',
           'X-IM-Timestamp',
           'X-IM-Signature',
+          'X-IM-Pair-Token-Id',
+          'X-IM-Pair-Proof',
         ],
       }),
     )
@@ -1532,11 +1534,32 @@ export function createApp(options: ServerAppOptions): Hono {
       invite_not_found: 404,
       invalid_quota: 422,
       room_upload_limit_exceeded: 422,
+      im_pair_invite_invalid: 400,
+      im_pair_invite_limit: 429,
+      im_pair_invite_expired: 410,
+      im_pair_invite_rejected: 401,
+      im_pair_request_not_found: 404,
+      im_pair_request_expired: 410,
+      im_peer_disabled: 409,
+      im_pair_queue_full: 429,
     }
-    const mappedStatus = codeStatus[code.toLowerCase()] ?? status
+    const codeMessageKey: Record<string, string> = {
+      im_pair_invite_invalid: 'api.im.pair_invite_invalid',
+      im_pair_invite_limit: 'api.im.pair_invite_limit',
+      im_pair_invite_expired: 'api.im.pair_invite_expired',
+      im_pair_invite_rejected: 'api.im.pair_invite_rejected',
+      im_pair_request_not_found: 'api.im.pair_request_not_found',
+      im_pair_request_expired: 'api.im.pair_request_expired',
+      im_peer_disabled: 'api.im.pair_peer_disabled',
+      im_pair_queue_full: 'api.im.pair_queue_full',
+    }
+    const lowerCode = code.toLowerCase()
+    const mappedStatus = codeStatus[lowerCode] ?? status
     const responseStatus = mappedStatus >= 400 && mappedStatus <= 599 ? mappedStatus : 400
-    const message =
-      responseStatus === 403
+    const specificKey = codeMessageKey[lowerCode]
+    const message = specificKey
+      ? tr(specificKey)
+      : responseStatus === 403
         ? tr('api.im.forbidden')
         : responseStatus >= 500
           ? tr('api.im.internal_error')
@@ -1670,13 +1693,123 @@ export function createApp(options: ServerAppOptions): Hono {
     if (denied) return denied
     if (!options.im) return imUnavailable(c)
     const body = await imBody(c)
-    if (!body || typeof body['pairing_code'] !== 'string')
+    if (
+      !body ||
+      typeof body['pairing_code'] !== 'string' ||
+      (body['note'] !== undefined && typeof body['note'] !== 'string')
+    )
       return c.json(
         { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
         400,
       )
     try {
-      return c.json({ peer: await options.im.peers.addCode(body['pairing_code']) }, 201)
+      const result = await options.im.addPairingCode(body['pairing_code'], {
+        ...(typeof body['note'] === 'string' ? { note: body['note'] } : {}),
+      })
+      return c.json(
+        { peer: redactPeerRelayToken(result.peer), pair_status: result.pair_status },
+        201,
+      )
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.post('/api/admin/im/peers/:node_id/resend-pairing', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    try {
+      const result = await options.im.resendPairingRequest(c.req.param('node_id') ?? '')
+      return c.json({ peer: redactPeerRelayToken(result.peer), pair_status: result.pair_status })
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.get('/api/admin/im/pair-invites', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({ invites: await options.im.listPairInvites() })
+  })
+  app.post('/api/admin/im/pair-invites', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = (await imBody(c)) ?? {}
+    const allowed = new Set(['label', 'ttl_ms', 'max_uses', 'mode'])
+    if (
+      Object.keys(body).some((key) => !allowed.has(key)) ||
+      (body['label'] !== undefined && typeof body['label'] !== 'string') ||
+      (body['ttl_ms'] !== undefined && typeof body['ttl_ms'] !== 'number') ||
+      (body['max_uses'] !== undefined && typeof body['max_uses'] !== 'number') ||
+      (body['mode'] !== undefined && body['mode'] !== 'confirm' && body['mode'] !== 'auto_accept')
+    ) {
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.pair_invite_invalid') } },
+        400,
+      )
+    }
+    try {
+      const created = await options.im.createPairInvite({
+        ...(typeof body['label'] === 'string' ? { label: body['label'] } : {}),
+        ...(typeof body['ttl_ms'] === 'number' ? { ttl_ms: body['ttl_ms'] } : {}),
+        ...(typeof body['max_uses'] === 'number' ? { max_uses: body['max_uses'] } : {}),
+        ...(body['mode'] === 'confirm' || body['mode'] === 'auto_accept'
+          ? { mode: body['mode'] }
+          : {}),
+      })
+      return c.json(created, 201)
+    } catch (error) {
+      return imError(c, error)
+    }
+  })
+  app.delete('/api/admin/im/pair-invites/:token_id', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const revoked = await options.im.revokePairInvite(c.req.param('token_id') ?? '')
+    if (!revoked) {
+      return c.json({ error: { code: 'not_found', message: tr('api.im.invalid_request') } }, 404)
+    }
+    return c.json({ revoked: true })
+  })
+  app.get('/api/admin/im/pair-requests', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json({ requests: await options.im.listPairRequests() })
+  })
+  app.post('/api/admin/im/pair-requests/:request_id/respond', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    if (
+      !body ||
+      (body['decision'] !== 'accept' && body['decision'] !== 'decline') ||
+      (body['re_enable'] !== undefined && typeof body['re_enable'] !== 'boolean') ||
+      (body['keep_loopback_endpoint'] !== undefined &&
+        typeof body['keep_loopback_endpoint'] !== 'boolean')
+    ) {
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    }
+    const requestId = c.req.param('request_id') ?? ''
+    try {
+      if (body['decision'] === 'decline') {
+        const request = await options.im.declinePairRequest(requestId)
+        return c.json({ request })
+      }
+      const approved = await options.im.approvePairRequest(requestId, {
+        ...(body['re_enable'] === true ? { reEnable: true } : {}),
+        ...(body['keep_loopback_endpoint'] === true ? { keepLoopbackEndpoint: true } : {}),
+      })
+      return c.json({
+        request: approved.request,
+        peer: redactPeerRelayToken(approved.peer),
+      })
     } catch (error) {
       return imError(c, error)
     }

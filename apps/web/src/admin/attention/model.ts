@@ -29,6 +29,42 @@ export type ImPeer = Record<string, unknown> & {
   enabled?: boolean
   reachable?: boolean
   allow_relay?: boolean
+  pairing_state?: 'paired' | 'pending_outbound'
+  pending_expires_at?: string
+}
+export type ImPairInvite = {
+  token_id: string
+  label?: string
+  mode: 'confirm' | 'auto_accept'
+  max_uses: number
+  used_count: number
+  pending_count: number
+  status: 'active' | 'claimed' | 'consumed' | 'revoked' | 'expired'
+  created_at: string
+  expires_at: string
+  revoked_at?: string
+}
+export type ImPairInviteCreated = {
+  invite: ImPairInvite
+  invite_code: string
+}
+export type ImPairRequest = {
+  request_id: string
+  token_id: string
+  invite_label?: string
+  requester_node_id: string
+  requester_name: string
+  requester_public_key: string
+  requester_endpoint?: string
+  requester_actors: string[]
+  requester_capabilities: { participant: boolean; relay: boolean; host: boolean }
+  requester_room_dm?: boolean
+  note?: string
+  loopback_warning?: boolean
+  existing_disabled?: boolean
+  created_at: string
+  expires_at: string
+  status: 'pending' | 'accepted' | 'declined' | 'expired'
 }
 export type ImSettings = {
   capabilities: { participant: boolean; relay: boolean; host: boolean }

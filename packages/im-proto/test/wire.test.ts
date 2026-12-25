@@ -5,31 +5,45 @@ import {
   EVENT_ID_PATTERN,
   IM_A2A_PEER_EXTENSION_URI,
   IM_PAIRING_BUNDLE_PREFIX,
+  IM_PAIRING_INVITE_PREFIX,
+  MAX_PAIRING_NOTE_LENGTH,
+  PAIR_TOKEN_ID_PATTERN,
+  PAIR_TOKEN_SECRET_PATTERN,
   buildImA2aAgentCard,
   createImNodeIdentity,
+  createPairingSecret,
+  createPairingTokenId,
   createPeerEventId,
   formatImAddress,
   createPeerRelayFrame,
   decodePairingBundle,
+  decodePairingInvite,
   decryptAttachmentChunks,
   decryptEnvelopeForRecipient,
   deriveIdentityExportKey,
+  derivePairingHopKey,
   encodePairingBundle,
+  encodePairingInvite,
   encryptAttachmentChunks,
   encryptEnvelopeForRecipients,
   exportEncryptedIdentity,
   getEncryptionKeyBindingMessage,
   getEnvelopeEncryptionContext,
   getHopRequestSigningText,
+  hashPairingSecret,
   importEncryptedIdentity,
   isImNodeIdentityPublic,
+  isPairingInviteCode,
   isPeerEnvelope,
   isPeerHostEvictionNotice,
   isPeerRelayFrame,
   parseImAddress,
   signEnvelope,
   signInviteTicket,
+  signPairingHopProof,
   verifyInviteTicket,
+  verifyPairingHopProof,
+  verifyPairingSecretHash,
   signHopRequest,
   stripRecipientsForBranch,
   verifyEnvelope,
@@ -38,6 +52,8 @@ import {
   type ImNodeIdentity,
   type PeerDmPayload,
   type PeerEnvelopeDraft,
+  type PeerPairRequestPayload,
+  type PeerPairResultPayload,
   type PeerRoomDmPayload,
 } from '../src/wire/index.js'
 
@@ -593,5 +609,135 @@ describe('address and A2A pairing', () => {
     const decoded = await decodePairingBundle(bundle)
     expect(decoded.peerExtension?.node_id).toBe(alice.node_id)
     expect(decoded.note).toBe('paired')
+  })
+
+  it('encodes, decodes, and authenticates capability-token pairing invites and envelopes', async () => {
+    const bobCard = await buildImA2aAgentCard({
+      identity: bob,
+      name: 'Bob',
+      url: 'https://bob.example/a2a',
+    })
+    const aliceCard = await buildImA2aAgentCard({
+      identity: alice,
+      name: 'Alice',
+      url: 'https://alice.example/a2a',
+    })
+    const tokenId = createPairingTokenId()
+    const tokenSecret = createPairingSecret()
+    expect(tokenId).toMatch(PAIR_TOKEN_ID_PATTERN)
+    expect(tokenSecret).toMatch(PAIR_TOKEN_SECRET_PATTERN)
+
+    const expiresAt = '2025-01-02T03:19:05.000Z'
+    const code = await encodePairingInvite({
+      card: bobCard,
+      token_id: tokenId,
+      token_secret: tokenSecret,
+      expires_at: expiresAt,
+    })
+    expect(code.startsWith(IM_PAIRING_INVITE_PREFIX)).toBe(true)
+    expect(isPairingInviteCode(code)).toBe(true)
+    expect(isPairingInviteCode(await encodePairingBundle(bobCard))).toBe(false)
+
+    const decoded = await decodePairingInvite(code)
+    expect(decoded.token_id).toBe(tokenId)
+    expect(decoded.token_secret).toBe(tokenSecret)
+    expect(decoded.expires_at).toBe(expiresAt)
+    expect(decoded.peerExtension.node_id).toBe(bob.node_id)
+
+    await expect(decodePairingInvite(await encodePairingBundle(bobCard))).rejects.toThrow()
+    await expect(decodePairingInvite(`${IM_PAIRING_INVITE_PREFIX}invalid`)).rejects.toThrow()
+    await expect(
+      decodePairingInvite(`${IM_PAIRING_INVITE_PREFIX}${'A'.repeat(20_000)}`),
+    ).rejects.toThrow()
+
+    const hopKey = await derivePairingHopKey(tokenId, tokenSecret)
+    const verifier = await hashPairingSecret(tokenId, tokenSecret)
+    expect(await verifyPairingSecretHash(tokenId, tokenSecret, verifier)).toBe(true)
+    expect(await verifyPairingSecretHash(tokenId, createPairingSecret(), verifier)).toBe(false)
+
+    const rawBody = encoder.encode('{"pair":"frame"}')
+    const nowMs = Date.parse(timestamp)
+    const proof = await signPairingHopProof(rawBody, tokenId, alice.node_id, timestamp, hopKey)
+    expect(
+      await verifyPairingHopProof(rawBody, tokenId, alice.node_id, timestamp, proof, hopKey, {
+        nowMs,
+      }),
+    ).toBe(true)
+    expect(
+      await verifyPairingHopProof(
+        encoder.encode('{"pair":"tampered"}'),
+        tokenId,
+        alice.node_id,
+        timestamp,
+        proof,
+        hopKey,
+        { nowMs },
+      ),
+    ).toBe(false)
+    expect(
+      await verifyPairingHopProof(rawBody, tokenId, alice.node_id, timestamp, proof, hopKey, {
+        nowMs: nowMs + 5 * 60 * 1000 + 1,
+      }),
+    ).toBe(false)
+    expect(
+      await verifyPairingHopProof(rawBody, tokenId, carol.node_id, timestamp, proof, hopKey, {
+        nowMs,
+      }),
+    ).toBe(false)
+
+    const requestPayload: PeerPairRequestPayload = {
+      request_id: 'req-1',
+      token_id: tokenId,
+      token_secret: tokenSecret,
+      requester_card: aliceCard,
+      note: 'Hi Bob, this is Alice',
+    }
+    const reqEnv = await signEnvelope(
+      {
+        protocol_version: 1,
+        event_id: createPeerEventId(),
+        from_node_id: alice.node_id,
+        timestamp,
+        type: 'peer.pair.request',
+        payload: requestPayload,
+      },
+      alice,
+    )
+    expect(isPeerEnvelope(reqEnv)).toBe(true)
+    expect(await verifyEnvelope(reqEnv, alice, { nowMs })).toBe(true)
+
+    await expect(
+      signEnvelope(
+        {
+          protocol_version: 1,
+          event_id: createPeerEventId(),
+          from_node_id: alice.node_id,
+          timestamp,
+          type: 'peer.pair.request',
+          payload: { ...requestPayload, note: 'x'.repeat(MAX_PAIRING_NOTE_LENGTH + 1) },
+        },
+        alice,
+      ),
+    ).rejects.toThrow()
+
+    const resultPayload: PeerPairResultPayload = {
+      request_id: 'req-1',
+      token_id: tokenId,
+      decision: 'accepted',
+      responder_card: bobCard,
+    }
+    const resEnv = await signEnvelope(
+      {
+        protocol_version: 1,
+        event_id: createPeerEventId(),
+        from_node_id: bob.node_id,
+        timestamp,
+        type: 'peer.pair.result',
+        payload: resultPayload,
+      },
+      bob,
+    )
+    expect(isPeerEnvelope(resEnv)).toBe(true)
+    expect(await verifyEnvelope(resEnv, bob, { nowMs })).toBe(true)
   })
 })

@@ -6,10 +6,10 @@
  */
 import { useEffect, useState } from 'react'
 import { eventTicket, type ActiveInvite, type InboxEntry } from './inboxProjection.js'
-import type { RoomInvite, RoomView, SignedInviteTicket } from './types.js'
+import type { PairRequestItem, RoomInvite, RoomView, SignedInviteTicket } from './types.js'
 
 export type InboxFilter = 'all' | 'pending' | 'processing' | 'notice' | 'history'
-export type InboxCardKind = 'invite' | 'pending' | 'notice' | 'history'
+export type InboxCardKind = 'pair_request' | 'invite' | 'pending' | 'notice' | 'history'
 
 export const INBOX_FILTERS: readonly InboxFilter[] = [
   'all',
@@ -46,6 +46,7 @@ export interface SystemInboxItem {
   urgency: number
   timestamp: number
   invite?: RoomInvite
+  pairRequest?: PairRequestItem
   entry?: InboxEntry
   room?: RoomView
   ticket?: InboxTicketView
@@ -163,14 +164,31 @@ function entryFilter(entry: InboxEntry): Exclude<InboxFilter, 'all'> {
 export function buildSystemInbox({
   invites,
   entries,
+  pairRequests = [],
   now,
 }: {
   invites: readonly ActiveInvite[]
   entries: readonly InboxEntry[]
+  pairRequests?: readonly PairRequestItem[]
   now: number
 }) {
   const items: SystemInboxItem[] = []
   const tickets = new Map<string, InboxTicketView>()
+  for (const request of pairRequests) {
+    const expired = request.status === 'pending' && Date.parse(request.expiresAt) <= now
+    const effectiveStatus = expired ? 'expired' : request.status
+    const isPending = effectiveStatus === 'pending'
+    items.push({
+      key: `pair:${request.requestId}`,
+      kind: 'pair_request',
+      filter: isPending ? 'pending' : 'history',
+      urgency: isPending ? 1 : 5,
+      timestamp: timeOf(request.createdAt),
+      pairRequest: { ...request, status: effectiveStatus },
+      unreadIds: [],
+      eventIds: [],
+    })
+  }
   for (const { invite, room, unreadIds, eventIds } of invites) {
     const { ticket } = invite
     const pendingJoin = invite.status === 'pending_join'

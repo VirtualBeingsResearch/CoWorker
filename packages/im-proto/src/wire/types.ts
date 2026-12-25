@@ -11,6 +11,13 @@ export const EVENT_ID_PATTERN = /^evt_[A-Za-z0-9_-]{22}$/
 export const PEER_ENVELOPE_DOMAIN = 'im-proto-env-v1'
 export const PEER_HOP_DOMAIN = 'im-proto-hop-v1'
 export const ENCRYPTION_KEY_BINDING_DOMAIN = 'im-proto-enc-bind-v1'
+export const PAIRING_HOP_DOMAIN = 'im-pair-hop-v1'
+export const PAIRING_VERIFIER_DOMAIN = 'im-pair-v1-verifier'
+export const PAIR_TOKEN_ID_PREFIX = 'pair_'
+export const PAIR_TOKEN_ID_PATTERN = /^pair_[A-Za-z0-9_-]{16}$/
+export const PAIR_TOKEN_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/
+export const MAX_PAIRING_NOTE_LENGTH = 160
+export const MAX_PAIRING_REQUEST_BYTES = 32 * 1024
 export const PEER_EVENT_TYPES = [
   'peer.room.post',
   'peer.room.post_ack',
@@ -24,6 +31,8 @@ export const PEER_EVENT_TYPES = [
   'peer.room.sync_response',
   'peer.room.dm',
   'peer.dm',
+  'peer.pair.request',
+  'peer.pair.result',
   'peer.voice.presence',
   'peer.voice.signal',
   'peer.space.view',
@@ -40,6 +49,7 @@ export const ATTACHMENT_CHUNK_BYTES = 10 * 1024 * 1024
 export const IM_A2A_PEER_EXTENSION_URI = 'urn:virtualbeings:im-proto:v1'
 export const IM_ROOM_DM_EXTENSION_URI = 'urn:virtualbeings:im:room-dm:1'
 export const IM_PAIRING_BUNDLE_PREFIX = 'im-id:v1:'
+export const IM_PAIRING_INVITE_PREFIX = 'im-pair:v1:'
 export const IM_A2A_PROTOCOL_VERSION = '0.3.0'
 
 export interface ImNodeIdentityPublic {
@@ -230,6 +240,21 @@ export interface PeerRoomDmPayload {
   to_actor: string
   frame: PeerRelayFrame
 }
+/** One-way pairing request authenticated by a capability token issued by the target node. */
+export interface PeerPairRequestPayload {
+  request_id: string
+  token_id: string
+  token_secret: string
+  requester_card: A2aAgentCard
+  note?: string
+}
+/** Acceptance notice sent over the paired channel after a pairing request is approved. */
+export interface PeerPairResultPayload {
+  request_id: string
+  token_id: string
+  decision: 'accepted'
+  responder_card: A2aAgentCard
+}
 /** Minimal V1 presence fields; payloads remain extensible because no closed schema is defined. */
 export interface PeerVoicePresencePayload extends Record<string, unknown> {
   room_id: string
@@ -326,6 +351,8 @@ export interface PeerEventPayloadMap {
   'peer.room.sync_response': PeerRoomSyncResponsePayload
   'peer.room.dm': PeerRoomDmPayload
   'peer.dm': PeerDmPayload
+  'peer.pair.request': PeerPairRequestPayload
+  'peer.pair.result': PeerPairResultPayload
   'peer.voice.presence': PeerVoicePresencePayload
   'peer.voice.signal': PeerVoiceSignalPayload
   'peer.space.view': PeerSpaceViewPayload
@@ -449,6 +476,16 @@ export interface DecodedPairingBundle {
   peerExtension: ImA2aPeerExtensionParams | null
   note?: string
 }
+export interface PairingInviteBundle {
+  v: 1
+  card: A2aAgentCard
+  token_id: string
+  token_secret: string
+  expires_at: string
+}
+export interface DecodedPairingInvite extends PairingInviteBundle {
+  peerExtension: ImA2aPeerExtensionParams
+}
 
 export function encodeBase64Url(input: Uint8Array): string {
   let binary = ''
@@ -556,6 +593,46 @@ export function signatureIsValid(value: unknown): boolean {
 
 export function validNodeId(value: unknown): value is string {
   return string(value) && IM_NODE_ID_PATTERN.test(value)
+}
+export function validPairTokenId(value: unknown): value is string {
+  if (!string(value) || !PAIR_TOKEN_ID_PATTERN.test(value)) return false
+  try {
+    const encoded = value.slice(PAIR_TOKEN_ID_PREFIX.length)
+    const decoded = decodeBase64Url(encoded)
+    return decoded.length === 12 && encodeBase64Url(decoded) === encoded
+  } catch {
+    return false
+  }
+}
+export function validPairTokenSecret(value: unknown): value is string {
+  if (!string(value) || !PAIR_TOKEN_SECRET_PATTERN.test(value)) return false
+  try {
+    const decoded = decodeBase64Url(value)
+    return decoded.length === 32 && encodeBase64Url(decoded) === value
+  } catch {
+    return false
+  }
+}
+export function isA2aAgentCardShape(value: unknown): value is A2aAgentCard {
+  const item = record(value)
+  const capabilities = record(item?.['capabilities'])
+  if (
+    !item ||
+    !nonEmpty(item['name']) ||
+    !string(item['description']) ||
+    !string(item['version']) ||
+    !string(item['url']) ||
+    !string(item['protocolVersion']) ||
+    !capabilities
+  ) {
+    return false
+  }
+  const extensions = capabilities['extensions']
+  if (!Array.isArray(extensions)) return false
+  return extensions.some((entry) => {
+    const ext = record(entry)
+    return ext?.['uri'] === IM_A2A_PEER_EXTENSION_URI && validPublicIdentity(record(ext['params']))
+  })
 }
 export function validRoomId(value: unknown): value is string {
   return string(value) && ROOM_ID.test(value)

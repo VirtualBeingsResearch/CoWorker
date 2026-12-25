@@ -27,11 +27,14 @@ import { Button, Input, Modal, Select } from '@coworker/ui/primitives'
 import { HubTabs, usePageChrome } from '../pageChrome'
 import {
   addPeer,
+  createPairInvite,
   deletePeer,
   dropExpiredChat,
   fetchActorAttention,
   fetchActorInvites,
   fetchImNode,
+  fetchPairInvites,
+  fetchPairRequests,
   fetchPairingBundle,
   fetchPeers,
   fetchRelayHealth,
@@ -42,7 +45,10 @@ import {
   patchPeer,
   patchRoomQuota,
   purgeRoom,
+  resendPeerPairing,
+  respondPairRequest,
   retireRoom,
+  revokePairInvite,
   rollbackAttentionPolicy,
   saveAttentionFocus,
   setAttentionLock,
@@ -54,6 +60,7 @@ import {
   type AttentionMode,
   type ImInvite,
   type ImNode,
+  type ImPairInviteCreated,
   type ImRoom,
 } from './model'
 import './attention-controls.css'
@@ -191,10 +198,27 @@ export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }
   )
 }
 
+function shortFingerprint(publicKey: string): string {
+  return (publicKey.match(/.{1,4}/g) ?? []).slice(0, 5).join(' ')
+}
+
 function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refreshKey: number }) {
   const peerList = useLoad(fetchPeers, [])
   const pairing = useLoad(fetchPairingBundle, [])
+  const pairInvites = useLoad(fetchPairInvites, [])
+  const pairRequests = useLoad(fetchPairRequests, [])
   const [bundle, setBundle] = useState('')
+  const [pairNote, setPairNote] = useState('')
+  const [inviteLabel, setInviteLabel] = useState('')
+  const [inviteTtl, setInviteTtl] = useState<'15m' | '24h'>('15m')
+  const [inviteMaxUses, setInviteMaxUses] = useState<'1' | '5' | '10'>('1')
+  const [inviteAutoAccept, setInviteAutoAccept] = useState(false)
+  const [inviteBusy, setInviteBusy] = useState(false)
+  const [inviteError, setInviteError] = useState('')
+  const [createdInvite, setCreatedInvite] = useState<ImPairInviteCreated | null>(null)
+  const [busyRequests, setBusyRequests] = useState<ReadonlySet<string>>(() => new Set())
+  const [reEnableChecks, setReEnableChecks] = useState<ReadonlySet<string>>(() => new Set())
+  const [requestError, setRequestError] = useState('')
   const [copyNotice, setCopyNotice] = useState('')
   const [copyError, setCopyError] = useState('')
   const [settingsError, setSettingsError] = useState('')
@@ -205,6 +229,8 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
     if (refreshKey > 0) {
       void peerList.reload()
       void pairing.reload()
+      void pairInvites.reload()
+      void pairRequests.reload()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey])
@@ -234,6 +260,57 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
       })
     }
   }
+  const handleCreateInvite = async () => {
+    setInviteBusy(true)
+    setInviteError('')
+    try {
+      const ttl_ms = inviteAutoAccept || inviteTtl === '15m' ? 15 * 60 * 1000 : 24 * 60 * 60 * 1000
+      const max_uses = inviteAutoAccept ? 1 : Number(inviteMaxUses)
+      const created = await createPairInvite({
+        ...(inviteLabel.trim() ? { label: inviteLabel.trim() } : {}),
+        ttl_ms,
+        max_uses,
+        mode: inviteAutoAccept ? 'auto_accept' : 'confirm',
+      })
+      setCreatedInvite(created)
+      setInviteLabel('')
+      await pairInvites.reload()
+      await copyText(created.invite_code, t('好友邀请码已复制'))
+    } catch (cause) {
+      setInviteError(cause instanceof Error ? cause.message : t('生成邀请码失败'))
+    } finally {
+      setInviteBusy(false)
+    }
+  }
+  const handleRevokeInvite = async (tokenId: string) => {
+    setInviteError('')
+    try {
+      await revokePairInvite(tokenId)
+      if (createdInvite?.invite.token_id === tokenId) setCreatedInvite(null)
+      await pairInvites.reload()
+    } catch (cause) {
+      setInviteError(cause instanceof Error ? cause.message : t('撤销邀请码失败'))
+    }
+  }
+  const handleRespondRequest = async (requestId: string, decision: 'accept' | 'decline') => {
+    setBusyRequests((current) => new Set(current).add(requestId))
+    setRequestError('')
+    try {
+      await respondPairRequest(requestId, {
+        decision,
+        ...(decision === 'accept' && reEnableChecks.has(requestId) ? { re_enable: true } : {}),
+      })
+      await Promise.all([pairRequests.reload(), pairInvites.reload(), peerList.reload()])
+    } catch (cause) {
+      setRequestError(cause instanceof Error ? cause.message : t('处理好友请求失败'))
+    } finally {
+      setBusyRequests((current) => {
+        const next = new Set(current)
+        next.delete(requestId)
+        return next
+      })
+    }
+  }
   const settings = node.data?.settings
   const update = async (patch: Record<string, unknown>) => {
     try {
@@ -244,13 +321,23 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
       setSettingsError(cause instanceof Error ? cause.message : t('保存失败'))
     }
   }
+  const isInviteInput = bundle.trim().startsWith('im-pair:v1:')
   const submitPeer = async (event: FormEvent) => {
     event.preventDefault()
     try {
-      await addPeer(bundle.trim())
+      const result = await addPeer(bundle.trim(), isInviteInput ? pairNote : undefined)
       setBundle('')
+      setPairNote('')
       setPeerError('')
-      setPeerNotice(t('好友节点已添加'))
+      setPeerNotice(
+        result.pair_status === 'paired'
+          ? t('已通过邀请码完成双向配对')
+          : result.pair_status === 'pending'
+            ? t('好友请求已发送，等待对方确认')
+            : result.pair_status === 'unreachable'
+              ? t('已暂存节点，但暂无法连通对方端点，请检查网络或中继后重发申请')
+              : t('好友节点已添加'),
+      )
       await peerList.reload()
     } catch (cause) {
       setPeerNotice('')
@@ -258,6 +345,10 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
     }
   }
   const identity: Record<string, unknown> = node.data?.identity || {}
+  const activeInvites = (pairInvites.data || []).filter(
+    (inv) => inv.status === 'active' || inv.status === 'claimed',
+  )
+  const pendingRequests = (pairRequests.data || []).filter((req) => req.status === 'pending')
   // The node payload carries the identity nested; older fixture-shaped
   // responses also expose `node_id`/`public_key` at the top level.
   const nodeRoot = asRecord(node.data)
@@ -345,9 +436,203 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                 {copyError || copyNotice}
               </p>
             )}
+            <div className="im-pair-invites">
+              <div className="im-pairing-copy">
+                <b>{t('一次性好友邀请码')}</b>
+                <small>
+                  {t(
+                    '生成限时、限次的邀请码发给对方单向导入；请求仅在本管理端审批，不进入 Agent 上下文。',
+                  )}
+                </small>
+              </div>
+              <div className="im-pair-invite-form">
+                <input
+                  value={inviteLabel}
+                  maxLength={80}
+                  disabled={inviteBusy}
+                  placeholder={t('本地备注（选填，例如：给小王）')}
+                  aria-label={t('本地备注（选填，例如：给小王）')}
+                  onChange={(event) => setInviteLabel(event.target.value)}
+                />
+                <Select
+                  value={inviteAutoAccept ? '15m' : inviteTtl}
+                  disabled={inviteBusy || inviteAutoAccept}
+                  aria-label={t('邀请码有效期')}
+                  onChange={(next) => setInviteTtl(next === '24h' ? '24h' : '15m')}
+                  options={[
+                    { value: '15m', label: t('15 分钟') },
+                    { value: '24h', label: t('24 小时') },
+                  ]}
+                />
+                <Select
+                  value={inviteAutoAccept ? '1' : inviteMaxUses}
+                  disabled={inviteBusy || inviteAutoAccept}
+                  aria-label={t('可用次数')}
+                  onChange={(next) => setInviteMaxUses(next === '5' || next === '10' ? next : '1')}
+                  options={[
+                    { value: '1', label: t('限用 1 次') },
+                    { value: '5', label: t('限用 5 次') },
+                    { value: '10', label: t('限用 10 次') },
+                  ]}
+                />
+                <label className="im-pair-invite-check">
+                  <input
+                    type="checkbox"
+                    checked={inviteAutoAccept}
+                    disabled={inviteBusy}
+                    onChange={(event) => {
+                      const checked = event.target.checked
+                      setInviteAutoAccept(checked)
+                      if (checked) {
+                        setInviteTtl('15m')
+                        setInviteMaxUses('1')
+                      }
+                    }}
+                  />
+                  <span>{t('单次免确认自动通过（15 分钟）')}</span>
+                </label>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={inviteBusy}
+                  onClick={() => void handleCreateInvite()}
+                >
+                  {t(inviteBusy ? '生成中…' : '生成好友邀请码')}
+                </Button>
+              </div>
+              {inviteError && <p className="im-feedback error">{inviteError}</p>}
+              {createdInvite && (
+                <div className="im-pair-invite-created">
+                  <small>{t('一次性邀请码仅展示一次，请复制发给对方：')}</small>
+                  <div className="im-pairing-row">
+                    <input
+                      className="im-mono-field"
+                      readOnly
+                      aria-label={t('一次性好友邀请码')}
+                      value={createdInvite.invite_code}
+                    />
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        void copyText(createdInvite.invite_code, t('好友邀请码已复制'))
+                      }
+                    >
+                      <Clipboard size={14} />
+                      {t('复制邀请码')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {activeInvites.length > 0 && (
+                <ul className="im-pair-invite-list">
+                  {activeInvites.map((inv) => (
+                    <li className="im-pair-invite-item" key={inv.token_id}>
+                      <div className="im-pair-request-meta">
+                        <b>{inv.label || inv.token_id}</b>
+                        <span className="hub-tag" data-tone="accent">
+                          {t(inv.mode === 'auto_accept' ? '免确认' : '需人工确认')}
+                        </span>
+                        <span>
+                          {inv.used_count + inv.pending_count}/{inv.max_uses}
+                        </span>
+                        <span>{formatDateTime(inv.expires_at)}</span>
+                      </div>
+                      <Button size="sm" onClick={() => void handleRevokeInvite(inv.token_id)}>
+                        {t('撤销')}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </>
         )}
       </section>
+      {pendingRequests.length > 0 && (
+        <section className="im-card im-pair-requests">
+          <div className="hub-section-title">
+            <div>
+              <h2>
+                {t('待确认好友请求')}
+                <span className="im-title-count">({pendingRequests.length})</span>
+              </h2>
+              <p>{t('核对节点 ID、Ed25519 指纹与端点后再同意；拒绝将静默处理。')}</p>
+            </div>
+          </div>
+          {requestError && <p className="im-feedback error">{requestError}</p>}
+          <ul className="im-pair-request-list">
+            {pendingRequests.map((req) => {
+              const busy = busyRequests.has(req.request_id)
+              const reEnableChecked = reEnableChecks.has(req.request_id)
+              return (
+                <li className="im-pair-request-card" key={req.request_id}>
+                  <div className="im-pair-request-body">
+                    <div className="im-friend-id">
+                      <b>{req.requester_name}</b>
+                      <span className="hub-tag" data-tone="neutral">
+                        {t('对方自报')}
+                      </span>
+                      <code>{req.requester_node_id}</code>
+                    </div>
+                    <div className="im-pair-request-meta">
+                      <span>ed25519 {shortFingerprint(req.requester_public_key)}</span>
+                      <span>{req.requester_endpoint || t('未提供直连端点')}</span>
+                      {req.invite_label ? <span>{req.invite_label}</span> : null}
+                      <span>{formatDateTime(req.expires_at)}</span>
+                    </div>
+                    {req.note ? <small className="im-wrap">{req.note}</small> : null}
+                    {req.loopback_warning ? (
+                      <p className="im-pair-warning">
+                        {t(
+                          '远端连接声明了本机回环端点，同意后默认仅信任其入站连接，不保存回环出站地址。',
+                        )}
+                      </p>
+                    ) : null}
+                    {req.existing_disabled ? (
+                      <label className="im-pair-invite-check">
+                        <input
+                          type="checkbox"
+                          checked={reEnableChecked}
+                          disabled={busy}
+                          onChange={(event) => {
+                            const checked = event.target.checked
+                            setReEnableChecks((current) => {
+                              const next = new Set(current)
+                              if (checked) next.add(req.request_id)
+                              else next.delete(req.request_id)
+                              return next
+                            })
+                          }}
+                        />
+                        <span>{t('该节点已停用，勾选此项以在同意时重新启用')}</span>
+                      </label>
+                    ) : null}
+                  </div>
+                  <div className="im-pair-request-actions">
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void handleRespondRequest(req.request_id, 'decline')}
+                    >
+                      <X size={14} />
+                      {t('拒绝')}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={busy || (Boolean(req.existing_disabled) && !reEnableChecked)}
+                      onClick={() => void handleRespondRequest(req.request_id, 'accept')}
+                    >
+                      <Check size={14} />
+                      {t('同意并添加')}
+                    </Button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
       <section className="im-card">
         <div className="hub-section-title">
           <div>
@@ -427,16 +712,28 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
         </div>
         <form className="im-peer-add" onSubmit={submitPeer}>
           <label>
-            <span>{t('粘贴 Pairing Bundle')}</span>
+            <span>{t('粘贴 Pairing Bundle 或好友邀请码')}</span>
             <input
               value={bundle}
               onChange={(event) => setBundle(event.target.value)}
-              placeholder={t('粘贴配对包')}
-              aria-label={t('粘贴 Pairing Bundle')}
+              placeholder={t('粘贴配对包 im-id:v1:... 或好友邀请码 im-pair:v1:...')}
+              aria-label={t('粘贴 Pairing Bundle 或好友邀请码')}
             />
           </label>
+          {isInviteInput && (
+            <label>
+              <span>{t('打招呼附言（选填）')}</span>
+              <input
+                value={pairNote}
+                maxLength={160}
+                onChange={(event) => setPairNote(event.target.value)}
+                placeholder={t('仅展示给对方审批人')}
+                aria-label={t('打招呼附言（选填）')}
+              />
+            </label>
+          )}
           <Button variant="primary" size="sm" type="submit" disabled={!bundle.trim()}>
-            {t('添加好友')}
+            {t(isInviteInput ? '发送好友请求' : '添加好友')}
           </Button>
         </form>
         {(peerError || peerNotice) && (
@@ -483,6 +780,14 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                       <span className="hub-pill" data-tone="neutral">
                         <i />
                         {t('已停用')}
+                      </span>
+                    )
+                  }
+                  if (peer.pairing_state === 'pending_outbound') {
+                    return (
+                      <span className="hub-pill" data-tone="accent">
+                        <i />
+                        {t('等待对方确认')}
                       </span>
                     )
                   }
@@ -555,18 +860,31 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                 header: t('操作'),
                 cellProps: () => ({ className: 'im-row-actions' }),
                 cell: (peer) => (
-                  <button
-                    className="danger-outline mini"
-                    type="button"
-                    disabled={busyPeers.has(peer.node_id)}
-                    onClick={() => {
-                      if (window.confirm(t('移除这个好友节点？')))
-                        void operatePeer(peer.node_id, () => deletePeer(peer.node_id))
-                    }}
-                  >
-                    <Trash2 size={13} />
-                    {t('移除')}
-                  </button>
+                  <>
+                    {peer.pairing_state === 'pending_outbound' && (
+                      <Button
+                        size="sm"
+                        disabled={busyPeers.has(peer.node_id)}
+                        onClick={() =>
+                          void operatePeer(peer.node_id, () => resendPeerPairing(peer.node_id))
+                        }
+                      >
+                        {t('重发申请')}
+                      </Button>
+                    )}{' '}
+                    <button
+                      className="danger-outline mini"
+                      type="button"
+                      disabled={busyPeers.has(peer.node_id)}
+                      onClick={() => {
+                        if (window.confirm(t('移除这个好友节点？')))
+                          void operatePeer(peer.node_id, () => deletePeer(peer.node_id))
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      {t('移除')}
+                    </button>
+                  </>
                 ),
               },
             ]}

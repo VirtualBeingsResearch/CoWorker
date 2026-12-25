@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { SqliteStorage } from '@virtualbeings/im-proto/storage-sqlite'
@@ -25,8 +26,12 @@ import {
   buildImA2aAgentCard,
   createPeerEventId,
   createPeerRelayFrame,
+  decodePairingInvite,
   decryptEnvelopeForRecipient,
+  derivePairingHopKey,
   IM_ROOM_DM_EXTENSION_URI,
+  isPairingInviteCode,
+  MAX_PAIRING_NOTE_LENGTH,
   publicImIdentity,
   signEnvelope,
   verifyEnvelope,
@@ -36,12 +41,24 @@ import {
   type PeerDmPayload,
   type PeerEnvelope,
   type PeerEventType,
+  type PeerPairRequestPayload,
+  type PeerPairResultPayload,
   type PeerRelayFrame,
   type PeerRoomDmPayload,
 } from '@virtualbeings/im-proto/wire'
 import { loadOrCreateIdentity } from './identity.js'
+import {
+  PairError,
+  PairInviteManager,
+  type ApprovePairRequestOptions,
+  type CreatePairInviteInput,
+  type ImPairInviteCreated,
+  type ImPairInviteView,
+  type ImPairRequestView,
+  type ReceivePairSourceMeta,
+} from './pairing.js'
 import { PeerRegistry, type ImPeer } from './peers.js'
-import { authenticateFrame, sendSignedFrame } from './transport.js'
+import { authenticateFrame, sendSignedFrame, type SendSignedFrameOptions } from './transport.js'
 
 export interface ImSettings {
   capabilities: { participant: boolean; relay: boolean; host: boolean }
@@ -60,7 +77,11 @@ export interface ImRuntimeOptions {
   actors?: () => string[]
   listSpriteIds?: () => string[]
   capabilities?: ImSettings['capabilities']
-  transport?: (peer: ImPeer, frame: PeerRelayFrame) => Promise<void>
+  transport?: (
+    peer: ImPeer,
+    frame: PeerRelayFrame,
+    options?: SendSignedFrameOptions,
+  ) => Promise<{ pairStatus?: 'paired' | 'pending' } | void>
   now?: () => number
   /**
    * Where `im-proto` keeps its state: peers, rooms, the outbox. Without it a
@@ -86,11 +107,20 @@ export class ImTransportError extends Error {
   }
 }
 export type ImEnvelopeListener = (envelope: PeerEnvelope) => void | Promise<void>
+export type ImReceiveResult = ReceiveFrameResult & {
+  pair_status?: 'paired' | 'pending'
+  request_id?: string
+}
+export interface AddPairingResult {
+  peer: ImPeer
+  pair_status: 'static' | 'paired' | 'pending' | 'unreachable'
+}
 export interface ImRuntime {
   readonly identity: ImNodeIdentity
   readonly publicIdentity: ImNodeIdentityPublic
   readonly name: string
   readonly peers: PeerRegistry
+  readonly pairing: PairInviteManager
   readonly node: ImNode
   readonly rooms: RoomService
   readonly attachments: ImAttachmentService
@@ -99,6 +129,18 @@ export interface ImRuntime {
   configure(patch: Partial<ImSettings>): Promise<ImSettings>
   card(): Promise<A2aAgentCard>
   pairingCode(): Promise<string>
+  addPairingCode(code: string, options?: { note?: string }): Promise<AddPairingResult>
+  resendPairingRequest(nodeId: string): Promise<AddPairingResult>
+  createPairInvite(input?: CreatePairInviteInput): Promise<ImPairInviteCreated>
+  listPairInvites(): Promise<ImPairInviteView[]>
+  revokePairInvite(tokenId: string): Promise<boolean>
+  listPairRequests(): Promise<ImPairRequestView[]>
+  approvePairRequest(
+    requestId: string,
+    options?: ApprovePairRequestOptions,
+  ): Promise<{ peer: ImPeer; request: ImPairRequestView }>
+  declinePairRequest(requestId: string): Promise<ImPairRequestView>
+  canAcceptPairingRequestHeader(headers: Headers): Promise<boolean>
   sendEvent(
     targets: string[],
     type: PeerEventType,
@@ -112,7 +154,11 @@ export interface ImRuntime {
     actor: string,
     text: string,
   ): Promise<{ event_id: string; status: 'sent' }>
-  receive(rawBody: Uint8Array, headers: Headers): Promise<ReceiveFrameResult>
+  receive(
+    rawBody: Uint8Array,
+    headers: Headers,
+    sourceMeta?: ReceivePairSourceMeta,
+  ): Promise<ImReceiveResult>
   onEnvelope(listener: ImEnvelopeListener): () => void
   onEvent(listener: (event: NodeEvent) => void | Promise<void>): () => void
   close(): Promise<void>
@@ -134,6 +180,7 @@ const DEFAULTS: ImSettings = {
 class Runtime implements ImRuntime {
   readonly publicIdentity: ImNodeIdentityPublic
   readonly peers: PeerRegistry
+  readonly pairing: PairInviteManager
   readonly node: ImNode
   readonly rooms: RoomService
   readonly attachments: ImAttachmentService
@@ -167,6 +214,14 @@ class Runtime implements ImRuntime {
     Object.assign(this.identity.capabilities, settings.capabilities)
     Object.assign(this.publicIdentity.capabilities, settings.capabilities)
     this.peers = new PeerRegistry(storage, identity.node_id, () => this.config.allow_relay)
+    this.pairing = new PairInviteManager(
+      storage,
+      identity,
+      this.peers,
+      () => this.card(),
+      () => this.opts.now?.() ?? Date.now(),
+      (peer, requestId, tokenId) => this.pushPairAccepted(peer, requestId, tokenId),
+    )
     this.node = new ImNode({
       identity: this.publicIdentity,
       storage,
@@ -273,6 +328,182 @@ class Runtime implements ImRuntime {
   async pairingCode() {
     const { encodePairingBundle } = await import('@virtualbeings/im-proto/wire')
     return encodePairingBundle(await this.card())
+  }
+  async createPairInvite(input?: CreatePairInviteInput) {
+    return this.pairing.createInvite(input)
+  }
+  async listPairInvites() {
+    return this.pairing.listInvites()
+  }
+  async revokePairInvite(tokenId: string) {
+    return this.pairing.revokeInvite(tokenId)
+  }
+  async listPairRequests() {
+    return this.pairing.listRequests()
+  }
+  async approvePairRequest(requestId: string, options?: ApprovePairRequestOptions) {
+    return this.pairing.approveRequest(requestId, options)
+  }
+  async declinePairRequest(requestId: string) {
+    return this.pairing.declineRequest(requestId)
+  }
+  async canAcceptPairingRequestHeader(headers: Headers) {
+    const tokenId = headers.get('x-im-pair-token-id') ?? ''
+    const nodeId = headers.get('x-im-node-id') ?? ''
+    if (!tokenId) return false
+    return this.pairing.canAcceptInviteHeader(tokenId, nodeId, this.opts.now?.() ?? Date.now())
+  }
+  private async pushPairAccepted(peer: ImPeer, requestId: string, tokenId: string) {
+    if (this.closed) return
+    const now = this.opts.now?.() ?? Date.now()
+    const payload: PeerPairResultPayload = {
+      request_id: requestId,
+      token_id: tokenId,
+      decision: 'accepted',
+      responder_card: await this.card(),
+    }
+    const envelope = await signEnvelope(
+      {
+        protocol_version: 1,
+        event_id: createPeerEventId(),
+        from_node_id: this.identity.node_id,
+        timestamp: new Date(now).toISOString(),
+        type: 'peer.pair.result',
+        payload,
+      },
+      this.identity,
+    )
+    const frame = await createPeerRelayFrame(envelope, [peer], {
+      target_node_ids: [peer.node_id],
+      priority: 'control',
+      hop_limit: 0,
+      created_at: now,
+      expires_at: now + 30_000,
+    })
+    if (this.opts.transport) await this.opts.transport(peer, frame)
+    else await sendSignedFrame(this.identity, this.peers, frame, 5000)
+  }
+  async addPairingCode(code: string, options: { note?: string } = {}): Promise<AddPairingResult> {
+    if (!isPairingInviteCode(code)) {
+      const peer = await this.peers.addCode(code)
+      return { peer, pair_status: 'static' }
+    }
+    const decoded = await decodePairingInvite(code)
+    const now = this.opts.now?.() ?? Date.now()
+    if (decoded.peerExtension.node_id === this.identity.node_id) {
+      throw new ImTransportError('cannot pair local identity', 400, 'IM_PAIR_SELF')
+    }
+    if (Date.parse(decoded.expires_at) <= now) {
+      throw new ImTransportError('pairing invite expired', 400, 'IM_PAIR_INVITE_EXPIRED')
+    }
+    const note = options.note?.trim()
+    if (note !== undefined && note.length > MAX_PAIRING_NOTE_LENGTH) {
+      throw new ImTransportError('pairing note too long', 400, 'IM_PAIR_NOTE_TOO_LONG')
+    }
+    const existedBefore = await this.peers.get(decoded.peerExtension.node_id)
+    const peer = await this.peers.addFromCard(decoded.card, {
+      pairing_state: 'pending_outbound',
+      pending_token_id: decoded.token_id,
+      pending_expires_at: decoded.expires_at,
+    })
+    const requestId = randomUUID()
+    const payload: PeerPairRequestPayload = {
+      request_id: requestId,
+      token_id: decoded.token_id,
+      token_secret: decoded.token_secret,
+      requester_card: await this.card(),
+      ...(note ? { note } : {}),
+    }
+    const envelope = await signEnvelope(
+      {
+        protocol_version: 1,
+        event_id: createPeerEventId(),
+        from_node_id: this.identity.node_id,
+        timestamp: new Date(now).toISOString(),
+        type: 'peer.pair.request',
+        payload,
+      },
+      this.identity,
+    )
+    const frame = await createPeerRelayFrame(envelope, [decoded.peerExtension], {
+      target_node_ids: [decoded.peerExtension.node_id],
+      priority: 'control',
+      hop_limit: 0,
+      created_at: now,
+      expires_at: Date.parse(decoded.expires_at),
+    })
+    const hopAuthKey = await derivePairingHopKey(decoded.token_id, decoded.token_secret)
+    await this.pairing.saveOutboundAttempt({
+      peer_node_id: peer.node_id,
+      token_id: decoded.token_id,
+      hop_auth_key: hopAuthKey,
+      request_id: requestId,
+      frame,
+      expires_at: decoded.expires_at,
+    })
+    return this.transmitOutboundPairAttempt(
+      peer,
+      !existedBefore,
+      decoded.token_id,
+      hopAuthKey,
+      frame,
+    )
+  }
+  async resendPairingRequest(nodeId: string): Promise<AddPairingResult> {
+    const peer = await this.peers.get(nodeId)
+    if (!peer) throw new ImTransportError('unknown peer', 404, 'IM_PEER_UNKNOWN')
+    if (peer.pairing_state !== 'pending_outbound') {
+      return { peer, pair_status: 'paired' }
+    }
+    const attempt = await this.pairing.getOutboundAttempt(nodeId)
+    if (!attempt) {
+      throw new ImTransportError('pairing invite expired', 410, 'IM_PAIR_INVITE_EXPIRED')
+    }
+    return this.transmitOutboundPairAttempt(
+      peer,
+      false,
+      attempt.token_id,
+      attempt.hop_auth_key,
+      attempt.frame,
+    )
+  }
+  private async transmitOutboundPairAttempt(
+    peer: ImPeer,
+    rollbackOnAuthFail: boolean,
+    tokenId: string,
+    hopAuthKey: string,
+    frame: PeerRelayFrame,
+  ): Promise<AddPairingResult> {
+    try {
+      const sendOpts: SendSignedFrameOptions = { pairInvite: { tokenId, hopAuthKey } }
+      const receipt = this.opts.transport
+        ? await this.opts.transport(peer, frame, sendOpts)
+        : await sendSignedFrame(this.identity, this.peers, frame, 5000, sendOpts)
+      if (receipt && receipt.pairStatus === 'paired') {
+        await this.pairing.clearOutboundAttempt(peer.node_id)
+        const updated = (await this.peers.markPaired(peer.node_id)) ?? peer
+        return { peer: updated, pair_status: 'paired' }
+      }
+      const current = (await this.peers.get(peer.node_id)) ?? peer
+      if (current.pairing_state !== 'pending_outbound') {
+        await this.pairing.clearOutboundAttempt(peer.node_id)
+        return { peer: current, pair_status: 'paired' }
+      }
+      return { peer: current, pair_status: 'pending' }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      const isAuthRejected =
+        message === 'IM_HTTP_401' ||
+        message === 'IM_HTTP_403' ||
+        (error instanceof PairError && error.status === 401) ||
+        (error instanceof ImTransportError && (error.status === 401 || error.status === 403))
+      if (isAuthRejected) {
+        await this.pairing.clearOutboundAttempt(peer.node_id)
+        if (rollbackOnAuthFail) await this.peers.remove(peer.node_id)
+        throw new ImTransportError('pairing invite rejected', 401, 'IM_PAIR_INVITE_REJECTED')
+      }
+      return { peer, pair_status: 'unreachable' }
+    }
   }
   private postAckKey(host: string, room: string, clientMsgId: string) {
     return `im:post-ack:${JSON.stringify([host, room, clientMsgId])}`
@@ -559,6 +790,19 @@ class Runtime implements ImRuntime {
       }
       return
     }
+    if (envelope.type === 'peer.pair.request') {
+      throw new ImTransportError('unexpected pairing request', 400, 'IM_FRAME_INVALID')
+    }
+    if (envelope.type === 'peer.pair.result') {
+      if (wireFrame.route_trace.length > 1) {
+        throw new ImTransportError('relayed pair result not allowed', 403, 'IM_ROUTE_DENIED')
+      }
+      const result = envelope.payload
+      await this.peers.addFromCard(result.responder_card, { pairing_state: 'paired' })
+      await this.peers.markPaired(envelope.from_node_id)
+      await this.pairing.clearOutboundAttempt(envelope.from_node_id)
+      return
+    }
     await this.handleHostAck(envelope)
     if (envelope.type === 'peer.dm') {
       const p = envelope.payload as PeerDmPayload
@@ -598,15 +842,30 @@ class Runtime implements ImRuntime {
     await this.rooms.receive(envelope)
     for (const listener of this.envelopeListeners) await listener(envelope)
   }
-  async receive(rawBody: Uint8Array, headers: Headers) {
+  async receive(
+    rawBody: Uint8Array,
+    headers: Headers,
+    sourceMeta: ReceivePairSourceMeta = {},
+  ): Promise<ImReceiveResult> {
+    const nowMs = this.opts.now?.() ?? Date.now()
+    const pairTokenId = headers.get('x-im-pair-token-id')
+    if (pairTokenId !== null) {
+      try {
+        const result = await this.pairing.receivePairingFrame(rawBody, headers, sourceMeta, nowMs)
+        return {
+          status: result.status,
+          event_id: result.event_id,
+          pair_status: result.pair_status,
+          ...(result.request_id ? { request_id: result.request_id } : {}),
+        }
+      } catch (error) {
+        const x = error as Error & { status?: number; code?: string }
+        throw new ImTransportError(x.message, x.status ?? 401, x.code ?? 'IM_AUTH_FAILED')
+      }
+    }
     let authenticated
     try {
-      authenticated = await authenticateFrame(
-        rawBody,
-        headers,
-        this.peers,
-        this.opts.now?.() ?? Date.now(),
-      )
+      authenticated = await authenticateFrame(rawBody, headers, this.peers, nowMs)
     } catch (e) {
       const x = e as Error & { status?: number; code?: string }
       throw new ImTransportError(x.message, x.status ?? 401, x.code ?? 'IM_AUTH_FAILED')

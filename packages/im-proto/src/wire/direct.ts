@@ -3,25 +3,32 @@
 import type {
   A2aAgentCard,
   DecodedPairingBundle,
+  DecodedPairingInvite,
   ImA2aPeerExtensionParams,
   ImAddress,
   ImNodeIdentityPublic,
+  PairingInviteBundle,
 } from './types.js'
 import {
   IM_A2A_PEER_EXTENSION_URI,
   IM_A2A_PROTOCOL_VERSION,
   IM_PAIRING_BUNDLE_PREFIX,
+  IM_PAIRING_INVITE_PREFIX,
+  PAIR_TOKEN_ID_PREFIX,
   decodeBase64Url,
   encodeBase64Url,
   nonEmpty,
   record,
   string,
   validNodeId,
+  validPairTokenId,
+  validPairTokenSecret,
   validPublicIdentity,
   validRoomActor,
   validRoomId,
+  validTimestamp,
 } from './types.js'
-import { decoder, encoder, validateImNodeIdentityPublic } from './envelope.js'
+import { decoder, encoder, randomBytes, validateImNodeIdentityPublic } from './envelope.js'
 
 export const PEER_ADDRESS_ACTOR = /^[A-Za-z0-9][A-Za-z0-9_.@/:-]{0,127}$/
 export const ADDRESS_ACTOR = /^[A-Za-z0-9][A-Za-z0-9_.@/-]{0,127}$/
@@ -276,3 +283,88 @@ export async function decodePairingBundle(value: string): Promise<DecodedPairing
 }
 export const encodeImPairingBundle = encodePairingBundle
 export const decodeImPairingBundle = decodePairingBundle
+
+const MAX_PAIRING_INVITE_BYTES = 16 * 1024
+
+export function isPairingInviteCode(value: unknown): value is string {
+  return string(value) && value.trim().startsWith(IM_PAIRING_INVITE_PREFIX)
+}
+
+export function createPairingTokenId(): string {
+  return `${PAIR_TOKEN_ID_PREFIX}${encodeBase64Url(randomBytes(12))}`
+}
+
+export function createPairingSecret(): string {
+  return encodeBase64Url(randomBytes(32))
+}
+
+export async function encodePairingInvite(input: Omit<PairingInviteBundle, 'v'>): Promise<string> {
+  if (
+    !record(input) ||
+    !record(input.card) ||
+    !nonEmpty(input.card.name) ||
+    !validPairTokenId(input.token_id) ||
+    !validPairTokenSecret(input.token_secret) ||
+    !validTimestamp(input.expires_at)
+  ) {
+    throw new TypeError('invalid pairing invite')
+  }
+  const peerExtension = await extractImA2aPeerExtension(input.card)
+  if (!peerExtension) throw new TypeError('pairing invite card missing valid IM identity')
+  const bundle: PairingInviteBundle = {
+    v: 1,
+    card: input.card,
+    token_id: input.token_id,
+    token_secret: input.token_secret,
+    expires_at: input.expires_at,
+  }
+  const encoded = IM_PAIRING_INVITE_PREFIX + encodeBase64Url(encoder.encode(JSON.stringify(bundle)))
+  if (encoder.encode(encoded).length > MAX_PAIRING_INVITE_BYTES) {
+    throw new TypeError('pairing invite exceeds size limit')
+  }
+  return encoded
+}
+
+export async function decodePairingInvite(value: string): Promise<DecodedPairingInvite> {
+  const text = string(value) ? value.trim() : ''
+  if (
+    !text ||
+    !text.startsWith(IM_PAIRING_INVITE_PREFIX) ||
+    encoder.encode(text).length > MAX_PAIRING_INVITE_BYTES
+  ) {
+    throw new TypeError('invalid pairing invite')
+  }
+  let parsed: Record<string, unknown> | null
+  try {
+    parsed = record(
+      JSON.parse(decoder.decode(decodeBase64Url(text.slice(IM_PAIRING_INVITE_PREFIX.length)))),
+    )
+  } catch (error) {
+    throw new TypeError('invalid pairing invite', { cause: error })
+  }
+  if (
+    !parsed ||
+    Object.keys(parsed).some(
+      (key) => !['v', 'card', 'token_id', 'token_secret', 'expires_at'].includes(key),
+    ) ||
+    parsed['v'] !== 1 ||
+    !validPairTokenId(parsed['token_id']) ||
+    !validPairTokenSecret(parsed['token_secret']) ||
+    !validTimestamp(parsed['expires_at'])
+  ) {
+    throw new TypeError('invalid pairing invite')
+  }
+  const cardValue = record(parsed['card'])
+  if (!cardValue || !nonEmpty(cardValue['name'])) throw new TypeError('invalid A2A card')
+  const card = cardValue as unknown as A2aAgentCard
+  const peerExtension = await extractImA2aPeerExtension(card)
+  if (!peerExtension) throw new TypeError('pairing invite does not contain a valid IM identity')
+  return {
+    v: 1,
+    card,
+    peerExtension,
+    token_id: parsed['token_id'],
+    token_secret: parsed['token_secret'],
+    expires_at: parsed['expires_at'],
+  }
+}

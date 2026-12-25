@@ -24,6 +24,8 @@ import {
   EVENT_ID_PREFIX,
   IM_NODE_ID_PATTERN,
   IM_NODE_ID_PREFIX,
+  PAIRING_HOP_DOMAIN,
+  PAIRING_VERIFIER_DOMAIN,
   PEER_ENVELOPE_DOMAIN,
   PEER_EVENT_TYPES,
   PEER_HOP_DOMAIN,
@@ -39,6 +41,8 @@ import {
   targetNodeIdsMatchRecipientIds,
   validEventId,
   validNodeId,
+  validPairTokenId,
+  validPairTokenSecret,
   validPublicIdentity,
   validRoomId,
   validTimestamp,
@@ -573,6 +577,144 @@ export async function verifyHopRequestSignature(
   }
 }
 export const verifyPeerHopRequest = verifyHopRequestSignature
+
+function constantTimeEqualBytes(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false
+  let diff = 0
+  for (let index = 0; index < left.length; index += 1) {
+    diff |= left[index]! ^ right[index]!
+  }
+  return diff === 0
+}
+
+export async function derivePairingHopKey(tokenId: string, tokenSecret: string): Promise<string> {
+  if (!validPairTokenId(tokenId) || !validPairTokenSecret(tokenSecret)) {
+    throw new TypeError('invalid pairing token input')
+  }
+  const subtle = cryptoApi().subtle
+  const baseKey = await subtle.importKey('raw', ab(decodeBase64Url(tokenSecret)), 'HKDF', false, [
+    'deriveBits',
+  ])
+  const bits = fromAb(
+    await subtle.deriveBits(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: ab(encoder.encode(tokenId)),
+        info: ab(encoder.encode(PAIRING_HOP_DOMAIN)),
+      },
+      baseKey,
+      256,
+    ),
+  )
+  return encodeBase64Url(bits)
+}
+
+export async function hashPairingSecret(tokenId: string, tokenSecret: string): Promise<string> {
+  if (!validPairTokenId(tokenId) || !validPairTokenSecret(tokenSecret)) {
+    throw new TypeError('invalid pairing token input')
+  }
+  return await sha256Hex(encoder.encode(`${PAIRING_VERIFIER_DOMAIN}\n${tokenId}\n${tokenSecret}`))
+}
+
+export async function verifyPairingSecretHash(
+  tokenId: string,
+  tokenSecret: string,
+  expectedHash: string,
+): Promise<boolean> {
+  if (
+    !validPairTokenId(tokenId) ||
+    !validPairTokenSecret(tokenSecret) ||
+    !string(expectedHash) ||
+    !/^[a-f0-9]{64}$/.test(expectedHash)
+  ) {
+    return false
+  }
+  const actual = await hashPairingSecret(tokenId, tokenSecret)
+  return constantTimeEqualBytes(encoder.encode(actual), encoder.encode(expectedHash))
+}
+
+export async function getPairingHopSigningText(
+  tokenId: string,
+  nodeId: string,
+  timestamp: string,
+  rawBody: Uint8Array,
+): Promise<string> {
+  if (
+    !validPairTokenId(tokenId) ||
+    !validNodeId(nodeId) ||
+    !validTimestamp(timestamp) ||
+    !(rawBody instanceof Uint8Array)
+  ) {
+    throw new TypeError('invalid pairing hop signing input')
+  }
+  return `${PAIRING_HOP_DOMAIN}\n${tokenId}\n${nodeId}\n${timestamp}\n${await sha256Hex(Uint8Array.from(rawBody))}`
+}
+
+export async function signPairingHopProof(
+  rawBody: Uint8Array,
+  tokenId: string,
+  nodeId: string,
+  timestamp: string,
+  hopAuthKey: string,
+): Promise<string> {
+  if (!string(hopAuthKey)) throw new TypeError('invalid pairing hop auth key')
+  const rawKey = decodeBase64Url(hopAuthKey)
+  if (rawKey.length !== 32) throw new TypeError('invalid pairing hop auth key')
+  const message = await getPairingHopSigningText(tokenId, nodeId, timestamp, rawBody)
+  const subtle = cryptoApi().subtle
+  const key = await subtle.importKey('raw', ab(rawKey), { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+  ])
+  const mac = await subtle.sign('HMAC', key, ab(encoder.encode(message)))
+  return encodeBase64Url(fromAb(mac))
+}
+
+export async function verifyPairingHopProof(
+  rawBody: Uint8Array,
+  tokenId: string,
+  nodeId: string,
+  timestamp: string,
+  proof: string,
+  hopAuthKey: string,
+  options: VerifyEnvelopeOptions = {},
+): Promise<boolean> {
+  try {
+    if (
+      !(rawBody instanceof Uint8Array) ||
+      !validPairTokenId(tokenId) ||
+      !validNodeId(nodeId) ||
+      !validTimestamp(timestamp) ||
+      !string(proof) ||
+      !string(hopAuthKey)
+    ) {
+      return false
+    }
+    const rawProof = decodeBase64Url(proof)
+    const rawKey = decodeBase64Url(hopAuthKey)
+    if (rawProof.length !== 32 || rawKey.length !== 32) return false
+    const now = Number.isFinite(options.nowMs) ? Number(options.nowMs) : Date.now()
+    const maxSkewMs = Number(options.maxSkewMs ?? MAX_HOP_SKEW_MS)
+    if (
+      !Number.isFinite(maxSkewMs) ||
+      Math.abs(now - Date.parse(timestamp)) > Math.max(0, maxSkewMs)
+    ) {
+      return false
+    }
+    const message = await getPairingHopSigningText(tokenId, nodeId, timestamp, rawBody)
+    const subtle = cryptoApi().subtle
+    const key = await subtle.importKey(
+      'raw',
+      ab(rawKey),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    )
+    return await subtle.verify('HMAC', key, ab(rawProof), ab(encoder.encode(message)))
+  } catch {
+    return false
+  }
+}
 
 export function isEnvelopeEncryptionContext(value: unknown): value is EnvelopeEncryptionContext {
   const item = record(value)

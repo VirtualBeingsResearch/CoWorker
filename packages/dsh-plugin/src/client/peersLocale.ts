@@ -50,6 +50,7 @@ const strings = {
   'peers.health.degradedPlain': ['Delivery blocked', '投递受阻'],
   'peers.health.disabled': ['Disabled', '已停用'],
   'peers.health.unknown': ['Not contacted yet', '尚未通信'],
+  'peers.health.pendingApproval': ['Waiting for approval', '等待对方确认'],
   'peers.enabled': ['Enabled', '已启用'],
   'peers.disabled': ['Disabled', '已停用'],
   'peers.pendingRetries': ['{count} pending retries', '{count} 条待重试'],
@@ -145,6 +146,10 @@ const strings = {
   'peers.transport.disabled': [
     'Inbound verification and outbound delivery paused; history and configuration kept',
     '已暂停入站签验与出站投递，历史与配置保留',
+  ],
+  'peers.transport.pendingApproval': [
+    'Friend request sent; waiting for the other node to approve',
+    '已发送好友请求，等待对方确认',
   ],
   'peers.detail.nameTitle': ['Local display name (note)', '本地显示名（备注）'],
   'peers.detail.nameHint': [
@@ -277,15 +282,66 @@ const strings = {
     '在此导入对方节点的配对码',
   ],
   'peers.pairing.importHelp': [
-    'Supports im-id:v1:… pairing codes from CoWorker or any other human DSH node. Importing the same node again safely refreshes its endpoint and actors.',
-    '支持导入 CoWorker 或其他人类 DSH 节点的 im-id:v1:… 配对码，重复导入同一节点将会安全刷新其端点与角色。',
+    'Paste a one-time invite im-pair:v1:… to send a friend request, or a static pairing code im-id:v1:… from CoWorker or another DSH node.',
+    '粘贴一次性好友邀请码 im-pair:v1:… 可单向发起好友请求；也兼容导入静态配对码 im-id:v1:…（重复导入同一节点将安全刷新端点与角色）。',
   ],
   'peers.pairing.showCode': ['Show the pairing code text', '展开配对码文本'],
   'peers.pairing.hideCode': ['Hide the pairing code text', '收起配对码文本'],
   'peers.pairing.placeholder': [
-    'Paste the peer’s pairing code im-id:v1:…',
-    '粘贴对方配对码 im-id:v1:...',
+    'Paste an invite im-pair:v1:… or pairing code im-id:v1:…',
+    '粘贴好友邀请码 im-pair:v1:... 或配对码 im-id:v1:...',
   ],
+  'peers.invite.labelPlaceholder': [
+    'Local note (e.g. For Alice)',
+    '本地备注（选填，例如：给小王）',
+  ],
+  'peers.invite.ttlLabel': ['Invite validity', '邀请码有效期'],
+  'peers.invite.ttl15m': ['15 minutes', '15 分钟'],
+  'peers.invite.ttl24h': ['24 hours', '24 小时'],
+  'peers.invite.usesLabel': ['Invite uses', '可用次数'],
+  'peers.invite.uses1': ['1 use', '限用 1 次'],
+  'peers.invite.uses5': ['5 uses', '限用 5 次'],
+  'peers.invite.uses10': ['10 uses', '限用 10 次'],
+  'peers.invite.autoAccept': [
+    'Auto-approve once (15 min, best for pairing your own devices)',
+    '单次免确认自动通过（15 分钟，适合自绑多端）',
+  ],
+  'peers.invite.create': ['Create friend invite', '生成好友邀请码'],
+  'peers.invite.creating': ['Creating…', '正在生成…'],
+  'peers.invite.createdHint': [
+    'Share this one-time invite code with the other node (shown once):',
+    '将此一次性邀请码发给对方粘贴（仅展示一次）：',
+  ],
+  'peers.invite.copyCode': ['Copy invite', '复制邀请码'],
+  'peers.invite.copied': ['Friend invite copied', '已复制好友邀请码'],
+  'peers.invite.codeField': ['One-time friend invite code', '一次性好友邀请码'],
+  'peers.invite.activeList': ['Active friend invites', '有效好友邀请码'],
+  'peers.invite.modeConfirm': ['Requires approval', '需我确认'],
+  'peers.invite.modeAuto': ['Auto-approve', '免确认'],
+  'peers.invite.usage': ['{used}/{max} used', '已占 {used}/{max}'],
+  'peers.invite.leftMinutes': ['{count} min left', '剩余 {count} 分钟'],
+  'peers.invite.leftHours': ['{count} h left', '剩余 {count} 小时'],
+  'peers.invite.status.expired': ['Expired', '已过期'],
+  'peers.invite.revoke': ['Revoke', '撤销'],
+  'peers.invite.sendRequest': ['Send friend request', '发送好友请求'],
+  'peers.invite.notePlaceholder': [
+    'Optional greeting note (shown only to the approver)',
+    '打招呼附言（选填，仅展示给审批人）',
+  ],
+  'peers.invite.resultPaired': [
+    'Mutually paired via invite. You can start chatting now.',
+    '已通过邀请码完成双向配对，可以直接开始聊天。',
+  ],
+  'peers.invite.resultPending': [
+    'Friend request sent. Waiting for the other side to approve in their inbox or admin console.',
+    '好友请求已发送，等待对方在系统消息或管理后台确认。',
+  ],
+  'peers.invite.resultUnreachable': [
+    'Saved peer, but could not reach {endpoint} yet. Configure a relay if needed and resend the request.',
+    '已暂存该节点，但暂时无法连接到 {endpoint}。可先配置中继后再点击「重发申请」。',
+  ],
+  'peers.invite.resend': ['Resend request', '重发申请'],
+  'peers.invite.resending': ['Resending…', '正在重发…'],
   'peers.pairing.remoteCode': ['The other node’s pairing code', '对方节点的配对码'],
   'peers.pairing.help': [
     'Collapse it anytime while peers exist; it expands automatically on first use with no peers.',
@@ -383,6 +439,31 @@ const strings = {
   'error.upstream_unreachable': [
     'The upstream node is unreachable. Try again shortly.',
     '上游节点暂不可达，请稍后重试。',
+  ],
+  'error.invite_limit_reached': [
+    'Active invite limit reached. Revoke an unused invite before creating a new one.',
+    '有效邀请码数量已达上限，请先撤销旧邀请码。',
+  ],
+  'error.invite_expired': [
+    'This friend invite has expired. Ask the other side to generate a new invite.',
+    '该好友邀请码已过期，请联系对方重新生成。',
+  ],
+  'error.invite_rejected': [
+    'The other node rejected this invite (it may be expired, revoked, or already used).',
+    '对方拒绝了该邀请码（可能已过期、已撤销或已用完）。',
+  ],
+  'error.pair_request_not_found': [
+    'This friend request is no longer pending.',
+    '该好友请求已不存在或已处理。',
+  ],
+  'error.pair_request_expired': ['This friend request has expired.', '该好友请求已过期。'],
+  'error.pair_queue_full': [
+    'The other node has too many pending friend requests right now.',
+    '对方待审批好友请求队列已满，请稍后再试。',
+  ],
+  'error.invalid_note': [
+    'The greeting note must be at most 160 characters.',
+    '打招呼附言不能超过 160 个字符。',
   ],
 } as const
 

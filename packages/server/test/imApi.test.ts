@@ -174,4 +174,139 @@ describe('authenticated IM server API', () => {
       await harness.close()
     }
   })
+
+  it('pre-checks pairing invite headers and enforces the 32 KiB pairing body cap on /a2a', async () => {
+    const harness = await createHarness({ adminToken: 'adm-tok' })
+    const canAcceptPairingRequestHeader = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(true)
+    const receive = vi.fn(async () => ({
+      status: 'delivered' as const,
+      pair_status: 'pending' as const,
+    }))
+    const im = {
+      canAcceptPairingRequestHeader,
+      receive,
+    } as unknown as NonNullable<ServerAppOptions['im']>
+    const app = mountApp(harness, { im })
+    try {
+      const denied = await app.request('/a2a', {
+        method: 'POST',
+        headers: {
+          'x-im-node-id': 'im_aaaaaaaaaaaa',
+          'x-im-pair-token-id': 'pair_aaaaaaaaaaaaaaaa',
+        },
+        body: '{}',
+      })
+      expect(denied.status).toBe(401)
+      expect(receive).not.toHaveBeenCalled()
+
+      const tooLarge = await app.request('/a2a', {
+        method: 'POST',
+        headers: {
+          'x-im-node-id': 'im_aaaaaaaaaaaa',
+          'x-im-pair-token-id': 'pair_aaaaaaaaaaaaaaaa',
+          'content-length': String(32 * 1024 + 1),
+        },
+      })
+      expect(tooLarge.status).toBe(413)
+      expect(receive).not.toHaveBeenCalled()
+
+      const accepted = await app.request('/a2a', {
+        method: 'POST',
+        headers: {
+          'x-im-node-id': 'im_aaaaaaaaaaaa',
+          'x-im-pair-token-id': 'pair_aaaaaaaaaaaaaaaa',
+        },
+        body: '{}',
+      })
+      expect(accepted.status).toBe(202)
+      expect(await accepted.json()).toEqual({
+        accepted: true,
+        status: 'delivered',
+        pair_status: 'pending',
+      })
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('exposes admin pairing invite and approval endpoints with authentication', async () => {
+    const harness = await createHarness({ adminToken: 'adm-tok' })
+    const im = {
+      createPairInvite: vi.fn(async (input: Record<string, unknown>) => ({
+        invite: {
+          token_id: 'pair_aaaaaaaaaaaaaaaa',
+          label: input['label'],
+          mode: 'confirm',
+          max_uses: 1,
+          used_count: 0,
+          pending_count: 0,
+          status: 'active',
+          created_at: '2026-01-01T00:00:00.000Z',
+          expires_at: '2026-01-01T00:15:00.000Z',
+        },
+        invite_code: 'im-pair:v1:stub',
+      })),
+      listPairInvites: vi.fn(async () => []),
+      revokePairInvite: vi.fn(async (id: string) => id === 'pair_aaaaaaaaaaaaaaaa'),
+      listPairRequests: vi.fn(async () => []),
+      approvePairRequest: vi.fn(async (id: string) => ({
+        request: { request_id: id, status: 'accepted' },
+        peer: { node_id: 'im_bbbbbbbbbbbb', relay_token: 'secret' },
+      })),
+      declinePairRequest: vi.fn(async (id: string) => ({ request_id: id, status: 'declined' })),
+      addPairingCode: vi.fn(async () => ({
+        peer: { node_id: 'im_bbbbbbbbbbbb', pairing_state: 'pending_outbound' },
+        pair_status: 'pending',
+      })),
+    } as unknown as NonNullable<ServerAppOptions['im']>
+    const app = mountApp(harness, { im })
+    try {
+      expect((await app.request('/api/admin/im/pair-invites')).status).toBe(401)
+      expect((await app.request('/api/admin/im/pair-requests')).status).toBe(401)
+
+      const created = await app.request('/api/admin/im/pair-invites', {
+        method: 'POST',
+        headers: { ...ADMIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ label: 'For Alice', ttl_ms: 900_000, max_uses: 1, mode: 'confirm' }),
+      })
+      expect(created.status).toBe(201)
+      expect(await created.json()).toMatchObject({ invite_code: 'im-pair:v1:stub' })
+
+      const revoked = await app.request('/api/admin/im/pair-invites/pair_aaaaaaaaaaaaaaaa', {
+        method: 'DELETE',
+        headers: ADMIN,
+      })
+      expect(revoked.status).toBe(200)
+      expect(await revoked.json()).toEqual({ revoked: true })
+
+      const missing = await app.request('/api/admin/im/pair-invites/pair_missing', {
+        method: 'DELETE',
+        headers: ADMIN,
+      })
+      expect(missing.status).toBe(404)
+
+      const approved = await app.request('/api/admin/im/pair-requests/req-1/respond', {
+        method: 'POST',
+        headers: { ...ADMIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ decision: 'accept' }),
+      })
+      expect(approved.status).toBe(200)
+      const approvedText = await approved.text()
+      expect(approvedText).not.toContain('secret')
+
+      const added = await app.request('/api/admin/im/peers', {
+        method: 'POST',
+        headers: { ...ADMIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ pairing_code: 'im-pair:v1:stub', note: 'hi' }),
+      })
+      expect(added.status).toBe(201)
+      expect(await added.json()).toMatchObject({ pair_status: 'pending' })
+    } finally {
+      await harness.close()
+    }
+  })
 })

@@ -80,6 +80,119 @@
   line-height: 18px;
 }
 
+/* One-time pairing invite controls --------------------------------------- */
+
+.inviteBuilder {
+  display: grid;
+  gap: 8px;
+  inline-size: 100%;
+  padding-block-end: 10px;
+  border-block-end: var(--cw-hairline-width) solid
+    color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
+}
+
+.inviteRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+}
+
+.inviteField {
+  flex: 1 1 140px;
+  min-inline-size: 0;
+}
+
+.inviteSelect {
+  flex: 0 0 auto;
+}
+
+.inviteCheckbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cw-alias-text);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.inviteCreated {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-accent) 8%, transparent);
+  border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-accent) 26%, transparent);
+}
+
+.inviteCreatedHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--cw-alias-text);
+}
+
+.inviteList {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  inline-size: 100%;
+}
+
+.inviteItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border-radius: var(--cw-radius-sm);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 3%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.inviteMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  color: var(--cw-alias-muted);
+}
+
+.inviteLabel {
+  color: var(--cw-alias-text);
+  font-weight: 500;
+}
+
+.staticBlock {
+  display: grid;
+  gap: 6px;
+  inline-size: 100%;
+}
+
+.staticSummary {
+  cursor: pointer;
+  inline-size: fit-content;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.noteInput {
+  inline-size: 100%;
+}
+
 /* Import row -------------------------------------------------------------- */
 
 .importForm {

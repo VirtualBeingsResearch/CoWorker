@@ -112,6 +112,14 @@ function healthPill(peer: HumanImPeer, t: Translate) {
       </span>
     )
   }
+  if (peer.pairingState === 'pending_outbound') {
+    return (
+      <span className={css.health} data-tone="warning">
+        <StateDot tone="warning" />
+        {t('peers.health.pendingApproval')}
+      </span>
+    )
+  }
   const tone = state === 'online' ? 'success' : state === 'degraded' ? 'danger' : 'warning'
   return (
     <span className={css.health} data-tone={tone}>
@@ -152,6 +160,7 @@ function transportModeTag(peer: HumanImPeer) {
 
 function transportStatus(peer: HumanImPeer, t: Translate): string | undefined {
   if (peer.enabled === false) return t('peers.transport.disabled')
+  if (peer.pairingState === 'pending_outbound') return t('peers.transport.pendingApproval')
   const error = lastErrorText(peer, t)
   if (error) {
     const at = relativeTime(peer.health?.lastErrorAt, t)

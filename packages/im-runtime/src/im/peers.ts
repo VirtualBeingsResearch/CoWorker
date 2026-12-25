@@ -1,10 +1,14 @@
 import type { JsonKeyValueStore } from '@virtualbeings/im-proto/storage'
 import {
   decodePairingBundle,
+  extractImA2aPeerExtension,
   IM_ROOM_DM_EXTENSION_URI,
   validateImNodeIdentityPublic,
+  type A2aAgentCard,
   type ImNodeIdentityPublic,
 } from '@virtualbeings/im-proto/wire'
+
+export type PeerPairingState = 'paired' | 'pending_outbound'
 
 export interface ImPeer extends ImNodeIdentityPublic {
   name: string
@@ -12,6 +16,9 @@ export interface ImPeer extends ImNodeIdentityPublic {
   enabled: boolean
   allow_relay: boolean
   paired: boolean
+  pairing_state?: PeerPairingState
+  pending_token_id?: string
+  pending_expires_at?: string
   online: boolean
   endpoint?: string
   relay_url?: string
@@ -121,14 +128,40 @@ export class PeerRegistry {
   async addCode(code: string): Promise<ImPeer> {
     const { card, peerExtension } = await decodePairingBundle(code)
     if (!peerExtension) throw new TypeError('pairing bundle does not contain a valid IM identity')
+    return this.addFromCard(card)
+  }
+
+  async addFromCard(
+    card: A2aAgentCard,
+    options: {
+      pairing_state?: PeerPairingState
+      pending_token_id?: string
+      pending_expires_at?: string
+      overrideEndpoint?: string | null
+    } = {},
+  ): Promise<ImPeer> {
+    const peerExtension = await extractImA2aPeerExtension(card)
+    if (!peerExtension) throw new TypeError('card does not contain a valid IM identity')
     const extensions = card.capabilities?.extensions
     const supportsDm =
       Array.isArray(extensions) &&
       extensions.some((entry) => entry?.uri === IM_ROOM_DM_EXTENSION_URI)
+    const cardEndpoint =
+      options.overrideEndpoint === null
+        ? undefined
+        : options.overrideEndpoint !== undefined
+          ? options.overrideEndpoint.trim() || undefined
+          : typeof card.url === 'string'
+            ? card.url.trim() || undefined
+            : undefined
     return this.addPeer(peerExtension, card.name, {
-      endpoint: typeof card.url === 'string' ? card.url.trim() : undefined,
-      fromCard: true,
+      endpoint: cardEndpoint,
+      fromCard: options.overrideEndpoint === undefined ? true : undefined,
+      suppressCardEndpoint: options.overrideEndpoint === null,
       ...(supportsDm ? { room_dm: true } : {}),
+      ...(options.pairing_state ? { pairing_state: options.pairing_state } : {}),
+      ...(options.pending_token_id ? { pending_token_id: options.pending_token_id } : {}),
+      ...(options.pending_expires_at ? { pending_expires_at: options.pending_expires_at } : {}),
     })
   }
 
@@ -145,7 +178,16 @@ export class PeerRegistry {
   private async addPeer(
     identity: ImNodeIdentityPublic,
     name: string,
-    options: { endpoint?: string; fromCard?: true; via?: string; room_dm?: true },
+    options: {
+      endpoint?: string
+      fromCard?: true
+      suppressCardEndpoint?: boolean
+      via?: string
+      room_dm?: true
+      pairing_state?: PeerPairingState
+      pending_token_id?: string
+      pending_expires_at?: string
+    },
   ): Promise<ImPeer> {
     const publicIdentity = await validateImNodeIdentityPublic(identity)
     if (publicIdentity.node_id === this.localNodeId)
@@ -164,19 +206,43 @@ export class PeerRegistry {
 
       const label = name.trim() || old?.name || publicIdentity.node_id
       const retainEndpoint =
-        !!old?.endpoint && (options.fromCard ? old.endpoint_from_card !== true : !options.endpoint)
+        !!old?.endpoint &&
+        (options.suppressCardEndpoint
+          ? old.endpoint_from_card !== true
+          : options.fromCard
+            ? old.endpoint_from_card !== true
+            : !options.endpoint)
       const endpoint = retainEndpoint ? old.endpoint : options.endpoint
       const fromCard = retainEndpoint ? old.endpoint_from_card : options.fromCard
       const via = options.via ?? (old?.explicit_pairing === true ? old.via_node_id : undefined)
       const hadCapability = old?.explicit_pairing === true && old.room_dm === true
       const roomDm = options.room_dm === true || (!options.fromCard && hadCapability)
+      const wasPaired =
+        old !== undefined && old.paired === true && old.pairing_state !== 'pending_outbound'
+      const pairingState: PeerPairingState | undefined = options.via
+        ? undefined
+        : options.pairing_state === 'pending_outbound' && !wasPaired
+          ? 'pending_outbound'
+          : 'paired'
+      const pendingTokenId =
+        pairingState === 'pending_outbound'
+          ? (options.pending_token_id ?? old?.pending_token_id)
+          : undefined
+      const pendingExpiresAt =
+        pairingState === 'pending_outbound'
+          ? (options.pending_expires_at ?? old?.pending_expires_at)
+          : undefined
       const item: StoredPeer = {
         ...publicIdentity,
+        ...(options.suppressCardEndpoint ? { endpoints: [] } : {}),
         display_name: label,
         name: label,
         enabled: old?.enabled ?? true,
         allow_relay: old?.allow_relay ?? !options.via,
-        paired: !options.via,
+        paired: !options.via && pairingState !== 'pending_outbound',
+        ...(pairingState ? { pairing_state: pairingState } : {}),
+        ...(pendingTokenId ? { pending_token_id: pendingTokenId } : {}),
+        ...(pendingExpiresAt ? { pending_expires_at: pendingExpiresAt } : {}),
         online: false,
         ...(endpoint ? { endpoint, ...(fromCard ? { endpoint_from_card: true } : {}) } : {}),
         ...(old?.relay_url ? { relay_url: old.relay_url } : {}),
@@ -215,8 +281,40 @@ export class PeerRegistry {
       const current = await this.stored(nodeId)
       if (current) {
         const now = new Date().toISOString()
-        await this.save({ ...current, online: true, last_verified_at: now, updated_at: now })
+        const next: StoredPeer = {
+          ...current,
+          online: true,
+          last_verified_at: now,
+          updated_at: now,
+        }
+        if (next.pairing_state === 'pending_outbound') {
+          next.pairing_state = 'paired'
+          next.paired = true
+          delete next.pending_token_id
+          delete next.pending_expires_at
+        }
+        await this.save(next)
       }
+    })
+  }
+
+  markPaired(nodeId: string): Promise<ImPeer | undefined> {
+    return this.withStore(async () => {
+      const current = await this.stored(nodeId)
+      if (!current) return undefined
+      const now = new Date().toISOString()
+      const next: StoredPeer = {
+        ...current,
+        paired: true,
+        pairing_state: 'paired',
+        online: true,
+        last_verified_at: now,
+        updated_at: now,
+      }
+      delete next.pending_token_id
+      delete next.pending_expires_at
+      await this.save(next)
+      return this.publicView(next)
     })
   }
 

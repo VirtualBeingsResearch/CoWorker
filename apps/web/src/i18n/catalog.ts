@@ -3054,6 +3054,52 @@ export const ENGLISH_PHRASES: Record<string, string> = {
     'Whether memory extraction uses thinking; enabling it costs more time and tokens.',
   '本地向量化使用的 embedding 模型。': 'Embedding model used for local vectorization.',
   '人物记忆的保存文件。': 'File that stores people memory.',
+  一次性好友邀请码: 'One-time friend invite',
+  '生成限时、限次的邀请码发给对方单向导入；请求仅在本管理端审批，不进入 Agent 上下文。':
+    'Generate a time-limited, single- or multi-use invite for one-way import; requests are approved only here and never enter the Agent context.',
+  '本地备注（选填，例如：给小王）': 'Local note (optional, e.g. For Alice)',
+  邀请码有效期: 'Invite validity',
+  '15 分钟': '15 minutes',
+  '24 小时': '24 hours',
+  可用次数: 'Max uses',
+  '限用 1 次': '1 use',
+  '限用 5 次': '5 uses',
+  '限用 10 次': '10 uses',
+  '单次免确认自动通过（15 分钟）': 'Auto-approve once (15 min)',
+  '生成中…': 'Generating…',
+  生成好友邀请码: 'Create friend invite',
+  好友邀请码已复制: 'Friend invite copied',
+  生成邀请码失败: 'Failed to create friend invite',
+  撤销邀请码失败: 'Failed to revoke friend invite',
+  处理好友请求失败: 'Failed to handle friend request',
+  '一次性邀请码仅展示一次，请复制发给对方：':
+    'This one-time invite is shown once; copy and share it with the other node:',
+  复制邀请码: 'Copy invite',
+  免确认: 'Auto-approve',
+  需人工确认: 'Requires approval',
+  待确认好友请求: 'Pending friend requests',
+  '核对节点 ID、Ed25519 指纹与端点后再同意；拒绝将静默处理。':
+    'Verify the node ID, Ed25519 fingerprint, and endpoint before approving; declines are silent.',
+  对方自报: 'Self-reported',
+  未提供直连端点: 'No direct endpoint provided',
+  '远端连接声明了本机回环端点，同意后默认仅信任其入站连接，不保存回环出站地址。':
+    'This remote request declared a loopback endpoint; approving trusts inbound traffic without saving the loopback outbound address.',
+  '该节点已停用，勾选此项以在同意时重新启用':
+    'This peer is disabled; check to re-enable it upon approval',
+  拒绝: 'Decline',
+  同意并添加: 'Approve & pair',
+  '粘贴 Pairing Bundle 或好友邀请码': 'Paste Pairing Bundle or friend invite',
+  '粘贴配对包 im-id:v1:... 或好友邀请码 im-pair:v1:...':
+    'Paste a pairing bundle im-id:v1:... or friend invite im-pair:v1:...',
+  '打招呼附言（选填）': 'Greeting note (optional)',
+  仅展示给对方审批人: 'Shown only to the approver',
+  发送好友请求: 'Send friend request',
+  已通过邀请码完成双向配对: 'Mutually paired via friend invite',
+  '好友请求已发送，等待对方确认': 'Friend request sent; waiting for approval',
+  '已暂存节点，但暂无法连通对方端点，请检查网络或中继后重发申请':
+    'Peer saved, but its endpoint could not be reached yet; check network or relay and resend',
+  等待对方确认: 'Waiting for approval',
+  重发申请: 'Resend request',
 }
 
 /*

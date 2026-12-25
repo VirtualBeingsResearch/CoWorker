@@ -49,6 +49,45 @@ export interface HumanImIdentity {
   capabilities?: { host?: boolean; roomDm?: boolean; relay?: boolean }
 }
 
+export type PeerPairingState = 'paired' | 'pending_outbound'
+
+export interface HumanPairInvite {
+  tokenId: string
+  label?: string
+  mode: 'confirm' | 'auto_accept'
+  maxUses: number
+  usedCount: number
+  pendingCount: number
+  status: 'active' | 'claimed' | 'consumed' | 'revoked' | 'expired'
+  createdAt: string
+  expiresAt: string
+  revokedAt?: string
+}
+
+export interface HumanPairInviteCreated {
+  invite: HumanPairInvite
+  inviteCode: string
+}
+
+export interface HumanPairRequest {
+  requestId: string
+  tokenId: string
+  inviteLabel?: string
+  requesterNodeId: string
+  requesterName: string
+  requesterPublicKey: string
+  requesterEndpoint?: string
+  requesterActors: string[]
+  requesterCapabilities: { participant: boolean; relay: boolean; host: boolean }
+  requesterRoomDm?: boolean
+  note?: string
+  loopbackWarning?: boolean
+  existingDisabled?: boolean
+  createdAt: string
+  expiresAt: string
+  status: 'pending' | 'accepted' | 'declined' | 'expired'
+}
+
 export interface HumanImPeer {
   nodeId: string
   /** Effective display name: `stored.displayName || stored.name`. */
@@ -67,6 +106,9 @@ export interface HumanImPeer {
   /** Ed25519 public key only; private keys never leave the host. */
   publicKey?: string
   encKeyEpoch?: number
+  pairingState?: PeerPairingState
+  pendingExpiresAt?: string
+  pairStatus?: 'static' | 'paired' | 'pending' | 'unreachable'
   pairedAt?: string
   updatedAt?: string
   transport?: {
@@ -133,6 +175,13 @@ export const errorCodes = [
   'invalid_endpoint',
   'invalid_display_name',
   'invalid_request',
+  'invite_limit_reached',
+  'invite_expired',
+  'invite_rejected',
+  'pair_request_not_found',
+  'pair_request_expired',
+  'pair_queue_full',
+  'invalid_note',
 ] as const
 
 export type ErrorCode = (typeof errorCodes)[number]
@@ -149,7 +198,7 @@ export function errorCode(error: unknown): ErrorCode {
 
 export interface ImAdminApi {
   invoke<T>(method: string, payload: unknown, signal: AbortSignal): Promise<T>
-  pair(code: string, signal: AbortSignal): Promise<HumanImPeer>
+  pair(code: string, signal: AbortSignal, note?: string): Promise<HumanImPeer>
 }
 
 export type RoomKind = 'group' | 'channel' | 'voice' | 'space'

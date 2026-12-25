@@ -111,8 +111,8 @@ export function apply(ctx: PluginContext): void {
     const peers = await (await open()).describePeers()
     return Promise.all(peers.map(enrichPeer))
   }
-  const addPairing = async (code: string, expectedNodeId?: string) => {
-    const paired = await (await open()).addPairing(code, expectedNodeId)
+  const addPairing = async (code: string, expectedNodeId?: string, options?: { note?: string }) => {
+    const paired = await (await open()).addPairing(code, expectedNodeId, options)
     return await enrichPeer(paired)
   }
   const rpc = createImRpc(
@@ -126,6 +126,61 @@ export function apply(ctx: PluginContext): void {
           return result
         }
         if (roomMethods.has(method)) return await roomRpc(await open(), method, fields)
+        if (method === 'pairInvites.create') {
+          const { label, ttlMs, maxUses, mode } = fields
+          if (label !== undefined && typeof label !== 'string')
+            throw new ExtensionRpcError('invalid_request')
+          if (ttlMs !== undefined && typeof ttlMs !== 'number')
+            throw new ExtensionRpcError('invalid_request')
+          if (maxUses !== undefined && typeof maxUses !== 'number')
+            throw new ExtensionRpcError('invalid_request')
+          if (mode !== undefined && mode !== 'confirm' && mode !== 'auto_accept')
+            throw new ExtensionRpcError('invalid_request')
+          return await (
+            await open()
+          ).createPairInvite({
+            ...(label !== undefined ? { label } : {}),
+            ...(ttlMs !== undefined ? { ttlMs } : {}),
+            ...(maxUses !== undefined ? { maxUses } : {}),
+            ...(mode !== undefined ? { mode } : {}),
+          })
+        }
+        if (method === 'pairInvites.list') return (await open()).listPairInvites()
+        if (method === 'pairInvites.revoke') {
+          const { tokenId } = fields
+          if (typeof tokenId !== 'string' || tokenId.length > 64)
+            throw new ExtensionRpcError('invalid_request')
+          return { revoked: (await open()).revokePairInvite(tokenId) }
+        }
+        if (method === 'pairRequests.list') return (await open()).listPairRequests()
+        if (method === 'pairRequests.respond') {
+          const { requestId, decision, reEnable, keepLoopbackEndpoint } = fields
+          if (typeof requestId !== 'string' || requestId.length > 128)
+            throw new ExtensionRpcError('pair_request_not_found')
+          if (decision !== 'accept' && decision !== 'decline')
+            throw new ExtensionRpcError('invalid_request')
+          if (reEnable !== undefined && typeof reEnable !== 'boolean')
+            throw new ExtensionRpcError('invalid_request')
+          if (keepLoopbackEndpoint !== undefined && typeof keepLoopbackEndpoint !== 'boolean')
+            throw new ExtensionRpcError('invalid_request')
+          const outcome = await (
+            await open()
+          ).respondPairRequest(requestId, decision, {
+            ...(reEnable === true ? { reEnable: true } : {}),
+            ...(keepLoopbackEndpoint === true ? { keepLoopbackEndpoint: true } : {}),
+          })
+          return {
+            request: outcome.request,
+            ...(outcome.peer ? { peer: await enrichPeer(outcome.peer) } : {}),
+          }
+        }
+        if (method === 'resendPairingRequest') {
+          const { nodeId } = fields
+          if (typeof nodeId !== 'string' || nodeId.length > 64)
+            throw new ExtensionRpcError('unknown_peer')
+          const updated = await (await open()).resendPairingRequest(nodeId)
+          return await enrichPeer(updated)
+        }
         if (method === 'probePeer') {
           const { nodeId } = fields
           if (typeof nodeId !== 'string' || nodeId.length > 64)

@@ -13,10 +13,18 @@
       "IM_NODE_ID_PATTERN",
       "IM_NODE_ID_PREFIX",
       "IM_PAIRING_BUNDLE_PREFIX",
+      "IM_PAIRING_INVITE_PREFIX",
       "IM_ROOM_DM_EXTENSION_URI",
       "ImNode",
+      "MAX_PAIRING_NOTE_LENGTH",
+      "MAX_PAIRING_REQUEST_BYTES",
       "MemoryJsonKeyValueStore",
       "MemoryStorage",
+      "PAIRING_HOP_DOMAIN",
+      "PAIRING_VERIFIER_DOMAIN",
+      "PAIR_TOKEN_ID_PATTERN",
+      "PAIR_TOKEN_ID_PREFIX",
+      "PAIR_TOKEN_SECRET_PATTERN",
       "PEER_ENVELOPE_DOMAIN",
       "PEER_EVENT_TYPES",
       "PEER_HOP_DOMAIN",
@@ -29,18 +37,23 @@
       "createEventId",
       "createImNode",
       "createImNodeIdentity",
+      "createPairingSecret",
+      "createPairingTokenId",
       "createPeerEventId",
       "createPeerRelayFrame",
       "decodeImPairingBundle",
       "decodePairingBundle",
+      "decodePairingInvite",
       "decryptAttachmentChunks",
       "decryptEnvelopeForRecipient",
       "decryptForRecipient",
       "deriveIdentityExportKey",
       "deriveImNodeId",
       "deriveNodeId",
+      "derivePairingHopKey",
       "encodeImPairingBundle",
       "encodePairingBundle",
+      "encodePairingInvite",
       "encryptAttachmentChunks",
       "encryptEnvelopeForRecipients",
       "encryptForRecipients",
@@ -50,13 +63,17 @@
       "getEncryptionKeyBindingMessage",
       "getEnvelopeEncryptionContext",
       "getHopRequestSigningText",
+      "getPairingHopSigningText",
+      "hashPairingSecret",
       "importEncryptedIdentity",
+      "isA2aAgentCardShape",
       "isEncryptedAttachment",
       "isEncryptedAttachmentTransfer",
       "isEncryptedPayload",
       "isImAddress",
       "isImNodeIdentityPublic",
       "isNodeCapabilities",
+      "isPairingInviteCode",
       "isPeerEnvelope",
       "isPeerHostEvictionNotice",
       "isPeerRelayFrame",
@@ -69,10 +86,13 @@
       "signHop",
       "signHopRequest",
       "signInviteTicket",
+      "signPairingHopProof",
       "signPeerEnvelope",
       "signPeerHopRequest",
       "stripRecipients",
       "stripRecipientsForBranch",
+      "validPairTokenId",
+      "validPairTokenSecret",
       "validateImNodeIdentityPublic",
       "validateNodeCapabilities",
       "validatePeerEnvelope",
@@ -84,6 +104,8 @@
       "verifyHopChain",
       "verifyHopRequestSignature",
       "verifyInviteTicket",
+      "verifyPairingHopProof",
+      "verifyPairingSecretHash",
       "verifyPeerEnvelope",
       "verifyPeerHopRequest"
     ],
@@ -98,7 +120,15 @@
       "IM_NODE_ID_PATTERN",
       "IM_NODE_ID_PREFIX",
       "IM_PAIRING_BUNDLE_PREFIX",
+      "IM_PAIRING_INVITE_PREFIX",
       "IM_ROOM_DM_EXTENSION_URI",
+      "MAX_PAIRING_NOTE_LENGTH",
+      "MAX_PAIRING_REQUEST_BYTES",
+      "PAIRING_HOP_DOMAIN",
+      "PAIRING_VERIFIER_DOMAIN",
+      "PAIR_TOKEN_ID_PATTERN",
+      "PAIR_TOKEN_ID_PREFIX",
+      "PAIR_TOKEN_SECRET_PATTERN",
       "PEER_ENVELOPE_DOMAIN",
       "PEER_EVENT_TYPES",
       "PEER_HOP_DOMAIN",
@@ -107,18 +137,23 @@
       "canonicalJson",
       "createEventId",
       "createImNodeIdentity",
+      "createPairingSecret",
+      "createPairingTokenId",
       "createPeerEventId",
       "createPeerRelayFrame",
       "decodeImPairingBundle",
       "decodePairingBundle",
+      "decodePairingInvite",
       "decryptAttachmentChunks",
       "decryptEnvelopeForRecipient",
       "decryptForRecipient",
       "deriveIdentityExportKey",
       "deriveImNodeId",
       "deriveNodeId",
+      "derivePairingHopKey",
       "encodeImPairingBundle",
       "encodePairingBundle",
+      "encodePairingInvite",
       "encryptAttachmentChunks",
       "encryptEnvelopeForRecipients",
       "encryptForRecipients",
@@ -128,13 +163,17 @@
       "getEncryptionKeyBindingMessage",
       "getEnvelopeEncryptionContext",
       "getHopRequestSigningText",
+      "getPairingHopSigningText",
+      "hashPairingSecret",
       "importEncryptedIdentity",
+      "isA2aAgentCardShape",
       "isEncryptedAttachment",
       "isEncryptedAttachmentTransfer",
       "isEncryptedPayload",
       "isImAddress",
       "isImNodeIdentityPublic",
       "isNodeCapabilities",
+      "isPairingInviteCode",
       "isPeerEnvelope",
       "isPeerHostEvictionNotice",
       "isPeerRelayFrame",
@@ -147,10 +186,13 @@
       "signHop",
       "signHopRequest",
       "signInviteTicket",
+      "signPairingHopProof",
       "signPeerEnvelope",
       "signPeerHopRequest",
       "stripRecipients",
       "stripRecipientsForBranch",
+      "validPairTokenId",
+      "validPairTokenSecret",
       "validateImNodeIdentityPublic",
       "validatePeerEnvelope",
       "validatePeerEnvelopeDraft",
@@ -161,6 +203,8 @@
       "verifyHopChain",
       "verifyHopRequestSignature",
       "verifyInviteTicket",
+      "verifyPairingHopProof",
+      "verifyPairingSecretHash",
       "verifyPeerEnvelope",
       "verifyPeerHopRequest"
     ],
@@ -213,6 +257,10 @@
       },
       {
         "name": "DecodedPairingBundle",
+        "kind": "interface"
+      },
+      {
+        "name": "DecodedPairingInvite",
         "kind": "interface"
       },
       {
@@ -288,6 +336,10 @@
         "kind": "const"
       },
       {
+        "name": "IM_PAIRING_INVITE_PREFIX",
+        "kind": "const"
+      },
+      {
         "name": "IM_ROOM_DM_EXTENSION_URI",
         "kind": "const"
       },
@@ -350,6 +402,14 @@
       {
         "name": "JsonValue",
         "kind": "type"
+      },
+      {
+        "name": "MAX_PAIRING_NOTE_LENGTH",
+        "kind": "const"
+      },
+      {
+        "name": "MAX_PAIRING_REQUEST_BYTES",
+        "kind": "const"
       },
       {
         "name": "MemoryJsonKeyValueStore",
@@ -428,6 +488,26 @@
         "kind": "interface"
       },
       {
+        "name": "PAIRING_HOP_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PAIRING_VERIFIER_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PAIR_TOKEN_ID_PATTERN",
+        "kind": "const"
+      },
+      {
+        "name": "PAIR_TOKEN_ID_PREFIX",
+        "kind": "const"
+      },
+      {
+        "name": "PAIR_TOKEN_SECRET_PATTERN",
+        "kind": "const"
+      },
+      {
         "name": "PEER_ENVELOPE_DOMAIN",
         "kind": "const"
       },
@@ -438,6 +518,10 @@
       {
         "name": "PEER_HOP_DOMAIN",
         "kind": "const"
+      },
+      {
+        "name": "PairingInviteBundle",
+        "kind": "interface"
       },
       {
         "name": "PeerBlobChunkPayload",
@@ -470,6 +554,14 @@
       {
         "name": "PeerHostEvictionNotice",
         "kind": "type"
+      },
+      {
+        "name": "PeerPairRequestPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerPairResultPayload",
+        "kind": "interface"
       },
       {
         "name": "PeerRelayFrame",
@@ -672,6 +764,14 @@
         "kind": "function"
       },
       {
+        "name": "createPairingSecret",
+        "kind": "function"
+      },
+      {
+        "name": "createPairingTokenId",
+        "kind": "function"
+      },
+      {
         "name": "createPeerEventId",
         "kind": "function"
       },
@@ -685,6 +785,10 @@
       },
       {
         "name": "decodePairingBundle",
+        "kind": "function"
+      },
+      {
+        "name": "decodePairingInvite",
         "kind": "function"
       },
       {
@@ -712,11 +816,19 @@
         "kind": "const"
       },
       {
+        "name": "derivePairingHopKey",
+        "kind": "function"
+      },
+      {
         "name": "encodeImPairingBundle",
         "kind": "const"
       },
       {
         "name": "encodePairingBundle",
+        "kind": "function"
+      },
+      {
+        "name": "encodePairingInvite",
         "kind": "function"
       },
       {
@@ -756,7 +868,19 @@
         "kind": "function"
       },
       {
+        "name": "getPairingHopSigningText",
+        "kind": "function"
+      },
+      {
+        "name": "hashPairingSecret",
+        "kind": "function"
+      },
+      {
         "name": "importEncryptedIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "isA2aAgentCardShape",
         "kind": "function"
       },
       {
@@ -781,6 +905,10 @@
       },
       {
         "name": "isNodeCapabilities",
+        "kind": "function"
+      },
+      {
+        "name": "isPairingInviteCode",
         "kind": "function"
       },
       {
@@ -832,6 +960,10 @@
         "kind": "function"
       },
       {
+        "name": "signPairingHopProof",
+        "kind": "function"
+      },
+      {
         "name": "signPeerEnvelope",
         "kind": "const"
       },
@@ -845,6 +977,14 @@
       },
       {
         "name": "stripRecipientsForBranch",
+        "kind": "function"
+      },
+      {
+        "name": "validPairTokenId",
+        "kind": "function"
+      },
+      {
+        "name": "validPairTokenSecret",
         "kind": "function"
       },
       {
@@ -892,6 +1032,14 @@
         "kind": "function"
       },
       {
+        "name": "verifyPairingHopProof",
+        "kind": "function"
+      },
+      {
+        "name": "verifyPairingSecretHash",
+        "kind": "function"
+      },
+      {
         "name": "verifyPeerEnvelope",
         "kind": "const"
       },
@@ -923,6 +1071,10 @@
       },
       {
         "name": "DecodedPairingBundle",
+        "kind": "interface"
+      },
+      {
+        "name": "DecodedPairingInvite",
         "kind": "interface"
       },
       {
@@ -998,6 +1150,10 @@
         "kind": "const"
       },
       {
+        "name": "IM_PAIRING_INVITE_PREFIX",
+        "kind": "const"
+      },
+      {
         "name": "IM_ROOM_DM_EXTENSION_URI",
         "kind": "const"
       },
@@ -1018,8 +1174,36 @@
         "kind": "interface"
       },
       {
+        "name": "MAX_PAIRING_NOTE_LENGTH",
+        "kind": "const"
+      },
+      {
+        "name": "MAX_PAIRING_REQUEST_BYTES",
+        "kind": "const"
+      },
+      {
         "name": "NodeCapabilities",
         "kind": "interface"
+      },
+      {
+        "name": "PAIRING_HOP_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PAIRING_VERIFIER_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PAIR_TOKEN_ID_PATTERN",
+        "kind": "const"
+      },
+      {
+        "name": "PAIR_TOKEN_ID_PREFIX",
+        "kind": "const"
+      },
+      {
+        "name": "PAIR_TOKEN_SECRET_PATTERN",
+        "kind": "const"
       },
       {
         "name": "PEER_ENVELOPE_DOMAIN",
@@ -1032,6 +1216,10 @@
       {
         "name": "PEER_HOP_DOMAIN",
         "kind": "const"
+      },
+      {
+        "name": "PairingInviteBundle",
+        "kind": "interface"
       },
       {
         "name": "PeerBlobChunkPayload",
@@ -1064,6 +1252,14 @@
       {
         "name": "PeerHostEvictionNotice",
         "kind": "type"
+      },
+      {
+        "name": "PeerPairRequestPayload",
+        "kind": "interface"
+      },
+      {
+        "name": "PeerPairResultPayload",
+        "kind": "interface"
       },
       {
         "name": "PeerRelayFrame",
@@ -1198,6 +1394,14 @@
         "kind": "function"
       },
       {
+        "name": "createPairingSecret",
+        "kind": "function"
+      },
+      {
+        "name": "createPairingTokenId",
+        "kind": "function"
+      },
+      {
         "name": "createPeerEventId",
         "kind": "function"
       },
@@ -1211,6 +1415,10 @@
       },
       {
         "name": "decodePairingBundle",
+        "kind": "function"
+      },
+      {
+        "name": "decodePairingInvite",
         "kind": "function"
       },
       {
@@ -1238,11 +1446,19 @@
         "kind": "const"
       },
       {
+        "name": "derivePairingHopKey",
+        "kind": "function"
+      },
+      {
         "name": "encodeImPairingBundle",
         "kind": "const"
       },
       {
         "name": "encodePairingBundle",
+        "kind": "function"
+      },
+      {
+        "name": "encodePairingInvite",
         "kind": "function"
       },
       {
@@ -1282,7 +1498,19 @@
         "kind": "function"
       },
       {
+        "name": "getPairingHopSigningText",
+        "kind": "function"
+      },
+      {
+        "name": "hashPairingSecret",
+        "kind": "function"
+      },
+      {
         "name": "importEncryptedIdentity",
+        "kind": "function"
+      },
+      {
+        "name": "isA2aAgentCardShape",
         "kind": "function"
       },
       {
@@ -1307,6 +1535,10 @@
       },
       {
         "name": "isNodeCapabilities",
+        "kind": "function"
+      },
+      {
+        "name": "isPairingInviteCode",
         "kind": "function"
       },
       {
@@ -1358,6 +1590,10 @@
         "kind": "function"
       },
       {
+        "name": "signPairingHopProof",
+        "kind": "function"
+      },
+      {
         "name": "signPeerEnvelope",
         "kind": "const"
       },
@@ -1371,6 +1607,14 @@
       },
       {
         "name": "stripRecipientsForBranch",
+        "kind": "function"
+      },
+      {
+        "name": "validPairTokenId",
+        "kind": "function"
+      },
+      {
+        "name": "validPairTokenSecret",
         "kind": "function"
       },
       {
@@ -1411,6 +1655,14 @@
       },
       {
         "name": "verifyInviteTicket",
+        "kind": "function"
+      },
+      {
+        "name": "verifyPairingHopProof",
+        "kind": "function"
+      },
+      {
+        "name": "verifyPairingSecretHash",
         "kind": "function"
       },
       {

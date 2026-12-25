@@ -21,6 +21,15 @@ const UNAVAILABLE_ERROR = new Set([
   'EPIPE',
 ])
 
+export function isLoopbackDirectEndpoint(input: string): boolean {
+  try {
+    const url = new URL(input)
+    return [LOOPBACK, '[::1]', '::1', 'localhost'].includes(url.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
 /** Direct pairing endpoints may be bare origins or include a reverse-proxy path prefix. */
 export function directEndpoint(input: string): string {
   if (input.length > 2048 || /[?#\s\\]/u.test(input) || !/^https?:\/\/[^/]+/i.test(input)) {
@@ -99,6 +108,19 @@ export function frameOutcome(status: number, bytes?: Buffer): SendOutcome {
   }
 }
 
+export function framePairStatus(bytes?: Buffer): 'paired' | 'pending' | undefined {
+  if (!bytes || bytes.length > MAX_ACK_BYTES) return undefined
+  try {
+    const ack: unknown = JSON.parse(bytes.toString('utf8'))
+    if (ack !== null && typeof ack === 'object' && 'pair_status' in ack) {
+      if (ack.pair_status === 'paired' || ack.pair_status === 'pending') return ack.pair_status
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function postFrame(
   endpoint: string,
   body: Buffer,
@@ -106,7 +128,15 @@ export function postFrame(
   signal: AbortSignal,
   onUnavailable?: () => void,
   onError?: (code: PeerDeliveryErrorCode) => void,
+  onPairStatus?: (status: 'paired' | 'pending' | undefined) => void,
 ): Promise<SendOutcome> {
+  if (!endpoint) {
+    if (!signal.aborted) {
+      onUnavailable?.()
+      onError?.('unreachable')
+    }
+    return Promise.resolve('retry')
+  }
   const url = new URL(endpoint)
   const request = url.protocol === 'https:' ? httpsRequest : httpRequest
   return new Promise((resolve) => {
@@ -143,7 +173,9 @@ export function postFrame(
             if (!bytes) response.destroy()
             const code = frameErrorCode(status, bytes)
             if (code && !signal.aborted) onError?.(code)
-            resolve(frameOutcome(status, bytes))
+            const outcome = frameOutcome(status, bytes)
+            if (outcome === 'sent') onPairStatus?.(framePairStatus(bytes))
+            resolve(outcome)
           } catch {
             if (!signal.aborted) onError?.('rejected')
             resolve('retry')

@@ -2,6 +2,9 @@ import type {
   HumanImIdentity,
   HumanImMessage,
   HumanImPeer,
+  HumanPairInvite,
+  HumanPairInviteCreated,
+  HumanPairRequest,
   PeerProbeResult,
 } from '../host/im/runtime.js'
 import { IM_CHANNEL, IM_ENDPOINT } from '../wire.js'
@@ -12,7 +15,15 @@ import {
   type RoomDmScope,
 } from '@coworker/ui/im'
 
-export type { HumanImIdentity, HumanImMessage, HumanImPeer, PeerProbeResult }
+export type {
+  HumanImIdentity,
+  HumanImMessage,
+  HumanImPeer,
+  HumanPairInvite,
+  HumanPairInviteCreated,
+  HumanPairRequest,
+  PeerProbeResult,
+}
 
 export type WireResult =
   | { readonly ok: true; readonly value: unknown }
@@ -43,6 +54,13 @@ export const errorCodes = [
   'invalid_endpoint',
   'invalid_display_name',
   'invalid_request',
+  'invite_limit_reached',
+  'invite_expired',
+  'invite_rejected',
+  'pair_request_not_found',
+  'pair_request_expired',
+  'pair_queue_full',
+  'invalid_note',
 ] as const
 
 export type ErrorCode = (typeof errorCodes)[number]
@@ -134,6 +152,16 @@ function peer(value: unknown): value is HumanImPeer {
     optional(value.roomDm, (roomDm) => typeof roomDm === 'boolean') &&
     optional(value.publicKey, (key) => typeof key === 'string') &&
     optional(value.encKeyEpoch, (epoch) => Number.isInteger(epoch)) &&
+    optional(value.pairingState, (state) => state === 'paired' || state === 'pending_outbound') &&
+    optional(value.pendingExpiresAt, (stamp) => typeof stamp === 'string') &&
+    optional(
+      value.pairStatus,
+      (status) =>
+        status === 'static' ||
+        status === 'paired' ||
+        status === 'pending' ||
+        status === 'unreachable',
+    ) &&
     optional(value.pairedAt, (stamp) => typeof stamp === 'string') &&
     optional(value.updatedAt, (stamp) => typeof stamp === 'string') &&
     optional(value.capabilities, (entry) => record(entry)) &&
@@ -218,7 +246,8 @@ export function createImApi(rpc: ConnectionRpc) {
       ])
       return { local, peers }
     },
-    pair: (code: string, signal: AbortSignal) => call('addPairing', { code }, peer, signal),
+    pair: (code: string, signal: AbortSignal, note?: string) =>
+      call('addPairing', { code, ...(note ? { note } : {}) }, peer, signal),
     chatPreviews: (signal: AbortSignal) =>
       call(
         'listChatPreviews',

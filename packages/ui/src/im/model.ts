@@ -34,6 +34,9 @@ export interface HumanImPeer {
   roomDm?: boolean
   publicKey?: string
   encKeyEpoch?: number
+  pairingState?: 'paired' | 'pending_outbound'
+  pendingExpiresAt?: string
+  pairStatus?: 'static' | 'paired' | 'pending' | 'unreachable'
   pairedAt?: string
   updatedAt?: string
   transport?: {

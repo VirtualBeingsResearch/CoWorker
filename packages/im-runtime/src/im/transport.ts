@@ -1,5 +1,6 @@
 import {
   signHopRequest,
+  signPairingHopProof,
   validatePeerRelayFrame,
   verifyHopRequestSignature,
   type ImNodeIdentity,
@@ -11,13 +12,22 @@ export interface ImHttpResponse {
   status: number
   text: string
 }
+export interface SendSignedFrameOptions {
+  roomDm?: boolean
+  pairInvite?: { tokenId: string; hopAuthKey: string }
+}
+export interface SendSignedFrameReceipt {
+  status: string
+  pairStatus?: 'paired' | 'pending'
+}
 export async function sendSignedFrame(
   identity: ImNodeIdentity,
   peers: PeerRegistry,
   frame: PeerRelayFrame,
   timeoutMs = 5000,
-  options: { roomDm?: boolean } = {},
-): Promise<void> {
+  options: SendSignedFrameOptions = {},
+): Promise<SendSignedFrameReceipt | undefined> {
+  let receipt: SendSignedFrameReceipt | undefined
   for (const nodeId of frame.target_node_ids) {
     const configured = await peers.outboundConfig(nodeId),
       peer = configured?.peer
@@ -53,19 +63,32 @@ export async function sendSignedFrame(
       const body = new TextEncoder().encode(JSON.stringify(frame)),
         timestamp = new Date().toISOString(),
         signature = await signHopRequest(body, identity, timestamp),
+        reqHeaders: Record<string, string> = {
+          'content-type': 'application/json',
+          'x-im-node-id': identity.node_id,
+          'x-im-timestamp': timestamp,
+          'x-im-signature': signature,
+        },
         abort = new AbortController(),
         timer = setTimeout(() => abort.abort(), timeoutMs)
+      if (options.pairInvite) {
+        reqHeaders['x-im-pair-token-id'] = options.pairInvite.tokenId
+        reqHeaders['x-im-pair-proof'] = await signPairingHopProof(
+          body,
+          options.pairInvite.tokenId,
+          identity.node_id,
+          timestamp,
+          options.pairInvite.hopAuthKey,
+        )
+      }
+      if (candidate.exact && relayToken) {
+        reqHeaders['authorization'] = `Bearer ${relayToken}`
+      }
       try {
         const response = await fetch(target, {
           method: 'POST',
           redirect: 'error',
-          headers: {
-            'content-type': 'application/json',
-            'x-im-node-id': identity.node_id,
-            'x-im-timestamp': timestamp,
-            'x-im-signature': signature,
-            ...(candidate.exact && relayToken ? { authorization: `Bearer ${relayToken}` } : {}),
-          },
+          headers: reqHeaders,
           body,
           signal: abort.signal,
         })
@@ -73,9 +96,13 @@ export async function sendSignedFrame(
           await response.body?.cancel()
           throw new Error(`IM_HTTP_${response.status}`)
         }
-        if (!(await acceptedFrame(response, options.roomDm))) throw new Error('IM_INVALID_RECEIPT')
+        const parsedReceipt = await acceptedFrame(response, options.roomDm)
+        if (!parsedReceipt) throw new Error('IM_INVALID_RECEIPT')
+        receipt = parsedReceipt
         sent = true
-        await peers.markVerified(nodeId)
+        if (!options.pairInvite || parsedReceipt.pairStatus === 'paired') {
+          await peers.markVerified(nodeId)
+        }
         break
       } catch (error) {
         last = error
@@ -85,6 +112,7 @@ export async function sendSignedFrame(
     }
     if (!sent) throw last instanceof Error ? last : new Error('IM_TRANSPORT_UNAVAILABLE')
   }
+  return receipt
 }
 export async function authenticateFrame(
   raw: Uint8Array,
@@ -113,34 +141,49 @@ export async function authenticateFrame(
   }
 }
 
-async function acceptedFrame(response: Response, roomDm = false): Promise<boolean> {
+async function acceptedFrame(
+  response: Response,
+  roomDm = false,
+): Promise<SendSignedFrameReceipt | null> {
   const reader = response.body?.getReader()
-  if (!reader) return false
+  if (!reader) return null
   const bytes = new Uint8Array(2048)
   let offset = 0
   try {
     for (;;) {
       const { value, done } = await reader.read()
       if (done) break
-      if (!value || offset + value.byteLength > bytes.length) return false
+      if (!value || offset + value.byteLength > bytes.length) return null
       bytes.set(value, offset)
       offset += value.byteLength
     }
     const receipt: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, offset)))
-    return (
-      receipt !== null &&
-      typeof receipt === 'object' &&
-      'accepted' in receipt &&
-      receipt.accepted === true &&
-      'status' in receipt &&
-      typeof receipt.status === 'string' &&
-      (roomDm
-        ? ['delivered', 'duplicate']
-        : ['delivered', 'forwarded', 'delivered-and-forwarded', 'duplicate']
+    if (
+      receipt === null ||
+      typeof receipt !== 'object' ||
+      !('accepted' in receipt) ||
+      receipt.accepted !== true ||
+      !('status' in receipt) ||
+      typeof receipt.status !== 'string' ||
+      !(
+        roomDm
+          ? ['delivered', 'duplicate']
+          : ['delivered', 'forwarded', 'delivered-and-forwarded', 'duplicate']
       ).includes(receipt.status)
-    )
+    ) {
+      return null
+    }
+    const rawPairStatus =
+      'pair_status' in receipt &&
+      (receipt.pair_status === 'paired' || receipt.pair_status === 'pending')
+        ? receipt.pair_status
+        : undefined
+    return {
+      status: receipt.status,
+      ...(rawPairStatus ? { pairStatus: rawPairStatus } : {}),
+    }
   } catch {
-    return false
+    return null
   } finally {
     await reader.cancel().catch(() => undefined)
   }

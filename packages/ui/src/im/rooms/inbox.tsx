@@ -42,6 +42,7 @@ import {
   keyOf,
   succeeded,
   type FormatDate,
+  type PairRequestItem,
   type RoomCall,
   type RoomInvite,
   type RoomOutcome,
@@ -288,6 +289,12 @@ interface CardContext {
   migrate: (key: string) => void
   setAlias: (key: string, alias: string) => void
   respond: Respond
+  respondPairRequest: (
+    requestId: string,
+    decision: 'accept' | 'decline',
+    options: { reEnable?: boolean; keepLoopbackEndpoint?: boolean },
+    signal: AbortSignal,
+  ) => Promise<RoomOutcome>
   markRead: (ids: readonly string[], signal: AbortSignal) => Promise<RoomOutcome>
   remove: (ids: readonly string[], signal: AbortSignal) => Promise<RoomOutcome>
   aliasOf: (room: { host_node_id: string; room_id: string }) => string
@@ -421,6 +428,137 @@ function TargetRoom({
       </div>
       {action}
     </div>
+  )
+}
+
+function PairRequestCard({ item, context }: { item: SystemInboxItem; context: CardContext }) {
+  const { t, now } = context
+  const req = item.pairRequest!
+  const [reEnable, setReEnable] = useState(false)
+  const op = useOperation(t)
+  const isPending = req.status === 'pending'
+  const countdown = isPending ? inviteCountdown(req.expiresAt, now) : undefined
+  const remaining = countdownText(t, countdown)
+  const respond = (decision: 'accept' | 'decline') =>
+    void op.run((signal) =>
+      context.respondPairRequest(
+        req.requestId,
+        decision,
+        { ...(reEnable ? { reEnable: true } : {}) },
+        signal,
+      ),
+    )
+  const badgeTone =
+    req.status === 'accepted'
+      ? 'success'
+      : req.status === 'expired'
+        ? 'warning'
+        : req.status === 'declined'
+          ? 'danger'
+          : 'neutral'
+  return (
+    <article
+      className={roomClass('cwi-inbox-card')}
+      data-kind="pair_request"
+      data-pair-request-id={req.requestId}
+      data-pair-request-status={req.status}
+    >
+      <header className={roomClass('cwi-inbox-card-head')}>
+        <div className={roomClass('cwi-inbox-who')}>
+          <InboxAvatar name={req.requesterName} nodeId={req.requesterNodeId} />
+          <div className={roomClass('cwi-inbox-who-text')}>
+            <p className={roomClass('cwi-inbox-line')}>
+              <bdi className={roomClass('cwi-inbox-name')}>{req.requesterName}</bdi>
+              <span className={roomClass('cwi-inbox-id')}>{shortNodeId(req.requesterNodeId)}</span>
+              <span className={roomClass('cwi-inbox-verb')}>
+                {t('rooms.inbox.pairRequestedYou')}
+              </span>
+            </p>
+            <p className={roomClass('cwi-inbox-subline')}>
+              <span>
+                {t('rooms.inbox.pairSelfReported')} · ed25519{' '}
+                <bdi>{hostKeyFingerprint(req.requesterPublicKey)}</bdi>
+                {req.inviteLabel
+                  ? ` · ${t('rooms.inbox.pairInviteLabel', { label: req.inviteLabel })}`
+                  : ''}
+              </span>
+            </p>
+          </div>
+        </div>
+        <div className={roomClass('cwi-inbox-card-actions')}>
+          {isPending ? (
+            remaining && (
+              <span
+                className={roomClass('cwi-inbox-remaining')}
+                data-urgent={countdown?.urgent || undefined}
+              >
+                <Clock />
+                {remaining}
+              </span>
+            )
+          ) : (
+            <span className={roomClass('cwi-inbox-badge')} data-tone={badgeTone}>
+              {t(`rooms.inbox.pairStatus.${req.status}`)}
+            </span>
+          )}
+        </div>
+      </header>
+      {req.note && <NoteStrip note={req.note} t={t} />}
+      <div className={roomClass('cwi-inbox-target')}>
+        <span className={roomClass('cwi-inbox-target-icon')} aria-hidden="true">
+          <Shield />
+        </span>
+        <div className={roomClass('cwi-inbox-target-text')}>
+          <p className={roomClass('cwi-inbox-target-name')}>
+            <bdi>{req.requesterEndpoint || t('rooms.inbox.pairNoEndpoint')}</bdi>
+          </p>
+          <p className={roomClass('cwi-inbox-target-meta')}>
+            {t('rooms.inbox.pairActors', { actors: req.requesterActors.join(', ') })}
+          </p>
+        </div>
+      </div>
+      {isPending && req.loopbackWarning && (
+        <NoticeBanner tone="warning">{t('rooms.inbox.pairLoopbackWarning')}</NoticeBanner>
+      )}
+      {isPending && req.existingDisabled && (
+        <NoticeBanner tone="warning">
+          <div className={roomClass('cwr-stack')}>
+            <p>{t('rooms.inbox.pairDisabledWarning')}</p>
+            <label>
+              <Checkbox
+                checked={reEnable}
+                onChange={(event) => setReEnable(event.currentTarget.checked)}
+              />{' '}
+              <span>{t('rooms.inbox.pairReEnableLabel')}</span>
+            </label>
+          </div>
+        </NoticeBanner>
+      )}
+      {isPending && (
+        <div className={roomClass('cwi-inbox-foot')}>
+          <div className={roomClass('cwi-inbox-foot-actions')}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={op.pending}
+              onClick={() => respond('decline')}
+            >
+              <Close />
+              {t('rooms.invite.decline')}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={op.pending || (Boolean(req.existingDisabled) && !reEnable)}
+              onClick={() => respond('accept')}
+            >
+              <Check />
+              {t('rooms.inbox.pairAccept')}
+            </Button>
+          </div>
+        </div>
+      )}
+      <Feedback text={op.feedback} />
+    </article>
   )
 }
 
@@ -889,12 +1027,14 @@ function filterLabel(t: RoomTranslate, filter: InboxFilter) {
 export function Inbox({
   entries,
   activeInvites,
+  pairRequests = [],
   acknowledge,
   t,
   call,
   format,
   locale,
   reload,
+  onPeerChanged,
   open,
   migrate,
   setAlias,
@@ -905,12 +1045,14 @@ export function Inbox({
 }: {
   entries: InboxEntryModel[]
   activeInvites: ActiveInvite[]
+  pairRequests?: readonly PairRequestItem[]
   acknowledge: AcknowledgeInbox
   t: RoomTranslate
   call: RoomCall
   format: FormatDate
   locale: string
   reload: () => void
+  onPeerChanged?: () => void
   open: (key: string) => void
   migrate: (key: string) => void
   setAlias: (key: string, alias: string) => void
@@ -920,7 +1062,7 @@ export function Inbox({
   localNodeId: string
 }) {
   const now = useInboxClock()
-  const view = buildSystemInbox({ invites: activeInvites, entries, now })
+  const view = buildSystemInbox({ invites: activeInvites, entries, pairRequests, now })
   const [filter, setFilter] = useState<InboxFilter>('all')
   const [batch, setBatch] = useState(false)
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set())
@@ -1003,6 +1145,23 @@ export function Inbox({
       if (!signal.aborted) reload()
       return result
     },
+    respondPairRequest: async (requestId, decision, options, signal) => {
+      await call(
+        'pairRequests.respond',
+        {
+          requestId,
+          decision,
+          ...(options.reEnable ? { reEnable: true } : {}),
+          ...(options.keepLoopbackEndpoint ? { keepLoopbackEndpoint: true } : {}),
+        },
+        signal,
+      )
+      if (!signal.aborted) {
+        reload()
+        onPeerChanged?.()
+      }
+      return { status: 'accepted' }
+    },
   }
   const selectedIds = new Set(
     view.items.filter((item) => checked.has(item.key)).flatMap((item) => item.eventIds),
@@ -1054,7 +1213,9 @@ export function Inbox({
       <ul className={roomClass('cwi-inbox-stream')} data-empty={view.items.length ? undefined : ''}>
         {shown.map((item) => (
           <li key={item.key} className={roomClass('cwi-inbox-item')}>
-            {item.kind === 'invite' ? (
+            {item.kind === 'pair_request' ? (
+              <PairRequestCard item={item} context={context} />
+            ) : item.kind === 'invite' ? (
               <InviteCard item={item} context={context} />
             ) : item.kind === 'pending' ? (
               <PendingCard item={item} context={context} />

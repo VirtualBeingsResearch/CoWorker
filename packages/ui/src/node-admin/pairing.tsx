@@ -1,19 +1,34 @@
 import { adminClass } from './classes.js'
 import css from './pairing.module.css'
-import { Button, Spinner, Textarea, useToast } from '../primitives/index.js'
+import {
+  Button,
+  Checkbox,
+  Input,
+  Select,
+  Spinner,
+  Tag,
+  Textarea,
+  useToast,
+} from '../primitives/index.js'
 import { NoticeBanner } from '../patterns/index.js'
 import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { Copy } from '../icons/index.js'
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import type {
   ErrorCode,
   HumanImIdentity,
   HumanImPeer,
+  HumanPairInvite,
+  HumanPairInviteCreated,
   ImAdminApi,
   PeerProbeResult,
   Translate,
 } from './model.js'
 import { errorCode, isPeerProbeResult, pairingInput, useOwnedSignal } from './model.js'
+
+const INVITE_PREFIX = 'im-pair:v1:'
+const TTL_15M = 15 * 60 * 1000
+const TTL_24H = 24 * 60 * 60 * 1000
 
 function probeFeedback(
   result: PeerProbeResult | undefined,
@@ -48,6 +63,14 @@ function probeFeedback(
     return { tone: 'warning', message: t('peers.probe.rejected'), showRelay: false }
   }
   return { tone: 'neutral', message: t('peers.probe.unknown'), showRelay: false }
+}
+
+function inviteTimeLeft(expiresAt: string, t: Translate): string {
+  const remainingMs = Date.parse(expiresAt) - Date.now()
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return t('peers.invite.status.expired')
+  const minutes = Math.max(1, Math.ceil(remainingMs / 60_000))
+  if (minutes < 60) return t('peers.invite.leftMinutes', { count: minutes })
+  return t('peers.invite.leftHours', { count: Math.ceil(minutes / 60) })
 }
 
 /** The two-step pairing exchange. As `embedded` it renders the two step cards
@@ -86,19 +109,54 @@ export function Pairing({
   const { guards: guardComposition } = useCompositionGuard(importForm)
   const [showCode, setShowCode] = useState(false)
   const [code, setCode] = useState('')
+  const [note, setNote] = useState('')
   const notify = useToast()
   const [copyStatus, setCopyStatus] = useState<'copyFailed'>()
   const [pairError, setPairError] = useState<ErrorCode>()
   const [imported, setImported] = useState<HumanImPeer>()
   const [busy, setBusy] = useState(false)
   const [probing, setProbing] = useState(false)
+  const [resending, setResending] = useState(false)
   const [probeResult, setProbeResult] = useState<PeerProbeResult>()
+
+  // One-time / time-limited capability-token invite state.
+  const [invitesSupported, setInvitesSupported] = useState(true)
+  const [invites, setInvites] = useState<HumanPairInvite[]>([])
+  const [inviteLabel, setInviteLabel] = useState('')
+  const [inviteTtl, setInviteTtl] = useState<'15m' | '24h'>('15m')
+  const [inviteMaxUses, setInviteMaxUses] = useState<'1' | '5' | '10'>('1')
+  const [autoAccept, setAutoAccept] = useState(false)
+  const [creatingInvite, setCreatingInvite] = useState(false)
+  const [inviteError, setInviteError] = useState<ErrorCode>()
+  const [createdInvite, setCreatedInvite] = useState<HumanPairInviteCreated>()
+  const [revokingId, setRevokingId] = useState<string>()
+
   const scope = useOwnedSignal()
   const copying = useRef(false)
   const pending = useRef(false)
   const probeSeq = useRef(0)
   const pairing = useMemo(() => pairingInput(code), [code])
   const { tooLong } = pairing
+  const isInviteCode = pairing.code.startsWith(INVITE_PREFIX)
+
+  const loadInvites = useCallback(async () => {
+    const signal = scope.current?.signal
+    if (!signal) return
+    try {
+      const list = await api.invoke<HumanPairInvite[]>('pairInvites.list', {}, signal)
+      if (!signal.aborted && Array.isArray(list)) {
+        setInvites(list)
+        setInvitesSupported(true)
+      }
+    } catch {
+      if (!signal.aborted) setInvitesSupported(false)
+    }
+  }, [api, scope])
+
+  useEffect(() => {
+    void loadInvites()
+  }, [loadInvites])
+
   useEffect(() => {
     if (imported && importForm.current?.contains(document.activeElement)) {
       resultHeading.current?.focus()
@@ -121,6 +179,17 @@ export function Pairing({
       if (signal.aborted || probeSeq.current !== runId) return
       if (isPeerProbeResult(raw)) {
         setProbeResult(raw)
+        if (raw.ok) {
+          setImported((current) =>
+            current && current.nodeId === target.nodeId
+              ? {
+                  ...current,
+                  pairingState: undefined,
+                  ...(current.pairStatus ? { pairStatus: 'paired' as const } : {}),
+                }
+              : current,
+          )
+        }
         onProbeComplete?.()
       }
     } catch {
@@ -130,17 +199,92 @@ export function Pairing({
     }
   }
 
-  async function copy() {
+  async function resendImported(target: HumanImPeer) {
+    const signal = scope.current?.signal
+    if (!signal || resending) return
+    setResending(true)
+    setPairError(undefined)
+    try {
+      const updated = await api.invoke<HumanImPeer>(
+        'resendPairingRequest',
+        { nodeId: target.nodeId },
+        signal,
+      )
+      if (!signal.aborted) {
+        setImported(updated)
+        onProbeComplete?.()
+      }
+    } catch (failure) {
+      if (!signal.aborted) setPairError(errorCode(failure))
+    } finally {
+      if (!signal.aborted) setResending(false)
+    }
+  }
+
+  async function createInvite() {
+    const signal = scope.current?.signal
+    if (!signal || creatingInvite) return
+    setCreatingInvite(true)
+    setInviteError(undefined)
+    try {
+      const ttlMs = autoAccept || inviteTtl === '15m' ? TTL_15M : TTL_24H
+      const maxUses = autoAccept ? 1 : Number(inviteMaxUses)
+      const created = await api.invoke<HumanPairInviteCreated>(
+        'pairInvites.create',
+        {
+          ...(inviteLabel.trim() ? { label: inviteLabel.trim() } : {}),
+          ttlMs,
+          maxUses,
+          mode: autoAccept ? 'auto_accept' : 'confirm',
+        },
+        signal,
+      )
+      if (!signal.aborted) {
+        setCreatedInvite(created)
+        setInviteLabel('')
+        void loadInvites()
+        try {
+          await navigator.clipboard.writeText(created.inviteCode)
+          if (!signal.aborted) notify({ message: t('peers.invite.copied') })
+        } catch {
+          // Display remains visible for manual copy.
+        }
+      }
+    } catch (failure) {
+      if (!signal.aborted) setInviteError(errorCode(failure))
+    } finally {
+      if (!signal.aborted) setCreatingInvite(false)
+    }
+  }
+
+  async function revokeInvite(tokenId: string) {
+    const signal = scope.current?.signal
+    if (!signal || revokingId) return
+    setRevokingId(tokenId)
+    try {
+      await api.invoke('pairInvites.revoke', { tokenId }, signal)
+      if (!signal.aborted) {
+        setCreatedInvite((current) => (current?.invite.tokenId === tokenId ? undefined : current))
+        void loadInvites()
+      }
+    } catch (failure) {
+      if (!signal.aborted) setInviteError(errorCode(failure))
+    } finally {
+      if (!signal.aborted) setRevokingId(undefined)
+    }
+  }
+
+  async function copyText(value: string, successKey: string) {
     const signal = scope.current?.signal
     if (!signal || copying.current) return
     copying.current = true
     setCopyStatus(undefined)
     try {
-      await navigator.clipboard.writeText(local.pairingCode)
-      if (!signal.aborted) notify({ message: t('pairing.copied') })
+      await navigator.clipboard.writeText(value)
+      if (!signal.aborted) notify({ message: t(successKey) })
     } catch {
       if (!signal.aborted) {
-        setShowCode(true)
+        if (value === local.pairingCode) setShowCode(true)
         setCopyStatus('copyFailed')
       }
     } finally {
@@ -160,12 +304,19 @@ export function Pairing({
     setProbing(false)
     probeSeq.current += 1
     try {
-      const paired = await api.pair(pairing.code, signal)
+      const paired = await api.pair(
+        pairing.code,
+        signal,
+        isInviteCode && note.trim() ? note.trim() : undefined,
+      )
       if (!signal.aborted) {
         setCode('')
+        setNote('')
         setImported(paired)
         onPaired(paired)
-        void probeImported(paired)
+        if (!paired.pairStatus) {
+          void probeImported(paired)
+        }
       }
     } catch (failure) {
       if (!signal.aborted) setPairError(errorCode(failure))
@@ -174,6 +325,10 @@ export function Pairing({
       if (!signal.aborted) setBusy(false)
     }
   }
+
+  const activeInvites = invites.filter(
+    (item) => item.status === 'active' || item.status === 'claimed',
+  )
 
   // The embedded variant reuses the peer-facing step copy; the standalone page
   // keeps the older pairing keys for hosts that still render it unembedded.
@@ -186,47 +341,183 @@ export function Pairing({
             {`1. ${t(`${stepKey}.exportTitle`)}`}
           </h3>
           <p className={css.stepHelp}>{t(`${stepKey}.exportHelp`)}</p>
-          <div className={css.actions}>
-            <Button variant="outline" size="sm" onClick={() => void copy()}>
-              <Copy size={16} />
-              {t('pairing.copy')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-expanded={showCode}
-              aria-controls={showCode ? codeRegion : undefined}
-              onClick={() => setShowCode((open) => !open)}
-            >
-              {t(
-                embedded
-                  ? showCode
-                    ? 'peers.pairing.hideCode'
-                    : 'peers.pairing.showCode'
-                  : 'pairing.showCode',
+
+          {invitesSupported && (
+            <div className={css.inviteBuilder} data-pair-invite-builder="">
+              <div className={css.inviteRow}>
+                <Input
+                  className={css.inviteField}
+                  value={inviteLabel}
+                  maxLength={80}
+                  readOnly={creatingInvite}
+                  aria-label={t('peers.invite.labelPlaceholder')}
+                  placeholder={t('peers.invite.labelPlaceholder')}
+                  onChange={(event) => setInviteLabel(event.currentTarget.value)}
+                />
+                <Select
+                  className={css.inviteSelect}
+                  value={autoAccept ? '15m' : inviteTtl}
+                  disabled={creatingInvite || autoAccept}
+                  aria-label={t('peers.invite.ttlLabel')}
+                  onChange={(next) => setInviteTtl(next === '24h' ? '24h' : '15m')}
+                  options={[
+                    { value: '15m', label: t('peers.invite.ttl15m') },
+                    { value: '24h', label: t('peers.invite.ttl24h') },
+                  ]}
+                />
+                <Select
+                  className={css.inviteSelect}
+                  value={autoAccept ? '1' : inviteMaxUses}
+                  disabled={creatingInvite || autoAccept}
+                  aria-label={t('peers.invite.usesLabel')}
+                  onChange={(next) => setInviteMaxUses(next === '5' || next === '10' ? next : '1')}
+                  options={[
+                    { value: '1', label: t('peers.invite.uses1') },
+                    { value: '5', label: t('peers.invite.uses5') },
+                    { value: '10', label: t('peers.invite.uses10') },
+                  ]}
+                />
+              </div>
+              <div className={css.inviteRow}>
+                <label className={css.inviteCheckbox}>
+                  <Checkbox
+                    checked={autoAccept}
+                    disabled={creatingInvite}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked
+                      setAutoAccept(checked)
+                      if (checked) {
+                        setInviteTtl('15m')
+                        setInviteMaxUses('1')
+                      }
+                    }}
+                  />
+                  <span>{t('peers.invite.autoAccept')}</span>
+                </label>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={creatingInvite}
+                  data-pair-invite-create=""
+                  onClick={() => void createInvite()}
+                >
+                  {t(creatingInvite ? 'peers.invite.creating' : 'peers.invite.create')}
+                </Button>
+              </div>
+              {inviteError && (
+                <p className={css.copyError} role="alert">
+                  {t(`error.${inviteError}`)}
+                </p>
               )}
-            </Button>
+              {createdInvite && (
+                <div className={css.inviteCreated} data-pair-invite-created="">
+                  <div className={css.inviteCreatedHead}>
+                    <span>{t('peers.invite.createdHint')}</span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void copyText(createdInvite.inviteCode, 'peers.invite.copied')}
+                    >
+                      <Copy size={14} />
+                      {t('peers.invite.copyCode')}
+                    </Button>
+                  </div>
+                  <Textarea
+                    className={css.code}
+                    readOnly
+                    dir="ltr"
+                    rows={2}
+                    value={createdInvite.inviteCode}
+                    aria-label={t('peers.invite.codeField')}
+                    onFocus={(event) => event.currentTarget.select()}
+                  />
+                </div>
+              )}
+              {activeInvites.length > 0 && (
+                <ul className={css.inviteList} aria-label={t('peers.invite.activeList')}>
+                  {activeInvites.map((item) => (
+                    <li key={item.tokenId} className={css.inviteItem}>
+                      <span className={css.inviteMeta}>
+                        <span className={css.inviteLabel}>
+                          {item.label || item.tokenId.slice(0, 12)}
+                        </span>
+                        <Tag tone={item.mode === 'auto_accept' ? 'accent' : 'neutral'}>
+                          {t(
+                            item.mode === 'auto_accept'
+                              ? 'peers.invite.modeAuto'
+                              : 'peers.invite.modeConfirm',
+                          )}
+                        </Tag>
+                        <span>
+                          {t('peers.invite.usage', {
+                            used: item.usedCount + item.pendingCount,
+                            max: item.maxUses,
+                          })}
+                        </span>
+                        <span>{inviteTimeLeft(item.expiresAt, t)}</span>
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={revokingId === item.tokenId}
+                        onClick={() => void revokeInvite(item.tokenId)}
+                      >
+                        {t('peers.invite.revoke')}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className={css.staticBlock}>
+            <div className={css.actions}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void copyText(local.pairingCode, 'pairing.copied')}
+              >
+                <Copy size={16} />
+                {t('pairing.copy')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-expanded={showCode}
+                aria-controls={showCode ? codeRegion : undefined}
+                onClick={() => setShowCode((open) => !open)}
+              >
+                {t(
+                  embedded
+                    ? showCode
+                      ? 'peers.pairing.hideCode'
+                      : 'peers.pairing.showCode'
+                    : 'pairing.showCode',
+                )}
+              </Button>
+            </div>
+            {copyStatus && (
+              <p className={css.copyError} role="alert">
+                {t(`pairing.${copyStatus}`)}
+              </p>
+            )}
+            {showCode && (
+              <Textarea
+                id={codeRegion}
+                className={css.code}
+                readOnly
+                dir="ltr"
+                value={local.pairingCode}
+                rows={3}
+                aria-label={t('pairing.localCode')}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+            )}
+            {local.endpoint.startsWith('http:') && (
+              <p className={css.localHint}>{t('pairing.localOnly')}</p>
+            )}
           </div>
-          {copyStatus && (
-            <p className={css.copyError} role="alert">
-              {t(`pairing.${copyStatus}`)}
-            </p>
-          )}
-          {showCode && (
-            <Textarea
-              id={codeRegion}
-              className={css.code}
-              readOnly
-              dir="ltr"
-              value={local.pairingCode}
-              rows={3}
-              aria-label={t('pairing.localCode')}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-          )}
-          {local.endpoint.startsWith('http:') && (
-            <p className={css.localHint}>{t('pairing.localOnly')}</p>
-          )}
         </section>
 
         <section className={css.step} aria-labelledby={importTitle}>
@@ -277,9 +568,27 @@ export function Pairing({
                 size="sm"
                 aria-disabled={busy || !pairing.code || tooLong}
               >
-                {t(busy ? 'pairing.importing' : 'pairing.import')}
+                {t(
+                  busy
+                    ? 'pairing.importing'
+                    : isInviteCode
+                      ? 'peers.invite.sendRequest'
+                      : 'pairing.import',
+                )}
               </Button>
             </div>
+            {isInviteCode && (
+              <Input
+                className={css.noteInput}
+                data-pairing-note=""
+                maxLength={160}
+                readOnly={busy}
+                aria-label={t('peers.invite.notePlaceholder')}
+                placeholder={t('peers.invite.notePlaceholder')}
+                value={note}
+                onChange={(event) => setNote(event.currentTarget.value)}
+              />
+            )}
             {(tooLong || pairError) && (
               <p id={inputError} className={css.importError} role="alert">
                 {t(tooLong ? 'pairing.tooLong' : `error.${pairError}`)}
@@ -290,12 +599,43 @@ export function Pairing({
       </div>
       {imported &&
         (() => {
-          const feedback = probing ? undefined : probeFeedback(probeResult, imported, t)
+          const inviteOutcome = imported.pairStatus
+          const feedback = probing
+            ? undefined
+            : probeResult
+              ? probeFeedback(probeResult, imported, t)
+              : inviteOutcome === 'paired'
+                ? {
+                    tone: 'info' as const,
+                    message: t('peers.invite.resultPaired'),
+                    showRelay: false,
+                  }
+                : inviteOutcome === 'pending'
+                  ? {
+                      tone: 'info' as const,
+                      message: t('peers.invite.resultPending'),
+                      showRelay: false,
+                    }
+                  : inviteOutcome === 'unreachable'
+                    ? {
+                        tone: 'warning' as const,
+                        message: t('peers.invite.resultUnreachable', {
+                          endpoint: imported.endpoint || '—',
+                        }),
+                        showRelay: true,
+                      }
+                    : probeFeedback(probeResult, imported, t)
+          const isPendingApproval =
+            imported.pairingState === 'pending_outbound' &&
+            inviteOutcome !== 'paired' &&
+            !probeResult?.ok
           return (
             <div
               className={css.resultCard}
               data-probe-status={
-                probing ? 'checking' : (probeResult?.error ?? probeResult?.status ?? 'unknown')
+                probing
+                  ? 'checking'
+                  : (probeResult?.error ?? probeResult?.status ?? inviteOutcome ?? 'unknown')
               }
             >
               <div className={css.result}>
@@ -303,6 +643,16 @@ export function Pairing({
                   {t('pairing.importedPeer', { name: imported.name })}
                 </h3>
                 <div className={css.resultActions}>
+                  {isPendingApproval && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={resending}
+                      onClick={() => void resendImported(imported)}
+                    >
+                      {t(resending ? 'peers.invite.resending' : 'peers.invite.resend')}
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="outline"
@@ -324,7 +674,9 @@ export function Pairing({
                   {imported.actors.length > 0 && (
                     <Button
                       size="sm"
-                      variant={probeResult?.ok ? 'primary' : 'outline'}
+                      variant={
+                        probeResult?.ok || inviteOutcome === 'paired' ? 'primary' : 'outline'
+                      }
                       onClick={() => onOpenChat(imported)}
                     >
                       {t('conversations.openChat')}

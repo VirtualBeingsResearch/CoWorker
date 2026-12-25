@@ -1,6 +1,10 @@
 import { DatabaseSync } from 'node:sqlite'
 import { isImAttachmentManifest, type ImAttachmentManifest } from '@virtualbeings/im-proto/node'
-import type { ImNodeIdentityPublic } from '@virtualbeings/im-proto/wire'
+import type {
+  A2aAgentCard,
+  ImNodeIdentityPublic,
+  PeerRelayFrame,
+} from '@virtualbeings/im-proto/wire'
 import { MAX_DM_FILE_BYTES } from '../../wire.js'
 import type { HumanImMessage } from './runtime.js'
 
@@ -10,6 +14,8 @@ export interface DmAttachmentRef {
   size: number
   mime: string
 }
+
+export type PeerPairingState = 'paired' | 'pending_outbound'
 
 export interface StoredPeer {
   identity: ImNodeIdentityPublic
@@ -24,11 +30,58 @@ export interface StoredPeer {
   enabled?: boolean
   /** The user replaced the pairing-bundle endpoint with an explicit direct endpoint. */
   endpointOverride?: true
+  /** Missing means paired (compatible with legacy records). */
+  pairingState?: PeerPairingState
+  pendingTokenId?: string
+  pendingExpiresAt?: string
   pairedAt?: string
   updatedAt?: string
   lastVerifiedAt?: string
   lastError?: PeerDeliveryErrorCode
   lastErrorAt?: string
+}
+
+export type HumanPairInviteMode = 'confirm' | 'auto_accept'
+export type HumanPairInviteStatus = 'active' | 'claimed' | 'consumed' | 'revoked' | 'expired'
+export type HumanPairRequestStatus = 'pending' | 'accepted' | 'declined' | 'expired'
+
+export interface StoredPairInvite {
+  tokenId: string
+  hopAuthKey: string
+  tokenVerifier: string
+  label?: string
+  mode: HumanPairInviteMode
+  maxUses: number
+  usedCount: number
+  createdAt: string
+  expiresAt: string
+  revokedAt?: string
+}
+
+export interface StoredPairRequest {
+  requestId: string
+  tokenId: string
+  inviteLabel?: string
+  requesterCard: A2aAgentCard
+  requesterIdentity: ImNodeIdentityPublic
+  requesterName: string
+  requesterEndpoint?: string
+  requesterActors: string[]
+  requesterRoomDm?: true
+  note?: string
+  loopbackWarning?: true
+  createdAt: string
+  expiresAt: string
+  status: HumanPairRequestStatus
+}
+
+export interface StoredOutboundPairAttempt {
+  peerNodeId: string
+  tokenId: string
+  hopAuthKey: string
+  requestId: string
+  frame: PeerRelayFrame
+  expiresAt: string
 }
 
 /** Fixed, non-sensitive failure categories for passive connectivity health. */
@@ -161,6 +214,18 @@ export class HumanImStore {
         );
         CREATE INDEX IF NOT EXISTS human_room_dm_history
           ON human_room_dm (${ROOM_DM_SCOPE_COLUMNS}, timestamp DESC, sequence DESC);
+        CREATE TABLE IF NOT EXISTS human_pair_invites (
+          token_id TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS human_pair_requests (
+          request_id TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS human_pair_outbound (
+          peer_node_id TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
       `)
       const dmColumns = db.prepare('PRAGMA table_info(human_dm)').all() as Array<{ name?: string }>
       if (!dmColumns.some((column) => column.name === 'attachments_json')) {
@@ -214,12 +279,18 @@ export class HumanImStore {
               next.enc_public_key === old.enc_public_key)))
       if (valid) {
         // Re-pairing refreshes the remote identity, endpoint, and actor list, but
-        // must never discard local notes or the local enable switch.
-        const value = current
+        // must never discard local notes, local enablement, or downgrade an already-paired peer.
+        const wasPaired = current !== undefined && current.pairingState !== 'pending_outbound'
+        const pairingState: PeerPairingState | undefined =
+          peer.pairingState === 'pending_outbound' && !wasPaired ? 'pending_outbound' : undefined
+        const value: StoredPeer = current
           ? {
               ...peer,
               ...(current.displayName !== undefined ? { displayName: current.displayName } : {}),
               ...(current.enabled !== undefined ? { enabled: current.enabled } : {}),
+              ...(current.endpointOverride === true && current.endpoint
+                ? { endpoint: current.endpoint, endpointOverride: true as const }
+                : {}),
               ...(current.pairedAt !== undefined ? { pairedAt: current.pairedAt } : {}),
               ...(current.lastVerifiedAt !== undefined
                 ? { lastVerifiedAt: current.lastVerifiedAt }
@@ -228,7 +299,14 @@ export class HumanImStore {
               ...(current.lastErrorAt !== undefined ? { lastErrorAt: current.lastErrorAt } : {}),
               updatedAt: peer.updatedAt ?? new Date().toISOString(),
             }
-          : peer
+          : { ...peer }
+        if (pairingState === 'pending_outbound') {
+          value.pairingState = 'pending_outbound'
+        } else {
+          delete value.pairingState
+          delete value.pendingTokenId
+          delete value.pendingExpiresAt
+        }
         this.db
           .prepare(
             `INSERT INTO human_peers (node_id, value) VALUES (?, ?)
@@ -273,6 +351,7 @@ export class HumanImStore {
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const deleted = this.db.prepare('DELETE FROM human_peers WHERE node_id = ?').run(nodeId)
+      this.db.prepare('DELETE FROM human_pair_outbound WHERE peer_node_id = ?').run(nodeId)
       if (options.purgeDmHistory === true) {
         this.db.prepare('DELETE FROM human_dm WHERE peer_node_id = ?').run(nodeId)
       } else {
@@ -605,6 +684,385 @@ export class HumanImStore {
       WHERE sequence = ? AND status = 'queued'`,
       )
       .run(status, sequence)
+  }
+
+  pairInvites(): StoredPairInvite[] {
+    const rows = this.db.prepare('SELECT value FROM human_pair_invites').all()
+    return rows.map((row) => JSON.parse(String(row.value)) as StoredPairInvite)
+  }
+
+  pairInvite(tokenId: string): StoredPairInvite | undefined {
+    const row = this.db
+      .prepare('SELECT value FROM human_pair_invites WHERE token_id = ?')
+      .get(tokenId)
+    return row ? (JSON.parse(String(row.value)) as StoredPairInvite) : undefined
+  }
+
+  pairRequests(): StoredPairRequest[] {
+    const rows = this.db.prepare('SELECT value FROM human_pair_requests').all()
+    return rows.map((row) => JSON.parse(String(row.value)) as StoredPairRequest)
+  }
+
+  pairRequest(requestId: string): StoredPairRequest | undefined {
+    const row = this.db
+      .prepare('SELECT value FROM human_pair_requests WHERE request_id = ?')
+      .get(requestId)
+    return row ? (JSON.parse(String(row.value)) as StoredPairRequest) : undefined
+  }
+
+  createPairInvite(invite: StoredPairInvite, maxActive: number, now: number): boolean {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const existing = this.pairInvites()
+      const activeCount = existing.filter(
+        (item) =>
+          !item.revokedAt && item.usedCount < item.maxUses && Date.parse(item.expiresAt) > now,
+      ).length
+      if (activeCount >= maxActive) {
+        this.db.exec('COMMIT')
+        return false
+      }
+      this.db
+        .prepare('INSERT INTO human_pair_invites (token_id, value) VALUES (?, ?)')
+        .run(invite.tokenId, JSON.stringify(invite))
+      this.db.exec('COMMIT')
+      return true
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  revokePairInvite(tokenId: string, nowIso: string): boolean {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const invite = this.pairInvite(tokenId)
+      if (!invite) {
+        this.db.exec('COMMIT')
+        return false
+      }
+      if (!invite.revokedAt) {
+        this.db
+          .prepare('UPDATE human_pair_invites SET value = ? WHERE token_id = ?')
+          .run(JSON.stringify({ ...invite, revokedAt: nowIso }), tokenId)
+      }
+      this.db.exec('COMMIT')
+      return true
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  canAcceptPairInviteHeader(tokenId: string, requesterNodeId: string, now: number): boolean {
+    const invite = this.pairInvite(tokenId)
+    if (
+      !invite ||
+      invite.revokedAt ||
+      invite.usedCount >= invite.maxUses ||
+      Date.parse(invite.expiresAt) <= now
+    ) {
+      return false
+    }
+    const requests = this.pairRequests()
+    let pendingForToken = 0
+    let duplicate = false
+    for (const req of requests) {
+      if (req.tokenId !== tokenId || req.status !== 'pending' || Date.parse(req.expiresAt) <= now)
+        continue
+      pendingForToken += 1
+      if (req.requesterIdentity.node_id === requesterNodeId) duplicate = true
+    }
+    return duplicate || invite.usedCount + pendingForToken < invite.maxUses
+  }
+
+  acceptInboundPairRequest(input: {
+    tokenId: string
+    request: Omit<StoredPairRequest, 'inviteLabel' | 'expiresAt' | 'status'>
+    peerToSave: StoredPeer
+    maxPending: number
+    now: number
+  }):
+    | { outcome: 'paired' }
+    | { outcome: 'pending'; requestId: string }
+    | { outcome: 'duplicate'; requestId: string }
+    | { outcome: 'auth_failed' }
+    | { outcome: 'queue_full' } {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const invite = this.pairInvite(input.tokenId)
+      if (
+        !invite ||
+        invite.revokedAt ||
+        invite.usedCount >= invite.maxUses ||
+        Date.parse(invite.expiresAt) <= input.now
+      ) {
+        this.db.exec('COMMIT')
+        return { outcome: 'auth_failed' }
+      }
+      const nodeId = input.peerToSave.identity.node_id
+      const currentPeer = this.peer(nodeId)
+      const oldId = currentPeer?.identity
+      const nextId = input.peerToSave.identity
+      if (
+        oldId &&
+        (oldId.public_key !== nextId.public_key ||
+          oldId.enc_key_epoch > nextId.enc_key_epoch ||
+          (oldId.enc_key_epoch === nextId.enc_key_epoch &&
+            oldId.enc_public_key !== nextId.enc_public_key))
+      ) {
+        this.db.exec('COMMIT')
+        return { outcome: 'auth_failed' }
+      }
+      if (currentPeer?.enabled === false && invite.mode === 'auto_accept') {
+        this.db.exec('COMMIT')
+        return { outcome: 'auth_failed' }
+      }
+      if (
+        currentPeer &&
+        currentPeer.enabled !== false &&
+        currentPeer.pairingState !== 'pending_outbound'
+      ) {
+        const merged: StoredPeer = {
+          ...input.peerToSave,
+          ...(currentPeer.displayName !== undefined
+            ? { displayName: currentPeer.displayName }
+            : {}),
+          ...(currentPeer.endpointOverride === true && currentPeer.endpoint
+            ? { endpoint: currentPeer.endpoint, endpointOverride: true as const }
+            : {}),
+          ...(currentPeer.pairedAt !== undefined ? { pairedAt: currentPeer.pairedAt } : {}),
+          ...(currentPeer.lastVerifiedAt !== undefined
+            ? { lastVerifiedAt: currentPeer.lastVerifiedAt }
+            : {}),
+          updatedAt: new Date(input.now).toISOString(),
+        }
+        delete merged.pairingState
+        delete merged.pendingTokenId
+        delete merged.pendingExpiresAt
+        this.db
+          .prepare(
+            `INSERT INTO human_peers (node_id, value) VALUES (?, ?)
+             ON CONFLICT (node_id) DO UPDATE SET value = excluded.value`,
+          )
+          .run(nodeId, JSON.stringify(merged))
+        this.db.exec('COMMIT')
+        return { outcome: 'paired' }
+      }
+
+      const activePending = this.pairRequests().filter(
+        (item) => item.status === 'pending' && Date.parse(item.expiresAt) > input.now,
+      )
+      const duplicate = activePending.find(
+        (item) => item.tokenId === input.tokenId && item.requesterIdentity.node_id === nodeId,
+      )
+      if (duplicate) {
+        this.db.exec('COMMIT')
+        return { outcome: 'duplicate', requestId: duplicate.requestId }
+      }
+
+      const pendingForToken = activePending.filter((item) => item.tokenId === input.tokenId).length
+      if (invite.usedCount + pendingForToken >= invite.maxUses) {
+        this.db.exec('COMMIT')
+        return { outcome: 'auth_failed' }
+      }
+
+      if (invite.mode === 'auto_accept') {
+        this.db
+          .prepare('UPDATE human_pair_invites SET value = ? WHERE token_id = ?')
+          .run(JSON.stringify({ ...invite, usedCount: invite.usedCount + 1 }), input.tokenId)
+        const savedPeer: StoredPeer = {
+          ...input.peerToSave,
+          ...(currentPeer?.displayName !== undefined
+            ? { displayName: currentPeer.displayName }
+            : {}),
+          ...(currentPeer?.pairedAt !== undefined ? { pairedAt: currentPeer.pairedAt } : {}),
+          updatedAt: new Date(input.now).toISOString(),
+        }
+        delete savedPeer.pairingState
+        delete savedPeer.pendingTokenId
+        delete savedPeer.pendingExpiresAt
+        this.db
+          .prepare(
+            `INSERT INTO human_peers (node_id, value) VALUES (?, ?)
+             ON CONFLICT (node_id) DO UPDATE SET value = excluded.value`,
+          )
+          .run(nodeId, JSON.stringify(savedPeer))
+        this.db.prepare('DELETE FROM human_pair_outbound WHERE peer_node_id = ?').run(nodeId)
+        this.db.exec('COMMIT')
+        return { outcome: 'paired' }
+      }
+
+      if (activePending.length >= input.maxPending) {
+        this.db.exec('COMMIT')
+        return { outcome: 'queue_full' }
+      }
+
+      const storedReq: StoredPairRequest = {
+        ...input.request,
+        ...(invite.label ? { inviteLabel: invite.label } : {}),
+        expiresAt: invite.expiresAt,
+        status: 'pending',
+      }
+      this.db
+        .prepare('INSERT INTO human_pair_requests (request_id, value) VALUES (?, ?)')
+        .run(storedReq.requestId, JSON.stringify(storedReq))
+      this.db.exec('COMMIT')
+      return { outcome: 'pending', requestId: storedReq.requestId }
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  approvePairRequest(
+    requestId: string,
+    now: number,
+    options: { reEnable?: boolean; keepLoopbackEndpoint?: boolean } = {},
+  ):
+    | { ok: true; peer: StoredPeer; request: StoredPairRequest; shouldNotify: boolean }
+    | { ok: false; error: 'pair_request_not_found' | 'pair_request_expired' | 'peer_disabled' } {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const req = this.pairRequest(requestId)
+      if (!req || req.status !== 'pending') {
+        this.db.exec('COMMIT')
+        return { ok: false, error: 'pair_request_not_found' }
+      }
+      if (Date.parse(req.expiresAt) <= now) {
+        this.db
+          .prepare('UPDATE human_pair_requests SET value = ? WHERE request_id = ?')
+          .run(JSON.stringify({ ...req, status: 'expired' }), requestId)
+        this.db.exec('COMMIT')
+        return { ok: false, error: 'pair_request_expired' }
+      }
+      const nodeId = req.requesterIdentity.node_id
+      const currentPeer = this.peer(nodeId)
+      if (currentPeer?.enabled === false && options.reEnable !== true) {
+        this.db.exec('COMMIT')
+        return { ok: false, error: 'peer_disabled' }
+      }
+      const keepEndpoint = !req.loopbackWarning || options.keepLoopbackEndpoint === true
+      const endpoint = keepEndpoint ? (req.requesterEndpoint ?? '') : ''
+      const nowIso = new Date(now).toISOString()
+      const nextPeer: StoredPeer = {
+        identity: {
+          ...req.requesterIdentity,
+          actors: [...req.requesterActors],
+          endpoints: endpoint ? [endpoint] : [],
+        },
+        endpoint:
+          currentPeer?.endpointOverride === true && currentPeer.endpoint
+            ? currentPeer.endpoint
+            : endpoint,
+        ...(currentPeer?.endpointOverride === true && currentPeer.endpoint
+          ? { endpointOverride: true as const }
+          : {}),
+        name: req.requesterName,
+        ...(currentPeer?.displayName !== undefined ? { displayName: currentPeer.displayName } : {}),
+        actors: [...req.requesterActors],
+        ...(req.requesterRoomDm ? { roomDm: true as const } : {}),
+        pairedAt: currentPeer?.pairedAt ?? nowIso,
+        updatedAt: nowIso,
+        ...(currentPeer?.lastVerifiedAt !== undefined
+          ? { lastVerifiedAt: currentPeer.lastVerifiedAt }
+          : {}),
+      }
+      this.db
+        .prepare(
+          `INSERT INTO human_peers (node_id, value) VALUES (?, ?)
+           ON CONFLICT (node_id) DO UPDATE SET value = excluded.value`,
+        )
+        .run(nodeId, JSON.stringify(nextPeer))
+      this.db.prepare('DELETE FROM human_pair_outbound WHERE peer_node_id = ?').run(nodeId)
+
+      const updatedReq: StoredPairRequest = { ...req, status: 'accepted' }
+      this.db
+        .prepare('UPDATE human_pair_requests SET value = ? WHERE request_id = ?')
+        .run(JSON.stringify(updatedReq), requestId)
+      const invite = this.pairInvite(req.tokenId)
+      if (invite) {
+        this.db
+          .prepare('UPDATE human_pair_invites SET value = ? WHERE token_id = ?')
+          .run(JSON.stringify({ ...invite, usedCount: invite.usedCount + 1 }), req.tokenId)
+      }
+      this.db.exec('COMMIT')
+      return {
+        ok: true,
+        peer: nextPeer,
+        request: updatedReq,
+        shouldNotify: keepEndpoint && Boolean(nextPeer.endpoint),
+      }
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  declinePairRequest(requestId: string, nowIso: string): StoredPairRequest | undefined {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const req = this.pairRequest(requestId)
+      if (!req || req.status !== 'pending') {
+        this.db.exec('COMMIT')
+        return undefined
+      }
+      const updatedReq: StoredPairRequest = { ...req, status: 'declined' }
+      this.db
+        .prepare('UPDATE human_pair_requests SET value = ? WHERE request_id = ?')
+        .run(JSON.stringify(updatedReq), requestId)
+      const invite = this.pairInvite(req.tokenId)
+      if (invite && invite.maxUses === 1 && !invite.revokedAt) {
+        this.db
+          .prepare('UPDATE human_pair_invites SET value = ? WHERE token_id = ?')
+          .run(JSON.stringify({ ...invite, revokedAt: nowIso }), req.tokenId)
+      }
+      this.db.exec('COMMIT')
+      return updatedReq
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  saveOutboundPairAttempt(attempt: StoredOutboundPairAttempt): void {
+    this.db
+      .prepare(
+        `INSERT INTO human_pair_outbound (peer_node_id, value) VALUES (?, ?)
+         ON CONFLICT (peer_node_id) DO UPDATE SET value = excluded.value`,
+      )
+      .run(attempt.peerNodeId, JSON.stringify(attempt))
+  }
+
+  outboundPairAttempt(peerNodeId: string, now: number): StoredOutboundPairAttempt | undefined {
+    const row = this.db
+      .prepare('SELECT value FROM human_pair_outbound WHERE peer_node_id = ?')
+      .get(peerNodeId)
+    if (!row) return undefined
+    const parsed = JSON.parse(String(row.value)) as StoredOutboundPairAttempt
+    if (Date.parse(parsed.expiresAt) <= now) {
+      this.clearOutboundPairAttempt(peerNodeId)
+      return undefined
+    }
+    return parsed
+  }
+
+  clearOutboundPairAttempt(peerNodeId: string): void {
+    this.db.prepare('DELETE FROM human_pair_outbound WHERE peer_node_id = ?').run(peerNodeId)
+  }
+
+  markPeerPaired(nodeId: string, nowIso: string): StoredPeer | undefined {
+    const updated = this.updatePeer(nodeId, (peer) => {
+      const next: StoredPeer = { ...peer, lastVerifiedAt: nowIso, updatedAt: nowIso }
+      delete next.pairingState
+      delete next.pendingTokenId
+      delete next.pendingExpiresAt
+      delete next.lastError
+      delete next.lastErrorAt
+      return next
+    })
+    if (updated) this.clearOutboundPairAttempt(nodeId)
+    return updated
   }
 
   close(): void {

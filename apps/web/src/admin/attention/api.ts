@@ -10,6 +10,9 @@ import {
   type AttentionMode,
   type ImInvite,
   type ImNode,
+  type ImPairInvite,
+  type ImPairInviteCreated,
+  type ImPairRequest,
   type ImPeer,
   type ImRoom,
 } from './model'
@@ -26,11 +29,60 @@ export async function fetchPeers(): Promise<ImPeer[]> {
   const result = await adminApi<{ peers: ImPeer[] }>('/api/admin/im/peers')
   return result.peers
 }
-export const addPeer = (pairing_code: string) =>
-  adminApi<{ peer: ImPeer }>('/api/admin/im/peers', {
+export const addPeer = (pairing_code: string, note?: string) =>
+  adminApi<{ peer: ImPeer; pair_status?: 'static' | 'paired' | 'pending' | 'unreachable' }>(
+    '/api/admin/im/peers',
+    {
+      method: 'POST',
+      body: JSON.stringify({ pairing_code, ...(note?.trim() ? { note: note.trim() } : {}) }),
+    },
+  )
+export const resendPeerPairing = (nodeId: string) =>
+  adminApi<{ peer: ImPeer; pair_status?: 'paired' | 'pending' | 'unreachable' }>(
+    `/api/admin/im/peers/${encodeURIComponent(nodeId)}/resend-pairing`,
+    { method: 'POST' },
+  )
+export async function fetchPairInvites(): Promise<ImPairInvite[]> {
+  try {
+    const result = await adminApi<{ invites: ImPairInvite[] }>('/api/admin/im/pair-invites')
+    return Array.isArray(result.invites) ? result.invites : []
+  } catch {
+    return []
+  }
+}
+export const createPairInvite = (input: {
+  label?: string
+  ttl_ms?: number
+  max_uses?: number
+  mode?: 'confirm' | 'auto_accept'
+}) =>
+  adminApi<ImPairInviteCreated>('/api/admin/im/pair-invites', {
     method: 'POST',
-    body: JSON.stringify({ pairing_code }),
+    body: JSON.stringify(input),
   })
+export const revokePairInvite = (tokenId: string) =>
+  adminApi<{ revoked: boolean }>(`/api/admin/im/pair-invites/${encodeURIComponent(tokenId)}`, {
+    method: 'DELETE',
+  })
+export async function fetchPairRequests(): Promise<ImPairRequest[]> {
+  try {
+    const result = await adminApi<{ requests: ImPairRequest[] }>('/api/admin/im/pair-requests')
+    return Array.isArray(result.requests) ? result.requests : []
+  } catch {
+    return []
+  }
+}
+export const respondPairRequest = (
+  requestId: string,
+  body: { decision: 'accept' | 'decline'; re_enable?: boolean; keep_loopback_endpoint?: boolean },
+) =>
+  adminApi<{ request: ImPairRequest; peer?: ImPeer }>(
+    `/api/admin/im/pair-requests/${encodeURIComponent(requestId)}/respond`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  )
 export const patchPeer = (nodeId: string, patch: Record<string, unknown>) =>
   adminApi<ImPeer>(`/api/admin/im/peers/${encodeURIComponent(nodeId)}`, {
     method: 'PATCH',

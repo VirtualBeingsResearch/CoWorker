@@ -228,3 +228,88 @@ it.skipIf(!ready)(
   },
   25_000,
 )
+
+it.skipIf(!ready)(
+  'renders incoming friend requests in the system inbox with fingerprint, warning, and approval',
+  async () => {
+    const { host, artifact } = await compileSlots()
+    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+      await page.setContent('<div id="main" style="height: 880px"></div>')
+      const pairFixture = `
+        const now = Date.now()
+        window.fixtureCalls = []
+        window.fixtureRpc = { call: async (_channel, _endpoint, { method, payload }) => {
+          const ok = (value) => ({ ok: true, value })
+          switch (method) {
+            case 'identity': return ok({ nodeId: 'im_self12345678', actorId: 'default', endpoint: 'https://bob.example/a2a', pairingCode: 'im-id:v1:fixture' })
+            case 'listPeers': return ok([{ nodeId: 'im_sarah1234567', name: 'Sarah', endpoint: 'https://sarah.example/a2a', actors: ['default'] }])
+            case 'listChatPreviews': return ok({ latest: [], inbound: [] })
+            case 'listRoomDmPreviews': return ok({ latest: [], inbound: [] })
+            case 'listRooms': return ok([])
+            case 'listRoomInvites': return ok([])
+            case 'listRoomInbox': return ok([])
+            case 'pairRequests.list': return ok([{
+              requestId: 'req-alice-1',
+              tokenId: 'pair_aaaaaaaaaaaaaaaa',
+              inviteLabel: 'For Alice',
+              requesterNodeId: 'im_alice1234567',
+              requesterName: 'Alice',
+              requesterPublicKey: '9F2A7C4ED18B36C5AA19BB02CC13DD24EE35FF46',
+              requesterEndpoint: 'http://127.0.0.1:45678/a2a',
+              requesterActors: ['default'],
+              requesterCapabilities: { participant: true, relay: false, host: false },
+              note: 'Hi Bob, it is Alice',
+              loopbackWarning: true,
+              createdAt: new Date(now - 60_000).toISOString(),
+              expiresAt: new Date(now + 14 * 60_000).toISOString(),
+              status: 'pending',
+            }])
+            case 'pairRequests.respond':
+              window.fixtureCalls.push({ method, payload })
+              return ok({ request: { requestId: payload.requestId, status: 'accepted' } })
+            default: return ok([])
+          }
+        } }
+      `
+      await page.addScriptTag({ content: pairFixture })
+      await page.addScriptTag({ content: host })
+      await page.addScriptTag({ content: artifact })
+      const shell = page.getByRole('region', { name: 'title' })
+      await shell.waitFor()
+      await shell.locator('button[data-kind="inbox"]').click()
+
+      const inbox = shell.getByRole('region', { name: 'rooms.inbox.title' })
+      await inbox.waitFor()
+      const card = inbox.locator('article[data-kind="pair_request"]').first()
+      await card.waitFor()
+      await card.getByText('Alice', { exact: true }).waitFor()
+      await card.getByText('Hi Bob, it is Alice').waitFor()
+      await card.getByText('rooms.inbox.pairLoopbackWarning').waitFor()
+
+      await card.getByRole('button', { name: 'rooms.inbox.pairAccept' }).click()
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  fixtureCalls: {
+                    method: string
+                    payload?: { requestId?: string; decision?: string }
+                  }[]
+                }
+              ).fixtureCalls,
+          ),
+        )
+        .toContainEqual({
+          method: 'pairRequests.respond',
+          payload: { requestId: 'req-alice-1', decision: 'accept' },
+        })
+    } finally {
+      await browser.close()
+    }
+  },
+  25_000,
+)

@@ -5,6 +5,25 @@ export type RoomData = Record<string, unknown>
 export type RoomKind = 'group' | 'channel' | 'voice' | 'space'
 export type MemberRole = 'owner' | 'admin' | 'member'
 
+export interface PairRequestItem {
+  requestId: string
+  tokenId: string
+  inviteLabel?: string
+  requesterNodeId: string
+  requesterName: string
+  requesterPublicKey: string
+  requesterEndpoint?: string
+  requesterActors: string[]
+  requesterCapabilities: { participant: boolean; relay: boolean; host: boolean }
+  requesterRoomDm?: boolean
+  note?: string
+  loopbackWarning?: boolean
+  existingDisabled?: boolean
+  createdAt: string
+  expiresAt: string
+  status: 'pending' | 'accepted' | 'declined' | 'expired'
+}
+
 export interface ActorMember {
   member_id: string
   actor: string

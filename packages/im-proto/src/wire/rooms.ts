@@ -3,7 +3,9 @@
 import type { PeerEventType, SignedInviteTicket } from './types.js'
 import {
   ATTACHMENT_CHUNK_BYTES,
+  MAX_PAIRING_NOTE_LENGTH,
   decodeBase64Url,
+  isA2aAgentCardShape,
   isImNodeIdentityPublic,
   isPeerRelayFrame,
   nonEmpty,
@@ -16,6 +18,8 @@ import {
   stringArray,
   validInteger,
   validNodeId,
+  validPairTokenId,
+  validPairTokenSecret,
   validRoomActor,
   validRoomId,
   validTimestamp,
@@ -295,6 +299,30 @@ export function validatePeerEventPayload(type: PeerEventType, value: unknown): b
         string(item['content']) &&
         (item['attachments'] === undefined || Array.isArray(item['attachments'])) &&
         (item['extra'] === undefined || record(item['extra']) !== null)
+      )
+    case 'peer.pair.request':
+      return (
+        Object.keys(item).every((key) =>
+          ['request_id', 'token_id', 'token_secret', 'requester_card', 'note'].includes(key),
+        ) &&
+        nonEmpty(item['request_id']) &&
+        item['request_id'].length <= 128 &&
+        validPairTokenId(item['token_id']) &&
+        validPairTokenSecret(item['token_secret']) &&
+        isA2aAgentCardShape(item['requester_card']) &&
+        (item['note'] === undefined ||
+          (string(item['note']) && item['note'].length <= MAX_PAIRING_NOTE_LENGTH))
+      )
+    case 'peer.pair.result':
+      return (
+        Object.keys(item).every((key) =>
+          ['request_id', 'token_id', 'decision', 'responder_card'].includes(key),
+        ) &&
+        nonEmpty(item['request_id']) &&
+        item['request_id'].length <= 128 &&
+        validPairTokenId(item['token_id']) &&
+        item['decision'] === 'accepted' &&
+        isA2aAgentCardShape(item['responder_card'])
       )
     case 'peer.voice.presence':
       return (
