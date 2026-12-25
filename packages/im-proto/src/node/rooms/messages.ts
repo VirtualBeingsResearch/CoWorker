@@ -217,8 +217,9 @@ export class RoomService extends RoomServiceAttachments {
             await this.save(r)
             return { room: r, message, duplicate: false, previous }
           })
-          if (outcome.previous) await this.snapshots(outcome.room, outcome.previous)
-          await this.broadcastMessage(outcome.room, outcome.message)
+          if (outcome.previous)
+            await this.fanOut(() => this.snapshots(outcome.room, outcome.previous!))
+          await this.fanOut(() => this.broadcastMessage(outcome.room, outcome.message))
           await this.deliver([from], 'peer.room.post_ack', {
             client_msg_id: payload.client_msg_id,
             room_id: payload.room_id,
@@ -228,11 +229,13 @@ export class RoomService extends RoomServiceAttachments {
             seq: outcome.message.seq,
             accepted_at: outcome.message.created_at,
           })
-          await this.emit('room.message', payload.room_id, {
-            actor: payload.speaker_actor,
-            message: outcome.message,
-            room: outcome.room.name,
-          })
+          await this.fanOut(() =>
+            this.emit('room.message', payload.room_id, {
+              actor: payload.speaker_actor,
+              message: outcome.message,
+              room: outcome.room.name,
+            }),
+          )
           return true
         }
         case 'peer.room.post_ack': {
@@ -454,18 +457,17 @@ export class RoomService extends RoomServiceAttachments {
             if (attached) children.push(attached)
             return { ok: true, result, room: r, previous, children }
           })
-          if (outcome?.room?.kind === 'space') await this.refreshSpacePolicies()
-          if (outcome?.room) await this.snapshots(outcome.room, outcome.previous!)
+          if (outcome?.room?.kind === 'space') await this.fanOut(() => this.refreshSpacePolicies())
+          if (outcome?.room)
+            await this.fanOut(() => this.snapshots(outcome.room!, outcome.previous!))
           for (const { room, previous, removals } of outcome.children ?? [])
-            await this.snapshots(room, previous, removals)
+            await this.fanOut(() => this.snapshots(room, previous, removals))
           if (outcome?.inviteDelivery) {
-            await this.deliver(
-              [outcome.inviteDelivery.target_node_id],
-              'peer.room.invite_delivery',
-              {
-                ticket: outcome.inviteDelivery.ticket,
-                inviter_note: outcome.inviteDelivery.inviter_note,
-              },
+            await this.fanOut(() =>
+              this.deliver([outcome.inviteDelivery!.target_node_id], 'peer.room.invite_delivery', {
+                ticket: outcome.inviteDelivery!.ticket,
+                inviter_note: outcome.inviteDelivery!.inviter_note,
+              }),
             )
             if (outcome.result) {
               const stored = this.hosted
@@ -677,8 +679,7 @@ export class RoomService extends RoomServiceAttachments {
             return { status: 'joined', room: r, member: joined, previous, children } as const
           })
           if (result.status === 'joined') {
-            if (result.room.kind === 'space') await this.refreshSpacePolicies()
-            await this.snapshots(result.room, result.previous)
+            if (result.room.kind === 'space') await this.fanOut(() => this.refreshSpacePolicies())
             await this.deliver([from], 'peer.room.invite_confirmed', {
               invite_id: req.invite_id,
               room_id: req.room_id,
@@ -688,7 +689,9 @@ export class RoomService extends RoomServiceAttachments {
               room_state_version: result.room.room_state_version,
               history_visible_from_seq: result.member.history_visible_from_seq,
             })
-            for (const { room, previous } of result.children) await this.snapshots(room, previous)
+            await this.fanOut(() => this.snapshots(result.room, result.previous))
+            for (const { room, previous } of result.children)
+              await this.fanOut(() => this.snapshots(room, previous))
           } else
             await this.deliver([from], 'peer.room.invite_confirmed', {
               invite_id: req.invite_id,

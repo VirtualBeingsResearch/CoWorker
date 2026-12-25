@@ -442,6 +442,19 @@ export abstract class RoomServiceBase {
     }
   }
 
+  /**
+   * Member fan-out after a persisted mutation is best effort: delivery retries
+   * and the next room sync close any gap, so one unreachable member must never
+   * forge a failure for an operation the room already accepted.
+   */
+  protected async fanOut(step: () => Promise<void>): Promise<void> {
+    try {
+      await step()
+    } catch {
+      // The outbox or the periodic sync heals the gap; the ack stays truthful.
+    }
+  }
+
   roomMultiHop(id: string, host: string): boolean | undefined {
     if (host === this.node) return this.hosted.get(id)?.allow_multi_hop
     return this.listViewsAcrossActors(id, host)?.allow_multi_hop

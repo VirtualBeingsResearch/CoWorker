@@ -347,6 +347,41 @@ it('delivers sealed private text between unpaired room members through their sha
   expect(alice.listRoomDmPreviews().latest).toEqual([])
 }, 15000)
 
+it('acks a locally hosted post whose broadcast targets an unpaired member', async () => {
+  const host = (await localHuman()).runtime
+  const member = (await localHuman()).runtime
+  const hostId = host.identity().nodeId
+  const memberId = member.identity().nodeId
+  const roomId = 'stale-member'
+  await host.createRoom({ kind: 'group', name: 'Stale member', room_id: roomId })
+  await host.addPairing(member.identity().pairingCode)
+  await member.addPairing(host.identity().pairingCode)
+  expect(
+    await host.issueRoomInvite({
+      room_id: roomId,
+      host_node_id: hostId,
+      target_node_id: memberId,
+      target_actor: 'default',
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  const { ticket } = member.listRoomInvites()[0]!
+  expect(await member.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
+    status: 'joined',
+  })
+  // Unbinding keeps the room membership (room lifecycle owns membership), so a
+  // later broadcast cannot build a frame for that member any more.
+  expect(await host.removePeer(memberId)).toMatchObject({ removed: true })
+  const sent = await host.postRoom(roomId, hostId, 'Accepted where it is hosted')
+  expect(sent).toMatchObject({ status: 'accepted' })
+  expect(host.listRooms().find((room) => room.room_id === roomId)?.messages).toMatchObject([
+    { content: 'Accepted where it is hosted' },
+  ])
+  // The composer reports a synchronous accepted result; the inbox must not
+  // duplicate it as a room update record.
+  const inbox = await host.listRoomInbox()
+  expect(inbox.some((item) => item.details.client_msg_id === sent.client_msg_id)).toBe(false)
+}, 15000)
+
 it.each(['DSH', 'CoWorker'] as const)(
   'exchanges room-scoped text between DSH and CoWorker via a %s Host',
   async (kind) => {
