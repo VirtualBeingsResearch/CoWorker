@@ -394,6 +394,8 @@
 }
 .content-search:focus-within { border-color: var(--cw-alias-accent); box-shadow: 0 0 0 var(--cw-focus-ring-width) var(--cw-focus-halo-color, var(--cw-alias-focus-halo)); }
 .content-search input { min-width: 0; width: 100%; border: 0; outline: 0; color: var(--cw-alias-text); background: transparent; font-size: 13px; }
+/* The wrapper's :focus-within ring announces focus; skip the inner outline. */
+.content-search input:focus-visible { outline: none; }
 .content-search input::placeholder { color: color-mix(in srgb, var(--cw-alias-muted) 78%, transparent); }
 .content-items { display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; overflow: auto; }
 .content-items button {

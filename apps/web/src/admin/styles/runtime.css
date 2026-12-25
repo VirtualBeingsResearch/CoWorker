@@ -395,6 +395,8 @@
   font: inherit;
   font-size: 12px;
 }
+/* The wrapper's :focus-within border announces focus; skip the inner outline. */
+.runtime-search input:focus-visible { outline: none; }
 .runtime-search input::placeholder { color: var(--cw-alias-muted); }
 
 .runtime-task-list { display: grid; }
