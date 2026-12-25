@@ -176,7 +176,6 @@ export class ImAttentionBridge {
     )
     this.unsubscribe.push(this.runtime.onEvent((event) => this.onEvent(event)))
     this.unsubscribe.push(this.runtime.onEnvelope((envelope) => this.onEnvelope(envelope)))
-    for (const owner of this.runtime.actors()) this.router.refreshTray(owner)
   }
 
   private readonly getChannelAccess: AttentionChannelAccess = (owner, channel, publicSummary) => {

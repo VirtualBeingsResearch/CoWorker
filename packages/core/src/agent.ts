@@ -1449,7 +1449,12 @@ export class AgentRuntime {
         })),
       )
     }
+    const beforeHookLen = this.shortTerm.all().length
     this.runBeforeCycleHooks()
+    const fullTrayInjectedThisCycle = this.shortTerm
+      .all()
+      .slice(beforeHookLen)
+      .some((msg) => msg.source === 'attention_tray')
 
     const pending = this.inboxWatcher.getPending()
     const batch = pending.slice(0, this.inboxBatchMax)
@@ -1458,7 +1463,10 @@ export class AgentRuntime {
     }
 
     if (batch.length > 0) {
-      for (const evt of batch) {
+      const effectiveBatch = fullTrayInjectedThisCycle
+        ? batch.filter((evt) => evt.source !== 'attention_tray')
+        : batch
+      for (const evt of effectiveBatch) {
         if (isExternalUserParticipant(evt.participant_id, evt.source)) {
           this.trackPendingReplyParticipant(
             evt.participant_id,
@@ -1474,8 +1482,8 @@ export class AgentRuntime {
           conversation_id: evt.conversation_id,
         })
       }
-      const trayEvents = batch.filter((evt) => evt.source === 'attention_tray')
-      const nonTrayEvents = batch.filter((evt) => evt.source !== 'attention_tray')
+      const trayEvents = effectiveBatch.filter((evt) => evt.source === 'attention_tray')
+      const nonTrayEvents = effectiveBatch.filter((evt) => evt.source !== 'attention_tray')
       if (nonTrayEvents.length > 0) {
         this.injectPersonaCards(nonTrayEvents)
         const content = buildContentBlocks(nonTrayEvents)
@@ -1507,14 +1515,14 @@ export class AgentRuntime {
           source: 'attention_tray',
         })
       }
-      if (batch.length > 1) {
-        const participants = new Set(batch.map((e) => e.participant_id))
+      if (effectiveBatch.length > 1) {
+        const participants = new Set(effectiveBatch.map((e) => e.participant_id))
         log.debug(
-          `Processing ${batch.length} batched messages from ${participants.size} participant(s)`,
+          `Processing ${effectiveBatch.length} batched messages from ${participants.size} participant(s)`,
           { participants: [...participants] },
         )
-      } else {
-        log.debug(`Processing message from ${batch[0]!.participant_id}`)
+      } else if (effectiveBatch.length === 1) {
+        log.debug(`Processing message from ${effectiveBatch[0]!.participant_id}`)
       }
       if (nonTrayEvents.length > 0) {
         const combinedText = nonTrayEvents

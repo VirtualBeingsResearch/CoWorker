@@ -131,7 +131,10 @@ interface OwnerTrayState {
   sleepSource: SleepTransitionSource | null
   deliveredChannels: Map<string, DeliveredChannelWatermark>
   deliveredInviteIds: Set<string>
-  nonForceBadgeChannels: Set<string>
+  /** Channels whose undelivered unread traffic arrived exclusively via `force_badge`. */
+  forceBadgeOnlyChannels: Set<string>
+  /** Channels that received a non-force_badge unread since last delivery. */
+  normalBadgeSinceDelivery: Set<string>
   channelLastNotifiedAtMs: Map<string, number>
   lastBadgeIdleWakeAtMs: number | null
   lastTrayCompressGeneration: number
@@ -276,7 +279,10 @@ export class AttentionRouter {
     this.getChannelAccess = access
     this.trayProvider = tray
     this.renderImMessage = render
-    for (const target of this.targets.values()) this.refreshTray(target.ownerId)
+    // Startup/bind housekeeping only reconciles state and never wakes passive owners.
+    for (const target of this.targets.values()) {
+      this.refreshTray(target.ownerId, { wakeOnControl: false })
+    }
     return () => {
       if (this.getChannelAccess !== access) return
       this.getChannelAccess = undefined
@@ -375,7 +381,8 @@ export class AttentionRouter {
       sleepSource: null,
       deliveredChannels: new Map(),
       deliveredInviteIds: new Set(),
-      nonForceBadgeChannels: new Set(),
+      forceBadgeOnlyChannels: new Set(),
+      normalBadgeSinceDelivery: new Set(),
       channelLastNotifiedAtMs: new Map(),
       lastBadgeIdleWakeAtMs: null,
       lastTrayCompressGeneration: normalized.shortTerm.compressGeneration,
@@ -393,7 +400,7 @@ export class AttentionRouter {
       unsubs.push(normalized.onBeforeCycle(() => this.syncTrayAfterCompression(ownerId)))
     }
     this.ownerSubscriptions.set(ownerId, unsubs)
-    if (this.trayProvider) this.refreshTray(ownerId)
+    if (this.trayProvider) this.refreshTray(ownerId, { wakeOnControl: false })
     this.feedbackScheduler?.registerTarget(ownerId, {
       inbox: normalized.inbox,
       shortTerm: normalized.shortTerm,
@@ -529,7 +536,8 @@ export class AttentionRouter {
       const live = liveChannels.get(channelKey)
       if (!live) {
         ownerState.deliveredChannels.delete(channelKey)
-        ownerState.nonForceBadgeChannels.delete(channelKey)
+        ownerState.forceBadgeOnlyChannels.delete(channelKey)
+        ownerState.normalBadgeSinceDelivery.delete(channelKey)
         ownerState.channelLastNotifiedAtMs.delete(channelKey)
       } else if (
         live.unread_count < prev.unread_count &&
@@ -543,8 +551,11 @@ export class AttentionRouter {
         })
       }
     }
-    for (const channelKey of [...ownerState.nonForceBadgeChannels]) {
-      if (!liveChannels.has(channelKey)) ownerState.nonForceBadgeChannels.delete(channelKey)
+    for (const channelKey of [...ownerState.forceBadgeOnlyChannels]) {
+      if (!liveChannels.has(channelKey)) ownerState.forceBadgeOnlyChannels.delete(channelKey)
+    }
+    for (const channelKey of [...ownerState.normalBadgeSinceDelivery]) {
+      if (!liveChannels.has(channelKey)) ownerState.normalBadgeSinceDelivery.delete(channelKey)
     }
     for (const channelKey of [...ownerState.channelLastNotifiedAtMs.keys()]) {
       if (!liveChannels.has(channelKey)) ownerState.channelLastNotifiedAtMs.delete(channelKey)
@@ -555,12 +566,19 @@ export class AttentionRouter {
     }
   }
 
-  private reconcileChannelAfterRead(ownerId: string, channelKey: string): void {
+  private reconcileChannelAfterRead(
+    ownerId: string,
+    channelKey: string,
+    options: { resetGlobalCooldown?: boolean } = {},
+  ): void {
     const ownerState = this.ownerStates.get(ownerId)
     if (!ownerState) return
     ownerState.channelLastNotifiedAtMs.delete(channelKey)
-    ownerState.lastBadgeIdleWakeAtMs = null
-    ownerState.nonForceBadgeChannels.delete(channelKey)
+    if (options.resetGlobalCooldown) {
+      ownerState.lastBadgeIdleWakeAtMs = null
+    }
+    ownerState.forceBadgeOnlyChannels.delete(channelKey)
+    ownerState.normalBadgeSinceDelivery.delete(channelKey)
     const remaining = this.listUnread(ownerId).find(
       (item) => item.channel_key === channelKey && item.unread_count > 0,
     )
@@ -719,7 +737,8 @@ export class AttentionRouter {
         unread_count: summary.unread_count,
         mention_count: summary.mention_count,
       })
-      ownerState.nonForceBadgeChannels.delete(summary.channel_key)
+      ownerState.forceBadgeOnlyChannels.delete(summary.channel_key)
+      ownerState.normalBadgeSinceDelivery.delete(summary.channel_key)
       if (options.stampChannelCooldown) {
         ownerState.channelLastNotifiedAtMs.set(summary.channel_key, now)
       }
@@ -871,8 +890,9 @@ export class AttentionRouter {
     ownerState.sleepSource = source
     if (source === 'pause' || state !== 'idle') return false
 
+    const hadPendingInbound = target.inbox.size > 0
     const releasedDigests = this.releaseDeferredDigests(owner, true)
-    if (source !== 'sleep_tool') return releasedDigests > 0
+    if (source !== 'sleep_tool' || hadPendingInbound) return releasedDigests > 0
 
     const diff = this.buildTrayDiff(owner)
     const hasControl = diff.invites.length > 0 || diff.notices.length > 0
@@ -886,7 +906,7 @@ export class AttentionRouter {
       globalReady &&
       diff.channels.some((item) => {
         const key = item.summary.channel_key
-        if (!ownerState.nonForceBadgeChannels.has(key)) return false
+        if (ownerState.forceBadgeOnlyChannels.has(key)) return false
         if (cooldown <= 0) return true
         const last = ownerState.channelLastNotifiedAtMs.get(key)
         return last === undefined || now - last >= cooldown
@@ -1113,8 +1133,13 @@ export class AttentionRouter {
       }
     }
 
-    if (!forcedBadge) {
-      ownerState.nonForceBadgeChannels.add(message.channel_key)
+    if (forcedBadge) {
+      if (!ownerState.normalBadgeSinceDelivery.has(message.channel_key)) {
+        ownerState.forceBadgeOnlyChannels.add(message.channel_key)
+      }
+    } else {
+      ownerState.normalBadgeSinceDelivery.add(message.channel_key)
+      ownerState.forceBadgeOnlyChannels.delete(message.channel_key)
     }
     return {
       message,
@@ -1249,7 +1274,9 @@ export class AttentionRouter {
       markRead,
     })
     if (target && markRead) {
-      this.reconcileChannelAfterRead(target.ownerId, channelKey.trim())
+      this.reconcileChannelAfterRead(target.ownerId, channelKey.trim(), {
+        resetGlobalCooldown: true,
+      })
       for (const message of result.messages) {
         this.feedbackScheduler?.schedule({
           event_id: message.message_id,
@@ -1272,7 +1299,7 @@ export class AttentionRouter {
    * resting in `idle` (not paused) and new control items arrived, immediately
    * wakes it with an append-only item diff.
    */
-  refreshTray(ownerId: string): boolean {
+  refreshTray(ownerId: string, options: { wakeOnControl?: boolean } = {}): boolean {
     const owner = ownerId.trim()
     const target = this.targets.get(owner)
     const ownerState = this.ownerStates.get(owner)
@@ -1281,6 +1308,7 @@ export class AttentionRouter {
     const invites = [...(this.trayProvider?.getInvites(owner) ?? [])]
     this.pruneStaleDeliveredState(ownerState, summaries, invites)
     if (
+      options.wakeOnControl === false ||
       this.resolveSleepState(target, ownerState) !== 'idle' ||
       ownerState.sleepSource === 'pause'
     ) {

@@ -237,6 +237,9 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
         log.info('sleep(0) ignored (not in passive mode)')
         return tr('tool_result.system.sleep_zero', { time: nowStr })
       }
+      if (ctx.signal?.aborted) {
+        return tr('tool_result.system.slept', { seconds: 0, time: nowFormatted() })
+      }
       state.is_sleeping = true
       state.sleep_state = sleepState
       let outcome: SleepExitOutcome = 'aborted'

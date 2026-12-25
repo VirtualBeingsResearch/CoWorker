@@ -602,4 +602,43 @@ describe('ImAttentionBridge tray invites and one-shot notices', () => {
     expect(secondFull[0]?.content).toContain('inv-comp')
     expect(secondFull[0]?.content).not.toContain('OnceNoticeRoom')
   })
+
+  it('does not wake a resting passive owner during startup bindIm housekeeping for pre-existing invites', () => {
+    const mailbox = new MailboxStore(':memory:')
+    const shortTerm = new ShortTermMemory(':memory:')
+    const inbox = new InboxWatcher()
+    const router = new AttentionRouter({ mailbox })
+    const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir() })
+    router.registerOwner({
+      ownerId: 'main',
+      shortTerm,
+      inbox,
+      scorer,
+      getIsSleeping: () => true,
+      getSleepState: () => 'idle',
+    })
+    router.notifySleepEnter('main', 'idle', 'rest')
+    const preExistingInvite = makeInvite('inv-boot', 'BootRoom')
+    const runtime = {
+      identity: { node_id: localNode },
+      actors: () => ['main'],
+      settings: () => ({ max_auto_hops: 0 }),
+      onEvent: () => () => {},
+      onEnvelope: () => () => {},
+      rooms: {
+        peek: () => undefined,
+        memberDmRoomView: () => undefined,
+        list: () => [],
+        peekInvites: () => [preExistingInvite],
+      },
+    } as unknown as ImRuntime
+    const bridge = new ImAttentionBridge({ runtime, router, mailbox })
+    cleanups.push(() => {
+      bridge.close()
+      router.shutdown()
+      mailbox.close()
+      shortTerm.close()
+    })
+    expect(inbox.size).toBe(0)
+  })
 })

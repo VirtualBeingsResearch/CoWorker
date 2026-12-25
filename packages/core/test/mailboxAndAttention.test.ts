@@ -600,6 +600,119 @@ describe('AttentionRouter', () => {
     await router.routeInbound('main', message({ speaker_name: 'Eve', content: 'm5' }))
     expect(router.notifySleepEnter('main', 'idle')).toBe(true)
     expect(inbox.getPending()[0]?.content).toContain('Eve')
+
+    // An unrelated immediate message does NOT reset the global badge spin-loop cooldown.
+    router.notifySleepExit('main', 'idle', 'woken')
+    clock += 3_000
+    scorer.setChannelDefault('wecom:dm:boss', 'immediate')
+    scorer.setChannelDefault('wecom:group:2', 'badge')
+    await router.routeInbound(
+      'main',
+      message({ channel_key: 'wecom:dm:boss', channel_label: 'Boss', content: 'ping' }),
+    )
+    expect(inbox.getPending()[0]?.content).toContain('ping')
+    await router.routeInbound(
+      'main',
+      message({ channel_key: 'wecom:group:2', channel_label: 'Other group', content: 'm6' }),
+    )
+    expect(router.notifySleepEnter('main', 'idle')).toBe(false)
+    expect(inbox.size).toBe(0)
+  })
+
+  it('wakes on pre-existing SQLite unread after restart, preserves normal badges over later force_badge, and skips badge diff when real inbound is already queued', async () => {
+    const { mailbox, scorer, shortTerm, inbox, router, message } = setup({
+      trayIdleWakeCooldownMs: 0,
+    })
+    // Simulate a pre-existing unread row restored from SQLite before any routeInbound in this process.
+    mailbox.appendMessage(
+      message({
+        channel_key: 'wecom:group:restored',
+        channel_label: 'Restored group',
+        speaker_name: 'Alice',
+        content: 'from before restart',
+      }),
+    )
+    router.registerOwner({ ownerId: 'main', shortTerm, inbox, scorer, getIsSleeping: () => false })
+
+    // If a real inbound message is already queued in inbox when sleep(state="idle") runs,
+    // do not clutter it with a muted badge diff; deliver the badge diff once inbox is clear.
+    inbox.push({ participant_id: 'wecom:single:boss', content: 'urgent now', source: 'wecom' })
+    expect(router.notifySleepEnter('main', 'idle')).toBe(false)
+    expect(inbox.getPending().map((e) => e.content)).toEqual(['urgent now'])
+    router.notifySleepExit('main', 'idle', 'woken')
+
+    // Now with an empty inbox, entering idle wakes cleanly for the restored unread channel.
+    expect(router.notifySleepEnter('main', 'idle')).toBe(true)
+    expect(inbox.getPending()[0]?.content).toContain('Restored group')
+    router.notifySleepExit('main', 'idle', 'woken')
+
+    // A normal badge followed by a force_badge on the same channel remains wake-eligible.
+    scorer.setChannelDefault('wecom:group:mixed', 'badge')
+    await router.routeInbound(
+      'main',
+      message({ channel_key: 'wecom:group:mixed', channel_label: 'Mixed', content: 'normal' }),
+    )
+    await router.routeInbound(
+      'main',
+      message({ channel_key: 'wecom:group:mixed', channel_label: 'Mixed', content: 'forced' }),
+      { force_badge: true },
+    )
+    expect(router.notifySleepEnter('main', 'idle')).toBe(true)
+    expect(inbox.getPending()[0]?.content).toContain('Mixed')
+  })
+
+  it('deduplicates a queued tray diff when background compression already appended a full snapshot in the same cycle', async () => {
+    const mailbox = new MailboxStore(':memory:')
+    const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir('dedup-tray') })
+    const memory = new MemoryEngine({
+      store: new InMemoryMemoryStore(),
+      embedder: new NoopEmbedder(),
+    })
+    await memory.init()
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      enforceToolRequired: false,
+      autoRecallEnabled: false,
+    })
+    const router = new AttentionRouter({ mailbox, trayIdleWakeCooldownMs: 0 })
+    router.registerOwner({
+      ownerId: 'main',
+      shortTerm: runtime.shortTerm,
+      inbox: runtime.inboxWatcher,
+      scorer,
+      getIsSleeping: () => runtime.state.is_sleeping,
+      getSleepState: () => runtime.state.sleep_state ?? null,
+      onSleepStateChange: (listener) => runtime.onSleepStateChange(listener),
+      onBeforeCycle: (listener) => runtime.onBeforeCycle(listener),
+    })
+    cleanups.push(() => {
+      router.shutdown()
+      runtime.close()
+      mailbox.close()
+    })
+
+    scorer.setChannelDefault('wecom:group:1', 'badge')
+    await router.routeInbound('main', {
+      channel_key: 'wecom:group:1',
+      channel_label: 'Project group',
+      speaker_kind: 'user',
+      speaker_id: 'wecom:alice',
+      speaker_name: 'Alice',
+      content: 'quiet update',
+    })
+    // Queue a partial tray diff in inbox, then simulate background compression completing before the cycle runs.
+    runtime.shortTerm.append({ role: 'user', content: 'old turn' })
+    runtime.shortTerm.append({ role: 'assistant', content: 'old reply' })
+    expect(router.notifySleepEnter('main', 'idle')).toBe(true)
+    await runtime.shortTerm.compressMessages(brain, { keepTailCount: 0 })
+
+    await runtime.stepOnce()
+    const trayMessages = runtime.shortTerm.all().filter((m) => m.source === 'attention_tray')
+    expect(trayMessages).toHaveLength(1)
+    expect(trayMessages[0]?.content).toContain(tr('attention.tray.pin_label'))
   })
 
   it('reinjects a full live tray snapshot after compression sweeps away earlier tray messages and unpins legacy snapshots', async () => {
