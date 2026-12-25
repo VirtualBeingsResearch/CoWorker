@@ -101,7 +101,7 @@ const HOT_RELOADABLE_PATHS = [
   'memory.mem0_llm_provider',
   'memory.mem0_llm_model',
   'memory.mem0_llm_thinking',
-  'plugins',
+  'plugins.config',
   'telegram',
   'web_search',
   'wecom',
@@ -1533,18 +1533,26 @@ async function patchAdminConfig(
     appliedNow.push('wecom')
   }
 
-  // 8) Plugin runtime config hot-reload
-  if ([...changedPaths].some((p) => p === 'plugins' || p.startsWith('plugins.'))) {
+  // 8) Plugin runtime config hot-reload (`plugins.config.<pluginId>.*`)
+  const changedPluginConfigPaths = [...changedPaths].filter(
+    (p) => p === 'plugins.config' || p.startsWith('plugins.config.'),
+  )
+  if (changedPluginConfigPaths.length > 0) {
+    const prevPlugins = isRecord(beforeEffective['plugins']) ? beforeEffective['plugins'] : {}
+    const prevPluginConfigs = isRecord(prevPlugins['config']) ? prevPlugins['config'] : {}
     const desiredPlugins = isRecord(desiredEffective['plugins']) ? desiredEffective['plugins'] : {}
     const pluginConfigs = isRecord(desiredPlugins['config']) ? desiredPlugins['config'] : {}
     if (hooks.onPluginConfigChange) {
-      for (const [pluginId, cfg] of Object.entries(pluginConfigs)) {
-        if (isRecord(cfg)) {
-          await hooks.onPluginConfigChange(pluginId, cfg)
-        }
+      const targetIds = new Set<string>([
+        ...Object.keys(prevPluginConfigs),
+        ...Object.keys(pluginConfigs),
+      ])
+      for (const pluginId of targetIds) {
+        const cfg = pluginConfigs[pluginId]
+        await hooks.onPluginConfigChange(pluginId, isRecord(cfg) ? cfg : {})
       }
     }
-    appliedNow.push('plugins')
+    appliedNow.push('plugins.config')
   }
 
   // Everything applied cleanly to the running process; persist only now so a

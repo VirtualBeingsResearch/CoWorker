@@ -53,6 +53,30 @@ describe('PluginHttpDispatcher', () => {
       }),
     ).toThrow(/conflicts/)
 
+    expect(() =>
+      dispatcher.register('builtin:b', {
+        method: 'GET',
+        path: '/items/:itemId',
+        handler: () => new Response('dup-param'),
+      }),
+    ).toThrow(/conflicts/)
+
+    expect(() =>
+      dispatcher.register('builtin:b', {
+        method: 'GET',
+        path: '/*',
+        handler: () => new Response('root-wild'),
+      }),
+    ).toThrow(/Root wildcard/)
+
+    expect(() =>
+      dispatcher.register('builtin:b', {
+        method: 'GET',
+        path: '/items/../secret',
+        handler: () => new Response('dot'),
+      }),
+    ).toThrow(/Dot segment/)
+
     expect(dispatcher.isAllowedBeforeSetup('GET', '/items/special')).toBe(true)
     expect(dispatcher.isAllowedBeforeSetup('GET', '/items/123')).toBe(false)
 
@@ -76,46 +100,60 @@ describe('PluginHttpDispatcher', () => {
 })
 
 describe('PluginUpgradeDispatcher', () => {
-  it('matches longest prefix first and cleanly unregisters handlers', async () => {
+  it('matches longest prefix first, blocks reserved prefixes, and cleanly unregisters handlers', async () => {
     const dispatcher = new PluginUpgradeDispatcher()
     const hits: string[] = []
 
-    const disposeRoot = dispatcher.register('builtin:a', {
-      pathPrefix: '/ws',
+    expect(() =>
+      dispatcher.register('builtin:bad', {
+        pathPrefix: '/',
+        handle: () => true,
+      }),
+    ).toThrow(/reserved/)
+
+    expect(() =>
+      dispatcher.register('builtin:bad', {
+        pathPrefix: '/ws',
+        handle: () => true,
+      }),
+    ).toThrow(/reserved/)
+
+    const disposeBase = dispatcher.register('builtin:a', {
+      pathPrefix: '/ws/collab',
       handle: () => {
-        hits.push('root')
+        hits.push('base')
         return true
       },
     })
-    const disposeCollab = dispatcher.register('builtin:b', {
-      pathPrefix: '/ws/collab',
+    const disposeV2 = dispatcher.register('builtin:b', {
+      pathPrefix: '/ws/collab/v2',
       handle: () => {
-        hits.push('collab')
+        hits.push('v2')
         return true
       },
     })
 
     const fakeSocket = {} as Duplex
     const handled1 = await dispatcher.dispatch(
-      { url: '/ws/collab/room-1?token=abc' } as IncomingMessage,
+      { url: '/ws/collab/v2/room-1?token=abc' } as IncomingMessage,
       fakeSocket,
       Buffer.alloc(0),
     )
     expect(handled1).toBe(true)
-    expect(hits).toEqual(['collab'])
+    expect(hits).toEqual(['v2'])
 
-    disposeCollab()
+    disposeV2()
     const handled2 = await dispatcher.dispatch(
-      { url: '/ws/collab/room-1' } as IncomingMessage,
+      { url: '/ws/collab/v2/room-1' } as IncomingMessage,
       fakeSocket,
       Buffer.alloc(0),
     )
     expect(handled2).toBe(true)
-    expect(hits).toEqual(['collab', 'root'])
+    expect(hits).toEqual(['v2', 'base'])
 
-    disposeRoot()
+    disposeBase()
     const handled3 = await dispatcher.dispatch(
-      { url: '/ws/collab/room-1' } as IncomingMessage,
+      { url: '/ws/collab/v2/room-1' } as IncomingMessage,
       fakeSocket,
       Buffer.alloc(0),
     )
@@ -171,13 +209,26 @@ describe('loadExternalPlugins double-gated whitelist', () => {
 
     const result = await loadExternalPlugins({
       allowExternal: true,
-      entries: [validPath, forgedBuiltinPath, './relative.mjs', '/tmp/*.mjs'],
+      entries: [
+        validPath,
+        forgedBuiltinPath,
+        './relative.mjs',
+        '..\\win-relative.mjs',
+        '/tmp/*.mjs',
+        'data:text/javascript,export default {}',
+        'https://example.com/plugin.mjs',
+        'node:fs',
+      ],
     })
 
     expect(result.loaded.map((p) => p.manifest.id)).toEqual(['local:sample-ext'])
-    expect(result.failed).toHaveLength(3)
+    expect(result.failed).toHaveLength(7)
     expect(result.failed[0]?.message).toMatch(/reserved "builtin:"/)
     expect(result.failed[1]?.message).toMatch(/Relative path/)
-    expect(result.failed[2]?.message).toMatch(/Wildcard/)
+    expect(result.failed[2]?.message).toMatch(/Relative path/)
+    expect(result.failed[3]?.message).toMatch(/Wildcard/)
+    expect(result.failed[4]?.message).toMatch(/Unsupported external plugin specifier/)
+    expect(result.failed[5]?.message).toMatch(/Unsupported external plugin specifier/)
+    expect(result.failed[6]?.message).toMatch(/Unsupported external plugin specifier/)
   })
 })

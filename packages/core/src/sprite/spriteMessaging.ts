@@ -539,6 +539,7 @@ export function createMainCommunicateAdapter(options: {
         ...request,
         actor: request.actor ?? MAIN_PARTICIPANT_ID,
         actor_name: request.actor_name ?? (options.getMainDisplayName?.() || MAIN_PARTICIPANT_ID),
+        workspace_root: request.workspace_root ?? options.workspaceRoot ?? '',
       })
       if (routed !== null && routed !== undefined) {
         return routed
@@ -596,13 +597,13 @@ export function createMainCommunicateAdapter(options: {
     },
     async listConnections() {
       const manifests = options.getSpriteManifests?.() ?? options.getRegistry()?.list() ?? []
-      const routerConnections = await (options
-        .getDestinationRouter?.()
-        ?.listConnections(MAIN_PARTICIPANT_ID) ?? Promise.resolve([]))
-      const imConnections =
-        routerConnections.length > 0
-          ? []
-          : await (options.getIm?.()?.listConnections(MAIN_PARTICIPANT_ID) ?? Promise.resolve([]))
+      const router = options.getDestinationRouter?.() ?? null
+      const routerConnections = await (router?.listConnections(MAIN_PARTICIPANT_ID) ??
+        Promise.resolve([]))
+      const routerOwnsIm = Boolean(router?.match('im:probe'))
+      const imConnections = routerOwnsIm
+        ? []
+        : await (options.getIm?.()?.listConnections(MAIN_PARTICIPANT_ID) ?? Promise.resolve([]))
       return mergeConnections(
         [
           ...spriteConnectionSummaries(manifests),
@@ -682,6 +683,7 @@ export function createSpriteCommunicateAdapter(options: {
         ...request,
         actor: spriteActor,
         actor_name: manifest.name,
+        workspace_root: request.workspace_root ?? options.workspaceRoot ?? '',
       })
       if (routed !== null && routed !== undefined) {
         return routed
@@ -802,13 +804,12 @@ export function createSpriteCommunicateAdapter(options: {
           .filter((peer) => peer.id !== options.spriteId && peer.status !== 'archived'),
       )
       const spriteActor = spriteParticipantId(options.spriteId)
-      const routerConnections = await (options
-        .getDestinationRouter?.()
-        ?.listConnections(spriteActor) ?? Promise.resolve([]))
-      const imConnections =
-        routerConnections.length > 0
-          ? []
-          : await (options.getIm?.()?.listConnections(spriteActor) ?? Promise.resolve([]))
+      const router = options.getDestinationRouter?.() ?? null
+      const routerConnections = await (router?.listConnections(spriteActor) ?? Promise.resolve([]))
+      const routerOwnsIm = Boolean(router?.match('im:probe'))
+      const imConnections = routerOwnsIm
+        ? []
+        : await (options.getIm?.()?.listConnections(spriteActor) ?? Promise.resolve([]))
       const external = (options.host.external.listConnections?.() ?? []).filter((connection) => {
         const participant = connection.participant_id.trim()
         if (

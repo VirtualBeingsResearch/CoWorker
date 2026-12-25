@@ -1760,6 +1760,25 @@ export async function createRuntimeFromConfig(
       setImPublicEndpoint,
     }),
   )
+  const resolveLiveWeixinConfig = () => {
+    const latest = loadAdminOverrides(config.admin.configFile)
+    const liveWeixin = asRec(latest['weixin'])
+    return {
+      enabled: typeof liveWeixin['enabled'] === 'boolean' ? liveWeixin['enabled'] : weixinEnabled,
+      maxDownloadMb:
+        typeof liveWeixin['max_download_mb'] === 'number'
+          ? liveWeixin['max_download_mb']
+          : weixinMaxDownloadMb,
+      maxUploadMb:
+        typeof liveWeixin['max_upload_mb'] === 'number'
+          ? liveWeixin['max_upload_mb']
+          : weixinMaxUploadMb,
+      uploadTimeoutSeconds:
+        typeof liveWeixin['upload_timeout_seconds'] === 'number'
+          ? liveWeixin['upload_timeout_seconds']
+          : weixinUploadTimeoutSeconds,
+    }
+  }
   pluginHost.register(
     createWeixinPlugin({
       dataDir: config.dataDir,
@@ -1769,6 +1788,7 @@ export async function createRuntimeFromConfig(
       maxDownloadMb: weixinMaxDownloadMb,
       maxUploadMb: weixinMaxUploadMb,
       uploadTimeoutSeconds: weixinUploadTimeoutSeconds,
+      getConfig: resolveLiveWeixinConfig,
     }),
   )
 

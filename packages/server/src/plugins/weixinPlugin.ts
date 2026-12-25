@@ -7,14 +7,19 @@ export const WEIXIN_MANAGER_SERVICE = defineServiceToken<WeixinChannelManager>(
   'builtin:channel-weixin.manager',
 )
 
-export interface WeixinPluginOptions {
-  readonly dataDir: string
-  readonly stateDir: string
-  readonly workspaceRoot: string
+export interface WeixinPluginRuntimeConfig {
   readonly enabled: boolean
   readonly maxDownloadMb: number
   readonly maxUploadMb: number
   readonly uploadTimeoutSeconds: number
+}
+
+export interface WeixinPluginOptions extends WeixinPluginRuntimeConfig {
+  readonly dataDir: string
+  readonly stateDir: string
+  readonly workspaceRoot: string
+  /** Optional live config reader so hot reload picks up latest admin overrides. */
+  readonly getConfig?: () => WeixinPluginRuntimeConfig
 }
 
 export function createWeixinPlugin(options: WeixinPluginOptions): CoworkerPlugin {
@@ -30,14 +35,15 @@ export function createWeixinPlugin(options: WeixinPluginOptions): CoworkerPlugin
       defaultEnabled: true,
     },
     apply(ctx) {
+      const live = options.getConfig?.() ?? options
       const manager = new WeixinChannelManager({
         dataDir: options.dataDir,
         stateDir: options.stateDir,
         workspaceRoot: options.workspaceRoot,
-        enabled: options.enabled,
-        maxDownloadMb: options.maxDownloadMb,
-        maxUploadMb: options.maxUploadMb,
-        uploadTimeoutSeconds: options.uploadTimeoutSeconds,
+        enabled: live.enabled,
+        maxDownloadMb: live.maxDownloadMb,
+        maxUploadMb: live.maxUploadMb,
+        uploadTimeoutSeconds: live.uploadTimeoutSeconds,
       })
 
       ctx.channels.register(manager, { management: manager })

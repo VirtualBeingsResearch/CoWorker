@@ -16,6 +16,7 @@ interface RegisteredRoute {
   readonly pluginId: string
   readonly method: PluginHttpMethod
   readonly normalizedPath: string
+  readonly structuralKey: string
   readonly segments: readonly CompiledSegment[]
   readonly staticCount: number
   readonly hasWildcard: boolean
@@ -38,12 +39,14 @@ function compilePattern(normalized: string): {
   segments: CompiledSegment[]
   staticCount: number
   hasWildcard: boolean
+  structuralKey: string
 } {
   if (normalized === '/') {
-    return { segments: [], staticCount: 0, hasWildcard: false }
+    return { segments: [], staticCount: 0, hasWildcard: false, structuralKey: '/' }
   }
   const parts = normalized.slice(1).split('/')
   const segments: CompiledSegment[] = []
+  const structuralParts: string[] = []
   let staticCount = 0
   let hasWildcard = false
 
@@ -52,6 +55,12 @@ function compilePattern(normalized: string): {
     if (!part) {
       throw new PluginHostError('invalid_route', `Empty segment in route path: ${normalized}`)
     }
+    if (part === '.' || part === '..') {
+      throw new PluginHostError(
+        'invalid_route',
+        `Dot segment "${part}" is not allowed in route path: ${normalized}`,
+      )
+    }
     if (part === '*') {
       if (i !== parts.length - 1) {
         throw new PluginHostError(
@@ -59,8 +68,15 @@ function compilePattern(normalized: string): {
           `Wildcard "*" is only allowed as the final segment: ${normalized}`,
         )
       }
+      if (i === 0) {
+        throw new PluginHostError(
+          'invalid_route',
+          `Root wildcard "/*" is not permitted; register under a plugin prefix: ${normalized}`,
+        )
+      }
       hasWildcard = true
       segments.push({ kind: 'wildcard', value: '*' })
+      structuralParts.push('*')
       continue
     }
     if (part.startsWith(':')) {
@@ -72,13 +88,20 @@ function compilePattern(normalized: string): {
         )
       }
       segments.push({ kind: 'param', value: name })
+      structuralParts.push(':param')
       continue
     }
     staticCount += 1
     segments.push({ kind: 'static', value: part })
+    structuralParts.push(part)
   }
 
-  return { segments, staticCount, hasWildcard }
+  return {
+    segments,
+    staticCount,
+    hasWildcard,
+    structuralKey: `/${structuralParts.join('/')}`,
+  }
 }
 
 function matchesReservedPrefix(
@@ -185,9 +208,10 @@ export class PluginHttpDispatcher {
       )
     }
     const method = route.method.toUpperCase() as PluginHttpMethod
+    const compiled = compilePattern(normalizedPath)
     const duplicate = this.routes.find(
       (existing) =>
-        existing.normalizedPath === normalizedPath &&
+        existing.structuralKey === compiled.structuralKey &&
         (existing.method === method || existing.method === 'ALL' || method === 'ALL'),
     )
     if (duplicate) {
@@ -197,12 +221,12 @@ export class PluginHttpDispatcher {
       )
     }
 
-    const compiled = compilePattern(normalizedPath)
     const entry: RegisteredRoute = {
       id: this.nextId++,
       pluginId,
       method,
       normalizedPath,
+      structuralKey: compiled.structuralKey,
       segments: compiled.segments,
       staticCount: compiled.staticCount,
       hasWildcard: compiled.hasWildcard,

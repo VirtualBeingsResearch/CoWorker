@@ -89,7 +89,7 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         matches: (participantId) => imTools.isDestination(participantId),
         send: (actor, request) =>
           imTools.send(actor, request.actor_name ?? actor, request, {
-            workspaceRoot: ctx.workspaceRoot,
+            workspaceRoot: request.workspace_root || ctx.workspaceRoot,
           }),
         listConnections: (actor) => imTools.listConnections(actor),
       })

@@ -105,6 +105,9 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       const originalNodeId = nodeBody1.identity.node_id
       expect(originalNodeId).toBeTruthy()
 
+      const status1 = (await (await app.request('/status')).json()) as { node_id?: string }
+      expect(status1.node_id).toBe(originalNodeId)
+
       const probe1 = await app.request('/platform-probe/node-id')
       expect(probe1.status).toBe(200)
       expect(await probe1.text()).toBe(originalNodeId)
@@ -127,6 +130,27 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       expect(booted.im).toBeUndefined()
       expect((await app.request('/api/admin/im/node', { headers: AUTH })).status).toBe(404)
       expect((await app.request('/platform-probe/node-id')).status).not.toBe(200)
+      const statusDisabled = (await (await app.request('/status')).json()) as { node_id?: string }
+      expect(statusDisabled.node_id).toBeUndefined()
+
+      // Raw config patch to `plugins.external` must require restart rather than claim hot-reload.
+      const patchExternal = await app.request('/api/admin/config', {
+        method: 'PATCH',
+        headers: { ...AUTH, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          changes: { plugins: { external: ['/opt/custom/plugin.mjs'] } },
+        }),
+      })
+      expect(patchExternal.status).toBe(200)
+      const patchExternalBody = (await patchExternal.json()) as {
+        applied_now: string[]
+        requires_restart: string[]
+        pending_restart: boolean
+      }
+      expect(patchExternalBody.applied_now).not.toContain('plugins')
+      expect(patchExternalBody.applied_now).not.toContain('plugins.config')
+      expect(patchExternalBody.requires_restart).toContain('plugins.external')
+      expect(patchExternalBody.pending_restart).toBe(true)
 
       const persisted = JSON.parse(readFileSync(config.admin.configFile, 'utf8')) as {
         plugins?: { disabled?: string[] }
@@ -147,6 +171,8 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       const probe2 = await app.request('/platform-probe/node-id')
       expect(probe2.status).toBe(200)
       expect(await probe2.text()).toBe(originalNodeId)
+      const statusRestored = (await (await app.request('/status')).json()) as { node_id?: string }
+      expect(statusRestored.node_id).toBe(originalNodeId)
 
       // 4. Disable & re-enable builtin:channel-weixin cleanly toggles channel + management provider.
       const disableWx = await app.request(

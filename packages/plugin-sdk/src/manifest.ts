@@ -90,7 +90,13 @@ export function validatePluginManifest(
   if (typeof m.id !== 'string' || !m.id.trim()) {
     issues.push('Plugin manifest.id must be a non-empty string')
   } else {
-    if (m.id !== m.id.trim() || !PLUGIN_ID_RE.test(m.id)) {
+    if (
+      m.id !== m.id.trim() ||
+      !PLUGIN_ID_RE.test(m.id) ||
+      m.id.includes('//') ||
+      m.id.endsWith('/') ||
+      /(?:^|\/)\.\.?(?:\/|$)/.test(m.id)
+    ) {
       issues.push(`Plugin manifest.id "${m.id}" contains invalid characters`)
     }
     const isBuiltinId = m.id.startsWith('builtin:')

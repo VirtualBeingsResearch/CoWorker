@@ -17,7 +17,20 @@ function normalizePrefix(raw: string): string {
       `Upgrade pathPrefix must start with "/": ${raw}`,
     )
   }
-  return trimmed.length > 1 && trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed
+  const normalized = trimmed.length > 1 && trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed
+  if (normalized === '/' || normalized === '/ws') {
+    throw new PluginHostError(
+      'reserved_upgrade_route',
+      `Upgrade pathPrefix "${normalized}" is reserved; register a specific subpath such as "/ws/<feature>"`,
+    )
+  }
+  if (normalized.split('/').some((seg) => seg === '.' || seg === '..')) {
+    throw new PluginHostError(
+      'invalid_upgrade_route',
+      `Upgrade pathPrefix cannot contain dot segments: ${raw}`,
+    )
+  }
+  return normalized
 }
 
 function extractPathname(url: string | undefined): string {

@@ -66,6 +66,7 @@ import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
 import { ackImFrames, receiveImFrame, streamImFrames } from './imRoutes.js'
 import { registerImAdminRoutes } from './plugins/imAdminRoutes.js'
+import { IM_RUNTIME_SERVICE } from './plugins/imPlugin.js'
 import type { detectTailscaleHttpsCandidates } from './tailscale.js'
 import type { AdminAuditStore } from './auditLog.js'
 import {
@@ -428,13 +429,16 @@ export function createApp(options: ServerAppOptions): Hono {
   app.get('/status', (c) => {
     const s = runtime.state
     const lifecycle = s.is_sleeping ? 'sleeping' : s.is_running ? 'running' : 'idle'
+    const liveIm = options.pluginHost
+      ? options.pluginHost.getService(IM_RUNTIME_SERVICE)
+      : options.im
 
     if (tokens.isExplicit) {
       const authenticated = tokens.matches(c.req.header('authorization'))
       if (!authenticated) {
         return c.json({
           status: lifecycle,
-          node_id: options.im?.publicIdentity.node_id,
+          node_id: liveIm?.publicIdentity.node_id,
           is_running: s.is_running,
           is_sleeping: s.is_sleeping,
           setup_mode: s.setup_mode,
@@ -451,7 +455,7 @@ export function createApp(options: ServerAppOptions): Hono {
         provider: s.current_provider,
         model: s.current_model,
         cycle_count: s.cycle_count,
-        node_id: options.im?.publicIdentity.node_id,
+        node_id: liveIm?.publicIdentity.node_id,
         setup_mode: s.setup_mode,
         error_state: s.error_state ?? null,
         communication_token_configured: true,
@@ -472,7 +476,7 @@ export function createApp(options: ServerAppOptions): Hono {
       provider: s.current_provider,
       model: s.current_model,
       cycle_count: s.cycle_count,
-      node_id: options.im?.publicIdentity.node_id,
+      node_id: liveIm?.publicIdentity.node_id,
       setup_mode: s.setup_mode,
       error_state: s.error_state ?? null,
       ...(displayName ? { identity: { name: displayName } } : {}),
@@ -1742,6 +1746,7 @@ export function createApp(options: ServerAppOptions): Hono {
       onBubbleThinkingChange: options.onBubbleThinkingChange,
     }),
   )
+  mountStaticSpa(app, options.webDistDir)
   if (options.pluginHost) {
     const pluginHost = options.pluginHost
     app.all('*', async (c, next) => {
@@ -1766,7 +1771,6 @@ export function createApp(options: ServerAppOptions): Hono {
       await next()
     })
   }
-  mountStaticSpa(app, options.webDistDir)
 
   return app
 }

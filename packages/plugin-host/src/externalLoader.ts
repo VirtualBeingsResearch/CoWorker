@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   validatePluginManifest,
   type CoworkerPlugin,
@@ -35,6 +35,9 @@ function isCoworkerPlugin(value: unknown): value is CoworkerPlugin {
   )
 }
 
+const PACKAGE_SPECIFIER_RE =
+  /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-zA-Z0-9._-]+)*$/
+
 function resolveImportSpecifier(specifier: string): string {
   const trimmed = specifier.trim()
   if (!trimmed) {
@@ -44,7 +47,11 @@ function resolveImportSpecifier(specifier: string): string {
     throw new Error(`Wildcard plugin specifier is not permitted: ${trimmed}`)
   }
   if (trimmed.startsWith('file://')) {
-    return trimmed
+    const filePath = fileURLToPath(trimmed)
+    if (!existsSync(filePath)) {
+      throw new Error(`External plugin file does not exist: ${filePath}`)
+    }
+    return pathToFileURL(filePath).href
   }
   if (path.isAbsolute(trimmed)) {
     if (!existsSync(trimmed)) {
@@ -52,9 +59,21 @@ function resolveImportSpecifier(specifier: string): string {
     }
     return pathToFileURL(trimmed).href
   }
-  if (trimmed.startsWith('./') || trimmed.startsWith('../') || trimmed.startsWith('.\\')) {
+  if (
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../') ||
+    trimmed.startsWith('.\\') ||
+    trimmed.startsWith('..\\') ||
+    trimmed === '.' ||
+    trimmed === '..'
+  ) {
     throw new Error(
       `Relative path "${trimmed}" is not permitted; pass an absolute path or installed package name`,
+    )
+  }
+  if (trimmed.includes(':') || !PACKAGE_SPECIFIER_RE.test(trimmed)) {
+    throw new Error(
+      `Unsupported external plugin specifier "${trimmed}"; pass an absolute path or installed package name`,
     )
   }
   // Package specifier (e.g. "@scope/coworker-plugin-foo" or "coworker-plugin-foo")

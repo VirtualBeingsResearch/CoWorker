@@ -12,6 +12,8 @@ export interface CommunicateDispatchRequest {
   actor?: string
   /** Optional display name paired with `actor` for traffic logs. */
   actor_name?: string
+  /** Internal caller workspace root (main or per-sprite) for attachment sandboxing. */
+  workspace_root?: string
 }
 
 export interface ConnectionSummary {

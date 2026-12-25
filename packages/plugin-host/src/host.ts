@@ -29,6 +29,11 @@ const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
 const DEFAULT_EFFECT_TIMEOUT_MS = 5_000
 
 const DEFAULT_PUBLIC_RESERVED_PREFIXES = [
+  '/',
+  '/index.html',
+  '/admin',
+  '/favicon.png',
+  '/assets',
   '/health',
   '/status',
   '/profile',
@@ -146,6 +151,7 @@ interface PluginRecord {
   readonly parentId: string | null
   readonly parentCordisCtx: Context
   readonly children: Set<string>
+  readonly invalidManifest: boolean
   state: PluginLifecycleState
   error?: PluginStatusError | undefined
   fork?: ForkScope | undefined
@@ -254,6 +260,7 @@ export class CoworkerPluginHost {
 
   private readonly records = new Map<string, PluginRecord>()
   private readonly disabledIds: Set<string>
+  private readonly explicitlyEnabledIds = new Set<string>()
   private readonly pluginConfigs = new Map<string, Record<string, unknown>>()
   private readonly globalServices = new Map<string, { pluginId: string; value: unknown }>()
   private readonly serviceWatchers = new Map<string, Set<ServiceWatcher>>()
@@ -327,6 +334,7 @@ export class CoworkerPluginHost {
       parentId: null,
       parentCordisCtx: this.cordis,
       children: new Set(),
+      invalidManifest: manifestIssues.length > 0,
       state: 'registered',
       cleanups: [],
       providedGlobalServices: new Set(),
@@ -467,6 +475,13 @@ export class CoworkerPluginHost {
       if (!record) {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
       }
+      if (record.invalidManifest) {
+        throw new PluginHostError(
+          'invalid_manifest',
+          record.error?.message ?? `Plugin "${pluginId}" has an invalid manifest`,
+        )
+      }
+      this.explicitlyEnabledIds.add(pluginId)
       const wasDisabled = this.disabledIds.delete(pluginId)
       if (wasDisabled) {
         await this.persistDisabled()
@@ -509,6 +524,7 @@ export class CoworkerPluginHost {
       if (!record) {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
       }
+      this.explicitlyEnabledIds.delete(pluginId)
       if (!this.disabledIds.has(pluginId)) {
         this.disabledIds.add(pluginId)
         await this.persistDisabled()
@@ -531,6 +547,12 @@ export class CoworkerPluginHost {
       if (!record) {
         throw new PluginHostError('unknown_plugin', `Unknown plugin: ${pluginId}`)
       }
+      if (record.invalidManifest) {
+        throw new PluginHostError(
+          'invalid_manifest',
+          record.error?.message ?? `Plugin "${pluginId}" has an invalid manifest`,
+        )
+      }
       await this.cascadeStopDependents(pluginId)
       if (record.state === 'active' || record.state === 'starting') {
         await this.teardownRecord(record, 'registered')
@@ -539,6 +561,15 @@ export class CoworkerPluginHost {
 
       if (!this.isEnabled(pluginId)) {
         record.state = 'disabled'
+        return this.snapshotOf(record)
+      }
+      const cycle = this.findCycleFor(pluginId)
+      if (cycle) {
+        record.state = 'degraded'
+        record.error = {
+          message: `Circular plugin dependency detected: ${cycle.join(' -> ')}`,
+          since: new Date().toISOString(),
+        }
         return this.snapshotOf(record)
       }
       if (!this.started) {
@@ -790,11 +821,14 @@ export class CoworkerPluginHost {
       }
     }
 
-    // Ensure every global service owned by this plugin is removed even if a custom cleanup threw.
+    // Ensure every global and subtree service owned by this plugin is removed
+    // even if a custom cleanup threw.
     for (const serviceId of [...record.providedGlobalServices]) {
       this.removeGlobalService(record, serviceId)
     }
-    record.subtreeServices.clear()
+    for (const serviceId of [...record.subtreeServices.keys()]) {
+      this.removeSubtreeService(record, serviceId)
+    }
     record.configListeners.clear()
 
     if (record.fork) {
@@ -857,9 +891,10 @@ export class CoworkerPluginHost {
             const isolated = (record.subtreeCordisCtx ?? this.cordis).isolate(cordisKey)
             record.subtreeCordisCtx = isolated
             const cordisDispose = isolated.set(cordisKey, implementation)
+            this.notifySubtreeServiceAvailable(record, token.id, implementation)
             return track(`service:subtree:${token.id}`, () => {
-              record.subtreeServices.delete(token.id)
               cordisDispose()
+              this.removeSubtreeService(record, token.id)
             })
           }
 
@@ -1152,6 +1187,7 @@ export class CoworkerPluginHost {
       parentId: parentRecord.id,
       parentCordisCtx: parentRecord.subtreeCordisCtx ?? parentRecord.cordisCtx ?? this.cordis,
       children: new Set(),
+      invalidManifest: false,
       state: 'registered',
       cleanups: [],
       providedGlobalServices: new Set(),
@@ -1159,7 +1195,11 @@ export class CoworkerPluginHost {
       configListeners: new Set(),
     }
 
-    if (subPlugin.manifest.defaultEnabled === false && !this.disabledIds.has(id)) {
+    if (
+      subPlugin.manifest.defaultEnabled === false &&
+      !this.disabledIds.has(id) &&
+      !this.explicitlyEnabledIds.has(id)
+    ) {
       this.disabledIds.add(id)
     }
 
@@ -1221,7 +1261,57 @@ export class CoworkerPluginHost {
     const watchers = this.serviceWatchers.get(tokenId)
     if (!watchers) return
     for (const watcher of [...watchers]) {
+      const watcherRecord = this.records.get(watcher.pluginId)
+      if (watcherRecord && this.resolveSubtreeService(watcherRecord, tokenId) !== undefined) {
+        continue
+      }
       this.invokeWatcher(watcher, impl)
+    }
+  }
+
+  private notifySubtreeServiceAvailable(owner: PluginRecord, tokenId: string, impl: unknown): void {
+    const watchers = this.serviceWatchers.get(tokenId)
+    if (!watchers) return
+    for (const watcher of [...watchers]) {
+      const watcherRecord = this.records.get(watcher.pluginId)
+      if (!watcherRecord) continue
+      if (watcherRecord.id !== owner.id && !this.isDescendantOf(watcherRecord, owner.id)) continue
+      if (watcher.disposeEffect) {
+        const prev = watcher.disposeEffect
+        watcher.disposeEffect = undefined
+        void Promise.resolve(prev()).catch((error) => {
+          this.logger.warn(
+            `Service watcher cleanup for "${tokenId}" in plugin "${watcher.pluginId}" failed:`,
+            error,
+          )
+        })
+      }
+      this.invokeWatcher(watcher, impl)
+    }
+  }
+
+  private removeSubtreeService(owner: PluginRecord, tokenId: string): void {
+    if (!owner.subtreeServices.delete(tokenId)) return
+    const watchers = this.serviceWatchers.get(tokenId)
+    if (!watchers) return
+    for (const watcher of [...watchers]) {
+      const watcherRecord = this.records.get(watcher.pluginId)
+      if (!watcherRecord) continue
+      if (watcherRecord.id !== owner.id && !this.isDescendantOf(watcherRecord, owner.id)) continue
+      if (watcher.disposeEffect) {
+        const fn = watcher.disposeEffect
+        watcher.disposeEffect = undefined
+        void Promise.resolve(fn()).catch((error) => {
+          this.logger.warn(
+            `Service watcher cleanup for "${tokenId}" in plugin "${watcher.pluginId}" failed:`,
+            error,
+          )
+        })
+      }
+      const fallback = this.lookupService(watcherRecord, { id: tokenId })
+      if (fallback !== undefined) {
+        this.invokeWatcher(watcher, fallback)
+      }
     }
   }
 

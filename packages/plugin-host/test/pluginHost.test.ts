@@ -392,4 +392,72 @@ describe('CoworkerPluginHost lifecycle, DAG chaining, and nested sub-plugins', (
 
     await host.shutdown()
   })
+
+  it('refuses to enable/reload plugins with invalid manifests and preserves explicit child enable across parent reload', async () => {
+    const host = createHost()
+    const badApply = vi.fn()
+    host.register({
+      manifest: {
+        id: 'builtin:bad/../id',
+        version: '1.0.0',
+        apiVersion: PLUGIN_API_VERSION,
+        trustTier: 'builtin',
+        displayName: 'Bad ID',
+      },
+      apply: badApply,
+    })
+
+    const subSvc = defineServiceToken<string>('subtree.late')
+    const childWatched: string[] = []
+    const outsiderWatched: string[] = []
+    let provideLate: (() => void) | undefined
+
+    host.register(
+      makePlugin('builtin:parent', async (ctx) => {
+        await ctx.plugins.mount(
+          makePlugin(
+            'builtin:parent/opt-child',
+            (childCtx) => {
+              childCtx.services.whenAvailable(subSvc, (val) => {
+                childWatched.push(`up:${val}`)
+                return () => {
+                  childWatched.push(`down:${val}`)
+                }
+              })
+            },
+            { defaultEnabled: false },
+          ),
+        )
+        provideLate = () => {
+          ctx.services.provide(subSvc, 'scoped', { scope: 'subtree' })
+        }
+      }),
+    )
+    host.register(
+      makePlugin('builtin:outsider', (ctx) => {
+        ctx.services.whenAvailable(subSvc, (val) => {
+          outsiderWatched.push(`up:${val}`)
+        })
+      }),
+    )
+
+    await host.start()
+    await expect(host.enable('builtin:bad/../id')).rejects.toThrow(/invalid/i)
+    await expect(host.reload('builtin:bad/../id')).rejects.toThrow(/invalid/i)
+    expect(badApply).not.toHaveBeenCalled()
+
+    expect(host.getStatus('builtin:parent/opt-child')?.state).toBe('disabled')
+    await host.enable('builtin:parent/opt-child')
+    expect(host.getStatus('builtin:parent/opt-child')?.state).toBe('active')
+
+    provideLate?.()
+    expect(childWatched).toEqual(['up:scoped'])
+    expect(outsiderWatched).toEqual([])
+
+    await host.reload('builtin:parent')
+    expect(host.getStatus('builtin:parent/opt-child')?.state).toBe('active')
+    expect(childWatched).toEqual(['up:scoped', 'down:scoped'])
+
+    await host.shutdown()
+  })
 })
