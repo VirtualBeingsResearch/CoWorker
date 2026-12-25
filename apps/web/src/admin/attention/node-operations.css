@@ -95,7 +95,21 @@
   white-space: nowrap;
 }
 
-.attention-rooms-page .im-network-config,
+.attention-rooms-page .im-network-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: var(--cw-hairline-width) solid var(--hub-line);
+}
+
+.attention-rooms-page .im-pairing-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .attention-rooms-page .im-pair-preview {
   display: grid;
   gap: 8px;
@@ -109,7 +123,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 6px 8px;
 }
 
 .attention-rooms-page .im-copy-button {
@@ -154,7 +168,7 @@
 }
 
 .attention-rooms-page .im-pairing-copy {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
 }
 
@@ -175,7 +189,7 @@
 }
 
 .attention-rooms-page .im-pairing-row {
-  flex: 0 1 560px;
+  flex: 0 0 min(560px, 52%);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -194,7 +208,7 @@
 }
 
 .attention-rooms-page .im-pair-invites {
-  padding-top: 14px;
+  padding-top: 16px;
   border-top: var(--cw-hairline-width) solid var(--hub-line);
 }
 
@@ -205,9 +219,33 @@
   gap: 10px;
 }
 
-.attention-rooms-page .im-pair-invite-form > input {
-  flex: 1 1 180px;
+.attention-rooms-page .im-pair-invite-form > .im-invite-note {
+  flex: 1 1 220px;
   min-width: 0;
+  width: auto;
+  height: 36px;
+  min-block-size: 36px;
+  padding: 0 12px;
+  border-color: var(--hub-line);
+  border-radius: var(--cw-radius-sm);
+  background: var(--hub-inset);
+}
+
+.attention-rooms-page .im-invite-segmented,
+.attention-rooms-page .im-invite-mode {
+  flex: 0 0 auto;
+}
+
+.attention-rooms-page .im-pair-invite-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.attention-rooms-page .im-pair-invite-mode > small {
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .attention-rooms-page .im-pair-invite-check {

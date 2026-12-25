@@ -516,7 +516,7 @@ async function openPanel(fixture: string): Promise<{ browser: Browser; page: Pag
   await page.addScriptTag({ content: fixture })
   await page.addScriptTag({ content: host })
   await page.addScriptTag({ content: artifact })
-  await page.getByRole('region', { name: 'title' }).waitFor()
+  await page.getByRole('region', { name: 'title', exact: true }).waitFor()
   return { browser, page }
 }
 

@@ -23,7 +23,7 @@ import { formatDateTime } from '../../lib/dateTime'
 import { t, useAdminI18n } from '../../i18n/admin'
 import { Empty, Loading, useLoad, useUrlTab } from '../primitives'
 import { DataTable, InspectorHeader } from '@coworker/ui/patterns'
-import { Button, Input, Modal, Select } from '@coworker/ui/primitives'
+import { Button, Checkbox, Input, Modal, SegmentedControl, Select } from '@coworker/ui/primitives'
 import { parsePairingPreview } from './pairingPreview'
 import { HubTabs, usePageChrome } from '../pageChrome'
 import {
@@ -221,7 +221,7 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
   const [inviteLabel, setInviteLabel] = useState('')
   const [inviteTtl, setInviteTtl] = useState<'15m' | '24h'>('15m')
   const [inviteMaxUses, setInviteMaxUses] = useState<'1' | '5' | '10'>('1')
-  const [inviteAutoAccept, setInviteAutoAccept] = useState(false)
+  const [inviteAutoAccept, setInviteAutoAccept] = useState(true)
   const [inviteBusy, setInviteBusy] = useState(false)
   const [inviteError, setInviteError] = useState('')
   const [createdInvite, setCreatedInvite] = useState<ImPairInviteCreated | null>(null)
@@ -247,22 +247,29 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
   const effectivePublicEndpointDraft = networkTouched
     ? publicEndpointDraft
     : (imNetwork.data?.public_endpoint ?? '')
-  const saveNetworkEndpoint = async (event: FormEvent) => {
-    event.preventDefault()
+  const applyNetworkEndpoint = async (value: string | null) => {
     setNetworkBusy(true)
     setNetworkError('')
     setNetworkNotice('')
     try {
-      const value = effectivePublicEndpointDraft.trim() || null
       await patchImNetwork(value)
+      setPublicEndpointDraft('')
       setNetworkTouched(false)
       await Promise.all([imNetwork.reload(), pairing.reload(), node.reload()])
-      setNetworkNotice(t('公网 IM 端点已更新，配对码已立即刷新'))
+      setNetworkNotice(
+        value
+          ? t('公网 IM 端点已更新，配对码已立即刷新')
+          : t('已恢复自动端点解析，配对码已立即刷新'),
+      )
     } catch (cause) {
       setNetworkError(cause instanceof Error ? cause.message : t('保存失败'))
     } finally {
       setNetworkBusy(false)
     }
+  }
+  const saveNetworkEndpoint = async (event: FormEvent) => {
+    event.preventDefault()
+    await applyNetworkEndpoint(effectivePublicEndpointDraft.trim() || null)
   }
   const copyText = async (value: string, success: string) => {
     try {
@@ -468,66 +475,129 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                 {copyError || copyNotice}
               </p>
             )}
-            {imNetwork.data && (
-              <form className="im-network-config" onSubmit={saveNetworkEndpoint}>
-                <div className="im-pairing-copy">
-                  <b>{t('跨设备可达端点（可选）')}</b>
-                  <small>
-                    {imNetwork.data.scope === 'direct_https'
-                      ? t('当前已通告公网 HTTPS 端点，远程 DSH 可直接粘贴邀请码并通过反向流收信。')
-                      : imNetwork.data.relay_connected
-                        ? t('当前已启用自托管中继，也可按需配置直连 HTTPS 端点覆盖。')
-                        : t(
-                            '当前仅通告本机回环地址；跨电脑配对时可配置可达 HTTPS 端点、启用中继或使用 Cloudflare Tunnel（保存立即生效，无需重启）。',
+            {imNetwork.data &&
+              (() => {
+                const net = imNetwork.data
+                const endpointSource =
+                  net.endpoint_source ??
+                  (net.public_endpoint ? 'manual' : net.tunnel_url ? 'tunnel' : 'none')
+                const effectiveEndpoint =
+                  net.effective_endpoint ??
+                  net.public_endpoint ??
+                  (net.tunnel_url ? `${net.tunnel_url.replace(/\/+$/u, '')}/a2a` : null)
+                const isQuickTunnel =
+                  endpointSource === 'tunnel' &&
+                  (net.tunnel_mode === 'quick' ||
+                    Boolean(effectiveEndpoint?.includes('.trycloudflare.com')))
+                return (
+                  <form className="im-network-section" onSubmit={saveNetworkEndpoint}>
+                    <div className="im-pairing">
+                      <div className="im-pairing-copy">
+                        <div className="im-pairing-heading">
+                          <b>{t('跨设备可达端点（可选）')}</b>
+                          {endpointSource === 'tunnel' ? (
+                            <span className="hub-pill" data-tone="success">
+                              <i />
+                              {t('自动 · Cloudflare Tunnel')}
+                            </span>
+                          ) : endpointSource === 'manual' ? (
+                            <span className="hub-pill" data-tone="success">
+                              <i />
+                              {t('已配置公网 HTTPS')}
+                            </span>
+                          ) : net.relay_connected ? (
+                            <span className="hub-tag" data-tone="accent">
+                              {t('自托管中继在线')}
+                            </span>
+                          ) : (
+                            <span className="hub-tag" data-tone="neutral">
+                              {t('仅本机回环')}
+                            </span>
                           )}
-                  </small>
-                </div>
-                <div className="im-pairing-row">
-                  <input
-                    className="im-mono-field"
-                    type="url"
-                    value={effectivePublicEndpointDraft}
-                    disabled={networkBusy}
-                    aria-label={t('公网 HTTPS /a2a 端点')}
-                    placeholder="https://im.example.com/a2a"
-                    onChange={(event) => {
-                      setPublicEndpointDraft(event.target.value)
-                      setNetworkTouched(true)
-                      setNetworkError('')
-                      setNetworkNotice('')
-                    }}
-                  />
-                  <Button variant="primary" size="sm" type="submit" disabled={networkBusy}>
-                    {t(networkBusy ? '保存中…' : '保存并刷新配对码')}
-                  </Button>
-                </div>
-                {Array.isArray(imNetwork.data.candidates) &&
-                  imNetwork.data.candidates.length > 0 && (
-                    <div className="im-network-candidates">
-                      <small>{t('检测到可用端点候选：')}</small>
-                      {imNetwork.data.candidates.map((candidate) => (
-                        <Button
-                          key={candidate.url}
-                          size="sm"
-                          type="button"
+                        </div>
+                        <small>
+                          {endpointSource === 'tunnel'
+                            ? isQuickTunnel
+                              ? t(
+                                  '已自动使用当前临时 Cloudflare Tunnel 端点（重启后地址会变化，长期配对建议固定隧道或域名）；留空保持自动。',
+                                )
+                              : t(
+                                  '已自动使用当前 Cloudflare Tunnel 端点，配对码随隧道同步更新；留空保持自动，也可填写自定义地址覆盖。',
+                                )
+                            : endpointSource === 'manual'
+                              ? t(
+                                  '当前已通告自定义公网 HTTPS 端点，远程 DSH 可直接粘贴邀请码并通过反向流收信。',
+                                )
+                              : net.relay_connected
+                                ? t('当前已启用自托管中继，也可按需配置直连 HTTPS 端点覆盖。')
+                                : t(
+                                    '当前仅通告本机回环地址；启用 Cloudflare Tunnel 将自动生效，也可手动填写可达 HTTPS 端点（保存立即生效，无需重启）。',
+                                  )}
+                        </small>
+                      </div>
+                      <div className="im-pairing-row">
+                        <input
+                          className="im-mono-field"
+                          type="url"
+                          value={effectivePublicEndpointDraft}
                           disabled={networkBusy}
-                          onClick={() => {
-                            setPublicEndpointDraft(candidate.url)
+                          aria-label={t('公网 HTTPS /a2a 端点')}
+                          placeholder={
+                            endpointSource === 'tunnel' && effectiveEndpoint
+                              ? effectiveEndpoint
+                              : 'https://im.example.com/a2a'
+                          }
+                          onChange={(event) => {
+                            setPublicEndpointDraft(event.target.value)
                             setNetworkTouched(true)
+                            setNetworkError('')
+                            setNetworkNotice('')
                           }}
-                        >
-                          {candidate.label}
+                        />
+                        {endpointSource === 'manual' && (
+                          <Button
+                            size="sm"
+                            type="button"
+                            disabled={networkBusy}
+                            onClick={() => void applyNetworkEndpoint(null)}
+                          >
+                            {t(net.tunnel_url ? '恢复自动' : '清除')}
+                          </Button>
+                        )}
+                        <Button variant="primary" size="sm" type="submit" disabled={networkBusy}>
+                          {t(networkBusy ? '保存中…' : '保存端点')}
                         </Button>
-                      ))}
+                      </div>
                     </div>
-                  )}
-                {(networkError || networkNotice) && (
-                  <p className={networkError ? 'im-feedback error' : 'im-feedback'}>
-                    {networkError || networkNotice}
-                  </p>
-                )}
-              </form>
-            )}
+                    {Array.isArray(net.candidates) && net.candidates.length > 0 && (
+                      <div className="im-network-candidates">
+                        <small className="im-muted">{t('检测到可用端点候选：')}</small>
+                        {net.candidates.map((candidate) => (
+                          <button
+                            key={candidate.url}
+                            type="button"
+                            className="im-chip"
+                            disabled={networkBusy}
+                            onClick={() => {
+                              setPublicEndpointDraft(candidate.url)
+                              setNetworkTouched(true)
+                              setNetworkError('')
+                              setNetworkNotice('')
+                            }}
+                          >
+                            {candidate.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {(networkError || networkNotice) && (
+                      <p className={networkError ? 'im-feedback error' : 'im-feedback'}>
+                        {networkError || networkNotice}
+                      </p>
+                    )}
+                  </form>
+                )
+              })()}
             <div className="im-pair-invites">
               <div className="im-pairing-copy">
                 <b>{t('一次性好友邀请码')}</b>
@@ -538,7 +608,8 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                 </small>
               </div>
               <div className="im-pair-invite-form">
-                <input
+                <Input
+                  className="im-invite-note"
                   value={inviteLabel}
                   maxLength={80}
                   disabled={inviteBusy}
@@ -546,43 +617,35 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                   aria-label={t('本地备注（选填，例如：给小王）')}
                   onChange={(event) => setInviteLabel(event.target.value)}
                 />
-                <Select
-                  value={inviteAutoAccept ? '15m' : inviteTtl}
-                  disabled={inviteBusy || inviteAutoAccept}
-                  aria-label={t('邀请码有效期')}
-                  onChange={(next) => setInviteTtl(next === '24h' ? '24h' : '15m')}
-                  options={[
-                    { value: '15m', label: t('15 分钟') },
-                    { value: '24h', label: t('24 小时') },
-                  ]}
-                />
-                <Select
-                  value={inviteAutoAccept ? '1' : inviteMaxUses}
-                  disabled={inviteBusy || inviteAutoAccept}
-                  aria-label={t('可用次数')}
-                  onChange={(next) => setInviteMaxUses(next === '5' || next === '10' ? next : '1')}
-                  options={[
-                    { value: '1', label: t('限用 1 次') },
-                    { value: '5', label: t('限用 5 次') },
-                    { value: '10', label: t('限用 10 次') },
-                  ]}
-                />
-                <label className="im-pair-invite-check">
-                  <input
-                    type="checkbox"
-                    checked={inviteAutoAccept}
-                    disabled={inviteBusy}
-                    onChange={(event) => {
-                      const checked = event.target.checked
-                      setInviteAutoAccept(checked)
-                      if (checked) {
-                        setInviteTtl('15m')
-                        setInviteMaxUses('1')
+                {!inviteAutoAccept && (
+                  <>
+                    <SegmentedControl
+                      className="im-invite-segmented"
+                      label={t('邀请码有效期')}
+                      value={inviteTtl}
+                      disabled={inviteBusy}
+                      onChange={(next) => setInviteTtl(next === '24h' ? '24h' : '15m')}
+                      options={[
+                        { value: '15m', label: t('15 分钟') },
+                        { value: '24h', label: t('24 小时') },
+                      ]}
+                    />
+                    <SegmentedControl
+                      className="im-invite-segmented"
+                      label={t('可用次数')}
+                      value={inviteMaxUses}
+                      disabled={inviteBusy}
+                      onChange={(next) =>
+                        setInviteMaxUses(next === '5' || next === '10' ? next : '1')
                       }
-                    }}
-                  />
-                  <span>{t('单次免确认自动通过（15 分钟）')}</span>
-                </label>
+                      options={[
+                        { value: '1', label: t('限用 1 次') },
+                        { value: '5', label: t('限用 5 次') },
+                        { value: '10', label: t('限用 10 次') },
+                      ]}
+                    />
+                  </>
+                )}
                 <Button
                   variant="primary"
                   size="sm"
@@ -591,6 +654,31 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                 >
                   {t(inviteBusy ? '生成中…' : '生成好友邀请码')}
                 </Button>
+              </div>
+              <div className="im-pair-invite-mode">
+                <SegmentedControl
+                  className="im-invite-mode"
+                  label={t('邀请通过方式')}
+                  value={inviteAutoAccept ? 'auto' : 'confirm'}
+                  disabled={inviteBusy}
+                  onChange={(next) => {
+                    const auto = next === 'auto'
+                    setInviteAutoAccept(auto)
+                    if (auto) {
+                      setInviteTtl('15m')
+                      setInviteMaxUses('1')
+                    }
+                  }}
+                  options={[
+                    { value: 'auto', label: t('免确认') },
+                    { value: 'confirm', label: t('需人工确认') },
+                  ]}
+                />
+                {inviteAutoAccept && (
+                  <small className="im-muted">
+                    {t('免确认邀请 15 分钟有效、限用 1 次，适合自绑多端。')}
+                  </small>
+                )}
               </div>
               {inviteError && <p className="im-feedback error">{inviteError}</p>}
               {createdInvite && (
@@ -687,8 +775,7 @@ function NetworkPeersView({ node, refreshKey }: { node: LoadResult<ImNode>; refr
                     ) : null}
                     {req.existing_disabled ? (
                       <label className="im-pair-invite-check">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={reEnableChecked}
                           disabled={busy}
                           onChange={(event) => {

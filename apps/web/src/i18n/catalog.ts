@@ -3101,15 +3101,33 @@ export const ENGLISH_PHRASES: Record<string, string> = {
   等待对方确认: 'Waiting for approval',
   重发申请: 'Resend request',
   '公网 IM 端点已更新，配对码已立即刷新': 'Public IM endpoint updated; pairing code refreshed live',
+  '已恢复自动端点解析，配对码已立即刷新':
+    'Restored automatic endpoint detection; pairing code refreshed live',
   '跨设备可达端点（可选）': 'Cross-device reachable endpoint (optional)',
+  '自动 · Cloudflare Tunnel': 'Auto · Cloudflare Tunnel',
+  '已配置公网 HTTPS': 'Public HTTPS configured',
+  自托管中继在线: 'Self-hosted Relay online',
+  '已自动使用当前临时 Cloudflare Tunnel 端点（重启后地址会变化，长期配对建议固定隧道或域名）；留空保持自动。':
+    'Automatically using the active quick Cloudflare Tunnel endpoint (the URL changes on restart; use a named tunnel or fixed domain for long-term peers). Leave empty to keep auto mode.',
+  '已自动使用当前 Cloudflare Tunnel 端点，配对码随隧道同步更新；留空保持自动，也可填写自定义地址覆盖。':
+    'Automatically using the active Cloudflare Tunnel endpoint; pairing codes stay in sync with the tunnel. Leave empty to stay automatic, or enter a custom URL to override.',
+  '当前已通告自定义公网 HTTPS 端点，远程 DSH 可直接粘贴邀请码并通过反向流收信。':
+    'Custom public HTTPS endpoint is advertised; remote DSH nodes can paste an invite and receive messages over a reverse stream.',
   '当前已通告公网 HTTPS 端点，远程 DSH 可直接粘贴邀请码并通过反向流收信。':
     'Public HTTPS endpoint is advertised; remote DSH nodes can paste an invite and receive messages over a reverse stream.',
   '当前已启用自托管中继，也可按需配置直连 HTTPS 端点覆盖。':
     'Self-hosted Relay is active; you can optionally set a direct HTTPS endpoint override.',
+  '当前仅通告本机回环地址；启用 Cloudflare Tunnel 将自动生效，也可手动填写可达 HTTPS 端点（保存立即生效，无需重启）。':
+    'Only a loopback address is advertised. Enabling Cloudflare Tunnel applies automatically, or enter a reachable HTTPS endpoint manually (applies live without restart).',
   '当前仅通告本机回环地址；跨电脑配对时可配置可达 HTTPS 端点、启用中继或使用 Cloudflare Tunnel（保存立即生效，无需重启）。':
     'Only a loopback address is advertised. For cross-computer pairing, set a reachable HTTPS endpoint, enable Relay, or use Cloudflare Tunnel (applies live without restart).',
   '公网 HTTPS /a2a 端点': 'Public HTTPS /a2a endpoint',
+  恢复自动: 'Use auto',
+  保存端点: 'Save endpoint',
   保存并刷新配对码: 'Save & refresh code',
+  邀请通过方式: 'Invite approval mode',
+  '免确认邀请 15 分钟有效、限用 1 次，适合自绑多端。':
+    'Auto-approve invites are valid for 15 minutes, one use — best for pairing your own devices.',
   '检测到可用端点候选：': 'Detected endpoint candidates:',
   '仅出站节点（经反向流收信）': 'Outbound-only node (receives via reverse stream)',
   一次性邀请码: 'One-time invite',

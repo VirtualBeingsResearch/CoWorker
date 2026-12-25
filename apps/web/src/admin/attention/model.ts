@@ -90,10 +90,13 @@ export type ImEndpointCandidate = {
 }
 export type ImNetworkView = {
   public_endpoint: string | null
+  effective_endpoint?: string | null
+  endpoint_source?: 'manual' | 'tunnel' | 'none'
   endpoints: string[]
   scope: 'direct_https' | 'loopback_only' | 'outbound_only' | 'missing_endpoint'
   reachability: 'direct' | 'outbound_only'
   tunnel_url: string | null
+  tunnel_mode?: 'named' | 'quick' | null
   relay_connected: boolean
   relay_url: string | null
   candidates: ImEndpointCandidate[]
