@@ -305,6 +305,7 @@ const TTL = 23 * 60 * 60 * 1000
 const INBOX_PREFIX = 'dsh:room:inbox:'
 const INBOX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const UPLOAD_PREFIX = 'dsh:room:upload:'
+const DM_UPLOAD_PREFIX = 'dsh:dm:upload:'
 const EXPECTED_PREFIX = 'dsh:room:ack:'
 const RELAY_SCOPE_PREFIX = 'dsh:room:relay-scope:'
 const INBOX_EVENTS = new Set([
@@ -1105,6 +1106,136 @@ export class HumanRooms {
     return { ...publicAttachment(manifest), bytes }
   }
 
+  async prepareDmAttachment(peerNodeId: string, filename: string, mime: string, bytes: Uint8Array) {
+    const service = this.attachments
+    if (!service) throw new RoomError('attachment_unavailable')
+    const peer = this.peers.peer(peerNodeId)
+    if (!peer) throw new RoomError('unknown_peer')
+    if (peer.enabled === false) throw new RoomError('peer_disabled')
+    if (
+      !filename.trim() ||
+      filename.length > 256 ||
+      !/^[\w.+-]+\/[\w.+-]+$/.test(mime) ||
+      mime.length > 120 ||
+      bytes.length < 1 ||
+      bytes.length > MAX_ATTACHMENT
+    )
+      throw new RoomError('invalid_attachment')
+    const dir = await mkdtemp(join(tmpdir(), 'coworker-im-dm-upload-'))
+    const file = join(dir, 'input')
+    try {
+      await writeFile(file, bytes, { mode: 0o600, flag: 'wx' })
+      const manifest = await service.prepareFile(file, {
+        filename,
+        mediaType: mime,
+        targetNodeId: peerNodeId,
+        maxBytes: MAX_ATTACHMENT,
+      })
+      await this.storage.set(DM_UPLOAD_PREFIX + manifest.attachment_id, manifest, this.now() + TTL)
+      return publicAttachment(manifest)
+    } finally {
+      await rm(file, { force: true })
+      await rmdir(dir).catch(() => undefined)
+    }
+  }
+
+  async withDmAttachments<T>(
+    peerNodeId: string,
+    attachmentIds: readonly string[],
+    run: (manifests: ImAttachmentManifest[]) => Promise<{ commit: boolean; value: T }>,
+  ): Promise<T> {
+    if (!attachmentIds.length) {
+      const result = await run([])
+      return result.value
+    }
+    const ids = [...new Set(attachmentIds)]
+    if (ids.length !== attachmentIds.length || ids.length > 8)
+      throw new RoomError('invalid_attachment')
+    if (ids.some((id) => this.busyUploads.has(id))) throw new RoomError('invalid_attachment')
+    for (const id of ids) this.busyUploads.add(id)
+    try {
+      const manifests = await Promise.all(
+        ids.map(async (id) => {
+          const manifest = await this.storage.get<ImAttachmentManifest>(DM_UPLOAD_PREFIX + id)
+          if (
+            !isImAttachmentManifest(manifest, MAX_ATTACHMENT) ||
+            manifest.room_id !== undefined ||
+            manifest.source_node_id !== this.identity.node_id ||
+            manifest.target_node_id !== peerNodeId
+          )
+            throw new RoomError('invalid_attachment')
+          return manifest
+        }),
+      )
+      const result = await run(manifests)
+      if (result.commit) {
+        for (const id of ids) await this.storage.delete(DM_UPLOAD_PREFIX + id)
+      }
+      return result.value
+    } finally {
+      for (const id of ids) this.busyUploads.delete(id)
+    }
+  }
+
+  registerDmAttachment(manifest: ImAttachmentManifest): void {
+    this.attachments?.registerManifest(manifest)
+  }
+
+  uploadDmAttachments(manifests: readonly ImAttachmentManifest[]): void {
+    const service = this.attachments
+    if (!service || this.closed || !manifests.length) return
+    const upload = Promise.allSettled(manifests.map((manifest) => service.uploadToTarget(manifest)))
+    this.attachmentJobs.add(upload)
+    void upload.finally(() => this.attachmentJobs.delete(upload))
+  }
+
+  private dmAttachmentManifest(
+    peerNodeId: string,
+    actorId: string,
+    messageId: string,
+    attachmentId: string,
+  ): ImAttachmentManifest {
+    const peer = this.peers.peer(peerNodeId)
+    if (!peer || !peer.actors.includes(actorId)) throw new RoomError('attachment_not_found')
+    const manifest = this.peers.findDmAttachment(peerNodeId, actorId, messageId, attachmentId)
+    const local = this.identity.node_id
+    if (
+      !manifest ||
+      manifest.room_id !== undefined ||
+      (manifest.source_node_id !== local && manifest.source_node_id !== peerNodeId) ||
+      (manifest.target_node_id !== local && manifest.target_node_id !== peerNodeId)
+    )
+      throw new RoomError('attachment_not_found')
+    return manifest
+  }
+
+  dmAttachmentProgress(
+    peerNodeId: string,
+    actorId: string,
+    messageId: string,
+    attachmentId: string,
+  ) {
+    const service = this.attachments
+    if (!service) throw new RoomError('attachment_unavailable')
+    const manifest = this.dmAttachmentManifest(peerNodeId, actorId, messageId, attachmentId)
+    return { cachedBytes: service.cachedBytes(manifest), size: manifest.size }
+  }
+
+  async openDmAttachment(
+    peerNodeId: string,
+    actorId: string,
+    messageId: string,
+    attachmentId: string,
+    signal?: AbortSignal,
+  ) {
+    const manifest = this.dmAttachmentManifest(peerNodeId, actorId, messageId, attachmentId)
+    const bytes = await this.readManifest(manifest, signal)
+    // A concurrent deleteDm or peer removal invalidates the original authorization.
+    const current = this.dmAttachmentManifest(peerNodeId, actorId, messageId, attachmentId)
+    if (current.sha256 !== manifest.sha256) throw new RoomError('attachment_not_found')
+    return { ...publicAttachment(manifest), bytes }
+  }
+
   private registerViewManifests(roomId: string, hostNodeId: string) {
     const view = this.rooms.peek(roomId, hostNodeId, HUMAN_ACTOR)
     if (!view || !this.attachments) return
@@ -1186,6 +1317,7 @@ export class HumanRooms {
       )
       if (authorized) return
     }
+    if (this.peers.hasAuthorizedDmBlob(attachmentId, token, requester)) return
     throw new RoomError('attachment_not_found')
   }
 

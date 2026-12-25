@@ -46,6 +46,7 @@
     "chat.refreshFailed": "Could not refresh recent messages. {reason}",
     "chat.fromYou": "You",
     "chat.message": "Message",
+    "chat.composerPlaceholder": "Message {name}… (Markdown supported)",
     "chat.copyMessage": "Copy message",
     "chat.copyCode": "Copy code",
     "chat.copied": "Copied",

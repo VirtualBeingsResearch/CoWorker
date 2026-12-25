@@ -337,4 +337,68 @@ describe('ImAttentionBridge direct peer DMs', () => {
     expect(observed[1]).toContain(`${remoteNode}: hello`)
     expect(observed[1]).not.toContain(`${remoteNode}(${remoteNode})`)
   })
+
+  it('falls back cleanly in both locales when a DM attachment manifest cannot be materialized', async () => {
+    const { mailbox, inbox, receiveEnvelope } = setup()
+    const observed: Array<{ content: string; attachments?: unknown[] }> = []
+    inbox.addObserver((event) =>
+      observed.push({ content: event.content, attachments: event.attachments }),
+    )
+    const directChannel = `peer:${remoteNode}:main`
+    mailbox.setChannelMode('main', directChannel, 'immediate')
+    const manifest = {
+      attachment_id: 'att_abcdefghijklmnop',
+      source_node_id: remoteNode,
+      target_node_id: localNode,
+      blob_token: 'A'.repeat(43),
+      file_key: 'B'.repeat(43),
+      chunks: [{ chunk_sha256: 'a'.repeat(64), size: 32 }],
+      sha256: 'b'.repeat(64),
+      size: 16,
+      filename: 'spec.pdf',
+      media_type: 'application/pdf',
+      created_at: '2025-01-01T12:00:00.000Z',
+    }
+    await withLocale('zh-CN', () =>
+      receiveEnvelope({
+        protocol_version: 1,
+        event_id: 'att-fallback-zh',
+        type: 'peer.dm',
+        from_node_id: remoteNode,
+        timestamp: '2025-01-01T12:00:00.000Z',
+        signature: 'fixture',
+        payload: {
+          dm_id: 'att-fallback-zh-dm',
+          from_actor: 'default',
+          to_actor: 'main',
+          from_name: remoteNode,
+          content: '',
+          attachments: [manifest],
+        },
+      }),
+    )
+    await withLocale('en', () =>
+      receiveEnvelope({
+        protocol_version: 1,
+        event_id: 'att-fallback-en',
+        type: 'peer.dm',
+        from_node_id: remoteNode,
+        timestamp: '2025-01-01T12:01:00.000Z',
+        signature: 'fixture',
+        payload: {
+          dm_id: 'att-fallback-en-dm',
+          from_actor: 'default',
+          to_actor: 'main',
+          from_name: remoteNode,
+          content: '',
+          attachments: [manifest],
+        },
+      }),
+    )
+    expect(observed).toHaveLength(2)
+    expect(observed[0]!.content).toContain('[附件暂不可用：spec.pdf]')
+    expect(observed[1]!.content).toContain('[Attachment unavailable: spec.pdf]')
+    expect(JSON.stringify(mailbox.listMessages(directChannel))).not.toContain(manifest.file_key)
+    expect(JSON.stringify(mailbox.listMessages(directChannel))).not.toContain(manifest.blob_token)
+  })
 })

@@ -206,6 +206,14 @@ function fixtureScript(options: FixtureOptions = {}): string {
           return ok(true)
         case 'sendDm': {
           record('sendDm', payload)
+          const attachments = Array.isArray(data.attachmentIds)
+            ? data.attachmentIds.map((id) => ({
+                attachmentId: id,
+                filename: window.fixtureUploads?.[id]?.filename ?? 'file.bin',
+                size: window.fixtureUploads?.[id]?.size ?? 11,
+                mime: window.fixtureUploads?.[id]?.mime ?? 'application/octet-stream',
+              }))
+            : undefined
           const sent = {
             id: 'sent-' + window.fixtureMessages.length,
             peerNodeId: data.peerNodeId,
@@ -214,6 +222,7 @@ function fixtureScript(options: FixtureOptions = {}): string {
             text: data.text,
             timestamp: new Date().toISOString(),
             status: 'sent',
+            ...(attachments?.length ? { attachments } : {}),
           }
           window.fixtureMessages = [sent, ...window.fixtureMessages]
           return ok(sent)
@@ -1027,6 +1036,126 @@ it.skipIf(!ready)(
       await page.getByRole('button', { name: 'governance.backToChats' }).click()
       await betaChat.click()
       await poll(() => banner.count()).toBe(0)
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'hides normal DM status noise, omits deliveryHelp, and sends a DM attachment from the unified composer',
+  async () => {
+    const peers = [peersFixture()[0]!]
+    const messages = [
+      {
+        id: 'dm-in-1',
+        peerNodeId: 'im_alpha',
+        actorId: 'alpha',
+        direction: 'inbound',
+        text: 'Hello from Alpha',
+        timestamp: at(-4 * MINUTE),
+        status: 'received',
+      },
+      {
+        id: 'dm-out-sent',
+        peerNodeId: 'im_alpha',
+        actorId: 'alpha',
+        direction: 'outbound',
+        text: 'Delivered text',
+        timestamp: at(-3 * MINUTE),
+        status: 'sent',
+      },
+      {
+        id: 'dm-out-queued',
+        peerNodeId: 'im_alpha',
+        actorId: 'alpha',
+        direction: 'outbound',
+        text: 'Queued text',
+        timestamp: at(-2 * MINUTE),
+        status: 'queued',
+      },
+      {
+        id: 'dm-out-failed',
+        peerNodeId: 'im_alpha',
+        actorId: 'alpha',
+        direction: 'outbound',
+        text: 'Failed text',
+        timestamp: at(-MINUTE),
+        status: 'failed',
+      },
+    ]
+    const { browser, page } = await openPanel(fixtureScript({ peers, messages }))
+    try {
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          fixtureUploads?: Record<string, { filename: string; size: number; mime: string }>
+          fetch: typeof fetch
+        }
+        w.fixtureUploads = {}
+        const originalFetch = w.fetch.bind(window)
+        w.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url =
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+          if (url.includes('coworker-im-dm-upload')) {
+            const parsed = new URL(url, 'http://localhost')
+            const filename = parsed.searchParams.get('filename') ?? 'notes.txt'
+            const mime = parsed.searchParams.get('mime') || 'text/plain'
+            const body = init?.body as Blob | undefined
+            const size = body?.size ?? 11
+            w.fixtureUploads!['att_dm_fixture'] = { filename, size, mime }
+            return new Response(
+              JSON.stringify({
+                attachment_id: 'att_dm_fixture',
+                filename,
+                media_type: mime,
+                size,
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            )
+          }
+          return originalFetch(input, init)
+        }
+      })
+
+      const directory = page.getByRole('complementary', { name: 'conversations.title' })
+      const alphaChat = directory
+        .locator('button[data-kind="direct"]')
+        .filter({ hasText: 'Alpha Node' })
+      await alphaChat.waitFor()
+      await alphaChat.click()
+
+      const detail = page.locator('[data-cw-im-detail]')
+      await detail.getByText('Delivered text', { exact: true }).waitFor()
+      // Normal received/sent messages omit status labels; only queued and failed remain visible.
+      expect(await detail.getByText('status.received', { exact: true }).count()).toBe(0)
+      expect(await detail.getByText('status.sent', { exact: true }).count()).toBe(0)
+      expect(await detail.getByText('status.queued', { exact: true }).count()).toBe(1)
+      expect(await detail.getByText('status.failed', { exact: true }).count()).toBe(1)
+      // Permanent transport-jargon hint beneath the DM composer is removed.
+      expect(await detail.getByText('chat.deliveryHelp', { exact: true }).count()).toBe(0)
+
+      // Unified composer exposes the attach button and sends an attachment-only DM.
+      const attachButton = page.getByRole('button', { name: 'rooms.chat.attach' })
+      await attachButton.waitFor()
+      const fileInput = page.locator('input[type="file"]')
+      await fileInput.setInputFiles({
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('hello world'),
+      })
+      const sendButton = page.getByRole('button', { name: 'chat.send' })
+      await poll(() => sendButton.isDisabled()).toBe(false)
+      await sendButton.click()
+
+      await poll(async () => (await payloadsOf(page, 'sendDm')).length).toBe(1)
+      expect(await payloadsOf(page, 'sendDm')).toContainEqual({
+        peerNodeId: 'im_alpha',
+        actorId: 'alpha',
+        text: '',
+        attachmentIds: ['att_dm_fixture'],
+      })
+      await page.getByText('notes.txt', { exact: true }).waitFor()
     } finally {
       await browser.close()
     }

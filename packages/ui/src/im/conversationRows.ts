@@ -39,7 +39,12 @@ function dmPreview(
   peerDisabled = false,
 ) {
   return {
-    preview: draft || message?.text || t('conversations.noMessages'),
+    preview:
+      draft ||
+      message?.text ||
+      (message?.attachments?.length
+        ? t('conversations.attachment')
+        : t('conversations.noMessages')),
     time: message && Date.parse(message.timestamp),
     state: draft
       ? t('conversations.draft')

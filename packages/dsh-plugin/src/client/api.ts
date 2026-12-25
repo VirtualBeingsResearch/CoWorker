@@ -143,6 +143,18 @@ function peer(value: unknown): value is HumanImPeer {
   )
 }
 
+function attachmentRef(value: unknown): boolean {
+  return (
+    record(value) &&
+    typeof value.attachmentId === 'string' &&
+    typeof value.filename === 'string' &&
+    typeof value.size === 'number' &&
+    Number.isSafeInteger(value.size) &&
+    value.size >= 0 &&
+    typeof value.mime === 'string'
+  )
+}
+
 function message(value: unknown): value is HumanImMessage {
   return (
     record(value) &&
@@ -156,7 +168,8 @@ function message(value: unknown): value is HumanImMessage {
     (value.status === 'received' ||
       value.status === 'queued' ||
       value.status === 'sent' ||
-      value.status === 'failed')
+      value.status === 'failed') &&
+    optional(value.attachments, (items) => Array.isArray(items) && items.every(attachmentRef))
   )
 }
 
@@ -271,10 +284,19 @@ export function createImApi(rpc: ConnectionRpc) {
       ),
     deleteDm: (recipient: Recipient, signal: AbortSignal) =>
       call('deleteDm', recipient, (value): value is true => value === true, signal),
-    send: (recipient: Recipient, text: string, signal: AbortSignal) =>
+    send: (
+      recipient: Recipient,
+      text: string,
+      signal: AbortSignal,
+      attachmentIds?: readonly string[],
+    ) =>
       call(
         'sendDm',
-        { ...recipient, text },
+        {
+          ...recipient,
+          text,
+          ...(attachmentIds?.length ? { attachmentIds } : {}),
+        },
         (value): value is HumanImMessage =>
           message(value) &&
           value.direction === 'outbound' &&

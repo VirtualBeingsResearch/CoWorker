@@ -122,7 +122,20 @@ export function createImRpc(
           if (action === 'listMessages')
             return success((await getRuntime()).listMessages(peerNodeId, actorId))
           if (typeof text !== 'string' || text.length > 8_000) return failure('invalid_message')
-          return success(await (await getRuntime()).sendDm(peerNodeId, actorId, text))
+          const rawAttachmentIds = fields.attachmentIds
+          if (
+            rawAttachmentIds !== undefined &&
+            (!Array.isArray(rawAttachmentIds) ||
+              rawAttachmentIds.length > 8 ||
+              rawAttachmentIds.some((id) => typeof id !== 'string' || !id || id.length > 128))
+          )
+            return failure('invalid_request')
+          const attachmentIds = rawAttachmentIds as string[] | undefined
+          return success(
+            attachmentIds?.length
+              ? await (await getRuntime()).sendDm(peerNodeId, actorId, text, attachmentIds)
+              : await (await getRuntime()).sendDm(peerNodeId, actorId, text),
+          )
         }
         default:
           return extension

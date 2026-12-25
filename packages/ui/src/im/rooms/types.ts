@@ -216,6 +216,7 @@ export interface HumanImMessage {
   text: string
   timestamp: string
   status: 'received' | 'queued' | 'sent' | 'failed'
+  attachments?: AttachmentRef[]
 }
 
 export function targetOf(room: RoomView | SpaceChild): RoomTarget {

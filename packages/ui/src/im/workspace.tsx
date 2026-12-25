@@ -47,6 +47,7 @@ import {
   type RoomDmScope,
 } from './rooms/roomDm.js'
 import {
+  type AttachmentRef,
   type FormatDate,
   keyOf,
   type HumanImMessage,
@@ -212,6 +213,12 @@ export interface WorkspaceComponents {
   ConnectedPeersPanel: ComponentType<ConnectedPeersPanelProps>
   OutboxPanel: ComponentType<OutboxPanelProps>
   renderRoomAttachments: (props: RoomAttachmentSlotProps) => ReactNode
+  renderDmAttachments?: (props: {
+    peerNodeId: string
+    actorId: string
+    messageId: string
+    attachments: AttachmentRef[]
+  }) => ReactNode
   renderConversationSource: (props: ConversationSourceSlotProps) => ReactNode
 }
 
@@ -239,6 +246,7 @@ export interface WorkspaceApi {
     recipient: { peerNodeId: string; actorId: string },
     text: string,
     signal: AbortSignal,
+    attachmentIds?: readonly string[],
   ): Promise<HumanImMessage>
   deleteDm(
     recipient: { peerNodeId: string; actorId: string },
@@ -264,6 +272,11 @@ export interface ImWorkspaceProps {
   storage: Storage | undefined
   newRoomId: () => string
   uploadRoomAttachment: NonNullable<RoomsPanelProps['uploadAttachment']>
+  uploadDmAttachment?: (props: {
+    peerNodeId: string
+    file: File
+    signal: AbortSignal
+  }) => Promise<{ attachmentId: string }>
   components: WorkspaceComponents
 }
 
@@ -351,6 +364,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     storage,
     newRoomId,
     uploadRoomAttachment,
+    uploadDmAttachment,
     components,
   } = props
   const {
@@ -363,6 +377,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     ConnectedPeersPanel,
     OutboxPanel,
     renderRoomAttachments,
+    renderDmAttachments,
     renderConversationSource,
   } = components
   const [query, setQuery] = useState('')
@@ -877,6 +892,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   async function send(
     text: string,
     privateScope?: RoomDmScope,
+    attachmentIds?: readonly string[],
   ): Promise<HumanImMessage | undefined> {
     const signal = scope.current?.signal
     const key = privateScope ? roomDmKey(privateScope) : selectedKey
@@ -902,6 +918,7 @@ export function ImWorkspace(props: ImWorkspaceProps) {
         { peerNodeId: direct.peer.nodeId, actorId: direct.actor },
         text,
         signal,
+        attachmentIds,
       )
       if (signal.aborted) return
       preview.setData((previous) => ({
@@ -1215,11 +1232,22 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                         : selected.peer.nodeId,
                     actor: selected.kind === 'room-dm' ? selected.scope.actorId : selected.actor,
                     authorName: selected.kind === 'room-dm' ? selected.title : undefined,
+                    recipientName: selected.title,
                     privateScope: selected.kind === 'room-dm' ? selected.scope : undefined,
                     ...(selected.kind === 'direct'
                       ? {
                           peerHealthError: selectedPeer?.health?.lastError,
                           onOpenNodeSettings: () => openSecondary('pairing'),
+                          uploadAttachment: uploadDmAttachment,
+                          renderAttachments: renderDmAttachments
+                            ? ({ messageId, attachments }) =>
+                                renderDmAttachments({
+                                  peerNodeId: selected.peer.nodeId,
+                                  actorId: selected.actor,
+                                  messageId,
+                                  attachments,
+                                })
+                            : undefined,
                           ...(selectedPeer?.enabled === false
                             ? {
                                 peerDisabled: true,
@@ -1235,8 +1263,12 @@ export function ImWorkspace(props: ImWorkspaceProps) {
                     readVisible: !pane,
                     onRead: (id: string) => readMessage(selected.key, id),
                     onReceived: receiveDms,
-                    send: (text: string) =>
-                      send(text, selected.kind === 'room-dm' ? selected.scope : undefined),
+                    send: (text: string, attachmentIds?: readonly string[]) =>
+                      send(
+                        text,
+                        selected.kind === 'room-dm' ? selected.scope : undefined,
+                        attachmentIds,
+                      ),
                     refresh,
                     t,
                     locale,
@@ -1449,6 +1481,7 @@ export interface ImPageProps {
   storage: Storage | undefined
   newRoomId: () => string
   uploadRoomAttachment: NonNullable<RoomsPanelProps['uploadAttachment']>
+  uploadDmAttachment?: ImWorkspaceProps['uploadDmAttachment']
   components: WorkspaceComponents
 }
 
@@ -1462,6 +1495,7 @@ export function ImPage({
   storage,
   newRoomId,
   uploadRoomAttachment,
+  uploadDmAttachment,
   components,
 }: ImPageProps) {
   const [refresh, setRefresh] = useState(0)
@@ -1489,6 +1523,7 @@ export function ImPage({
           storage={storage}
           newRoomId={newRoomId}
           uploadRoomAttachment={uploadRoomAttachment}
+          uploadDmAttachment={uploadDmAttachment}
           components={components}
         />
       ) : (

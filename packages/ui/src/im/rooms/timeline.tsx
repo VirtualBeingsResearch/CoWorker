@@ -1,15 +1,16 @@
 /*
  * A conversation's messages: their bylines, status and exposure to reading.
  */
-import { useId, useMemo } from 'react'
+import { useId, useMemo, type ReactNode } from 'react'
 import { roomClass } from './classes.js'
 import { TimelineFeed } from '../../patterns/Data.js'
+import { AttachmentChip, AttachmentStrip } from '../../patterns/index.js'
 import { MessageBubble } from '../../patterns/MessageBubble.js'
 import { JumpToBottomButton } from '../../patterns/Chat.js'
 import { useStickyMessageScroll } from '../../hooks/stickyMessageScroll.js'
 import type { Translate } from '../../i18n.js'
 import { useMessageExposure } from './messageExposure.js'
-import type { HumanImMessage } from './types.js'
+import type { AttachmentRef, HumanImMessage } from './types.js'
 
 export function Timeline({
   messages,
@@ -20,6 +21,7 @@ export function Timeline({
   locale,
   readVisible,
   onRead,
+  renderAttachments,
 }: {
   messages: HumanImMessage[]
   busy: boolean
@@ -29,6 +31,7 @@ export function Timeline({
   locale: string
   readVisible: boolean
   onRead: (id: string) => void
+  renderAttachments?: (props: { messageId: string; attachments: AttachmentRef[] }) => ReactNode
 }) {
   const title = useId()
   const { viewport, onScroll, atBottom, scrollToBottom } = useStickyMessageScroll(messages, {
@@ -66,40 +69,65 @@ export function Timeline({
       >
         {messages.length ? (
           <ol>
-            {messages.map((row) => (
-              <li
-                key={`${row.direction}:${row.id}`}
-                data-cwi-received={
-                  row.direction === 'inbound' && row.status === 'received' ? row.id : undefined
-                }
-                className={roomClass(`cwim-message cwim-${row.direction}`)}
-              >
-                <MessageBubble
-                  align={row.direction === 'outbound' ? 'end' : 'start'}
-                  surfaceClassName={roomClass('cwim-bubble')}
-                  header={
-                    <div className={roomClass('cwim-message-byline')}>
-                      <strong>
-                        <bdi>{row.direction === 'outbound' ? t('chat.fromYou') : actor}</bdi>
-                      </strong>
-                      <time dateTime={row.timestamp}>
-                        {timestamp.format(Date.parse(row.timestamp))}
-                      </time>
-                    </div>
+            {messages.map((row) => {
+              const attachments = row.attachments ?? []
+              const hasAttachments = attachments.length > 0
+              const showStatus = row.status === 'queued' || row.status === 'failed'
+              return (
+                <li
+                  key={`${row.direction}:${row.id}`}
+                  data-cwi-received={
+                    row.direction === 'inbound' && row.status === 'received' ? row.id : undefined
                   }
-                  text={row.text}
-                  copyLabel={t('chat.copyMessage')}
-                  copiedLabel={t('chat.copied')}
-                  copyCodeLabel={t('chat.copyCode')}
-                  copiedCodeLabel={t('chat.copied')}
-                  footer={
-                    <span className={roomClass(`cwim-message-status cwim-status-${row.status}`)}>
-                      {t(`status.${row.status}`)}
-                    </span>
-                  }
-                />
-              </li>
-            ))}
+                  className={roomClass(`cwim-message cwim-${row.direction}`)}
+                >
+                  <MessageBubble
+                    align={row.direction === 'outbound' ? 'end' : 'start'}
+                    surfaceClassName={roomClass('cwim-bubble')}
+                    header={
+                      <div className={roomClass('cwim-message-byline')}>
+                        <strong>
+                          <bdi>{row.direction === 'outbound' ? t('chat.fromYou') : actor}</bdi>
+                        </strong>
+                        <time dateTime={row.timestamp}>
+                          {timestamp.format(Date.parse(row.timestamp))}
+                        </time>
+                      </div>
+                    }
+                    text={row.text}
+                    hideEmpty={hasAttachments}
+                    attachments={
+                      hasAttachments
+                        ? (renderAttachments?.({ messageId: row.id, attachments }) ?? (
+                            <AttachmentStrip className={roomClass('cwim-files')}>
+                              {attachments.map((attachment) => (
+                                <AttachmentChip
+                                  key={attachment.attachmentId}
+                                  name={attachment.filename}
+                                  size={attachment.size}
+                                />
+                              ))}
+                            </AttachmentStrip>
+                          ))
+                        : undefined
+                    }
+                    copyLabel={t('chat.copyMessage')}
+                    copiedLabel={t('chat.copied')}
+                    copyCodeLabel={t('chat.copyCode')}
+                    copiedCodeLabel={t('chat.copied')}
+                    footer={
+                      showStatus ? (
+                        <span
+                          className={roomClass(`cwim-message-status cwim-status-${row.status}`)}
+                        >
+                          {t(`status.${row.status}`)}
+                        </span>
+                      ) : undefined
+                    }
+                  />
+                </li>
+              )
+            })}
           </ol>
         ) : (
           !failed && (

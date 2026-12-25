@@ -4,10 +4,16 @@ import { HumanImRuntime, RoomError } from './host/im/runtime.js'
 import { createImRpc, ExtensionRpcError, type RpcPeer } from './host/rpc.js'
 import { roomMethods, roomRpc } from './host/roomRpc.js'
 import { createImFetch } from './host/fetch.js'
-import { createRoomAttachmentRoute } from './host/attachmentRoutes.js'
+import { createDmAttachmentRoute, createRoomAttachmentRoute } from './host/attachmentRoutes.js'
 import { RelaySettings, RelaySettingsError, type RelayCredentials } from './host/relaySettings.js'
 import { IdentityBackup, IdentityBackupError } from './host/identityBackup.js'
-import { IM_ROUTE, ROOM_DOWNLOAD_PATH, ROOM_UPLOAD_PATH } from './wire.js'
+import {
+  DM_DOWNLOAD_PATH,
+  DM_UPLOAD_PATH,
+  IM_ROUTE,
+  ROOM_DOWNLOAD_PATH,
+  ROOM_UPLOAD_PATH,
+} from './wire.js'
 
 export const name = '@virtualbeings/dsh-plugin-coworker-im'
 // `connection.admit` verifies the request through the nested authentication
@@ -234,6 +240,12 @@ export function apply(ctx: PluginContext): void {
         methods: [method],
         requestBody: method === 'POST' ? 'streaming' : 'buffered',
         fetch: createRoomAttachmentRoute({ method, admit, open }),
+      }),
+      connection.fetch.register({
+        path: method === 'POST' ? DM_UPLOAD_PATH : DM_DOWNLOAD_PATH,
+        methods: [method],
+        requestBody: method === 'POST' ? 'streaming' : 'buffered',
+        fetch: createDmAttachmentRoute({ method, admit, open }),
       }),
     )
   }

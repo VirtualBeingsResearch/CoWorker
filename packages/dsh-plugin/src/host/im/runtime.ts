@@ -2,7 +2,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
-import { RoomDmService, type RoomView } from '@virtualbeings/im-proto/node'
+import {
+  isImAttachmentManifest,
+  RoomDmService,
+  type ImAttachmentManifest,
+  type RoomView,
+} from '@virtualbeings/im-proto/node'
 import {
   buildImA2aAgentCard,
   canonicalJson,
@@ -36,6 +41,8 @@ import {
 import {
   DM_HISTORY_LIMIT,
   HumanImStore,
+  publicDmAttachments,
+  type DmAttachmentRef,
   type PeerDeliveryErrorCode,
   type PeerDmCounts,
   type HumanRoomDmMessage,
@@ -43,6 +50,7 @@ import {
   type RoomDmScope,
   type StoredPeer,
 } from './store.js'
+import { MAX_DM_FILE_BYTES } from '../../wire.js'
 import {
   HumanRelayStore,
   HumanRooms,
@@ -62,7 +70,7 @@ import {
 } from './transport.js'
 
 export type { HumanCredentials } from './identity.js'
-export type { PeerDeliveryErrorCode, StoredPeer } from './store.js'
+export type { DmAttachmentRef, PeerDeliveryErrorCode, StoredPeer } from './store.js'
 export { RoomError } from './rooms.js'
 export type {
   HumanImRelayRoute,
@@ -168,6 +176,7 @@ export interface HumanImMessage {
   text: string
   timestamp: string
   status: 'received' | 'queued' | 'sent' | 'failed'
+  attachments?: DmAttachmentRef[]
 }
 
 export type HumanImErrorCode =
@@ -214,6 +223,7 @@ export interface HumanImRuntimeOptions<Key extends string = string> {
 }
 
 const MAX_TEXT_BYTES = 8 * 1024
+const MAX_DM_ATTACHMENTS = 8
 const MAX_PAIRING_BYTES = 16 * 1024
 const MAX_REQUESTS = 16
 const MAX_SENDS = 4
@@ -293,6 +303,10 @@ function validText(text: unknown): text is string {
   return (
     typeof text === 'string' && Boolean(text.trim()) && Buffer.byteLength(text) <= MAX_TEXT_BYTES
   )
+}
+
+function validOptionalText(text: unknown): text is string {
+  return typeof text === 'string' && Buffer.byteLength(text) <= MAX_TEXT_BYTES
 }
 
 function fail(status: number, res: ServerResponse): void {
@@ -524,6 +538,31 @@ export class HumanImRuntime {
   ) {
     this.assertActive()
     return this.track(this.rooms.openAttachment(roomId, hostNodeId, seq, attachmentId, signal))
+  }
+  prepareDmAttachment(peerNodeId: string, filename: string, mime: string, bytes: Uint8Array) {
+    this.assertActive()
+    return this.track(this.rooms.prepareDmAttachment(peerNodeId, filename, mime, bytes))
+  }
+  dmAttachmentProgress(
+    peerNodeId: string,
+    actorId: string,
+    messageId: string,
+    attachmentId: string,
+  ) {
+    this.assertActive()
+    return this.rooms.dmAttachmentProgress(peerNodeId, actorId, messageId, attachmentId)
+  }
+  openDmAttachment(
+    peerNodeId: string,
+    actorId: string,
+    messageId: string,
+    attachmentId: string,
+    signal?: AbortSignal,
+  ) {
+    this.assertActive()
+    return this.track(
+      this.rooms.openDmAttachment(peerNodeId, actorId, messageId, attachmentId, signal),
+    )
   }
 
   identity(): HumanImIdentity {
@@ -1043,11 +1082,24 @@ export class HumanImRuntime {
     return true
   }
 
-  sendDm(peerNodeId: string, actorId: string, text: string): Promise<HumanImMessage> {
+  sendDm(
+    peerNodeId: string,
+    actorId: string,
+    text: string,
+    attachmentIds?: readonly string[],
+  ): Promise<HumanImMessage> {
     const peer = this.peerActor(peerNodeId, actorId)
     if (peer.enabled === false) throw new HumanImError('peer_disabled')
-    if (!validText(text)) throw new HumanImError('invalid_message')
-    return this.track(this.send(peer, actorId, text))
+    const ids = attachmentIds ?? []
+    if (
+      !Array.isArray(ids) ||
+      ids.length > MAX_DM_ATTACHMENTS ||
+      ids.some((id) => typeof id !== 'string' || !id || id.length > 128)
+    )
+      throw new HumanImError('invalid_request')
+    if (ids.length ? !validOptionalText(text) : !validText(text))
+      throw new HumanImError('invalid_message')
+    return this.track(this.send(peer, actorId, text, ids))
   }
 
   private supportsRoomDm(hostNodeId: string) {
@@ -1142,52 +1194,61 @@ export class HumanImRuntime {
     return peer
   }
 
-  private async send(peer: StoredPeer, actorId: string, text: string): Promise<HumanImMessage> {
-    const now = this.now()
-    const timestamp = new Date(now).toISOString()
-    const expiresAt = now + OUTBOX_TTL
-    const id = randomUUID()
-    const payload: PeerDmPayload = {
-      dm_id: id,
-      from_actor: HUMAN_ACTOR,
-      from_name: this.name,
-      to_actor: actorId,
-      content: text,
-      attachments: [],
-      extra: { auto_generated: false },
-    }
+  private async send(
+    peer: StoredPeer,
+    actorId: string,
+    text: string,
+    attachmentIds: readonly string[] = [],
+  ): Promise<HumanImMessage> {
     const peerNodeId = peer.identity.node_id
-    const envelope = await signEnvelope(
-      {
-        protocol_version: 1,
-        event_id: createPeerEventId(),
-        from_node_id: this.#identity.node_id,
+    return this.rooms.withDmAttachments(peerNodeId, attachmentIds, async (manifests) => {
+      const now = this.now()
+      const timestamp = new Date(now).toISOString()
+      const expiresAt = now + OUTBOX_TTL
+      const id = randomUUID()
+      const payload: PeerDmPayload = {
+        dm_id: id,
+        from_actor: HUMAN_ACTOR,
+        from_name: this.name,
+        to_actor: actorId,
+        content: text,
+        attachments: manifests,
+        extra: { auto_generated: false },
+      }
+      const envelope = await signEnvelope(
+        {
+          protocol_version: 1,
+          event_id: createPeerEventId(),
+          from_node_id: this.#identity.node_id,
+          timestamp,
+          type: 'peer.dm',
+          payload,
+        },
+        this.#identity,
+      )
+      const frame = await createPeerRelayFrame(envelope, [peer.identity], {
+        target_node_ids: [peerNodeId],
+        priority: 'chat',
+        hop_limit: HUMAN_MAX_HOPS,
+        created_at: now,
+        expires_at: expiresAt,
+      })
+      this.assertActive()
+      const attachments = publicDmAttachments(manifests)
+      const message: HumanImMessage = {
+        id,
+        peerNodeId,
+        actorId,
+        direction: 'outbound',
+        text,
         timestamp,
-        type: 'peer.dm',
-        payload,
-      },
-      this.#identity,
-    )
-    const frame = await createPeerRelayFrame(envelope, [peer.identity], {
-      target_node_ids: [peerNodeId],
-      priority: 'chat',
-      hop_limit: HUMAN_MAX_HOPS,
-      created_at: now,
-      expires_at: expiresAt,
+        status: 'queued',
+        ...(attachments ? { attachments } : {}),
+      }
+      const pending = this.store.enqueue(message, JSON.stringify(frame), now, expiresAt, manifests)
+      if (!pending) throw new HumanImError('outbox_full')
+      return { commit: true, value: { ...message, status: await this.deliver(pending) } }
     })
-    this.assertActive()
-    const message: HumanImMessage = {
-      id,
-      peerNodeId,
-      actorId,
-      direction: 'outbound',
-      text,
-      timestamp,
-      status: 'queued',
-    }
-    const pending = this.store.enqueue(message, JSON.stringify(frame), now, expiresAt)
-    if (!pending) throw new HumanImError('outbox_full')
-    return { ...message, status: await this.deliver(pending) }
   }
 
   private handle(req: IncomingMessage, res: ServerResponse): void {
@@ -1232,6 +1293,7 @@ export class HumanImRuntime {
     )
       return fail(401, res)
     let message: HumanImMessage
+    let inboundManifests: ImAttachmentManifest[]
     let eventId: string
     try {
       const frame = parseFrame(raw)
@@ -1319,14 +1381,29 @@ export class HumanImRuntime {
       if (frame.target_node_ids.length !== 1 || frame.priority !== 'chat' || frame.room_id)
         return fail(422, res)
       const payload = envelope.payload as PeerDmPayload
+      const rawAttachments = payload.attachments ?? []
+      if (!Array.isArray(rawAttachments) || rawAttachments.length > MAX_DM_ATTACHMENTS)
+        return fail(422, res)
+      const dmManifests: ImAttachmentManifest[] = []
+      for (const item of rawAttachments) {
+        if (
+          !isImAttachmentManifest(item, MAX_DM_FILE_BYTES) ||
+          item.room_id !== undefined ||
+          item.source_node_id !== frame.origin_node_id ||
+          item.target_node_id !== local
+        )
+          return fail(422, res)
+        dmManifests.push(item)
+      }
       if (
         payload.room_id ||
         payload.dm_id.length > 128 ||
         payload.to_actor !== HUMAN_ACTOR ||
         !origin.actors.includes(payload.from_actor) ||
-        !validText(payload.content)
+        (dmManifests.length ? !validOptionalText(payload.content) : !validText(payload.content))
       )
         return fail(422, res)
+      const attachments = publicDmAttachments(dmManifests)
       message = {
         id: payload.dm_id,
         peerNodeId: frame.origin_node_id,
@@ -1335,14 +1412,17 @@ export class HumanImRuntime {
         text: payload.content,
         timestamp: new Date(envelope.timestamp).toISOString(),
         status: 'received',
+        ...(attachments ? { attachments } : {}),
       }
+      inboundManifests = dmManifests
     } catch {
       return fail(400, res)
     }
     if (this.abort.signal.aborted || res.destroyed) return
     // A disable or unbind that raced the async read/verify/decrypt must win.
     if (!this.peersStillEnabled(nodeId, message.peerNodeId)) return fail(401, res)
-    const inserted = this.store.receive(message, eventId)
+    for (const manifest of inboundManifests) this.rooms.registerDmAttachment(manifest)
+    const inserted = this.store.receive(message, eventId, inboundManifests)
     this.markHealth(nodeId, undefined)
     if (message.peerNodeId !== nodeId) this.markHealth(message.peerNodeId, undefined)
     this.accept(res, inserted ? 'delivered' : 'duplicate')
@@ -1574,6 +1654,10 @@ export class HumanImRuntime {
         return 'queued'
       }
       this.store.finish(pending.sequence, outcome)
+      if (outcome === 'sent') {
+        const manifests = this.store.dmManifestsForSequence(pending.sequence)
+        if (manifests.length) this.rooms.uploadDmAttachments(manifests)
+      }
       return outcome
     } finally {
       this.sends.delete(pending.sequence)

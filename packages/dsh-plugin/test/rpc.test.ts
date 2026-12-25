@@ -129,6 +129,23 @@ describe('Coworker IM RPC', () => {
       rpc('coworkerIm.deleteDm', { peerNodeId: 'im_peer', actorId: 'main' }, signal, browser),
     ).resolves.toEqual({ ok: true, value: true })
     expect(ops.deleteDm).toHaveBeenCalledWith('im_peer', 'main')
+    await expect(
+      rpc(
+        'coworkerIm.sendDm',
+        { peerNodeId: 'im_peer', actorId: 'main', text: '', attachmentIds: 'bad' },
+        signal,
+        browser,
+      ),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+    await expect(
+      rpc(
+        'coworkerIm.sendDm',
+        { peerNodeId: 'im_peer', actorId: 'main', text: '', attachmentIds: ['att_1'] },
+        signal,
+        browser,
+      ),
+    ).resolves.toMatchObject({ ok: true })
+    expect(ops.sendDm).toHaveBeenCalledWith('im_peer', 'main', '', ['att_1'])
   })
 
   it('returns known failure codes and keeps internal error details on the Host', async () => {

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import {
   buildImA2aAgentCard,
   createImNodeIdentity,
@@ -1106,4 +1107,178 @@ it('round-trips direct messages between DSH and CoWorker through ImAttentionBrid
       ),
     { timeout: 3000 },
   )
+})
+
+it('exchanges encrypted 1v1 DM attachments in both directions between DSH and CoWorker', async () => {
+  const dshDir = await tempDir()
+  const dsh = await human(dshDir)
+  const cw = await coworker()
+  const cwPeer = await dsh.addPairing(await cw.runtime.pairingCode())
+  await cw.runtime.peers.addCode(dsh.identity().pairingCode)
+
+  const mailbox = new MailboxStore(':memory:')
+  const shortTerm = new ShortTermMemory(':memory:')
+  const inbox = new InboxWatcher()
+  const scheduler = new AttentionFeedbackScheduler({ delayMs: 60_000 })
+  const router = new AttentionRouter({ mailbox, feedbackScheduler: scheduler })
+  const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: await tempDir() })
+  router.registerOwner({ ownerId: 'main', shortTerm, inbox, scorer, getIsSleeping: () => false })
+  const bridge = new ImAttentionBridge({ runtime: cw.runtime, router, mailbox })
+  cleanups.push(async () => {
+    bridge.close()
+    router.shutdown()
+    scheduler.close()
+    mailbox.close()
+    shortTerm.close()
+  })
+
+  const observed: Array<{
+    participant_id: string
+    content: string
+    attachments?: Array<{
+      filename: string
+      media_type: string
+      saved_path: string
+      data?: string | null
+    }>
+  }> = []
+  inbox.addObserver((event) =>
+    observed.push({
+      participant_id: event.participant_id,
+      content: event.content,
+      attachments: event.attachments,
+    }),
+  )
+
+  // 1. DSH -> CoWorker attachment-only DM (empty text + text file) materializes on CoWorker.
+  const outboundBytes = Buffer.from('DM attachment from DSH to CoWorker\n', 'utf8')
+  const prepared = await dsh.prepareDmAttachment(
+    cwPeer.nodeId,
+    'brief.txt',
+    'text/plain',
+    outboundBytes,
+  )
+  const sent = await dsh.sendDm(cwPeer.nodeId, 'main', '', [prepared.attachment_id])
+  expect(sent.status).toBe('sent')
+  expect(sent.attachments).toEqual([
+    {
+      attachmentId: prepared.attachment_id,
+      filename: 'brief.txt',
+      size: outboundBytes.length,
+      mime: 'text/plain',
+    },
+  ])
+  await vi.waitFor(() => expect(observed).toHaveLength(1), { timeout: 5000 })
+  expect(observed[0]!.attachments).toHaveLength(1)
+  const receivedByCore = observed[0]!.attachments![0]!
+  expect(receivedByCore).toMatchObject({
+    filename: 'brief.txt',
+    media_type: 'text/plain',
+  })
+  expect(await readFile(receivedByCore.saved_path)).toEqual(outboundBytes)
+
+  // 2. CoWorker -> DSH DM attachment downloads cleanly on DSH without exposing manifest keys.
+  const workspaceRoot = await tempDir()
+  const replyBytes = Buffer.from('Reply file from CoWorker to DSH', 'utf8')
+  await writeFile(join(workspaceRoot, 'reply.md'), replyBytes)
+  const tools = new ImToolService({ resolveContext: () => ({ im: cw.runtime }) })
+  await tools.send(
+    'main',
+    'CoWorker',
+    {
+      participant_id: `peer:${dsh.identity().nodeId}:default`,
+      message: '请查收回复文件',
+      attachments: [{ path: 'reply.md', media_type: 'text/markdown' }],
+    },
+    { workspaceRoot },
+  )
+  await vi.waitFor(
+    () =>
+      expect(
+        dsh
+          .listMessages(cwPeer.nodeId, 'main')
+          .some((row) => row.direction === 'inbound' && row.attachments?.length === 1),
+      ).toBe(true),
+    { timeout: 5000 },
+  )
+  const listed = dsh.listMessages(cwPeer.nodeId, 'main')
+  expect(JSON.stringify(listed)).not.toContain('file_key')
+  expect(JSON.stringify(listed)).not.toContain('blob_token')
+  const inbound = listed.find((row) => row.direction === 'inbound')!
+  const ref = inbound.attachments![0]!
+  expect(ref).toMatchObject({ filename: 'reply.md', size: replyBytes.length })
+  const opened = await dsh.openDmAttachment(cwPeer.nodeId, 'main', inbound.id, ref.attachmentId)
+  expect(Buffer.from(opened.bytes)).toEqual(replyBytes)
+  expect(dsh.dmAttachmentProgress(cwPeer.nodeId, 'main', inbound.id, ref.attachmentId)).toEqual({
+    cachedBytes: replyBytes.length,
+    size: replyBytes.length,
+  })
+
+  // Deleting the DM immediately revokes download access.
+  dsh.deleteDm(cwPeer.nodeId, 'main')
+  await expect(
+    dsh.openDmAttachment(cwPeer.nodeId, 'main', inbound.id, ref.attachmentId),
+  ).rejects.toThrow('attachment_not_found')
+})
+
+it('migrates legacy human_dm tables without attachments_json and uploads attachments on outbox retry', async () => {
+  const dir = await tempDir()
+  const dbPath = join(dir, 'human.sqlite')
+  const legacyDb = new DatabaseSync(dbPath)
+  legacyDb.exec(`
+    CREATE TABLE human_dm (
+      sequence INTEGER PRIMARY KEY,
+      id TEXT NOT NULL,
+      peer_node_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      text TEXT NOT NULL,
+      timestamp TEXT NOT NULL,
+      status TEXT NOT NULL,
+      event_id TEXT,
+      frame TEXT,
+      expires_at INTEGER,
+      next_attempt INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (peer_node_id, actor_id, direction, id),
+      UNIQUE (peer_node_id, event_id)
+    );
+  `)
+  legacyDb.close()
+
+  const dsh = await human(dir)
+  const partner = await human(await tempDir())
+  const partnerPeer = await dsh.addPairing(partner.identity().pairingCode)
+
+  // Partner hasn't paired yet -> DM queues on DSH.
+  const payloadBytes = Buffer.from('queued-dm-file-bytes', 'utf8')
+  const staged = await dsh.prepareDmAttachment(
+    partnerPeer.nodeId,
+    'queued.txt',
+    'text/plain',
+    payloadBytes,
+  )
+  const queued = await dsh.sendDm(partnerPeer.nodeId, 'default', '离线后重试附件', [
+    staged.attachment_id,
+  ])
+  expect(queued.status).toBe('queued')
+
+  // Partner pairs; outbox retry delivers the DM and pushes encrypted chunks so partner can open it.
+  await partner.addPairing(dsh.identity().pairingCode)
+  await dsh.outboxFlush(partnerPeer.nodeId)
+  await vi.waitFor(
+    () =>
+      expect(partner.listMessages(dsh.identity().nodeId, 'default')).toMatchObject([
+        { text: '离线后重试附件', attachments: [{ filename: 'queued.txt' }] },
+      ]),
+    { timeout: 5000 },
+  )
+  const received = partner.listMessages(dsh.identity().nodeId, 'default')[0]!
+  const opened = await partner.openDmAttachment(
+    dsh.identity().nodeId,
+    'default',
+    received.id,
+    received.attachments![0]!.attachmentId,
+  )
+  expect(Buffer.from(opened.bytes)).toEqual(payloadBytes)
 })

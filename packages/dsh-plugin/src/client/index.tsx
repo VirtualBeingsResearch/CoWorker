@@ -32,7 +32,12 @@ import { extensionLocale } from './extensionLocale.js'
 import { createSurfaceLifecycle } from './lifecycle.js'
 import { hostedRoomsLocale } from './hostedRoomsLocale.js'
 import { peersLocale } from './peersLocale.js'
-import { RoomAttachments, uploadRoomAttachment } from './attachments.js'
+import {
+  DmAttachments,
+  RoomAttachments,
+  uploadDmAttachment,
+  uploadRoomAttachment,
+} from './attachments.js'
 
 const NS = 'coworker.im'
 const PANEL = 'coworker-im'
@@ -258,6 +263,7 @@ function ImPage({
     PeerRoutes,
     RelayPanel,
     renderRoomAttachments: (props) => <RoomAttachments {...props} t={t} />,
+    renderDmAttachments: (props) => <DmAttachments {...props} t={t} />,
     renderConversationSource: (props) => <ConversationSource api={api} {...props} />,
   }
   return (
@@ -270,6 +276,7 @@ function ImPage({
       storage={browserStorage()}
       newRoomId={() => crypto.randomUUID()}
       uploadRoomAttachment={uploadRoomAttachment}
+      uploadDmAttachment={uploadDmAttachment}
       components={components}
     />
   )

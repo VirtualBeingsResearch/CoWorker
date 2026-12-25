@@ -36,6 +36,37 @@ export function RoomAttachments({
   )
 }
 
+export function DmAttachments({
+  peerNodeId,
+  actorId,
+  messageId,
+  attachments,
+  t,
+  downloadPath,
+}: {
+  peerNodeId: string
+  actorId: string
+  messageId: string
+  attachments: readonly AttachmentRef[]
+  t: Translate
+  downloadPath: string
+}) {
+  return (
+    <AttachmentStrip className={roomClass('cwim-files')}>
+      {attachments.map((attachment) => {
+        const query = new URLSearchParams({
+          peerNodeId,
+          actorId,
+          messageId,
+          attachmentId: attachment.attachmentId,
+        })
+        const url = `${downloadPath}?${query}`
+        return <AttachmentDownload key={url} attachment={attachment} url={url} t={t} />
+      })}
+    </AttachmentStrip>
+  )
+}
+
 function AttachmentDownload({
   attachment,
   url,

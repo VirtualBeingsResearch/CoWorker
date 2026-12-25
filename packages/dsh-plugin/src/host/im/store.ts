@@ -1,6 +1,15 @@
 import { DatabaseSync } from 'node:sqlite'
+import { isImAttachmentManifest, type ImAttachmentManifest } from '@virtualbeings/im-proto/node'
 import type { ImNodeIdentityPublic } from '@virtualbeings/im-proto/wire'
+import { MAX_DM_FILE_BYTES } from '../../wire.js'
 import type { HumanImMessage } from './runtime.js'
+
+export interface DmAttachmentRef {
+  attachmentId: string
+  filename: string
+  size: number
+  mime: string
+}
 
 export interface StoredPeer {
   identity: ImNodeIdentityPublic
@@ -61,6 +70,39 @@ function roomDmScopeArgs({ roomId, hostNodeId, peerNodeId, actorId }: RoomDmScop
   return [roomId, hostNodeId, peerNodeId, actorId] as const
 }
 
+function parseDmManifests(raw: unknown): ImAttachmentManifest[] {
+  if (typeof raw !== 'string' || !raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is ImAttachmentManifest =>
+      isImAttachmentManifest(item, MAX_DM_FILE_BYTES),
+    )
+  } catch {
+    return []
+  }
+}
+
+export function publicDmAttachments(
+  manifests: readonly ImAttachmentManifest[],
+): DmAttachmentRef[] | undefined {
+  if (!manifests.length) return undefined
+  return manifests.map((manifest) => ({
+    attachmentId: manifest.attachment_id,
+    filename: manifest.filename,
+    size: manifest.size,
+    mime: manifest.media_type,
+  }))
+}
+
+type StoredDmRow = Omit<HumanImMessage, 'attachments'> & { attachments_json?: string | null }
+
+function projectDmRow(row: StoredDmRow): HumanImMessage {
+  const { attachments_json, ...rest } = row
+  const attachments = publicDmAttachments(parseDmManifests(attachments_json))
+  return attachments ? { ...rest, attachments } : rest
+}
+
 /** Queued messages and their encrypted frames share a row for crash-safe writes. */
 export class HumanImStore {
   private readonly db: DatabaseSync
@@ -89,6 +131,7 @@ export class HumanImStore {
           text TEXT NOT NULL,
           timestamp TEXT NOT NULL,
           status TEXT NOT NULL,
+          attachments_json TEXT,
           event_id TEXT,
           frame TEXT,
           expires_at INTEGER,
@@ -119,6 +162,10 @@ export class HumanImStore {
         CREATE INDEX IF NOT EXISTS human_room_dm_history
           ON human_room_dm (${ROOM_DM_SCOPE_COLUMNS}, timestamp DESC, sequence DESC);
       `)
+      const dmColumns = db.prepare('PRAGMA table_info(human_dm)').all() as Array<{ name?: string }>
+      if (!dmColumns.some((column) => column.name === 'attachments_json')) {
+        db.exec('ALTER TABLE human_dm ADD COLUMN attachments_json TEXT')
+      }
     } catch (error) {
       db.close()
       throw error
@@ -302,11 +349,63 @@ export class HumanImStore {
     const rows = this.db
       .prepare(
         `SELECT id, peer_node_id AS peerNodeId, actor_id AS actorId, direction, text,
-        timestamp, status FROM human_dm WHERE peer_node_id = ? AND actor_id = ?
+        timestamp, status, attachments_json FROM human_dm WHERE peer_node_id = ? AND actor_id = ?
         ORDER BY timestamp DESC, sequence DESC LIMIT ?`,
       )
-      .all(peerNodeId, actorId, limit)
-    return (rows as unknown as HumanImMessage[]).reverse()
+      .all(peerNodeId, actorId, limit) as unknown as StoredDmRow[]
+    return rows.map(projectDmRow).reverse()
+  }
+
+  /** Locate one persisted DM attachment manifest without exposing it to the renderer. */
+  findDmAttachment(
+    peerNodeId: string,
+    actorId: string,
+    messageId: string,
+    attachmentId: string,
+  ): ImAttachmentManifest | undefined {
+    const rows = this.db
+      .prepare(
+        `SELECT attachments_json FROM human_dm
+        WHERE peer_node_id = ? AND actor_id = ? AND id = ? AND attachments_json IS NOT NULL`,
+      )
+      .all(peerNodeId, actorId, messageId) as Array<{ attachments_json?: string | null }>
+    for (const row of rows) {
+      const found = parseDmManifests(row.attachments_json).find(
+        (manifest) => manifest.attachment_id === attachmentId,
+      )
+      if (found) return found
+    }
+    return undefined
+  }
+
+  /** Return persisted DM manifests for an outbound sequence so chunks upload upon delivery. */
+  dmManifestsForSequence(sequence: number): ImAttachmentManifest[] {
+    const row = this.db
+      .prepare('SELECT attachments_json FROM human_dm WHERE sequence = ?')
+      .get(sequence) as { attachments_json?: string | null } | undefined
+    return parseDmManifests(row?.attachments_json)
+  }
+
+  /** Authorize a peer's `peer.blob.request` for a persisted 1v1 DM attachment. */
+  hasAuthorizedDmBlob(attachmentId: string, blobToken: string, requesterNodeId: string): boolean {
+    const peer = this.peer(requesterNodeId)
+    if (!peer || peer.enabled === false) return false
+    const rows = this.db
+      .prepare(
+        `SELECT attachments_json FROM human_dm
+        WHERE peer_node_id = ? AND attachments_json IS NOT NULL`,
+      )
+      .all(requesterNodeId) as Array<{ attachments_json?: string | null }>
+    return rows.some((row) =>
+      parseDmManifests(row.attachments_json).some(
+        (manifest) =>
+          manifest.attachment_id === attachmentId &&
+          manifest.blob_token === blobToken &&
+          manifest.room_id === undefined &&
+          (manifest.source_node_id === requesterNodeId ||
+            manifest.target_node_id === requesterNodeId),
+      ),
+    )
   }
 
   /** Delete one direct conversation's local history, including any queued delivery rows. */
@@ -320,7 +419,7 @@ export class HumanImStore {
   chatPreviews(): { latest: HumanImMessage[]; inbound: HumanImMessage[] } {
     const latest = this.db.prepare(`
       SELECT id, peer_node_id AS peerNodeId, actor_id AS actorId, direction, substr(text, 1, 240) AS text,
-        timestamp, status FROM human_dm
+        timestamp, status, attachments_json FROM human_dm
       WHERE peer_node_id = ? AND actor_id = ?
       ORDER BY timestamp DESC, sequence DESC LIMIT 1
     `)
@@ -338,7 +437,7 @@ export class HumanImStore {
     for (const peer of this.peers()) {
       for (const actor of peer.actors) {
         const row = latest.get(peer.identity.node_id, actor)
-        if (row) latestRows.push(row as unknown as HumanImMessage)
+        if (row) latestRows.push(projectDmRow(row as unknown as StoredDmRow))
         const received = inbound.get(peer.identity.node_id, actor, DM_HISTORY_LIMIT)
         if (received) inboundRows.push(received as unknown as HumanImMessage)
       }
@@ -419,11 +518,17 @@ export class HumanImStore {
     return inserted.changes > 0
   }
 
-  receive(message: HumanImMessage, eventId: string): boolean {
+  receive(
+    message: HumanImMessage,
+    eventId: string,
+    manifests: readonly ImAttachmentManifest[] = [],
+  ): boolean {
+    const attachmentsJson = manifests.length ? JSON.stringify(manifests) : null
     const inserted = this.db
       .prepare(
-        `INSERT INTO human_dm (id, peer_node_id, actor_id, direction, text, timestamp, status, event_id)
-        VALUES (?, ?, ?, 'inbound', ?, ?, 'received', ?) ON CONFLICT DO NOTHING`,
+        `INSERT INTO human_dm (id, peer_node_id, actor_id, direction, text, timestamp, status,
+        attachments_json, event_id)
+        VALUES (?, ?, ?, 'inbound', ?, ?, 'received', ?, ?) ON CONFLICT DO NOTHING`,
       )
       .run(
         message.id,
@@ -431,6 +536,7 @@ export class HumanImStore {
         message.actorId,
         message.text,
         message.timestamp,
+        attachmentsJson,
         eventId,
       )
     return inserted.changes > 0
@@ -441,12 +547,14 @@ export class HumanImStore {
     frame: string,
     now: number,
     expiresAt: number,
+    manifests: readonly ImAttachmentManifest[] = [],
   ): PendingMessage | undefined {
+    const attachmentsJson = manifests.length ? JSON.stringify(manifests) : null
     const queued = this.db
       .prepare(
         `INSERT INTO human_dm (id, peer_node_id, actor_id, direction, text, timestamp, status,
-        frame, next_attempt, expires_at)
-        SELECT ?, ?, ?, 'outbound', ?, ?, 'queued', ?, ?, ?
+        attachments_json, frame, next_attempt, expires_at)
+        SELECT ?, ?, ?, 'outbound', ?, ?, 'queued', ?, ?, ?, ?
         WHERE (SELECT count(*) FROM human_dm WHERE status = 'queued') < ?`,
       )
       .run(
@@ -455,6 +563,7 @@ export class HumanImStore {
         message.actorId,
         message.text,
         message.timestamp,
+        attachmentsJson,
         frame,
         now,
         expiresAt,

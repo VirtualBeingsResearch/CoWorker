@@ -4,21 +4,39 @@
  * Loading and sending belong to the host; this view owns only the polling
  * lifecycle, draft limits and the shape of what it shows.
  */
-import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { roomClass } from './classes.js'
 import { Button } from '../../primitives/index.js'
-import { NoticeBanner } from '../../patterns/index.js'
+import {
+  AttachmentPicker,
+  NoticeBanner,
+  PendingAttachments,
+  createPendingAttachments,
+  hasOversizeAttachments,
+  type PendingAttachment,
+} from '../../patterns/index.js'
 import { ChatComposer } from '../../patterns/Chat.js'
 import { composerDocumentToText, type ComposerDocument } from '../../patterns/composerDocument.js'
+import { ArrowUp, Plus } from '../../icons/index.js'
 import type { Translate } from '../../i18n.js'
 import { dmKey, type PeerDeliveryErrorCode } from '../model.js'
 import { ROOM_DM_MAX_BYTES, roomDmKey, type RoomDmScope } from './roomDm.js'
 import { Timeline } from './timeline.js'
-import type { HumanImMessage } from './types.js'
+import type { AttachmentRef, HumanImMessage } from './types.js'
 
 const POLL_MS = 5_000
 const MAX_MESSAGE_BYTES = 8 * 1024
 const MAX_MESSAGE_LENGTH = 8_000
+const MAX_DM_ATTACHMENTS = 8
+const DEFAULT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 const encoder = new TextEncoder()
 
 function useOwnedSignal(): RefObject<AbortController | null> {
@@ -90,11 +108,15 @@ export function DirectConversation({
   nodeId,
   actor,
   authorName = actor,
+  recipientName = authorName,
   privateScope,
   peerDisabled = false,
   onEnablePeer,
   peerHealthError,
   onOpenNodeSettings,
+  maxAttachmentBytes = DEFAULT_MAX_ATTACHMENT_BYTES,
+  uploadAttachment,
+  renderAttachments,
   draft,
   setDraft,
   sending,
@@ -112,6 +134,8 @@ export function DirectConversation({
   nodeId: string
   actor: string
   authorName?: string
+  /** Display name shown in the composer placeholder; defaults to authorName. */
+  recipientName?: string
   privateScope?: RoomDmScope
   /** The paired peer is disabled: the history stays readable and sending is paused. */
   peerDisabled?: boolean
@@ -121,11 +145,21 @@ export function DirectConversation({
   peerHealthError?: PeerDeliveryErrorCode
   /** Opens node settings so the user can inspect pairing, connectivity, or relay status. */
   onOpenNodeSettings?: () => void
+  /** Maximum bytes allowed per direct-message attachment. */
+  maxAttachmentBytes?: number
+  /** Uploads one file for a 1v1 direct message; omitted on hosts without DM attachment support. */
+  uploadAttachment?: (props: {
+    peerNodeId: string
+    file: File
+    signal: AbortSignal
+  }) => Promise<{ attachmentId: string }>
+  /** Renders downloadable attachment rows for one direct message. */
+  renderAttachments?: (props: { messageId: string; attachments: AttachmentRef[] }) => ReactNode
   draft: ComposerDocument
   setDraft: (value: ComposerDocument) => void
   sending: boolean
   sendError: string | undefined
-  send: (text: string) => Promise<HumanImMessage | undefined>
+  send: (text: string, attachmentIds?: readonly string[]) => Promise<HumanImMessage | undefined>
   t: Translate
   locale: string
   refresh: number
@@ -139,22 +173,71 @@ export function DirectConversation({
   const inputHint = useId()
   const [enabling, setEnabling] = useState(false)
   const [enableFailed, setEnableFailed] = useState(false)
+  const [files, setFiles] = useState<PendingAttachment[]>([])
+  const [uploading, setUploading] = useState(false)
+  const [attachmentError, setAttachmentError] = useState(false)
+  const prepared = useRef(new Map<File, string>())
   const historyKey = privateScope ? roomDmKey(privateScope) : dmKey(nodeId, actor)
   const draftText = composerDocumentToText(draft)
   const tooLong = privateScope
     ? encoder.encode(draftText).length > ROOM_DM_MAX_BYTES
     : draftText.length > MAX_MESSAGE_LENGTH || encoder.encode(draftText).length > MAX_MESSAGE_BYTES
-  const { data, setData, error, busy } = useConversationRead(load, refresh, sending, errorOf)
+  const mayAttach =
+    !privateScope && !peerDisabled && Boolean(uploadAttachment && maxAttachmentBytes > 0)
+  const oversize = hasOversizeAttachments(files, maxAttachmentBytes)
+  const busy = sending || uploading
+  const { data, setData, error, busy: loading } = useConversationRead(load, refresh, busy, errorOf)
   useEffect(() => {
     if (data) onReceived(data, historyKey)
   }, [data, onReceived, historyKey])
 
+  const addFiles = (added: readonly PendingAttachment[]) => {
+    if (!added.length) return
+    setAttachmentError(false)
+    setFiles((current) => [...current, ...added].slice(0, MAX_DM_ATTACHMENTS))
+  }
+  const addRawFiles = (raw: readonly File[]) => {
+    if (!mayAttach || raw.length === 0) return
+    addFiles(createPendingAttachments(raw))
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const signal = scope.current?.signal
-    if (!signal || sending || peerDisabled || tooLong || !draftText.trim()) return
-    const sent = await send(draftText)
+    if (
+      !signal ||
+      busy ||
+      peerDisabled ||
+      tooLong ||
+      oversize ||
+      (!draftText.trim() && !files.length)
+    )
+      return
+    const attachmentIds: string[] = []
+    if (!privateScope && files.length > 0 && uploadAttachment) {
+      setUploading(true)
+      setAttachmentError(false)
+      try {
+        for (const { file } of files) {
+          let id = prepared.current.get(file)
+          if (!id) {
+            id = (await uploadAttachment({ peerNodeId: nodeId, file, signal })).attachmentId
+            prepared.current.set(file, id)
+          }
+          attachmentIds.push(id)
+        }
+      } catch {
+        if (!signal.aborted) setAttachmentError(true)
+        return
+      } finally {
+        if (!signal.aborted) setUploading(false)
+      }
+    }
+    const sent = await send(draftText, attachmentIds.length ? attachmentIds : undefined)
     if (sent && !signal.aborted) {
+      setFiles([])
+      prepared.current.clear()
+      setAttachmentError(false)
       setData((rows) => [
         ...(rows ?? []).filter((row) => row.direction !== sent.direction || row.id !== sent.id),
         sent,
@@ -208,8 +291,9 @@ export function DirectConversation({
       )}
       <Timeline
         messages={data ?? []}
-        busy={busy}
+        busy={loading}
         failed={Boolean(error)}
+        renderAttachments={privateScope ? undefined : renderAttachments}
         {...{ actor: authorName, t, locale, readVisible, onRead }}
       />
       {peerDisabled && (
@@ -256,29 +340,86 @@ export function DirectConversation({
         </NoticeBanner>
       )}
       <ChatComposer
-        className={roomClass('cwim-compose cwim-dm-compose')}
-        surfaceClassName={roomClass('cwim-composer-surface')}
-        actionsClassName={roomClass('cwim-composer-actions')}
+        className={roomClass('cwr-chat-compose cwim-dm-compose')}
+        surfaceClassName={roomClass('cwim-composer-surface cwr-chat-entry')}
+        actionsClassName={roomClass('cwim-composer-actions cwr-row cwr-chat-tools')}
         onSubmit={(event) => void submit(event)}
+        header={
+          files.length > 0 ? (
+            <PendingAttachments
+              entries={files}
+              onRemove={(entry) => {
+                setFiles((current) => current.filter((candidate) => candidate.key !== entry.key))
+                prepared.current.delete(entry.file)
+                setAttachmentError(false)
+              }}
+              removeLabel={(file) => t('rooms.chat.removeAttachment', { file: file.name })}
+              disabled={busy}
+              maxBytes={maxAttachmentBytes}
+              sizeError={t('rooms.err.attachmentSize')}
+            />
+          ) : undefined
+        }
+        drop={
+          mayAttach
+            ? {
+                disabled: busy,
+                label: t('rooms.chat.dropToAttach'),
+                onDropFiles: addRawFiles,
+              }
+            : undefined
+        }
         editor={{
           value: draft,
           maxLength: MAX_MESSAGE_LENGTH + 1,
-          readOnly: sending || peerDisabled,
+          readOnly: busy || peerDisabled,
+          onPasteFiles: mayAttach ? addRawFiles : undefined,
           submitShortcut: 'enter',
           'aria-label': t('chat.message'),
-          placeholder: t('chat.message'),
+          placeholder: t('chat.composerPlaceholder', { name: recipientName }),
           'aria-invalid': tooLong || sendError === 'invalid_message',
-          'aria-describedby': inputHint,
+          'aria-describedby': privateScope ? inputHint : undefined,
           onChange: setDraft,
         }}
+        tools={
+          mayAttach ? (
+            <AttachmentPicker
+              label={
+                <>
+                  <Plus />
+                  <span className={roomClass('cwim-visually-hidden')}>
+                    {t('rooms.chat.attach')}
+                  </span>
+                </>
+              }
+              count={files.length}
+              disabled={busy || files.length >= MAX_DM_ATTACHMENTS}
+              onAdd={addFiles}
+            />
+          ) : undefined
+        }
         send={{
-          disabled: sending || peerDisabled || !draftText.trim() || tooLong,
-          children: t(sending ? 'chat.sending' : 'chat.send'),
+          className: roomClass('cwr-chat-send'),
+          disabled:
+            busy || peerDisabled || tooLong || oversize || (!draftText.trim() && !files.length),
+          children: !busy ? (
+            <>
+              <ArrowUp />
+              <span className={roomClass('cwim-visually-hidden')}>{t('chat.send')}</span>
+            </>
+          ) : (
+            t('chat.sending')
+          ),
         }}
       >
         {tooLong && (
           <p className={roomClass('cwim-error')} role="alert">
             {t(privateScope ? 'rooms.dm.tooLong' : 'chat.tooLong')}
+          </p>
+        )}
+        {attachmentError && (
+          <p className={roomClass('cwim-error')} role="alert">
+            {t('rooms.err.attach')}
           </p>
         )}
         {sendError && (
@@ -290,9 +431,11 @@ export function DirectConversation({
                 : t('chat.sendFailed', { reason: t(`error.${sendError}`) })}
           </p>
         )}
-        <p id={inputHint} className={roomClass('cwim-muted cwim-composer-hint')}>
-          {t(privateScope ? 'rooms.dm.help' : 'chat.deliveryHelp')}
-        </p>
+        {privateScope && (
+          <p id={inputHint} className={roomClass('cwim-muted cwim-composer-hint')}>
+            {t('rooms.dm.help')}
+          </p>
+        )}
       </ChatComposer>
     </>
   )

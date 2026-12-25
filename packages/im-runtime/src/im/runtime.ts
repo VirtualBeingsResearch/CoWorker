@@ -14,7 +14,7 @@ import {
   type PeerRelayFrame as NodePeerRelayFrame,
   type SpaceLifecycleHooks,
 } from '@virtualbeings/im-proto/node'
-import { ImAttachmentService } from '@virtualbeings/im-proto/node'
+import { ImAttachmentService, isImAttachmentManifest } from '@virtualbeings/im-proto/node'
 import {
   RoomDmService,
   RoomError,
@@ -577,6 +577,21 @@ class Runtime implements ImRuntime {
         ))
       )
         throw new Error('IM_ROOM_DM_DENIED')
+      if (p.attachments !== undefined) {
+        if (!Array.isArray(p.attachments) || p.attachments.length > 8)
+          throw new ImTransportError('invalid DM attachments', 422, 'IM_ATTACHMENT_INVALID')
+        for (const item of p.attachments) {
+          if (
+            !isImAttachmentManifest(item) ||
+            item.source_node_id !== envelope.from_node_id ||
+            item.target_node_id !== this.identity.node_id ||
+            (p.room_id ? item.room_id !== p.room_id : item.room_id !== undefined)
+          ) {
+            throw new ImTransportError('invalid DM attachment', 422, 'IM_ATTACHMENT_INVALID')
+          }
+          this.attachments.registerManifest(item)
+        }
+      }
     }
     if (envelope.type === 'peer.blob.chunk' || envelope.type === 'peer.blob.request')
       await this.attachments.receive(envelope.from_node_id, envelope.type, envelope.payload)

@@ -46,6 +46,7 @@
     "chat.refreshFailed": "无法刷新最近消息。{reason}",
     "chat.fromYou": "你",
     "chat.message": "消息",
+    "chat.composerPlaceholder": "发送到 {name}…（支持 Markdown）",
     "chat.copyMessage": "复制消息",
     "chat.copyCode": "复制代码",
     "chat.copied": "已复制",

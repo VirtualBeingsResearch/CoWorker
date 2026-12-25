@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { tr } from '@coworker/i18n'
 import type { ImRuntime } from './runtime.js'
 import {
@@ -7,17 +9,40 @@ import {
   type ImAddress,
   type PeerEnvelope,
 } from '@virtualbeings/im-proto/wire'
-import type { NodeEvent, RoomInvite, RoomMessage, RoomView } from '@virtualbeings/im-proto/node'
+import {
+  isImAttachmentManifest,
+  type ImAttachmentManifest,
+  type NodeEvent,
+  type RoomInvite,
+  type RoomMessage,
+  type RoomView,
+} from '@virtualbeings/im-proto/node'
+import type { IncomingAttachment } from '../context/incomingContent.js'
 import { shortLocalTime } from '../runtime/localTime.js'
 import type { AttentionMode } from '../attention/types.js'
 import type { AttentionChannelAccess, AttentionRouter } from '../attention/router.js'
 import type { MailboxMessage, MailboxStore } from '../attention/mailbox.js'
+
+const MAX_INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024
+const PUSH_WAIT_MS = 250
+const PUSH_POLL_MS = 25
+
+function safeReceivedFilename(raw: string): string {
+  const cleaned = [...path.basename(raw)]
+    .filter((ch) => ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) !== 127)
+    .filter((ch) => !'<>:"|?*'.includes(ch) && ch !== '/' && ch !== '\\')
+    .join('')
+    .trim()
+  return cleaned.slice(0, 120) || 'attachment'
+}
 
 export interface ImAttentionBridgeOptions {
   runtime: ImRuntime
   router: AttentionRouter
   mailbox: MailboxStore
   now?: () => Date
+  /** Optional directory where decrypted IM DM attachments are materialized for the agent. */
+  receivedAttachmentsDir?: string
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -116,8 +141,10 @@ export class ImAttentionBridge {
   private readonly router: AttentionRouter
   private readonly mailbox: MailboxStore
   private readonly now: () => Date
+  private readonly receivedAttachmentsDir?: string
   private readonly noticeLines = new Map<string, string[]>()
   private readonly autoHopCounts = new Map<string, number>()
+  private readonly pendingDeliveries = new Set<Promise<void>>()
   private readonly unsubscribe: Array<() => void> = []
   private readonly unbind: () => void
   private closed = false
@@ -127,6 +154,11 @@ export class ImAttentionBridge {
     this.router = options.router
     this.mailbox = options.mailbox
     this.now = options.now ?? (() => new Date())
+    this.receivedAttachmentsDir =
+      options.receivedAttachmentsDir ??
+      (options.runtime.attachments?.rootDir
+        ? path.join(options.runtime.attachments.rootDir, '..', 'received')
+        : undefined)
     this.unbind = this.router.bindIm(
       this.getChannelAccess,
       (owner) => this.trayLines(owner),
@@ -279,40 +311,118 @@ export class ImAttentionBridge {
       ? scopedDmId('event', channel, envelope.from_node_id, payload.from_actor, envelope.event_id)
       : envelope.event_id
     if (exact && this.mailbox.getMessageByEventId(eventId)) return
-    const message = this.mailbox.appendMessage({
-      channel_key: channel,
-      channel_label: label,
-      speaker_kind: 'peer',
-      // The router uses speaker_id as the inbound reply address.
-      speaker_id: exact
-        ? channel
-        : (directSpeakerId ?? `${envelope.from_node_id}:${payload.from_actor}`),
-      speaker_name: payload.from_name || payload.from_actor,
-      content: payload.content,
-      attachments: payload.attachments ?? [],
-      recipient_owner_ids: [owner],
-      message_id: exact
-        ? scopedDmId('msg', channel, envelope.from_node_id, payload.from_actor, payload.dm_id)
-        : payload.dm_id,
-      event_id: eventId,
-      created_at: createdAt,
-      extra: {
-        ...(payload.extra ?? {}),
-        im: true,
-        ...(direct ? {} : { room_dm: true, room_id: payload.room_id }),
-        ...(exact
-          ? { sender_node_id: envelope.from_node_id, sender_actor: payload.from_actor }
-          : {}),
-      },
-    })
-    if (message.event_id !== eventId) return
-    await this.router.routeInbound(owner, message, {
-      is_mention: true,
-      is_direct: true,
-      attention_mode: this.roomAttentionMode(owner, channel),
-      source: 'im',
-      ...(payload.room_id ? { room_id: payload.room_id, reply_participant_id: channel } : {}),
-    })
+    const rawAttachments = Array.isArray(payload.attachments) ? payload.attachments : []
+    const manifests = rawAttachments.filter((item): item is ImAttachmentManifest =>
+      isImAttachmentManifest(item),
+    )
+    const deliver = async () => {
+      if (this.closed) return
+      const { attachments, unavailable } = await this.materializeDmAttachments(manifests)
+      if (this.closed) return
+      const fallbackText = unavailable
+        .map((filename) => tr('im.dm_attachment_unavailable', { filename }))
+        .join('\n')
+      const content =
+        payload.content && fallbackText
+          ? `${payload.content}\n${fallbackText}`
+          : payload.content || fallbackText
+      if (!content.trim() && attachments.length === 0) return
+      const message = this.mailbox.appendMessage({
+        channel_key: channel,
+        channel_label: label,
+        speaker_kind: 'peer',
+        // The router uses speaker_id as the inbound reply address.
+        speaker_id: exact
+          ? channel
+          : (directSpeakerId ?? `${envelope.from_node_id}:${payload.from_actor}`),
+        speaker_name: payload.from_name || payload.from_actor,
+        content,
+        attachments,
+        recipient_owner_ids: [owner],
+        message_id: exact
+          ? scopedDmId('msg', channel, envelope.from_node_id, payload.from_actor, payload.dm_id)
+          : payload.dm_id,
+        event_id: eventId,
+        created_at: createdAt,
+        extra: {
+          ...(payload.extra ?? {}),
+          im: true,
+          ...(direct ? {} : { room_dm: true, room_id: payload.room_id }),
+          ...(exact
+            ? { sender_node_id: envelope.from_node_id, sender_actor: payload.from_actor }
+            : {}),
+        },
+      })
+      if (message.event_id !== eventId) return
+      await this.router.routeInbound(owner, message, {
+        is_mention: true,
+        is_direct: true,
+        attention_mode: this.roomAttentionMode(owner, channel),
+        source: 'im',
+        ...(payload.room_id ? { room_id: payload.room_id, reply_participant_id: channel } : {}),
+      })
+    }
+    // Detach only when attachments need chunk reception/decryption so the HTTP 202
+    // ACK for `peer.dm` returns immediately and lets the sender push `peer.blob.chunk`.
+    if (manifests.length > 0 && this.runtime.attachments && this.receivedAttachmentsDir) {
+      const job = deliver()
+        .catch(() => undefined)
+        .finally(() => {
+          this.pendingDeliveries.delete(job)
+        })
+      this.pendingDeliveries.add(job)
+      return
+    }
+    await deliver()
+  }
+
+  private async materializeDmAttachments(
+    manifests: readonly ImAttachmentManifest[],
+  ): Promise<{ attachments: IncomingAttachment[]; unavailable: string[] }> {
+    const service = this.runtime.attachments
+    const dir = this.receivedAttachmentsDir
+    if (!manifests.length) return { attachments: [], unavailable: [] }
+    if (!service || !dir) {
+      return { attachments: [], unavailable: manifests.map((item) => item.filename) }
+    }
+    mkdirSync(dir, { recursive: true })
+    const attachments: IncomingAttachment[] = []
+    const unavailable: string[] = []
+    for (const manifest of manifests) {
+      if (this.closed) break
+      const destPath = path.join(
+        dir,
+        `${manifest.attachment_id}_${safeReceivedFilename(manifest.filename)}`,
+      )
+      try {
+        if (!existsSync(destPath)) {
+          // Give the sender a short window to push chunks after receiving 202 before pulling.
+          const deadline = Date.now() + PUSH_WAIT_MS
+          while (
+            !this.closed &&
+            service.cachedBytes(manifest) < manifest.size &&
+            Date.now() < deadline
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, PUSH_POLL_MS))
+          }
+          if (this.closed) break
+          await service.readToFile(manifest, destPath)
+        }
+        const inlineable =
+          manifest.size <= MAX_INLINE_ATTACHMENT_BYTES &&
+          (manifest.media_type.startsWith('image/') || manifest.media_type === 'application/pdf')
+        const data = inlineable ? readFileSync(destPath).toString('base64') : null
+        attachments.push({
+          filename: manifest.filename,
+          media_type: manifest.media_type,
+          saved_path: destPath,
+          data,
+        })
+      } catch {
+        unavailable.push(manifest.filename)
+      }
+    }
+    return { attachments, unavailable }
   }
 
   private async onEvent(event: NodeEvent): Promise<void> {
@@ -544,18 +654,20 @@ export class ImAttentionBridge {
         : (speaker.split(':', 1)[0] ?? '')
       const name = message.speaker_name.trim()
       const time = shortLocalTime(message.created_at)
+      const content =
+        message.content || (message.attachments.length > 0 ? tr('im.dm_attachment_only') : '')
       if (!nodeId || !name || name === nodeId) {
         return tr('im.dm_inbound_plain', {
           time,
           speaker: name || nodeId,
-          content: message.content,
+          content,
         })
       }
       return tr('im.dm_inbound', {
         time,
         speaker: name,
         node_id: nodeId,
-        content: message.content,
+        content,
       })
     }
     return undefined

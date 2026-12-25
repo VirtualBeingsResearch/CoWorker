@@ -902,4 +902,27 @@ describe('local conversation preferences', () => {
         .size,
     ).toBe(0)
   })
+
+  it('uses the localized attachment preview for attachment-only direct messages', () => {
+    const preview: HumanImMessage = {
+      id: 'att-only-dm',
+      peerNodeId: peer.nodeId,
+      actorId: 'Lin',
+      direction: 'inbound',
+      text: '',
+      timestamp: '2026-01-02T00:00:00.000Z',
+      status: 'received',
+      attachments: [
+        { attachmentId: 'att_1', filename: 'notes.pdf', size: 1024, mime: 'application/pdf' },
+      ],
+    }
+    const enRow = rows([], { previews: [preview], locale: 0 }).find(
+      (entry) => entry.key === dmKey(peer.nodeId, 'Lin'),
+    )
+    const zhRow = rows([], { previews: [preview], locale: 1 }).find(
+      (entry) => entry.key === dmKey(peer.nodeId, 'Lin'),
+    )
+    expect(enRow?.preview).toBe(conversationLocale(0)['conversations.attachment'])
+    expect(zhRow?.preview).toBe(conversationLocale(1)['conversations.attachment'])
+  })
 })
