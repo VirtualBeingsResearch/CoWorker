@@ -67,6 +67,7 @@ import {
   type WebSearchProviderConfig,
 } from '@coworker/core'
 import type { CoworkerPluginHost } from '@coworker/plugin-host'
+import { WEIXIN_MANAGER_SERVICE } from '../../plugins/weixinPlugin.js'
 import {
   AdminConfigError,
   buildEffectiveConfig,
@@ -226,8 +227,10 @@ export function createAdminContext(options: AdminRouterOptions) {
     progressCoordinator: progressCoordinator ?? channels?.progress ?? undefined,
     telegramManager,
     wecomManager,
-    onWeixinEnabledChange: (enabled) => weixinManager?.reconfigure(enabled),
-    onWeixinConfigChange: (next) => weixinManager?.reconfigure(next),
+    onWeixinEnabledChange: (enabled) =>
+      (pluginHost?.getService(WEIXIN_MANAGER_SERVICE) ?? weixinManager)?.reconfigure(enabled),
+    onWeixinConfigChange: (next) =>
+      (pluginHost?.getService(WEIXIN_MANAGER_SERVICE) ?? weixinManager)?.reconfigure(next),
     onWebSearchChange: options.onWebSearchChange,
     onBubbleThinkingChange: options.onBubbleThinkingChange,
     onPluginConfigChange: (pluginId, next) => pluginHost?.updatePluginConfig(pluginId, next),

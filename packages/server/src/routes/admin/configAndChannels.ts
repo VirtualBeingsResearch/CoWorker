@@ -27,11 +27,22 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
     return c.json({ channels: channels?.listStatus() ?? [] })
   })
 
+  const resolveChannelManagement = (channelName: string) => {
+    const dynamic = channels?.getManagement(channelName)
+    if (dynamic) return dynamic
+    if (
+      channelName === 'weixin' &&
+      weixinManager &&
+      !ctx.pluginHost?.has('builtin:channel-weixin')
+    ) {
+      return weixinManager
+    }
+    return undefined
+  }
+
   app.get('/channels/:channel_name/management', (c) => {
     const channelName = c.req.param('channel_name')
-    const provider =
-      channels?.getManagement(channelName) ??
-      (channelName === 'weixin' && weixinManager ? weixinManager : undefined)
+    const provider = resolveChannelManagement(channelName)
     if (provider) {
       return c.json(provider.managementSnapshot())
     }
@@ -41,9 +52,7 @@ export function registerConfigAndChannelsRoutes(app: Hono, ctx: AdminContext): v
   app.post('/channels/:channel_name/management/:command', async (c) => {
     const channelName = c.req.param('channel_name')
     const command = c.req.param('command')
-    const provider =
-      channels?.getManagement(channelName) ??
-      (channelName === 'weixin' && weixinManager ? weixinManager : undefined)
+    const provider = resolveChannelManagement(channelName)
     if (provider) {
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
       try {

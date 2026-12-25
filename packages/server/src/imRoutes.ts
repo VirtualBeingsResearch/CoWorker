@@ -1,31 +1,39 @@
 import type { Context } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { ImRuntime } from '@coworker/core'
 import { MAX_PAIRING_REQUEST_BYTES } from '@virtualbeings/im-proto/wire'
 import { tr } from '@coworker/i18n'
 
 export const MAX_IM_FRAME_BYTES = 20 * 1024 * 1024
 
-function isLoopbackSource(c: Context): boolean {
+function jsonResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+  })
+}
+
+function isLoopbackRequest(headers: Headers, remoteAddress?: string): boolean {
   if (
-    c.req.header('x-forwarded-for') ||
-    c.req.header('x-real-ip') ||
-    c.req.header('x-coworker-relay-session-id')
+    headers.get('x-forwarded-for') ||
+    headers.get('x-real-ip') ||
+    headers.get('x-coworker-relay-session-id')
   ) {
     return false
   }
+  const addr = (remoteAddress ?? '').toLowerCase()
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
+}
+
+function remoteAddressFromContext(c: Context): string | undefined {
   const bindings = c.env as
     | {
         incoming?: { socket?: { remoteAddress?: string } }
         server?: { incoming?: { socket?: { remoteAddress?: string } } }
       }
     | undefined
-  const addr = (
-    bindings?.incoming?.socket?.remoteAddress ??
-    bindings?.server?.incoming?.socket?.remoteAddress ??
-    ''
-  ).toLowerCase()
-  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
+  return (
+    bindings?.incoming?.socket?.remoteAddress ?? bindings?.server?.incoming?.socket?.remoteAddress
+  )
 }
 
 async function readBoundedBody(request: Request, limit: number): Promise<Uint8Array | null> {
@@ -60,27 +68,37 @@ async function readBoundedBody(request: Request, limit: number): Promise<Uint8Ar
   return bytes
 }
 
-export async function receiveImFrame(c: Context, im?: ImRuntime) {
+export async function receiveImFrameRequest(
+  request: Request,
+  im?: ImRuntime,
+  options: { remoteAddress?: string } = {},
+): Promise<Response> {
   if (!im) {
-    return c.json({ error: { code: 'im_unavailable', message: tr('api.im.unavailable') } }, 503)
+    return jsonResponse(
+      { error: { code: 'im_unavailable', message: tr('api.im.unavailable') } },
+      503,
+    )
   }
-  const isPairAttempt = c.req.raw.headers.has('x-im-pair-token-id')
-  if (isPairAttempt && !(await im.canAcceptPairingRequestHeader(c.req.raw.headers))) {
-    return c.json({ error: { code: 'IM_AUTH_FAILED', message: tr('api.im.invalid_request') } }, 401)
+  const isPairAttempt = request.headers.has('x-im-pair-token-id')
+  if (isPairAttempt && !(await im.canAcceptPairingRequestHeader(request.headers))) {
+    return jsonResponse(
+      { error: { code: 'IM_AUTH_FAILED', message: tr('api.im.invalid_request') } },
+      401,
+    )
   }
   const limit = isPairAttempt ? MAX_PAIRING_REQUEST_BYTES : MAX_IM_FRAME_BYTES
-  const body = await readBoundedBody(c.req.raw, limit)
+  const body = await readBoundedBody(request, limit)
   if (!body) {
-    return c.json(
+    return jsonResponse(
       { error: { code: 'payload_too_large', message: tr('api.im.payload_too_large') } },
       413,
     )
   }
   try {
-    const result = await im.receive(body, c.req.raw.headers, {
-      fromLoopback: isLoopbackSource(c),
+    const result = await im.receive(body, request.headers, {
+      fromLoopback: isLoopbackRequest(request.headers, options.remoteAddress),
     })
-    return c.json(
+    return jsonResponse(
       {
         accepted: true,
         status: result.status,
@@ -110,8 +128,14 @@ export async function receiveImFrame(c: Context, im?: ImRuntime) {
               ? tr('api.im.internal_error')
               : tr('api.im.invalid_request')
     const responseStatus = status >= 400 && status <= 599 ? status : 500
-    return c.json({ error: { code, message } }, responseStatus as ContentfulStatusCode)
+    return jsonResponse({ error: { code, message } }, responseStatus)
   }
+}
+
+export async function receiveImFrame(c: Context, im?: ImRuntime): Promise<Response> {
+  return receiveImFrameRequest(c.req.raw, im, {
+    remoteAddress: remoteAddressFromContext(c),
+  })
 }
 
 const MAX_IM_ACK_BYTES = 64 * 1024
@@ -122,9 +146,12 @@ const STREAM_ENCODER = new TextEncoder()
  * Authenticated reverse-delivery SSE stream for outbound-only (NAT) IM peers.
  * Frames remain E2EE PeerRelayFrames; delivery is only acknowledged via POST /a2a/ack.
  */
-export async function streamImFrames(c: Context, im?: ImRuntime): Promise<Response> {
+export async function streamImFramesRequest(request: Request, im?: ImRuntime): Promise<Response> {
   if (!im) {
-    return c.json({ error: { code: 'im_unavailable', message: tr('api.im.unavailable') } }, 503)
+    return jsonResponse(
+      { error: { code: 'im_unavailable', message: tr('api.im.unavailable') } },
+      503,
+    )
   }
   let nodeId: string
   try {
@@ -132,11 +159,14 @@ export async function streamImFrames(c: Context, im?: ImRuntime): Promise<Respon
       'GET',
       '/a2a/stream',
       new Uint8Array(0),
-      c.req.raw.headers,
+      request.headers,
     )
     nodeId = auth.nodeId
   } catch {
-    return c.json({ error: { code: 'IM_AUTH_FAILED', message: tr('api.im.invalid_request') } }, 401)
+    return jsonResponse(
+      { error: { code: 'IM_AUTH_FAILED', message: tr('api.im.invalid_request') } },
+      401,
+    )
   }
 
   let closed = false
@@ -169,7 +199,7 @@ export async function streamImFrames(c: Context, im?: ImRuntime): Promise<Respon
         }
       }
 
-      c.req.raw.signal.addEventListener('abort', cleanup, { once: true })
+      request.signal.addEventListener('abort', cleanup, { once: true })
       try {
         enqueue(`event: ready\ndata: ${JSON.stringify({ node_id: im.identity.node_id })}\n\n`)
         disposeStream = await im.openReverseStream(
@@ -210,30 +240,40 @@ export async function streamImFrames(c: Context, im?: ImRuntime): Promise<Respon
   })
 }
 
+export async function streamImFrames(c: Context, im?: ImRuntime): Promise<Response> {
+  return streamImFramesRequest(c.req.raw, im)
+}
+
 /** Explicit Ed25519-signed acknowledgement for frames delivered over GET /a2a/stream. */
-export async function ackImFrames(c: Context, im?: ImRuntime) {
+export async function ackImFramesRequest(request: Request, im?: ImRuntime): Promise<Response> {
   if (!im) {
-    return c.json({ error: { code: 'im_unavailable', message: tr('api.im.unavailable') } }, 503)
+    return jsonResponse(
+      { error: { code: 'im_unavailable', message: tr('api.im.unavailable') } },
+      503,
+    )
   }
-  const body = await readBoundedBody(c.req.raw, MAX_IM_ACK_BYTES)
+  const body = await readBoundedBody(request, MAX_IM_ACK_BYTES)
   if (!body) {
-    return c.json(
+    return jsonResponse(
       { error: { code: 'payload_too_large', message: tr('api.im.payload_too_large') } },
       413,
     )
   }
   let nodeId: string
   try {
-    const auth = await im.authenticateStreamRequest('POST', '/a2a/ack', body, c.req.raw.headers)
+    const auth = await im.authenticateStreamRequest('POST', '/a2a/ack', body, request.headers)
     nodeId = auth.nodeId
   } catch {
-    return c.json({ error: { code: 'IM_AUTH_FAILED', message: tr('api.im.invalid_request') } }, 401)
+    return jsonResponse(
+      { error: { code: 'IM_AUTH_FAILED', message: tr('api.im.invalid_request') } },
+      401,
+    )
   }
   let parsed: unknown
   try {
     parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
   } catch {
-    return c.json(
+    return jsonResponse(
       { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
       400,
     )
@@ -248,7 +288,7 @@ export async function ackImFrames(c: Context, im?: ImRuntime) {
       (id) => typeof id === 'string' && id.length > 0 && id.length <= 128,
     )
   ) {
-    return c.json(
+    return jsonResponse(
       { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
       400,
     )
@@ -257,5 +297,9 @@ export async function ackImFrames(c: Context, im?: ImRuntime) {
     nodeId,
     (parsed as { event_ids: string[] }).event_ids,
   )
-  return c.json({ ok: true, acked: result.acked }, 200)
+  return jsonResponse({ ok: true, acked: result.acked }, 200)
+}
+
+export async function ackImFrames(c: Context, im?: ImRuntime): Promise<Response> {
+  return ackImFramesRequest(c.req.raw, im)
 }

@@ -18,7 +18,7 @@ import {
   OpenAIChannel,
   TelegramChannelManager,
   WeComChannelManager,
-  WeixinChannelManager,
+  type WeixinChannelManager,
   type ChannelAccessRule,
   type ClosePlaceholdersReason,
   type TelegramBotEntry,
@@ -76,8 +76,6 @@ import {
   loadDotEnvFile,
   loadExternalProviders,
   createImRuntime,
-  ImProtoAttentionBridge,
-  ImToolService,
   inspectPairingCode,
   type ImRuntime,
   type ImTrafficRecorder,
@@ -114,6 +112,14 @@ import { configureLocale, registerPluginCatalog, tr, trPlugin } from '@coworker/
 import { applyMigration, runMigrationPreflight } from '@coworker/migrate'
 import { MemoryEngine } from '@coworker/memory'
 import { CoworkerPluginHost, loadExternalPlugins } from '@coworker/plugin-host'
+import {
+  IM_BRIDGE_SERVICE,
+  IM_RUNTIME_SERVICE,
+  IM_TOOLS_SERVICE,
+  WEIXIN_MANAGER_SERVICE,
+  createImPlugin,
+  createWeixinPlugin,
+} from './plugins/index.js'
 import { resolveRunningBuild } from './buildStamp.js'
 import {
   createEmbedder,
@@ -481,7 +487,7 @@ export async function createRuntimeFromConfig(
   openaiChannel: OpenAIChannel
   telegramManager: TelegramChannelManager
   wecomManager: WeComChannelManager
-  weixinManager: WeixinChannelManager
+  weixinManager: WeixinChannelManager | undefined
   streamHub: StreamHub
   desktopRegistry: DesktopRegistry
   desktopDispatcher: DesktopDispatcher
@@ -494,7 +500,7 @@ export async function createRuntimeFromConfig(
   attentionFeedback: AttentionFeedbackScheduler
   attentionRouter: AttentionRouter
   attentionControl: AttentionControl
-  im: ImRuntime
+  im: ImRuntime | undefined
   pluginHost: CoworkerPluginHost
   getImPublicEndpoint: () => string | null
   setImPublicEndpoint: (endpoint: string | null) => void
@@ -805,15 +811,6 @@ export async function createRuntimeFromConfig(
     typeof effWeixin['upload_timeout_seconds'] === 'number'
       ? effWeixin['upload_timeout_seconds']
       : config.weixin.uploadTimeoutSeconds
-  const weixinManager = new WeixinChannelManager({
-    dataDir: config.dataDir,
-    stateDir: memoryDbPath,
-    workspaceRoot,
-    enabled: weixinEnabled,
-    maxDownloadMb: weixinMaxDownloadMb,
-    maxUploadMb: weixinMaxUploadMb,
-    uploadTimeoutSeconds: weixinUploadTimeoutSeconds,
-  })
 
   const telegramBots = asRec(effTelegram['bots']) as Record<string, TelegramBotEntry>
   const telegramManager = new TelegramChannelManager({
@@ -871,7 +868,6 @@ export async function createRuntimeFromConfig(
   const streamAdapter = new StreamChannelAdapter(streamHub, workspaceRoot)
   channels.register(streamAdapter)
   channels.register(openaiChannel)
-  channels.register(weixinManager)
   channels.register(telegramManager)
   channels.register(wecomManager)
 
@@ -930,7 +926,11 @@ export async function createRuntimeFromConfig(
   if (envSnapshot.envDiff) {
     log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
   }
-  const channelInstructions = () => [...channels.agentInstructions(), tr('prompt.channel.im')]
+  let pluginHostRef: CoworkerPluginHost | null = null
+  const channelInstructions = () => [
+    ...channels.agentInstructions(),
+    ...(pluginHostRef?.getService(IM_RUNTIME_SERVICE) ? [tr('prompt.channel.im')] : []),
+  ]
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
@@ -1108,14 +1108,14 @@ export async function createRuntimeFromConfig(
     mailbox,
     feedbackScheduler: attentionFeedback,
   })
-  let imBridge: ImProtoAttentionBridge | null = null
   const attentionControl = new AttentionControl({
     mailbox,
     router: attentionRouter,
     scheduler: attentionFeedback,
     // Oversized unread reads land here so the transcript keeps only a preview.
     dumpDir: path.join(config.dataDir, 'outbox'),
-    onRead: (ownerId, channel, messages) => imBridge?.syncReadReceipt(ownerId, channel, messages),
+    onRead: (ownerId, channel, messages) =>
+      pluginHostRef?.getService(IM_BRIDGE_SERVICE)?.syncReadReceipt(ownerId, channel, messages),
   })
   runtime.addCloseHook(() => {
     attentionRouter.shutdown()
@@ -1163,7 +1163,6 @@ export async function createRuntimeFromConfig(
     })
   }
 
-  let imTools: ImToolService | null = null
   const destinationRouter = new CompositeCommunicateRouter()
 
   // Folded Desktop prompts and actor snapshots live in the configured registry
@@ -1258,7 +1257,7 @@ export async function createRuntimeFromConfig(
     getBubbles: () => bubbles.store,
     getAttentionControl: () => attentionControl,
     getDestinationRouter: () => destinationRouter,
-    getIm: () => imTools,
+    getIm: () => pluginHostRef?.getService(IM_TOOLS_SERVICE) ?? null,
     getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
@@ -1454,7 +1453,7 @@ export async function createRuntimeFromConfig(
     handoffMatcher,
     getAttentionControl: () => attentionControl,
     getDestinationRouter: () => destinationRouter,
-    getIm: () => imTools,
+    getIm: () => pluginHostRef?.getService(IM_TOOLS_SERVICE) ?? null,
     onRuntimeRegistered: registerSpriteAttention,
     onRuntimeUnregistered: (spriteId) => {
       attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
@@ -1662,49 +1661,11 @@ export async function createRuntimeFromConfig(
     writeAdminOverrides(config.admin.configFile, { ...overrides, im: nextIm })
   }
 
-  const relayClientRef: { current?: RelayClient } = {}
-  const im = await createImRuntime({
-    dataDir: config.dataDir,
-    name: identity.name,
-    listSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
-    endpoints: () => {
-      const host =
-        effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
-      const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
-      return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
-    },
-  })
   // IM is audited like any other channel: metadata-only rows under channel `im`,
   // with inbound actor attribution left to the store's resolver.
   const recordImTraffic: ImTrafficRecorder = (event) => {
     trafficStore.record({ ...event, channel: 'im', source: 'im' })
   }
-  imBridge = new ImProtoAttentionBridge({
-    runtime: im,
-    router: attentionRouter,
-    mailbox,
-    traffic: recordImTraffic,
-  })
-  imTools = new ImToolService({
-    traffic: recordImTraffic,
-    resolveContext: (actor) =>
-      im.actors().includes(actor)
-        ? {
-            im,
-            diagnoseContext: () => {
-              const snap = relayClientRef.current?.snapshot(false)
-              return {
-                tunnelUrl: activeTunnelUrl() || null,
-                relayConnected: snap?.['status'] === 'connected',
-                relayUrl:
-                  typeof snap?.['public_base_url'] === 'string' && snap['public_base_url']
-                    ? snap['public_base_url']
-                    : null,
-              }
-            },
-          }
-        : null,
-  })
 
   const relayClient = new RelayClient({
     config,
@@ -1713,7 +1674,6 @@ export async function createRuntimeFromConfig(
     },
     createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
   })
-  relayClientRef.current = relayClient
 
   const effPlugins = asRec(effective['plugins'])
   const disabledPlugins = Array.isArray(effPlugins['disabled'])
@@ -1787,6 +1747,30 @@ export async function createRuntimeFromConfig(
       t: (namespace, key, params) => trPlugin(namespace, key, params),
     },
   })
+  pluginHostRef = pluginHost
+
+  pluginHost.register(
+    createImPlugin({
+      imDataDir: config.dataDir,
+      traffic: recordImTraffic,
+      getRelayClient: () => relayClient,
+      getTunnelManager: () => tunnelManager,
+      getTunnelUrl: activeTunnelUrl,
+      getImPublicEndpoint,
+      setImPublicEndpoint,
+    }),
+  )
+  pluginHost.register(
+    createWeixinPlugin({
+      dataDir: config.dataDir,
+      stateDir: memoryDbPath,
+      workspaceRoot,
+      enabled: weixinEnabled,
+      maxDownloadMb: weixinMaxDownloadMb,
+      maxUploadMb: weixinMaxUploadMb,
+      uploadTimeoutSeconds: weixinUploadTimeoutSeconds,
+    }),
+  )
 
   if (config.plugins.allowExternal && externalPlugins.length > 0) {
     const externalLoaded = await loadExternalPlugins({
@@ -1815,7 +1799,9 @@ export async function createRuntimeFromConfig(
     openaiChannel,
     telegramManager,
     wecomManager,
-    weixinManager,
+    get weixinManager() {
+      return pluginHost.getService(WEIXIN_MANAGER_SERVICE)
+    },
     streamHub,
     desktopRegistry,
     desktopDispatcher,
@@ -1831,7 +1817,9 @@ export async function createRuntimeFromConfig(
     attentionFeedback,
     attentionRouter,
     attentionControl,
-    im,
+    get im() {
+      return pluginHost.getService(IM_RUNTIME_SERVICE)
+    },
     pluginHost,
     getImPublicEndpoint,
     setImPublicEndpoint,
@@ -1894,8 +1882,6 @@ export async function createRuntimeFromConfig(
       alarms.close()
       tasks.close()
       await runTeardownStep('plugins', () => pluginHost.shutdown(), 10_000)
-      imBridge?.close()
-      await im.close()
       usageStats.close()
       runtime.close()
       log
