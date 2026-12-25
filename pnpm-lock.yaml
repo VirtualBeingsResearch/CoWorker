@@ -245,6 +245,36 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/plugin-host:
+    dependencies:
+      '@cordisjs/core':
+        specifier: ^3.18.1
+        version: 3.18.1
+      '@coworker/channels':
+        specifier: workspace:*
+        version: link:../channels
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../core
+      '@coworker/i18n':
+        specifier: workspace:*
+        version: link:../i18n
+      '@coworker/logging':
+        specifier: workspace:*
+        version: link:../logging
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+
+  packages/plugin-sdk:
+    dependencies:
+      '@coworker/channels':
+        specifier: workspace:*
+        version: link:../channels
+      '@coworker/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/server:
     dependencies:
       '@coworker/channels':
@@ -265,6 +295,12 @@ importers:
       '@coworker/migrate':
         specifier: workspace:*
         version: link:../migrate
+      '@coworker/plugin-host':
+        specifier: workspace:*
+        version: link:../plugin-host
+      '@coworker/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
       '@hono/node-server':
         specifier: ^2.1.12
         version: 2.1.13(hono@5.0.5)
@@ -489,6 +525,9 @@ packages:
 
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
+
+  '@cordisjs/core@3.18.1':
+    resolution: {integrity: sha512-yRuATOamFxeD1ztE2L3o1SaHuT2zw5DTXijQYxt9azVNeILbvtomfGG6sLZegrynJO9XZbNvXbOlQ7LBJDOlAg==}
 
   '@earendil-works/pi-ai@1.11.0':
     resolution: {integrity: sha512-6quCF6jSNXafeD/zgE7rZR8dahTE31w+UQ4WRCzCxqi3Yuzv3dZrtDbmuwV/QfgCWxUJktvwAGWCRYfvbClyjQ==}
@@ -1347,6 +1386,9 @@ packages:
 
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
+
+  cosmokit@1.8.1:
+    resolution: {integrity: sha512-PDBv4l90xZKrUsZ0vtoycgZpO/j4iFsqJXrAxsyBDsnQRI7ZMJXIjgDJsKNjd5L8jnVnnlrDCdhkFbTncgCVjQ==}
 
   croner@11.2.0:
     resolution: {integrity: sha512-+Aq6/3KuXdJLKVS7sjykUMyqgfIOogCJwcaqhB/6QU/toTrOnEWNhr5EPblhms5Wx+rlOr63N9m7al6lQR0NrQ==}
@@ -2675,6 +2717,10 @@ snapshots:
       hashery: 1.5.1
       keyv: 5.6.0
 
+  '@cordisjs/core@3.18.1':
+    dependencies:
+      cosmokit: 1.8.1
+
   '@earendil-works/pi-ai@1.11.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.4)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
@@ -3368,6 +3414,8 @@ snapshots:
   commander@15.1.0: {}
 
   convert-source-map@2.0.0: {}
+
+  cosmokit@1.8.1: {}
 
   croner@11.2.0: {}
 

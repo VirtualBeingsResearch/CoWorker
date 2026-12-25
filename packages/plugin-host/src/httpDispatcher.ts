@@ -1,0 +1,286 @@
+import {
+  PluginHostError,
+  type Dispose,
+  type PluginHttpMethod,
+  type PluginHttpRoute,
+  type PluginRouteContext,
+} from '@coworker/plugin-sdk'
+
+interface CompiledSegment {
+  readonly kind: 'static' | 'param' | 'wildcard'
+  readonly value: string
+}
+
+interface RegisteredRoute {
+  readonly id: number
+  readonly pluginId: string
+  readonly method: PluginHttpMethod
+  readonly normalizedPath: string
+  readonly segments: readonly CompiledSegment[]
+  readonly staticCount: number
+  readonly hasWildcard: boolean
+  readonly allowBeforeSetup: boolean
+  readonly handler: PluginHttpRoute['handler']
+}
+
+function normalizePath(rawPath: string): string {
+  const trimmed = rawPath.trim()
+  if (!trimmed.startsWith('/')) {
+    throw new PluginHostError('invalid_route', `Plugin route path must start with "/": ${rawPath}`)
+  }
+  if (trimmed.length > 1 && trimmed.endsWith('/') && !trimmed.endsWith('/*')) {
+    return trimmed.slice(0, -1)
+  }
+  return trimmed
+}
+
+function compilePattern(normalized: string): {
+  segments: CompiledSegment[]
+  staticCount: number
+  hasWildcard: boolean
+} {
+  if (normalized === '/') {
+    return { segments: [], staticCount: 0, hasWildcard: false }
+  }
+  const parts = normalized.slice(1).split('/')
+  const segments: CompiledSegment[] = []
+  let staticCount = 0
+  let hasWildcard = false
+
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!
+    if (!part) {
+      throw new PluginHostError('invalid_route', `Empty segment in route path: ${normalized}`)
+    }
+    if (part === '*') {
+      if (i !== parts.length - 1) {
+        throw new PluginHostError(
+          'invalid_route',
+          `Wildcard "*" is only allowed as the final segment: ${normalized}`,
+        )
+      }
+      hasWildcard = true
+      segments.push({ kind: 'wildcard', value: '*' })
+      continue
+    }
+    if (part.startsWith(':')) {
+      const name = part.slice(1)
+      if (!name || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        throw new PluginHostError(
+          'invalid_route',
+          `Invalid route parameter "${part}" in ${normalized}`,
+        )
+      }
+      segments.push({ kind: 'param', value: name })
+      continue
+    }
+    staticCount += 1
+    segments.push({ kind: 'static', value: part })
+  }
+
+  return { segments, staticCount, hasWildcard }
+}
+
+function matchesReservedPrefix(
+  normalizedPath: string,
+  reservedPrefixes: readonly string[],
+): boolean {
+  for (const prefix of reservedPrefixes) {
+    const clean = prefix.endsWith('/') && prefix.length > 1 ? prefix.slice(0, -1) : prefix
+    if (clean === '/') {
+      if (normalizedPath === '/') return true
+      continue
+    }
+    if (
+      normalizedPath === clean ||
+      normalizedPath.startsWith(`${clean}/`) ||
+      normalizedPath === `${clean}/*`
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function matchRoute(
+  route: RegisteredRoute,
+  method: string,
+  pathSegments: readonly string[],
+): Record<string, string> | null {
+  if (route.method !== 'ALL' && route.method !== method) {
+    return null
+  }
+  if (!route.hasWildcard && pathSegments.length !== route.segments.length) {
+    return null
+  }
+  if (route.hasWildcard && pathSegments.length < route.segments.length - 1) {
+    return null
+  }
+  const params: Record<string, string> = {}
+  for (let i = 0; i < route.segments.length; i += 1) {
+    const seg = route.segments[i]!
+    if (seg.kind === 'wildcard') {
+      params['*'] = pathSegments.slice(i).map(safeDecode).join('/')
+      return params
+    }
+    const actual = pathSegments[i]
+    if (actual === undefined) return null
+    if (seg.kind === 'static') {
+      if (actual !== seg.value) return null
+    } else {
+      params[seg.value] = safeDecode(actual)
+    }
+  }
+  return params
+}
+
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
+function splitPathname(pathname: string): string[] {
+  const clean = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
+  if (!clean || clean === '/') return []
+  return clean.slice(1).split('/')
+}
+
+export interface PluginHttpDispatcherOptions {
+  readonly reservedPrefixes?: readonly string[]
+}
+
+export interface PluginDispatchExtras {
+  readonly pathname?: string
+  readonly remoteAddress?: string
+  readonly audit?: PluginRouteContext['audit']
+}
+
+/**
+ * Dynamic, reversible HTTP route table mounted inside Hono. Because Hono does
+ * not support removing individual compiled routes, plugins register here so
+ * unloading a plugin removes its routes immediately with zero leaks.
+ */
+export class PluginHttpDispatcher {
+  private readonly routes: RegisteredRoute[] = []
+  private readonly reservedPrefixes: readonly string[]
+  private nextId = 1
+
+  constructor(options: PluginHttpDispatcherOptions = {}) {
+    this.reservedPrefixes = options.reservedPrefixes ?? []
+  }
+
+  get size(): number {
+    return this.routes.length
+  }
+
+  register(pluginId: string, route: PluginHttpRoute): Dispose {
+    const normalizedPath = normalizePath(route.path)
+    if (matchesReservedPrefix(normalizedPath, this.reservedPrefixes)) {
+      throw new PluginHostError(
+        'reserved_route',
+        `Plugin "${pluginId}" cannot register reserved path "${normalizedPath}"`,
+      )
+    }
+    const method = route.method.toUpperCase() as PluginHttpMethod
+    const duplicate = this.routes.find(
+      (existing) =>
+        existing.normalizedPath === normalizedPath &&
+        (existing.method === method || existing.method === 'ALL' || method === 'ALL'),
+    )
+    if (duplicate) {
+      throw new PluginHostError(
+        'duplicate_route',
+        `Route ${method} ${normalizedPath} from plugin "${pluginId}" conflicts with plugin "${duplicate.pluginId}"`,
+      )
+    }
+
+    const compiled = compilePattern(normalizedPath)
+    const entry: RegisteredRoute = {
+      id: this.nextId++,
+      pluginId,
+      method,
+      normalizedPath,
+      segments: compiled.segments,
+      staticCount: compiled.staticCount,
+      hasWildcard: compiled.hasWildcard,
+      allowBeforeSetup: Boolean(route.allowBeforeSetup),
+      handler: route.handler,
+    }
+    this.routes.push(entry)
+    this.sortRoutes()
+
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      const idx = this.routes.findIndex((item) => item.id === entry.id)
+      if (idx >= 0) {
+        this.routes.splice(idx, 1)
+      }
+    }
+  }
+
+  isAllowedBeforeSetup(method: string, pathname: string): boolean {
+    const upperMethod = method.toUpperCase()
+    const pathSegments = splitPathname(pathname)
+    for (const route of this.routes) {
+      if (!route.allowBeforeSetup) continue
+      if (matchRoute(route, upperMethod, pathSegments) !== null) {
+        return true
+      }
+    }
+    return false
+  }
+
+  async dispatch(request: Request, extras: PluginDispatchExtras = {}): Promise<Response | null> {
+    const url = new URL(request.url)
+    const pathname = extras.pathname ?? url.pathname
+    const upperMethod = request.method.toUpperCase()
+    const pathSegments = splitPathname(pathname)
+
+    for (const route of this.routes) {
+      const params = matchRoute(route, upperMethod, pathSegments)
+      if (params === null) continue
+      const context: PluginRouteContext = {
+        request,
+        params: Object.freeze(params),
+        url,
+        query: url.searchParams,
+        ...(extras.remoteAddress ? { remoteAddress: extras.remoteAddress } : {}),
+        ...(extras.audit ? { audit: extras.audit } : {}),
+      }
+      return await route.handler(context)
+    }
+    return null
+  }
+
+  listRoutes(): Array<{
+    pluginId: string
+    method: PluginHttpMethod
+    path: string
+    allowBeforeSetup: boolean
+  }> {
+    return this.routes.map((route) => ({
+      pluginId: route.pluginId,
+      method: route.method,
+      path: route.normalizedPath,
+      allowBeforeSetup: route.allowBeforeSetup,
+    }))
+  }
+
+  private sortRoutes(): void {
+    this.routes.sort((a, b) => {
+      if (a.hasWildcard !== b.hasWildcard) return a.hasWildcard ? 1 : -1
+      if (a.staticCount !== b.staticCount) return b.staticCount - a.staticCount
+      if (a.segments.length !== b.segments.length) return b.segments.length - a.segments.length
+      if (a.method !== b.method) {
+        if (a.method === 'ALL') return 1
+        if (b.method === 'ALL') return -1
+      }
+      return a.id - b.id
+    })
+  }
+}

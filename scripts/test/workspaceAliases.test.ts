@@ -402,6 +402,8 @@ describe('tsconfig paths stay in step with package exports', () => {
       '@coworker/logging',
       '@coworker/memory',
       '@coworker/migrate',
+      '@coworker/plugin-host',
+      '@coworker/plugin-sdk',
       '@coworker/server',
       '@virtualbeings/im-proto',
     ])

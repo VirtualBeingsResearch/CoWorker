@@ -22,6 +22,8 @@
       "@coworker/logging": ["./packages/logging/src/index.ts"],
       "@coworker/memory": ["./packages/memory/src/index.ts"],
       "@coworker/migrate": ["./packages/migrate/src/index.ts"],
+      "@coworker/plugin-host": ["./packages/plugin-host/src/index.ts"],
+      "@coworker/plugin-sdk": ["./packages/plugin-sdk/src/index.ts"],
       "@coworker/server": ["./packages/server/src/index.ts"],
       "@virtualbeings/im-proto": ["./packages/im-proto/src/index.ts"],
       "@virtualbeings/im-proto/wire": ["./packages/im-proto/src/wire/index.ts"],
