@@ -813,18 +813,27 @@
   .topbar-heading h1 { font-size: 15px; }
   .topbar-crumb { font-size: 15px; }
   .topbar-description { display: none; }
-  .topbar-actions { gap: 2px; }
+  .topbar-actions { gap: 4px; }
   .topbar-actions > a { padding: 0 7px; font-size: 11px; }
   .admin-local-preferences .web-theme-switch { display: none; }
+  /* Quiet actions: the language dropdown stays the one boxed control; the
+     icon/text actions drop their boxes and only tint on hover-capable pointers. */
   .mobile-settings-link,
-  .mobile-hub-back { display: inline-flex !important; align-items: center; justify-content: center; gap: 4px; min-width: 30px; min-height: 30px; padding: 0 6px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-sm); color: var(--cw-alias-muted); background: var(--cw-alias-panel); font-size: 11px; text-decoration: none; }
+  .mobile-hub-back { display: inline-flex !important; align-items: center; justify-content: center; gap: 4px; min-width: 30px; min-height: 30px; padding: 0 6px; border: 0; border-radius: var(--cw-radius-sm); color: var(--cw-alias-muted); background: transparent; font-size: 11px; text-decoration: none; }
+  .topbar-actions > a.topbar-portal-link { border-color: transparent; background: transparent; color: var(--cw-alias-muted); }
+  .admin-topbar .mobile-hub-logout { display: inline-flex !important; border: 0; background: transparent; color: var(--cw-alias-muted); }
+  @media (hover: hover) {
+    .mobile-settings-link:hover,
+    .mobile-hub-back:hover,
+    .admin-topbar .mobile-hub-logout:hover { color: var(--cw-alias-text); background: var(--cw-alias-hover); }
+    .topbar-actions > a.topbar-portal-link:hover { color: var(--cw-alias-text); }
+  }
   .admin-tabbar { position: static; padding: 0 14px; gap: 20px; }
   .admin-tabbar .hub-tabs { gap: 20px; }
   .hub-tab { font-size: 13px; }
   .admin-content.layout-page { padding: 16px 14px 32px; }
   .admin-content.layout-settings { padding: 18px 14px 132px; }
   .admin-content.layout-settings > * { min-width: 0; }
-  .admin-topbar .mobile-hub-logout { display: inline-flex !important; }
 }
 
 @media (max-width: 560px) {

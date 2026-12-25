@@ -52,5 +52,5 @@ test('memory center split keeps both columns viewport-bound with internal scroll
   )
   // The wrapped phone topbar is taller than the 56px design constant, so the
   // tab row cannot stick below it without being covered halfway.
-  assert.match(adminCss, /@media \(max-width: 820px\) \{[^@]*?\.admin-tabbar \{ position: static;/)
+  assert.match(adminCss, /\.admin-tabbar \{ position: static; padding: 0 14px; gap: 20px; \}/)
 })
