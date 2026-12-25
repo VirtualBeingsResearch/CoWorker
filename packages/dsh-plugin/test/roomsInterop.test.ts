@@ -403,8 +403,8 @@ it('auto-joins a paired CoWorker member invited with a direct invite', async () 
     .poll(() => coworker.rooms.peek(roomId, hostId, 'main'))
     .toMatchObject({ room_id: roomId, host_node_id: hostId })
   expect(
-    coworker
-      .rooms.peek(roomId, hostId, 'main')
+    coworker.rooms
+      .peek(roomId, hostId, 'main')
       ?.members.some((member) => member.node_id === peer.nodeId),
   ).toBe(true)
   const sent = await host.postRoom(roomId, hostId, 'Welcome, joined directly')
@@ -412,6 +412,38 @@ it('auto-joins a paired CoWorker member invited with a direct invite', async () 
     .poll(() => coworker.rooms.peek(roomId, hostId, 'main')?.messages.at(-1)?.content)
     .toBe('Welcome, joined directly')
   expect(sent).toMatchObject({ status: 'accepted' })
+}, 15000)
+
+it('auto-joins the hosting CoWorker actor invited directly into its own hosted room', async () => {
+  const owner = (await localHuman()).runtime
+  const coworker = await localCoworker()
+  const peer = await owner.addPairing(await coworker.pairingCode())
+  await coworker.peers.addCode(owner.identity().pairingCode)
+  const roomId = 'self-hosted-invite'
+  const hostId = peer.nodeId
+  // The DSH owns the room, the paired CoWorker node hosts it, and the invite
+  // targets the hosting node's own actor.
+  await owner.createRoom({ kind: 'group', name: 'Hosted by CoWorker', room_id: roomId }, hostId)
+  expect(
+    await owner.issueRoomInvite({
+      room_id: roomId,
+      host_node_id: hostId,
+      target_node_id: hostId,
+      target_actor: 'main',
+      mode: 'direct',
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  await expect
+    .poll(() => coworker.rooms.peek(roomId, hostId, 'main'))
+    .toMatchObject({
+      room_id: roomId,
+      host_node_id: hostId,
+    })
+  expect(
+    coworker.rooms
+      .peek(roomId, hostId, 'main')
+      ?.members.some((member) => member.node_id === owner.identity().nodeId),
+  ).toBe(true)
 }, 15000)
 
 it.each(['DSH', 'CoWorker'] as const)(

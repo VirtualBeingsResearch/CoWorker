@@ -10,7 +10,11 @@ import type {
   PeerRoomSyncResponsePayload,
   SignedInviteTicket,
 } from '../../wire/index.js'
-import { validateImNodeIdentityPublic, verifyInviteTicket } from '../../wire/index.js'
+import {
+  publicImIdentity,
+  validateImNodeIdentityPublic,
+  verifyInviteTicket,
+} from '../../wire/index.js'
 import { applyGovernance, readActions, readRoom } from '../roomGovernance.js'
 import type { ActorMember, RoomData, RoomMessage, RoomRecord, RoomView } from '../roomState.js'
 import {
@@ -593,7 +597,12 @@ export class RoomService extends RoomServiceAttachments {
         case 'peer.room.invite_delivery': {
           const ticket = p.ticket as SignedInviteTicket
           requireRoom(ticket.host.node_id === from, 'wrong_inviter')
-          const trusted = await this.options.resolvePeer?.(ticket.host.node_id)
+          // A delivery addressed to the hosting node loops back from that node
+          // itself: the ticket is our own signature, so it needs no pairing.
+          const trusted =
+            ticket.host.node_id === this.node
+              ? publicImIdentity(this.options.identity)
+              : await this.options.resolvePeer?.(ticket.host.node_id)
           requireRoom(
             trusted &&
               trusted.node_id === ticket.host.node_id &&
