@@ -20,7 +20,12 @@ import {
 import type { IncomingAttachment } from '../context/incomingContent.js'
 import { shortLocalTime } from '../runtime/localTime.js'
 import type { AttentionMode } from '../attention/types.js'
-import type { AttentionChannelAccess, AttentionRouter } from '../attention/router.js'
+import type {
+  AttentionChannelAccess,
+  AttentionRouter,
+  TrayInviteItem,
+  TrayNoticeItem,
+} from '../attention/router.js'
 import type { MailboxMessage, MailboxStore } from '../attention/mailbox.js'
 
 const MAX_INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024
@@ -142,7 +147,8 @@ export class ImAttentionBridge {
   private readonly mailbox: MailboxStore
   private readonly now: () => Date
   private readonly receivedAttachmentsDir?: string
-  private readonly noticeLines = new Map<string, string[]>()
+  private readonly notices = new Map<string, TrayNoticeItem[]>()
+  private nextNoticeSeq = 1
   private readonly autoHopCounts = new Map<string, number>()
   private readonly pendingDeliveries = new Set<Promise<void>>()
   private readonly unsubscribe: Array<() => void> = []
@@ -161,7 +167,11 @@ export class ImAttentionBridge {
         : undefined)
     this.unbind = this.router.bindIm(
       this.getChannelAccess,
-      (owner) => this.trayLines(owner),
+      {
+        getInvites: (owner) => this.trayInvites(owner),
+        getNotices: (owner) => this.trayNotices(owner),
+        consumeNotices: (owner, ids) => this.consumeNotices(owner, ids),
+      },
       (owner, message) => this.renderInbound(owner, message),
     )
     this.unsubscribe.push(this.runtime.onEvent((event) => this.onEvent(event)))
@@ -210,16 +220,25 @@ export class ImAttentionBridge {
     }
   }
 
-  private trayLines(owner: string): string[] {
-    const invites = this.runtime.rooms.peekInvites(owner)
-    const lines: string[] = []
-    if (invites.length) {
-      lines.push(tr('im.tray_invites'))
-      for (const invite of invites) lines.push(this.inviteLine(invite))
-      lines.push(tr('im.tray_invite_hint'))
-    }
-    lines.push(...(this.noticeLines.get(owner) ?? []))
-    return lines
+  private trayInvites(owner: string): TrayInviteItem[] {
+    return this.runtime.rooms.peekInvites(owner).map((invite) => ({
+      id: invite.ticket.invite_id,
+      line: this.inviteLine(invite),
+    }))
+  }
+
+  private trayNotices(owner: string): TrayNoticeItem[] {
+    return [...(this.notices.get(owner) ?? [])]
+  }
+
+  private consumeNotices(owner: string, ids: readonly string[]): void {
+    if (ids.length === 0) return
+    const existing = this.notices.get(owner)
+    if (!existing || existing.length === 0) return
+    const consumed = new Set(ids)
+    const remaining = existing.filter((item) => !consumed.has(item.id))
+    if (remaining.length === 0) this.notices.delete(owner)
+    else this.notices.set(owner, remaining)
   }
 
   private roomAttentionMode(owner: string, channel: string): AttentionMode {
@@ -244,9 +263,10 @@ export class ImAttentionBridge {
   }
 
   private pushNotice(owner: string, line: string): void {
-    const lines = this.noticeLines.get(owner) ?? []
-    lines.push(line)
-    this.noticeLines.set(owner, lines.slice(-20))
+    const items = this.notices.get(owner) ?? []
+    const id = `notice_${this.nextNoticeSeq++}`
+    items.push({ id, text: line })
+    this.notices.set(owner, items.slice(-20))
     this.router.refreshTray(owner)
   }
 
@@ -719,7 +739,7 @@ export class ImAttentionBridge {
     this.closed = true
     for (const stop of this.unsubscribe.splice(0)) stop()
     this.unbind()
-    this.noticeLines.clear()
+    this.notices.clear()
     this.autoHopCounts.clear()
   }
 }

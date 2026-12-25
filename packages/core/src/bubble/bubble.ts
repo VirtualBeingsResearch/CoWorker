@@ -1887,6 +1887,7 @@ const INTERNAL_ROUTER_SOURCES = new Set([
   'attention',
   'attention_digest',
   'attention_feedback',
+  'attention_tray',
   'bubble',
   'room',
   // A sprite reporting to the main line must never be swallowed by a bubble

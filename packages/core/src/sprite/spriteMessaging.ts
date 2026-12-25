@@ -189,6 +189,7 @@ const SPRITE_ROUTER_SKIP_SOURCES = new Set([
   'attention',
   'attention_digest',
   'attention_feedback',
+  'attention_tray',
   'bubble',
   'im',
   'sprite',

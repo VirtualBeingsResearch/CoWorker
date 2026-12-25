@@ -675,7 +675,7 @@ describe('@coworker/core', () => {
     }
 
     // sleep(0) blocked when passive_mode=false, allowed when runtime.state.passive_mode flips to true
-    const blockedSleep = await tools.invoke('s1', 'sleep', { seconds: 0 })
+    const blockedSleep = await tools.invoke('s1', 'sleep', { state: 'idle', seconds: 0 })
     expect(blockedSleep.content).toContain('sleep(0)')
     expect(blockedSleep.content).toContain('不会进入等待')
     runtime.state.passive_mode = true
@@ -685,7 +685,7 @@ describe('@coworker/core', () => {
       conversation_id: 'c1',
       source: 'telegram',
     })
-    const wokenSleep = await tools.invoke('s2', 'sleep', { seconds: 0 })
+    const wokenSleep = await tools.invoke('s2', 'sleep', { state: 'idle', seconds: 0 })
     expect(wokenSleep.content).not.toContain('不会进入等待')
 
     // Enqueue 2nd distinct conversation to cross concurrency_hint_threshold=2

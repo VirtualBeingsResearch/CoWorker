@@ -8,6 +8,21 @@ export type AttentionRoute = 'immediate' | 'digest' | 'badge'
 
 export type AttentionMode = 'immediate' | 'digest' | 'badge' | 'mention_or_badge'
 
+export type SleepState = 'idle' | 'waiting'
+
+export type SleepTransitionSource = 'sleep_tool' | 'rest' | 'pause'
+
+export type SleepExitOutcome = 'woken' | 'timeout' | 'aborted' | 'resumed'
+
+export type SleepTransitionEvent =
+  | { kind: 'enter'; state: SleepState; source: SleepTransitionSource }
+  | {
+      kind: 'exit'
+      previousState: SleepState
+      outcome: SleepExitOutcome
+      source: SleepTransitionSource
+    }
+
 export type AttentionFeedbackVerdict =
   'false_positive' | 'helpful' | 'missed_urgent' | 'ok_deferred'
 
@@ -31,6 +46,7 @@ export interface AttentionInput {
   is_direct: boolean
   is_system_alert: boolean
   owner_is_sleeping: boolean
+  owner_sleep_state?: SleepState | null
   owner_active_tasks: string[]
   unread_count: number
   oldest_unread_age_seconds: number
@@ -120,6 +136,10 @@ export interface AttentionScorer {
   learn(eventId: string, feedback: AttentionFeedbackVerdict | AttentionFeedback): void
   inspect(): AttentionInspection
   rollback?(version: number): void
+}
+
+export function isSleepState(value: unknown): value is SleepState {
+  return value === 'idle' || value === 'waiting'
 }
 
 export function isAttentionMode(value: unknown): value is AttentionMode {

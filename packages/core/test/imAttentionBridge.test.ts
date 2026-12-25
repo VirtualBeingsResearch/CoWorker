@@ -6,13 +6,15 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   AttentionFeedbackScheduler,
   AttentionRouter,
+  Brain,
   HeuristicAttentionScorer,
   InboxWatcher,
   MailboxStore,
+  MockLLMProvider,
   ShortTermMemory,
   type ImRuntime,
 } from '../src/index.js'
-import type { NodeEvent, RoomMessage, RoomView } from '@virtualbeings/im-proto/node'
+import type { NodeEvent, RoomInvite, RoomMessage, RoomView } from '@virtualbeings/im-proto/node'
 import type { PeerEnvelope } from '@virtualbeings/im-proto/wire'
 import { ImAttentionBridge } from '../src/im/attentionBridge.js'
 
@@ -75,6 +77,7 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
   const onEvents: Array<(event: NodeEvent) => void | Promise<void>> = []
   const onEnvelopes: Array<(envelope: PeerEnvelope) => void | Promise<void>> = []
   const available = new Set([remoteNode, otherRemote])
+  const pendingInvites: RoomInvite[] = []
   const runtime = {
     identity: { node_id: localNode },
     actors: () => ['main'],
@@ -107,7 +110,7 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
           ? room
           : undefined,
       list: () => [room],
-      peekInvites: () => [],
+      peekInvites: () => [...pendingInvites],
     },
   } as unknown as ImRuntime
   const channel = `room:room-a@${hostNode}`
@@ -120,16 +123,19 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
     mailbox.close()
     shortTerm.close()
   })
-  const emit = async () => {
+  const emitEvent = async (event: NodeEvent) => {
     for (const listener of onEvents) {
-      await listener({
-        type: 'room.message',
-        node_id: 'local-node',
-        at: Date.now(),
-        room_id: room.room_id,
-        details: { actor: 'main', message, room: room.name },
-      })
+      await listener(event)
     }
+  }
+  const emit = async () => {
+    await emitEvent({
+      type: 'room.message',
+      node_id: 'local-node',
+      at: Date.now(),
+      room_id: room.room_id,
+      details: { actor: 'main', message, room: room.name },
+    })
   }
   const receiveEnvelope = async (event: PeerEnvelope) => {
     for (const listener of onEnvelopes) await listener(event)
@@ -154,7 +160,20 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
     }
     await receiveEnvelope(event)
   }
-  return { mailbox, inbox, emit, channel, receiveDm, receiveEnvelope, router, room, available }
+  return {
+    mailbox,
+    shortTerm,
+    inbox,
+    emit,
+    emitEvent,
+    channel,
+    receiveDm,
+    receiveEnvelope,
+    router,
+    room,
+    available,
+    pendingInvites,
+  }
 }
 
 describe('ImAttentionBridge room defaults', () => {
@@ -400,5 +419,187 @@ describe('ImAttentionBridge direct peer DMs', () => {
     expect(observed[1]!.content).toContain('[Attachment unavailable: spec.pdf]')
     expect(JSON.stringify(mailbox.listMessages(directChannel))).not.toContain(manifest.file_key)
     expect(JSON.stringify(mailbox.listMessages(directChannel))).not.toContain(manifest.blob_token)
+  })
+})
+
+describe('ImAttentionBridge tray invites and one-shot notices', () => {
+  function makeInvite(inviteId: string, roomName: string): RoomInvite {
+    return {
+      status: 'pending',
+      inviter_note: 'Join us',
+      ticket: {
+        invite_id: inviteId,
+        room_id: `room-${inviteId}`,
+        room_name: roomName,
+        room_kind: 'group',
+        host: { node_id: hostNode, endpoint: 'https://host.example/a2a', public_key: 'pk' },
+        inviter_node_id: remoteNode,
+        inviter_actor: 'alice',
+        expires_at: '2026-12-31T12:00:00.000Z',
+      },
+    } as unknown as RoomInvite
+  }
+
+  it('delivers invites and one-shot notices at idle boundaries and consumes notices immediately', async () => {
+    const { inbox, emitEvent, router, pendingInvites } = setup()
+    const inv1 = makeInvite('inv-1', 'Alpha')
+    pendingInvites.push(inv1)
+    await emitEvent({
+      type: 'room.invite',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: 'room-inv-1',
+      details: { actor: 'main', status: 'pending', ticket: inv1.ticket },
+    })
+    await emitEvent({
+      type: 'room.invite.result',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: 'room-auto',
+      details: {
+        actor: 'main',
+        status: 'joined',
+        autoJoined: true,
+        ticket: {
+          invite_id: 'inv-auto',
+          room_id: 'room-auto',
+          room_name: 'AutoRoom',
+          room_kind: 'group',
+          host: { node_id: hostNode },
+          inviter_actor: 'bob',
+        },
+      },
+    })
+    // While active, neither invites nor one-shot notices interrupt.
+    expect(inbox.size).toBe(0)
+
+    // Entering idle delivers both in one diff and immediately consumes the one-shot notice.
+    expect(withLocale('zh-CN', () => router.notifySleepEnter('main', 'idle'))).toBe(true)
+    const first = inbox.getPending()
+    expect(first).toHaveLength(1)
+    expect(first[0]?.source).toBe('attention_tray')
+    expect(first[0]?.content).toContain('inv-1')
+    expect(first[0]?.content).toContain('AutoRoom')
+
+    // Re-entering idle does not repeat the already-seen invite or consumed notice.
+    router.notifySleepExit('main', 'idle', 'woken')
+    expect(router.notifySleepEnter('main', 'idle')).toBe(false)
+    expect(inbox.size).toBe(0)
+
+    // While resident in idle, a new invite and a new one-shot notice wake immediately (0ms),
+    // and the incremental diff omits the already-delivered inv-1.
+    const inv2 = makeInvite('inv-2', 'Beta')
+    pendingInvites.push(inv2)
+    await withLocale('en', () =>
+      emitEvent({
+        type: 'room.invite',
+        node_id: localNode,
+        at: Date.now(),
+        room_id: 'room-inv-2',
+        details: { actor: 'main', status: 'pending', ticket: inv2.ticket },
+      }),
+    )
+    const second = inbox.getPending()
+    expect(second).toHaveLength(1)
+    expect(second[0]?.content).toContain('inv-2')
+    expect(second[0]?.content).not.toContain('inv-1')
+    expect(second[0]?.content).not.toContain('AutoRoom')
+
+    await withLocale('en', () =>
+      emitEvent({
+        type: 'room.invite.result',
+        node_id: localNode,
+        at: Date.now(),
+        room_id: 'room-fail',
+        details: {
+          actor: 'main',
+          status: 'expired',
+          invite_id: 'inv-exp',
+          ticket: { invite_id: 'inv-exp', room_name: 'OldRoom' },
+        },
+      }),
+    )
+    const third = inbox.getPending()
+    expect(third).toHaveLength(1)
+    expect(third[0]?.content).toContain('OldRoom')
+    expect(third[0]?.content).not.toContain('inv-1')
+    expect(third[0]?.content).not.toContain('inv-2')
+
+    // Waiting state suppresses control item wakeups until idle.
+    router.notifySleepExit('main', 'idle', 'woken')
+    router.notifySleepEnter('main', 'waiting')
+    await emitEvent({
+      type: 'room.invite.result',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: 'room-rej',
+      details: {
+        actor: 'main',
+        status: 'rejected',
+        invite_id: 'inv-rej',
+        ticket: { invite_id: 'inv-rej', room_name: 'RejectRoom' },
+      },
+    })
+    expect(inbox.size).toBe(0)
+    router.notifySleepExit('main', 'waiting', 'woken')
+    expect(router.notifySleepEnter('main', 'idle')).toBe(true)
+    expect(inbox.getPending()[0]?.content).toContain('RejectRoom')
+  })
+
+  it('consumes one-shot notices when delivered via post-compression full tray snapshot', async () => {
+    const { shortTerm, inbox, emitEvent, router, pendingInvites } = setup()
+    const inv = makeInvite('inv-comp', 'CompressRoom')
+    pendingInvites.push(inv)
+    await emitEvent({
+      type: 'room.invite',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: 'room-comp',
+      details: { actor: 'main', status: 'pending', ticket: inv.ticket },
+    })
+    await emitEvent({
+      type: 'room.invite.result',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: 'room-once',
+      details: {
+        actor: 'main',
+        status: 'joined',
+        autoJoined: true,
+        ticket: {
+          invite_id: 'inv-once',
+          room_id: 'room-once',
+          room_name: 'OnceNoticeRoom',
+          room_kind: 'group',
+          host: { node_id: hostNode },
+          inviter_actor: 'carol',
+        },
+      },
+    })
+
+    // Trigger compression while active (before any idle sleep).
+    shortTerm.append({ role: 'user', content: 'work 1' })
+    shortTerm.append({ role: 'assistant', content: 'work 2' })
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'summary'))
+    await shortTerm.compressMessages(brain, { keepTailCount: 0 })
+
+    expect(withLocale('zh-CN', () => router.syncTrayAfterCompression('main'))).toBe(true)
+    const firstFull = shortTerm.all().filter((m) => m.source === 'attention_tray')
+    expect(firstFull).toHaveLength(1)
+    expect(firstFull[0]?.content).toContain('inv-comp')
+    expect(firstFull[0]?.content).toContain('OnceNoticeRoom')
+
+    // Entering idle right after does NOT re-deliver the invite or the consumed one-shot notice.
+    expect(router.notifySleepEnter('main', 'idle')).toBe(false)
+    expect(inbox.size).toBe(0)
+
+    // A second full compression reinjects ONLY the still-pending invite — never the consumed notice.
+    await shortTerm.compressMessages(brain, { keepTailCount: 0 })
+    expect(withLocale('zh-CN', () => router.syncTrayAfterCompression('main'))).toBe(true)
+    const secondFull = shortTerm.all().filter((m) => m.source === 'attention_tray')
+    expect(secondFull).toHaveLength(1)
+    expect(secondFull[0]?.content).toContain('inv-comp')
+    expect(secondFull[0]?.content).not.toContain('OnceNoticeRoom')
   })
 })

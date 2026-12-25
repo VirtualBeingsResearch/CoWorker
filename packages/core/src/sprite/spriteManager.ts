@@ -1461,6 +1461,9 @@ export class SpriteManager {
         },
         onPreCompress: (compressing, fullSnapshot) =>
           runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
+        onSleepEnter: (sleepState) => runtime.notifySleepEnter(sleepState, 'sleep_tool'),
+        onSleepExit: (sleepState, outcome) =>
+          runtime.notifySleepExit(sleepState, outcome, 'sleep_tool'),
       }),
       ...(this.options.persons ? createPersonaTools(this.options.persons) : []),
       ...createMemoryTools(context.memory, {

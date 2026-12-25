@@ -2,19 +2,25 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { InMemoryMemoryStore, MemoryEngine, NoopEmbedder } from '@coworker/memory'
 import {
+  AgentRuntime,
   AttentionControl,
   AttentionFeedbackScheduler,
   AttentionRouter,
+  Brain,
+  createSystemTools,
   getPublicUnreadSummaries,
   HeuristicAttentionScorer,
   InboxWatcher,
   MailboxStore,
+  MockLLMProvider,
   ShortTermMemory,
   tr,
   withLocale,
   type AttentionInput,
   type BeforeCompressInfo,
+  type SleepState,
 } from '../src/index.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -326,14 +332,18 @@ describe('HeuristicAttentionScorer', () => {
 })
 
 describe('AttentionRouter', () => {
-  it('localizes the unread tray title in both catalogs', () => {
+  it('localizes the unread tray title and diff labels in both catalogs', () => {
     expect(withLocale('en', () => tr('attention.tray.pin_label'))).toBe('Unread message tray')
     expect(withLocale('zh-CN', () => tr('attention.tray.pin_label'))).toBe('未读消息托盘')
+    expect(withLocale('en', () => tr('attention.tray.update_header'))).toBe('[Tray update]')
+    expect(withLocale('zh-CN', () => tr('attention.tray.update_header'))).toBe('[托盘更新]')
   })
 
   function setup(
     options: {
       digestBatchSize?: number
+      trayIdleWakeCooldownMs?: number
+      now?: () => number
       getChannelAccess?: (
         ownerId: string,
         channelKey: string,
@@ -357,6 +367,10 @@ describe('AttentionRouter', () => {
       feedbackScheduler: scheduler,
       digestWindowMs: 60_000,
       digestBatchSize: options.digestBatchSize ?? 5,
+      ...(options.trayIdleWakeCooldownMs !== undefined
+        ? { trayIdleWakeCooldownMs: options.trayIdleWakeCooldownMs }
+        : {}),
+      ...(options.now ? { now: options.now } : {}),
       ...(options.getChannelAccess ? { getChannelAccess: options.getChannelAccess } : {}),
     })
     router.registerOwner({
@@ -412,42 +426,329 @@ describe('AttentionRouter', () => {
     expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(2)
   })
 
-  it('updates and clears the unread tray pin for badge delivery and real reads', async () => {
-    const { scorer, shortTerm, inbox, router, message } = setup()
-    scorer.setChannelDefault('wecom:group:1', 'badge')
-    const result = await router.routeInbound(
-      'main',
-      message({ speaker_name: 'Alice', content: 'quiet update @main' }),
-    )
-    expect(result.delivery).toBe('badge')
-    expect(inbox.size).toBe(0)
-    const pin = shortTerm.listPinned().find((item) => item.pin_id === 'unread_notifications')
-    expect(pin?.content).toContain(tr('attention.tray.header', { count: 1 }))
-    expect(pin?.content).toContain('Project group')
-    expect(pin?.content).toContain('attention:control')
+  it('keeps badge delivery append-only and delivers item-level diffs on idle entry in both locales', async () => {
+    const { scorer, shortTerm, inbox, router, message } = setup({ trayIdleWakeCooldownMs: 0 })
+    shortTerm.append({ role: 'user', content: 'working on task' })
+    const historicalRef = shortTerm.all()[0]!
+    let resetCount = 0
+    shortTerm.onContextReset(() => {
+      resetCount += 1
+    })
 
-    // A refreshed tray must reach the owner's context, not just the pinned
-    // item: otherwise a woken owner reads the previous unread counts.
-    shortTerm.reinjectMissingPins()
-    const injected = (): string =>
-      String(shortTerm.all().find((item) => item.pin_id === 'unread_notifications')?.content ?? '')
-    expect(injected()).toContain(tr('attention.tray.header', { count: 1 }))
-    expect(injected()).not.toContain('Bob')
+    scorer.setChannelDefault('wecom:group:1', 'badge')
+    scorer.setChannelDefault('wecom:group:2', 'badge')
+    const first = await router.routeInbound(
+      'main',
+      message({ speaker_name: 'Alice', content: 'quiet update' }),
+    )
+    expect(first.delivery).toBe('badge')
+    expect(inbox.size).toBe(0)
+    // Tray never writes into shortTerm.pinned and never mutates historical messages.
+    expect(shortTerm.listPinned()).toEqual([])
+    expect(shortTerm.all()[0]).toBe(historicalRef)
+    expect(resetCount).toBe(0)
+
+    // Entering idle flushes accumulated busy-time badges as an item-level diff.
+    const wokenZh = withLocale('zh-CN', () => router.notifySleepEnter('main', 'idle'))
+    expect(wokenZh).toBe(true)
+    const firstDiff = inbox.getPending()
+    expect(firstDiff).toHaveLength(1)
+    expect(firstDiff[0]?.participant_id).toBe('attention:tray')
+    expect(firstDiff[0]?.source).toBe('attention_tray')
+    expect(firstDiff[0]?.content).toContain('[托盘更新]')
+    expect(firstDiff[0]?.content).toContain('Project group')
+    expect(firstDiff[0]?.content).toContain('新增 1 条未读')
+    expect(firstDiff[0]?.content).toContain('Alice')
+    expect(firstDiff[0]?.content).toContain('attention:control')
+
+    // Re-entering idle immediately with no new activity does NOT spin-loop.
+    router.notifySleepExit('main', 'idle', 'woken')
+    expect(router.notifySleepEnter('main', 'idle')).toBe(false)
+    expect(inbox.size).toBe(0)
+
+    // When a second channel gets a badge while channel 1 is unchanged, the diff
+    // lists ONLY channel 2 (item-level diff, not a full tray dump).
+    router.notifySleepExit('main', 'idle', 'woken')
     await router.routeInbound(
       'main',
-      message({ speaker_id: 'wecom:bob', speaker_name: 'Bob', content: 'quiet again' }),
+      message({
+        channel_key: 'wecom:group:2',
+        channel_label: 'Design group',
+        speaker_id: 'wecom:bob',
+        speaker_name: 'Bob',
+        content: 'design note',
+      }),
     )
-    expect(injected()).toContain('Bob')
+    const wokenEn = withLocale('en', () => router.notifySleepEnter('main', 'idle'))
+    expect(wokenEn).toBe(true)
+    const secondDiff = inbox.getPending()
+    expect(secondDiff).toHaveLength(1)
+    expect(secondDiff[0]?.content).toContain('[Tray update]')
+    expect(secondDiff[0]?.content).toContain('Design group')
+    expect(secondDiff[0]?.content).toContain('1 new unread')
+    expect(secondDiff[0]?.content).not.toContain('Project group')
 
+    // Reading channel 1 clears it; a later new message in channel 1 cleanly
+    // triggers a fresh diff (no stale pin_id blindspot).
+    router.notifySleepExit('main', 'idle', 'woken')
     const read = router.readUnread('main', 'wecom:group:1', { limit: 10 })
-    expect(read.messages).toHaveLength(2)
-    expect(shortTerm.listPinned().some((item) => item.pin_id === 'unread_notifications')).toBe(
-      false,
+    expect(read.messages).toHaveLength(1)
+    await router.routeInbound(
+      'main',
+      message({ speaker_id: 'wecom:carol', speaker_name: 'Carol', content: 'after clear' }),
     )
+    expect(withLocale('en', () => router.notifySleepEnter('main', 'idle'))).toBe(true)
+    const thirdDiff = inbox.getPending()
+    expect(thirdDiff).toHaveLength(1)
+    expect(thirdDiff[0]?.content).toContain('Project group')
+    expect(thirdDiff[0]?.content).toContain('Carol')
+    expect(thirdDiff[0]?.content).not.toContain('Design group')
+    expect(shortTerm.all()[0]).toBe(historicalRef)
+    expect(resetCount).toBe(0)
   })
 
-  it('does not wake a passive owner or write a cursor for room badges and unaddressed threads', async () => {
+  it('suppresses badges and defers digests during waiting, releasing digests on exit and skipping read messages', async () => {
+    const { scorer, inbox, router, message } = setup({
+      digestBatchSize: 2,
+      trayIdleWakeCooldownMs: 0,
+    })
+    scorer.setChannelDefault('wecom:group:digest', 'digest')
+    scorer.setChannelDefault('wecom:group:badge', 'badge')
+
+    // Enter waiting (e.g., waiting on async tool/bubble): neither badges nor digests interrupt.
+    router.notifySleepEnter('main', 'waiting')
+    await router.routeInbound(
+      'main',
+      message({ channel_key: 'wecom:group:badge', channel_label: 'Quiet', content: 'badge msg' }),
+    )
+    await router.routeInbound(
+      'main',
+      message({ channel_key: 'wecom:group:digest', channel_label: 'Digest', content: 'd1' }),
+    )
+    await router.routeInbound(
+      'main',
+      message({ channel_key: 'wecom:group:digest', channel_label: 'Digest', content: 'd2' }),
+    )
+    expect(inbox.size).toBe(0)
+    expect(await inbox.waitForMessage(0)).toBe(false)
+
+    // Exiting waiting back to active releases the deferred digest without injecting tray badges.
+    expect(router.notifySleepExit('main', 'waiting', 'woken')).toBe(true)
+    const pendingAfterWaiting = inbox.getPending()
+    expect(pendingAfterWaiting).toHaveLength(1)
+    expect(pendingAfterWaiting[0]?.source).toBe('attention_digest')
+    expect(pendingAfterWaiting[0]?.content).toContain('d1')
+    expect(pendingAfterWaiting[0]?.content).toContain('d2')
+
+    // When a digest channel is still buffered, it must not also appear in tray diff;
+    // and if the owner reads it before flush, flushDigest must not re-deliver it.
+    await router.routeInbound(
+      'main',
+      message({ channel_key: 'wecom:group:digest', channel_label: 'Digest', content: 'd3' }),
+    )
+    expect(router.notifySleepEnter('main', 'idle')).toBe(true)
+    const idleDiff = inbox.getPending()
+    expect(idleDiff).toHaveLength(1)
+    expect(idleDiff[0]?.content).toContain('Quiet')
+    expect(idleDiff[0]?.content).not.toContain('Digest')
+
+    router.notifySleepExit('main', 'idle', 'woken')
+    router.readUnread('main', 'wecom:group:digest', { limit: 10 })
+    expect(router.flushDigest('main', 'wecom:group:digest', { force: true })).toBe(false)
+    expect(inbox.size).toBe(0)
+  })
+
+  it('prevents idle bounce spin-loops in busy group chats via cooldown and delivers accumulated diffs on natural timeout', async () => {
+    let clock = 100_000
+    const { scorer, inbox, router, message } = setup({
+      trayIdleWakeCooldownMs: 60_000,
+      now: () => clock,
+    })
+    scorer.setChannelDefault('wecom:group:1', 'badge')
+
+    // Busy work ends -> first idle entry wakes immediately with +2 unread.
+    await router.routeInbound('main', message({ speaker_name: 'Alice', content: 'm1' }))
+    await router.routeInbound('main', message({ speaker_name: 'Bob', content: 'm2' }))
+    expect(withLocale('zh-CN', () => router.notifySleepEnter('main', 'idle'))).toBe(true)
+    expect(inbox.getPending()[0]?.content).toContain('新增 2 条未读')
+
+    // Agent ignores the group and thinks for 5s while m3 arrives, then sleeps idle again:
+    // cooldown prevents an immediate bounce spin-loop.
+    router.notifySleepExit('main', 'idle', 'woken')
+    clock += 5_000
+    await router.routeInbound('main', message({ speaker_name: 'Carol', content: 'm3' }))
+    expect(router.notifySleepEnter('main', 'idle')).toBe(false)
+    expect(inbox.size).toBe(0)
+
+    // While resting in idle, m4 arrives -> still silent (0 wakeups).
+    clock += 20_000
+    await router.routeInbound('main', message({ speaker_name: 'Dave', content: 'm4' }))
+    expect(inbox.size).toBe(0)
+
+    // Natural timeout of timed sleep(60, state="idle") rides along with the aggregated diff (+2 new, 4 total).
+    clock += 35_000
+    expect(withLocale('zh-CN', () => router.notifySleepExit('main', 'idle', 'timeout'))).toBe(true)
+    const timeoutDiff = inbox.getPending()
+    expect(timeoutDiff).toHaveLength(1)
+    expect(timeoutDiff[0]?.content).toContain('新增 2 条未读（共 4 条）')
+    // Non-waking push: does not trigger an extra wakeup signal.
+    expect(await inbox.waitForMessage(0)).toBe(false)
+
+    // Calling readUnread clears cooldown immediately so subsequent new messages wake promptly.
+    clock += 2_000
+    router.readUnread('main', 'wecom:group:1', { limit: 10 })
+    await router.routeInbound('main', message({ speaker_name: 'Eve', content: 'm5' }))
+    expect(router.notifySleepEnter('main', 'idle')).toBe(true)
+    expect(inbox.getPending()[0]?.content).toContain('Eve')
+  })
+
+  it('reinjects a full live tray snapshot after compression sweeps away earlier tray messages and unpins legacy snapshots', async () => {
     const { mailbox, scorer, shortTerm, inbox, router, message } = setup({
+      trayIdleWakeCooldownMs: 0,
+    })
+    // Simulate a legacy snapshot that still carried an `unread_notifications` pin.
+    shortTerm.pin('unread_notifications', 'Legacy tray', 'stale content', { systemManaged: true })
+    router.registerOwner({ ownerId: 'main', shortTerm, inbox, scorer, getIsSleeping: () => false })
+    expect(shortTerm.listPinned()).toEqual([])
+
+    scorer.setChannelDefault('wecom:group:1', 'badge')
+    await router.routeInbound(
+      'main',
+      message({ speaker_name: 'Alice', content: 'before compress' }),
+    )
+
+    // Before compression, syncTrayAfterCompression is a no-op (never interrupts active work).
+    expect(router.syncTrayAfterCompression('main')).toBe(false)
+
+    shortTerm.append({ role: 'user', content: 'turn 1' })
+    shortTerm.append({ role: 'assistant', content: 'reply 1' })
+    shortTerm.append({ role: 'user', content: 'turn 2' })
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'summary'))
+    await shortTerm.compressMessages(brain, { keepTailCount: 1 })
+    expect(shortTerm.compressGeneration).toBe(1)
+
+    // After compression swept the head and no attention_tray message remains, full live tray is appended.
+    expect(withLocale('zh-CN', () => router.syncTrayAfterCompression('main'))).toBe(true)
+    const trayMsgs = shortTerm.all().filter((m) => m.source === 'attention_tray')
+    expect(trayMsgs).toHaveLength(1)
+    expect(trayMsgs[0]?.content).toContain('未读消息托盘')
+    expect(trayMsgs[0]?.content).toContain('Project group')
+    expect(trayMsgs[0]?.content).toContain('Alice')
+
+    // Baseline is aligned: entering idle now does NOT duplicate what compression just showed.
+    expect(router.notifySleepEnter('main', 'idle')).toBe(false)
+    expect(inbox.size).toBe(0)
+
+    // An incremental compression that leaves the attention_tray message in shortTerm does not duplicate it.
+    shortTerm.append({ role: 'assistant', content: 'after tray' })
+    await shortTerm.compressMessages(brain, { keepTailCount: 2 })
+    expect(shortTerm.compressGeneration).toBe(2)
+    expect(router.syncTrayAfterCompression('main')).toBe(false)
+    expect(shortTerm.all().filter((m) => m.source === 'attention_tray')).toHaveLength(1)
+
+    // Reading everything then compressing does not reinject an empty tray.
+    router.readUnread('main', 'wecom:group:1', { limit: 10 })
+    expect(mailbox.getUnreadSummaries('main').filter((s) => s.unread_count > 0)).toEqual([])
+    await shortTerm.compressMessages(brain, { keepTailCount: 0 })
+    expect(router.syncTrayAfterCompression('main')).toBe(false)
+  })
+
+  it('integrates AgentRuntime sleep(state=idle) and attention_tray messages cleanly end-to-end', async () => {
+    const mailbox = new MailboxStore(':memory:')
+    const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir('e2e-tray') })
+    const memory = new MemoryEngine({
+      store: new InMemoryMemoryStore(),
+      embedder: new NoopEmbedder(),
+    })
+    await memory.init()
+    const brain = new Brain('mock', 'm1')
+    let turn = 0
+    let seenTrayOnTurn2 = false
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req) => {
+        turn += 1
+        if (turn === 1) {
+          return {
+            content: '',
+            toolCalls: [
+              { id: 'sleep-idle-1', name: 'sleep', arguments: { state: 'idle', seconds: 60 } },
+            ],
+            stopReason: 'tool_use',
+            model: 'm1',
+            provider: 'mock',
+            usage: { input_tokens: 10, output_tokens: 10 },
+            reasoningContent: null,
+          }
+        }
+        seenTrayOnTurn2 = req.messages.some(
+          (m) =>
+            m.source === 'attention_tray' &&
+            typeof m.content === 'string' &&
+            m.content.includes('Project group'),
+        )
+        return 'checked tray'
+      }),
+    )
+    const runtime = new AgentRuntime({
+      brain,
+      memory,
+      enforceToolRequired: false,
+      autoRecallEnabled: false,
+    })
+    const router = new AttentionRouter({ mailbox, trayIdleWakeCooldownMs: 0 })
+    router.registerOwner({
+      ownerId: 'main',
+      shortTerm: runtime.shortTerm,
+      inbox: runtime.inboxWatcher,
+      scorer,
+      getIsSleeping: () => runtime.state.is_sleeping,
+      getSleepState: () => runtime.state.sleep_state ?? null,
+      onSleepStateChange: (listener) => runtime.onSleepStateChange(listener),
+      onBeforeCycle: (listener) => runtime.onBeforeCycle(listener),
+    })
+    for (const tool of createSystemTools({
+      brain,
+      shortTerm: runtime.shortTerm,
+      state: runtime.state,
+      inbox: runtime.inboxWatcher,
+      onSleepEnter: (sleepState) => runtime.notifySleepEnter(sleepState, 'sleep_tool'),
+      onSleepExit: (sleepState, outcome) =>
+        runtime.notifySleepExit(sleepState, outcome, 'sleep_tool'),
+    })) {
+      runtime.tools.register(tool)
+    }
+    cleanups.push(() => {
+      router.shutdown()
+      runtime.close()
+      mailbox.close()
+    })
+
+    scorer.setChannelDefault('wecom:group:1', 'badge')
+    await router.routeInbound('main', {
+      channel_key: 'wecom:group:1',
+      channel_label: 'Project group',
+      speaker_kind: 'user',
+      speaker_id: 'wecom:alice',
+      speaker_name: 'Alice',
+      content: 'quiet update while busy',
+    })
+    // Trigger turn 1: agent calls sleep(state="idle", seconds=60), wakes immediately on busy diff,
+    // closes the tool call cleanly, and turn 2 receives the standalone attention_tray user message.
+    runtime.enqueue({ sender_id: 'u1', content: 'wrap up', conversation_id: null, source: 'rest' })
+    await runtime.stepOnce()
+    expect(turn).toBe(2)
+    expect(seenTrayOnTurn2).toBe(true)
+    const roles = runtime.shortTerm.all().map((m) => `${m.role}:${m.source ?? ''}`)
+    const toolIdx = roles.indexOf('tool:tool')
+    const trayIdx = roles.indexOf('user:attention_tray')
+    expect(toolIdx).toBeGreaterThan(-1)
+    expect(trayIdx).toBe(toolIdx + 1)
+  })
+
+  it('does not wake a sleeping owner or write a cursor for room badges and unaddressed force_badge threads', async () => {
+    const { mailbox, scorer, shortTerm, inbox, router, message } = setup({
+      trayIdleWakeCooldownMs: 0,
       getChannelAccess: () => ({ minSeq: 0 }),
     })
     router.registerOwner({
@@ -456,7 +757,7 @@ describe('AttentionRouter', () => {
       shortTerm,
       inbox,
       getIsSleeping: () => true,
-      getIsPassive: () => true,
+      getSleepState: () => 'idle',
     })
     const channel_key = 'room:quiet'
     const root = await router.routeInbound('main', message({ channel_key }), {
@@ -469,11 +770,20 @@ describe('AttentionRouter', () => {
       message({ channel_key, thread_root_id: root.message.message_id }),
     )
     expect(reply.delivery).toBe('badge')
-    expect(shortTerm.listPinned()).toHaveLength(1)
+    expect(shortTerm.listPinned()).toEqual([])
     expect(mailbox.listCursorsForChannel(channel_key)).toEqual([])
     expect(inbox.size).toBe(0)
     expect(await inbox.waitForMessage(0)).toBe(false)
     expect(router.flushAll()).toBe(0)
+
+    // Pure force_badge traffic on a separate channel must NOT wake even on explicit `-> idle` entry.
+    const forcedChannel = 'room:breaker'
+    await router.routeInbound('main', message({ channel_key: forcedChannel }), {
+      force_badge: true,
+    })
+    router.readUnread('main', channel_key, { limit: 10 })
+    expect(router.notifySleepEnter('main', 'idle')).toBe(false)
+    expect(inbox.size).toBe(0)
   })
 
   it('rejects kicked owners and drops queued digests; a subsequent join only sees new speakers and counts', async () => {
@@ -551,50 +861,50 @@ describe('AttentionRouter', () => {
     expect(getPublicUnreadSummaries(mailbox, 'main')).toEqual([])
   })
 
-  it('wakes a passive owner only while it rests, for the main line and sprites alike', async () => {
-    const { scorer, shortTerm, inbox, router, message } = setup()
-    let sleeping = true
-    let passive = true
+  it('keeps ordinary badges silent while resting in idle for main line and sprites alike', async () => {
+    const { scorer, shortTerm, inbox, router, message } = setup({ trayIdleWakeCooldownMs: 0 })
+    let sleepState: SleepState | null = 'idle'
     router.registerOwner({
       ownerId: 'main',
       shortTerm,
       inbox,
       scorer,
-      getIsSleeping: () => sleeping,
-      getIsPassive: () => passive,
+      getIsSleeping: () => sleepState !== null,
+      getSleepState: () => sleepState,
     })
     scorer.setChannelDefault('wecom:group:1', 'badge')
 
+    // Already resting in idle: ordinary badge stays silent (no unexpected wake).
     await router.routeInbound('main', message({ content: 'quiet one' }))
     expect(inbox.size).toBe(0)
-    // The tray refresh is the external event a passive rest waits for.
-    expect(await inbox.waitForMessage(0)).toBe(true)
+    expect(await inbox.waitForMessage(0)).toBe(false)
 
-    // An already running owner reads the same pin without being interrupted.
-    sleeping = false
+    // Active / waiting also stays silent.
+    sleepState = null
     await router.routeInbound('main', message({ content: 'quiet two' }))
-    expect(await inbox.waitForMessage(0)).toBe(false)
-
-    // A non-passive owner keeps its idle timeout instead of a hard wake.
-    sleeping = true
-    passive = false
+    expect(inbox.size).toBe(0)
+    sleepState = 'waiting'
+    router.notifySleepEnter('main', 'waiting')
     await router.routeInbound('main', message({ content: 'quiet three' }))
-    expect(await inbox.waitForMessage(0)).toBe(false)
+    expect(inbox.size).toBe(0)
 
-    // The rule keys on the owner's state, never on the owner kind: a passive
-    // sprite (or a main line with `agent.passive_mode` on) wakes the same way.
-    sleeping = true
-    passive = true
+    // The same rule applies uniformly to sprites.
+    const spriteInbox = new InboxWatcher()
     router.registerOwner({
       ownerId: 'sprite:spr_a',
       shortTerm,
-      inbox,
+      inbox: spriteInbox,
       scorer,
-      getIsSleeping: () => sleeping,
-      getIsPassive: () => passive,
+      getIsSleeping: () => true,
+      getSleepState: () => 'idle',
     })
     await router.routeInbound('sprite:spr_a', message({ content: 'quiet sprite' }))
-    expect(await inbox.waitForMessage(0)).toBe(true)
+    expect(spriteInbox.size).toBe(0)
+    expect(await spriteInbox.waitForMessage(0)).toBe(false)
+
+    // Explicit `-> idle` entry flushes the accumulated diff for main and sprites alike.
+    expect(router.notifySleepEnter('sprite:spr_a', 'idle')).toBe(true)
+    expect(spriteInbox.getPending()[0]?.source).toBe('attention_tray')
   })
 })
 

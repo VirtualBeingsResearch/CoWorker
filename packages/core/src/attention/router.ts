@@ -10,6 +10,7 @@ import {
   type MailboxMessageInput,
   type MailboxStore,
   type ReadUnreadResult,
+  type UnreadChannelSummary,
 } from './mailbox.js'
 import {
   routeForMode,
@@ -19,7 +20,27 @@ import {
   type AttentionMode,
   type AttentionRoute,
   type AttentionScorer,
+  type SleepExitOutcome,
+  type SleepState,
+  type SleepTransitionEvent,
+  type SleepTransitionSource,
 } from './types.js'
+
+export interface TrayInviteItem {
+  id: string
+  line: string
+}
+
+export interface TrayNoticeItem {
+  id: string
+  text: string
+}
+
+export interface AttentionTrayProvider {
+  getInvites(ownerId: string): readonly TrayInviteItem[]
+  getNotices(ownerId: string): readonly TrayNoticeItem[]
+  consumeNotices(ownerId: string, ids: readonly string[]): void
+}
 
 export interface AttentionOwnerTarget {
   ownerId: string
@@ -28,7 +49,10 @@ export interface AttentionOwnerTarget {
   scorer: AttentionScorer
   tasks?: TaskStore | null
   getIsSleeping?: () => boolean
-  /** Passive owners rest until an external event; a tray refresh counts as one. */
+  getSleepState?: () => SleepState | null
+  onSleepStateChange?: (listener: (event: SleepTransitionEvent) => void) => () => void
+  onBeforeCycle?: (listener: () => void) => () => void
+  /** @deprecated Legacy flag kept optional for caller compatibility; routing keys on sleep state. */
   getIsPassive?: () => boolean
 }
 
@@ -54,6 +78,7 @@ export interface RouteInboundResult {
   decision: AttentionDecision
   delivery: AttentionRoute
   queued_for_digest: boolean
+  /** @deprecated Tray updates are append-only (`attention_tray`), no longer mutating short-term pins. */
   pin_updated: boolean
 }
 
@@ -64,12 +89,18 @@ export interface AttentionRouterOptions {
   digestWindowMs?: number
   /** Digest batch threshold (default 5 messages). */
   digestBatchSize?: number
+  /**
+   * Minimum cooldown between badge-driven `-> idle` wakeups (default 60s).
+   * Prevents spin-loops when busy group chats keep growing during thinking turns;
+   * cleared immediately for a channel when the owner calls `read_unread`.
+   */
+  trayIdleWakeCooldownMs?: number
   /** Convenience: register these owners immediately after construction. */
   owners?: AttentionOwnerTarget[]
   /** Current actor scoped membership and history floor for private channels. */
   getChannelAccess?: AttentionChannelAccess
-  /** Optional actor scoped lines for the unread tray (e.g. pending IM invites). */
-  getTrayLines?: (ownerId: string) => string[]
+  /** Optional structured tray provider (e.g. pending IM invites and one-shot notices). */
+  trayProvider?: AttentionTrayProvider
   now?: () => number
 }
 
@@ -86,7 +117,41 @@ interface DigestBatch {
   channel_label: string
   entries: DigestEntry[]
   timer: NodeJS.Timeout | null
+  deferred: boolean
 }
+
+interface DeliveredChannelWatermark {
+  latest_seq: number
+  unread_count: number
+  mention_count: number
+}
+
+interface OwnerTrayState {
+  sleepState: SleepState | null
+  sleepSource: SleepTransitionSource | null
+  deliveredChannels: Map<string, DeliveredChannelWatermark>
+  deliveredInviteIds: Set<string>
+  nonForceBadgeChannels: Set<string>
+  channelLastNotifiedAtMs: Map<string, number>
+  lastBadgeIdleWakeAtMs: number | null
+  lastTrayCompressGeneration: number
+}
+
+interface DiffChannelItem {
+  summary: UnreadChannelSummary
+  added: number
+  isNew: boolean
+}
+
+interface TrayDiff {
+  channels: DiffChannelItem[]
+  invites: TrayInviteItem[]
+  notices: TrayNoticeItem[]
+}
+
+const DEFAULT_TRAY_IDLE_WAKE_COOLDOWN_MS = 60_000
+export const ATTENTION_TRAY_PARTICIPANT_ID = 'attention:tray'
+export const ATTENTION_TRAY_SOURCE = 'attention_tray'
 
 function isStoredMessage(value: MailboxMessageInput | MailboxMessage): value is MailboxMessage {
   const record = value as unknown as Record<string, unknown>
@@ -148,26 +213,33 @@ export type AttentionDeliveredReadListener = (
 const log = getLogger('core.attention.router')
 
 /**
- * Four-mode attention delivery hub for the main line and every sprite.
+ * Unified attention delivery hub for the main line and every sprite.
  *
- * `immediate` wakes the inbox with the full message, `digest` batches by time
- * or count, and `badge` updates only the system-managed unread tray pin.
- * `mention_or_badge` selects one of the latter two from the mention flag. The
- * L0 lock remains authoritative over all room/member policy overrides.
+ * Combines stimulus routing (`immediate`, `digest`, `badge`) with the owner's
+ * current attention state (`active`, `waiting`, `idle`):
+ * - `immediate` delivers full content immediately across all states.
+ * - `digest` batches by time or count, defers while `waiting`, and releases on
+ *   returning to `active` or entering `idle`.
+ * - `badge` and tray control items (`invite`, one-shot `notice`) are delivered
+ *   strictly append-only — as item-level diffs (`attention_tray`) at `idle`
+ *   boundaries, or as a live full snapshot after short-term compression sweeps
+ *   earlier tray messages away.
  */
 export class AttentionRouter {
   private readonly mailbox: MailboxStore
   private readonly feedbackScheduler: AttentionFeedbackScheduler | null
   private readonly digestWindowMs: number
   private readonly digestBatchSize: number
+  private readonly trayIdleWakeCooldownMs: number
   private readonly now: () => number
   private readonly targets = new Map<string, AttentionOwnerTarget>()
+  private readonly ownerStates = new Map<string, OwnerTrayState>()
   private readonly digests = new Map<string, DigestBatch>()
   private getChannelAccess: AttentionChannelAccess | undefined
-  private getTrayLines: ((ownerId: string) => string[]) | undefined
+  private trayProvider: AttentionTrayProvider | undefined
   private renderImMessage?: (owner: string, message: MailboxMessage) => string | undefined
   private readonly announcements = new Map<string, Map<string, number>>()
-  private readonly resetSubscriptions = new Map<string, () => void>()
+  private readonly ownerSubscriptions = new Map<string, Array<() => void>>()
   private readonly deliveredReadListeners = new Set<AttentionDeliveredReadListener>()
 
   /**
@@ -198,17 +270,17 @@ export class AttentionRouter {
 
   bindIm(
     access: AttentionChannelAccess,
-    tray: (owner: string) => string[],
+    tray: AttentionTrayProvider,
     render: (owner: string, message: MailboxMessage) => string | undefined,
   ): () => void {
     this.getChannelAccess = access
-    this.getTrayLines = tray
+    this.trayProvider = tray
     this.renderImMessage = render
     for (const target of this.targets.values()) this.refreshTray(target.ownerId)
     return () => {
       if (this.getChannelAccess !== access) return
       this.getChannelAccess = undefined
-      this.getTrayLines = undefined
+      this.trayProvider = undefined
       this.renderImMessage = undefined
       this.announcements.clear()
     }
@@ -269,35 +341,76 @@ export class AttentionRouter {
     this.mailbox = options.mailbox
     this.feedbackScheduler = options.feedbackScheduler ?? null
     this.getChannelAccess = options.getChannelAccess
-    this.getTrayLines = options.getTrayLines
+    this.trayProvider = options.trayProvider
     this.digestWindowMs = Math.max(1, Math.trunc(options.digestWindowMs ?? 30_000))
     this.digestBatchSize = Math.max(1, Math.trunc(options.digestBatchSize ?? 5))
+    this.trayIdleWakeCooldownMs = Math.max(
+      0,
+      Math.trunc(options.trayIdleWakeCooldownMs ?? DEFAULT_TRAY_IDLE_WAKE_COOLDOWN_MS),
+    )
     this.now = options.now ?? (() => Date.now())
     for (const owner of options.owners ?? []) this.registerOwner(owner)
+  }
+
+  private resolveSleepState(
+    target: AttentionOwnerTarget,
+    state: OwnerTrayState,
+  ): SleepState | null {
+    if (state.sleepState !== null) return state.sleepState
+    if (target.getSleepState) return target.getSleepState()
+    if (target.getIsSleeping?.() === true) return 'idle'
+    return null
   }
 
   registerOwner(target: AttentionOwnerTarget): void {
     const ownerId = target.ownerId.trim()
     if (!ownerId) throw new Error('attention owner_id is required')
     this.unregisterOwner(ownerId)
-    this.targets.set(ownerId, { ...target, ownerId })
-    this.resetSubscriptions.set(
-      ownerId,
-      target.shortTerm.onContextReset(() => this.announcements.delete(ownerId)),
-    )
-    if (this.getTrayLines) this.refreshTray(ownerId)
+    const normalized: AttentionOwnerTarget = { ...target, ownerId }
+    this.targets.set(ownerId, normalized)
+    // Clean up any legacy unread tray pin restored from an older snapshot.
+    normalized.shortTerm.unpin(ATTENTION_UNREAD_PIN_ID)
+    const ownerState: OwnerTrayState = {
+      sleepState: normalized.getSleepState?.() ?? null,
+      sleepSource: null,
+      deliveredChannels: new Map(),
+      deliveredInviteIds: new Set(),
+      nonForceBadgeChannels: new Set(),
+      channelLastNotifiedAtMs: new Map(),
+      lastBadgeIdleWakeAtMs: null,
+      lastTrayCompressGeneration: normalized.shortTerm.compressGeneration,
+    }
+    this.ownerStates.set(ownerId, ownerState)
+    const unsubs: Array<() => void> = [
+      normalized.shortTerm.onContextReset(() => this.announcements.delete(ownerId)),
+    ]
+    if (normalized.onSleepStateChange) {
+      unsubs.push(
+        normalized.onSleepStateChange((event) => this.handleSleepTransition(ownerId, event)),
+      )
+    }
+    if (normalized.onBeforeCycle) {
+      unsubs.push(normalized.onBeforeCycle(() => this.syncTrayAfterCompression(ownerId)))
+    }
+    this.ownerSubscriptions.set(ownerId, unsubs)
+    if (this.trayProvider) this.refreshTray(ownerId)
     this.feedbackScheduler?.registerTarget(ownerId, {
-      inbox: target.inbox,
-      shortTerm: target.shortTerm,
-      ...(target.getIsSleeping ? { getIsSleeping: target.getIsSleeping } : {}),
+      inbox: normalized.inbox,
+      shortTerm: normalized.shortTerm,
+      ...(normalized.getIsSleeping
+        ? { getIsSleeping: normalized.getIsSleeping }
+        : normalized.getSleepState
+          ? { getIsSleeping: () => normalized.getSleepState?.() !== null }
+          : {}),
     })
   }
 
   unregisterOwner(ownerId: string): void {
     const owner = ownerId.trim()
     this.targets.delete(owner)
-    this.resetSubscriptions.get(owner)?.()
-    this.resetSubscriptions.delete(owner)
+    this.ownerStates.delete(owner)
+    for (const stop of this.ownerSubscriptions.get(owner) ?? []) stop()
+    this.ownerSubscriptions.delete(owner)
     this.announcements.delete(owner)
     this.feedbackScheduler?.unregisterTarget(owner)
     for (const [key, batch] of [...this.digests]) {
@@ -317,6 +430,16 @@ export class AttentionRouter {
 
   private digestKey(ownerId: string, channelKey: string): string {
     return `${ownerId}\u0000${channelKey}`
+  }
+
+  private activeDigestChannels(ownerId: string): Set<string> {
+    const active = new Set<string>()
+    for (const batch of this.digests.values()) {
+      if (batch.owner_id === ownerId && batch.entries.length > 0) {
+        active.add(batch.channel_key)
+      }
+    }
+    return active
   }
 
   private taskKeywords(target: AttentionOwnerTarget): string[] {
@@ -396,18 +519,488 @@ export class AttentionRouter {
     }
   }
 
+  private pruneStaleDeliveredState(
+    ownerState: OwnerTrayState,
+    summaries: readonly UnreadChannelSummary[],
+    invites: readonly TrayInviteItem[],
+  ): void {
+    const liveChannels = new Map(summaries.map((item) => [item.channel_key, item]))
+    for (const [channelKey, prev] of [...ownerState.deliveredChannels]) {
+      const live = liveChannels.get(channelKey)
+      if (!live) {
+        ownerState.deliveredChannels.delete(channelKey)
+        ownerState.nonForceBadgeChannels.delete(channelKey)
+        ownerState.channelLastNotifiedAtMs.delete(channelKey)
+      } else if (
+        live.unread_count < prev.unread_count &&
+        live.latest_seq <= prev.latest_seq &&
+        live.mention_count <= prev.mention_count
+      ) {
+        ownerState.deliveredChannels.set(channelKey, {
+          latest_seq: live.latest_seq,
+          unread_count: live.unread_count,
+          mention_count: live.mention_count,
+        })
+      }
+    }
+    for (const channelKey of [...ownerState.nonForceBadgeChannels]) {
+      if (!liveChannels.has(channelKey)) ownerState.nonForceBadgeChannels.delete(channelKey)
+    }
+    for (const channelKey of [...ownerState.channelLastNotifiedAtMs.keys()]) {
+      if (!liveChannels.has(channelKey)) ownerState.channelLastNotifiedAtMs.delete(channelKey)
+    }
+    const liveInviteIds = new Set(invites.map((invite) => invite.id))
+    for (const inviteId of [...ownerState.deliveredInviteIds]) {
+      if (!liveInviteIds.has(inviteId)) ownerState.deliveredInviteIds.delete(inviteId)
+    }
+  }
+
+  private reconcileChannelAfterRead(ownerId: string, channelKey: string): void {
+    const ownerState = this.ownerStates.get(ownerId)
+    if (!ownerState) return
+    ownerState.channelLastNotifiedAtMs.delete(channelKey)
+    ownerState.lastBadgeIdleWakeAtMs = null
+    ownerState.nonForceBadgeChannels.delete(channelKey)
+    const remaining = this.listUnread(ownerId).find(
+      (item) => item.channel_key === channelKey && item.unread_count > 0,
+    )
+    if (!remaining) {
+      ownerState.deliveredChannels.delete(channelKey)
+    } else {
+      ownerState.deliveredChannels.set(channelKey, {
+        latest_seq: remaining.latest_seq,
+        unread_count: remaining.unread_count,
+        mention_count: remaining.mention_count,
+      })
+    }
+  }
+
+  private buildTrayDiff(ownerId: string): TrayDiff {
+    const ownerState = this.ownerStates.get(ownerId)
+    if (!ownerState) return { channels: [], invites: [], notices: [] }
+    const summaries = this.listUnread(ownerId).filter((summary) => summary.unread_count > 0)
+    const invites = [...(this.trayProvider?.getInvites(ownerId) ?? [])]
+    const notices = [...(this.trayProvider?.getNotices(ownerId) ?? [])]
+    this.pruneStaleDeliveredState(ownerState, summaries, invites)
+
+    const digestChannels = this.activeDigestChannels(ownerId)
+    const channels: DiffChannelItem[] = []
+    for (const summary of summaries) {
+      if (digestChannels.has(summary.channel_key)) continue
+      const prev = ownerState.deliveredChannels.get(summary.channel_key)
+      const isNew = !prev || prev.unread_count === 0
+      const hasNewSeq = prev ? summary.latest_seq > prev.latest_seq : true
+      const hasNewMention = prev ? summary.mention_count > prev.mention_count : false
+      if (!isNew && !hasNewSeq && !hasNewMention) continue
+      const added = isNew
+        ? summary.unread_count
+        : Math.min(
+            summary.unread_count,
+            Math.max(summary.unread_count - prev.unread_count, hasNewSeq ? 1 : 0),
+          )
+      channels.push({ summary, added, isNew })
+    }
+    const diffInvites = invites.filter((invite) => !ownerState.deliveredInviteIds.has(invite.id))
+    return { channels, invites: diffInvites, notices }
+  }
+
+  private renderTrayDiff(diff: TrayDiff): string {
+    const lines: string[] = [tr('attention.tray.update_header')]
+    if (diff.invites.length > 0) {
+      lines.push(tr('im.tray_invites'))
+      for (const invite of diff.invites) lines.push(invite.line)
+      lines.push(tr('im.tray_invite_hint'))
+    }
+    for (const notice of diff.notices) {
+      lines.push(notice.text)
+    }
+    for (const item of diff.channels) {
+      const { summary, added, isNew } = item
+      const speakers = summary.latest_speakers.join(', ') || tr('attention.tray.unknown_speaker')
+      const mention = summary.mention_count > 0 ? tr('attention.tray.mention_suffix') : ''
+      const channel = summary.channel_label || summary.channel_key
+      if (isNew) {
+        lines.push(
+          tr('attention.tray.channel_added', {
+            channel,
+            added,
+            speakers,
+            mention,
+          }),
+        )
+      } else if (added > 0) {
+        lines.push(
+          tr('attention.tray.channel_updated', {
+            channel,
+            added,
+            unread: summary.unread_count,
+            speakers,
+            mention,
+          }),
+        )
+      } else {
+        lines.push(
+          tr('attention.tray.channel_line', {
+            channel,
+            unread: summary.unread_count,
+            speakers,
+            mention,
+          }),
+        )
+      }
+      lines.push(
+        tr('attention.tray.read_hint', {
+          participant: 'attention:control',
+          channel_key: summary.channel_key,
+        }),
+      )
+    }
+    return lines.join('\n')
+  }
+
+  private renderFullTraySnapshot(
+    summaries: readonly UnreadChannelSummary[],
+    invites: readonly TrayInviteItem[],
+    notices: readonly TrayNoticeItem[],
+  ): string {
+    const lines: string[] = []
+    if (summaries.length > 0) {
+      lines.push(tr('attention.tray.header', { count: summaries.length }))
+    }
+    if (invites.length > 0) {
+      lines.push(tr('im.tray_invites'))
+      for (const invite of invites) lines.push(invite.line)
+      lines.push(tr('im.tray_invite_hint'))
+    }
+    for (const notice of notices) {
+      lines.push(notice.text)
+    }
+    for (const summary of summaries) {
+      const speakers = summary.latest_speakers.join(', ') || tr('attention.tray.unknown_speaker')
+      const mention = summary.mention_count > 0 ? tr('attention.tray.mention_suffix') : ''
+      lines.push(
+        tr('attention.tray.channel_line', {
+          channel: summary.channel_label || summary.channel_key,
+          unread: summary.unread_count,
+          speakers,
+          mention,
+        }),
+      )
+      lines.push(
+        tr('attention.tray.read_hint', {
+          participant: 'attention:control',
+          channel_key: summary.channel_key,
+        }),
+      )
+    }
+    return lines.join('\n')
+  }
+
+  private commitDelivered(
+    ownerId: string,
+    delivered: {
+      channels: readonly UnreadChannelSummary[]
+      invites: readonly TrayInviteItem[]
+      notices: readonly TrayNoticeItem[]
+    },
+    options: {
+      stampChannelCooldown: boolean
+      stampGlobalBadgeCooldown: boolean
+      advanceCompressGeneration?: boolean
+    },
+  ): void {
+    const target = this.targets.get(ownerId)
+    const ownerState = this.ownerStates.get(ownerId)
+    if (!target || !ownerState) return
+    const now = this.now()
+    for (const summary of delivered.channels) {
+      ownerState.deliveredChannels.set(summary.channel_key, {
+        latest_seq: summary.latest_seq,
+        unread_count: summary.unread_count,
+        mention_count: summary.mention_count,
+      })
+      ownerState.nonForceBadgeChannels.delete(summary.channel_key)
+      if (options.stampChannelCooldown) {
+        ownerState.channelLastNotifiedAtMs.set(summary.channel_key, now)
+      }
+    }
+    if (options.stampGlobalBadgeCooldown) {
+      ownerState.lastBadgeIdleWakeAtMs = now
+    }
+    for (const invite of delivered.invites) {
+      ownerState.deliveredInviteIds.add(invite.id)
+    }
+    if (delivered.notices.length > 0) {
+      this.trayProvider?.consumeNotices(
+        ownerId,
+        delivered.notices.map((notice) => notice.id),
+      )
+    }
+    if (options.advanceCompressGeneration) {
+      ownerState.lastTrayCompressGeneration = target.shortTerm.compressGeneration
+    }
+  }
+
+  private needsFullSnapshotAfterCompression(
+    target: AttentionOwnerTarget,
+    ownerState: OwnerTrayState,
+  ): boolean {
+    if (target.shortTerm.compressGeneration <= ownerState.lastTrayCompressGeneration) return false
+    return !target.shortTerm
+      .all()
+      .some((msg) => msg.source === ATTENTION_TRAY_SOURCE || msg.pin_id === ATTENTION_UNREAD_PIN_ID)
+  }
+
+  private pushTrayDiff(
+    ownerId: string,
+    diff: TrayDiff,
+    options: {
+      wake: boolean
+      stampChannelCooldown: boolean
+      stampGlobalBadgeCooldown: boolean
+    },
+  ): boolean {
+    const target = this.targets.get(ownerId)
+    const ownerState = this.ownerStates.get(ownerId)
+    if (!target || !ownerState) return false
+    if (diff.channels.length === 0 && diff.invites.length === 0 && diff.notices.length === 0) {
+      return false
+    }
+    if (this.needsFullSnapshotAfterCompression(target, ownerState)) {
+      const digestChannels = this.activeDigestChannels(ownerId)
+      const summaries = this.listUnread(ownerId).filter(
+        (summary) => summary.unread_count > 0 && !digestChannels.has(summary.channel_key),
+      )
+      const invites = [...(this.trayProvider?.getInvites(ownerId) ?? [])]
+      const notices = [...(this.trayProvider?.getNotices(ownerId) ?? [])]
+      const body = this.renderFullTraySnapshot(summaries, invites, notices)
+      target.inbox.push(
+        {
+          participant_id: ATTENTION_TRAY_PARTICIPANT_ID,
+          content: `[${tr('attention.tray.pin_label')}]\n${body}`,
+          conversation_id: null,
+          source: ATTENTION_TRAY_SOURCE,
+          raw: {
+            attention_route: 'badge',
+            full_snapshot: true,
+            channels: summaries.map((item) => item.channel_key),
+            invite_ids: invites.map((invite) => invite.id),
+            notice_ids: notices.map((notice) => notice.id),
+          },
+        },
+        { wake: options.wake },
+      )
+      this.commitDelivered(
+        ownerId,
+        { channels: summaries, invites, notices },
+        {
+          stampChannelCooldown: options.stampChannelCooldown,
+          stampGlobalBadgeCooldown: options.stampGlobalBadgeCooldown,
+          advanceCompressGeneration: true,
+        },
+      )
+      return true
+    }
+    const content = this.renderTrayDiff(diff)
+    target.inbox.push(
+      {
+        participant_id: ATTENTION_TRAY_PARTICIPANT_ID,
+        content,
+        conversation_id: null,
+        source: ATTENTION_TRAY_SOURCE,
+        raw: {
+          attention_route: 'badge',
+          channels: diff.channels.map((item) => item.summary.channel_key),
+          invite_ids: diff.invites.map((invite) => invite.id),
+          notice_ids: diff.notices.map((notice) => notice.id),
+        },
+      },
+      { wake: options.wake },
+    )
+    this.commitDelivered(
+      ownerId,
+      {
+        channels: diff.channels.map((item) => item.summary),
+        invites: diff.invites,
+        notices: diff.notices,
+      },
+      {
+        stampChannelCooldown: options.stampChannelCooldown,
+        stampGlobalBadgeCooldown: options.stampGlobalBadgeCooldown,
+      },
+    )
+    return true
+  }
+
+  private releaseDeferredDigests(ownerId: string, wake: boolean): number {
+    let released = 0
+    for (const batch of [...this.digests.values()]) {
+      if (batch.owner_id !== ownerId || !batch.deferred) continue
+      if (this.flushDigest(ownerId, batch.channel_key, { wake, force: true })) {
+        released += 1
+      }
+    }
+    return released
+  }
+
+  handleSleepTransition(ownerId: string, event: SleepTransitionEvent): void {
+    if (event.kind === 'enter') {
+      this.notifySleepEnter(ownerId, event.state, event.source)
+    } else {
+      this.notifySleepExit(ownerId, event.previousState, event.outcome, event.source)
+    }
+  }
+
+  /**
+   * Called when an owner enters a sleep or rest state.
+   *
+   * Entering `idle` releases deferred digests, and when entered explicitly via
+   * the `sleep` tool also flushes any accumulated tray diff (respecting the
+   * badge idle-wake cooldown and excluding pure `force_badge` breaker items).
+   */
+  notifySleepEnter(
+    ownerId: string,
+    state: SleepState,
+    source: SleepTransitionSource = 'sleep_tool',
+  ): boolean {
+    const owner = ownerId.trim()
+    const target = this.targets.get(owner)
+    const ownerState = this.ownerStates.get(owner)
+    if (!target || !ownerState) return false
+    ownerState.sleepState = state
+    ownerState.sleepSource = source
+    if (source === 'pause' || state !== 'idle') return false
+
+    const releasedDigests = this.releaseDeferredDigests(owner, true)
+    if (source !== 'sleep_tool') return releasedDigests > 0
+
+    const diff = this.buildTrayDiff(owner)
+    const hasControl = diff.invites.length > 0 || diff.notices.length > 0
+    const now = this.now()
+    const cooldown = this.trayIdleWakeCooldownMs
+    const globalReady =
+      cooldown <= 0 ||
+      ownerState.lastBadgeIdleWakeAtMs === null ||
+      now - ownerState.lastBadgeIdleWakeAtMs >= cooldown
+    const hasEligibleBadge =
+      globalReady &&
+      diff.channels.some((item) => {
+        const key = item.summary.channel_key
+        if (!ownerState.nonForceBadgeChannels.has(key)) return false
+        if (cooldown <= 0) return true
+        const last = ownerState.channelLastNotifiedAtMs.get(key)
+        return last === undefined || now - last >= cooldown
+      })
+    if (!hasControl && !hasEligibleBadge) return releasedDigests > 0
+    return (
+      this.pushTrayDiff(owner, diff, {
+        wake: true,
+        stampChannelCooldown: diff.channels.length > 0,
+        stampGlobalBadgeCooldown: hasEligibleBadge,
+      }) || releasedDigests > 0
+    )
+  }
+
+  /**
+   * Called when an owner exits a sleep or rest state.
+   *
+   * Exiting `waiting` releases deferred digests back to the active loop without
+   * injecting tray noise. Natural timeout of an `idle` sleep appends any pending
+   * tray diff (including quiet room badges) at zero extra wakeup cost.
+   */
+  notifySleepExit(
+    ownerId: string,
+    previousState: SleepState,
+    outcome: SleepExitOutcome,
+    source: SleepTransitionSource = 'sleep_tool',
+  ): boolean {
+    const owner = ownerId.trim()
+    const target = this.targets.get(owner)
+    const ownerState = this.ownerStates.get(owner)
+    if (!target || !ownerState) return false
+    ownerState.sleepState = null
+    ownerState.sleepSource = null
+    if (source === 'pause') return false
+
+    if (previousState === 'waiting') {
+      return this.releaseDeferredDigests(owner, false) > 0
+    }
+    if (previousState === 'idle' && outcome === 'timeout') {
+      const releasedDigests = this.releaseDeferredDigests(owner, false)
+      const diff = this.buildTrayDiff(owner)
+      const pushed = this.pushTrayDiff(owner, diff, {
+        wake: false,
+        stampChannelCooldown: diff.channels.length > 0,
+        stampGlobalBadgeCooldown: diff.channels.length > 0,
+      })
+      return pushed || releasedDigests > 0
+    }
+    return false
+  }
+
+  /**
+   * Post-compression live full-tray reinjection.
+   *
+   * When compression has advanced since the last tray sync and no earlier
+   * `attention_tray` message remains in short-term memory, appends a fresh full
+   * tray snapshot and atomically consumes any included one-shot notices.
+   */
+  syncTrayAfterCompression(ownerId: string): boolean {
+    const owner = ownerId.trim()
+    const target = this.targets.get(owner)
+    const ownerState = this.ownerStates.get(owner)
+    if (!target || !ownerState) return false
+    const currentGen = target.shortTerm.compressGeneration
+    if (currentGen <= ownerState.lastTrayCompressGeneration) return false
+    const stillPresent = target.shortTerm
+      .all()
+      .some((msg) => msg.source === ATTENTION_TRAY_SOURCE || msg.pin_id === ATTENTION_UNREAD_PIN_ID)
+    if (stillPresent) return false
+
+    const digestChannels = this.activeDigestChannels(owner)
+    const summaries = this.listUnread(owner).filter(
+      (summary) => summary.unread_count > 0 && !digestChannels.has(summary.channel_key),
+    )
+    const invites = [...(this.trayProvider?.getInvites(owner) ?? [])]
+    const notices = [...(this.trayProvider?.getNotices(owner) ?? [])]
+    this.pruneStaleDeliveredState(ownerState, summaries, invites)
+    if (summaries.length === 0 && invites.length === 0 && notices.length === 0) {
+      ownerState.lastTrayCompressGeneration = currentGen
+      return false
+    }
+    const body = this.renderFullTraySnapshot(summaries, invites, notices)
+    target.shortTerm.append({
+      role: 'user',
+      content: `[${tr('attention.tray.pin_label')}]\n${body}`,
+      source: ATTENTION_TRAY_SOURCE,
+    })
+    this.commitDelivered(
+      owner,
+      { channels: summaries, invites, notices },
+      {
+        stampChannelCooldown: false,
+        stampGlobalBadgeCooldown: false,
+        advanceCompressGeneration: true,
+      },
+    )
+    return true
+  }
+
   async routeInbound(
     ownerId: string,
     inbound: MailboxMessageInput | MailboxMessage,
     context: RouteInboundContext = {},
   ): Promise<RouteInboundResult> {
-    const target = this.targets.get(ownerId.trim())
-    if (!target) throw new Error(`no attention target registered for ${ownerId}`)
+    const owner = ownerId.trim()
+    const target = this.targets.get(owner)
+    const ownerState = this.ownerStates.get(owner)
+    if (!target || !ownerState) throw new Error(`no attention target registered for ${ownerId}`)
     const message = isStoredMessage(inbound) ? inbound : this.mailbox.appendMessage(inbound)
     const access = this.requireAccess(target.ownerId, message.channel_key, message.seq)
     const isRoom = message.channel_key.startsWith('room:')
     const isMention = context.is_mention ?? mentionForOwner(message, target.ownerId)
-    const sleeping = target.getIsSleeping?.() ?? false
+    const sleepState = this.resolveSleepState(target, ownerState)
+    const sleeping = sleepState !== null
     const snapshot = this.scoringSnapshot(target.ownerId, message.channel_key, access.minSeq)
     const input: AttentionInput = {
       event_id: message.message_id,
@@ -423,16 +1016,19 @@ export class AttentionRouter {
       is_direct: context.is_direct ?? false,
       is_system_alert: context.is_system_alert ?? message.speaker_kind === 'system',
       owner_is_sleeping: sleeping,
+      owner_sleep_state: sleepState,
       owner_active_tasks: this.taskKeywords(target),
       unread_count: snapshot.unread,
       oldest_unread_age_seconds: snapshot.oldestAgeSeconds,
       recent_burst_count: snapshot.burst,
     }
+    const forcedBadge =
+      context.force_badge === true || (isRoom && Boolean(message.thread_root_id) && !isMention)
     const scored = target.scorer.score(input)
     const { decision, route } = this.applyPolicyOverride(
       scored,
       input,
-      isRoom && message.thread_root_id && !isMention ? { ...context, force_badge: true } : context,
+      forcedBadge ? { ...context, force_badge: true } : context,
     )
     const preview = truncate(message.content, 240)
     const inboxContent = context.render_content ?? message.content
@@ -467,7 +1063,7 @@ export class AttentionRouter {
       )
       this.mailbox.markRead(target.ownerId, message.channel_key, message.seq)
       await this.notifyDeliveredRead(target.ownerId, message.channel_key, [message])
-      this.refreshTray(target.ownerId)
+      this.reconcileChannelAfterRead(target.ownerId, message.channel_key)
       this.feedbackScheduler?.schedule({
         event_id: message.message_id,
         owner_id: target.ownerId,
@@ -496,6 +1092,7 @@ export class AttentionRouter {
           channel_label: message.channel_label,
           entries: [],
           timer: null,
+          deferred: false,
         }
         this.digests.set(key, batch)
         batch.timer = setTimeout(() => {
@@ -504,35 +1101,35 @@ export class AttentionRouter {
         batch.timer.unref?.()
       }
       batch.entries.push({ message, preview, inboxContent, source })
-      const shouldFlush = batch.entries.length >= this.digestBatchSize
-      if (shouldFlush) {
+      if (batch.entries.length >= this.digestBatchSize) {
         this.flushDigest(target.ownerId, message.channel_key)
-      } else {
-        this.refreshTray(target.ownerId)
       }
       return {
         message,
         decision,
         delivery: 'digest',
         queued_for_digest: true,
-        pin_updated: true,
+        pin_updated: false,
       }
     }
 
-    const pinUpdated = this.refreshTray(
-      target.ownerId,
-      !isRoom && !message.channel_key.startsWith('room_dm:'),
-    )
+    if (!forcedBadge) {
+      ownerState.nonForceBadgeChannels.add(message.channel_key)
+    }
     return {
       message,
       decision,
       delivery: 'badge',
       queued_for_digest: false,
-      pin_updated: pinUpdated,
+      pin_updated: false,
     }
   }
 
-  flushDigest(ownerId: string, channelKey: string): boolean {
+  flushDigest(
+    ownerId: string,
+    channelKey: string,
+    options: { wake?: boolean; force?: boolean } = {},
+  ): boolean {
     const owner = ownerId.trim()
     const channel = channelKey.trim()
     const key = this.digestKey(owner, channel)
@@ -542,13 +1139,25 @@ export class AttentionRouter {
       this.digests.delete(key)
       return false
     }
-    if (batch.timer) clearTimeout(batch.timer)
+    if (batch.timer) {
+      clearTimeout(batch.timer)
+      batch.timer = null
+    }
     const target = this.targets.get(owner)
+    const ownerState = this.ownerStates.get(owner)
     const access = this.access(owner, channel)
+    if (!target || !ownerState || !access) {
+      this.digests.delete(key)
+      return false
+    }
+    if (!options.force && this.resolveSleepState(target, ownerState) === 'waiting') {
+      batch.deferred = true
+      return false
+    }
     this.digests.delete(key)
-    if (!target || !access) return false
+    const cursor = this.mailbox.getCursor(owner, channel)
     const entries = batch.entries.flatMap((entry) => {
-      if (entry.message.seq < access.minSeq) return []
+      if (entry.message.seq < access.minSeq || entry.message.seq <= cursor.last_read_seq) return []
       const message = this.mailbox.getMessage(entry.message.message_id)
       if (
         !message ||
@@ -590,7 +1199,7 @@ export class AttentionRouter {
           attention_route: 'digest',
         },
       },
-      { wake: true },
+      { wake: options.wake ?? true },
     )
     this.mailbox.markRead(owner, channel, last.seq)
     void this.notifyDeliveredRead(
@@ -598,7 +1207,7 @@ export class AttentionRouter {
       channel,
       entries.map((entry) => entry.message),
     )
-    this.refreshTray(owner)
+    this.reconcileChannelAfterRead(owner, channel)
     for (const entry of entries) {
       this.feedbackScheduler?.schedule({
         event_id: entry.message.message_id,
@@ -610,37 +1219,37 @@ export class AttentionRouter {
         compress_generation: target.shortTerm.compressGeneration,
       })
     }
-    this.digests.delete(key)
     return true
   }
 
   flushAll(): number {
     let count = 0
     for (const batch of [...this.digests.values()]) {
-      if (this.flushDigest(batch.owner_id, batch.channel_key)) count += 1
+      if (this.flushDigest(batch.owner_id, batch.channel_key, { force: true })) count += 1
     }
     return count
   }
 
   /**
-   * Advances a real read (e.g. `attention:control` read_unread), refreshes the
-   * tray, and queues `deferred_read` follow-ups for the messages just read.
+   * Advances a real read (e.g. `attention:control` read_unread), reconciles
+   * tray watermarks and cooldowns, and queues `deferred_read` follow-ups.
    */
   readUnread(
     ownerId: string,
     channelKey: string,
     options: { limit?: number; markRead?: boolean; minSeq?: number } = {},
   ): ReadUnreadResult & { announcement?: { version: number; content: string } | null } {
-    const target = this.targets.get(ownerId.trim())
-    const access = this.requireAccess(ownerId, channelKey)
+    const owner = ownerId.trim()
+    const target = this.targets.get(owner)
+    const access = this.requireAccess(owner, channelKey)
     const markRead = options.markRead !== false
-    const result = this.mailbox.readUnread(ownerId, channelKey, {
+    const result = this.mailbox.readUnread(owner, channelKey, {
       ...options,
       minSeq: Math.max(access.minSeq, Number.isFinite(options.minSeq) ? Number(options.minSeq) : 0),
       markRead,
     })
     if (target && markRead) {
-      this.refreshTray(target.ownerId)
+      this.reconcileChannelAfterRead(target.ownerId, channelKey.trim())
       for (const message of result.messages) {
         this.feedbackScheduler?.schedule({
           event_id: message.message_id,
@@ -653,50 +1262,37 @@ export class AttentionRouter {
         })
       }
     }
-    const announcement = this.takeAnnouncement(ownerId, channelKey, access)
+    const announcement = this.takeAnnouncement(owner, channelKey, access)
     return announcement ? { ...result, announcement } : result
   }
 
-  /** Refreshes the system-managed unread tray pin; unpins when everything is read. */
-  refreshTray(ownerId: string, wakePassive = false): boolean {
-    const target = this.targets.get(ownerId.trim())
-    if (!target) return false
-    const summaries = this.listUnread(target.ownerId).filter((summary) => summary.unread_count > 0)
-    const extraLines = this.getTrayLines?.(target.ownerId) ?? []
-    if (summaries.length === 0 && extraLines.length === 0) {
-      return target.shortTerm.unpin(ATTENTION_UNREAD_PIN_ID)
+  /**
+   * Reconciles tray state after control/membership changes (e.g. new room
+   * invites, one-shot notices, room leave/kick). If the owner is currently
+   * resting in `idle` (not paused) and new control items arrived, immediately
+   * wakes it with an append-only item diff.
+   */
+  refreshTray(ownerId: string): boolean {
+    const owner = ownerId.trim()
+    const target = this.targets.get(owner)
+    const ownerState = this.ownerStates.get(owner)
+    if (!target || !ownerState) return false
+    const summaries = this.listUnread(owner).filter((summary) => summary.unread_count > 0)
+    const invites = [...(this.trayProvider?.getInvites(owner) ?? [])]
+    this.pruneStaleDeliveredState(ownerState, summaries, invites)
+    if (
+      this.resolveSleepState(target, ownerState) !== 'idle' ||
+      ownerState.sleepSource === 'pause'
+    ) {
+      return false
     }
-    const lines = [tr('attention.tray.header', { count: summaries.length }), ...extraLines]
-    for (const summary of summaries) {
-      const speakers = summary.latest_speakers.join(', ') || tr('attention.tray.unknown_speaker')
-      const mention = summary.mention_count > 0 ? tr('attention.tray.mention_suffix') : ''
-      lines.push(
-        tr('attention.tray.channel_line', {
-          channel: summary.channel_label || summary.channel_key,
-          unread: summary.unread_count,
-          speakers,
-          mention,
-        }),
-      )
-      lines.push(
-        tr('attention.tray.read_hint', {
-          participant: 'attention:control',
-          channel_key: summary.channel_key,
-        }),
-      )
-    }
-    target.shortTerm.pin(
-      ATTENTION_UNREAD_PIN_ID,
-      tr('attention.tray.pin_label'),
-      lines.join('\n'),
-      { systemManaged: true, refreshInjected: true },
-    )
-    // External badges can notify a passive owner. A room badge or a housekeeping
-    // refresh only updates the pin; it must not open another AI turn.
-    if (wakePassive && target.getIsPassive?.() === true && target.getIsSleeping?.() === true) {
-      target.inbox.wake()
-    }
-    return true
+    const diff = this.buildTrayDiff(owner)
+    if (diff.invites.length === 0 && diff.notices.length === 0) return false
+    return this.pushTrayDiff(owner, diff, {
+      wake: true,
+      stampChannelCooldown: diff.channels.length > 0,
+      stampGlobalBadgeCooldown: false,
+    })
   }
 
   shutdown(): void {

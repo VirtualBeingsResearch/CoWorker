@@ -1128,7 +1128,9 @@ export async function createRuntimeFromConfig(
     scorer: mainAttentionScorer,
     tasks,
     getIsSleeping: () => runtime.state.is_sleeping,
-    getIsPassive: () => runtime.state.passive_mode,
+    getSleepState: () => runtime.state.sleep_state ?? null,
+    onSleepStateChange: (listener) => runtime.onSleepStateChange(listener),
+    onBeforeCycle: (listener) => runtime.onBeforeCycle(listener),
   })
 
   const registerSpriteAttention = (handle: {
@@ -1149,7 +1151,9 @@ export async function createRuntimeFromConfig(
       scorer,
       tasks: handle.tasks,
       getIsSleeping: () => handle.runtime.state.is_sleeping,
-      getIsPassive: () => handle.runtime.state.passive_mode,
+      getSleepState: () => handle.runtime.state.sleep_state ?? null,
+      onSleepStateChange: (listener) => handle.runtime.onSleepStateChange(listener),
+      onBeforeCycle: (listener) => handle.runtime.onBeforeCycle(listener),
     })
   }
 
@@ -1319,6 +1323,9 @@ export async function createRuntimeFromConfig(
       },
       onPreCompress: (compressing, fullSnapshot) =>
         runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
+      onSleepEnter: (sleepState) => runtime.notifySleepEnter(sleepState, 'sleep_tool'),
+      onSleepExit: (sleepState, outcome) =>
+        runtime.notifySleepExit(sleepState, outcome, 'sleep_tool'),
     }),
     ...createCodeTools(codeRunner, workspaceRoot, { inbox: runtime.inboxWatcher }),
     ...createWebTools(() => liveWebSearchConfig, globalThis.fetch, {

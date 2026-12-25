@@ -47,7 +47,7 @@ switch_model = "切换当前主模型 Provider 和模型；主线还可以通过
 get_context = "查看当前模型上下文和预算使用情况。"
 restart_self = "保存状态并安全重启 Coworker。"
 clear_short_term_memory = "将当前短期记忆全量压缩进记忆树。压缩在后台执行，工具立即返回，压缩后的上下文从下一轮生效；已有压缩任务时不会重复触发。"
-sleep = "休眠指定秒数，期间仍可被新消息或闹钟唤醒。"
+sleep = "按指定休眠状态（state 必填：idle 空闲待命 / waiting 等待异步工具或回复间隙）休眠指定秒数，期间仍可被可唤醒事件提前唤醒。"
 view_image = "加载图片并直接放入视觉模型上下文。"
 visual_analyze = "使用视觉模型分析图片或视频；结果会返回发起调用的线程。"
 search_web = "搜索互联网并返回结果摘要。可使用 DDGS、博查、智谱、智谱套餐、千帆、DeepSeek、LinkAI、AnySearch、Serply、Tavily、SearXNG 或 Keenable；未配置密钥时使用 DDGS。超过 1 秒仍未返回时转入后台，结果随后作为异步消息送达，不要重复发起同一搜索。"
@@ -305,7 +305,8 @@ details_update_mode = "details 更新模式：replace、append 或 patch；省�
 skill_name = "skill 名称，如 plan。"
 
 [tool_schema.parameter.sleep]
-seconds = "休眠秒数；支持被新消息提前唤醒，允许 0 时可等待下一次外部事件。"
+state = "休眠状态（必填）：idle 表示已结束当前工作、空闲待命（刚进入时若有积压未读会立即推送托盘增量更新）；waiting 表示仍在任务中途，等待后台异步工具、泡泡或回复回注（期间暂缓摘要且不推送托盘更新）。"
+seconds = "休眠秒数；支持被可唤醒事件提前唤醒，允许 0 时可等待下一次可唤醒事件。"
 
 [tool_schema.parameter.switch_model]
 provider = "LLM 提供商实例名；由配置决定，同类型可有多个命名实例。带 sprite_id 时留空表示让该精灵重新跟随主线。"
