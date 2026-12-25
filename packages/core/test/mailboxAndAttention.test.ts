@@ -13,6 +13,8 @@ import {
   getPublicUnreadSummaries,
   HeuristicAttentionScorer,
   InboxWatcher,
+  InteractionLogger,
+  InteractionLogStore,
   MailboxStore,
   MockLLMProvider,
   ShortTermMemory,
@@ -671,9 +673,13 @@ describe('AttentionRouter', () => {
     await memory.init()
     const brain = new Brain('mock', 'm1')
     brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'ok'))
+    const logDir = tempDir('dedup-tray-log')
+    const logPath = path.join(logDir, 'interactions.jsonl')
+    const interactionLog = new InteractionLogger(logPath)
     const runtime = new AgentRuntime({
       brain,
       memory,
+      interactionLog,
       enforceToolRequired: false,
       autoRecallEnabled: false,
     })
@@ -713,6 +719,12 @@ describe('AttentionRouter', () => {
     const trayMessages = runtime.shortTerm.all().filter((m) => m.source === 'attention_tray')
     expect(trayMessages).toHaveLength(1)
     expect(trayMessages[0]?.content).toContain(tr('attention.tray.pin_label'))
+    // Post-compression full tray injection is also logged to the interaction log.
+    const loggedTray = new InteractionLogStore(logDir)
+      .readAll()
+      .filter((entry) => entry.type === 'message_in' && entry.source === 'attention_tray')
+    expect(loggedTray).toHaveLength(1)
+    expect(loggedTray[0]?.participant_id).toBe('attention:tray')
   })
 
   it('reinjects a full live tray snapshot after compression sweeps away earlier tray messages and unpins legacy snapshots', async () => {
@@ -760,6 +772,16 @@ describe('AttentionRouter', () => {
     expect(router.syncTrayAfterCompression('main')).toBe(false)
     expect(shortTerm.all().filter((m) => m.source === 'attention_tray')).toHaveLength(1)
 
+    // Admin clear() or resetForRecovery() wipes messages without bumping compressGeneration,
+    // yet must still trigger a full live tray reinjection on the next cycle.
+    shortTerm.clear()
+    expect(shortTerm.compressGeneration).toBe(2)
+    expect(withLocale('zh-CN', () => router.syncTrayAfterCompression('main'))).toBe(true)
+    expect(shortTerm.all().filter((m) => m.source === 'attention_tray')).toHaveLength(1)
+    shortTerm.resetForRecovery()
+    expect(withLocale('zh-CN', () => router.syncTrayAfterCompression('main'))).toBe(true)
+    expect(shortTerm.all().filter((m) => m.source === 'attention_tray')).toHaveLength(1)
+
     // Reading everything then compressing does not reinject an empty tray.
     router.readUnread('main', 'wecom:group:1', { limit: 10 })
     expect(mailbox.getUnreadSummaries('main').filter((s) => s.unread_count > 0)).toEqual([])
@@ -803,9 +825,13 @@ describe('AttentionRouter', () => {
         return 'checked tray'
       }),
     )
+    const logDir = tempDir('dedup-tray-log')
+    const logPath = path.join(logDir, 'interactions.jsonl')
+    const interactionLog = new InteractionLogger(logPath)
     const runtime = new AgentRuntime({
       brain,
       memory,
+      interactionLog,
       enforceToolRequired: false,
       autoRecallEnabled: false,
     })

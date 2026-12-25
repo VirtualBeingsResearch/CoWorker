@@ -1451,10 +1451,20 @@ export class AgentRuntime {
     }
     const beforeHookLen = this.shortTerm.all().length
     this.runBeforeCycleHooks()
-    const fullTrayInjectedThisCycle = this.shortTerm
+    const injectedTrayMessages = this.shortTerm
       .all()
       .slice(beforeHookLen)
-      .some((msg) => msg.source === 'attention_tray')
+      .filter((msg) => msg.source === 'attention_tray')
+    const fullTrayInjectedThisCycle = injectedTrayMessages.length > 0
+    for (const msg of injectedTrayMessages) {
+      if (typeof msg.content === 'string') {
+        this.interactionLog?.logMessageIn({
+          participant_id: 'attention:tray',
+          content: msg.content,
+          source: 'attention_tray',
+        })
+      }
+    }
 
     const pending = this.inboxWatcher.getPending()
     const batch = pending.slice(0, this.inboxBatchMax)

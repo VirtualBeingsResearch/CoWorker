@@ -137,7 +137,8 @@ interface OwnerTrayState {
   normalBadgeSinceDelivery: Set<string>
   channelLastNotifiedAtMs: Map<string, number>
   lastBadgeIdleWakeAtMs: number | null
-  lastTrayCompressGeneration: number
+  /** Set when compression, clear, or recovery removes all tray messages from shortTerm. */
+  needsFullTrayReinjection: boolean
 }
 
 interface DiffChannelItem {
@@ -385,11 +386,16 @@ export class AttentionRouter {
       normalBadgeSinceDelivery: new Set(),
       channelLastNotifiedAtMs: new Map(),
       lastBadgeIdleWakeAtMs: null,
-      lastTrayCompressGeneration: normalized.shortTerm.compressGeneration,
+      needsFullTrayReinjection: false,
     }
     this.ownerStates.set(ownerId, ownerState)
     const unsubs: Array<() => void> = [
-      normalized.shortTerm.onContextReset(() => this.announcements.delete(ownerId)),
+      normalized.shortTerm.onContextReset(() => {
+        this.announcements.delete(ownerId)
+        if (!this.hasTrayMessageInShortTerm(normalized)) {
+          ownerState.needsFullTrayReinjection = true
+        }
+      }),
     ]
     if (normalized.onSleepStateChange) {
       unsubs.push(
@@ -724,7 +730,7 @@ export class AttentionRouter {
     options: {
       stampChannelCooldown: boolean
       stampGlobalBadgeCooldown: boolean
-      advanceCompressGeneration?: boolean
+      clearReinjectionFlag?: boolean
     },
   ): void {
     const target = this.targets.get(ownerId)
@@ -755,19 +761,22 @@ export class AttentionRouter {
         delivered.notices.map((notice) => notice.id),
       )
     }
-    if (options.advanceCompressGeneration) {
-      ownerState.lastTrayCompressGeneration = target.shortTerm.compressGeneration
+    if (options.clearReinjectionFlag) {
+      ownerState.needsFullTrayReinjection = false
     }
+  }
+
+  private hasTrayMessageInShortTerm(target: AttentionOwnerTarget): boolean {
+    return target.shortTerm
+      .all()
+      .some((msg) => msg.source === ATTENTION_TRAY_SOURCE || msg.pin_id === ATTENTION_UNREAD_PIN_ID)
   }
 
   private needsFullSnapshotAfterCompression(
     target: AttentionOwnerTarget,
     ownerState: OwnerTrayState,
   ): boolean {
-    if (target.shortTerm.compressGeneration <= ownerState.lastTrayCompressGeneration) return false
-    return !target.shortTerm
-      .all()
-      .some((msg) => msg.source === ATTENTION_TRAY_SOURCE || msg.pin_id === ATTENTION_UNREAD_PIN_ID)
+    return ownerState.needsFullTrayReinjection && !this.hasTrayMessageInShortTerm(target)
   }
 
   private pushTrayDiff(
@@ -815,7 +824,7 @@ export class AttentionRouter {
         {
           stampChannelCooldown: options.stampChannelCooldown,
           stampGlobalBadgeCooldown: options.stampGlobalBadgeCooldown,
-          advanceCompressGeneration: true,
+          clearReinjectionFlag: true,
         },
       )
       return true
@@ -959,10 +968,10 @@ export class AttentionRouter {
   }
 
   /**
-   * Post-compression live full-tray reinjection.
+   * Post-compression / post-reset live full-tray reinjection.
    *
-   * When compression has advanced since the last tray sync and no earlier
-   * `attention_tray` message remains in short-term memory, appends a fresh full
+   * When compression, `clear()`, or emergency recovery removed all earlier
+   * `attention_tray` messages from short-term memory, appends a fresh full
    * tray snapshot and atomically consumes any included one-shot notices.
    */
   syncTrayAfterCompression(ownerId: string): boolean {
@@ -970,12 +979,11 @@ export class AttentionRouter {
     const target = this.targets.get(owner)
     const ownerState = this.ownerStates.get(owner)
     if (!target || !ownerState) return false
-    const currentGen = target.shortTerm.compressGeneration
-    if (currentGen <= ownerState.lastTrayCompressGeneration) return false
-    const stillPresent = target.shortTerm
-      .all()
-      .some((msg) => msg.source === ATTENTION_TRAY_SOURCE || msg.pin_id === ATTENTION_UNREAD_PIN_ID)
-    if (stillPresent) return false
+    if (!ownerState.needsFullTrayReinjection) return false
+    if (this.hasTrayMessageInShortTerm(target)) {
+      ownerState.needsFullTrayReinjection = false
+      return false
+    }
 
     const digestChannels = this.activeDigestChannels(owner)
     const summaries = this.listUnread(owner).filter(
@@ -985,7 +993,7 @@ export class AttentionRouter {
     const notices = [...(this.trayProvider?.getNotices(owner) ?? [])]
     this.pruneStaleDeliveredState(ownerState, summaries, invites)
     if (summaries.length === 0 && invites.length === 0 && notices.length === 0) {
-      ownerState.lastTrayCompressGeneration = currentGen
+      ownerState.needsFullTrayReinjection = false
       return false
     }
     const body = this.renderFullTraySnapshot(summaries, invites, notices)
@@ -1000,7 +1008,7 @@ export class AttentionRouter {
       {
         stampChannelCooldown: false,
         stampGlobalBadgeCooldown: false,
-        advanceCompressGeneration: true,
+        clearReinjectionFlag: true,
       },
     )
     return true
