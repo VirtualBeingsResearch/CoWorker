@@ -12,7 +12,7 @@ import { tr } from '@coworker/i18n'
 import type { CommunicateDispatchRequest, ConnectionSummary } from '../tools/communicateTools.js'
 import { RootResolver } from '../tools/builtin.js'
 import { paginateText } from '../tools/paginate.js'
-import type { ImRuntime } from './runtime.js'
+import type { ImDiagnoseContext, ImRuntime } from './runtime.js'
 
 const RESERVED_IM_PREFIX = /^(?:peer|node|room|room_dm|space|invite|im):/i
 /** Bare `<node_id>:<actor>` missing the `peer:` prefix (e.g. legacy inbox headers). */
@@ -43,6 +43,7 @@ export interface ImToolContext {
 export interface ImActorContext {
   im: ImRuntime
   rooms?: RoomService
+  diagnoseContext?: () => ImDiagnoseContext
 }
 
 export interface ImToolServiceOptions {
@@ -178,7 +179,7 @@ export class ImToolService {
     const waitMs = this.waitTimeout(extra['wait_timeout_ms'], im.settings().wait_timeout_ms)
     if (address.kind === 'control') {
       if (actor !== this.mainActor) throw new Error(tr('im.control_forbidden'))
-      return this.control(im, rooms, actor, request, waitMs)
+      return this.control(im, rooms, actor, request, waitMs, context.diagnoseContext)
     }
     if (address.kind === 'invite') {
       const decision = extra['action']
@@ -462,27 +463,56 @@ export class ImToolService {
     actor: string,
     request: CommunicateDispatchRequest,
     _waitMs: number,
+    diagnoseContext?: () => ImDiagnoseContext,
   ): Promise<string> {
     const extra = request.extra ?? {}
     const action = String(extra['action'] ?? '')
     if (!action || action === 'help') {
       return [
         tr('im.help_control'),
-        'peers.list, peer.card, relay.set, room.create, space.create',
+        'node.status, peers.list, peer.card, peer.diagnose, relay.set, room.create, space.create',
       ].join('\n')
     }
-    if (action === 'peers.list') {
+    if (action === 'node.status') {
+      const diagnosis = await im.diagnose(diagnoseContext?.())
       return paginateText(
         JSON.stringify(
-          (await im.peers.list()).map((peer) => ({
+          {
+            node: diagnosis.node,
+            peer_count: diagnosis.peers.length,
+            issues: diagnosis.issues,
+          },
+          null,
+          2,
+        ),
+      )
+    }
+    if (action === 'peers.list') {
+      const diagnosis = await im.diagnose(diagnoseContext?.())
+      return paginateText(
+        JSON.stringify(
+          diagnosis.peers.map((peer) => ({
             node_id: peer.node_id,
-            name: peer.display_name,
+            name: peer.name,
             online: peer.online,
+            enabled: peer.enabled,
+            paired: peer.paired,
+            ...(peer.pairing_state ? { pairing_state: peer.pairing_state } : {}),
+            transport_mode: peer.transport_mode,
+            reverse_connected: peer.reverse_connected,
+            outbound_endpoint_missing: peer.outbound_endpoint_missing,
           })),
           null,
           2,
         ),
       )
+    }
+    if (action === 'peer.diagnose') {
+      const nodeId = String(extra['node_id'] ?? '')
+      const diagnosis = await im.diagnose(diagnoseContext?.())
+      const peer = diagnosis.peers.find((entry) => entry.node_id === nodeId)
+      if (!peer) throw new Error(tr('im.peer_not_found', { node_id: nodeId }))
+      return paginateText(JSON.stringify(peer, null, 2))
     }
     if (action === 'peer.card') {
       const nodeId = String(extra['node_id'] ?? '')
@@ -507,8 +537,10 @@ export class ImToolService {
       })
     }
     return this.help('control', [
+      'node.status',
       'peers.list',
       'peer.card',
+      'peer.diagnose',
       'relay.set',
       'room.create',
       'space.create',

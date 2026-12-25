@@ -64,7 +64,8 @@ import { tr } from '@coworker/i18n'
 import { runMigrationPreflight } from '@coworker/migrate'
 import { resolveDesktopRegistryDir } from './adminConfigSnapshot.js'
 import { createAdminRouter } from './adminRoutes.js'
-import { receiveImFrame } from './imRoutes.js'
+import { ackImFrames, receiveImFrame, streamImFrames } from './imRoutes.js'
+import { detectTailscaleHttpsCandidates } from './tailscale.js'
 import type { AdminAuditStore } from './auditLog.js'
 import {
   listAllBackupEntries,
@@ -180,6 +181,9 @@ export interface ServerAppOptions {
   relayClient?: RelayClient
   tunnelManager?: TunnelManager
   getTunnelUrl?: () => string
+  getImPublicEndpoint?: () => string | null
+  setImPublicEndpoint?: (endpoint: string | null) => void
+  detectEndpointCandidates?: typeof detectTailscaleHttpsCandidates
   bootstrapReconnectProof?: string
   im?: ImRuntime
   onWebSearchChange?: (next: WebSearchProviderConfig) => void
@@ -235,7 +239,13 @@ async function readWebhookBody(
 }
 
 function setupRequestAllowed(method: string, pathname: string): boolean {
-  if (method === 'POST' && pathname === '/a2a') return true
+  if (
+    (method === 'POST' && pathname === '/a2a') ||
+    (method === 'GET' && pathname === '/a2a/stream') ||
+    (method === 'POST' && pathname === '/a2a/ack')
+  ) {
+    return true
+  }
   if (
     (method === 'GET' || method === 'HEAD') &&
     (pathname === '/admin' ||
@@ -1641,6 +1651,108 @@ export function createApp(options: ServerAppOptions): Hono {
       return imError(c, error)
     }
   })
+  const imDiagnoseContext = () => {
+    const relaySnap = options.relayClient?.snapshot(false)
+    const relayConnected = relaySnap?.['status'] === 'connected'
+    const relayUrl =
+      typeof relaySnap?.['public_base_url'] === 'string' && relaySnap['public_base_url']
+        ? relaySnap['public_base_url']
+        : null
+    const tunnelUrl = options.getTunnelUrl?.() || options.tunnelManager?.url || null
+    return { tunnelUrl, relayConnected, relayUrl }
+  }
+  app.post('/api/admin/im/inspect', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    if (!body || typeof body['pairing_code'] !== 'string') {
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    }
+    return c.json(await options.im.inspectPairingCode(body['pairing_code']))
+  })
+  app.get('/api/admin/im/diagnose', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json(await options.im.diagnose(imDiagnoseContext()))
+  })
+  const buildImNetworkView = async () => {
+    const ctx = imDiagnoseContext()
+    const diagnosis = await options.im!.diagnose(ctx)
+    const detect = options.detectEndpointCandidates ?? detectTailscaleHttpsCandidates
+    const tailscaleCandidates = await detect()
+    const candidates = [
+      ...(ctx.tunnelUrl
+        ? [
+            {
+              kind: 'tunnel' as const,
+              label: 'Cloudflare Tunnel',
+              url: `${ctx.tunnelUrl.replace(/\/+$/u, '')}/a2a`,
+            },
+          ]
+        : []),
+      ...tailscaleCandidates,
+    ]
+    return {
+      public_endpoint: options.getImPublicEndpoint?.() ?? null,
+      endpoints: diagnosis.node.endpoints,
+      scope: diagnosis.node.scope,
+      reachability: diagnosis.node.reachability,
+      tunnel_url: ctx.tunnelUrl,
+      relay_connected: ctx.relayConnected,
+      relay_url: ctx.relayUrl,
+      candidates,
+    }
+  }
+  app.get('/api/admin/im/network', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    return c.json(await buildImNetworkView())
+  })
+  app.patch('/api/admin/im/network', async (c) => {
+    const denied = adminImAuth(c)
+    if (denied) return denied
+    if (!options.im) return imUnavailable(c)
+    const body = await imBody(c)
+    if (!body || !('public_endpoint' in body)) {
+      return c.json(
+        { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+        400,
+      )
+    }
+    const raw = body['public_endpoint']
+    let normalized: string | null = null
+    if (raw !== null && raw !== '') {
+      if (typeof raw !== 'string') {
+        return c.json(
+          { error: { code: 'invalid_request', message: tr('api.im.invalid_request') } },
+          400,
+        )
+      }
+      const trimmed = raw.trim()
+      if (!validImEndpoint(trimmed) || !trimmed.toLowerCase().startsWith('https://')) {
+        return c.json(
+          { error: { code: 'invalid_endpoint', message: tr('api.im.invalid_request') } },
+          400,
+        )
+      }
+      const parsed = new URL(trimmed)
+      const base = parsed.pathname.replace(/\/+$/u, '')
+      parsed.pathname = base.endsWith('/a2a') ? base : `${base}/a2a`
+      normalized = parsed.href
+    }
+    options.setImPublicEndpoint?.(normalized)
+    return c.json({
+      ...(await buildImNetworkView()),
+      pairing_code: await options.im.pairingCode(),
+      card: await options.im.card(),
+    })
+  })
   app.patch('/api/admin/im/settings', async (c) => {
     const denied = adminImAuth(c)
     if (denied) return denied
@@ -2140,6 +2252,8 @@ export function createApp(options: ServerAppOptions): Hono {
   app.post('/api/triggers/webhook', handleWebhook)
 
   app.post('/a2a', (c) => receiveImFrame(c, options.im))
+  app.get('/a2a/stream', (c) => streamImFrames(c, options.im))
+  app.post('/a2a/ack', (c) => ackImFrames(c, options.im))
 
   app.route(
     '/v1',

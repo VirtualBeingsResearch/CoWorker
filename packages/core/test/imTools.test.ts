@@ -338,3 +338,85 @@ describe('bare IM peer address guidance', () => {
     expect(sendEvent).not.toHaveBeenCalled()
   })
 })
+
+describe('im:control diagnostics (AX)', () => {
+  it('returns node.status and peer.diagnose without exposing unapproved friend requests', async () => {
+    const diagnose = vi.fn(async (context?: Record<string, unknown>) => ({
+      node: {
+        node_id: localNode,
+        name: 'Aster',
+        reachability: 'direct',
+        endpoints: ['http://127.0.0.1:8000'],
+        scope: 'loopback_only',
+        capabilities: { participant: true, relay: true, host: true },
+        tunnel_url: context?.['tunnelUrl'] ?? null,
+        relay_connected: context?.['relayConnected'] ?? false,
+        relay_url: context?.['relayUrl'] ?? null,
+      },
+      peers: [
+        {
+          node_id: firstPeer,
+          name: 'Alice Laptop',
+          enabled: true,
+          paired: true,
+          pairing_state: 'paired',
+          reachability: 'outbound_only',
+          relay_token_configured: false,
+          transport_mode: 'reverse_stream',
+          reverse_connected: true,
+          online: true,
+          outbound_endpoint_missing: false,
+          issues: [],
+        },
+      ],
+      issues: [{ code: 'local_loopback_only', severity: 'info', remediation: 'Configure HTTPS' }],
+    }))
+    const im = {
+      identity: { node_id: localNode, capabilities: { participant: true } },
+      settings: () => ({ wait_timeout_ms: 2000 }),
+      rooms: {},
+      diagnose,
+    } as unknown as ImRuntime
+    const tool = new ImToolService({
+      resolveContext: () => ({
+        im,
+        diagnoseContext: () => ({
+          tunnelUrl: 'https://cw.trycloudflare.com',
+          relayConnected: true,
+          relayUrl: 'https://relay.example/i/cw_abc12345',
+        }),
+      }),
+    })
+
+    const statusText = await tool.send('main', 'Main', {
+      participant_id: 'im:control',
+      message: '',
+      extra: { action: 'node.status' },
+    })
+    const statusJson = JSON.parse(statusText) as Record<string, unknown>
+    expect(statusJson['node']).toMatchObject({
+      node_id: localNode,
+      tunnel_url: 'https://cw.trycloudflare.com',
+      relay_connected: true,
+    })
+
+    const peerDiagText = await tool.send('main', 'Main', {
+      participant_id: 'im:control',
+      message: '',
+      extra: { action: 'peer.diagnose', node_id: firstPeer },
+    })
+    expect(JSON.parse(peerDiagText)).toMatchObject({
+      node_id: firstPeer,
+      transport_mode: 'reverse_stream',
+      reverse_connected: true,
+    })
+
+    await expect(
+      tool.send('main', 'Main', {
+        participant_id: 'im:control',
+        message: '',
+        extra: { action: 'peer.diagnose', node_id: secondPeer },
+      }),
+    ).rejects.toThrow(secondPeer)
+  })
+})

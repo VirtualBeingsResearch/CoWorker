@@ -20,6 +20,7 @@ export interface ImPeer extends ImNodeIdentityPublic {
   pending_token_id?: string
   pending_expires_at?: string
   online: boolean
+  reverse_connected?: boolean
   endpoint?: string
   relay_url?: string
   relay_token_configured?: boolean
@@ -50,6 +51,10 @@ export class PeerRegistry {
     private readonly storage: JsonKeyValueStore,
     private readonly localNodeId: string,
     private readonly localRelay: () => boolean,
+    private readonly hooks: {
+      isReverseConnected?: (nodeId: string) => boolean
+      onPeerRevoked?: (nodeId: string) => void
+    } = {},
   ) {}
 
   private withStore<T>(operation: () => Promise<T>): Promise<T> {
@@ -63,9 +68,13 @@ export class PeerRegistry {
 
   private publicView(peer: StoredPeer): ImPeer {
     const { relay_token, explicit_pairing: _grant, endpoint_from_card: _source, ...view } = peer
+    const reverseConnected = this.hooks.isReverseConnected?.(peer.node_id) === true
     return structuredClone({
       ...view,
-      online: !!peer.last_verified_at && Date.now() - Date.parse(peer.last_verified_at) <= 120_000,
+      ...(reverseConnected ? { reverse_connected: true } : {}),
+      online:
+        reverseConnected ||
+        (!!peer.last_verified_at && Date.now() - Date.parse(peer.last_verified_at) <= 120_000),
       relay_token_configured: !!relay_token,
     })
   }
@@ -154,10 +163,11 @@ export class PeerRegistry {
           : typeof card.url === 'string'
             ? card.url.trim() || undefined
             : undefined
+    const outboundOnlyCard = peerExtension.reachability === 'outbound_only' && !cardEndpoint
     return this.addPeer(peerExtension, card.name, {
       endpoint: cardEndpoint,
       fromCard: options.overrideEndpoint === undefined ? true : undefined,
-      suppressCardEndpoint: options.overrideEndpoint === null,
+      suppressCardEndpoint: options.overrideEndpoint === null || outboundOnlyCard,
       ...(supportsDm ? { room_dm: true } : {}),
       ...(options.pairing_state ? { pairing_state: options.pairing_state } : {}),
       ...(options.pending_token_id ? { pending_token_id: options.pending_token_id } : {}),
@@ -272,6 +282,7 @@ export class PeerRegistry {
       if (relay_token === null) delete next.relay_token
       else if (typeof relay_token === 'string' && relay_token.trim()) next.relay_token = relay_token
       await this.save(next)
+      if (patch.enabled === false) this.hooks.onPeerRevoked?.(nodeId)
       return this.publicView(next)
     })
   }
@@ -322,6 +333,7 @@ export class PeerRegistry {
     return this.withStore(async () => {
       const removed = await this.storage.delete(PREFIX + nodeId)
       this.cache.delete(nodeId)
+      if (removed) this.hooks.onPeerRevoked?.(nodeId)
       return removed
     })
   }

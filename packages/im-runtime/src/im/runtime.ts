@@ -35,9 +35,11 @@ import {
   publicImIdentity,
   signEnvelope,
   verifyEnvelope,
+  verifyStreamRequestSignature,
   type A2aAgentCard,
   type ImNodeIdentity,
   type ImNodeIdentityPublic,
+  type ImNodeReachability,
   type PeerDmPayload,
   type PeerEnvelope,
   type PeerEventType,
@@ -47,6 +49,12 @@ import {
   type PeerRoomDmPayload,
 } from '@virtualbeings/im-proto/wire'
 import { loadOrCreateIdentity } from './identity.js'
+import {
+  buildNodeDiagnosis,
+  inspectPairingCode as inspectRawPairingCode,
+  type ImNodeDiagnosis,
+  type PairingCodeInspection,
+} from './diagnostics.js'
 import {
   PairError,
   PairInviteManager,
@@ -72,6 +80,7 @@ export interface ImSettings {
 export interface ImRuntimeOptions {
   dataDir: string
   endpoints?: string[] | (() => string[])
+  reachability?: ImNodeReachability | (() => ImNodeReachability)
   name?: string
   description?: string
   actors?: () => string[]
@@ -115,6 +124,12 @@ export interface AddPairingResult {
   peer: ImPeer
   pair_status: 'static' | 'paired' | 'pending' | 'unreachable'
 }
+export type ReverseStreamFrameHandler = (frame: PeerRelayFrame) => void | Promise<void>
+export interface ImDiagnoseContext {
+  tunnelUrl?: string | null
+  relayConnected?: boolean
+  relayUrl?: string | null
+}
 export interface ImRuntime {
   readonly identity: ImNodeIdentity
   readonly publicIdentity: ImNodeIdentityPublic
@@ -129,6 +144,8 @@ export interface ImRuntime {
   configure(patch: Partial<ImSettings>): Promise<ImSettings>
   card(): Promise<A2aAgentCard>
   pairingCode(): Promise<string>
+  inspectPairingCode(code: string): Promise<PairingCodeInspection>
+  diagnose(context?: ImDiagnoseContext): Promise<ImNodeDiagnosis>
   addPairingCode(code: string, options?: { note?: string }): Promise<AddPairingResult>
   resendPairingRequest(nodeId: string): Promise<AddPairingResult>
   createPairInvite(input?: CreatePairInviteInput): Promise<ImPairInviteCreated>
@@ -141,6 +158,22 @@ export interface ImRuntime {
   ): Promise<{ peer: ImPeer; request: ImPairRequestView }>
   declinePairRequest(requestId: string): Promise<ImPairRequestView>
   canAcceptPairingRequestHeader(headers: Headers): Promise<boolean>
+  authenticateStreamRequest(
+    method: 'GET' | 'POST',
+    path: string,
+    rawBody: Uint8Array,
+    headers: Headers,
+  ): Promise<{ nodeId: string; peer: ImNodeIdentityPublic }>
+  openReverseStream(
+    nodeId: string,
+    onFrame: ReverseStreamFrameHandler,
+    onClose?: () => void,
+  ): Promise<() => void>
+  acknowledgeReverseFrames(
+    nodeId: string,
+    eventIds: readonly string[],
+  ): Promise<{ acked: string[] }>
+  isReverseStreamConnected(nodeId: string): boolean
   sendEvent(
     targets: string[],
     type: PeerEventType,
@@ -196,6 +229,10 @@ class Runtime implements ImRuntime {
   private roomDmSends = 0
   private readonly envelopeListeners = new Set<ImEnvelopeListener>()
   private readonly eventListeners = new Set<(e: NodeEvent) => void | Promise<void>>()
+  private readonly reverseStreams = new Map<
+    string,
+    { onFrame: ReverseStreamFrameHandler; onClose?: () => void }
+  >()
   private config: ImSettings
   private timer?: NodeJS.Timeout
   private closed = false
@@ -213,7 +250,10 @@ class Runtime implements ImRuntime {
     this.config = settings
     Object.assign(this.identity.capabilities, settings.capabilities)
     Object.assign(this.publicIdentity.capabilities, settings.capabilities)
-    this.peers = new PeerRegistry(storage, identity.node_id, () => this.config.allow_relay)
+    this.peers = new PeerRegistry(storage, identity.node_id, () => this.config.allow_relay, {
+      isReverseConnected: (nodeId) => this.reverseStreams.has(nodeId),
+      onPeerRevoked: (nodeId) => this.closeReverseStream(nodeId),
+    })
     this.pairing = new PairInviteManager(
       storage,
       identity,
@@ -267,9 +307,14 @@ class Runtime implements ImRuntime {
     })
   }
   private endpoints() {
+    if (this.reachability() === 'outbound_only') return []
     return typeof this.opts.endpoints === 'function'
       ? this.opts.endpoints()
       : (this.opts.endpoints ?? this.identity.endpoints ?? [])
+  }
+  private reachability(): ImNodeReachability {
+    if (typeof this.opts.reachability === 'function') return this.opts.reachability()
+    return this.opts.reachability ?? this.identity.reachability ?? 'direct'
   }
   actors(): string[] {
     const base = ['main', ...(this.opts.actors?.() ?? [])]
@@ -317,10 +362,17 @@ class Runtime implements ImRuntime {
     return this.settings()
   }
   async card() {
+    const reachability = this.reachability()
+    const endpoints = this.endpoints()
     const card = await buildImA2aAgentCard({
-      identity: { ...this.publicIdentity, endpoints: this.endpoints(), actors: this.actors() },
+      identity: {
+        ...this.publicIdentity,
+        endpoints,
+        actors: this.actors(),
+        ...(reachability === 'outbound_only' ? { reachability } : {}),
+      },
       name: this.name,
-      url: this.endpoints()[0] ?? '',
+      url: endpoints[0] ?? '',
     })
     card.capabilities?.extensions?.push({ uri: IM_ROOM_DM_EXTENSION_URI, required: false })
     return card
@@ -328,6 +380,152 @@ class Runtime implements ImRuntime {
   async pairingCode() {
     const { encodePairingBundle } = await import('@virtualbeings/im-proto/wire')
     return encodePairingBundle(await this.card())
+  }
+  async inspectPairingCode(code: string): Promise<PairingCodeInspection> {
+    return inspectRawPairingCode(code, {
+      localNodeId: this.identity.node_id,
+      nowMs: this.opts.now?.() ?? Date.now(),
+    })
+  }
+  async diagnose(context: ImDiagnoseContext = {}): Promise<ImNodeDiagnosis> {
+    const peers = await this.peers.list()
+    return buildNodeDiagnosis({
+      nodeId: this.identity.node_id,
+      name: this.name,
+      reachability: this.reachability(),
+      endpoints: this.endpoints(),
+      capabilities: this.identity.capabilities,
+      peers,
+      isReverseConnected: (nodeId) => this.reverseStreams.has(nodeId),
+      ...context,
+    })
+  }
+  isReverseStreamConnected(nodeId: string): boolean {
+    return this.reverseStreams.has(nodeId)
+  }
+  private closeReverseStream(nodeId: string): void {
+    const active = this.reverseStreams.get(nodeId)
+    if (!active) return
+    this.reverseStreams.delete(nodeId)
+    try {
+      active.onClose?.()
+    } catch {
+      // ignore close callback failures
+    }
+  }
+  private reversePendingKey(nodeId: string, eventId: string): string {
+    return `im:reverse-pending:${nodeId}:${eventId}`
+  }
+  private async enqueueReversePending(nodeId: string, frame: PeerRelayFrame): Promise<void> {
+    const now = this.opts.now?.() ?? Date.now()
+    const expiresAt = frame.expires_at ?? now + 24 * 60 * 60_000
+    await this.storage.set(this.reversePendingKey(nodeId, frame.event_id), frame, expiresAt)
+    const active = this.reverseStreams.get(nodeId)
+    if (active) {
+      await Promise.resolve(active.onFrame(frame)).catch(() => undefined)
+    }
+  }
+  async authenticateStreamRequest(
+    method: 'GET' | 'POST',
+    path: string,
+    rawBody: Uint8Array,
+    headers: Headers,
+  ): Promise<{ nodeId: string; peer: ImNodeIdentityPublic }> {
+    const nodeId = headers.get('x-im-node-id') ?? ''
+    const timestamp = headers.get('x-im-timestamp') ?? ''
+    const signature = headers.get('x-im-signature') ?? ''
+    const peer = await this.peers.resolve(nodeId)
+    if (!peer) throw new ImTransportError('IM_PEER_UNKNOWN', 401, 'IM_AUTH_FAILED')
+    const nowMs = this.opts.now?.() ?? Date.now()
+    const ok = await verifyStreamRequestSignature(
+      method,
+      path,
+      rawBody,
+      nodeId,
+      timestamp,
+      signature,
+      peer,
+      { nowMs },
+    )
+    if (!ok) throw new ImTransportError('IM_SIGNATURE_INVALID', 401, 'IM_AUTH_FAILED')
+    return { nodeId, peer }
+  }
+  async openReverseStream(
+    nodeId: string,
+    onFrame: ReverseStreamFrameHandler,
+    onClose?: () => void,
+  ): Promise<() => void> {
+    if (this.closed) throw new ImTransportError('IM runtime closed', 503, 'IM_UNAVAILABLE')
+    const peer = await this.peers.get(nodeId)
+    if (!peer || !peer.enabled)
+      throw new ImTransportError('unknown or disabled peer', 401, 'IM_AUTH_FAILED')
+    this.closeReverseStream(nodeId)
+    const session = { onFrame, ...(onClose ? { onClose } : {}) }
+    this.reverseStreams.set(nodeId, session)
+    await this.peers.markVerified(nodeId)
+
+    const now = this.opts.now?.() ?? Date.now()
+    const pendingEntries = await this.storage.entries<PeerRelayFrame>(
+      `im:reverse-pending:${nodeId}:`,
+    )
+    for (const { key, value: frame } of pendingEntries) {
+      if (this.reverseStreams.get(nodeId) !== session) break
+      if (frame.expires_at !== undefined && frame.expires_at <= now) {
+        await this.storage.delete(key)
+        continue
+      }
+      await Promise.resolve(onFrame(frame)).catch(() => undefined)
+    }
+
+    const outbox = await this.node.getOutbox()
+    for (const record of outbox) {
+      if (this.reverseStreams.get(nodeId) !== session) break
+      if (record.state === 'acked') continue
+      if (!record.frame.target_node_ids.includes(nodeId)) continue
+      if (record.expires_at !== undefined && record.expires_at <= now) continue
+      const wireFrame = record.frame as unknown as PeerRelayFrame
+      const projected: PeerRelayFrame =
+        wireFrame.target_node_ids.length === 1
+          ? wireFrame
+          : {
+              ...wireFrame,
+              target_node_ids: [nodeId],
+              encrypted: {
+                ...wireFrame.encrypted,
+                recipients: wireFrame.encrypted.recipients.filter((r) => r.node_id === nodeId),
+              },
+            }
+      await Promise.resolve(onFrame(projected)).catch(() => undefined)
+    }
+
+    return () => {
+      if (this.reverseStreams.get(nodeId) === session) {
+        this.reverseStreams.delete(nodeId)
+      }
+    }
+  }
+  async acknowledgeReverseFrames(
+    nodeId: string,
+    eventIds: readonly string[],
+  ): Promise<{ acked: string[] }> {
+    const peer = await this.peers.resolve(nodeId)
+    if (!peer) throw new ImTransportError('unknown or disabled peer', 401, 'IM_AUTH_FAILED')
+    const acked: string[] = []
+    for (const rawId of eventIds.slice(0, 100)) {
+      if (typeof rawId !== 'string' || !rawId || rawId.length > 128) continue
+      let matched = false
+      const pendingKey = this.reversePendingKey(nodeId, rawId)
+      if (await this.storage.get<PeerRelayFrame>(pendingKey)) {
+        await this.storage.delete(pendingKey)
+        matched = true
+      }
+      if (await this.node.acknowledge(rawId, nodeId)) {
+        matched = true
+      }
+      if (matched) acked.push(rawId)
+    }
+    await this.peers.markVerified(nodeId)
+    return { acked }
   }
   async createPairInvite(input?: CreatePairInviteInput) {
     return this.pairing.createInvite(input)
@@ -378,8 +576,12 @@ class Runtime implements ImRuntime {
       priority: 'control',
       hop_limit: 0,
       created_at: now,
-      expires_at: now + 30_000,
+      expires_at: now + 24 * 60 * 60_000,
     })
+    if (this.reverseStreams.has(peer.node_id) || (!peer.endpoint && !peer.relay_url)) {
+      await this.enqueueReversePending(peer.node_id, frame)
+      return
+    }
     if (this.opts.transport) await this.opts.transport(peer, frame)
     else await sendSignedFrame(this.identity, this.peers, frame, 5000)
   }
@@ -624,9 +826,22 @@ class Runtime implements ImRuntime {
         expires_at: payload.frame.expires_at,
       })
       try {
-        if (this.opts.transport) await this.opts.transport(peer, frame)
-        else await sendSignedFrame(this.identity, this.peers, frame, 5000, { roomDm: true })
+        const stream = this.reverseStreams.get(target)
+        const hasDirectOrRelay = Boolean(peer.endpoint || peer.relay_url || peer.endpoints?.length)
+        if (stream) {
+          await stream.onFrame(frame)
+        } else if (
+          !hasDirectOrRelay &&
+          (peer.reachability === 'outbound_only' || !this.opts.transport)
+        ) {
+          throw new RoomError('upstream_unreachable')
+        } else if (this.opts.transport) {
+          await this.opts.transport(peer, frame)
+        } else {
+          await sendSignedFrame(this.identity, this.peers, frame, 5000, { roomDm: true })
+        }
       } catch (error) {
+        if (error instanceof RoomError) throw error
         if (error instanceof ImTransportError && error.status === 422)
           throw new RoomError('dm_not_allowed')
         if (error instanceof Error && error.message === 'IM_HTTP_422')
@@ -678,15 +893,38 @@ class Runtime implements ImRuntime {
           roomRelayScopeFromFrame(frame))
         : undefined
     const outbound = !this.roomMultiHop(scope) ? { ...wireFrame, hop_limit: 0 } : wireFrame
-    if (this.opts.transport) {
-      for (const id of frame.target_node_ids) {
-        const p = await this.peers.get(id)
-        if (!p) throw new Error('IM_PEER_UNKNOWN')
-        await this.opts.transport(p, outbound)
+    let reverseOffline = false
+    for (const id of outbound.target_node_ids) {
+      const p = await this.peers.get(id)
+      if (!p || !p.enabled) throw new Error('IM_PEER_UNKNOWN')
+      const targetFrame: PeerRelayFrame =
+        outbound.target_node_ids.length === 1
+          ? outbound
+          : {
+              ...outbound,
+              target_node_ids: [id],
+              encrypted: {
+                ...outbound.encrypted,
+                recipients: outbound.encrypted.recipients.filter((r) => r.node_id === id),
+              },
+            }
+      const stream = this.reverseStreams.get(id)
+      if (stream) {
+        await stream.onFrame(targetFrame)
+        continue
       }
-      return
+      const hasDirectOrRelay = Boolean(p.endpoint || p.relay_url || p.endpoints?.length)
+      if (!hasDirectOrRelay && (p.reachability === 'outbound_only' || !this.opts.transport)) {
+        reverseOffline = true
+        continue
+      }
+      if (this.opts.transport) {
+        await this.opts.transport(p, targetFrame)
+      } else {
+        await sendSignedFrame(this.identity, this.peers, targetFrame)
+      }
     }
-    await sendSignedFrame(this.identity, this.peers, outbound)
+    if (reverseOffline) throw new Error('IM_REVERSE_OFFLINE')
   }
 
   private roomMultiHop(scope: RoomRelayScope | undefined, accepting = false) {
@@ -941,6 +1179,9 @@ class Runtime implements ImRuntime {
     if (this.closed) return
     this.closed = true
     if (this.timer) clearInterval(this.timer)
+    for (const nodeId of [...this.reverseStreams.keys()]) {
+      this.closeReverseStream(nodeId)
+    }
     await Promise.allSettled(this.roomDmInboxWrites.values())
     await this.attachments.close()
     // A store the host brought is the host's to close.

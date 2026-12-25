@@ -27,6 +27,7 @@ import {
   encryptAttachmentChunks,
   encryptEnvelopeForRecipients,
   exportEncryptedIdentity,
+  extractImA2aPeerExtension,
   getEncryptionKeyBindingMessage,
   getEnvelopeEncryptionContext,
   getHopRequestSigningText,
@@ -38,12 +39,15 @@ import {
   isPeerHostEvictionNotice,
   isPeerRelayFrame,
   parseImAddress,
+  publicImIdentity,
   signEnvelope,
   signInviteTicket,
   signPairingHopProof,
+  signStreamRequest,
   verifyInviteTicket,
   verifyPairingHopProof,
   verifyPairingSecretHash,
+  verifyStreamRequestSignature,
   signHopRequest,
   stripRecipientsForBranch,
   verifyEnvelope,
@@ -739,5 +743,108 @@ describe('address and A2A pairing', () => {
     )
     expect(isPeerEnvelope(resEnv)).toBe(true)
     expect(await verifyEnvelope(resEnv, bob, { nowMs })).toBe(true)
+  })
+
+  it('preserves outbound_only reachability and verifies domain-separated stream signatures', async () => {
+    const natNode = await createImNodeIdentity({
+      capabilities: { participant: true, relay: false, host: false },
+      reachability: 'outbound_only',
+      endpoints: [],
+      actors: ['default'],
+    })
+    expect(publicImIdentity(natNode).reachability).toBe('outbound_only')
+    const validated = await validateImNodeIdentityPublic(publicImIdentity(natNode))
+    expect(validated.reachability).toBe('outbound_only')
+    await expect(
+      validateImNodeIdentityPublic({ ...publicImIdentity(natNode), reachability: 'bogus' }),
+    ).rejects.toThrow()
+
+    const card = await buildImA2aAgentCard({
+      identity: publicImIdentity(natNode),
+      name: 'NAT Laptop',
+      url: '',
+    })
+    const ext = await extractImA2aPeerExtension(card)
+    expect(ext?.reachability).toBe('outbound_only')
+
+    const nowMs = Date.parse(timestamp)
+    const emptyBody = new Uint8Array(0)
+    const streamSig = await signStreamRequest('GET', '/a2a/stream', emptyBody, natNode, timestamp)
+    expect(
+      await verifyStreamRequestSignature(
+        'GET',
+        '/a2a/stream',
+        emptyBody,
+        natNode.node_id,
+        timestamp,
+        streamSig,
+        natNode,
+        { nowMs },
+      ),
+    ).toBe(true)
+    // Cross-method / cross-path / replay window / body tamper checks fail closed.
+    expect(
+      await verifyStreamRequestSignature(
+        'POST',
+        '/a2a/stream',
+        emptyBody,
+        natNode.node_id,
+        timestamp,
+        streamSig,
+        natNode,
+        { nowMs },
+      ),
+    ).toBe(false)
+    expect(
+      await verifyStreamRequestSignature(
+        'GET',
+        '/a2a/ack',
+        emptyBody,
+        natNode.node_id,
+        timestamp,
+        streamSig,
+        natNode,
+        { nowMs },
+      ),
+    ).toBe(false)
+    expect(
+      await verifyStreamRequestSignature(
+        'GET',
+        '/a2a/stream',
+        emptyBody,
+        natNode.node_id,
+        timestamp,
+        streamSig,
+        natNode,
+        { nowMs: nowMs + 6 * 60_000 },
+      ),
+    ).toBe(false)
+
+    const ackBody = encoder.encode('{"event_ids":["evt_1"]}')
+    const ackSig = await signStreamRequest('POST', '/a2a/ack', ackBody, natNode, timestamp)
+    expect(
+      await verifyStreamRequestSignature(
+        'POST',
+        '/a2a/ack',
+        ackBody,
+        natNode.node_id,
+        timestamp,
+        ackSig,
+        natNode,
+        { nowMs },
+      ),
+    ).toBe(true)
+    expect(
+      await verifyStreamRequestSignature(
+        'POST',
+        '/a2a/ack',
+        encoder.encode('{"event_ids":["evt_2"]}'),
+        natNode.node_id,
+        timestamp,
+        ackSig,
+        natNode,
+        { nowMs },
+      ),
+    ).toBe(false)
   })
 })

@@ -21,6 +21,7 @@ import {
   type A2aAgentCard,
   type ImNodeIdentity,
   type ImNodeIdentityPublic,
+  type ImNodeReachability,
   type NodeCapabilities,
   type PeerEnvelope,
   type PeerPairRequestPayload,
@@ -80,6 +81,7 @@ export interface ImPairRequestView {
   requester_name: string
   requester_public_key: string
   requester_endpoint?: string
+  requester_reachability?: ImNodeReachability
   requester_actors: string[]
   requester_capabilities: NodeCapabilities
   requester_room_dm?: boolean
@@ -137,6 +139,7 @@ interface StoredPairRequest {
   requester_identity: ImNodeIdentityPublic
   requester_name: string
   requester_endpoint?: string
+  requester_reachability?: ImNodeReachability
   requester_actors: string[]
   requester_room_dm?: true
   note?: string
@@ -277,6 +280,7 @@ export class PairInviteManager {
       requester_name: req.requester_name,
       requester_public_key: req.requester_identity.public_key,
       ...(req.requester_endpoint ? { requester_endpoint: req.requester_endpoint } : {}),
+      ...(req.requester_reachability ? { requester_reachability: req.requester_reachability } : {}),
       requester_actors: [...req.requester_actors],
       requester_capabilities: { ...req.requester_identity.capabilities },
       ...(req.requester_room_dm ? { requester_room_dm: true } : {}),
@@ -564,6 +568,7 @@ export class PairInviteManager {
       ''
     ).trim()
     const validEndpoint = isSafeDirectUrl(rawEndpoint) ? rawEndpoint : undefined
+    const requesterReachability = requesterIdentity.reachability
     const loopbackWarning =
       validEndpoint !== undefined &&
       isLoopbackUrl(validEndpoint) &&
@@ -674,6 +679,7 @@ export class PairInviteManager {
         requester_identity: requesterIdentity,
         requester_name: requesterName,
         ...(validEndpoint ? { requester_endpoint: validEndpoint } : {}),
+        ...(requesterReachability ? { requester_reachability: requesterReachability } : {}),
         requester_actors: requesterActors,
         ...(supportsRoomDm ? { requester_room_dm: true } : {}),
         ...(note ? { note } : {}),
@@ -735,7 +741,10 @@ export class PairInviteManager {
         peer,
         req: updatedReq,
         requestView: await this.requestView(updatedReq, nowMs),
-        shouldNotify: keepEndpoint && Boolean(peer.endpoint),
+        shouldNotify:
+          (keepEndpoint && Boolean(peer.endpoint)) ||
+          peer.reachability === 'outbound_only' ||
+          !peer.endpoint,
       }
     })
     if (outcome.shouldNotify && this.notifyAccepted) {

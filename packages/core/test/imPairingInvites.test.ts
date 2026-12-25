@@ -289,4 +289,124 @@ describe('capability-token pairing invites in im-runtime', () => {
       ),
     ).toBe(false)
   })
+
+  it('pairs outbound_only nodes without loopback_warning and delivers queued frames over reverse stream', async () => {
+    const { spawn, outboundCalls } = await createMesh({ fromLoopback: false })
+    const bob = await spawn('Bob', 'https://bob.example/a2a')
+    const natDir = dataDir()
+    const ref: { current?: ImRuntime } = {}
+    const natAlice = await createImRuntime({
+      dataDir: natDir,
+      name: 'NatAlice',
+      reachability: 'outbound_only',
+      endpoints: [],
+      transport: async (peer, frame, sendOpts) => {
+        if (peer.node_id !== bob.identity.node_id) throw new Error('IM_TRANSPORT_UNAVAILABLE')
+        const sender = ref.current!
+        const raw = new TextEncoder().encode(JSON.stringify(frame))
+        const timestamp = new Date().toISOString()
+        const signature = await signHopRequest(raw, sender.identity, timestamp)
+        const headers = new Headers({
+          'x-im-node-id': sender.identity.node_id,
+          'x-im-timestamp': timestamp,
+          'x-im-signature': signature,
+        })
+        if (sendOpts?.pairInvite) {
+          headers.set('x-im-pair-token-id', sendOpts.pairInvite.tokenId)
+          headers.set(
+            'x-im-pair-proof',
+            await signPairingHopProof(
+              raw,
+              sendOpts.pairInvite.tokenId,
+              sender.identity.node_id,
+              timestamp,
+              sendOpts.pairInvite.hopAuthKey,
+            ),
+          )
+        }
+        const received = await bob.receive(raw, headers, { fromLoopback: false })
+        return { pairStatus: received.pair_status }
+      },
+    })
+    ref.current = natAlice
+    runtimes.push(natAlice)
+
+    const invite = await bob.createPairInvite({ label: 'NAT Laptop' })
+    const inspected = await natAlice.inspectPairingCode(invite.invite_code)
+    expect(inspected).toMatchObject({
+      valid: true,
+      kind: 'invite',
+      node_id: bob.identity.node_id,
+      scope: 'direct_https',
+      warnings: [],
+    })
+
+    const added = await natAlice.addPairingCode(invite.invite_code)
+    expect(added.pair_status).toBe('pending')
+
+    const [req] = await bob.listPairRequests()
+    expect(req?.requester_reachability).toBe('outbound_only')
+    expect(req?.loopback_warning).toBeUndefined()
+
+    // Approving an outbound_only peer performs zero outbound HTTP pushes and queues peer.pair.result.
+    const callsBefore = outboundCalls.length
+    const approved = await bob.approvePairRequest(req!.request_id)
+    expect(approved.peer.reachability).toBe('outbound_only')
+    expect(approved.peer.endpoint).toBeUndefined()
+    expect(outboundCalls.length).toBe(callsBefore)
+
+    // Sending a DM while NAT peer is offline queues cleanly in outbox.
+    const queuedDm = await bob.sendEvent([natAlice.identity.node_id], 'peer.dm', {
+      dm_id: 'dm-offline-1',
+      from_actor: 'main',
+      from_name: 'Bob',
+      to_actor: 'main',
+      content: 'Queued while offline',
+    })
+    expect(queuedDm.status).toBe('queued')
+
+    const offlineDiag = await bob.diagnose()
+    expect(offlineDiag.peers.find((p) => p.node_id === natAlice.identity.node_id)).toMatchObject({
+      transport_mode: 'reverse_stream',
+      reverse_connected: false,
+      outbound_endpoint_missing: false,
+    })
+
+    // Opening reverse stream immediately drains peer.pair.result + queued DM.
+    const receivedFrames: string[] = []
+    let streamClosed = false
+    const closeStream = await bob.openReverseStream(
+      natAlice.identity.node_id,
+      (frame) => {
+        receivedFrames.push(frame.event_id)
+      },
+      () => {
+        streamClosed = true
+      },
+    )
+    expect(receivedFrames.length).toBe(2)
+    expect(bob.isReverseStreamConnected(natAlice.identity.node_id)).toBe(true)
+    expect((await bob.peers.get(natAlice.identity.node_id))?.reverse_connected).toBe(true)
+    expect((await bob.peers.get(natAlice.identity.node_id))?.online).toBe(true)
+
+    const acked = await bob.acknowledgeReverseFrames(natAlice.identity.node_id, receivedFrames)
+    expect(acked.acked).toEqual(receivedFrames)
+
+    // Live DM while reverse stream is open delivers immediately.
+    const liveDm = await bob.sendEvent([natAlice.identity.node_id], 'peer.dm', {
+      dm_id: 'dm-live-2',
+      from_actor: 'main',
+      from_name: 'Bob',
+      to_actor: 'main',
+      content: 'Live over reverse stream',
+    })
+    expect(liveDm.status).toBe('sent')
+    expect(receivedFrames).toContain(liveDm.event_id)
+
+    // Disabling the peer immediately closes its active reverse stream.
+    await bob.peers.update(natAlice.identity.node_id, { enabled: false })
+    expect(streamClosed).toBe(true)
+    expect(bob.isReverseStreamConnected(natAlice.identity.node_id)).toBe(false)
+    closeStream()
+  })
 })

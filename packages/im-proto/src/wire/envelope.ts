@@ -29,9 +29,11 @@ import {
   PEER_ENVELOPE_DOMAIN,
   PEER_EVENT_TYPES,
   PEER_HOP_DOMAIN,
+  PEER_STREAM_DOMAIN,
   decodeBase64Url,
   encodeBase64Url,
   isEncryptedPayload,
+  isImNodeReachability,
   isNodeCapabilities,
   nonEmpty,
   record,
@@ -158,8 +160,12 @@ export async function createImNodeIdentity(
   if (!isNodeCapabilities(capabilities)) throw new TypeError('invalid node capabilities')
   const endpoints = options.endpoints ? [...options.endpoints] : undefined
   const actors = options.actors ? [...options.actors] : undefined
+  const reachability = options.reachability
   if ((endpoints && !stringArray(endpoints)) || (actors && !stringArray(actors))) {
     throw new TypeError('identity endpoints and actors must be string arrays')
+  }
+  if (reachability !== undefined && !isImNodeReachability(reachability)) {
+    throw new TypeError('invalid node reachability')
   }
   const enc_key_epoch = options.enc_key_epoch ?? 1
   if (!Number.isSafeInteger(enc_key_epoch) || enc_key_epoch < 1)
@@ -173,6 +179,7 @@ export async function createImNodeIdentity(
     capabilities,
     ...(endpoints ? { endpoints } : {}),
     ...(actors ? { actors } : {}),
+    ...(reachability ? { reachability } : {}),
   }
   const binding = await subtle.sign(
     { name: 'Ed25519' },
@@ -203,6 +210,7 @@ export function publicImIdentity(identity: ImNodeIdentityPublic): ImNodeIdentity
     },
     ...(identity.endpoints ? { endpoints: [...identity.endpoints] } : {}),
     ...(identity.actors ? { actors: [...identity.actors] } : {}),
+    ...(identity.reachability ? { reachability: identity.reachability } : {}),
   }
 }
 
@@ -577,6 +585,96 @@ export async function verifyHopRequestSignature(
   }
 }
 export const verifyPeerHopRequest = verifyHopRequestSignature
+
+export async function getStreamRequestSigningText(
+  nodeId: string,
+  method: string,
+  path: string,
+  timestamp: string,
+  rawBody: Uint8Array = new Uint8Array(0),
+): Promise<string> {
+  const normalizedMethod = string(method) ? method.trim().toUpperCase() : ''
+  if (
+    !validNodeId(nodeId) ||
+    !['GET', 'POST'].includes(normalizedMethod) ||
+    !string(path) ||
+    !path.startsWith('/') ||
+    /[\s?#]/.test(path) ||
+    !validTimestamp(timestamp) ||
+    !(rawBody instanceof Uint8Array)
+  ) {
+    throw new TypeError('invalid stream request signing input')
+  }
+  return `${PEER_STREAM_DOMAIN}\n${nodeId}\n${normalizedMethod}\n${path}\n${timestamp}\n${await sha256Hex(Uint8Array.from(rawBody))}`
+}
+
+/** Sign a reverse-stream or ack request bound to HTTP method, route path, timestamp, and body hash. */
+export async function signStreamRequest(
+  method: 'GET' | 'POST',
+  path: string,
+  rawBody: Uint8Array,
+  identity: ImNodeIdentity,
+  timestamp = new Date().toISOString(),
+): Promise<string> {
+  await validatePrivateIdentity(identity)
+  const message = await getStreamRequestSigningText(
+    identity.node_id,
+    method,
+    path,
+    timestamp,
+    rawBody,
+  )
+  const signature = await cryptoApi().subtle.sign(
+    { name: 'Ed25519' },
+    await importEdPrivate(identity.private_key),
+    ab(encoder.encode(message)),
+  )
+  return encodeBase64Url(fromAb(signature))
+}
+
+/** Verify a reverse-stream or ack request signature within the ±5 minute replay window. */
+export async function verifyStreamRequestSignature(
+  method: string,
+  path: string,
+  rawBody: Uint8Array,
+  nodeId: string,
+  timestamp: string,
+  signature: string,
+  publicKeyOrIdentity: string | ImNodeIdentityPublic,
+  options: VerifyEnvelopeOptions = {},
+): Promise<boolean> {
+  try {
+    if (
+      !(rawBody instanceof Uint8Array) ||
+      !validNodeId(nodeId) ||
+      !validTimestamp(timestamp) ||
+      !signatureIsValid(signature)
+    ) {
+      return false
+    }
+    const publicKey =
+      typeof publicKeyOrIdentity === 'string'
+        ? publicKeyOrIdentity
+        : (await validateImNodeIdentityPublic(publicKeyOrIdentity)).public_key
+    if ((await deriveImNodeId(publicKey)) !== nodeId) return false
+    const now = Number.isFinite(options.nowMs) ? Number(options.nowMs) : Date.now()
+    const maxSkewMs = Number(options.maxSkewMs ?? MAX_HOP_SKEW_MS)
+    if (
+      !Number.isFinite(maxSkewMs) ||
+      Math.abs(now - Date.parse(timestamp)) > Math.max(0, maxSkewMs)
+    )
+      return false
+    const message = await getStreamRequestSigningText(nodeId, method, path, timestamp, rawBody)
+    return await cryptoApi().subtle.verify(
+      { name: 'Ed25519' },
+      await importEdPublic(publicKey),
+      ab(decodeBase64Url(signature)),
+      ab(encoder.encode(message)),
+    )
+  } catch {
+    return false
+  }
+}
 
 function constantTimeEqualBytes(left: Uint8Array, right: Uint8Array): boolean {
   if (left.length !== right.length) return false

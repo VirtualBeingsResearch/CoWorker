@@ -12,6 +12,7 @@
       "IM_A2A_PROTOCOL_VERSION",
       "IM_NODE_ID_PATTERN",
       "IM_NODE_ID_PREFIX",
+      "IM_NODE_REACHABILITY_VALUES",
       "IM_PAIRING_BUNDLE_PREFIX",
       "IM_PAIRING_INVITE_PREFIX",
       "IM_ROOM_DM_EXTENSION_URI",
@@ -28,6 +29,7 @@
       "PEER_ENVELOPE_DOMAIN",
       "PEER_EVENT_TYPES",
       "PEER_HOP_DOMAIN",
+      "PEER_STREAM_DOMAIN",
       "SQLiteStorage",
       "SqliteStorage",
       "assertValidNodeCapabilities",
@@ -64,6 +66,7 @@
       "getEnvelopeEncryptionContext",
       "getHopRequestSigningText",
       "getPairingHopSigningText",
+      "getStreamRequestSigningText",
       "hashPairingSecret",
       "importEncryptedIdentity",
       "isA2aAgentCardShape",
@@ -72,6 +75,7 @@
       "isEncryptedPayload",
       "isImAddress",
       "isImNodeIdentityPublic",
+      "isImNodeReachability",
       "isNodeCapabilities",
       "isPairingInviteCode",
       "isPeerEnvelope",
@@ -89,6 +93,7 @@
       "signPairingHopProof",
       "signPeerEnvelope",
       "signPeerHopRequest",
+      "signStreamRequest",
       "stripRecipients",
       "stripRecipientsForBranch",
       "validPairTokenId",
@@ -107,7 +112,8 @@
       "verifyPairingHopProof",
       "verifyPairingSecretHash",
       "verifyPeerEnvelope",
-      "verifyPeerHopRequest"
+      "verifyPeerHopRequest",
+      "verifyStreamRequestSignature"
     ],
     "./wire": [
       "ATTACHMENT_CHUNK_BYTES",
@@ -119,6 +125,7 @@
       "IM_A2A_PROTOCOL_VERSION",
       "IM_NODE_ID_PATTERN",
       "IM_NODE_ID_PREFIX",
+      "IM_NODE_REACHABILITY_VALUES",
       "IM_PAIRING_BUNDLE_PREFIX",
       "IM_PAIRING_INVITE_PREFIX",
       "IM_ROOM_DM_EXTENSION_URI",
@@ -132,6 +139,7 @@
       "PEER_ENVELOPE_DOMAIN",
       "PEER_EVENT_TYPES",
       "PEER_HOP_DOMAIN",
+      "PEER_STREAM_DOMAIN",
       "buildImA2aAgentCard",
       "buildImAddress",
       "canonicalJson",
@@ -164,6 +172,7 @@
       "getEnvelopeEncryptionContext",
       "getHopRequestSigningText",
       "getPairingHopSigningText",
+      "getStreamRequestSigningText",
       "hashPairingSecret",
       "importEncryptedIdentity",
       "isA2aAgentCardShape",
@@ -172,6 +181,7 @@
       "isEncryptedPayload",
       "isImAddress",
       "isImNodeIdentityPublic",
+      "isImNodeReachability",
       "isNodeCapabilities",
       "isPairingInviteCode",
       "isPeerEnvelope",
@@ -189,6 +199,7 @@
       "signPairingHopProof",
       "signPeerEnvelope",
       "signPeerHopRequest",
+      "signStreamRequest",
       "stripRecipients",
       "stripRecipientsForBranch",
       "validPairTokenId",
@@ -206,7 +217,8 @@
       "verifyPairingHopProof",
       "verifyPairingSecretHash",
       "verifyPeerEnvelope",
-      "verifyPeerHopRequest"
+      "verifyPeerHopRequest",
+      "verifyStreamRequestSignature"
     ],
     "./node": [
       "IM_ATTACHMENT_CHUNK_BYTES",
@@ -332,6 +344,10 @@
         "kind": "const"
       },
       {
+        "name": "IM_NODE_REACHABILITY_VALUES",
+        "kind": "const"
+      },
+      {
         "name": "IM_PAIRING_BUNDLE_PREFIX",
         "kind": "const"
       },
@@ -366,6 +382,10 @@
       {
         "name": "ImNodeOptions",
         "kind": "interface"
+      },
+      {
+        "name": "ImNodeReachability",
+        "kind": "type"
       },
       {
         "name": "ImRoom",
@@ -517,6 +537,10 @@
       },
       {
         "name": "PEER_HOP_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PEER_STREAM_DOMAIN",
         "kind": "const"
       },
       {
@@ -872,6 +896,10 @@
         "kind": "function"
       },
       {
+        "name": "getStreamRequestSigningText",
+        "kind": "function"
+      },
+      {
         "name": "hashPairingSecret",
         "kind": "function"
       },
@@ -901,6 +929,10 @@
       },
       {
         "name": "isImNodeIdentityPublic",
+        "kind": "function"
+      },
+      {
+        "name": "isImNodeReachability",
         "kind": "function"
       },
       {
@@ -970,6 +1002,10 @@
       {
         "name": "signPeerHopRequest",
         "kind": "const"
+      },
+      {
+        "name": "signStreamRequest",
+        "kind": "function"
       },
       {
         "name": "stripRecipients",
@@ -1046,6 +1082,10 @@
       {
         "name": "verifyPeerHopRequest",
         "kind": "const"
+      },
+      {
+        "name": "verifyStreamRequestSignature",
+        "kind": "function"
       }
     ],
     "./wire": [
@@ -1146,6 +1186,10 @@
         "kind": "const"
       },
       {
+        "name": "IM_NODE_REACHABILITY_VALUES",
+        "kind": "const"
+      },
+      {
         "name": "IM_PAIRING_BUNDLE_PREFIX",
         "kind": "const"
       },
@@ -1172,6 +1216,10 @@
       {
         "name": "ImNodeIdentityPublic",
         "kind": "interface"
+      },
+      {
+        "name": "ImNodeReachability",
+        "kind": "type"
       },
       {
         "name": "MAX_PAIRING_NOTE_LENGTH",
@@ -1215,6 +1263,10 @@
       },
       {
         "name": "PEER_HOP_DOMAIN",
+        "kind": "const"
+      },
+      {
+        "name": "PEER_STREAM_DOMAIN",
         "kind": "const"
       },
       {
@@ -1502,6 +1554,10 @@
         "kind": "function"
       },
       {
+        "name": "getStreamRequestSigningText",
+        "kind": "function"
+      },
+      {
         "name": "hashPairingSecret",
         "kind": "function"
       },
@@ -1531,6 +1587,10 @@
       },
       {
         "name": "isImNodeIdentityPublic",
+        "kind": "function"
+      },
+      {
+        "name": "isImNodeReachability",
         "kind": "function"
       },
       {
@@ -1600,6 +1660,10 @@
       {
         "name": "signPeerHopRequest",
         "kind": "const"
+      },
+      {
+        "name": "signStreamRequest",
+        "kind": "function"
       },
       {
         "name": "stripRecipients",
@@ -1672,6 +1736,10 @@
       {
         "name": "verifyPeerHopRequest",
         "kind": "const"
+      },
+      {
+        "name": "verifyStreamRequestSignature",
+        "kind": "function"
       }
     ],
     "./node": [

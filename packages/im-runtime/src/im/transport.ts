@@ -7,6 +7,8 @@ import {
   type ImNodeIdentityPublic,
   type PeerRelayFrame,
 } from '@virtualbeings/im-proto/wire'
+import { isRelaySafeToken } from '../relay/crypto.js'
+import { relayImRequest, tryParseCoworkerRelayEndpoint } from '../relay/imClient.js'
 import type { PeerRegistry } from './peers.js'
 export interface ImHttpResponse {
   status: number
@@ -82,6 +84,36 @@ export async function sendSignedFrame(
         )
       }
       if (candidate.exact && relayToken) {
+        const coworkerRelay = tryParseCoworkerRelayEndpoint(candidate.url)
+        if (coworkerRelay && isRelaySafeToken(relayToken)) {
+          try {
+            const response = await relayImRequest(
+              coworkerRelay,
+              relayToken,
+              'POST',
+              '/a2a',
+              Buffer.from(body),
+              reqHeaders,
+              abort.signal,
+            )
+            if (response.status < 200 || response.status >= 300) {
+              throw new Error(`IM_HTTP_${response.status}`)
+            }
+            const parsedReceipt = parseAcceptedReceiptBytes(response.bytes, options.roomDm)
+            if (!parsedReceipt) throw new Error('IM_INVALID_RECEIPT')
+            receipt = parsedReceipt
+            sent = true
+            if (!options.pairInvite || parsedReceipt.pairStatus === 'paired') {
+              await peers.markVerified(nodeId)
+            }
+            break
+          } catch (error) {
+            last = error
+          } finally {
+            clearTimeout(timer)
+          }
+          continue
+        }
         reqHeaders['authorization'] = `Bearer ${relayToken}`
       }
       try {
@@ -157,7 +189,20 @@ async function acceptedFrame(
       bytes.set(value, offset)
       offset += value.byteLength
     }
-    const receipt: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, offset)))
+    return parseAcceptedReceiptBytes(bytes.subarray(0, offset), roomDm)
+  } catch {
+    return null
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+}
+
+function parseAcceptedReceiptBytes(
+  bytes: Uint8Array,
+  roomDm = false,
+): SendSignedFrameReceipt | null {
+  try {
+    const receipt: unknown = JSON.parse(new TextDecoder().decode(bytes))
     if (
       receipt === null ||
       typeof receipt !== 'object' ||
@@ -184,7 +229,5 @@ async function acceptedFrame(
     }
   } catch {
     return null
-  } finally {
-    await reader.cancel().catch(() => undefined)
   }
 }

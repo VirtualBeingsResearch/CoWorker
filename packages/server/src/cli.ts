@@ -77,6 +77,7 @@ import {
   createImRuntime,
   ImProtoAttentionBridge,
   ImToolService,
+  inspectPairingCode,
   type ImRuntime,
   defaultModelForType,
   MailboxStore,
@@ -491,6 +492,8 @@ export async function createRuntimeFromConfig(
   attentionRouter: AttentionRouter
   attentionControl: AttentionControl
   im: ImRuntime
+  getImPublicEndpoint: () => string | null
+  setImPublicEndpoint: (endpoint: string | null) => void
   relayClient: RelayClient
   tunnelManager: TunnelManager
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
@@ -1597,6 +1600,22 @@ export async function createRuntimeFromConfig(
     recordPath: path.join(config.dataDir, 'tunnel_child.json'),
   })
 
+  const effIm = asRec(overrides['im'])
+  let imPublicEndpoint: string | null =
+    typeof effIm['public_endpoint'] === 'string' && effIm['public_endpoint'].trim()
+      ? effIm['public_endpoint'].trim()
+      : null
+  const getImPublicEndpoint = () => imPublicEndpoint
+  const setImPublicEndpoint = (next: string | null) => {
+    imPublicEndpoint = next?.trim() ? next.trim() : null
+    const overrides = loadAdminOverrides(config.admin.configFile)
+    const nextIm = { ...asRec(overrides['im']) }
+    if (imPublicEndpoint) nextIm['public_endpoint'] = imPublicEndpoint
+    else delete nextIm['public_endpoint']
+    writeAdminOverrides(config.admin.configFile, { ...overrides, im: nextIm })
+  }
+
+  const relayClientRef: { current?: RelayClient } = {}
   const im = await createImRuntime({
     dataDir: config.dataDir,
     name: identity.name,
@@ -1604,12 +1623,32 @@ export async function createRuntimeFromConfig(
     endpoints: () => {
       const host =
         effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
-      return [...(tunnelManager.url ? [tunnelManager.url] : []), `http://${host}:${effectivePort}`]
+      return [
+        ...(imPublicEndpoint ? [imPublicEndpoint] : []),
+        ...(tunnelManager.url ? [tunnelManager.url] : []),
+        `http://${host}:${effectivePort}`,
+      ]
     },
   })
   const imBridge = new ImProtoAttentionBridge({ runtime: im, router: attentionRouter, mailbox })
   imTools = new ImToolService({
-    resolveContext: (actor) => (im.actors().includes(actor) ? { im } : null),
+    resolveContext: (actor) =>
+      im.actors().includes(actor)
+        ? {
+            im,
+            diagnoseContext: () => {
+              const snap = relayClientRef.current?.snapshot(false)
+              return {
+                tunnelUrl: tunnelManager.url || null,
+                relayConnected: snap?.['status'] === 'connected',
+                relayUrl:
+                  typeof snap?.['public_base_url'] === 'string' && snap['public_base_url']
+                    ? snap['public_base_url']
+                    : null,
+              }
+            },
+          }
+        : null,
   })
 
   const relayClient = new RelayClient({
@@ -1619,6 +1658,7 @@ export async function createRuntimeFromConfig(
     },
     createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
   })
+  relayClientRef.current = relayClient
 
   const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
     ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
@@ -1650,6 +1690,8 @@ export async function createRuntimeFromConfig(
     attentionRouter,
     attentionControl,
     im,
+    getImPublicEndpoint,
+    setImPublicEndpoint,
     auditStore,
     browserSessions,
     spriteManager: spriteHost,
@@ -1796,6 +1838,7 @@ export function resolveRestartStrategy(
 
   const canExecve = platform !== 'win32' && hasExecve
   const skipSupervisor =
+    rawArgs[0] === 'im' ||
     rawArgs.includes('--check') ||
     rawArgs.includes('--migrate-check') ||
     rawArgs.includes('--no-supervisor') ||
@@ -2060,6 +2103,56 @@ async function main(): Promise<void> {
     return
   }
 
+  if (args[0] === 'im') {
+    const sub = args[1] ?? ''
+    if (sub === 'inspect') {
+      const code = args.slice(2).find((arg) => !arg.startsWith('-')) ?? ''
+      const inspection = await inspectPairingCode(code)
+      process.stdout.write(`${JSON.stringify(inspection, null, 2)}\n`)
+      if (!inspection.valid) process.exitCode = 1
+      return
+    }
+    if (sub === 'status' || sub === 'doctor') {
+      const overrides = loadAdminOverrides(config.admin.configFile)
+      const effApi = asRec(buildEffectiveConfig(config, '').effective['api'])
+      const effHost =
+        (typeof effApi['host'] === 'string' && effApi['host'].trim()) || config.api.host
+      const effPort =
+        typeof effApi['port'] === 'number' && Number.isInteger(effApi['port'])
+          ? effApi['port']
+          : config.api.port
+      const customPublic =
+        typeof asRec(overrides['im'])['public_endpoint'] === 'string'
+          ? String(asRec(overrides['im'])['public_endpoint']).trim()
+          : ''
+      const host = effHost === '0.0.0.0' || effHost === '::' ? '127.0.0.1' : effHost
+      const imRuntime = await createImRuntime({
+        dataDir: config.dataDir,
+        endpoints: [...(customPublic ? [customPublic] : []), `http://${host}:${effPort}`],
+      })
+      try {
+        const diagnosis = await imRuntime.diagnose({
+          relayConnected: false,
+          relayUrl:
+            config.relay.url && config.relay.instanceId
+              ? `${config.relay.url}/i/${config.relay.instanceId}`
+              : null,
+        })
+        const output =
+          sub === 'status'
+            ? { node: diagnosis.node, peer_count: diagnosis.peers.length }
+            : diagnosis
+        process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
+      } finally {
+        await imRuntime.close()
+      }
+      return
+    }
+    process.stderr.write('Usage: coworker im <inspect <code> | status | doctor> [--json]\n')
+    process.exitCode = 2
+    return
+  }
+
   if (checkOnly) {
     const check = runConfigCheck(config)
     process.stdout.write(
@@ -2093,6 +2186,8 @@ async function main(): Promise<void> {
     attentionRouter,
     attentionControl,
     im,
+    getImPublicEndpoint,
+    setImPublicEndpoint,
     relayClient,
     tunnelManager,
     memoryDbPath,
@@ -2142,6 +2237,8 @@ async function main(): Promise<void> {
     attentionRouter,
     attentionControl,
     im,
+    getImPublicEndpoint,
+    setImPublicEndpoint,
     relayClient,
     tunnelManager,
     auditStore,

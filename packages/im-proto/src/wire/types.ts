@@ -10,7 +10,10 @@ export const EVENT_ID_PREFIX = 'evt_'
 export const EVENT_ID_PATTERN = /^evt_[A-Za-z0-9_-]{22}$/
 export const PEER_ENVELOPE_DOMAIN = 'im-proto-env-v1'
 export const PEER_HOP_DOMAIN = 'im-proto-hop-v1'
+export const PEER_STREAM_DOMAIN = 'im-proto-stream-v1'
 export const ENCRYPTION_KEY_BINDING_DOMAIN = 'im-proto-enc-bind-v1'
+export const IM_NODE_REACHABILITY_VALUES = ['direct', 'outbound_only'] as const
+export type ImNodeReachability = (typeof IM_NODE_REACHABILITY_VALUES)[number]
 export const PAIRING_HOP_DOMAIN = 'im-pair-hop-v1'
 export const PAIRING_VERIFIER_DOMAIN = 'im-pair-v1-verifier'
 export const PAIR_TOKEN_ID_PREFIX = 'pair_'
@@ -67,6 +70,8 @@ export interface ImNodeIdentityPublic {
   endpoints?: string[]
   /** Self-reported actor labels; not covered by `enc_key_binding` and advisory remotely. */
   actors?: string[]
+  /** Self-reported inbound reachability mode; advisory remotely. */
+  reachability?: ImNodeReachability
 }
 
 export interface ImNodeIdentity extends ImNodeIdentityPublic {
@@ -538,7 +543,12 @@ export interface CreateImNodeIdentityOptions {
   capabilities?: NodeCapabilities
   endpoints?: readonly string[]
   actors?: readonly string[]
+  reachability?: ImNodeReachability
   enc_key_epoch?: number
+}
+
+export function isImNodeReachability(value: unknown): value is ImNodeReachability {
+  return value === 'direct' || value === 'outbound_only'
 }
 
 export function validPublicIdentity(value: unknown): value is ImNodeIdentityPublic {
@@ -554,7 +564,8 @@ export function validPublicIdentity(value: unknown): value is ImNodeIdentityPubl
     !signatureIsValid(item['enc_key_binding']) ||
     !isNodeCapabilities(item['capabilities']) ||
     (item['endpoints'] !== undefined && !stringArray(item['endpoints'])) ||
-    (item['actors'] !== undefined && !stringArray(item['actors']))
+    (item['actors'] !== undefined && !stringArray(item['actors'])) ||
+    (item['reachability'] !== undefined && !isImNodeReachability(item['reachability']))
   )
     return false
   try {

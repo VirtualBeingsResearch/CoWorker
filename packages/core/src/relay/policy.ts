@@ -13,6 +13,8 @@ const routes = Object.entries({
   '/api/attention/snapshot': ['GET'],
   '/.well-known/agent-card.json': ['GET'],
   '/a2a': ['POST'],
+  '/a2a/stream': ['GET'],
+  '/a2a/ack': ['POST'],
 }).map(([path, methods]) => ({ segments: path.split('/'), methods }))
 
 function segmentMatches(pattern: string, value: string): boolean {

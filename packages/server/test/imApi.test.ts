@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { relayRouteAllowed } from '@coworker/core'
 import { mountApp, createHarness } from './helpers/runtimeHarness.js'
 import type { ServerAppOptions } from '../src/app.js'
 
@@ -305,6 +306,147 @@ describe('authenticated IM server API', () => {
       })
       expect(added.status).toBe(201)
       expect(await added.json()).toMatchObject({ pair_status: 'pending' })
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('serves Ed25519-authenticated /a2a/stream + /a2a/ack and admin inspect/diagnose/network APIs', async () => {
+    expect(relayRouteAllowed('GET', '/a2a/stream')).toBe(true)
+    expect(relayRouteAllowed('POST', '/a2a/ack')).toBe(true)
+
+    const harness = await createHarness({ adminToken: 'adm-tok' })
+    let publicEndpoint: string | null = null
+    const im = {
+      identity: { node_id: 'im_server123456' },
+      authenticateStreamRequest: vi.fn(
+        async (_method: string, _path: string, _body: Uint8Array, headers: Headers) => {
+          if (headers.get('x-im-signature') !== 'valid-sig') {
+            throw Object.assign(new Error('IM_AUTH_FAILED'), { status: 401 })
+          }
+          return { nodeId: 'im_client123456', peer: { node_id: 'im_client123456' } }
+        },
+      ),
+      openReverseStream: vi.fn(
+        async (_nodeId: string, onFrame: (frame: Record<string, unknown>) => void) => {
+          await onFrame({ type: 'peer.relay', event_id: 'evt_reverse_1' })
+          return () => undefined
+        },
+      ),
+      acknowledgeReverseFrames: vi.fn(async (_nodeId: string, ids: string[]) => ({ acked: ids })),
+      inspectPairingCode: vi.fn(async (code: string) => ({
+        valid: code.startsWith('im-pair:v1:'),
+        kind: 'invite',
+        warnings: ['loopback_only'],
+      })),
+      diagnose: vi.fn(async () => ({
+        node: {
+          node_id: 'im_server123456',
+          name: 'Aster',
+          reachability: 'direct',
+          endpoints: publicEndpoint ? [publicEndpoint] : ['http://127.0.0.1:8000'],
+          scope: publicEndpoint ? 'direct_https' : 'loopback_only',
+          capabilities: { participant: true, relay: true, host: true },
+        },
+        peers: [],
+        issues: [],
+      })),
+      pairingCode: vi.fn(async () => `im-id:v1:${publicEndpoint ?? 'local'}`),
+      card: vi.fn(async () => ({
+        name: 'Aster',
+        url: publicEndpoint ?? 'http://127.0.0.1:8000',
+      })),
+    } as unknown as NonNullable<ServerAppOptions['im']>
+    const app = mountApp(harness, {
+      im,
+      getImPublicEndpoint: () => publicEndpoint,
+      setImPublicEndpoint: (next) => {
+        publicEndpoint = next
+      },
+      detectEndpointCandidates: async () => [
+        {
+          kind: 'tailscale',
+          label: 'Tailscale (box.tail.ts.net)',
+          url: 'https://box.tail.ts.net/a2a',
+        },
+      ],
+    })
+    try {
+      expect((await app.request('/a2a/stream')).status).toBe(401)
+      expect(
+        (
+          await app.request('/a2a/ack', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ event_ids: ['evt_reverse_1'] }),
+          })
+        ).status,
+      ).toBe(401)
+
+      const abort = new AbortController()
+      const streamRes = await app.request('/a2a/stream', {
+        headers: { 'x-im-signature': 'valid-sig' },
+        signal: abort.signal,
+      })
+      expect(streamRes.status).toBe(200)
+      expect(streamRes.headers.get('content-type')).toContain('text/event-stream')
+      const reader = streamRes.body!.getReader()
+      let seen = ''
+      while (!seen.includes('evt_reverse_1')) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        seen += new TextDecoder().decode(chunk.value)
+      }
+      expect(seen).toContain('event: ready')
+      expect(seen).toContain('event: frame')
+      expect(seen).toContain('evt_reverse_1')
+      abort.abort()
+      await reader.cancel()
+
+      const ackRes = await app.request('/a2a/ack', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-im-signature': 'valid-sig' },
+        body: JSON.stringify({ event_ids: ['evt_reverse_1'] }),
+      })
+      expect(ackRes.status).toBe(200)
+      expect(await ackRes.json()).toEqual({ ok: true, acked: ['evt_reverse_1'] })
+
+      const inspectRes = await app.request('/api/admin/im/inspect', {
+        method: 'POST',
+        headers: { ...ADMIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ pairing_code: 'im-pair:v1:abc' }),
+      })
+      expect(inspectRes.status).toBe(200)
+      expect(await inspectRes.json()).toMatchObject({ valid: true, warnings: ['loopback_only'] })
+
+      const diagRes = await app.request('/api/admin/im/diagnose', { headers: ADMIN })
+      expect(diagRes.status).toBe(200)
+      expect(await diagRes.json()).toMatchObject({ node: { node_id: 'im_server123456' } })
+
+      const netGet = await app.request('/api/admin/im/network', { headers: ADMIN })
+      expect(netGet.status).toBe(200)
+      expect(await netGet.json()).toMatchObject({
+        public_endpoint: null,
+        candidates: [{ kind: 'tailscale', url: 'https://box.tail.ts.net/a2a' }],
+      })
+
+      const badNet = await app.request('/api/admin/im/network', {
+        method: 'PATCH',
+        headers: { ...ADMIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ public_endpoint: 'http://192.168.1.10:8000' }),
+      })
+      expect(badNet.status).toBe(400)
+
+      const goodNet = await app.request('/api/admin/im/network', {
+        method: 'PATCH',
+        headers: { ...ADMIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ public_endpoint: 'https://im.example.test' }),
+      })
+      expect(goodNet.status).toBe(200)
+      expect(await goodNet.json()).toMatchObject({
+        public_endpoint: 'https://im.example.test/a2a',
+        scope: 'direct_https',
+      })
     } finally {
       await harness.close()
     }
