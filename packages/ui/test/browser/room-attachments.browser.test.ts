@@ -16,7 +16,7 @@ if (!chromiumReady && chromiumRequired)
   throw new Error('Chromium is required for browser tests; run pnpm run browser:install chromium')
 
 it.skipIf(!chromiumReady)(
-  'stacks the viewed image preview under its caption inside the room attachment list',
+  'shows viewed image previews bare and rows batches of them in one grid',
   async () => {
     const bundle = await build({
       stdin: {
@@ -32,9 +32,9 @@ it.skipIf(!chromiumReady)(
             roomsScope,
           } from './packages/ui/src/im/index.ts'
 
-          // Stub the authenticated download endpoint so the preview reaches its
-          // ready state without a host: the progress probe and the file body
-          // both answer with the exact size the attachment advertises.
+          // Stub the authenticated download endpoint so the previews reach
+          // their ready state without a host: the progress probe and the file
+          // body both answer with the exact size each attachment advertises.
           const body = new Uint8Array(8)
           globalThis.fetch = (input => {
             const url = String(input)
@@ -63,6 +63,7 @@ it.skipIf(!chromiumReady)(
                 t={t}
                 attachments={[
                   { attachmentId: 'a1', filename: 'photo.jpeg', size: 8, mime: 'image/jpeg' },
+                  { attachmentId: 'a2', filename: 'shot.png', size: 8, mime: 'image/png' },
                 ]}
               />
             </div>,
@@ -92,25 +93,40 @@ it.skipIf(!chromiumReady)(
       await page.addScriptTag({
         content: bundle.outputFiles.find((file) => file.path.endsWith('.js'))!.text,
       })
-      // No eager fetching: the attachment card waits for the explicit view action.
+      // No eager fetching: each attachment card waits for its view action.
       expect(await page.locator('img').count()).toBe(0)
-      await page.getByRole('button', { name: 'attachment.viewImage' }).click()
-      await page.locator('img').waitFor({ state: 'visible' })
-      const layout = await page.locator('li:has(img)').evaluate((item: Element) => {
-        const style = getComputedStyle(item)
-        const frame = item.querySelector('a')!.getBoundingClientRect()
-        const caption = item.querySelector('span')!.getBoundingClientRect()
-        return {
-          display: style.display,
-          stacked: caption.top >= frame.bottom - 1,
-          framed: frame.width <= 320,
-        }
+      const viewButtons = page.getByRole('button', { name: 'attachment.viewImage' })
+      expect(await viewButtons.count()).toBe(2)
+      // Viewing a card swaps it for the image, so the remaining view button
+      // keeps matching at index 0.
+      await viewButtons.first().click()
+      await viewButtons.first().click()
+      await page.locator('img').first().waitFor({ state: 'visible' })
+      await page.locator('img').nth(1).waitFor({ state: 'visible' })
+      const layout = await page.locator('li:has(img)').evaluateAll((items: Element[]) => {
+        const frames = items.map((item) => {
+          const frame = item.querySelector('a')!.getBoundingClientRect()
+          return {
+            display: getComputedStyle(item).display,
+            bare: item.children.length === 1 && !item.textContent,
+            framed: frame.width <= 320,
+            top: frame.top,
+            left: frame.left,
+          }
+        })
+        return { items, frames }
       })
       // `.cwim-files li` paints attachment items as wrapping flex rows; the
-      // preview must win that cascade and stack the caption under the image.
-      expect(layout.display).toBe('grid')
-      expect(layout.stacked).toBe(true)
-      expect(layout.framed).toBe(true)
+      // preview must win that cascade and render as a bare clickable frame.
+      expect(layout.items.length).toBe(2)
+      for (const frame of layout.frames) {
+        expect(frame.display).toBe('grid')
+        expect(frame.bare).toBe(true)
+        expect(frame.framed).toBe(true)
+      }
+      // A batch of images shares one thumbnail row.
+      expect(Math.abs(layout.frames[0].top - layout.frames[1].top)).toBeLessThan(2)
+      expect(layout.frames[1].left).toBeGreaterThan(layout.frames[0].left)
     } finally {
       await browser.close()
     }

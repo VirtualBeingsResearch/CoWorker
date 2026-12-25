@@ -1,14 +1,19 @@
 import { roomClass } from './classes.js'
-import {
-  AttachmentChip,
-  AttachmentItem,
-  AttachmentStrip,
-  formatAttachmentSize,
-} from '../../patterns/index.js'
+import { AttachmentChip, AttachmentItem, AttachmentStrip } from '../../patterns/index.js'
 import { Button } from '../../primitives/index.js'
 import { useEffect, useRef, useState } from 'react'
 import type { Translate } from '../model.js'
 import type { AttachmentRef } from './types.js'
+
+/**
+ * Batches of images share one thumbnail row; anything else keeps the
+ * full-width list so file chips and lone images keep their names readable.
+ */
+export function attachmentStripLayout(attachments: readonly AttachmentRef[]): 'list' | 'grid' {
+  return attachments.length > 1 && attachments.every((item) => item.mime.startsWith('image/'))
+    ? 'grid'
+    : 'list'
+}
 
 export function RoomAttachments({
   roomId,
@@ -26,7 +31,10 @@ export function RoomAttachments({
   downloadPath: string
 }) {
   return (
-    <AttachmentStrip className={roomClass('cwim-files')}>
+    <AttachmentStrip
+      className={roomClass('cwim-files')}
+      layout={attachmentStripLayout(attachments)}
+    >
       {attachments.map((attachment) => {
         const query = new URLSearchParams({
           roomId,
@@ -57,7 +65,10 @@ export function DmAttachments({
   downloadPath: string
 }) {
   return (
-    <AttachmentStrip className={roomClass('cwim-files')}>
+    <AttachmentStrip
+      className={roomClass('cwim-files')}
+      layout={attachmentStripLayout(attachments)}
+    >
       {attachments.map((attachment) => {
         const query = new URLSearchParams({
           peerNodeId,
@@ -147,7 +158,7 @@ function AttachmentDownload({
     }
   }
 
-  // 图片下载完成后内联预览；其余状态与普通文件一样走附件卡。
+  // 图片下载完成后内联预览；点击图片本身即按原文件名保存，不再叠加说明行。
   if (state === 'ready' && isImage && download) {
     return (
       <AttachmentItem className={roomClass('cwim-image')}>
@@ -157,16 +168,10 @@ function AttachmentDownload({
           target="_blank"
           rel="noreferrer"
           download={attachment.filename}
+          title={attachment.filename}
         >
           <img src={download} alt={attachment.filename} />
         </a>
-        <span className={roomClass('cwim-image-meta')}>
-          <bdi>{attachment.filename}</bdi>
-          <span className={roomClass('cwim-muted')}>{formatAttachmentSize(attachment.size)}</span>
-          <a href={download} download={attachment.filename}>
-            {t('attachment.save')}
-          </a>
-        </span>
       </AttachmentItem>
     )
   }

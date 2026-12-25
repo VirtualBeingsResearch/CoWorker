@@ -8,7 +8,6 @@
 .cwim-attachment-card {}
 .cwim-image {}
 .cwim-image-frame {}
-.cwim-image-meta {}
 .cwi-info-scroll {}
 .cwi-info-footer {}
 .cwi-main-scroll {}
@@ -403,11 +402,10 @@
     flex: 1 1 100%;
   }
   /* `.cwim-files li` from the host/settings modules paints every attachment
-     item as a wrapping flex row; the image preview stacks, so it needs the
-     compound selector to win that cascade. */
+     item as a wrapping flex row; the image preview keeps its own block, so it
+     needs the compound selector to win that cascade. */
   .cwim-files .cwim-image {
     display: grid;
-    gap: 6px;
     justify-items: start;
     max-inline-size: 100%;
   }
@@ -425,23 +423,6 @@
     display: block;
     max-inline-size: 100%;
     max-block-size: 240px;
-  }
-  .cwim-files .cwim-image-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 10px;
-    max-inline-size: 100%;
-    font-size: 13px;
-    color: var(--cw-alias-muted);
-  }
-  .cwim-files .cwim-image-meta bdi {
-    min-inline-size: 0;
-    max-inline-size: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--cw-alias-text);
   }
   .cwr-msg-files {
     margin: 0;

@@ -1,7 +1,11 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { DmAttachments, RoomAttachments } from '../src/im/rooms/attachments.js'
+import {
+  DmAttachments,
+  RoomAttachments,
+  attachmentStripLayout,
+} from '../src/im/rooms/attachments.js'
 import type { Translate } from '../src/im/model.js'
 
 const t: Translate = (key) => key
@@ -74,5 +78,13 @@ describe('IM attachment cards', () => {
     expect(html).toContain('title="photo.jpeg"')
     expect(html).toContain('title="连分数.pdf"')
     expect((html.match(/data-cw-button/g) ?? []).length).toBe(2)
+  })
+
+  it('grids batches of images but keeps lone images and files on the list', () => {
+    const png = { ...image, attachmentId: 'att-3', filename: 'shot.png', mime: 'image/png' }
+    expect(attachmentStripLayout([image])).toBe('list')
+    expect(attachmentStripLayout([image, png])).toBe('grid')
+    expect(attachmentStripLayout([image, pdf])).toBe('list')
+    expect(attachmentStripLayout([])).toBe('list')
   })
 })
