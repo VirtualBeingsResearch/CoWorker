@@ -47,6 +47,10 @@ docker compose ps
 docker compose logs --tail 100 coworker
 ```
 
+Compose sets `init: true` by default so an init process in the container reaps exited orphaned
+children. For an existing container, run `docker compose up -d --no-deps coworker` to apply the
+setting and recreate the service container. A restart keeps the existing container configuration.
+
 On the first start, if `data/` in the checkout is a non-empty directory left by a source run, the
 entrypoint refuses to overwrite it; transfer it into the `coworker-state` volume first via
 [Upgrading and Migration](upgrading.en.md#migrate-an-existing-checkout-data-directory).
