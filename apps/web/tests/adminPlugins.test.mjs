@@ -3,8 +3,10 @@ import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { build } from 'vite'
 import { loadWebBrowserDeps } from './helpers/browserTest.mjs'
 import { ENGLISH_PHRASES } from '../src/i18n/catalog.ts'
+import { sectionPluginId } from '../src/admin/adminNavigation.ts'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 
@@ -14,6 +16,9 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
   assert.match(page, /\/api\/admin\/plugins/)
   assert.match(page, /ConfirmDialog/)
   assert.match(roomsPage, /sectionHref\('plugins'\)/)
+  const registrySource = await read('../src/admin/settings/registry.ts')
+  assert.equal(sectionPluginId('attention'), 'builtin:im')
+  assert.match(registrySource, /weixin:\s*\{[\s\S]*pluginId:\s*'builtin:channel-weixin'/)
   for (const phrase of [
     '插件管理',
     '管理外围插件状态、依赖链与运行时启停',
@@ -21,6 +26,8 @@ test('Admin Plugins page copy and IM disabled fallback have English catalog cove
     '外部本地插件安全边界',
     '确认停用插件 {{name}}？',
     'IM 插件未启用或暂不可用',
+    'builtin:im 插件当前未启用，可前往设置中的插件管理重新启用。',
+    '该面板所属插件 {{id}} 当前未启用，相关信道与管理接口已停用。',
     '前往插件管理',
   ]) {
     assert.ok(Object.hasOwn(ENGLISH_PHRASES, phrase), `missing English catalog entry: ${phrase}`)
@@ -152,6 +159,202 @@ test(
       await page.getByRole('button', { name: '确认停用' }).click()
       await page.getByText('已停用插件 builtin:im，并级联停用：local:collab-sync').waitFor()
       assert.deepEqual(calls, ['/api/admin/plugins/builtin%3Aim/disable'])
+      assert.deepEqual(pageErrors, [])
+    } finally {
+      await browser.close()
+    }
+  },
+)
+
+test(
+  'Hub shell hides and restores plugin-owned navigation, channel tabs, and direct-URL fallbacks live',
+  { skip: !deps, timeout: 45_000 },
+  async () => {
+    const { output } = await build({
+      root: fileURLToPath(new URL('..', import.meta.url)),
+      logLevel: 'silent',
+      envFile: false,
+      define: { 'import.meta.env.VITE_API_BASE_URL': '""' },
+      build: { write: false },
+    })
+    const assets = new Map(
+      output.map((item) => [item.fileName, item.type === 'chunk' ? item.code : item.source]),
+    )
+    const contentTypes = {
+      html: 'text/html',
+      js: 'text/javascript',
+      css: 'text/css',
+      png: 'image/png',
+      svg: 'image/svg+xml',
+    }
+    const browser = await deps.chromium.launch({ executablePath: deps.chromium.executablePath() })
+    try {
+      const page = await browser.newPage({
+        locale: 'zh-CN',
+        viewport: { width: 1280, height: 860 },
+      })
+      page.setDefaultTimeout(5000)
+      await page.addInitScript(() => localStorage.setItem('coworker-admin-token', 'fixture-token'))
+
+      let imActive = true
+      let weixinActive = true
+      const requestedPaths = []
+      const pageErrors = []
+      page.on('pageerror', (error) => pageErrors.push(error))
+
+      await page.route('http://hub-plugins.test/**', async (route) => {
+        const url = new URL(route.request().url())
+        const assetPath =
+          url.pathname === '/' || url.pathname === '/admin' ? 'index.html' : url.pathname.slice(1)
+        if (assets.has(assetPath)) {
+          return route.fulfill({
+            body: assets.get(assetPath),
+            contentType: contentTypes[assetPath.split('.').at(-1)] ?? 'application/octet-stream',
+          })
+        }
+        requestedPaths.push(url.pathname)
+        if (url.pathname === '/api/admin/session/verify') {
+          return route.fulfill({ json: { name: 'CoWorker', confirmation_name: 'CoWorker' } })
+        }
+        if (url.pathname === '/api/admin/bootstrap') {
+          return route.fulfill({ json: { required: false } })
+        }
+        if (url.pathname === '/api/admin/identity') {
+          return route.fulfill({ json: { name: '' } })
+        }
+        if (url.pathname === '/api/admin/overview') {
+          return route.fulfill({ json: { status: { is_running: true }, counts: {}, memory: {} } })
+        }
+        if (url.pathname === '/api/admin/sprites') {
+          return route.fulfill({ json: { sprites: [] } })
+        }
+        if (url.pathname === '/api/admin/config') {
+          return route.fulfill({
+            json: {
+              config: {
+                channel_access: {},
+                weixin: { enabled: true },
+                wecom: { bots: {} },
+                telegram: { bots: {} },
+                api: {},
+              },
+              overrides: {},
+              secret_status: {},
+              effective_providers: [],
+            },
+          })
+        }
+        if (url.pathname === '/api/admin/plugins') {
+          return route.fulfill({
+            json: {
+              host_enabled: true,
+              external_allowed: false,
+              plugins: [
+                {
+                  id: 'builtin:im',
+                  version: '0.6.0',
+                  trustTier: 'builtin',
+                  displayName: 'Coworker IM',
+                  state: imActive ? 'active' : 'disabled',
+                  enabled: imActive,
+                  critical: false,
+                  parentId: null,
+                  children: [],
+                  requires: [],
+                  optionalRequires: [],
+                  cascadeDependents: [],
+                  providesServices: ['builtin:im.runtime'],
+                  definesExtensionPoints: [],
+                },
+                {
+                  id: 'builtin:channel-weixin',
+                  version: '0.6.0',
+                  trustTier: 'builtin',
+                  displayName: 'Weixin Claw Channel',
+                  state: weixinActive ? 'active' : 'disabled',
+                  enabled: weixinActive,
+                  critical: false,
+                  parentId: null,
+                  children: [],
+                  requires: [],
+                  optionalRequires: [],
+                  cascadeDependents: [],
+                  providesServices: ['builtin:channel-weixin.manager'],
+                  definesExtensionPoints: [],
+                },
+              ],
+            },
+          })
+        }
+        if (url.pathname === '/api/admin/plugins/builtin%3Aim/disable') {
+          imActive = false
+          return route.fulfill({
+            json: { plugin: { id: 'builtin:im', state: 'disabled' }, cascaded: [] },
+          })
+        }
+        if (url.pathname === '/api/admin/plugins/builtin%3Aim/enable') {
+          imActive = true
+          return route.fulfill({ json: { plugin: { id: 'builtin:im', state: 'active' } } })
+        }
+        if (url.pathname === '/api/admin/plugins/builtin%3Achannel-weixin/disable') {
+          weixinActive = false
+          return route.fulfill({
+            json: { plugin: { id: 'builtin:channel-weixin', state: 'disabled' }, cascaded: [] },
+          })
+        }
+        return route.fulfill({ json: {} })
+      })
+
+      // 1. Both plugins active: sidebar shows 协作网络, channels show 微信 Claw tab & card.
+      await page.goto('http://hub-plugins.test/admin?section=overview')
+      const sidebar = page.locator('.admin-sidebar')
+      await sidebar.getByText('协作网络', { exact: true }).waitFor()
+
+      await page.goto('http://hub-plugins.test/admin?section=settings&group=channel_access')
+      await page.getByRole('tab', { name: '微信 Claw' }).waitFor()
+      await page.locator('.channel-status-card').filter({ hasText: '微信 Claw' }).waitFor()
+
+      // 2. Disable both plugins from ?section=plugins and verify live UI updates without reload.
+      await page.goto('http://hub-plugins.test/admin?section=plugins')
+      await page.getByText('Coworker IM').waitFor()
+      await page.getByRole('button', { name: '停用' }).first().click()
+      await page.getByText('已停用插件 builtin:im').waitFor()
+
+      await page.getByRole('button', { name: '停用' }).first().click()
+      await page.getByText('已停用插件 builtin:channel-weixin').waitFor()
+
+      // Navigate back to Hub overview via back button (in-app navigation, no page reload)
+      await page.locator('.admin-back-link').click()
+      await sidebar.getByText('生命总览', { exact: true }).waitFor()
+      assert.equal(await sidebar.getByText('协作网络', { exact: true }).count(), 0)
+
+      // Navigate to channels via Settings -> 消息信道: 微信 Claw tab & card are gone.
+      await page.goto('http://hub-plugins.test/admin?section=settings&group=channel_access')
+      await page.getByRole('tab', { name: '信道访问规则' }).waitFor()
+      assert.equal(await page.getByRole('tab', { name: '微信 Claw' }).count(), 0)
+      assert.equal(
+        await page.locator('.channel-status-card').filter({ hasText: '微信 Claw' }).count(),
+        0,
+      )
+
+      // Direct URL to disabled IM & Weixin pages renders clean fallback without hitting 404 endpoints.
+      requestedPaths.length = 0
+      await page.goto('http://hub-plugins.test/admin?section=attention')
+      await page.getByText('IM 插件未启用或暂不可用').waitFor()
+      assert.equal(requestedPaths.includes('/api/admin/im/node'), false)
+
+      await page.goto('http://hub-plugins.test/admin?section=settings&group=weixin')
+      await page.getByText(/builtin:channel-weixin/).waitFor()
+      assert.equal(requestedPaths.includes('/api/admin/channels/weixin/management'), false)
+
+      // 3. Re-enable builtin:im -> 协作网络 returns immediately in sidebar.
+      await page.getByRole('button', { name: '前往插件管理' }).click()
+      await page.getByText('Coworker IM').waitFor()
+      await page.getByRole('button', { name: '启用' }).first().click()
+      await page.getByText('已启用插件 builtin:im').waitFor()
+      await page.locator('.admin-back-link').click()
+      await sidebar.getByText('协作网络', { exact: true }).waitFor()
+
       assert.deepEqual(pageErrors, [])
     } finally {
       await browser.close()

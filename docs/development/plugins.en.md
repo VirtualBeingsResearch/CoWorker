@@ -31,7 +31,7 @@ All admin endpoints require `Authorization: Bearer <ADMIN__TOKEN>`:
 - `POST /api/admin/plugins/:id/disable`: cascade-stops nested children and hard dependents in reverse order and persists `plugins.disabled` to `admin_config.json`;
 - `POST /api/admin/plugins/:id/reload`: reloads the plugin and reconciles dependents.
 
-In CoWorker Hub, plugin management lives under **Settings → Plugin Extensions → Plugins** (`?section=plugins`).
+In CoWorker Hub, plugin management lives under **Settings → Plugin Extensions → Plugins** (`?section=plugins`). The Hub keeps `/api/admin/plugins` live via `PluginRuntimeProvider`: navigation entries (`NAV.pluginId`), command palette items, and plugin-owned channel/settings panels (`SETTINGS_PANELS[group].pluginId`) appear and disappear immediately as plugins toggle, and direct links to disabled plugin pages render a clean fallback card without firing 404 API requests.
 
 ## External Local Plugin Security Boundary
 

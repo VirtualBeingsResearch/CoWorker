@@ -31,7 +31,7 @@ CoWorker 服务端通过 **「内嵌 Cordis（`@cordisjs/core`）+ 外包薄 SDK
 - `POST /api/admin/plugins/:id/disable`：按逆序级联停用全部嵌套子插件与强依赖下游插件，持久化到 `admin_config.json` 的 `plugins.disabled`；
 - `POST /api/admin/plugins/:id/reload`：热重载插件及其下游。
 
-在 Web 搭档中枢中，插件管理位于 **设置 → 插件扩展 → 插件管理**（`?section=plugins`）。
+在 Web 搭档中枢中，插件管理位于 **设置 → 插件扩展 → 插件管理**（`?section=plugins`）。Hub 通过 `PluginRuntimeProvider` 实时同步 `/api/admin/plugins` 状态：导航项（`NAV.pluginId`）、命令面板与信道/设置面板（`SETTINGS_PANELS[group].pluginId`）在对应插件启停后会立即显隐；直接通过 URL 访问已停用插件页面时会展示引导卡片，不会发出无效的 404 接口请求。
 
 ## 外部本地插件安全边界
 

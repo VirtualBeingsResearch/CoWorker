@@ -5,42 +5,13 @@ import { Button, EmptyState, Tag, type TagTone } from '@coworker/ui/primitives'
 import { formatDateTime } from '../lib/dateTime'
 import { t, useAdminI18n } from '../i18n/admin'
 import { usePageChrome } from './pageChrome'
+import {
+  usePluginRuntime,
+  type PluginLifecycleState,
+  type PluginStatusItem,
+  type PluginsResponse,
+} from './pluginRuntime'
 import { api, Loading, Panel, useLoad } from './primitives'
-
-type PluginLifecycleState =
-  | 'registered'
-  | 'disabled'
-  | 'waiting_deps'
-  | 'starting'
-  | 'active'
-  | 'degraded'
-  | 'stopping'
-  | 'stopped'
-
-interface PluginStatusItem {
-  id: string
-  version: string
-  trustTier: 'builtin' | 'local'
-  displayName: string
-  description?: string
-  state: PluginLifecycleState
-  enabled: boolean
-  critical: boolean
-  parentId: string | null
-  children: string[]
-  requires: string[]
-  optionalRequires: string[]
-  cascadeDependents: string[]
-  providesServices: string[]
-  definesExtensionPoints: string[]
-  error?: { message: string; since: string }
-}
-
-interface PluginsResponse {
-  plugins: PluginStatusItem[]
-  external_allowed: boolean
-  host_enabled: boolean
-}
 
 function stateBadge(state: PluginLifecycleState): { label: string; tone: TagTone } {
   switch (state) {
@@ -65,6 +36,7 @@ function stateBadge(state: PluginLifecycleState): { label: string; tone: TagTone
 
 export function PluginsPage() {
   const { language } = useAdminI18n()
+  const pluginRuntime = usePluginRuntime()
   const loaded = useLoad<PluginsResponse>(() => api('/api/admin/plugins'), [])
   const [busyId, setBusyId] = useState('')
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -82,7 +54,7 @@ export function PluginsPage() {
         </span>
         <Button
           size="sm"
-          onClick={() => void loaded.reload()}
+          onClick={() => void Promise.all([loaded.reload(), pluginRuntime.refresh()])}
           disabled={loaded.loading}
           aria-label={t('刷新')}
         >
@@ -127,7 +99,7 @@ export function PluginsPage() {
       } else {
         setNotice({ kind: 'success', text: t('已重载插件 {{id}}', { id: plugin.id }) })
       }
-      await loaded.reload()
+      await Promise.all([loaded.reload(), pluginRuntime.refresh()])
     } catch (error) {
       setNotice({
         kind: 'error',

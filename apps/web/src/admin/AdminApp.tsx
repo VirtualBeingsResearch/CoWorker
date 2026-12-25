@@ -27,6 +27,7 @@ import { type LifeState, AdminShell } from './AdminShell'
 import { modelPricingHref } from './adminNavigation'
 import { useAdminNavigation, NavigationGuardContext } from './useAdminNavigation'
 import { PageChromeProvider, type HubChrome } from './pageChrome'
+import { PluginRuntimeProvider } from './pluginRuntime'
 import type { Json } from './settings/types'
 import { useAdminI18n, t, tr } from '../i18n/admin'
 import { SpritesPage } from './SpriteAdmin'
@@ -200,53 +201,57 @@ export default function AdminApp() {
 
   return (
     <NavigationGuardContext.Provider value={navigation.reportNavigationDirty}>
-      <PageChromeProvider publish={publishChrome} navigate={navigation.navigateHref}>
-        <AdminShell
-          name={displayName}
-          language={language}
-          lifeState={lifeState}
-          section={section}
-          href={href}
-          spriteCount={spriteCount}
-          chrome={chrome}
-          onNavigate={navigation.navigate}
-          onNavigateHref={navigation.navigateHref}
-          onSectionLinkClick={onSectionLinkClick}
-          onLogout={logout}
-        >
-          {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
-          {section === 'usage' && (
-            <UsageAnalyticsPage
-              hostName={name}
-              onOpenLogs={openRuntimeLogs}
-              pricingHref={modelPricingHref()}
-            />
-          )}
-          {section === 'models' && <Models hostName={name} />}
-          {section === 'settings' && <Settings />}
-          {section === 'memory' && (
-            <MemoryCenter coworkerName={name} confirmationName={confirmationName} />
-          )}
-          {section === 'runtime' &&
-            (isScopedMaintenance ? (
-              <NoticeBanner tone="danger" role="alert">
-                {tr('web.hub.maintenance_host_only')}
-              </NoticeBanner>
-            ) : maintenanceView ? (
-              <Maintenance confirmationName={confirmationName} />
-            ) : (
-              <Runtime hostName={name} />
-            ))}
-          {section === 'identity' && <Identity onIdentity={setIdentity} hostName={identity.name} />}
-          {section === 'sprites' && <SpritesPage />}
-          {section === 'people' && <PeopleView />}
-          {section === 'content' && <ContentManager />}
-          {section === 'attention' && <AttentionRoomsPage hostName={name} />}
-          {section === 'relay' && <RelayAccess />}
-          {section === 'plugins' && <PluginsPage />}
-          {section === 'audit' && <Audit />}
-        </AdminShell>
-      </PageChromeProvider>
+      <PluginRuntimeProvider enabled={ready}>
+        <PageChromeProvider publish={publishChrome} navigate={navigation.navigateHref}>
+          <AdminShell
+            name={displayName}
+            language={language}
+            lifeState={lifeState}
+            section={section}
+            href={href}
+            spriteCount={spriteCount}
+            chrome={chrome}
+            onNavigate={navigation.navigate}
+            onNavigateHref={navigation.navigateHref}
+            onSectionLinkClick={onSectionLinkClick}
+            onLogout={logout}
+          >
+            {section === 'overview' && <Overview name={name} onNavigate={onSectionLinkClick} />}
+            {section === 'usage' && (
+              <UsageAnalyticsPage
+                hostName={name}
+                onOpenLogs={openRuntimeLogs}
+                pricingHref={modelPricingHref()}
+              />
+            )}
+            {section === 'models' && <Models hostName={name} />}
+            {section === 'settings' && <Settings />}
+            {section === 'memory' && (
+              <MemoryCenter coworkerName={name} confirmationName={confirmationName} />
+            )}
+            {section === 'runtime' &&
+              (isScopedMaintenance ? (
+                <NoticeBanner tone="danger" role="alert">
+                  {tr('web.hub.maintenance_host_only')}
+                </NoticeBanner>
+              ) : maintenanceView ? (
+                <Maintenance confirmationName={confirmationName} />
+              ) : (
+                <Runtime hostName={name} />
+              ))}
+            {section === 'identity' && (
+              <Identity onIdentity={setIdentity} hostName={identity.name} />
+            )}
+            {section === 'sprites' && <SpritesPage />}
+            {section === 'people' && <PeopleView />}
+            {section === 'content' && <ContentManager />}
+            {section === 'attention' && <AttentionRoomsPage hostName={name} />}
+            {section === 'relay' && <RelayAccess />}
+            {section === 'plugins' && <PluginsPage />}
+            {section === 'audit' && <Audit />}
+          </AdminShell>
+        </PageChromeProvider>
+      </PluginRuntimeProvider>
     </NavigationGuardContext.Provider>
   )
 }

@@ -17,6 +17,7 @@ import {
 import { parsePairingPreview } from './pairingPreview'
 import { sectionHref } from '../adminNavigation'
 import { HubTabs, useHubNavigate, usePageChrome } from '../pageChrome'
+import { IM_PLUGIN_ID, usePluginRuntime } from '../pluginRuntime'
 import {
   addPeer,
   createPairInvite,
@@ -113,9 +114,78 @@ const roomKindLabel = (room: ImRoom) => {
   return kind === 'group' ? t('群聊') : kind === 'dm' ? t('私聊') : t('外部托管')
 }
 
-export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }) {
+function ImPluginDisabledView({
+  error,
+  onRefresh,
+  loading,
+  publishChrome = true,
+}: {
+  error?: string
+  onRefresh?: () => void
+  loading?: boolean
+  publishChrome?: boolean
+}) {
   const { language } = useAdminI18n()
   const navigate = useHubNavigate()
+  const actions = useMemo(
+    () => (
+      <>
+        <span className="hub-pill" data-tone="neutral">
+          <i />
+          {t('已停用')}
+        </span>
+        {onRefresh && (
+          <Button size="sm" onClick={onRefresh} disabled={loading} aria-label={t('刷新')}>
+            <RefreshCw size={14} />
+            {t('刷新')}
+          </Button>
+        )}
+      </>
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- t() reads active language
+    [onRefresh, loading, language],
+  )
+  usePageChrome(
+    publishChrome ? { description: t('本机节点治理、托管房间与点对点策略'), actions } : null,
+    [publishChrome, actions, language],
+  )
+  return (
+    <div className="attention-rooms-page page-stack">
+      <section className="im-card">
+        <div className="hub-section-title">
+          <div>
+            <h2>{t('IM 插件未启用或暂不可用')}</h2>
+            <p className="muted">
+              {error
+                ? t(
+                    '无法访问本机 IM 节点接口（{{error}}）。如果已停用 builtin:im 插件，可前往设置中的插件管理重新启用。',
+                    { error },
+                  )
+                : t('builtin:im 插件当前未启用，可前往设置中的插件管理重新启用。')}
+            </p>
+          </div>
+          <Button size="sm" variant="primary" onClick={() => navigate(sectionHref('plugins'))}>
+            {t('前往插件管理')}
+          </Button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+export function AttentionRoomsPage({ hostName }: { hostName: string }) {
+  const { isPluginActive, managed, loaded } = usePluginRuntime()
+  if (managed && !loaded) {
+    return <Loading error="" />
+  }
+  if (!isPluginActive(IM_PLUGIN_ID)) {
+    return <ImPluginDisabledView />
+  }
+  return <AttentionRoomsActivePage hostName={hostName} />
+}
+
+function AttentionRoomsActivePage({ hostName: _hostName }: { hostName: string }) {
+  const { language } = useAdminI18n()
   const [view, setView] = useUrlTab<OpsView>('im_ops_view', OPS_VIEWS, 'network')
   // `useUrlTab` returns a fresh setter every render; keep the published tab row stable
   // so the shell chrome does not republish on every page render.
@@ -188,26 +258,12 @@ export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }
   )
   if (imUnavailable) {
     return (
-      <div className="attention-rooms-page page-stack">
-        <section className="im-card">
-          <div className="hub-section-title">
-            <div>
-              <h2>{t('IM 插件未启用或暂不可用')}</h2>
-              <p className="muted">
-                {t(
-                  '无法访问本机 IM 节点接口（{{error}}）。如果已停用 builtin:im 插件，可前往设置中的插件管理重新启用。',
-                  {
-                    error: node.error,
-                  },
-                )}
-              </p>
-            </div>
-            <Button size="sm" variant="primary" onClick={() => navigate(sectionHref('plugins'))}>
-              {t('前往插件管理')}
-            </Button>
-          </div>
-        </section>
-      </div>
+      <ImPluginDisabledView
+        error={node.error}
+        onRefresh={refresh}
+        loading={node.loading || rooms.loading}
+        publishChrome={false}
+      />
     )
   }
   return (

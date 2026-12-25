@@ -17,6 +17,7 @@ const SETTINGS_PANELS: Record<string, SettingsPanelRegistration> = {
   weixin: {
     label: '微信 Claw',
     component: WeixinSettingsPanel,
+    pluginId: 'builtin:channel-weixin',
   },
   telegram: {
     label: 'Telegram',

@@ -44,6 +44,8 @@ export const NAV: Array<{
   description: string
   workspace: Workspace
   icon: typeof Activity
+  /** Optional owning server plugin ID; hidden when that plugin is inactive. */
+  pluginId?: string
 }> = [
   {
     id: 'overview',
@@ -121,6 +123,7 @@ export const NAV: Array<{
     description: '节点、托管房间、中继队列与注意力策略',
     workspace: 'relationships',
     icon: Network,
+    pluginId: 'builtin:im',
   },
   {
     id: 'content',
@@ -218,6 +221,8 @@ export type SettingsNavItem = {
   channelGroup?: string[]
   /** The group participates in the topbar breadcrumb. */
   breadcrumbGroup?: boolean
+  /** Optional owning server plugin ID; hidden when that plugin is inactive. */
+  pluginId?: string
 }
 
 export const SETTINGS_GROUPS: Array<{ labelKey: string; items: SettingsNavItem[] }> = [
@@ -398,6 +403,10 @@ export function pageCrumbs(
     ]
   }
   return [{ labelKey: SECTION_LABEL_KEY[section] || 'web.hub.title', muted: false }]
+}
+
+export function sectionPluginId(section: Section): string | undefined {
+  return NAV.find((item) => item.id === section)?.pluginId
 }
 
 export const SECTION_LABEL_KEY: Partial<Record<Section, string>> = {
