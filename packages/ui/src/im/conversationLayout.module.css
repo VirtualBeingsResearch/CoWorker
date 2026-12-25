@@ -609,7 +609,6 @@
   }
   .cwi-direct .cwim-dm-compose {
     flex: 0 0 auto;
-    padding: 4px 0 0;
   }
   @container cow-im (max-width: 660px) {
     .cwi-list-pane,

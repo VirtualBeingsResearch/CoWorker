@@ -618,10 +618,11 @@
     gap: 6px;
     min-inline-size: 0;
     max-block-size: 50vh;
+    margin: 0;
     overflow: auto;
     padding: 8px 16px 16px 8px;
   }
-  .cwr-chat-entry {
+  .cwr-chat-compose > .cwr-chat-entry {
     margin: 8px 2px 2px;
     padding: 10px 10px 8px 16px;
     gap: 8px;
@@ -657,7 +658,7 @@
     corner-shape: round;
     background: var(--cw-alias-field);
   }
-  .cwr-chat-send {
+  .cwr-chat-tools > .cwr-chat-send[data-cw-button] {
     margin-inline-start: auto;
     inline-size: 40px;
     min-inline-size: 40px;
@@ -668,12 +669,13 @@
     corner-shape: round;
     background: color-mix(in srgb, var(--cw-alias-accent) 72%, var(--cw-alias-panel));
   }
-  .cwr-chat-send:disabled {
+  .cwr-chat-tools > .cwr-chat-send[data-cw-button]:disabled {
     background: var(--cw-alias-field);
     color: var(--cw-alias-muted);
   }
   @media (hover: hover) {
-    .cwr-chat-send:not(:disabled):hover {
+    .cwr-chat-tools
+      > .cwr-chat-send[data-cw-button]:not(:disabled):not([aria-disabled='true']):hover {
       background: var(--cw-alias-accent);
     }
   }

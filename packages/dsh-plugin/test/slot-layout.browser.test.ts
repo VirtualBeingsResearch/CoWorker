@@ -444,3 +444,123 @@ it.skipIf(!ready)(
   },
   15_000,
 )
+
+it.skipIf(!ready)(
+  'aligns direct-chat and group-chat composer geometry, surface radius, and circular send buttons',
+  async () => {
+    const { host, artifact } = await compileSlots()
+    const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+    try {
+      const page = await browser.newPage({ viewport: { width: 1080, height: 800 } })
+      page.setDefaultTimeout(3000)
+      await page.setContent(
+        '<!doctype html><div id="main" style="height: 780px"></div><div id="settings"></div>',
+      )
+      await page.addScriptTag({
+        content: `
+          window.fixtureRpc = { call: async (_channel, _endpoint, { method }) => {
+            const ok = (value) => ({ ok: true, value })
+            switch (method) {
+              case 'identity': return ok({
+                nodeId: 'local', actorId: 'human', endpoint: 'http://local.invalid', pairingCode: 'fixture',
+                capabilities: { host: true, roomDm: true, relay: true },
+              })
+              case 'listPeers': return ok([{
+                nodeId: 'remote', name: 'Fixture peer', endpoint: 'http://remote.invalid',
+                actors: ['contact'], enabled: true,
+              }])
+              case 'listChatPreviews':
+              case 'listRoomDmPreviews': return ok({ latest: [], inbound: [] })
+              case 'listRooms': return ok([{
+                host_node_id: 'local', room_id: 'grp-1', kind: 'group', name: 'Fixture group',
+                actor: 'human', role: 'owner', reachable: true, max_attachment_bytes: 10485760,
+                messages: [], members: [{ member_id: 'local:human', display_name: 'Me', role: 'owner', active: true }],
+                member_count: 1, tags: [], self_tag_ids: [], visible_rooms: [],
+              }])
+              case 'listMessages': return ok([])
+              default: return ok([])
+            }
+          } }
+        `,
+      })
+      await page.addScriptTag({ content: host })
+      await page.addScriptTag({ content: artifact })
+      const shell = page.getByRole('region', { name: 'title' })
+      const directory = shell.getByRole('complementary', { name: 'conversations.title' })
+      const detail = shell.locator('[data-cw-im-detail]')
+      await directory.waitFor()
+
+      const measureComposer = async () => {
+        const form = detail.locator('[data-cw-chat-composer]')
+        await form.waitFor()
+        return form.evaluate((element: HTMLElement) => {
+          const surface = element.firstElementChild as HTMLElement
+          const send = element.querySelector('button[type="submit"]') as HTMLElement
+          const formStyle = getComputedStyle(element)
+          const surfaceStyle = getComputedStyle(surface)
+          const sendStyle = getComputedStyle(send)
+          const round = (n: number) => Math.round(n * 10) / 10
+          const rectOf = (node: Element) => {
+            const rect = node.getBoundingClientRect()
+            return {
+              x: round(rect.x),
+              y: round(rect.y),
+              right: round(rect.right),
+              bottom: round(rect.bottom),
+              width: round(rect.width),
+              height: round(rect.height),
+            }
+          }
+          return {
+            form: {
+              padding: formStyle.padding,
+              margin: formStyle.margin,
+            },
+            surface: {
+              rect: rectOf(surface),
+              padding: surfaceStyle.padding,
+              margin: surfaceStyle.margin,
+              borderRadius: surfaceStyle.borderRadius,
+              cornerShape: surfaceStyle.getPropertyValue('corner-shape'),
+              boxShadow: surfaceStyle.boxShadow,
+            },
+            send: {
+              width: round(send.getBoundingClientRect().width),
+              height: round(send.getBoundingClientRect().height),
+              padding: sendStyle.padding,
+              borderRadius: sendStyle.borderRadius,
+              cornerShape: sendStyle.getPropertyValue('corner-shape'),
+            },
+          }
+        })
+      }
+
+      await directory
+        .locator('button[data-kind="direct"]')
+        .filter({ hasText: 'Fixture peer' })
+        .click()
+      await detail.getByRole('heading', { name: 'Fixture peer' }).waitFor()
+      const direct = await measureComposer()
+
+      await directory
+        .locator('button[data-kind="group"]')
+        .filter({ hasText: 'Fixture group' })
+        .click()
+      await detail.getByRole('heading', { name: 'Fixture group' }).waitFor()
+      const group = await measureComposer()
+
+      expect(direct.form).toEqual(group.form)
+      expect(direct.surface).toEqual(group.surface)
+      expect(direct.send).toEqual(group.send)
+      expect(direct.send).toMatchObject({
+        width: 40,
+        height: 40,
+        padding: '0px',
+        borderRadius: '999px',
+      })
+    } finally {
+      await browser.close()
+    }
+  },
+  15_000,
+)
