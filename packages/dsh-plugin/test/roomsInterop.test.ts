@@ -382,6 +382,38 @@ it('acks a locally hosted post whose broadcast targets an unpaired member', asyn
   expect(inbox.some((item) => item.details.client_msg_id === sent.client_msg_id)).toBe(false)
 }, 15000)
 
+it('auto-joins a paired CoWorker member invited with a direct invite', async () => {
+  const host = (await localHuman()).runtime
+  const coworker = await localCoworker()
+  const hostId = host.identity().nodeId
+  const peer = await host.addPairing(await coworker.pairingCode())
+  await coworker.peers.addCode(host.identity().pairingCode)
+  const roomId = 'direct-invite'
+  await host.createRoom({ kind: 'group', name: 'Direct invite', room_id: roomId })
+  expect(
+    await host.issueRoomInvite({
+      room_id: roomId,
+      host_node_id: hostId,
+      target_node_id: peer.nodeId,
+      target_actor: 'main',
+      mode: 'direct',
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  await expect
+    .poll(() => coworker.rooms.peek(roomId, hostId, 'main'))
+    .toMatchObject({ room_id: roomId, host_node_id: hostId })
+  expect(
+    coworker
+      .rooms.peek(roomId, hostId, 'main')
+      ?.members.some((member) => member.node_id === peer.nodeId),
+  ).toBe(true)
+  const sent = await host.postRoom(roomId, hostId, 'Welcome, joined directly')
+  await expect
+    .poll(() => coworker.rooms.peek(roomId, hostId, 'main')?.messages.at(-1)?.content)
+    .toBe('Welcome, joined directly')
+  expect(sent).toMatchObject({ status: 'accepted' })
+}, 15000)
+
 it.each(['DSH', 'CoWorker'] as const)(
   'exchanges room-scoped text between DSH and CoWorker via a %s Host',
   async (kind) => {
