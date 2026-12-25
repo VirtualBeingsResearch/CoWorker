@@ -63,8 +63,9 @@ retain duplicate order. Bodies and SSE events stream in chunks. Stream IDs permi
 concurrency; receivers enforce bounded queues, backpressure, frame-size, and header limits.
 
 After decryption, Coworker applies one Relay exposure policy covering status, Desktop Stream
-registration, messages, SSE, and OpenAI-compatible `GET /v1/models` plus
-`POST /v1/chat/completions`. Existing endpoint authentication still verifies the original Bearer.
+registration, messages, SSE, IM `/a2a` (including reverse stream `GET /a2a/stream` and
+`POST /a2a/ack`), and OpenAI-compatible `GET /v1/models` plus `POST /v1/chat/completions`.
+Existing endpoint authentication still verifies the original Bearer token or IM Ed25519 signature.
 
 ## Source context
 
