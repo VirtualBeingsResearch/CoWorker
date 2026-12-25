@@ -494,10 +494,6 @@ function localizedConnectionDetail(detail: string): string {
     : t(detail)
 }
 
-function initialOf(name: string): string {
-  return (name.trim().slice(0, 1) || '?').toUpperCase()
-}
-
 const AVATAR_TONES = ['sky', 'lime', 'amber', 'lavender'] as const
 
 /** Stable avatar tint per conversation, so a name keeps its colour across reloads. */
@@ -1242,7 +1238,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
   // 顶栏对象标识：主线用品牌徽标，精灵用它自己的首字与配色。
   const objectMark = activeSprite ? (
     <span className="chat-object-mark" data-tone={avatarTone(activeSprite.name)} aria-hidden="true">
-      {initialOf(activeSprite.name)}
+      <Sparkles size={14} />
     </span>
   ) : (
     <img className="chat-object-mark" src="/favicon.png" alt="" />
@@ -1255,26 +1251,15 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
     const includeMain = mode === 'header'
     return (
       <div className="chat-picker" role="group" aria-label={t('选择精灵直接对话')}>
-        <div className="chat-picker-head">
-          <span>{t('选择精灵直接对话')}</span>
-          <span>{t('{{count}} 个', { count: chatSprites.length })}</span>
-        </div>
         {includeMain && (
           <button
             type="button"
             className={`chat-picker-row${activeTarget === MAIN_CHAT_TARGET ? ' active' : ''}`}
             onClick={() => pick(MAIN_CHAT_TARGET)}
           >
-            <span
-              className="chat-avatar"
-              data-tone={avatarTone(counterpartName)}
-              aria-hidden="true"
-            >
-              {initialOf(counterpartName)}
-            </span>
+            <img className="chat-avatar" src="/favicon.png" alt="" />
             <span className="chat-picker-copy">
               <b>{counterpartName}</b>
-              <small>{t('主线')}</small>
             </span>
             {mainUnread > 0 && (
               <span className="chat-unread-pill">{unreadBadgeText(mainUnread)}</span>
@@ -1293,7 +1278,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
               onClick={() => pick(target)}
             >
               <span className="chat-avatar" data-tone={avatarTone(sprite.name)} aria-hidden="true">
-                {initialOf(sprite.name)}
+                <Sparkles size={14} />
               </span>
               <span className="chat-picker-copy">
                 <b>{sprite.name}</b>
@@ -1466,7 +1451,6 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
           <img className="chat-conv-mark" src="/favicon.png" alt="" />
           <span className="chat-conv-copy">
             <b>{counterpartName}</b>
-            <small>{t('主线')}</small>
           </span>
           <i className="chat-state-dot" data-active aria-hidden="true" />
           {mainUnread > 0 && (
@@ -1495,7 +1479,7 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                 data-tone={avatarTone(sprite.name)}
                 aria-hidden="true"
               >
-                {initialOf(sprite.name)}
+                <Sparkles size={14} />
               </span>
               <span className="chat-conv-copy">
                 <b>{sprite.name}</b>
@@ -1605,7 +1589,13 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     aria-expanded={headerPickerOpen}
                     aria-label={t('对话对象')}
                   >
-                    {objectMark}
+                    {activeSprite ? (
+                      <span className="chat-object-mark chat-object-mark-spark" aria-hidden="true">
+                        <Sparkles size={14} />
+                      </span>
+                    ) : (
+                      objectMark
+                    )}
                     <span className="chat-object-name">{targetName}</span>
                     {totalUnread > 0 && (
                       <span className="chat-unread-pill">{unreadBadgeText(totalUnread)}</span>
@@ -1865,51 +1855,54 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
                     aria-label={t('{{name}} 的对话记录', { name: targetName })}
                     onScroll={messageScroll.onScroll}
                   >
-                    {targetUnavailable && (
-                      <div className="chat-target-unavailable" role="alert">
-                        <TriangleAlert size={16} aria-hidden="true" />
-                        <span>{t('这个精灵已归档或不可用，暂时无法继续发送。')}</span>
-                        <button
-                          type="button"
-                          className="chat-link-button"
-                          onClick={() => selectTarget(MAIN_CHAT_TARGET)}
-                        >
-                          {t('回到主线')}
-                        </button>
-                      </div>
-                    )}
-                    {!messages.length && !targetUnavailable && (
-                      <div className="chat-empty">
-                        <SignalMark />
-                        <p>
-                          {t('把需要一起想的事、想完成的事，直接告诉 {{name}}。', {
-                            name: targetName,
-                          })}
-                        </p>
-                      </div>
-                    )}
-                    {messages.map(renderMessage)}
-                    {pendingReplies > 0 && (
-                      <div className="chat-typing" role="status">
-                        <span className="chat-typing-dots" aria-hidden="true">
-                          <i />
-                          <i />
-                          <i />
-                        </span>
-                        <span>
-                          {activeBubble?.spriteName
-                            ? t('{{name}} 正在处理', { name: activeBubble.spriteName })
-                            : activeBubble
-                              ? t('泡泡正在处理')
-                              : activeSpriteId
-                                ? t('{{name}} 正在处理', { name: targetName })
-                                : t('{{name}} 正在组织回应…', { name: counterpartName })}
-                        </span>
-                      </div>
-                    )}
+                    <div className="chat-messages-column">
+                      {targetUnavailable && (
+                        <div className="chat-target-unavailable" role="alert">
+                          <TriangleAlert size={16} aria-hidden="true" />
+                          <span>{t('这个精灵已归档或不可用，暂时无法继续发送。')}</span>
+                          <button
+                            type="button"
+                            className="chat-link-button"
+                            onClick={() => selectTarget(MAIN_CHAT_TARGET)}
+                          >
+                            {t('回到主线')}
+                          </button>
+                        </div>
+                      )}
+                      {!messages.length && !targetUnavailable && (
+                        <div className="chat-empty">
+                          <SignalMark />
+                          <p>
+                            {t('把需要一起想的事、想完成的事，直接告诉 {{name}}。', {
+                              name: targetName,
+                            })}
+                          </p>
+                        </div>
+                      )}
+                      {messages.map(renderMessage)}
+                      {pendingReplies > 0 && (
+                        <div className="chat-typing" role="status">
+                          <span className="chat-typing-dots" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <span>
+                            {activeBubble?.spriteName
+                              ? t('{{name}} 正在处理', { name: activeBubble.spriteName })
+                              : activeBubble
+                                ? t('泡泡正在处理')
+                                : activeSpriteId
+                                  ? t('{{name}} 正在处理', { name: targetName })
+                                  : t('{{name}} 正在组织回应…', { name: counterpartName })}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   {!messageScroll.atBottom && (
                     <JumpToBottomButton
+                      className="chat-jump-bottom"
                       label={t('回到底部')}
                       onClick={messageScroll.scrollToBottom}
                     />

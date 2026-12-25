@@ -130,6 +130,7 @@ function App() {
                 </>
               )}
             </div>
+            <span className="status-topbar-divider" aria-hidden="true" />
             <div className="status-portal-group">
               <a
                 className="status-portal-link status-hub-link"
@@ -647,9 +648,6 @@ function KaomojiAvatar({ stateName }: { stateName: string }) {
       className={`kaomoji-av${isSleeping ? ' kaomoji-av-sleep' : ''}`}
       aria-label={t('数字生命表情：{{state}}', { state: t(stateName) })}
     >
-      <span className="kaomoji-ring" aria-hidden="true">
-        ◦ · ◦ · ◦
-      </span>
       <pre className="kaomoji-face">{face}</pre>
       {isSleeping &&
         Z_LAYERS.map((z, i) => (
@@ -675,9 +673,6 @@ function KaomojiAvatar({ stateName }: { stateName: string }) {
           <span className="dream-scene-label">{t(dreamScene.label)}</span>
         </div>
       )}
-      <span className="kaomoji-ring" aria-hidden="true">
-        ◦ · ◦ · ◦
-      </span>
     </div>
   )
 }

@@ -93,31 +93,23 @@
   .chat-launcher-open:hover { background: var(--cw-alias-action-hover); }
 }
 
+/* 选人浮层：列表布局对所有挂载点通用（底栏向上弹层、顶栏切换菜单）。 */
+.chat-picker {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 /* 向上弹出精灵选人浮层：桌面 304 宽，窄屏收进视口。 */
 .chat-launcher .chat-picker {
   position: absolute;
   inset-inline-end: 0;
   inset-block-end: calc(100% + 8px);
   inline-size: min(304px, calc(100vw - 32px));
-  padding: 10px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
   border-radius: var(--cw-radius-lg);
   background: var(--cw-alias-panel);
   box-shadow: 0 12px 32px color-mix(in srgb, var(--web-shadow-ink) 10%, transparent);
-}
-.chat-picker-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 10px 8px;
-  border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
-  color: var(--cw-alias-muted);
-  font: 11px/16px var(--font-mono);
-  white-space: nowrap;
 }
 .chat-picker-row {
   display: flex;
@@ -139,14 +131,19 @@
 .chat-avatar {
   display: grid;
   place-items: center;
-  inline-size: 30px;
-  block-size: 30px;
+  inline-size: 32px;
+  block-size: 32px;
   flex: none;
   border-radius: 999px;
   corner-shape: round;
   color: var(--cw-alias-muted);
   background: var(--cw-alias-hover);
   font: 11px/16px var(--font-mono);
+}
+/* 主线行头像：品牌 logo 放进与精灵首字一致的圆形底板，不再加边框底牌。 */
+img.chat-avatar {
+  padding: 6px;
+  object-fit: contain;
 }
 :is(.chat-avatar, .chat-object-mark)[data-tone='sky'] {
   color: var(--cw-alias-sky);
@@ -182,17 +179,26 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 状态标签做成轻量胶囊，与顶栏连接徽标同一套视觉语言。 */
 .chat-picker-state {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex: none;
+  block-size: 22px;
+  padding-inline: 8px;
+  border-radius: 999px;
+  corner-shape: round;
   color: var(--cw-alias-muted);
+  background: var(--cw-alias-hover);
   font-size: 11px;
   line-height: 15px;
   white-space: nowrap;
 }
-.chat-picker-state[data-active] { color: var(--cw-alias-status-success); }
+.chat-picker-state[data-active] {
+  color: var(--cw-alias-status-success);
+  background: color-mix(in oklch, var(--cw-alias-status-success) 12%, var(--cw-alias-panel));
+}
 .chat-state-dot {
   inline-size: 6px;
   block-size: 6px;

@@ -110,6 +110,22 @@
   place-items: center;
   font: 11px/15px var(--font-mono);
 }
+/* 切换胶囊只有 34px 高：徽标缩小且不再自带描边，避免与胶囊边框贴成双线。 */
+:where(.chat-overlay) .chat-object-switch .chat-object-mark {
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 2px;
+  border: 0;
+  font: 10px/14px var(--font-mono);
+}
+/* 精灵在胶囊里用 sparkles 图标代替首字。 */
+:where(.chat-overlay) .chat-object-switch .chat-object-mark-spark {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: var(--cw-alias-hover);
+  color: var(--cw-alias-text);
+}
 :where(.chat-overlay) .chat-object-name {
   max-inline-size: 160px;
   overflow: hidden;
@@ -292,16 +308,17 @@
   border-color: color-mix(in oklch, var(--cw-alias-accent) 24%, var(--cw-alias-panel));
   background: var(--cw-alias-selected);
 }
+/* 侧栏主线头像：logo 与精灵首字一样用圆形底板，保持列表内形状一致。 */
 :where(.chat-overlay) .chat-conv-mark {
-  inline-size: 30px;
-  block-size: 30px;
+  inline-size: 32px;
+  block-size: 32px;
   flex: none;
-  padding: 3px;
-  border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-sm);
-  background: var(--cw-logo-backplate);
+  padding: 6px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--cw-alias-hover);
 }
-:where(.chat-overlay) .chat-conv-avatar { inline-size: 32px; block-size: 32px; }
 :where(.chat-overlay) .chat-conv-copy {
   display: flex;
   flex: 1 1 auto;
@@ -346,15 +363,27 @@
   flex-direction: column;
   min-block-size: 0;
 }
+/* 回到底部：悬在输入框上方居中，而不是贴在面板角落。 */
+:where(.chat-overlay) .chat-messages-shell .chat-jump-bottom {
+  inset-inline: 0;
+  margin-inline: auto;
+  inline-size: fit-content;
+}
 :where(.chat-overlay) .chat-messages {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 18px;
   min-block-size: 0;
   padding: 26px 30px 22px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+/* 滚动条属于整个聊天面板，消息列在内部居中。 */
+:where(.chat-overlay) .chat-messages-column {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 18px;
 }
 :where(.chat-overlay) .chat-failed-state {
   display: inline-flex;
@@ -643,11 +672,14 @@
   }
 }
 
-/* —— 全页面：820 居中消息列 —— */
+/* —— 全页面：滚动条贴面板右缘，820 消息列在内部居中 —— */
 .chat-modal-page .chat-messages {
+  inline-size: 100%;
+  padding: 26px 16px 20px;
+}
+.chat-modal-page .chat-messages-column {
   inline-size: min(100%, 820px);
   margin-inline: auto;
-  padding: 26px 0 20px;
 }
 .chat-modal-page .chat-composer {
   inline-size: min(100%, 820px);
@@ -813,7 +845,8 @@
   :where(.chat-overlay) .chat-header { gap: 8px; padding-inline: 12px; }
   :where(.chat-overlay) .chat-tool-button span { display: none; }
   :where(.chat-overlay) .chat-tool-button { inline-size: 30px; padding: 0; justify-content: center; }
-  :where(.chat-overlay) .chat-messages { padding: 18px 14px 14px; gap: 14px; }
+  :where(.chat-overlay) .chat-messages { padding: 18px 14px 14px; }
+  :where(.chat-overlay) .chat-messages-column { gap: 14px; }
   :where(.chat-overlay) .chat-bubble { max-inline-size: 100%; }
   :where(.chat-overlay) .chat-connection-note { padding-inline: 14px; }
   :where(.chat-overlay) .chat-composer { padding: 4px 14px 12px; }

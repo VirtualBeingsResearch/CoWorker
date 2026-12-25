@@ -24,16 +24,16 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 .status-preferences {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  block-size: 32px;
-  padding-inline: 4px;
+  gap: 4px;
+  block-size: 36px;
+  padding-inline: 6px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-sm);
+  border-radius: var(--cw-radius-md);
   background: var(--cw-alias-panel);
 }
 .status-preference-divider,
@@ -42,38 +42,38 @@
   inline-size: 1px;
   background: var(--cw-alias-border);
 }
-.status-preference-divider { block-size: 14px; }
+.status-preference-divider { block-size: 16px; }
 .status-topbar-divider { block-size: 16px; }
 .status-topbar .status-preferences [data-cw-select-trigger] {
-  min-block-size: 24px;
-  padding-inline: 8px;
+  min-block-size: 28px;
+  padding-inline: 10px;
   border: 0;
-  border-radius: var(--cw-radius-xs);
+  border-radius: var(--cw-radius-sm);
   background: transparent;
-  color: var(--cw-alias-muted);
-  font-size: 12px;
+  color: var(--cw-alias-text);
+  font-size: 13px;
   font-weight: 400;
 }
 /* The preference items only reserve their text width: the status pill carries the frame. */
 .status-topbar .status-preferences [data-cw-select] > span[aria-hidden='true']:last-of-type {
-  padding-inline: 8px;
+  padding-inline: 10px;
 }
 .status-topbar .status-preferences .web-theme-switch > svg { display: none; }
 .status-topbar .status-preferences .status-language-toggle [data-cw-select-trigger] {
-  padding-inline: 26px 10px;
+  padding-inline: 28px 12px;
 }
 .status-topbar .status-preferences .status-language-toggle > span[aria-hidden='true']:last-of-type {
-  padding-inline: 26px 10px;
+  padding-inline: 28px 12px;
 }
 .status-token-trigger {
-  block-size: 24px;
-  padding-inline: 10px;
+  block-size: 28px;
+  padding-inline: 12px;
   border: 0;
-  border-radius: var(--cw-radius-xs);
+  border-radius: var(--cw-radius-sm);
   background: transparent;
-  color: var(--cw-alias-muted);
-  font-size: 12px;
-  line-height: 18px;
+  color: var(--cw-alias-text);
+  font-size: 13px;
+  line-height: 20px;
   white-space: nowrap;
 }
 .status-token-trigger:focus-visible,
@@ -90,11 +90,11 @@
 .status-portal-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  block-size: 32px;
-  padding: 0 14px;
+  gap: 5px;
+  block-size: 36px;
+  padding: 0 16px;
   border: var(--cw-hairline-width) solid var(--cw-alias-border);
-  border-radius: var(--cw-radius-sm);
+  border-radius: var(--cw-radius-md);
   color: var(--cw-alias-text);
   background: var(--cw-alias-panel);
   text-decoration: none;
@@ -103,7 +103,7 @@
   white-space: nowrap;
 }
 .status-hub-link {
-  padding-inline: 16px;
+  padding-inline: 18px;
   border-color: transparent;
   color: var(--cw-alias-action-text);
   background: var(--cw-alias-action-fill);
@@ -208,18 +208,11 @@
   color: var(--cw-alias-text);
   user-select: none;
 }
-.kaomoji-ring {
-  color: var(--cw-alias-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.2em;
-  opacity: 0.65;
-}
 .kaomoji-face {
   margin: 0;
   color: var(--cw-alias-text);
   font-family: var(--font-mono);
-  font-size: clamp(24px, 3vw, 34px);
+  font-size: clamp(28px, 3.4vw, 40px);
   font-weight: 400;
   line-height: 1.2;
 }

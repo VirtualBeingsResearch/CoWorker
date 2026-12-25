@@ -35,22 +35,16 @@
 .root > .trigger[aria-invalid='true'] {
   border-color: var(--cw-alias-danger);
 }
-/* While the menu is open the ring is an open-state indicator rather than a
-   focus indicator: it also paints for pointer users, whom the modality rule
-   would otherwise hush on this readonly trigger. */
-.root[data-cw-select][data-cw-open] > .trigger {
-  --cw-focus-ring-color: inherit;
-  --cw-focus-halo-color: inherit;
-}
+/* The open menu speaks for itself: the trigger follows the shared modality
+   rules (pointer clicks stay hushed, keyboard navigation keeps the ring)
+   instead of painting a separate open-state ring. */
 .root > .trigger:focus-visible,
-.root[data-cw-open] > .trigger,
 .search:focus-visible {
   outline: var(--cw-focus-ring-width) solid
     var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
   outline-offset: 0;
 }
 :global(html:not([data-input-modality='pointer'])) .root > .trigger:focus-visible:not([aria-invalid='true']),
-:global(html:not([data-input-modality='pointer'])) .root[data-cw-open] > .trigger:not([aria-invalid='true']),
 .search:focus-visible {
   border-color: var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
 }
