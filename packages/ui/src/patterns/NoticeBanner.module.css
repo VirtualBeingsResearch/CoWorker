@@ -2,7 +2,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px 12px;
   margin: 12px 0;
   padding: 12px 16px;
@@ -30,6 +30,11 @@
   background: color-mix(in srgb, var(--cw-alias-danger) 8%, var(--cw-alias-card-fill));
 }
 
+.banner[data-cw-banner='success'] {
+  border-color: color-mix(in srgb, var(--cw-alias-status-success) 34%, var(--cw-alias-border));
+  background: color-mix(in srgb, var(--cw-alias-status-success) 8%, var(--cw-alias-card-fill));
+}
+
 .body {
   display: grid;
   gap: 4px;
@@ -51,4 +56,5 @@
   align-items: center;
   gap: 8px;
   flex: none;
+  margin-inline-start: auto;
 }

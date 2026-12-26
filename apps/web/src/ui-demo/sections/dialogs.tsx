@@ -400,6 +400,12 @@ export function DialogsSection() {
             'This space is currently shown in read-only preview mode.',
           )}
         </NoticeBanner>
+        <NoticeBanner tone="success" role="status">
+          {text(
+            '迁移完成，该空间已在新宿主节点上运行。',
+            'Migration finished; the space now runs on its new host.',
+          )}
+        </NoticeBanner>
         <NoticeBanner
           tone="warning"
           role="status"

@@ -23,6 +23,16 @@
   forced-color-adjust: none;
 }
 
+.tag[data-cw-shape='pill'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  corner-shape: round;
+  white-space: nowrap;
+}
+
 .connection {
   display: inline-flex;
   align-items: center;

@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import css from './NoticeBanner.module.css'
 
-export type NoticeBannerTone = 'info' | 'warning' | 'danger' | 'neutral'
+export type NoticeBannerTone = 'info' | 'warning' | 'danger' | 'success' | 'neutral'
 
 export type NoticeBannerProps = Omit<ComponentPropsWithoutRef<'div'>, 'title'> & {
   as?: 'div' | 'aside'

@@ -7,18 +7,26 @@ export type TagTone = StateDotTone | 'muted' | 'info' | 'attention'
 export function Tag({
   children,
   tone = 'neutral',
+  shape = 'tag',
+  dot = false,
   className,
   ...props
 }: ComponentPropsWithoutRef<'span'> & {
   tone?: TagTone
+  /** `pill` renders a rounded capsule instead of the default rectangular tag. */
+  shape?: 'tag' | 'pill'
+  /** Prepends a status dot painted in the tag tone. */
+  dot?: boolean
   [key: `data-${string}`]: string | boolean | undefined
 }) {
   return (
     <span
       {...props}
-      className={className ? `${css.tag} ${className}` : css.tag}
+      className={[css.tag, shape === 'pill' && css.pill, className].filter(Boolean).join(' ')}
       data-cw-tone={tone}
+      data-cw-shape={shape}
     >
+      {dot && <StateDot tone={tone} />}
       {children}
     </span>
   )

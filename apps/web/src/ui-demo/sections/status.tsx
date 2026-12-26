@@ -30,6 +30,12 @@ export function StatusSection() {
           <Tag tone="muted">{text('弱化', 'Muted')}</Tag>
           <Tag tone="info">{text('信息', 'Info')}</Tag>
           <Tag tone="attention">{text('关注', 'Attention')}</Tag>
+          <Tag shape="pill" tone="accent" dot>
+            {text('胶囊形态', 'Pill shape')}
+          </Tag>
+          <Tag shape="pill" tone="success" dot>
+            {text('运行中', 'Running')}
+          </Tag>
         </Row>
       </Demo>
       <Demo
