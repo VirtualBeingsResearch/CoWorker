@@ -14,6 +14,8 @@ export {
   type ConfirmOptions,
 } from './ConfirmProvider.js'
 export { Dialog, type DialogProps, type DialogSize } from './Dialog.js'
+export { CopyButton, type CopyButtonProps } from './CopyButton.js'
+export { TagInput, type TagInputProps } from './TagInput.js'
 export { Drawer, type DrawerProps, type DrawerSide, type DrawerSize } from './Drawer.js'
 export { ConfirmAction } from './ConfirmAction.js'
 export {

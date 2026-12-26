@@ -1,12 +1,13 @@
 import { useState, type ReactNode, Fragment } from 'react'
-import { Trash2, Plus, X, TriangleAlert, Check } from 'lucide-react'
+import { Trash2, Plus, TriangleAlert, Check } from 'lucide-react'
 import {
   validateModelPrices,
   COMMON_MODEL_PRICE_CURRENCIES,
   modelPriceCurrencyDetails,
 } from './settings/modelPricing'
-import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { EditableCombobox, Select, Switch } from '@coworker/ui/primitives'
+import { EditableCombobox, Select, Switch, SecretInput } from '@coworker/ui/primitives'
+import { TagInput } from '@coworker/ui/patterns'
+import { CopyButton } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { CONFIG_LABELS } from './settings/configLabels'
 import { configFieldPresentation } from './settings/configFieldPresentation'
@@ -47,9 +48,6 @@ export function ExtraCommunicationTokens({
   hot?: boolean
 }) {
   const [newName, setNewName] = useState('')
-  const [copyState, setCopyState] = useState<
-    Record<string, 'idle' | 'copying' | 'copied' | 'error'>
-  >({})
   const names = Object.keys(tokens).sort()
   const asSecrets = (): Record<string, string> =>
     Object.fromEntries(Object.entries(tokens).map(([name]) => [name, '']))
@@ -76,21 +74,6 @@ export function ExtraCommunicationTokens({
     setSecretInputs({ ...secretInputs, [secretPath(name)]: generateCommunicationToken() })
     setNewName('')
   }
-  const copyToken = async (name: string) => {
-    setCopyState((current) => ({ ...current, [name]: 'copying' }))
-    try {
-      const result = await api<Json>(`/api/admin/communication-tokens/${encodeURIComponent(name)}`)
-      const token = String(result.communication_token || '')
-      if (!token) throw new Error(t('通信令牌未配置'))
-      await navigator.clipboard.writeText(token)
-      setCopyState((current) => ({ ...current, [name]: 'copied' }))
-    } catch {
-      setCopyState((current) => ({ ...current, [name]: 'error' }))
-    }
-    window.setTimeout(() => {
-      setCopyState((current) => ({ ...current, [name]: 'idle' }))
-    }, 1600)
-  }
   return (
     <div className="extra-tokens">
       <div className="config-section-heading">
@@ -109,7 +92,6 @@ export function ExtraCommunicationTokens({
       {names.length ? (
         names.map((name) => {
           const status = secretStatus[secretPath(name)] || {}
-          const state = copyState[name] || 'idle'
           return (
             <article className="extra-token-row" key={name}>
               <Field
@@ -122,23 +104,23 @@ export function ExtraCommunicationTokens({
               >
                 <code>openai:{name}</code>
               </Field>
-              <button
-                type="button"
-                className="ghost mini"
-                disabled={state === 'copying' || !status.configured}
+              <CopyButton
+                variant="ghost"
+                disabled={!status.configured}
                 title={t('复制通信令牌')}
-                onClick={() => void copyToken(name)}
-              >
-                {t(
-                  state === 'copied'
-                    ? '通信令牌已复制'
-                    : state === 'copying'
-                      ? '正在复制…'
-                      : state === 'error'
-                        ? '通信令牌复制失败'
-                        : '复制令牌',
-                )}
-              </button>
+                value={async () => {
+                  const result = await api<Json>(
+                    `/api/admin/communication-tokens/${encodeURIComponent(name)}`,
+                  )
+                  const token = String(result.communication_token || '')
+                  if (!token) throw new Error(t('通信令牌未配置'))
+                  return token
+                }}
+                label={t('复制令牌')}
+                copyingLabel={t('正在复制…')}
+                copiedLabel={t('通信令牌已复制')}
+                failedLabel={t('通信令牌复制失败')}
+              />
               <button
                 type="button"
                 className="danger-icon"
@@ -216,65 +198,22 @@ function StringListEditor({
   onChange: (value: string[]) => void
   placeholder: string
 }) {
-  const { guards: guardComposition } = useCompositionGuard()
-  const [candidate, setCandidate] = useState('')
-  const addCandidate = () => {
-    const next = candidate.trim()
-    if (!next || value.includes(next)) return
-    onChange([...value, next])
-    setCandidate('')
-  }
   return (
     <div className="field string-list-field settings-row-wide">
       <span>{t(label)}</span>
-      <div className="string-list-editor">
-        {value.length > 0 ? (
-          <div className="string-list-items">
-            {value.map((item, index) => (
-              <div className="string-list-item" key={`${item}:${index}`}>
-                <code>{item}</code>
-                <button
-                  type="button"
-                  onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}
-                  title={t('删除匹配规则')}
-                  aria-label={t('删除匹配规则 {{item}}', { item })}
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="string-list-empty">{t('当前不按 participant 匹配')}</div>
-        )}
-        <div className="string-list-add">
-          <input
-            value={candidate}
-            onChange={(event) => setCandidate(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) {
-                event.preventDefault()
-                addCandidate()
-              }
-            }}
-            placeholder={placeholder}
-          />
-          <button
-            type="button"
-            className="ghost mini"
-            disabled={!candidate.trim() || value.includes(candidate.trim())}
-            onClick={addCandidate}
-          >
-            <Plus size={14} />
-            {t('添加规则')}
-          </button>
-        </div>
-      </div>
+      <TagInput
+        className="string-list-editor"
+        values={value}
+        onChange={onChange}
+        addLabel={t('添加规则')}
+        removeLabel={(item) => t('删除匹配规则 {{item}}', { item })}
+        emptyLabel={t('当前不按 participant 匹配')}
+        placeholder={placeholder}
+      />
       <small>{t(hint)}</small>
     </div>
   )
 }
-
 export function ProviderModelCapabilityEditor({
   value,
   onChange,
@@ -775,11 +714,12 @@ export function ConfigurationField({
     return (
       <Field className="settings-row-wide" label={label} hot={hot} hint={hint}>
         <div className="secret-field-row">
-          <input
-            type="password"
+          <SecretInput
             value={secretInputs[path] || ''}
             onChange={(event) => setSecretInputs({ ...secretInputs, [path]: event.target.value })}
             placeholder={placeholder}
+            showLabel={t('显示密钥')}
+            hideLabel={t('隐藏密钥')}
           />
           {path === 'api.communication_token' && (
             <>

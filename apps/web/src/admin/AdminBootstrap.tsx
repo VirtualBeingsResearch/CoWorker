@@ -14,7 +14,14 @@ import {
   Database,
 } from 'lucide-react'
 import { settingsPanelRegistration } from './settings/registry'
-import { Button, Checkbox, EditableCombobox, Input, Select } from '@coworker/ui/primitives'
+import {
+  Button,
+  Checkbox,
+  EditableCombobox,
+  Input,
+  SecretInput,
+  Select,
+} from '@coworker/ui/primitives'
 import { Dialog } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { SearchBackendOrderEditor } from './settings/searchBackends'
@@ -615,14 +622,15 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                       </div>
                       <label>
                         <span>API Key</span>
-                        <Input
+                        <SecretInput
                           autoFocus
                           required
-                          type="password"
                           value={apiKey}
                           onChange={(e) => setApiKey(e.target.value)}
                           placeholder={t('只会保存到本机配置')}
                           autoComplete="new-password"
+                          showLabel={t('显示 API Key')}
+                          hideLabel={t('隐藏 API Key')}
                         />
                       </label>
                       <label>

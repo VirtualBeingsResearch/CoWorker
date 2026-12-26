@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { t } from '../../../i18n/admin'
 import { CONFIG_LABELS } from '../configLabels'
 import { configFieldPresentation } from '../configFieldPresentation'
-import { Select } from '@coworker/ui/primitives'
+import { SecretInput, Select } from '@coworker/ui/primitives'
 import { SEARCH_BACKENDS, SearchBackendOrderEditor, searchBackendOrder } from '../searchBackends'
 import type { Json, SettingsPanelProps } from '../types'
 
@@ -195,13 +195,14 @@ function WebSearchField({
     return (
       <label className="field web-search-secret-field">
         <span>{t(label)}</span>
-        <input
-          type="password"
+        <SecretInput
           autoComplete="off"
           spellCheck={false}
           value={secretInputs[path] || ''}
           onChange={(event) => setSecretInputs({ ...secretInputs, [path]: event.target.value })}
           placeholder={placeholder}
+          showLabel={t('显示 API Key')}
+          hideLabel={t('隐藏 API Key')}
         />
         <small>
           {status.configured

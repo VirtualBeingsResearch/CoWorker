@@ -34,6 +34,7 @@ import {
   useConfirm,
 } from '@coworker/ui/patterns'
 import {
+  Chip,
   Button,
   EditableCombobox,
   IconButton,
@@ -745,19 +746,13 @@ function SpriteCreateForm({
               {draft.palaces.length > 0 && (
                 <div className="sprite-chips">
                   {draft.palaces.map((id) => (
-                    <span className="sprite-chip" key={id}>
+                    <Chip
+                      key={id}
+                      onRemove={() => set({ palaces: draft.palaces.filter((item) => item !== id) })}
+                      removeLabel={t('移除宫殿 {{id}}', { id })}
+                    >
                       <code>{id}</code>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={t('移除宫殿 {{id}}', { id })}
-                        onClick={() =>
-                          set({ palaces: draft.palaces.filter((item) => item !== id) })
-                        }
-                      >
-                        <X size={12} />
-                      </button>
-                    </span>
+                    </Chip>
                   ))}
                 </div>
               )}

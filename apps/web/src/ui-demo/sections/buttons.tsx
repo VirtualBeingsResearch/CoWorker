@@ -1,5 +1,6 @@
 import { RefreshCw, Send, Trash2 } from 'lucide-react'
 import { Button, IconButton, Tooltip } from '@coworker/ui/primitives'
+import { CopyButton } from '@coworker/ui/patterns'
 import { useText } from '../text'
 import { Demo, Row } from '../ui'
 
@@ -75,6 +76,36 @@ export function ButtonsSection() {
               </IconButton>
             )}
           </Tooltip>
+        </Row>
+      </Demo>
+      <Demo
+        title={['CopyButton', 'CopyButton']}
+        caption={[
+          '复制后按钮文案短暂切换为已复制；value 可以是函数，在点击时才拉取最新值。',
+          'The label flips to the copied state briefly; value may be a pull accessor resolved on click.',
+        ]}
+      >
+        <Row>
+          <CopyButton
+            value={text('静态令牌 cw_demo_4f2a', 'static token cw_demo_4f2a')}
+            label={text('复制令牌', 'Copy token')}
+            copiedLabel={text('已复制', 'Copied')}
+            failedLabel={text('复制失败', 'Copy failed')}
+          />
+          <CopyButton
+            value={() => Promise.resolve(`cw_demo_${Date.now().toString(36)}`)}
+            label={text('复制新令牌', 'Copy fresh token')}
+            copyingLabel={text('正在生成…', 'Generating…')}
+            copiedLabel={text('已复制', 'Copied')}
+            failedLabel={text('复制失败', 'Copy failed')}
+          />
+          <CopyButton
+            value="cw_demo_icon"
+            label={text('复制', 'Copy')}
+            copiedLabel={text('已复制', 'Copied')}
+            iconOnly
+            variant="ghost"
+          />
         </Row>
       </Demo>
     </>

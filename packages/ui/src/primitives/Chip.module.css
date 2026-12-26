@@ -1,0 +1,75 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-inline-size: 100%;
+  min-block-size: var(--cw-control-sm);
+  padding: 2px 9px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--cw-alias-panel);
+  color: var(--cw-alias-text);
+  font: inherit;
+  font-size: var(--cw-text-sm);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+button.chip {
+  cursor: pointer;
+}
+
+button.chip:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.chip[data-cw-tone='accent'] {
+  border-color: color-mix(in srgb, var(--cw-alias-accent) 42%, var(--cw-alias-border));
+}
+
+.chip[data-cw-tone='success'] {
+  border-color: color-mix(in srgb, var(--cw-alias-status-success) 42%, var(--cw-alias-border));
+}
+
+.chip[data-cw-tone='warning'] {
+  border-color: color-mix(in srgb, var(--cw-alias-status-warning) 48%, var(--cw-alias-border));
+}
+
+.chip[data-cw-tone='danger'] {
+  border-color: color-mix(in srgb, var(--cw-alias-danger) 42%, var(--cw-alias-border));
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  margin-inline-end: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--cw-radius-xs);
+  color: var(--cw-alias-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .remove:hover {
+    color: var(--cw-alias-text);
+    background: var(--cw-alias-hover);
+  }
+}
+
+@media (hover: hover) {
+  button.chip:hover:not(:disabled) {
+    background: var(--cw-alias-hover);
+  }
+}

@@ -8,7 +8,6 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   AlarmClock,
   ChevronDown,
-  ClipboardCopy,
   FlaskConical,
   Pause,
   Play,
@@ -30,7 +29,7 @@ import type {
 } from '../api/types'
 import { t } from '../i18n/admin'
 import { Button, Input, Textarea, Select } from '@coworker/ui/primitives'
-import { useConfirm } from '@coworker/ui/patterns'
+import { CopyButton, useConfirm } from '@coworker/ui/patterns'
 import { Empty, Field, Loading, Panel, api, useLoad } from './primitives'
 import { withSpriteQuery } from './SubjectBar'
 import {
@@ -105,28 +104,6 @@ function phrase(parts: readonly TriggerPhrase[]): string {
   return parts.map((part) => t(part.text, part.values)).join(' · ')
 }
 
-async function copyToClipboard(value: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(value)
-    return true
-  } catch {
-    try {
-      const textarea = document.createElement('textarea')
-      textarea.value = value
-      textarea.setAttribute('readonly', '')
-      textarea.style.position = 'fixed'
-      textarea.style.opacity = '0'
-      document.body.appendChild(textarea)
-      textarea.select()
-      const copied = document.execCommand('copy')
-      document.body.removeChild(textarea)
-      return copied
-    } catch {
-      return false
-    }
-  }
-}
-
 export function TriggerPanel({
   spriteId = '',
   archived = false,
@@ -149,7 +126,6 @@ export function TriggerPanel({
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [reveal, setReveal] = useState<Reveal | null>(null)
   const [busyId, setBusyId] = useState('')
-  const [copied, setCopied] = useState<'url' | 'token' | ''>('')
   const request = useConfirm()
 
   const records = useMemo(() => sortTriggers(data?.alarms ?? []), [data?.alarms])
@@ -169,12 +145,6 @@ export function TriggerPanel({
     const timer = window.setTimeout(() => setFeedback(null), 5000)
     return () => window.clearTimeout(timer)
   }, [feedback])
-
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(''), 2000)
-    return () => window.clearTimeout(timer)
-  }, [copied])
 
   if (loading || !data) return <Loading error={error} />
 
@@ -307,10 +277,6 @@ export function TriggerPanel({
     })()
   }
 
-  const copyReveal = async (kind: 'url' | 'token', value: string) => {
-    if (await copyToClipboard(value)) setCopied(kind)
-  }
-
   const summary = visible.length
     ? t('正在守候 {{count}} 个触发器', { count: visible.length })
     : t('当前没有待触发触发器')
@@ -362,30 +328,26 @@ export function TriggerPanel({
           <div className="trigger-reveal-value">
             <span>{t('Webhook 地址')}</span>
             <code>{reveal.url}</code>
-            <Button
+            <CopyButton
               variant="outline"
               size="sm"
-              type="button"
               className="ghost mini"
-              onClick={() => void copyReveal('url', reveal.url)}
-            >
-              <ClipboardCopy size={13} />
-              {copied === 'url' ? t('已复制') : t('复制文本')}
-            </Button>
+              value={reveal.url}
+              label={t('复制文本')}
+              copiedLabel={t('已复制')}
+            />
           </div>
           <div className="trigger-reveal-value">
             <span>{t('Webhook Token')}</span>
             <code>{reveal.token}</code>
-            <Button
+            <CopyButton
               variant="outline"
               size="sm"
-              type="button"
               className="ghost mini"
-              onClick={() => void copyReveal('token', reveal.token)}
-            >
-              <ClipboardCopy size={13} />
-              {copied === 'token' ? t('已复制') : t('复制文本')}
-            </Button>
+              value={reveal.token}
+              label={t('复制文本')}
+              copiedLabel={t('已复制')}
+            />
           </div>
           <footer>
             <Button

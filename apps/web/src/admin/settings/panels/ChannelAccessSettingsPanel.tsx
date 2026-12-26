@@ -1,5 +1,6 @@
-import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, Plus, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, Plus } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
+import { TagInput } from '@coworker/ui/patterns'
 import { useEffect, useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -108,14 +109,7 @@ function RuleCard({
 }) {
   const meta = RULE_FIELD_META[field]
   const { guards: guardComposition } = useCompositionGuard()
-  const [candidate, setCandidate] = useState('')
   const [bulkCandidate, setBulkCandidate] = useState('')
-  const add = () => {
-    const pattern = candidate.trim()
-    if (!pattern || value.includes(pattern)) return
-    onChange([...value, pattern])
-    setCandidate('')
-  }
   const addBulk = () => {
     const next = appendPatterns(value, bulkCandidate)
     if (next !== value) onChange(next)
@@ -133,48 +127,15 @@ function RuleCard({
           {t(meta.tag)}
         </span>
       </header>
-      {value.length ? (
-        <div className="channel-rule-chips">
-          {value.map((pattern, index) => (
-            <span className="channel-rule-chip" key={`${pattern}:${index}`}>
-              <code>{pattern}</code>
-              <button
-                type="button"
-                onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}
-                title={t('删除匹配规则')}
-                aria-label={t('删除匹配规则 {{item}}', { item: pattern })}
-              >
-                <X size={12} />
-              </button>
-            </span>
-          ))}
-        </div>
-      ) : (
-        <p className="channel-rule-empty">{t('未配置规则')}</p>
-      )}
-      <div className="channel-rule-add">
-        <input
-          aria-label={t(meta.label)}
-          value={candidate}
-          onChange={(event) => setCandidate(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) {
-              event.preventDefault()
-              add()
-            }
-          }}
-          placeholder={t('输入匹配模式，例如 wecom:t42n:*')}
-        />
-        <button
-          type="button"
-          className="ghost"
-          disabled={!candidate.trim() || value.includes(candidate.trim())}
-          onClick={add}
-        >
-          <Plus size={14} />
-          {t('添加规则')}
-        </button>
-      </div>
+      <TagInput
+        className="channel-rule-add"
+        values={value}
+        onChange={onChange}
+        addLabel={t(meta.label)}
+        removeLabel={(pattern) => t('删除匹配规则 {{item}}', { item: pattern })}
+        emptyLabel={t('未配置规则')}
+        placeholder={t('输入匹配模式，例如 wecom:t42n:*')}
+      />
       <small className="channel-rule-hint">{t(meta.hint)}</small>
       <details className="channel-rule-bulk">
         <summary>

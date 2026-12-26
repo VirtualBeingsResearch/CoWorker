@@ -1,6 +1,15 @@
 import { useState } from 'react'
-import { Checkbox, Input, Radio, SecretInput, Switch, Textarea } from '@coworker/ui/primitives'
+import {
+  Chip,
+  Checkbox,
+  Input,
+  Radio,
+  SecretInput,
+  Switch,
+  Textarea,
+} from '@coworker/ui/primitives'
 import { Field } from '@coworker/ui/primitives'
+import { TagInput } from '@coworker/ui/patterns'
 import { useText } from '../text'
 import { Demo, Row } from '../ui'
 
@@ -10,6 +19,7 @@ export function FieldsSection() {
   const [remember, setRemember] = useState(false)
   const [token, setToken] = useState('cw_demo_4f2a')
   const [name, setName] = useState('')
+  const [rules, setRules] = useState<string[]>(['read:inbox', 'write:notes'])
   return (
     <>
       <Demo
@@ -82,6 +92,36 @@ export function FieldsSection() {
             />
           )}
         </Field>
+      </Demo>
+      <Demo
+        title={['Chip 与 TagInput', 'Chip and TagInput']}
+        caption={[
+          'Chip 是带移除/动作的紧凑数据项；TagInput 用回车添加（IME 保护）并自动去重。',
+          'Chip is a compact removable data item; TagInput adds on Enter (IME guarded) and dedupes.',
+        ]}
+        flow="col"
+      >
+        <Row>
+          <Chip tone="accent">{text('已选对象', 'Selected object')}</Chip>
+          <Chip
+            tone="neutral"
+            onRemove={() => undefined}
+            removeLabel={text('移除规则', 'Remove rule')}
+          >
+            rule:cleanup
+          </Chip>
+          <Chip tone="danger" onClick={() => undefined}>
+            {text('点按芯片', 'Pressable chip')}
+          </Chip>
+        </Row>
+        <TagInput
+          values={rules}
+          onChange={setRules}
+          addLabel={text('添加规则', 'Add rule')}
+          removeLabel={(value) => text(`移除 ${value}`, `Remove ${value}`)}
+          emptyLabel={text('还没有规则。', 'No rules yet.')}
+          placeholder={text('例如 read:inbox', 'e.g. read:inbox')}
+        />
       </Demo>
       <Demo
         title={['Checkbox 与 Switch', 'Checkbox and Switch']}

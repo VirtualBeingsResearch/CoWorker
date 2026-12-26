@@ -6,6 +6,7 @@
  */
 import { useId, type ReactNode } from 'react'
 import { RotateCcw } from 'lucide-react'
+import { Chip } from '@coworker/ui/primitives'
 
 import { t } from '../../i18n/admin'
 
@@ -118,17 +119,16 @@ export function SettingsOverrideStrip({
       </header>
       <div className="hub-override-chips">
         {items.map((item) => (
-          <button
+          <Chip
             key={item.path}
-            type="button"
+            onClick={() => onToggle(item.path)}
             className={item.pending ? 'pending' : undefined}
             aria-label={`${t(item.pending ? '保存后恢复继承' : '恢复继承')}：${item.label}`}
             title={t(item.pending ? '保存后恢复继承' : '恢复继承')}
-            onClick={() => onToggle(item.path)}
           >
             <span>{item.label}</span>
             <RotateCcw size={12} aria-hidden="true" />
-          </button>
+          </Chip>
         ))}
       </div>
     </section>

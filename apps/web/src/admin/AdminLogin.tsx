@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { ChevronRight, KeyRound } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { AdminLanguageSwitch, t, tr } from '../i18n/admin'
-import { Button, Input } from '@coworker/ui/primitives'
+import { Button, SecretInput } from '@coworker/ui/primitives'
 import { clearAdminToken, persistAdminToken } from '../lib/adminToken'
 import {
   ADMIN_CREDENTIAL_USERNAME,
@@ -71,19 +71,17 @@ export function AdminLogin({ onReady }: { onReady: (identity: AdminIdentity) => 
           />
           <label htmlFor="admin-token">
             <span>{t('管理员令牌')}</span>
-            <div className="token-input">
-              <KeyRound size={16} aria-hidden="true" />
-              <Input
-                id="admin-token"
-                autoFocus
-                type="password"
-                name="password"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                placeholder={t('输入 ADMIN__TOKEN')}
-                autoComplete={ADMIN_PASSWORD_AUTOCOMPLETE}
-              />
-            </div>
+            <SecretInput
+              id="admin-token"
+              autoFocus
+              name="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder={t('输入 ADMIN__TOKEN')}
+              autoComplete={ADMIN_PASSWORD_AUTOCOMPLETE}
+              showLabel={t('显示管理员令牌')}
+              hideLabel={t('隐藏管理员令牌')}
+            />
           </label>
           {error && (
             <p className="form-error" role="alert">

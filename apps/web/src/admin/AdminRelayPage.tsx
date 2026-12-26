@@ -4,8 +4,13 @@ import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
 import { useLoad, api, Loading, Panel } from './primitives'
 import { formatDateTime } from '../lib/dateTime'
-import { CopyableField, useConfirm } from '@coworker/ui/patterns'
-import { SegmentedControl, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitives'
+import { CopyButton, CopyableField, useConfirm } from '@coworker/ui/patterns'
+import {
+  SecretInput,
+  SegmentedControl,
+  SegmentedTabPanel,
+  SegmentedTabs,
+} from '@coworker/ui/primitives'
 import { readAdminToken } from '../lib/adminToken'
 
 function RelayPanels() {
@@ -723,12 +728,13 @@ function TunnelAccess() {
         <div className="tunnel-form-grid">
           <label>
             <span>{t('隧道令牌')}</span>
-            <input
-              type="password"
+            <SecretInput
               autoComplete="off"
               value={token}
               onChange={(event) => setToken(event.target.value)}
               placeholder={tokenConfigured ? t('已保存；留空沿用') : 'eyJ…'}
+              showLabel={t('显示隧道令牌')}
+              hideLabel={t('隐藏隧道令牌')}
             />
             <small>
               {tokenConfigured
@@ -899,9 +905,12 @@ function TunnelAccess() {
               <span>{t('隧道地址')}</span>
               <div>
                 <code>{url}</code>
-                <button className="ghost mini" onClick={() => void copy(url, '隧道地址')}>
-                  {t('复制到剪贴板')}
-                </button>
+                <CopyButton
+                  variant="ghost"
+                  value={url}
+                  label={t('复制到剪贴板')}
+                  copiedLabel={t('已复制')}
+                />
                 <a className="ghost mini" href={url} target="_blank" rel="noreferrer">
                   {t('在新标签打开')}
                 </a>

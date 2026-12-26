@@ -5,8 +5,9 @@
  * manifest and applies from its next turn on.
  */
 import { Button, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitives'
+import { CopyButton } from '@coworker/ui/patterns'
 import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
-import { Check, Copy, Eye, PencilLine, Plus, RotateCcw, Save, TriangleAlert } from 'lucide-react'
+import { Eye, PencilLine, Plus, RotateCcw, Save, TriangleAlert } from 'lucide-react'
 import { LineNumberTextarea } from './LineNumberTextarea'
 import { renderPromptPreview, type PromptTemplateIssue } from './promptPreview'
 import { t } from '../i18n/admin'
@@ -105,7 +106,6 @@ export function PromptTemplateEditor({
 }: PromptTemplateEditorProps) {
   const [mode, setMode] = useState<'edit' | 'preview'>('edit')
   const tabsId = useId()
-  const [copied, setCopied] = useState(false)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const editor = useRef<HTMLTextAreaElement | null>(null)
@@ -196,16 +196,7 @@ export function PromptTemplateEditor({
       editor.current?.setSelectionRange(cursor, cursor)
     })
   }
-  const copyPreview = async () => {
-    if (!preview.text) return
-    try {
-      await navigator.clipboard.writeText(preview.text)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1800)
-    } catch {
-      // Clipboard API may be unavailable on non-secure origins.
-    }
-  }
+
   const usedSections = new Set(
     sectionPreviews
       .filter(
@@ -425,17 +416,15 @@ export function PromptTemplateEditor({
                   })}
                   {dirty ? ` · ${t('草稿预览')}` : ''}
                 </small>
-                <Button
+                <CopyButton
                   variant="outline"
                   size="sm"
-                  type="button"
                   className="ghost mini"
                   disabled={!preview.text}
-                  onClick={() => void copyPreview()}
-                >
-                  {copied ? <Check size={12} /> : <Copy size={12} />}
-                  {t(copied ? '已复制' : '复制预览')}
-                </Button>
+                  value={preview.text}
+                  label={t('复制预览')}
+                  copiedLabel={t('已复制')}
+                />
               </div>
             )}
           </div>
