@@ -97,6 +97,7 @@ git status --short -- packages/server/public
 - 用户资产本地化使用 companion 文件（`SKILL.en.md`、`PALACE.en.md`、`MODE.en.md`）；只覆盖约定的 prose 字段，稳定元数据保留在原文件。
 - Identity prose 与 `data/thinking.md` 都是模型自己维护的运行时状态，不使用本地化 companion。
 - 普通 pull request 不修改 `CHANGELOG.md`。发布自动化在保留手写 `Unreleased` 说明的同时生成下一版本段落；这些说明只在专门的发布准备或 changelog 维护工作中更新。Commit 和 pull request 标题应使用清晰的 conventional 格式，并准确描述用户可见的结果。
+- 涉及发送给模型的 prompt 改动（包括主线、精灵、泡泡或后台流程的 system prompt 模板与段落、工具 schema 描述、运行时注入消息与工具返回提示，以及拼装顺序、触发条件或上下文预算/截断规则）时，必须在 pull request 描述中写清：影响的调用链路与注入位置、新增或变更后的具体内容（或渲染前后对比，含 `{{placeholder}}` 说明与 `zh-CN`/`en` 双语语义对齐情况）、生效与拼装规则，以及预期模型行为变化和潜在影响（如 token 开销、prompt cache 前缀稳定性或信任边界）；纯拼写、标点或排版修正且无语义与规则变更时，简要注明即可。
 - 明确说明迁移、兼容性破坏、安全影响以及未能运行的检查。
 
 提交贡献即表示你同意按仓库的 MIT License 授权该贡献。

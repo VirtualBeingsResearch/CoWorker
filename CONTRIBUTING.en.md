@@ -110,6 +110,15 @@ git status --short -- packages/server/public
   release section while preserving its hand-written `Unreleased` notes. Maintain those notes only
   in dedicated release-preparation or changelog-maintenance work, and use clear conventional
   commit and pull-request titles that describe user-visible outcomes.
+- When a change affects prompts sent to the model—including main-line, sprite, bubble, or
+  background-flow system prompt templates and sections, tool schema descriptions,
+  runtime-injected messages or tool result notices, and their assembly order, trigger conditions,
+  or context budget/truncation rules—document in the pull request description: the affected model
+  flow and injection site, the exact added or changed content (or a rendered before/after
+  comparison, including `{{placeholder}}` meanings and `zh-CN`/`en` semantic parity), the trigger
+  and assembly rules, and the intended model behavior change plus side effects (such as token
+  cost, prompt-cache prefix stability, or trust boundaries). Pure spelling, punctuation, or
+  formatting fixes with no semantic or rule changes only need a brief note.
 - Call out migrations, compatibility breaks, security implications, and checks you could not run.
 
 By contributing, you agree that your contribution is licensed under the repository's MIT License.
