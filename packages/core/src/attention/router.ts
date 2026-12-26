@@ -1152,9 +1152,10 @@ export class AttentionRouter {
         message.seq,
         access.minSeq,
       )
+      const triggerRendered = this.renderInbound(target.ownerId, message) ?? inboxContent
       let inlinedBacklog: MailboxMessage[] = []
       let inlinedAttachments: IncomingAttachment[] = []
-      let backlogBlock: string | null = null
+      let backlogLines: string[] = []
       let deferredBacklogCount = 0
 
       if (prior.count > 0) {
@@ -1176,18 +1177,18 @@ export class AttentionRouter {
               (item) =>
                 item.attachments.length > extractIncomingAttachments(item.attachments).length,
             )
-            const block = [
-              tr('attention.immediate.backlog_header', { count: candidates.length }),
-              ...candidates.map((item) => this.renderBacklogMessage(target.ownerId, item)),
-            ].join('\n')
+            const renderedBacklog = candidates.map((item) =>
+              this.renderBacklogMessage(target.ownerId, item),
+            )
+            const combinedLength = [...renderedBacklog, triggerRendered].join('\n').length
             if (
               !hasOpaqueAttachment &&
-              block.length <= this.immediateBacklogMaxChars &&
+              combinedLength <= this.immediateBacklogMaxChars &&
               candidateAttachments.length <= this.immediateBacklogMaxAttachments
             ) {
               inlinedBacklog = candidates
               inlinedAttachments = candidateAttachments
-              backlogBlock = block
+              backlogLines = renderedBacklog
             } else {
               deferredBacklogCount = prior.count
             }
@@ -1199,20 +1200,37 @@ export class AttentionRouter {
         }
       }
 
-      const contentLines = [
-        ...this.announcementLines(target.ownerId, message.channel_key, access),
-        ...(backlogBlock ? [backlogBlock] : []),
-        this.renderInbound(target.ownerId, message) ?? inboxContent,
-        ...(deferredBacklogCount > 0
-          ? [
-              tr('attention.immediate.backlog_notice', {
-                count: deferredBacklogCount,
+      const overflowPointerOnly = deferredBacklogCount > 0 && !input.is_system_alert
+      const channelName = message.channel_label || message.channel_key
+      const contentLines = overflowPointerOnly
+        ? [
+            tr(
+              isMention
+                ? 'attention.immediate.mention_unread_notice'
+                : 'attention.immediate.unread_notice',
+              {
+                channel: channelName,
+                count: deferredBacklogCount + 1,
                 channel_key: message.channel_key,
-              }),
-            ]
-          : []),
-      ]
-      const triggerAttachments = extractIncomingAttachments(message.attachments)
+              },
+            ),
+          ]
+        : [
+            ...this.announcementLines(target.ownerId, message.channel_key, access),
+            ...backlogLines,
+            triggerRendered,
+            ...(deferredBacklogCount > 0
+              ? [
+                  tr('attention.immediate.backlog_notice', {
+                    count: deferredBacklogCount,
+                    channel_key: message.channel_key,
+                  }),
+                ]
+              : []),
+          ]
+      const triggerAttachments = overflowPointerOnly
+        ? []
+        : extractIncomingAttachments(message.attachments)
       const combinedAttachments = [...inlinedAttachments, ...triggerAttachments]
 
       target.inbox.push(

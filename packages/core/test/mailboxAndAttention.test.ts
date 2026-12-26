@@ -1105,9 +1105,8 @@ describe('AttentionRouter', () => {
       const pending = inbox.getPending()
       expect(pending).toHaveLength(1)
       const text = pending[0]!.content
-      expect(text).toContain(
-        locale === 'zh-CN' ? '[此前 2 条未读消息]' : '[2 earlier unread message(s)]',
-      )
+      expect(text).not.toContain('此前')
+      expect(text).not.toContain('earlier unread')
       expect(text).toContain('背景一：发两条消息后再 @')
       expect(text).toContain('背景二：测试 2')
       expect(text).toContain('@main 再测试一下')
@@ -1119,7 +1118,7 @@ describe('AttentionRouter', () => {
     }
   })
 
-  it('defers backlog > 500 chars without jumping the read cursor or bounce-waking idle', async () => {
+  it('defers backlog > 500 chars to a brief @mention pointer without jumping the read cursor or bounce-waking idle', async () => {
     for (const locale of ['zh-CN', 'en'] as const) {
       const { mailbox, scorer, inbox, router, message } = setup({ trayIdleWakeCooldownMs: 0 })
       const deliveredReads: number[][] = []
@@ -1143,13 +1142,13 @@ describe('AttentionRouter', () => {
       const pending = inbox.getPending()
       expect(pending).toHaveLength(1)
       const text = pending[0]!.content
-      expect(text).toContain('@main 请看上面长日志')
+      expect(text).not.toContain('@main 请看上面长日志')
       expect(text).not.toContain('LONG_A_')
       expect(text).not.toContain('LONG_B_')
       expect(text).toContain(
         locale === 'zh-CN'
-          ? '该信道此前还有 2 条未读消息未展开'
-          : '2 earlier unread message(s) in this channel were not expanded',
+          ? 'Project group 中有人 @ 了你（共 3 条未读）'
+          : 'Someone mentioned you in Project group (3 unread)',
       )
       expect(text).toContain('read_unread')
       // Cursor must NOT jump past the unexpanded backlog, and delivered read receipts must NOT claim them read.
@@ -1173,7 +1172,7 @@ describe('AttentionRouter', () => {
     }
   })
 
-  it('defers backlog > 10 short messages without swallowing the read cursor', async () => {
+  it('defers backlog > 10 short messages to a brief @mention pointer without swallowing the read cursor', async () => {
     const { mailbox, scorer, inbox, router, message } = setup({ trayIdleWakeCooldownMs: 0 })
     scorer.setChannelDefault('wecom:group:1', 'mention_or_badge')
     for (let i = 1; i <= 11; i += 1) {
@@ -1185,8 +1184,9 @@ describe('AttentionRouter', () => {
       }),
     )
     const text = inbox.getPending()[0]!.content
-    expect(text).toContain('@main ping')
-    expect(text).toContain('该信道此前还有 11 条未读消息未展开')
+    expect(text).not.toContain('@main ping')
+    expect(text).toContain('Project group 中有人 @ 了你（共 12 条未读）')
+    expect(text).toContain('read_unread')
     expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(0)
   })
 
@@ -1566,7 +1566,7 @@ describe('AttentionControl for a channel kept somewhere else as well', () => {
     )
     const wake1 = inbox.getPending()
     expect(wake1).toHaveLength(1)
-    expect(wake1[0]?.content).toContain('[此前 1 条未读消息]')
+    expect(wake1[0]?.content).not.toContain('此前')
     expect(wake1[0]?.content).toContain('[附件]')
     expect(wake1[0]?.attachments).toHaveLength(1)
     expect(wake1[0]?.attachments?.[0]?.saved_path).toBe('/tmp/img-1.png')
@@ -1607,9 +1607,8 @@ describe('AttentionControl for a channel kept somewhere else as well', () => {
     )
     const wake2 = inbox.getPending()
     expect(wake2).toHaveLength(1)
-    expect(wake2[0]?.content).toContain(
-      '5 earlier unread message(s) in this channel were not expanded',
-    )
+    expect(wake2[0]?.content).toContain('Someone mentioned you in Media Backlog (6 unread)')
+    expect(wake2[0]?.content).not.toContain('@main check all 5 images')
     expect(wake2[0]?.attachments).toBeUndefined()
     expect(mailbox.getCursor('main', channel).last_read_seq).toBe(2)
 

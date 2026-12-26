@@ -1028,9 +1028,12 @@ describe('ImAttentionBridge hosted rooms and IM member_id mentions', () => {
     )
     const wake = inbox.getPending()
     expect(wake).toHaveLength(1)
-    expect(wake[0]?.content).toContain('[此前 1 条未读消息]')
+    expect(wake[0]?.content).not.toContain('此前')
     expect(wake[0]?.content).toContain('Prep context')
     expect(wake[0]?.content).toContain('测试一下 @所有人')
+    expect(wake[0]!.content.indexOf('Prep context')).toBeLessThan(
+      wake[0]!.content.indexOf('测试一下 @所有人'),
+    )
 
     // 2. Explicit badge mode: mention_all counts in mention_count and wakes on idle (not force_badge).
     const channel = `room:${room.room_id}@${localNode}`

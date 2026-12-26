@@ -24,8 +24,9 @@ line = "- {{speaker}}：{{content}}"
 footer = "读取完整消息：communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})。"
 
 [attention.immediate]
-backlog_header = "[此前 {{count}} 条未读消息]"
-backlog_notice = "[该信道此前还有 {{count}} 条未读消息未展开，如需前文请调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})]"
+mention_unread_notice = "{{channel}} 中有人 @ 了你（共 {{count}} 条未读），请调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
+unread_notice = "{{channel}} 有 {{count}} 条未读消息，请调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
+backlog_notice = "该信道此前还有 {{count}} 条未读消息未展开，请调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
 
 [attention.feedback]
 notice_header = "[注意力回访] 有 {{count}} 条近期投递决策可以给一个简短评价。"
