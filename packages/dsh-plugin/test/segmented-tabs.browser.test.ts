@@ -11,6 +11,7 @@ const { chromium } = plugin('playwright')
 const fixture = `
   import { useState } from 'react'
   import { createRoot } from 'react-dom/client'
+  import { ConfirmProvider } from './packages/ui/src/patterns/ConfirmProvider.tsx'
   import { RelayAccess } from './apps/web/src/admin/AdminRelayPage.tsx'
   import { PromptTemplateEditor } from './apps/web/src/admin/PromptTemplateEditor.tsx'
   import './apps/web/src/admin/styles/identity-and-content.css'
@@ -30,7 +31,7 @@ const fixture = `
   }
   createRoot(document.querySelector('#fixture')).render(<>
     <button type="button">Before relay</button>
-    <RelayAccess />
+    <ConfirmProvider defaults={{ cancelLabel: 'Cancel', confirmLabel: 'Confirm' }}><RelayAccess /></ConfirmProvider>
     <TemplateFixture variant="main" />
     <TemplateFixture variant="sprite" />
   </>)
