@@ -20,7 +20,8 @@ import {
   Select,
   Tag,
 } from '@coworker/ui/primitives'
-import { Drawer, StickyActionBar, useConfirm } from '@coworker/ui/patterns'
+import { NoticeBanner, Drawer, StickyActionBar, useConfirm } from '@coworker/ui/patterns'
+import { noticeTone } from './noticeTone'
 import type { Json } from './settings/types'
 import { useSettingsDraft } from './settings/useSettingsDraft'
 import { createSettingsRow, settingsRowKey } from './settings/settingsRowIdentity'
@@ -152,7 +153,7 @@ function ChannelStatusRow({ draft }: { draft: Json }) {
       <article className="channel-status-card">
         <header>
           <b>{t('桌面端')} / Stream</b>
-          <Tag shape="pill" tone={"success"} dot>
+          <Tag shape="pill" tone={'success'} dot>
             {t('已连接')}
           </Tag>
         </header>
@@ -335,9 +336,12 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     />
   )
   const messageNotice = message && (
-    <div className={`notice ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>
+    <NoticeBanner
+      tone={noticeTone(message.kind)}
+      role={message.kind === 'error' ? 'alert' : 'status'}
+    >
       {message.text}
-    </div>
+    </NoticeBanner>
   )
   const overrideStrip = group !== 'admin' && groupOverrides.length > 0 && (
     <SettingsOverrideStrip
@@ -783,10 +787,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     return (
       <SettingsPage>
         {data.pending_restart && (
-          <div className="notice amber">
+          <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
             {t('存在等待重启的修改')}
-          </div>
+          </NoticeBanner>
         )}
         {overrideStrip}
         <CustomSettingsPanel
@@ -813,10 +817,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       >
         {group === 'channel_access' && <ChannelStatusRow draft={draft} />}
         {data.pending_restart && (
-          <div className="notice amber">
+          <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
             {t('存在等待重启的修改')}
-          </div>
+          </NoticeBanner>
         )}
         <Panel title={panelTitle} note={channelNote || configNote} className="config-panel">
           {overrideStrip}
@@ -845,10 +849,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     return (
       <SettingsPage className="settings-page-wide">
         {data.pending_restart && (
-          <div className="notice amber">
+          <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
             {t('存在等待重启的修改')}
-          </div>
+          </NoticeBanner>
         )}
         <Panel title={GROUP_LABELS[group]} note={configNote} className="config-panel">
           <div className="admin-settings-status">
@@ -939,10 +943,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
       <SettingsPage className="settings-page-wide">
         <SettingsIntro title={tr('web.hub.providers_pricing')} note={configNote} />
         {data.pending_restart && (
-          <div className="notice amber">
+          <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
             {t('存在等待重启的修改')}
-          </div>
+          </NoticeBanner>
         )}
         {overrideStrip}
         <SettingsFacts
@@ -1014,10 +1018,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     return (
       <SettingsPage>
         {data.pending_restart && (
-          <div className="notice amber">
+          <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={16} />
             {t('存在等待重启的修改')}
-          </div>
+          </NoticeBanner>
         )}
         {overrideStrip}
         {settingsCards}

@@ -27,12 +27,14 @@ import {
   X,
 } from 'lucide-react'
 import {
+  NoticeBanner,
   DataList,
   KeyValueList,
   MasterDetailLayout,
   MasterDetailPane,
   useConfirm,
 } from '@coworker/ui/patterns'
+import { noticeTone } from './noticeTone'
 import {
   Tag,
   DisclosureRow,
@@ -830,10 +832,10 @@ function SpriteCreateForm({
       </DisclosureRow>
 
       {error && (
-        <div className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           <TriangleAlert size={16} />
           <span>{error}</span>
-        </div>
+        </NoticeBanner>
       )}
       <div className="panel-actions">
         <Button
@@ -1013,13 +1015,13 @@ function SpriteDetailBody({
       )}
 
       {feedback && (
-        <div
-          className={`notice ${feedback.kind}`}
+        <NoticeBanner
+          tone={noticeTone(feedback.kind)}
           role={feedback.kind === 'error' ? 'alert' : 'status'}
         >
-          {feedback.kind === 'error' && <TriangleAlert size={15} />}
+          {feedback.kind === 'error' && <TriangleAlert size={15} aria-hidden="true" />}
           <span>{feedback.text}</span>
-        </div>
+        </NoticeBanner>
       )}
 
       <SpriteOverview
@@ -1286,7 +1288,7 @@ function SpriteOverview({
             <div className="sprite-card-title-row">
               <h3>{t('外部通信授权')}</h3>
               {manifest.authorized_participants.length > 0 && (
-                <Tag shape="pill" tone={"success"} dot>
+                <Tag shape="pill" tone={'success'} dot>
                   {t('已授权')}
                 </Tag>
               )}

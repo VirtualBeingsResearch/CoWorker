@@ -1,8 +1,6 @@
 import { useState, useMemo, useEffect } from 'react'
 import { Search, Activity, RefreshCw } from 'lucide-react'
-import {
-  Tag,
- type SelectEntry, Select, Button, SearchField } from '@coworker/ui/primitives'
+import { Tag, type SelectEntry, Select, Button, SearchField } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
 import { Panel, Loading, Empty, useLoad, api } from './primitives'
@@ -360,7 +358,7 @@ export function Audit() {
         <article className="hub-metric">
           <header>
             <span>{t('今日消息流量')}</span>
-            <Tag shape="pill" data-tone={deliveryRate>= 99 ? 'success' : 'warning'}>
+            <Tag shape="pill" data-tone={deliveryRate >= 99 ? 'success' : 'warning'}>
               <i aria-hidden="true" />
               {t('正常运行 {{rate}}%', { rate: deliveryRate })}
             </Tag>
@@ -375,7 +373,7 @@ export function Audit() {
         <article className="hub-metric">
           <header>
             <span>{t('策略拦截与异常')}</span>
-            <Tag shape="pill" tone={"warning"} dot>
+            <Tag shape="pill" tone={'warning'} dot>
               {t('可按结果筛选')}
             </Tag>
           </header>
@@ -455,13 +453,9 @@ export function Audit() {
                     </time>
                     <div className="hub-timeline-event">
                       <header>
-                        <Tag >{area}</Tag>
+                        <Tag>{area}</Tag>
                         <b>{action}</b>
-                        <Tag
-                          shape="pill"
-                          tone={entry.result === 'ok' ? 'success' : 'danger'}
-                          dot
-                        >
+                        <Tag shape="pill" tone={entry.result === 'ok' ? 'success' : 'danger'} dot>
                           {entry.result === 'ok' ? t('成功') : entry.result}
                         </Tag>
                       </header>

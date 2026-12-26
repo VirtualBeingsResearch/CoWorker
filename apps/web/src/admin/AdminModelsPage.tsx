@@ -1,9 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { TriangleAlert, Check } from 'lucide-react'
 import { useNavigationGuard } from './useAdminNavigation'
-import {
-  Tag,
- Button, EditableCombobox, Select, Switch } from '@coworker/ui/primitives'
+import { Tag, Button, EditableCombobox, Select, Switch } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
 import { t, useAdminI18n } from '../i18n/admin'
 import { LineNumberTextarea } from './LineNumberTextarea'
@@ -12,16 +10,13 @@ import { useLoad, api, Loading, Panel, Field } from './primitives'
 import { usePageChrome } from './pageChrome'
 import { providerOptions, thinkingEffortOptions } from './providerSettings'
 import './styles/models-page.css'
+import { NoticeBanner } from '@coworker/ui/patterns'
 
 /** The combined memory-model select stores its provider/model pair in one value. */
 const MEMORY_MODEL_SEPARATOR = '\u0000'
 
 function ModelCardHeader({ children }: { children: ReactNode }) {
-  return (
-    <Tag tone={"accent"}>
-      {children}
-    </Tag>
-  )
+  return <Tag tone={'accent'}>{children}</Tag>
 }
 
 function EffortInline({
@@ -256,7 +251,7 @@ function MainModelSettings() {
               {draft.active.provider} / {draft.active.model}
             </strong>
           </div>
-          <Tag shape="pill" tone={"success"} dot>
+          <Tag shape="pill" tone={'success'} dot>
             {t('已连接')}
           </Tag>
         </div>
@@ -305,16 +300,16 @@ function MainModelSettings() {
           </Button>
         </div>
         {(switchError || selectedCatalog?.error || catalog.error) && (
-          <div className="notice error" role="alert">
+          <NoticeBanner tone="danger" role="alert">
             <TriangleAlert size={16} />
             <span>{switchError || selectedCatalog?.error || catalog.error}</span>
-          </div>
+          </NoticeBanner>
         )}
         {actionMessage && (
-          <div className="notice success" role="status">
+          <NoticeBanner tone="success" role="status">
             <Check size={16} />
             <span>{actionMessage}</span>
-          </div>
+          </NoticeBanner>
         )}
       </Panel>
       <div className="hub-model-columns">
@@ -515,9 +510,9 @@ export function Models({ hostName }: { hostName: string }) {
   return (
     <div className="hub-models-page">
       {subject.unavailable && (
-        <p className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           {t('web.hub.sprite_unavailable')}
-        </p>
+        </NoticeBanner>
       )}
       {!subject.unavailable &&
         (subject.subjectId ? (
@@ -730,15 +725,15 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
                   })}
             </small>
           </div>
-          <Tag shape="pill" tone={"success"} dot>
+          <Tag shape="pill" tone={'success'} dot>
             {t('已连接')}
           </Tag>
         </div>
         {spriteStatus === 'archived' && (
-          <div className="notice amber">
+          <NoticeBanner tone="warning" role="status">
             <TriangleAlert size={15} />
             <span>{t('这只精灵已归档；模型设置会保存，唤醒后生效。')}</span>
-          </div>
+          </NoticeBanner>
         )}
         <div className="hub-model-main hub-model-main-sprite">
           <Select
@@ -802,16 +797,16 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
           {t('留空跟随主线；选择关闭思考即停止思考，其余档位按 Provider 原生能力映射')}
         </p>
         {(error || catalog.error) && (
-          <div className="notice error" role="alert">
+          <NoticeBanner tone="danger" role="alert">
             <TriangleAlert size={16} />
             <span>{error || catalog.error}</span>
-          </div>
+          </NoticeBanner>
         )}
         {message && (
-          <div className="notice success" role="status">
+          <NoticeBanner tone="success" role="status">
             <Check size={16} />
             <span>{message}</span>
-          </div>
+          </NoticeBanner>
         )}
       </Panel>
       <Panel

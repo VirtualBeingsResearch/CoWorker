@@ -14,6 +14,7 @@ import { configFieldPresentation } from '../configFieldPresentation'
 import { SecretInput, Select } from '@coworker/ui/primitives'
 import { SEARCH_BACKENDS, SearchBackendOrderEditor, searchBackendOrder } from '../searchBackends'
 import type { Json, SettingsPanelProps } from '../types'
+import { NoticeBanner } from '@coworker/ui/patterns'
 
 type ProviderDetails = {
   summary: string
@@ -559,10 +560,10 @@ export function WebSearchSettingsPanel({
           </label>
         </div>
         {strategy === 'fixed' && (!pinnedEnabled || !pinnedConfigured) && (
-          <div className="notice amber web-search-warning">
+          <NoticeBanner tone="warning" role="status" className="web-search-warning">
             <TriangleAlert size={16} />
             <span>{t('固定后端当前不可用，搜索会按自动顺序回退到下一个已配置后端。')}</span>
-          </div>
+          </NoticeBanner>
         )}
       </section>
 

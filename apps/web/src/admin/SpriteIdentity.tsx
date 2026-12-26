@@ -3,6 +3,7 @@ import { Button, Input, Textarea } from '@coworker/ui/primitives'
 import { Save, TriangleAlert } from 'lucide-react'
 import { Field, Loading, Panel } from './primitives'
 import { t } from '../i18n/admin'
+import { NoticeBanner } from '@coworker/ui/patterns'
 
 export type IdentityFields = {
   name: string
@@ -75,12 +76,16 @@ export function SpriteIdentitySubject({
         </div>
       )}
       {saveError && (
-        <div className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           <TriangleAlert size={16} />
           <span>{saveError}</span>
-        </div>
+        </NoticeBanner>
       )}
-      {saved && <div className="notice success">{t('身份档案与提示词已同步更新。')}</div>}
+      {saved && (
+        <NoticeBanner tone="success" role="status">
+          {t('身份档案与提示词已同步更新。')}
+        </NoticeBanner>
+      )}
       <div className="panel-actions">
         <span className={'save-state ' + (identityDirty ? 'dirty' : '')}>
           {t(identityDirty ? '有未保存修改' : '身份档案已同步')}

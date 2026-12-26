@@ -9,6 +9,7 @@ import { Select, type SelectEntry } from '@coworker/ui/primitives'
 import { api, useLoad, useUrlParam } from './primitives'
 import { SPRITE_ID_PATTERN, sortSprites, type SpriteListItem } from './sprites'
 import { t } from '../i18n/admin'
+import { NoticeBanner } from '@coworker/ui/patterns'
 
 /** Appends `?sprite=<id>` (or `&sprite=<id>`) to an admin API path when scoped to a sprite. */
 export function withSpriteQuery(pathname: string, spriteId?: string | null): string {
@@ -123,9 +124,9 @@ export function SubjectBar({
         </div>
       </div>
       {subject.unavailable && (
-        <p className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           {t('web.hub.sprite_unavailable')}
-        </p>
+        </NoticeBanner>
       )}
     </>
   )

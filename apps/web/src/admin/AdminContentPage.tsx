@@ -1,8 +1,6 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import {
-  Tag,
- Button, SearchField, ShortcutKeys } from '@coworker/ui/primitives'
-import { useConfirm } from '@coworker/ui/patterns'
+import { Tag, Button, SearchField, ShortcutKeys } from '@coworker/ui/primitives'
+import { NoticeBanner, useConfirm } from '@coworker/ui/patterns'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import {
   RefreshCw,
@@ -616,11 +614,7 @@ export function ContentManager() {
                   <i>/</i>
                   {activeFile || primaryFile}
                 </code>
-                {isPrimaryFile && (
-                  <Tag tone={"accent"}>
-                    {t('主')}
-                  </Tag>
-                )}
+                {isPrimaryFile && <Tag tone={'accent'}>{t('主')}</Tag>}
               </div>
               <div className="content-editor-facts">
                 <span>YAML + MD</span>
@@ -678,10 +672,10 @@ export function ContentManager() {
               </section>
             )}
             {activeItem?.valid === false && (
-              <div className="notice error">
+              <NoticeBanner tone="danger" role="alert">
                 <TriangleAlert size={16} />
                 {activeItem.warning}
-              </div>
+              </NoticeBanner>
             )}
             <div className="source-schema">
               <span>{t('必填字段')}</span>
@@ -712,16 +706,16 @@ export function ContentManager() {
               />
             </div>
             {actionError && (
-              <div className="notice error">
+              <NoticeBanner tone="danger" role="alert">
                 <TriangleAlert size={16} />
                 {actionError}
-              </div>
+              </NoticeBanner>
             )}
             {message && (
-              <div className="notice success">
+              <NoticeBanner tone="success" role="status">
                 <Check size={16} />
                 {message}
-              </div>
+              </NoticeBanner>
             )}
             <footer className="content-editor-foot">
               <Tag shape="pill" tone={saveStateTone} dot>

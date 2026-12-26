@@ -28,10 +28,9 @@ import type {
   TriggerStatusFilter,
 } from '../api/types'
 import { t } from '../i18n/admin'
-import {
-  Tag,
- DisclosureRow, Button, Input, Textarea, Select } from '@coworker/ui/primitives'
-import { CopyButton, useConfirm } from '@coworker/ui/patterns'
+import { Tag, DisclosureRow, Button, Input, Textarea, Select } from '@coworker/ui/primitives'
+import { NoticeBanner, CopyButton, useConfirm } from '@coworker/ui/patterns'
+import { noticeTone } from './noticeTone'
 import { Empty, Field, Loading, Panel, api, useLoad } from './primitives'
 import { withSpriteQuery } from './SubjectBar'
 import {
@@ -294,18 +293,18 @@ export function TriggerPanel({
       }
     >
       {readOnly && (
-        <div className="notice">
+        <NoticeBanner tone="info" role="status">
           <span>{t('该精灵已归档：触发器为只读视图，唤醒后可继续创建、暂停或删除。')}</span>
-        </div>
+        </NoticeBanner>
       )}
 
       {feedback && (
-        <div
-          className={`notice ${feedback.kind === 'error' ? 'error' : 'success'}`}
+        <NoticeBanner
+          tone={noticeTone(feedback.kind === 'error' ? 'error' : 'success')}
           role={feedback.kind === 'error' ? 'alert' : 'status'}
         >
           <span>{feedback.text}</span>
-        </div>
+        </NoticeBanner>
       )}
 
       {reveal && (
@@ -607,9 +606,9 @@ export function TriggerPanel({
           </DisclosureRow>
 
           {formError && (
-            <div className="notice error" role="alert">
+            <NoticeBanner tone="danger" role="alert">
               <span>{formError}</span>
-            </div>
+            </NoticeBanner>
           )}
 
           <footer>
@@ -658,13 +657,18 @@ export function TriggerPanel({
                       <Tag className={`trigger-kind-tag kind-${kind}`}>
                         {t(TRIGGER_KIND_LABEL[kind])}
                       </Tag>
-                      <Tag shape="pill" tone={
+                      <Tag
+                        shape="pill"
+                        tone={
                           status === 'active'
                             ? 'success'
                             : status === 'error'
                               ? 'danger'
                               : 'neutral'
-                        } dot className="trigger-status-pill">
+                        }
+                        dot
+                        className="trigger-status-pill"
+                      >
                         {t(TRIGGER_STATUS_LABEL[status])}
                         {status === 'error' && <TriangleAlert size={11} />}
                       </Tag>
@@ -1031,12 +1035,12 @@ function renderKindFields(
             />
           </Field>
           <div className="trigger-form-wide">
-            <div className="notice amber">
+            <NoticeBanner tone="warning" role="status">
               <ShieldCheck size={15} />
               <span>
                 {t('创建后会一次性显示调用地址和 Token。明文 Token 不会保存，也无法再次查看。')}
               </span>
-            </div>
+            </NoticeBanner>
           </div>
         </>
       )

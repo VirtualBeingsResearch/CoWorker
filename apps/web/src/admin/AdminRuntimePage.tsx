@@ -33,7 +33,7 @@ import {
   type SelectOption,
   Select,
 } from '@coworker/ui/primitives'
-import { Dialog, useConfirm } from '@coworker/ui/patterns'
+import { NoticeBanner, Dialog, useConfirm } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { t, tr, useAdminI18n } from '../i18n/admin'
 import { loadInteractionHistoryPage } from './interactionHistory'
@@ -207,9 +207,9 @@ export function Runtime({ hostName }: { hostName: string }) {
   return (
     <div className="runtime-page">
       {subject.unavailable ? (
-        <p className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           {t('web.hub.sprite_unavailable')}
-        </p>
+        </NoticeBanner>
       ) : (
         <>
           <div className="runtime-tab-panel" hidden={tab !== 'tasks'}>
@@ -316,9 +316,9 @@ function Tasks({
   return (
     <>
       {readOnly && (
-        <div className="notice runtime-notice">
+        <NoticeBanner tone="info" role="status" className="runtime-notice">
           <span>{t('该精灵已归档：任务板为只读视图，唤醒后可继续增删改。')}</span>
-        </div>
+        </NoticeBanner>
       )}
       {!readOnly && (
         <div className="task-compose runtime-compose">
@@ -1179,8 +1179,16 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
         </form>
       }
     >
-      {sequenceError && <div className="notice error history-sequence-error">{sequenceError}</div>}
-      {timeError && <div className="notice error history-sequence-error">{timeError}</div>}
+      {sequenceError && (
+        <NoticeBanner tone="danger" role="alert" className="history-sequence-error">
+          {sequenceError}
+        </NoticeBanner>
+      )}
+      {timeError && (
+        <NoticeBanner tone="danger" role="alert" className="history-sequence-error">
+          {timeError}
+        </NoticeBanner>
+      )}
       <div className="history-navigator">
         <div className="history-position">
           <span className={effectiveCursor ? 'history-marker earlier' : 'history-marker'}>
@@ -1312,7 +1320,9 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                   {anchored && (
                     <div className="interaction-detail">
                       {detailError ? (
-                        <p className="notice error">{detailError}</p>
+                        <NoticeBanner tone="danger" role="alert">
+                          {detailError}
+                        </NoticeBanner>
                       ) : contextDetail ? (
                         <>
                           <CodeSurface
@@ -1331,7 +1341,9 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
                   {!anchored && rowOpen && (
                     <div className="interaction-detail">
                       {rowDetailError ? (
-                        <p className="notice error">{rowDetailError}</p>
+                        <NoticeBanner tone="danger" role="alert">
+                          {rowDetailError}
+                        </NoticeBanner>
                       ) : rowDetail ? (
                         <>
                           <CodeSurface

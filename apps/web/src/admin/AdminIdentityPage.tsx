@@ -1,5 +1,5 @@
 import { Button, Input, Textarea, DisclosureRow } from '@coworker/ui/primitives'
-import { useConfirm } from '@coworker/ui/patterns'
+import { NoticeBanner, useConfirm } from '@coworker/ui/patterns'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { TriangleAlert, Save, RefreshCw } from 'lucide-react'
 import { type AdminIdentity } from './AdminLogin'
@@ -243,9 +243,9 @@ export function Identity({
   return (
     <div className="identity-page">
       {subject.unavailable && (
-        <p className="notice error identity-unavailable" role="alert">
+        <NoticeBanner tone="danger" role="alert" className="identity-unavailable">
           {t('web.hub.sprite_unavailable')}
-        </p>
+        </NoticeBanner>
       )}
       <div className="identity-column">
         {subjectId ? (
@@ -401,13 +401,15 @@ function MainIdentity({
         </Field>
       </div>
       {saveError && (
-        <div className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           <TriangleAlert size={16} />
           <span>{saveError}</span>
-        </div>
+        </NoticeBanner>
       )}
       {saved && (
-        <div className="notice success">{t('身份档案与 System Prompt 缓存已同步更新。')}</div>
+        <NoticeBanner tone="success" role="status">
+          {t('身份档案与 System Prompt 缓存已同步更新。')}
+        </NoticeBanner>
       )}
       <div className="panel-actions">
         <span className={'save-state ' + (identityDirty ? 'dirty' : '')}>

@@ -4,7 +4,8 @@ import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
 import { useLoad, api, Loading, Panel } from './primitives'
 import { formatDateTime } from '../lib/dateTime'
-import { CopyButton, CopyableField, useConfirm } from '@coworker/ui/patterns'
+import { NoticeBanner, CopyButton, CopyableField, useConfirm } from '@coworker/ui/patterns'
+import { noticeTone } from './noticeTone'
 import {
   SecretInput,
   SegmentedControl,
@@ -233,7 +234,7 @@ function RelayPanels() {
                 </small>
               </label>
               {data.communication_token_compatible === false && (
-                <div className="notice error" role="alert">
+                <NoticeBanner tone="danger" role="alert">
                   <TriangleAlert size={18} />
                   <span>
                     {t(
@@ -261,7 +262,7 @@ function RelayPanels() {
                   >
                     {t('轮换为 Relay 通信 Token')}
                   </button>
-                </div>
+                </NoticeBanner>
               )}
               <footer>
                 <button
@@ -366,33 +367,33 @@ function RelayPanels() {
               </small>
             </section>
             {data.last_error && (
-              <div className="notice error" role="alert">
+              <NoticeBanner tone="danger" role="alert">
                 {String(data.last_error)}
-              </div>
+              </NoticeBanner>
             )}
             {data.auth_key_synced === false && (
-              <div className="notice error" role="alert">
+              <NoticeBanner tone="danger" role="alert">
                 <TriangleAlert size={18} />
                 {t('入口认证公钥尚未同步；Relay 不会接受新的 Desktop 连接。请先尝试重新连接。')}
-              </div>
+              </NoticeBanner>
             )}
           </>
         )}
         {notice && (
-          <div
-            className={`notice ${notice.kind}`}
+          <NoticeBanner
+            tone={noticeTone(notice.kind)}
             role={notice.kind === 'error' ? 'alert' : 'status'}
           >
             {notice.text}
-          </div>
+          </NoticeBanner>
         )}
         {relay.error && (
-          <div className="notice error" role="alert">
+          <NoticeBanner tone="danger" role="alert">
             <span>{relay.error}</span>
             <button className="ghost mini" onClick={() => void relay.reload()}>
               {t('重试')}
             </button>
-          </div>
+          </NoticeBanner>
         )}
       </Panel>
       {configured && (
@@ -722,12 +723,12 @@ function TunnelAccess() {
         ]}
       />
       {mode === 'quick' && (
-        <div className="notice amber">
+        <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
           <span>
             {t('临时隧道只适合临时使用：不支持聊天、运行日志和 Desktop，地址每次启动都会变化。')}
           </span>
-        </div>
+        </NoticeBanner>
       )}
       {mode === 'named' ? (
         <div className="tunnel-form-grid">
@@ -877,23 +878,23 @@ function TunnelAccess() {
         </b>
       </section>
       {Boolean(data.error) && (
-        <div className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           <TriangleAlert size={18} />
           <span>{String(data.error)}</span>
-        </div>
+        </NoticeBanner>
       )}
       {!binaryFound && (
-        <div className="notice amber" role="alert">
+        <NoticeBanner tone="warning" role="alert">
           <TriangleAlert size={18} />
           <span>
             {t(
               '未检测到 cloudflared。容器镜像已内置；源码安装请使用 winget、brew 或 Cloudflare 官方软件源安装后重试。',
             )}
           </span>
-        </div>
+        </NoticeBanner>
       )}
       {(!setupReady || !tokenReady) && (
-        <div className="notice amber" role="alert">
+        <NoticeBanner tone="warning" role="alert">
           <TriangleAlert size={18} />
           <span>{t(headline)}</span>
           {!tokenReady && setupReady && (
@@ -901,7 +902,7 @@ function TunnelAccess() {
               {t('去配置令牌')}
             </a>
           )}
-        </div>
+        </NoticeBanner>
       )}
       {url ? (
         <div className="tunnel-live">
@@ -960,10 +961,10 @@ function TunnelAccess() {
                 </span>
               </div>
             ) : (
-              <div className="notice amber">
+              <NoticeBanner tone="warning" role="status">
                 <TriangleAlert size={16} />
                 <span>{t('已获取隧道地址，正在确认公网可达性…')}</span>
-              </div>
+              </NoticeBanner>
             )}
             {actions}
           </div>
@@ -1029,20 +1030,20 @@ function TunnelAccess() {
         )}
       </DisclosureRow>
       {notice && (
-        <div
-          className={`notice ${notice.kind}`}
+        <NoticeBanner
+          tone={noticeTone(notice.kind)}
           role={notice.kind === 'error' ? 'alert' : 'status'}
         >
           {notice.text}
-        </div>
+        </NoticeBanner>
       )}
       {tunnel.error && (
-        <div className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           <span>{tunnel.error}</span>
           <button className="ghost mini" onClick={() => void tunnel.reload()}>
             {t('重试')}
           </button>
-        </div>
+        </NoticeBanner>
       )}
     </Panel>
   )

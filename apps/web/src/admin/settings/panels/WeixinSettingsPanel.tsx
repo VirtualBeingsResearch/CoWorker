@@ -8,7 +8,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { Dialog, useConfirm } from '@coworker/ui/patterns'
+import { NoticeBanner, Dialog, useConfirm } from '@coworker/ui/patterns'
 import { useToast } from '@coworker/ui/primitives'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -355,9 +355,9 @@ export function WeixinSettingsPanel({
         </Dialog>
       )}
       {managementError && (
-        <div className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           {managementError}
-        </div>
+        </NoticeBanner>
       )}
       <section className="weixin-limits">
         <label>

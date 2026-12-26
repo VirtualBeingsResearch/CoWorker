@@ -5,7 +5,8 @@
  * manifest and applies from its next turn on.
  */
 import { Button, SegmentedTabPanel, SegmentedTabs, DisclosureRow } from '@coworker/ui/primitives'
-import { CopyButton } from '@coworker/ui/patterns'
+import { NoticeBanner, CopyButton } from '@coworker/ui/patterns'
+import { noticeTone } from './noticeTone'
 import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
 import { Eye, PencilLine, Plus, RotateCcw, Save, TriangleAlert } from 'lucide-react'
 import { LineNumberTextarea } from './LineNumberTextarea'
@@ -250,7 +251,7 @@ export function PromptTemplateEditor({
         </em>
       </div>
       {pendingRestart && (
-        <div className="notice amber">
+        <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
           <span>
             {t('当前运行仍使用旧模板；安全重启后，主 Agent、Bubble 和潜意识会统一使用新模板。')}
@@ -258,28 +259,28 @@ export function PromptTemplateEditor({
           <a className="ghost mini" href="?section=runtime&runtime_tab=maintenance">
             {t('前往安全重启')}
           </a>
-        </div>
+        </NoticeBanner>
       )}
       {note && !pendingRestart && (
-        <div className="notice">
+        <NoticeBanner tone="info" role="status">
           <span>{note}</span>
-        </div>
+        </NoticeBanner>
       )}
       {!usesBuiltInSections && draft.trim() && mandatory.length === 0 && (
-        <div className="notice amber">
+        <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
           <span>
             {t(
               '此模板没有引用任何内置分段，将完全替换 Identity、语言策略、Skill、Palace 和 Channel 指引。',
             )}
           </span>
-        </div>
+        </NoticeBanner>
       )}
-      {preview.issues.map((issue, idx) => (
-        <div className="notice amber" key={`${issue.code}-${idx}`}>
+      {preview.issues.map((issue) => (
+        <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
           <span>{formatIssue(issue)}</span>
-        </div>
+        </NoticeBanner>
       ))}
       <div className="system-prompt-presets">
         <span>{t('快捷预设')}</span>
@@ -478,12 +479,12 @@ export function PromptTemplateEditor({
         </span>
       </div>
       {message && (
-        <div
-          className={`notice ${message.kind}`}
+        <NoticeBanner
+          tone={noticeTone(message.kind)}
           role={message.kind === 'error' ? 'alert' : 'status'}
         >
           {message.text}
-        </div>
+        </NoticeBanner>
       )}
       <div className="panel-actions">
         <span className={'save-state ' + (dirty ? 'dirty' : '')}>

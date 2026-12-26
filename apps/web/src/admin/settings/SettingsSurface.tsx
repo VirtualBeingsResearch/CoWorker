@@ -6,9 +6,7 @@
  */
 import { useId, type ReactNode } from 'react'
 import { RotateCcw } from 'lucide-react'
-import {
-  Tag,
- Chip } from '@coworker/ui/primitives'
+import { Tag, Chip } from '@coworker/ui/primitives'
 
 import { t } from '../../i18n/admin'
 

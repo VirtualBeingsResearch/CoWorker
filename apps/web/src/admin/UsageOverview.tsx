@@ -146,11 +146,11 @@ export function AdminUsageOverview({
             </i>
             <span className="hub-usage-status">
               {executionIssues ? (
-                <Tag shape="pill" tone={"danger"} dot>
+                <Tag shape="pill" tone={'danger'} dot>
                   {t('{{count}} 项需检查', { count: formatCount(executionIssues) })}
                 </Tag>
               ) : (
-                <Tag shape="pill" tone={"success"} dot>
+                <Tag shape="pill" tone={'success'} dot>
                   {t('暂无异常')}
                 </Tag>
               )}

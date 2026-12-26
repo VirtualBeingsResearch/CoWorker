@@ -12,10 +12,9 @@ import {
 } from 'lucide-react'
 import type { Activity } from 'lucide-react'
 import { type Section, sectionHref, modelPricingHref } from './adminNavigation'
-import { MetricCard } from '@coworker/ui/patterns'
-import {
-  Tag,
- Button, type SelectEntry, Select } from '@coworker/ui/primitives'
+import { NoticeBanner, MetricCard } from '@coworker/ui/patterns'
+import { noticeTone } from './noticeTone'
+import { Tag, Button, type SelectEntry, Select } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
 import { t, tr } from '../i18n/admin'
 import { AdminUsageOverview } from './UsageOverview'
@@ -169,23 +168,23 @@ export function Overview({
     },
   ]
   const statePill = paused ? (
-    <Tag shape="pill" tone={"accent"} dot>
+    <Tag shape="pill" tone={'accent'} dot>
       {t('已暂停')}
     </Tag>
   ) : errorState ? (
-    <Tag shape="pill" tone={"danger"} dot>
+    <Tag shape="pill" tone={'danger'} dot>
       {t('异常退避')}
     </Tag>
   ) : resting ? (
-    <Tag shape="pill" tone={"warning"} dot>
+    <Tag shape="pill" tone={'warning'} dot>
       {tr('web.hub.idle')}
     </Tag>
   ) : running ? (
-    <Tag shape="pill" tone={"success"} dot>
+    <Tag shape="pill" tone={'success'} dot>
       {t('运行中')}
     </Tag>
   ) : (
-    <Tag shape="pill" tone={"neutral"} dot>
+    <Tag shape="pill" tone={'neutral'} dot>
       {t('等待信号')}
     </Tag>
   )
@@ -247,20 +246,22 @@ export function Overview({
         </div>
       </section>
       {paused && (
-        <div className="notice paused">
+        <NoticeBanner tone="warning" role="status">
           <Pause size={17} />
           <span>
             {t(
               '搭档已暂停：当前模型调用已中断，新消息会保留在收件队列，恢复运行后一起处理。暂停状态在重启后保持。',
             )}
           </span>
-        </div>
+        </NoticeBanner>
       )}
       {errorState && (
-        <div
-          className={`notice runtime-error-notice ${errorState.category === 'transient' ? 'amber' : 'error'}`}
+        <NoticeBanner
+          tone={noticeTone(errorState.category === 'transient' ? 'amber' : 'error')}
+          role="alert"
+          className="runtime-error-notice"
         >
-          <TriangleAlert size={17} />
+          <TriangleAlert size={17} aria-hidden="true" />
           <div className="runtime-error-body">
             <div className="runtime-error-head">
               <strong>{runtimeErrorCategoryLabel(String(errorState.category))}</strong>
@@ -303,7 +304,7 @@ export function Overview({
               </button>
             )}
           </div>
-        </div>
+        </NoticeBanner>
       )}
       {firstPassiveStart && (
         <section className="overview-first-cycle" role="note">
@@ -336,16 +337,16 @@ export function Overview({
         </section>
       )}
       {resumeError && (
-        <div className="notice error">
+        <NoticeBanner tone="danger" role="alert">
           <TriangleAlert size={17} />
           <span>{resumeError}</span>
-        </div>
+        </NoticeBanner>
       )}
       {data.pending_restart && (
-        <div className="notice amber">
+        <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={17} />
           <span>{t('有配置等待重启后生效。')}</span>
-        </div>
+        </NoticeBanner>
       )}
       <div className="hub-overview-grid">
         <AdminUsageOverview

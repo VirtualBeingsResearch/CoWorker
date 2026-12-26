@@ -2,7 +2,7 @@ import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { useCallback, useMemo, useState } from 'react'
 import { Check, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { Button, Input, SearchField, Select } from '@coworker/ui/primitives'
-import { DataList, MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns'
+import { NoticeBanner, DataList, MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { t, useAdminI18n } from '../i18n/admin'
 import { LineNumberTextarea } from './LineNumberTextarea'
@@ -474,9 +474,9 @@ export function PeopleView() {
             </header>
 
             {(error || card.error) && (
-              <div className="notice error" role="alert">
+              <NoticeBanner tone="danger" role="alert">
                 {error || card.error}
-              </div>
+              </NoticeBanner>
             )}
 
             {merging && others.length > 0 && (

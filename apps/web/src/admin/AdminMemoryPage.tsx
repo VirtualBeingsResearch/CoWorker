@@ -9,7 +9,8 @@ import {
   SearchField,
   Textarea,
 } from '@coworker/ui/primitives'
-import { useConfirm } from '@coworker/ui/patterns'
+import { NoticeBanner, useConfirm } from '@coworker/ui/patterns'
+import { noticeTone } from './noticeTone'
 import { Popover } from '@coworker/ui/primitives'
 import { useState, useEffect, useRef, type FormEvent, useMemo, useCallback } from 'react'
 import { replaceAdminHistory } from './adminHistory'
@@ -125,9 +126,9 @@ export function MemoryCenter({
   return (
     <>
       {subject.unavailable && (
-        <p className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           {t('web.hub.sprite_unavailable')}
-        </p>
+        </NoticeBanner>
       )}
       {!subject.unavailable &&
         (tab === 'short' ? (
@@ -674,9 +675,9 @@ function ShortTermMemoryView({
     <div className="hub-memory">
       {readOnly && (
         <div className="hub-memory-notice">
-          <div className="notice">
+          <NoticeBanner tone="info" role="status">
             <span>{t('该精灵已归档：以下为磁盘快照只读视图，唤醒后可继续编辑与维护。')}</span>
-          </div>
+          </NoticeBanner>
         </div>
       )}
       <section className="hub-memory-band" aria-label={t('上下文水位')}>
@@ -716,9 +717,12 @@ function ShortTermMemoryView({
                   <div className="memory-maintenance-popover">
                     <p>{t('压缩会调用模型；回溯在后台从持久日志重建时间脊柱。')}</p>
                     {(actionError || actionMessage) && (
-                      <div className={'notice ' + (actionError ? 'error' : 'success')}>
+                      <NoticeBanner
+                        tone={noticeTone(actionError ? 'error' : 'success')}
+                        role={actionError ? 'alert' : 'status'}
+                      >
                         {actionError || actionMessage}
-                      </div>
+                      </NoticeBanner>
                     )}
                     <div className="danger-list memory-maintenance">
                       <DangerAction
@@ -832,9 +836,12 @@ function ShortTermMemoryView({
           ) : (
             <div className="hub-pins">
               {(pinError || pinMessage) && (
-                <div className={'notice ' + (pinError ? 'error' : 'success')}>
+                <NoticeBanner
+                  tone={noticeTone(pinError ? 'error' : 'success')}
+                  role={pinError ? 'alert' : 'status'}
+                >
                   {pinError || pinMessage}
-                </div>
+                </NoticeBanner>
               )}
               {!readOnly && (
                 <form className="hub-pin-form" onSubmit={addPin}>
@@ -934,7 +941,7 @@ function ShortTermMemoryView({
           >
             <div className="hub-stream-title">
               <h2>{t('当前消息尾部')}</h2>
-              <Tag shape="pill" tone={"success"} dot>
+              <Tag shape="pill" tone={'success'} dot>
                 {t('实时同步')}
               </Tag>
             </div>
@@ -1121,10 +1128,10 @@ function Bubbles({
         </div>
       </div>
       {targetBubbleId && (
-        <div className="notice bubble-target-notice">
+        <NoticeBanner tone="info" role="status" className="bubble-target-notice">
           <Orbit size={15} />
           {t('已定位思考记录 {{id}}', { id: targetBubbleId })}
-        </div>
+        </NoticeBanner>
       )}
       <div className="bubble-list">
         {data.bubbles.length ? (
@@ -1156,7 +1163,11 @@ function Bubbles({
           />
         )}
       </div>
-      {moreError && <div className="notice error">{moreError}</div>}
+      {moreError && (
+        <NoticeBanner tone="danger" role="alert">
+          {moreError}
+        </NoticeBanner>
+      )}
       {data.has_more && (
         <button
           className="bubble-load-more ghost"
@@ -1530,9 +1541,9 @@ function BubbleRecord({
         </div>
       </div>
       {promotionNotice && (
-        <div className="notice success bubble-promote-notice" role="status">
+        <NoticeBanner tone="success" role="status" className="bubble-promote-notice">
           {promotionNotice}
-        </div>
+        </NoticeBanner>
       )}
       {promotionOpen && (
         <form
@@ -1583,9 +1594,9 @@ function BubbleRecord({
             />
           </label>
           {promotionError && (
-            <div className="notice error" role="alert">
+            <NoticeBanner tone="danger" role="alert">
               {promotionError}
-            </div>
+            </NoticeBanner>
           )}
           <div className="panel-actions">
             <Button
@@ -1605,7 +1616,9 @@ function BubbleRecord({
       {open && (
         <div className="bubble-history">
           {historyError ? (
-            <div className="notice error">{historyError}</div>
+            <NoticeBanner tone="danger" role="alert">
+              {historyError}
+            </NoticeBanner>
           ) : messages ? (
             <div className="hub-message-list bubble-history-messages">
               {messages.map((message, index) => (
@@ -1758,7 +1771,11 @@ function Memories({
           ))}
         </div>
       </div>
-      {error && <div className="notice error hub-recall-notice">{error}</div>}
+      {error && (
+        <NoticeBanner tone="danger" role="alert" className="hub-recall-notice">
+          {error}
+        </NoticeBanner>
+      )}
       {searched && (
         <div className="hub-recall-head">
           <div>

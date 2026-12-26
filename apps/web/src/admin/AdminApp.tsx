@@ -45,6 +45,7 @@ import { PeopleView } from './AdminPeoplePage'
 import { RelayAccess } from './AdminRelayPage'
 import { Runtime } from './AdminRuntimePage'
 import { Settings } from './AdminSettingsPage'
+import { NoticeBanner } from '@coworker/ui/patterns'
 
 export default function AdminApp() {
   const { language } = useAdminI18n()
@@ -227,9 +228,9 @@ export default function AdminApp() {
           )}
           {section === 'runtime' &&
             (isScopedMaintenance ? (
-              <p className="notice error" role="alert">
+              <NoticeBanner tone="danger" role="alert">
                 {tr('web.hub.maintenance_host_only')}
-              </p>
+              </NoticeBanner>
             ) : maintenanceView ? (
               <Maintenance confirmationName={confirmationName} />
             ) : (

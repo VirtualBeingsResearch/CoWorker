@@ -23,9 +23,7 @@ import { formatDateTime } from '../../lib/dateTime'
 import { t, useAdminI18n } from '../../i18n/admin'
 import { Empty, Loading, useLoad, useUrlTab } from '../primitives'
 import { DataTable, Drawer, useConfirm } from '@coworker/ui/patterns'
-import {
-  Tag,
- Button, Checkbox, Input, SegmentedControl, Select } from '@coworker/ui/primitives'
+import { Tag, Button, Checkbox, Input, SegmentedControl, Select } from '@coworker/ui/primitives'
 import { parsePairingPreview } from './pairingPreview'
 import { HubTabs, usePageChrome } from '../pageChrome'
 import {
@@ -430,7 +428,7 @@ function NetworkPeersView({
               <div className="im-node-identity">
                 <div className="im-node-id">
                   <code>{nodeId}</code>
-                  <Tag shape="pill" tone={"success"} dot>
+                  <Tag shape="pill" tone={'success'} dot>
                     {t('在线')}
                   </Tag>
                 </div>
@@ -438,7 +436,7 @@ function NetworkPeersView({
               </div>
               <div className="im-node-caps">
                 {capabilities.map((key) => (
-                  <Tag tone={"accent"} key={key}>
+                  <Tag tone={'accent'} key={key}>
                     {t(key === 'participant' ? 'Participant' : key === 'relay' ? 'Relay' : 'Host')}
                   </Tag>
                 ))}
@@ -512,21 +510,17 @@ function NetworkPeersView({
                         <div className="im-pairing-heading">
                           <b>{t('跨设备可达端点（可选）')}</b>
                           {endpointSource === 'tunnel' ? (
-                            <Tag shape="pill" tone={"success"} dot>
+                            <Tag shape="pill" tone={'success'} dot>
                               {t('自动 · Cloudflare Tunnel')}
                             </Tag>
                           ) : endpointSource === 'manual' ? (
-                            <Tag shape="pill" tone={"success"} dot>
+                            <Tag shape="pill" tone={'success'} dot>
                               {t('已配置公网 HTTPS')}
                             </Tag>
                           ) : net.relay_connected ? (
-                            <Tag tone={"accent"}>
-                              {t('自托管中继在线')}
-                            </Tag>
+                            <Tag tone={'accent'}>{t('自托管中继在线')}</Tag>
                           ) : (
-                            <Tag tone={"neutral"}>
-                              {t('仅本机回环')}
-                            </Tag>
+                            <Tag tone={'neutral'}>{t('仅本机回环')}</Tag>
                           )}
                         </div>
                         <small>
@@ -723,7 +717,7 @@ function NetworkPeersView({
                     <li className="im-pair-invite-item" key={inv.token_id}>
                       <div className="im-pair-request-meta">
                         <b>{inv.label || inv.token_id}</b>
-                        <Tag tone={"accent"}>
+                        <Tag tone={'accent'}>
                           {t(inv.mode === 'auto_accept' ? '免确认' : '需人工确认')}
                         </Tag>
                         <span>
@@ -763,9 +757,7 @@ function NetworkPeersView({
                   <div className="im-pair-request-body">
                     <div className="im-friend-id">
                       <b>{req.requester_name}</b>
-                      <Tag tone={"neutral"}>
-                        {t('对方自报')}
-                      </Tag>
+                      <Tag tone={'neutral'}>{t('对方自报')}</Tag>
                       <code>{req.requester_node_id}</code>
                     </div>
                     <div className="im-pair-request-meta">
@@ -940,7 +932,7 @@ function NetworkPeersView({
                 <div className="im-pair-request-meta">
                   <b>{bundlePreview.name}</b>
                   <code>{bundlePreview.nodeId}</code>
-                  <Tag tone={"accent"}>
+                  <Tag tone={'accent'}>
                     {t(bundlePreview.kind === 'invite' ? '一次性邀请码' : '静态配对包')}
                   </Tag>
                   <Tag tone={bundlePreview.scope === 'direct_https' ? 'accent' : 'neutral'}>
@@ -1018,38 +1010,38 @@ function NetworkPeersView({
                 cell: (peer) => {
                   if (!peer.enabled) {
                     return (
-                      <Tag shape="pill" tone={"neutral"} dot>
+                      <Tag shape="pill" tone={'neutral'} dot>
                         {t('已停用')}
                       </Tag>
                     )
                   }
                   if (peer.pairing_state === 'pending_outbound') {
                     return (
-                      <Tag shape="pill" tone={"accent"} dot>
+                      <Tag shape="pill" tone={'accent'} dot>
                         {t('等待对方确认')}
                       </Tag>
                     )
                   }
                   if (!peer.online) {
                     return (
-                      <Tag shape="pill" tone={"neutral"} dot>
+                      <Tag shape="pill" tone={'neutral'} dot>
                         {peer.reachability === 'outbound_only' ? t('反向流离线') : t('不可达')}
                       </Tag>
                     )
                   }
                   if (peer.reverse_connected) {
                     return (
-                      <Tag shape="pill" tone={"success"} dot>
+                      <Tag shape="pill" tone={'success'} dot>
                         {t('反向长连在线')}
                       </Tag>
                     )
                   }
                   return peer.via_node_id || peer.relay_url ? (
-                    <Tag shape="pill" tone={"accent"} dot>
+                    <Tag shape="pill" tone={'accent'} dot>
                       {t('中继可达')}
                     </Tag>
                   ) : (
-                    <Tag shape="pill" tone={"success"} dot>
+                    <Tag shape="pill" tone={'success'} dot>
                       {t('直连可达')}
                     </Tag>
                   )
@@ -1312,7 +1304,7 @@ function HostedRoomsView({
                     {
                       id: 'kind',
                       header: t('形态'),
-                      cell: (room) => <Tag >{roomKindLabel(room)}</Tag>,
+                      cell: (room) => <Tag>{roomKindLabel(room)}</Tag>,
                     },
                     {
                       id: 'members',
@@ -1350,19 +1342,19 @@ function HostedRoomsView({
                       header: t('托管状态'),
                       cell: (room) =>
                         !isLocalMember(room) ? (
-                          <Tag shape="pill" tone={"neutral"} dot>
+                          <Tag shape="pill" tone={'neutral'} dot>
                             {t('非成员')} · E2EE
                           </Tag>
                         ) : roomIsRetiring(room) ? (
-                          <Tag shape="pill" tone={"warning"} dot>
+                          <Tag shape="pill" tone={'warning'} dot>
                             {t('7 天卸任中')}
                           </Tag>
                         ) : room.archived === true ? (
-                          <Tag shape="pill" tone={"neutral"} dot>
+                          <Tag shape="pill" tone={'neutral'} dot>
                             {t('已归档')}
                           </Tag>
                         ) : (
-                          <Tag shape="pill" tone={"success"} dot>
+                          <Tag shape="pill" tone={'success'} dot>
                             {t('正常运行')}
                           </Tag>
                         ),
@@ -1560,7 +1552,7 @@ function RoomInspector({
                       {t('是')} · {t('支持只读审计')}
                     </span>
                   ) : (
-                    <Tag shape="pill" tone={"neutral"} dot>
+                    <Tag shape="pill" tone={'neutral'} dot>
                       {t('非成员')} · E2EE
                     </Tag>
                   )}

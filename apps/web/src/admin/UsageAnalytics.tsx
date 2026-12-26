@@ -9,9 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { DataTable, FilterBar } from '@coworker/ui/patterns'
-import {
-  Tag,
- Button } from '@coworker/ui/primitives'
+import { Tag, Button } from '@coworker/ui/primitives'
 import {
   ArrowUpRight,
   CalendarRange,
@@ -1289,11 +1287,7 @@ export function AdminUsageAnalytics({
             </button>
           )}
           {finite(windowStats.bubble_timeouts) > 0 && (
-            <button
-              type="button"
-              className="usage-alert-link"
-              onClick={() => onOpenLogs()}
-            >
+            <button type="button" className="usage-alert-link" onClick={() => onOpenLogs()}>
               <Tag shape="pill" tone="warning" dot>
                 {t('{{count}} 次自主超时', { count: formatCount(windowStats.bubble_timeouts) })}
               </Tag>

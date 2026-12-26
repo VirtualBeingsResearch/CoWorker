@@ -1,8 +1,6 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react'
 import { Drawer, useConfirm } from '@coworker/ui/patterns'
-import {
-  Tag,
- SecretInput } from '@coworker/ui/primitives'
+import { Tag, SecretInput } from '@coworker/ui/primitives'
 import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -146,9 +144,7 @@ export function TelegramSettingsPanel({
           </span>
         </div>
         <div className="row-actions">
-          <Tag tone={"accent"}>
-            {t('保存后立即重配')}
-          </Tag>
+          <Tag tone={'accent'}>{t('保存后立即重配')}</Tag>
           <button className="ghost" onClick={openCreate}>
             <Plus size={14} />
             {t('添加 Bot 实例')}

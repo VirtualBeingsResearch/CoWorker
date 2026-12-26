@@ -13,7 +13,7 @@ test('model orchestration reports switch, save, and catalog refresh outcomes', (
   assert.match(adminApp, /主线模型未变化/)
   assert.match(adminApp, /模型编排已保存并热更新/)
   assert.match(adminApp, /failedProviders\.length/)
-  assert.match(adminApp, /notice success/)
+  assert.match(adminApp, /<NoticeBanner tone="success" role="status">/)
 })
 
 test('all model orchestration model fields use provider catalog comboboxes', () => {
