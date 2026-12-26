@@ -290,7 +290,11 @@ export function applyGovernance(
       if (action === 'edit_message') {
         requireRoom(mine, 'forbidden')
         msg.content = text(p.content)
-        addEvent(room, { ...base, event_type: 'edit', edit_version: ++msg.edit_version }, now)
+        addEvent(
+          room,
+          { ...base, event_type: 'edit', edit_version: ++msg.edit_version, content: msg.content },
+          now,
+        )
       }
       if (action === 'recall_message') {
         requireRoom(mine || admin, 'forbidden')

@@ -320,4 +320,196 @@ describe('RoomService actor scoped room governance', () => {
     expect(retry.status).toBe('duplicate')
     expect(hostEvents.filter((event) => event.type === 'room.message')).toEqual([])
   })
+
+  it('broadcasts edit/recall room events to remote members and emits missed messages/events on sync', async () => {
+    const hostIdentity = await createImNodeIdentity({
+      capabilities: { participant: true, relay: true, host: true },
+      actors: ['main'],
+    })
+    const remoteIdentity = await createImNodeIdentity({
+      capabilities: { participant: true, relay: true, host: true },
+      actors: ['default'],
+    })
+    const identities = new Map([
+      [hostIdentity.node_id, hostIdentity],
+      [remoteIdentity.node_id, remoteIdentity],
+    ])
+    const nodes = new Map<string, RoomService>()
+    const remoteEvents: Array<{
+      type: string
+      room_id?: string
+      details?: Record<string, unknown>
+    }> = []
+    let dropLiveToRemote = false
+
+    const makeNode = async (
+      identity: typeof hostIdentity,
+      actors: string[],
+      record?: typeof remoteEvents,
+    ) => {
+      const service = new RoomService({
+        identity,
+        storage: new MemoryStorage(),
+        actors: () => actors,
+        events: {
+          publish: (event) => {
+            record?.push(event)
+          },
+        },
+        resolvePeer: async (id) => {
+          const peer = identities.get(id)
+          return peer ? validateImNodeIdentityPublic(peer) : undefined
+        },
+        sendEvent: async (targets, type, payload) => {
+          for (const target of targets) {
+            if (
+              dropLiveToRemote &&
+              target === remoteIdentity.node_id &&
+              (type === 'peer.room.message' || type === 'peer.room.event')
+            ) {
+              continue
+            }
+            await nodes
+              .get(target)
+              ?.receive({ type, from_node_id: identity.node_id, payload } as never)
+          }
+          return { event_id: 'event', status: 'accepted' }
+        },
+      })
+      await service.hydrate()
+      nodes.set(identity.node_id, service)
+      return service
+    }
+
+    const host = await makeNode(hostIdentity, ['main'])
+    const remote = await makeNode(remoteIdentity, ['default'], remoteEvents)
+    const room = await host.create({
+      room_id: 'sync-edit-recall',
+      kind: 'group',
+      name: 'Sync & Edit Room',
+      actor: 'main',
+    })
+    const invite = await host.issueInvite({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      actor: 'main',
+      target_node_id: remoteIdentity.node_id,
+      target_actor: 'default',
+    })
+    await remote.respondInvite(String(invite.invite_id), 'default', 'accept')
+
+    // 1. Live post, edit, and recall propagate content and emit room.event on remote.
+    const first = await host.post({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      speaker_actor: 'main',
+      speaker_name: 'Main',
+      content: 'initial text',
+      mentions: [],
+      attachments: [],
+    })
+    expect(first.status).toBe('accepted')
+    remoteEvents.length = 0
+
+    const edited = await host.action({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      actor: 'main',
+      action: 'edit_message',
+      params: { message_id: first.message_id, content: 'updated live text' },
+    })
+    expect(edited.status).toBe('accepted')
+    expect(remote.peek(room.room_id, hostIdentity.node_id, 'default')?.messages[0]?.content).toBe(
+      'updated live text',
+    )
+    expect(
+      remoteEvents.some(
+        (ev) =>
+          ev.type === 'room.event' &&
+          (ev.details?.['event'] as Record<string, unknown> | undefined)?.['event_type'] === 'edit',
+      ),
+    ).toBe(true)
+
+    remoteEvents.length = 0
+    const recalled = await host.action({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      actor: 'main',
+      action: 'recall_message',
+      params: { message_id: first.message_id },
+    })
+    expect(recalled.status).toBe('accepted')
+    expect(
+      remote.peek(room.room_id, hostIdentity.node_id, 'default')?.messages[0]?.recalled_at,
+    ).toBeTruthy()
+    expect(
+      remoteEvents.some(
+        (ev) =>
+          ev.type === 'room.event' &&
+          (ev.details?.['event'] as Record<string, unknown> | undefined)?.['event_type'] ===
+            'recall',
+      ),
+    ).toBe(true)
+
+    // 2. While remote misses live pushes, sync() delivers new messages and edits via events.
+    const second = await host.post({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      speaker_actor: 'main',
+      speaker_name: 'Main',
+      content: 'before offline edit',
+      mentions: [],
+      attachments: [],
+    })
+    expect(second.status).toBe('accepted')
+
+    dropLiveToRemote = true
+    remoteEvents.length = 0
+    const third = await host.post({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      speaker_actor: 'main',
+      speaker_name: 'Main',
+      content: 'missed while offline',
+      mentions: [`default@${remoteIdentity.node_id}`],
+      attachments: [],
+    })
+    expect(third.status).toBe('accepted')
+    await host.action({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      actor: 'main',
+      action: 'edit_message',
+      params: { message_id: second.message_id, content: 'edited while remote offline' },
+    })
+    expect(remoteEvents).toEqual([])
+
+    dropLiveToRemote = false
+    const synced = await remote.sync(room.room_id, hostIdentity.node_id, 'default')
+    expect(synced.status).toBe('accepted')
+    const remoteView = remote.peek(room.room_id, hostIdentity.node_id, 'default')!
+    expect(remoteView.messages.find((m) => m.message_id === second.message_id)?.content).toBe(
+      'edited while remote offline',
+    )
+    expect(remoteView.messages.find((m) => m.message_id === third.message_id)?.content).toBe(
+      'missed while offline',
+    )
+    expect(
+      remoteEvents.some(
+        (ev) =>
+          ev.type === 'room.message' &&
+          (ev.details?.['message'] as { message_id?: string } | undefined)?.message_id ===
+            third.message_id,
+      ),
+    ).toBe(true)
+    expect(
+      remoteEvents.some(
+        (ev) =>
+          ev.type === 'room.event' &&
+          (ev.details?.['event'] as Record<string, unknown> | undefined)?.['message_id'] ===
+            second.message_id &&
+          (ev.details?.['event'] as Record<string, unknown> | undefined)?.['event_type'] === 'edit',
+      ),
+    ).toBe(true)
+  })
 })

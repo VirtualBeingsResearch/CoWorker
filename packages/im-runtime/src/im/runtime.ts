@@ -1158,7 +1158,67 @@ class Runtime implements ImRuntime {
     if (envelope.type === 'peer.blob.chunk' || envelope.type === 'peer.blob.request')
       await this.attachments.receive(envelope.from_node_id, envelope.type, envelope.payload)
     await this.rooms.receive(envelope)
+    this.registerRoomAttachmentManifests(envelope)
     for (const listener of this.envelopeListeners) await listener(envelope)
+  }
+
+  private registerRoomAttachmentManifests(envelope: PeerEnvelope): void {
+    if (envelope.type === 'peer.room.post') {
+      const p = envelope.payload as { room_id?: string; attachments?: unknown[] }
+      if (!p.room_id || !Array.isArray(p.attachments)) return
+      for (const item of p.attachments) {
+        if (!isImAttachmentManifest(item)) continue
+        const verified = this.rooms.hostedAttachment(
+          p.room_id,
+          item.attachment_id,
+          envelope.from_node_id,
+        )
+        if (verified) this.attachments.registerManifest(verified)
+      }
+      return
+    }
+    if (envelope.type === 'peer.room.message') {
+      const p = envelope.payload as {
+        room_id?: string
+        host_node_id?: string
+        message?: { speaker_node_id?: string; attachments?: unknown[] }
+      }
+      const msg = p.message
+      if (!p.room_id || !p.host_node_id || !msg?.speaker_node_id || !Array.isArray(msg.attachments))
+        return
+      for (const item of msg.attachments) {
+        if (
+          isImAttachmentManifest(item) &&
+          item.room_id === p.room_id &&
+          item.target_node_id === p.host_node_id &&
+          item.source_node_id === msg.speaker_node_id
+        ) {
+          this.attachments.registerManifest(item)
+        }
+      }
+      return
+    }
+    if (envelope.type === 'peer.room.sync_response') {
+      const p = envelope.payload as {
+        room_id?: string
+        host_node_id?: string
+        messages?: Array<{ speaker_node_id?: string; attachments?: unknown[] }>
+      }
+      if (!p.room_id || !p.host_node_id || !Array.isArray(p.messages)) return
+      for (const msg of p.messages) {
+        if (!msg?.speaker_node_id || !Array.isArray(msg.attachments)) continue
+        for (const item of msg.attachments) {
+          if (
+            isImAttachmentManifest(item) &&
+            item.room_id === p.room_id &&
+            item.target_node_id === p.host_node_id &&
+            item.source_node_id === msg.speaker_node_id
+          ) {
+            this.attachments.registerManifest(item)
+          }
+        }
+      }
+    }
   }
   async receive(
     rawBody: Uint8Array,
@@ -1268,12 +1328,27 @@ class Runtime implements ImRuntime {
     // A store the host brought is the host's to close.
     if (this.ownsStorage) this.storage.close?.()
   }
+  private readonly roomSyncCursors = new Map<string, string | undefined>()
+  private roomSyncActorIndex = 0
+  private async syncNextRemoteRoom() {
+    if (this.closed) return
+    const actors = this.actors()
+    if (actors.length === 0) return
+    const actor = actors[this.roomSyncActorIndex % actors.length]!
+    this.roomSyncActorIndex = (this.roomSyncActorIndex + 1) % actors.length
+    const nextCursor = await this.rooms.syncNextRemote(actor, this.roomSyncCursors.get(actor))
+    this.roomSyncCursors.set(actor, nextCursor)
+  }
   async start() {
     await this.peers.list()
     await this.rooms.hydrate()
     this.timer = setInterval(() => {
       if (this.closed || this.maintenance) return
-      this.maintenance = Promise.allSettled([this.flush(), this.rooms.retryPendingJoins()])
+      this.maintenance = Promise.allSettled([
+        this.flush(),
+        this.rooms.retryPendingJoins(),
+        this.syncNextRemoteRoom(),
+      ])
         .then(() => undefined)
         .finally(() => {
           this.maintenance = undefined

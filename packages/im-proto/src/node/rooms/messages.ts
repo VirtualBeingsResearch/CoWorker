@@ -3,6 +3,7 @@
 import type {
   PeerEnvelope,
   PeerRoomActionPayload,
+  PeerRoomEventPayload,
   PeerRoomInviteResponsePayload,
   PeerRoomMessagePayload,
   PeerRoomPostPayload,
@@ -251,6 +252,103 @@ export class RoomService extends RoomServiceUnbind {
         } as unknown as PeerRoomMessagePayload),
       )
     }
+  }
+
+  protected async broadcastRoomEvent(room: RoomRecord, event: PeerRoomEventPayload) {
+    for (const recipient of this.activeMembers(room)) {
+      const current = this.hosted.get(room.room_id)
+      const member =
+        current &&
+        !current.deleted &&
+        this.activeMembers(current).find((entry) => entry.member_id === recipient.member_id)
+      if (
+        !member ||
+        member.node_id === this.node ||
+        (event.seq !== undefined && event.seq < member.history_visible_from_seq)
+      )
+        continue
+      const node = member.node_id
+      await this.fanOut(() =>
+        this.deliver([node], 'peer.room.event', {
+          ...event,
+          actor: member.actor,
+        }),
+      )
+    }
+  }
+
+  protected async emitLocalRoomEvent(room: RoomRecord, event: PeerRoomEventPayload) {
+    const localRecipients = this.activeMembers(room).filter(
+      (member) =>
+        member.node_id === this.node &&
+        this.actors.includes(member.actor) &&
+        (event.seq === undefined || event.seq >= member.history_visible_from_seq),
+    )
+    if (localRecipients.length > 0) {
+      for (const member of localRecipients) {
+        await this.fanOut(() =>
+          this.emit('room.event', room.room_id, {
+            actor: member.actor,
+            host_node_id: this.node,
+            event,
+            room: room.name,
+          }),
+        )
+      }
+    } else {
+      await this.fanOut(() =>
+        this.emit('room.event', room.room_id, {
+          host_node_id: this.node,
+          event,
+          room: room.name,
+        }),
+      )
+    }
+  }
+
+  protected applyRoomEventToView(v: RoomView, p: RoomData, strictStaleEdit = false): boolean {
+    const msg = v.messages.find((m) => m.message_id === p.message_id)
+    if (!msg) return false
+    if (p.event_type === 'edit') {
+      const nextVersion = Number(p.edit_version)
+      if (strictStaleEdit) requireRoom(nextVersion > msg.edit_version, 'stale_event')
+      else if (msg.recalled_at || nextVersion <= msg.edit_version) return false
+      if (typeof p.content === 'string') {
+        msg.content = p.content
+      } else {
+        const host = this.hosted.get(v.room_id)
+        const source = host?.messages.find((m) => m.message_id === p.message_id)
+        if (source) msg.content = source.content
+      }
+      msg.edit_version = nextVersion
+      return true
+    }
+    if (p.event_type === 'recall') {
+      if (msg.recalled_at) return false
+      msg.content = ''
+      msg.attachments = []
+      delete msg.extra
+      msg.mentions = []
+      msg.mention_all = false
+      msg.reactions = []
+      msg.recalled_at = String(p.recalled_at)
+      msg.recalled_by = String(p.recalled_by)
+      return true
+    }
+    if (p.event_type === 'reaction') {
+      const emoji = String(p.emoji),
+        member_id = String(p.member_id),
+        index = msg.reactions.findIndex((r) => r.emoji === emoji && r.member_id === member_id)
+      if (p.reaction === 'add' && index < 0) {
+        msg.reactions.push({ emoji, member_id })
+        return true
+      }
+      if (p.reaction === 'remove' && index >= 0) {
+        msg.reactions.splice(index, 1)
+        return true
+      }
+    }
+    return false
   }
 
   override async receive(envelope: PeerEnvelope): Promise<boolean> {
@@ -524,7 +622,16 @@ export class RoomService extends RoomServiceUnbind {
               r.kind === 'space' && SPACE_TAG_POLICY_ACTIONS.has(req.action)
                 ? this.hosted.get(r.room_id)
                 : undefined
+            const eventsBefore = r.events.length
             const result = applyGovernance(r, m, req.action, params, now)
+            const messageEvents = r.events
+              .slice(eventsBefore)
+              .filter(
+                (entry) =>
+                  entry.event_type === 'edit' ||
+                  entry.event_type === 'recall' ||
+                  entry.event_type === 'reaction',
+              )
             const revocations = beforePolicy && tagPolicyRemovals(beforePolicy, r)
             if (revocations) {
               const children = Object.fromEntries(
@@ -556,13 +663,19 @@ export class RoomService extends RoomServiceUnbind {
             const children =
               r.kind === 'space' ? await this.reconcileChildren(r, attachedId, revocations) : []
             if (attached) children.push(attached)
-            return { ok: true, result, room: r, previous, children }
+            return { ok: true, result, room: r, previous, children, messageEvents }
           })
           if (outcome?.room?.kind === 'space') await this.fanOut(() => this.refreshSpacePolicies())
           if (outcome?.room)
             await this.fanOut(() => this.snapshots(outcome.room!, outcome.previous!))
           for (const { room, previous, removals } of outcome.children ?? [])
             await this.fanOut(() => this.snapshots(room, previous, removals))
+          if (outcome?.room && outcome.messageEvents?.length) {
+            for (const roomEvent of outcome.messageEvents) {
+              await this.fanOut(() => this.broadcastRoomEvent(outcome.room!, roomEvent))
+              await this.emitLocalRoomEvent(outcome.room!, roomEvent)
+            }
+          }
           if (outcome?.inviteDelivery) {
             await this.fanOut(() =>
               this.deliver([outcome.inviteDelivery!.target_node_id], 'peer.room.invite_delivery', {
@@ -688,35 +801,21 @@ export class RoomService extends RoomServiceUnbind {
           }
           if (!v) return false
           if (Number(p.event_seq) <= v.sync_after_event_seq) return true
+          let applied = false
           if (p.event_type === 'edit' || p.event_type === 'recall' || p.event_type === 'reaction') {
-            const msg = v.messages.find((m) => m.message_id === p.message_id)
-            if (!msg) return false
-            if (p.event_type === 'edit') {
-              requireRoom(Number(p.edit_version) > msg.edit_version, 'stale_event')
-              const host = this.hosted.get(id)
-              const source = host?.messages.find((m) => m.message_id === p.message_id)
-              if (source) msg.content = source.content
-              msg.edit_version = Number(p.edit_version)
-            } else if (p.event_type === 'recall') {
-              msg.content = ''
-              msg.attachments = []
-              delete msg.extra
-              msg.mentions = []
-              msg.reactions = []
-              msg.recalled_at = String(p.recalled_at)
-              msg.recalled_by = String(p.recalled_by)
-            } else {
-              const emoji = String(p.emoji),
-                member_id = String(p.member_id),
-                index = msg.reactions.findIndex(
-                  (r) => r.emoji === emoji && r.member_id === member_id,
-                )
-              if (p.reaction === 'add' && index < 0) msg.reactions.push({ emoji, member_id })
-              if (p.reaction === 'remove' && index >= 0) msg.reactions.splice(index, 1)
-            }
+            if (!v.messages.some((m) => m.message_id === p.message_id)) return false
+            applied = this.applyRoomEventToView(v, p, p.event_type === 'edit')
           }
           v.sync_after_event_seq = Number(p.event_seq)
           await this.saveView(v)
+          if (applied) {
+            await this.emit('room.event', v.room_id, {
+              actor,
+              host_node_id: v.host_node_id,
+              event: p,
+              room: v.name,
+            })
+          }
           return true
         }
         case 'peer.room.invite_delivery': {
@@ -918,13 +1017,50 @@ export class RoomService extends RoomServiceUnbind {
           if (snapshot) await this.acceptView(from, actor, snapshot)
           const v = this.peek(String(p.room_id), from, actor)
           if (!v) return false
+          const newlyAdded: RoomMessage[] = []
           for (const raw of p.messages as RoomData[]) {
             const m = raw as unknown as RoomMessage
-            if (messageValid(m) && m.seq >= v.history_visible_from_seq) mergeMessage(v, m)
+            if (messageValid(m) && m.seq >= v.history_visible_from_seq) {
+              if (mergeMessage(v, m)) newlyAdded.push(m)
+            }
+          }
+          const appliedEvents: RoomData[] = []
+          const rawEvents = Array.isArray(p.events) ? (p.events as RoomData[]) : []
+          for (const ev of rawEvents) {
+            if (Number(ev.event_seq) <= v.sync_after_event_seq) continue
+            if (
+              ev.event_type === 'edit' ||
+              ev.event_type === 'recall' ||
+              ev.event_type === 'reaction'
+            ) {
+              if (this.applyRoomEventToView(v, ev, false)) appliedEvents.push(ev)
+            }
           }
           v.latest_event_seq = Math.max(v.latest_event_seq, Number(p.latest_event_seq) || 0)
           v.sync_after_event_seq = Math.max(v.sync_after_event_seq, Number(p.latest_event_seq) || 0)
           await this.saveView(v)
+          for (const message of newlyAdded) {
+            await this.fanOut(() =>
+              this.emit('room.message', v.room_id, {
+                actor,
+                host_node_id: v.host_node_id,
+                message,
+                room: v.name,
+                synced: true,
+              }),
+            )
+          }
+          for (const ev of appliedEvents) {
+            await this.fanOut(() =>
+              this.emit('room.event', v.room_id, {
+                actor,
+                host_node_id: v.host_node_id,
+                event: ev,
+                room: v.name,
+                synced: true,
+              }),
+            )
+          }
           await this.finish(op, {
             status: 'accepted',
             sync_id: id,

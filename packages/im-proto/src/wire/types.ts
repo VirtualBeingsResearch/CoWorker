@@ -316,6 +316,7 @@ export interface PeerRoomEventPayload extends Record<string, unknown> {
   message_id?: string
   seq?: number
   edit_version?: number
+  content?: string
   recalled_at?: string
   recalled_by?: string
   reaction?: 'add' | 'remove'
