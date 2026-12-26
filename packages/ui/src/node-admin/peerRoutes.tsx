@@ -123,7 +123,7 @@ export function PeerRoutes({
     <details className={adminClass('admin-surface cwim-card cwim-backup')}>
       <summary>{t('route.title')}</summary>
       <p className={adminClass('cwim-muted')}>{t('route.help')}</p>
-      {peers.length < 2 && <p className={adminClass('cwim-muted')}>{t('route.needPeers')}</p>}
+      {activePeers.length < 2 && <p className={adminClass('cwim-muted')}>{t('route.needPeers')}</p>}
       <ul className={adminClass('cwim-files')}>
         {routes.map((route) => (
           <li key={JSON.stringify([route.originNodeId, route.targetNodeId])}>
@@ -142,7 +142,10 @@ export function PeerRoutes({
           </li>
         ))}
       </ul>
-      {destinations.length > 0 && hops.length > 0 && (
+      {/* Gate on stable peer counts, never on the transient selection: with a local
+          origin the next hop must differ from the target, so picking a target when
+          only one peer is paired would otherwise unmount the whole form mid-edit. */}
+      {destinations.length > 0 && activePeers.length > 1 && (
         <form className={adminClass('cwim-compose')} onSubmit={submit}>
           <div className={adminClass('cwim-grid')}>
             <SettingsRow className={adminClass('cwim-field')} label={t('route.origin')}>
