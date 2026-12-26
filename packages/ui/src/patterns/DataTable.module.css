@@ -33,3 +33,33 @@
 :where(.table tbody tr:last-child > *) {
   border-block-end: 0;
 }
+
+:where(.table tbody tr[data-cw-selected]) {
+  background: var(--cw-alias-selected);
+}
+
+:where(.table tbody tr[data-cw-selected] > *) {
+  border-block-end-color: color-mix(in srgb, var(--cw-alias-accent) 30%, var(--cw-alias-border));
+}
+
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sort svg {
+  transform: rotate(-90deg);
+}
+
+.sort:focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 2px;
+}

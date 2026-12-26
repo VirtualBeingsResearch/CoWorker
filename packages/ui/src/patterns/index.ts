@@ -16,6 +16,8 @@ export {
 export { Dialog, type DialogProps, type DialogSize } from './Dialog.js'
 export { CopyButton, type CopyButtonProps } from './CopyButton.js'
 export { TagInput, type TagInputProps } from './TagInput.js'
+export { SectionCard, type SectionCardProps } from './SectionCard.js'
+export { Pagination, type PaginationProps } from './Pagination.js'
 export { Drawer, type DrawerProps, type DrawerSide, type DrawerSize } from './Drawer.js'
 export { ConfirmAction } from './ConfirmAction.js'
 export {

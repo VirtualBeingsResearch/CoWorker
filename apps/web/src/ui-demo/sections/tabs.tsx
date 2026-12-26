@@ -1,5 +1,11 @@
 import { useState } from 'react'
-import { SegmentedControl, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitives'
+import {
+  SegmentedControl,
+  SegmentedTabPanel,
+  SegmentedTabs,
+  TabPanel,
+  Tabs,
+} from '@coworker/ui/primitives'
 import { useText } from '../text'
 import { Demo, Row } from '../ui'
 
@@ -8,6 +14,7 @@ export function TabsSection() {
   const [mode, setMode] = useState<'overview' | 'detail'>('overview')
   const [pill, setPill] = useState<'write' | 'preview'>('write')
   const [frequency, setFrequency] = useState<'auto' | 'daily' | 'hourly'>('auto')
+  const [underline, setUnderline] = useState<'logs' | 'usage'>('logs')
   return (
     <>
       <Demo
@@ -92,6 +99,31 @@ export function TabsSection() {
             { value: 'preview', label: text('预览', 'Preview') },
           ]}
         />
+      </Demo>
+      <Demo
+        title={['Tabs / TabPanel', 'Tabs / TabPanel']}
+        caption={[
+          '下划线标签页与 SegmentedTabs 共享同一套键盘交互；TabPanel 保持面板 ID 稳定。',
+          'Underline tabs share the SegmentedTabs keyboard model; TabPanel keeps stable panel ids.',
+        ]}
+        flow="col"
+      >
+        <Tabs
+          tabsId="demo-underline-tabs"
+          label={text('用量视图')}
+          value={underline}
+          onChange={setUnderline}
+          options={[
+            { value: 'logs', label: text('调用日志', 'Call logs'), count: 12 },
+            { value: 'usage', label: text('用量统计', 'Usage'), disabled: false },
+          ]}
+        />
+        <TabPanel tabsId="demo-underline-tabs" value="logs" active={underline === 'logs'}>
+          <p className="demo-caption">{text('调用日志内容', 'Call log content')}</p>
+        </TabPanel>
+        <TabPanel tabsId="demo-underline-tabs" value="usage" active={underline === 'usage'}>
+          <p className="demo-caption">{text('用量统计内容', 'Usage content')}</p>
+        </TabPanel>
       </Demo>
     </>
   )

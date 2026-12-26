@@ -10,6 +10,7 @@ import {
   StickyActionBar,
 } from '@coworker/ui/patterns'
 import { Button, Input, Select, Switch, useToast } from '@coworker/ui/primitives'
+import { SectionCard } from '@coworker/ui/patterns'
 import { useText } from '../text'
 import { Demo } from '../ui'
 
@@ -138,6 +139,24 @@ export function SettingsSectionDemo() {
           </p>
         </ConfirmDialog>
       )}
+      <Demo
+        title={['SectionCard', 'SectionCard']}
+        caption={[
+          '设置卡片统一结构：标题 + 徽标 + 操作槽 + 正文 + 可选页脚。',
+          'The unified settings card: heading with badge and action slot, body and optional footer.',
+        ]}
+        flow="col"
+      >
+        <SectionCard
+          title={text('默认模型', 'Default model')}
+          description={text('调用未指定模型时使用。', 'Used when a call names no model.')}
+          badge={{ label: text('热更新生效', 'Hot reload'), tone: 'success' }}
+          action={<Button size="sm">{text('检查连接', 'Test connection')}</Button>}
+          footer={<span>{text('更改在下一次调用生效。', 'Changes apply on the next call.')}</span>}
+        >
+          <Input defaultValue={text('示例模型', 'example-model')} />
+        </SectionCard>
+      </Demo>
     </Demo>
   )
 }

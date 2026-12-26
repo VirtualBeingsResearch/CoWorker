@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
-import { DataTable, TimelineFeed, type DataTableColumn } from '@coworker/ui/patterns'
-import { Button } from '@coworker/ui/primitives'
+import { DataTable, Pagination, TimelineFeed, type DataTableColumn } from '@coworker/ui/patterns'
+import { Button, ProgressBar } from '@coworker/ui/primitives'
 import { useText } from '../text'
 import { Demo } from '../ui'
 
@@ -9,6 +9,9 @@ type ModelRow = { id: string; model: string; calls: number; tokens: string; cach
 export function TablesSection() {
   const text = useText()
   const tableTitle = useId()
+  const [page, setPage] = useState(2)
+  const [more, setMore] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [entries, setEntries] = useState([
     {
       id: 'e1',
@@ -121,6 +124,67 @@ export function TablesSection() {
         <Button size="sm" onClick={appendEntry}>
           {text('追加条目', 'Append entry')}
         </Button>
+      </Demo>
+      <Demo
+        title={['ProgressBar', 'ProgressBar']}
+        caption={[
+          '带语义色调的确定性进度条；aria-valuetext 承载人类可读的比例描述。',
+          'A determinate meter with semantic tones; aria-valuetext carries the readable ratio.',
+        ]}
+        flow="col"
+      >
+        <ProgressBar
+          label={text('上下文水位', 'Context水位')}
+          value={62}
+          valueText={text('62% 已使用', '62% used')}
+        />
+        <ProgressBar
+          label={text('配额', 'Quota')}
+          value={9}
+          max={10}
+          tone="warning"
+          size="sm"
+          valueText={text('9/10', '9/10')}
+        />
+        <ProgressBar
+          label={text('配额告急', 'Critical quota')}
+          value={98}
+          tone="danger"
+          size="sm"
+          valueText={text('98%', '98%')}
+        />
+      </Demo>
+      <Demo
+        title={['Pagination', 'Pagination']}
+        caption={[
+          '分页与加载更多两种模式；汇总文案放在 role=status 中播报。',
+          'Both paged and load-more modes; the summary lives in a polite status region.',
+        ]}
+        flow="col"
+      >
+        <Pagination
+          page={page}
+          totalPages={5}
+          onPageChange={setPage}
+          prevLabel={text('上一页', 'Previous')}
+          nextLabel={text('下一页', 'Next')}
+          summary={text(`第 ${page} / 5 页`, `Page ${page} of 5`)}
+        />
+        <Pagination
+          mode="loadMore"
+          hasMore={more}
+          loading={loadingMore}
+          onLoadMore={() => {
+            setLoadingMore(true)
+            window.setTimeout(() => {
+              setLoadingMore(false)
+              setMore(false)
+            }, 600)
+          }}
+          loadMoreLabel={text('加载更多', 'Load more')}
+          loadingLabel={text('正在加载…', 'Loading…')}
+          summary={text('已显示 20 条', 'Showing 20 of 42')}
+        />
       </Demo>
     </>
   )
