@@ -1190,6 +1190,92 @@ describe('AttentionRouter', () => {
     expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(0)
   })
 
+  it('deduplicates read_unread call syntax when short-term memory already shows it, and restores it after reset', async () => {
+    const { shortTerm, scorer, inbox, router, message } = setup({ trayIdleWakeCooldownMs: 0 })
+    scorer.setChannelDefault('wecom:group:1', 'badge')
+    scorer.setChannelDefault('wecom:group:2', 'badge')
+    scorer.setChannelDefault('wecom:group:3', 'mention_or_badge')
+
+    // 1. Multi-channel tray without prior read_unread syntax shows channel_key inline and ONLY ONE footer hint.
+    await router.routeInbound('main', message({ channel_key: 'wecom:group:1', content: 'u1' }))
+    await router.routeInbound(
+      'main',
+      message({ channel_key: 'wecom:group:2', channel_label: 'Design', content: 'u2' }),
+    )
+    expect(withLocale('zh-CN', () => router.notifySleepEnter('main', 'idle'))).toBe(true)
+    const firstTray = inbox.getPending()[0]!.content
+    expect(firstTray).toContain('Project group (wecom:group:1)')
+    expect(firstTray).toContain('Design (wecom:group:2)')
+    expect(firstTray.match(/attention:control/g)).toHaveLength(1)
+
+    // Record the delivered tray into shortTerm (as AgentLoop does).
+    shortTerm.append({ role: 'user', content: firstTray, source: 'attention_tray' })
+    router.notifySleepExit('main', 'idle', 'woken')
+
+    // 2. Subsequent tray diff omits the redundant communicate(...) call syntax.
+    await router.routeInbound('main', message({ channel_key: 'wecom:group:1', content: 'u3' }))
+    expect(withLocale('zh-CN', () => router.notifySleepEnter('main', 'idle'))).toBe(true)
+    const secondTray = inbox.getPending()[0]!.content
+    expect(secondTray).toContain('Project group (wecom:group:1)')
+    expect(secondTray).not.toContain('attention:control')
+
+    // 3. Overflow @mention while tray syntax is in shortTerm uses the short notice in both locales.
+    router.notifySleepExit('main', 'idle', 'woken')
+    for (let i = 1; i <= 11; i += 1) {
+      await router.routeInbound(
+        'main',
+        message({ channel_key: 'wecom:group:3', channel_label: 'Ops', content: `log ${i}` }),
+      )
+    }
+    await withLocale('zh-CN', () =>
+      router.routeInbound(
+        'main',
+        message({
+          channel_key: 'wecom:group:3',
+          channel_label: 'Ops',
+          content: '@main look',
+          mentions: ['main'],
+        }),
+        { is_mention: true },
+      ),
+    )
+    const shortZh = inbox.getPending()[0]!.content
+    expect(shortZh).toBe('Ops 中有人 @ 了你（共 12 条未读），请用 read_unread 读取。')
+
+    await withLocale('en', () =>
+      router.routeInbound(
+        'main',
+        message({
+          channel_key: 'wecom:group:3',
+          channel_label: 'Ops',
+          content: '@main look again',
+          mentions: ['main'],
+        }),
+        { is_mention: true },
+      ),
+    )
+    const shortEn = inbox.getPending()[0]!.content
+    expect(shortEn).toBe('Someone mentioned you in Ops (13 unread). Use read_unread to view.')
+
+    // 4. After shortTerm resets (compression/clear), the full syntax is automatically restored.
+    shortTerm.clear()
+    await withLocale('zh-CN', () =>
+      router.routeInbound(
+        'main',
+        message({
+          channel_key: 'wecom:group:3',
+          channel_label: 'Ops',
+          content: '@main after reset',
+          mentions: ['main'],
+        }),
+        { is_mention: true },
+      ),
+    )
+    const restoredZh = inbox.getPending()[0]!.content
+    expect(restoredZh).toContain('communicate(participant_id="attention:control"')
+    expect(restoredZh).toContain('"channel_key":"wecom:group:3"')
+  })
+
   it('does not advance the read cursor over earlier unread badge messages when flushing a digest', async () => {
     const { mailbox, scorer, inbox, router, message } = setup({
       digestBatchSize: 2,

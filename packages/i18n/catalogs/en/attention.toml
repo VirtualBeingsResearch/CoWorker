@@ -15,18 +15,22 @@ channel_line = "- {{channel}}: {{unread}} unread; latest from {{speakers}}{{ment
 channel_added = "- {{channel}}: {{added}} new unread; latest from {{speakers}}{{mention}}"
 channel_updated = "- {{channel}}: +{{added}} new unread ({{unread}} total); latest from {{speakers}}{{mention}}"
 mention_suffix = " (@you included)"
-read_hint = "  Read: communicate(participant_id=\"{{participant}}\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})"
+read_hint = "Read: communicate(participant_id=\"{{participant}}\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})"
 unknown_speaker = "unknown speaker"
 
 [attention.digest]
 header = "[Digest] {{channel}}: {{count}} new message(s)"
 line = "- {{speaker}}: {{content}}"
 footer = "Read the full messages with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})."
+footer_short = "Use read_unread for full messages ({{channel_key}})."
 
 [attention.immediate]
 mention_unread_notice = "Someone mentioned you in {{channel}} ({{count}} unread). Read with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})."
+mention_unread_notice_short = "Someone mentioned you in {{channel}} ({{count}} unread). Use read_unread to view."
 unread_notice = "{{channel}} has {{count}} unread message(s). Read with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})."
+unread_notice_short = "{{channel}} has {{count}} unread message(s). Use read_unread to view."
 backlog_notice = "{{count}} earlier unread message(s) remain in this channel. Read with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})."
+backlog_notice_short = "{{count}} earlier unread message(s) remain in this channel. Use read_unread to view."
 
 [attention.feedback]
 notice_header = "[Attention follow-up] {{count}} recent delivery decision(s) are ready for a quick verdict."

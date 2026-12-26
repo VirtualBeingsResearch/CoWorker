@@ -207,6 +207,25 @@ export function formatSavedAttachmentLines(attachments: readonly IncomingAttachm
   )
 }
 
+function messageContainsText(content: unknown, needle: string): boolean {
+  if (typeof content === 'string') return content.includes(needle)
+  if (!Array.isArray(content)) return false
+  return content.some(
+    (block) =>
+      block &&
+      typeof block === 'object' &&
+      typeof (block as { text?: unknown }).text === 'string' &&
+      (block as { text: string }).text.includes(needle),
+  )
+}
+
+function formatTrayChannel(summary: UnreadChannelSummary): string {
+  const label = summary.channel_label.trim()
+  return label && label !== summary.channel_key
+    ? `${label} (${summary.channel_key})`
+    : summary.channel_key
+}
+
 function isStoredMessage(value: MailboxMessageInput | MailboxMessage): value is MailboxMessage {
   const record = value as unknown as Record<string, unknown>
   return typeof record['seq'] === 'number' && typeof record['message_id'] === 'string'
@@ -711,7 +730,7 @@ export class AttentionRouter {
     return { channels, invites: diffInvites, notices }
   }
 
-  private renderTrayDiff(diff: TrayDiff): string {
+  private renderTrayDiff(diff: TrayDiff, options: { includeReadHint: boolean }): string {
     const lines: string[] = [tr('attention.tray.update_header')]
     if (diff.invites.length > 0) {
       lines.push(tr('im.tray_invites'))
@@ -725,7 +744,7 @@ export class AttentionRouter {
       const { summary, added, isNew } = item
       const speakers = summary.latest_speakers.join(', ') || tr('attention.tray.unknown_speaker')
       const mention = summary.mention_count > 0 ? tr('attention.tray.mention_suffix') : ''
-      const channel = summary.channel_label || summary.channel_key
+      const channel = formatTrayChannel(summary)
       if (isNew) {
         lines.push(
           tr('attention.tray.channel_added', {
@@ -755,10 +774,13 @@ export class AttentionRouter {
           }),
         )
       }
+    }
+    if (diff.channels.length > 0 && options.includeReadHint) {
       lines.push(
         tr('attention.tray.read_hint', {
           participant: 'attention:control',
-          channel_key: summary.channel_key,
+          channel_key:
+            diff.channels.length === 1 ? diff.channels[0]!.summary.channel_key : '<channel_key>',
         }),
       )
     }
@@ -769,6 +791,7 @@ export class AttentionRouter {
     summaries: readonly UnreadChannelSummary[],
     invites: readonly TrayInviteItem[],
     notices: readonly TrayNoticeItem[],
+    options: { includeReadHint: boolean },
   ): string {
     const lines: string[] = []
     if (summaries.length > 0) {
@@ -787,16 +810,18 @@ export class AttentionRouter {
       const mention = summary.mention_count > 0 ? tr('attention.tray.mention_suffix') : ''
       lines.push(
         tr('attention.tray.channel_line', {
-          channel: summary.channel_label || summary.channel_key,
+          channel: formatTrayChannel(summary),
           unread: summary.unread_count,
           speakers,
           mention,
         }),
       )
+    }
+    if (summaries.length > 0 && options.includeReadHint) {
       lines.push(
         tr('attention.tray.read_hint', {
           participant: 'attention:control',
-          channel_key: summary.channel_key,
+          channel_key: summaries.length === 1 ? summaries[0]!.channel_key : '<channel_key>',
         }),
       )
     }
@@ -853,6 +878,10 @@ export class AttentionRouter {
     return target.shortTerm.all().some((msg) => msg.source === ATTENTION_TRAY_SOURCE)
   }
 
+  private hasReadUnreadSyntaxInShortTerm(target: AttentionOwnerTarget): boolean {
+    return target.shortTerm.all().some((msg) => messageContainsText(msg.content, '"read_unread"'))
+  }
+
   private needsFullSnapshotAfterCompression(
     target: AttentionOwnerTarget,
     ownerState: OwnerTrayState,
@@ -882,7 +911,9 @@ export class AttentionRouter {
       )
       const invites = [...(this.trayProvider?.getInvites(ownerId) ?? [])]
       const notices = [...(this.trayProvider?.getNotices(ownerId) ?? [])]
-      const body = this.renderFullTraySnapshot(summaries, invites, notices)
+      const body = this.renderFullTraySnapshot(summaries, invites, notices, {
+        includeReadHint: !this.hasReadUnreadSyntaxInShortTerm(target),
+      })
       target.inbox.push(
         {
           participant_id: ATTENTION_TRAY_PARTICIPANT_ID,
@@ -910,7 +941,9 @@ export class AttentionRouter {
       )
       return true
     }
-    const content = this.renderTrayDiff(diff)
+    const content = this.renderTrayDiff(diff, {
+      includeReadHint: !this.hasReadUnreadSyntaxInShortTerm(target),
+    })
     target.inbox.push(
       {
         participant_id: ATTENTION_TRAY_PARTICIPANT_ID,
@@ -1077,7 +1110,9 @@ export class AttentionRouter {
       ownerState.needsFullTrayReinjection = false
       return false
     }
-    const body = this.renderFullTraySnapshot(summaries, invites, notices)
+    const body = this.renderFullTraySnapshot(summaries, invites, notices, {
+      includeReadHint: !this.hasReadUnreadSyntaxInShortTerm(target),
+    })
     target.shortTerm.append({
       role: 'user',
       content: `[${tr('attention.tray.pin_label')}]\n${body}`,
@@ -1201,13 +1236,18 @@ export class AttentionRouter {
       }
 
       const overflowPointerOnly = deferredBacklogCount > 0 && !input.is_system_alert
+      const hasReadSyntax = this.hasReadUnreadSyntaxInShortTerm(target)
       const channelName = message.channel_label || message.channel_key
       const contentLines = overflowPointerOnly
         ? [
             tr(
               isMention
-                ? 'attention.immediate.mention_unread_notice'
-                : 'attention.immediate.unread_notice',
+                ? hasReadSyntax
+                  ? 'attention.immediate.mention_unread_notice_short'
+                  : 'attention.immediate.mention_unread_notice'
+                : hasReadSyntax
+                  ? 'attention.immediate.unread_notice_short'
+                  : 'attention.immediate.unread_notice',
               {
                 channel: channelName,
                 count: deferredBacklogCount + 1,
@@ -1221,10 +1261,15 @@ export class AttentionRouter {
             triggerRendered,
             ...(deferredBacklogCount > 0
               ? [
-                  tr('attention.immediate.backlog_notice', {
-                    count: deferredBacklogCount,
-                    channel_key: message.channel_key,
-                  }),
+                  tr(
+                    hasReadSyntax
+                      ? 'attention.immediate.backlog_notice_short'
+                      : 'attention.immediate.backlog_notice',
+                    {
+                      count: deferredBacklogCount,
+                      channel_key: message.channel_key,
+                    },
+                  ),
                 ]
               : []),
           ]
@@ -1384,6 +1429,7 @@ export class AttentionRouter {
       first.seq,
       access.minSeq,
     )
+    const hasReadSyntax = this.hasReadUnreadSyntaxInShortTerm(target)
     const lines = [
       ...this.announcementLines(owner, channel, access),
       tr('attention.digest.header', {
@@ -1406,13 +1452,21 @@ export class AttentionRouter {
       }),
       ...(priorBeforeDigest.count > 0
         ? [
-            tr('attention.immediate.backlog_notice', {
-              count: priorBeforeDigest.count,
+            tr(
+              hasReadSyntax
+                ? 'attention.immediate.backlog_notice_short'
+                : 'attention.immediate.backlog_notice',
+              {
+                count: priorBeforeDigest.count,
+                channel_key: channel,
+              },
+            ),
+          ]
+        : [
+            tr(hasReadSyntax ? 'attention.digest.footer_short' : 'attention.digest.footer', {
               channel_key: channel,
             }),
-          ]
-        : []),
-      tr('attention.digest.footer', { channel_key: channel }),
+          ]),
     ]
     target.inbox.push(
       {
