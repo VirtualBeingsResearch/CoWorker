@@ -101,7 +101,7 @@
 .person-directory-empty.searched { display: grid; place-items: center; gap: 7px; }
 
 .person-detail { min-height: 0; padding: 28px 40px 56px; background: var(--hub-inset); overflow-y: auto; }
-.person-detail > .notice { margin-bottom: 14px; }
+.person-detail > [data-cw-banner] { margin-bottom: 14px; }
 
 .person-profile-head { display: flex; align-items: flex-start; gap: 14px; padding-bottom: 24px; }
 .person-identity-copy { flex: 1 1 auto; min-width: 0; }

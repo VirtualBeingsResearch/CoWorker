@@ -355,7 +355,7 @@
   min-height: 32px;
   font-size: 12px;
 }
-.topbar-subject .subject-bar > .notice { display: none; }
+.topbar-subject .subject-bar > [data-cw-banner] { display: none; }
 .topbar-subject .row-actions { display: none; }
 
 .topbar-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }

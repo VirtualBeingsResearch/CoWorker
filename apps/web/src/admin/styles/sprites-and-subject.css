@@ -97,7 +97,7 @@
 .sprite-directory-empty { margin-top: 8px; padding: 22px 12px; border: 1px dashed var(--hub-line); border-radius: var(--cw-radius-sm); color: var(--cw-alias-muted); font-size: 12px; line-height: 1.6; text-align: center; }
 
 .sprite-detail { min-height: 0; padding: 40px 40px 56px; background: var(--cw-alias-panel); overflow-y: auto; }
-.sprite-detail > .notice { margin-bottom: 16px; }
+.sprite-detail > [data-cw-banner] { margin-bottom: 16px; }
 .sprite-detail-head { display: flex; align-items: flex-start; gap: 14px; padding-bottom: 20px; }
 .sprite-head-copy { display: grid; flex: 1 1 auto; gap: 3px; min-width: 0; }
 .sprite-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -291,7 +291,7 @@
 /* Shared subject switcher bar (Identity, Runtime, MemoryCenter). */
 .subject-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-md); background: var(--cw-alias-panel); }
 .subject-bar a.ghost { text-decoration: none; }
-.subject-bar > .notice { flex: 1 1 100%; }
+.subject-bar > [data-cw-banner] { flex: 1 1 100%; }
 .subject-picker { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .subject-picker > span:not(:where([data-cw-select])) { color: var(--cw-alias-muted); font-size: 11px; font-weight: 500; white-space: nowrap; }
 .subject-picker [data-cw-select] { min-width: 220px; }

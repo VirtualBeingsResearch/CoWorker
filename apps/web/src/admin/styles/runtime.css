@@ -147,7 +147,7 @@
 .trigger-create > footer { display: flex; align-items: center; justify-content: flex-end; gap: 9px; margin-top: 16px; }
 .trigger-create > footer .primary,
 .trigger-create > footer .ghost { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 16px; }
-.trigger-create > .notice { margin-top: 13px; }
+.trigger-create > [data-cw-banner] { margin-top: 13px; }
 .trigger-reveal { margin: 0 0 15px; padding: 17px 18px; border: var(--cw-hairline-width) solid color-mix(in oklch, var(--admin-vital) 38%, var(--admin-line)); border-radius: var(--cw-radius-md); background: linear-gradient(150deg, color-mix(in oklch, var(--admin-vital) 9%, var(--admin-surface)), var(--admin-surface) 64%); box-shadow: 0 14px 40px color-mix(in oklch, var(--admin-vital) 8%, transparent); }
 .trigger-reveal > header { display: flex; align-items: flex-start; gap: 11px; }
 .trigger-reveal-mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--cw-radius-sm); color: var(--admin-vital); background: var(--admin-soft); }

@@ -310,9 +310,9 @@
 /* Status, presets and save hints sit between the editor and the footer. */
 .identity-template-card [role='tabpanel'] { order: 3; }
 .identity-template-card .prompt-live-preview { order: 4; }
-.identity-template-card .system-prompt-template-workbench > .notice { order: 2; margin: 0; }
-.identity-template-card .system-prompt-template-workbench > .notice > span { flex: 1; }
-.identity-template-card .system-prompt-template-workbench > .notice a { text-decoration: none; }
+.identity-template-card .system-prompt-template-workbench > [data-cw-banner] { order: 2; margin: 0; }
+.identity-template-card .system-prompt-template-workbench > [data-cw-banner] > span { flex: 1; }
+.identity-template-card .system-prompt-template-workbench > [data-cw-banner] a { text-decoration: none; }
 .identity-template-card .system-prompt-template-status {
   order: 5;
   display: flex;
@@ -546,7 +546,7 @@
   tab-size: 2;
 }
 .content-editor-body .source-line-number-field textarea:focus { background: var(--cw-alias-panel); box-shadow: none; }
-.content-editor > .notice { flex: none; margin: 10px 14px 0; }
+.content-editor > [data-cw-banner] { flex: none; margin: 10px 14px 0; }
 .content-editor-foot {
   display: flex;
   flex: none;
