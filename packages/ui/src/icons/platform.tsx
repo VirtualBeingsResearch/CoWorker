@@ -109,6 +109,15 @@ export const Globe = (p: IconProps) =>
 export const Proposal = (p: IconProps) => line(p, <path d="M7 3h10v18H7zM10 8h4M10 12h4M10 16h2" />)
 export const Eye = (p: IconProps) =>
   line(p, <path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" />)
+export const EyeOff = (p: IconProps) =>
+  line(
+    p,
+    <>
+      <path d="M4 5l16 14" />
+      <path d="M9.5 6.3A9.6 9.6 0 0112 6c5.5 0 9 6 9 6a17.6 17.6 0 01-2.7 3.3M6.3 8.2C4.3 9.7 3 12 3 12s3.5 6 9 6c1.4 0 2.6-.3 3.7-.9" />
+      <path d="M10 10.1a2.8 2.8 0 003.9 3.9" />
+    </>,
+  )
 export const List = (p: IconProps) =>
   line(p, <path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />)
 export const Columns = (p: IconProps) => line(p, <path d="M4 5h16v14H4zM10 5v14M16 5v14" />)

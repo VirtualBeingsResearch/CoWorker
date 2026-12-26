@@ -1,11 +1,13 @@
 import {
   useId,
   useRef,
+  useState,
   type ComponentPropsWithRef,
   type MouseEventHandler,
   type ReactNode,
 } from 'react'
 import { Button, Input, Modal } from '../primitives/index.js'
+import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { SettingsSection } from './Settings.js'
 import css from './Actions.module.css'
 
@@ -38,49 +40,123 @@ export function CopyableField({
   )
 }
 
-export function ConfirmDialog({
-  title,
-  children,
-  confirmLabel,
-  cancelLabel,
-  onConfirm,
-  onDismiss,
-  busy,
-  confirmDisabled,
-  className,
-}: {
+export type ConfirmDialogInput = {
+  /** The exact non-empty value the user must type before confirming unlocks. */
+  expected: string
+  label: ReactNode
+  placeholder?: string
+}
+
+export type ConfirmDialogProps = {
   title: ReactNode
+  description?: ReactNode
   children?: ReactNode
   confirmLabel: ReactNode
   cancelLabel: ReactNode
+  /** Paints the confirm action; defaults to `danger`. */
+  tone?: 'danger' | 'primary'
   onConfirm: MouseEventHandler<HTMLButtonElement>
   onDismiss: () => void
   busy?: boolean
   confirmDisabled?: boolean
+  /** Requires typing `expected` before the confirm action unlocks. */
+  confirmInput?: ConfirmDialogInput
+  /** Rendered inline with role="alert" while present. */
+  error?: ReactNode
   className?: string
-}) {
+}
+
+/** The high-risk confirmation contract: focus starts on the cancel action,
+    busy locks every escape path, and typed confirmation gates the button. */
+export function ConfirmDialog({
+  title,
+  description,
+  children,
+  confirmLabel,
+  cancelLabel,
+  tone = 'danger',
+  onConfirm,
+  onDismiss,
+  busy,
+  confirmDisabled,
+  confirmInput,
+  error,
+  className,
+}: ConfirmDialogProps) {
   const id = useId()
+  const descriptionId = useId()
+  const errorId = useId()
+  const inputId = useId()
   const cancel = useRef<HTMLButtonElement>(null)
+  const confirmButton = useRef<HTMLButtonElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const { guards: guardComposition } = useCompositionGuard(input)
+  const [typed, setTyped] = useState('')
+  const matched = !confirmInput || (typed.length > 0 && typed === confirmInput.expected)
+  const locked = Boolean(busy)
+  const disabled = locked || Boolean(confirmDisabled) || !matched
   function dismiss() {
-    if (!busy) onDismiss()
+    if (!locked) onDismiss()
   }
   return (
     <Modal
       aria-labelledby={id}
+      aria-describedby={
+        [error ? errorId : '', description ? descriptionId : ''].filter(Boolean).join(' ') ||
+        undefined
+      }
       aria-busy={busy}
       onDismiss={dismiss}
       initialFocus={cancel}
+      dismissible={!locked}
       className={className}
     >
       <h2 id={id} className={css.title}>
         {title}
       </h2>
+      {description && (
+        <p id={descriptionId} className={css.description}>
+          {description}
+        </p>
+      )}
       {children}
+      {confirmInput && (
+        <div className={css.field}>
+          <label htmlFor={inputId}>{confirmInput.label}</label>
+          <Input
+            ref={input}
+            id={inputId}
+            type="text"
+            disabled={busy}
+            placeholder={confirmInput.placeholder}
+            value={typed}
+            autoComplete="off"
+            onChange={(event) => setTyped(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (guardComposition(event.nativeEvent)) return
+              if (event.key !== 'Enter') return
+              event.preventDefault()
+              // The disabled button swallows the activation, so gating stays exact.
+              confirmButton.current?.click()
+            }}
+          />
+        </div>
+      )}
+      {error && (
+        <p id={errorId} className={css.error} role="alert">
+          {error}
+        </p>
+      )}
       <div className={css.footer}>
         <Button ref={cancel} disabled={busy} onClick={dismiss}>
           {cancelLabel}
         </Button>
-        <Button variant="danger" disabled={busy || confirmDisabled} onClick={onConfirm}>
+        <Button
+          ref={confirmButton}
+          variant={tone === 'primary' ? 'primary' : 'danger'}
+          disabled={disabled}
+          onClick={onConfirm}
+        >
           {confirmLabel}
         </Button>
       </div>

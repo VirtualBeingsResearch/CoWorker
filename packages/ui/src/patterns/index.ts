@@ -1,5 +1,20 @@
 export { PageHeader, SettingsSection, SettingsRow } from './Settings.js'
-export { CopyableField, ConfirmDialog, DangerZone, StickyActionBar } from './Actions.js'
+export {
+  CopyableField,
+  ConfirmDialog,
+  type ConfirmDialogInput,
+  type ConfirmDialogProps,
+  DangerZone,
+  StickyActionBar,
+} from './Actions.js'
+export {
+  ConfirmProvider,
+  useConfirm,
+  type ConfirmDefaults,
+  type ConfirmOptions,
+} from './ConfirmProvider.js'
+export { Dialog, type DialogProps, type DialogSize } from './Dialog.js'
+export { Drawer, type DrawerProps, type DrawerSide, type DrawerSize } from './Drawer.js'
 export { ConfirmAction } from './ConfirmAction.js'
 export {
   StepFlow,

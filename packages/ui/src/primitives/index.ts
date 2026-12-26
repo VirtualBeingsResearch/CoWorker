@@ -1,7 +1,8 @@
 export { Button, type ButtonProps } from './Button.js'
 export { Checkbox, Input, Radio, Textarea } from './FormControl.js'
 export { MenuSurface } from './MenuSurface.js'
-export { Modal } from './Modal.js'
+export { Modal, type ModalProps } from './Modal.js'
+export { SecretInput, type SecretInputProps } from './SecretInput.js'
 export { Select, type SelectProps } from './Select.js'
 export {
   resolveSelectMenuLeft,
@@ -33,3 +34,4 @@ export { Avatar, type AvatarProps } from './Avatar.js'
 export { Skeleton, type SkeletonProps } from './Skeleton.js'
 export { Spinner, type SpinnerProps } from './Spinner.js'
 export { Field, type FieldProps, type FieldControlProps } from './Field.js'
+export { Popover, type PopoverProps, type PopoverTriggerProps } from './Popover.js'

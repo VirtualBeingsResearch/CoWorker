@@ -12,3 +12,11 @@
   color: var(--cw-alias-muted);
   font-size: var(--cw-text-sm);
 }
+.error {
+  margin: 0;
+  color: var(--cw-alias-danger);
+  font-size: var(--cw-text-sm);
+}
+.required {
+  color: var(--cw-alias-danger);
+}

@@ -1,9 +1,9 @@
-import { StrictMode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { PortalProvider, installInputModality } from '@coworker/ui'
+import { ConfirmProvider, PortalProvider, installInputModality } from '@coworker/ui'
 import { ToastProvider } from '@coworker/ui/primitives'
 import { PreferencesProvider, usePreferences } from './preferences'
-import { TextProvider } from './text'
+import { TextProvider, useText } from './text'
 import { DemoApp } from './DemoApp'
 import '@coworker/ui/theme/web.css'
 import '@coworker/ui/theme/dsh-host.css'
@@ -31,7 +31,28 @@ function DemoRoot() {
   const { lang } = usePreferences()
   return (
     <TextProvider lang={lang}>
-      <DemoApp />
+      <DemoConfirmProvider>
+        <DemoApp />
+      </DemoConfirmProvider>
     </TextProvider>
+  )
+}
+
+// Inside the language provider so the defaults follow the demo language switch.
+function DemoConfirmProvider({ children }: { children: ReactNode }) {
+  const text = useText()
+  return (
+    <ConfirmProvider
+      defaults={{
+        cancelLabel: text('取消', 'Cancel'),
+        confirmLabel: text('确认', 'Confirm'),
+        formatError: (error) =>
+          error instanceof Error && error.message
+            ? error.message
+            : text('操作失败', 'The action failed'),
+      }}
+    >
+      {children}
+    </ConfirmProvider>
   )
 }

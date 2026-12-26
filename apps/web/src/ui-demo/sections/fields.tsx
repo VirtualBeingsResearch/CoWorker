@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Checkbox, Input, Radio, Switch, Textarea } from '@coworker/ui/primitives'
+import { Checkbox, Input, Radio, SecretInput, Switch, Textarea } from '@coworker/ui/primitives'
+import { Field } from '@coworker/ui/primitives'
 import { useText } from '../text'
 import { Demo, Row } from '../ui'
 
@@ -7,6 +8,8 @@ export function FieldsSection() {
   const text = useText()
   const [enabled, setEnabled] = useState(true)
   const [remember, setRemember] = useState(false)
+  const [token, setToken] = useState('cw_demo_4f2a')
+  const [name, setName] = useState('')
   return (
     <>
       <Demo
@@ -30,6 +33,55 @@ export function FieldsSection() {
             <Textarea id="demo-notes" rows={3} placeholder={text('多行文本', 'Multi-line text')} />
           </label>
         </Row>
+      </Demo>
+      <Demo
+        title={['Field 校验态', 'Field validation']}
+        caption={[
+          'required 渲染视觉星号并透传控件；error 以 role="alert" 内联渲染并自动接入 aria-describedby 与 aria-invalid。',
+          'required draws the marker and forwards to the control; error renders inline with role="alert" and wires aria-describedby and aria-invalid.',
+        ]}
+        flow="col"
+      >
+        <Field
+          label={text('连接名称', 'Connection name')}
+          required
+          error={name ? undefined : text('连接名称不能为空', 'The connection name is required')}
+          hint={text('显示在连接列表中', 'Shown in the connection list')}
+        >
+          {(props) => (
+            <Input
+              {...props}
+              value={name}
+              onChange={(event) => setName(event.currentTarget.value)}
+              placeholder={text('例如 生产环境', 'e.g. Production')}
+            />
+          )}
+        </Field>
+        <Field label={text('备注', 'Notes')} hint={text('选填', 'Optional')}>
+          {(props) => <Textarea {...props} rows={2} />}
+        </Field>
+      </Demo>
+      <Demo
+        title={['SecretInput', 'SecretInput']}
+        caption={[
+          '密钥输入框内置显隐切换与一键清空；受控与非受控用法都支持。',
+          'Secret entry with a built-in reveal toggle and clear action; controlled and uncontrolled both work.',
+        ]}
+      >
+        <Field label={text('访问令牌', 'Access token')}>
+          {(props) => (
+            <SecretInput
+              {...props}
+              value={token}
+              onChange={(event) => setToken(event.currentTarget.value)}
+              autoComplete="off"
+              showLabel={text('显示令牌', 'Show token')}
+              hideLabel={text('隐藏令牌', 'Hide token')}
+              clearLabel={text('清空令牌', 'Clear token')}
+              onClear={() => setToken('')}
+            />
+          )}
+        </Field>
       </Demo>
       <Demo
         title={['Checkbox 与 Switch', 'Checkbox and Switch']}

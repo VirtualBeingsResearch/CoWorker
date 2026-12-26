@@ -1,4 +1,4 @@
-import { Button } from '@coworker/ui/primitives'
+import { Button, Field, Input, Popover, Select } from '@coworker/ui/primitives'
 import { useState } from 'react'
 import { CommandPalette, FloatingCapsule, InspectorHeader } from '@coworker/ui/patterns'
 import { HoverCard, Tooltip } from '@coworker/ui/primitives'
@@ -8,6 +8,7 @@ import { Demo, Row } from '../ui'
 export function OverlaysSection() {
   const text = useText()
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [filter, setFilter] = useState('')
   return (
     <>
       <Demo
@@ -71,6 +72,61 @@ export function OverlaysSection() {
             )}
           </Tooltip>
         </Row>
+      </Demo>
+      <Demo
+        title={['Popover', 'Popover']}
+        caption={[
+          '锚定交互面板：表单、选择器、小型编辑器；内部 Select 等浮层挂进面板自身，Esc 只关面板不关外层弹窗。',
+          'An anchored interactive panel for forms, pickers and editors; nested Selects portal into the panel and Escape closes only the panel.',
+        ]}
+      >
+        <Popover
+          label={text('过滤条件', 'Filter options')}
+          minWidth={260}
+          content={({ close }) => (
+            <form
+              className="demo-stage-col"
+              onSubmit={(event) => {
+                event.preventDefault()
+                close()
+              }}
+            >
+              <Field label={text('关键词', 'Keyword')}>
+                {(props) => (
+                  <Input
+                    {...props}
+                    value={filter}
+                    onChange={(event) => setFilter(event.currentTarget.value)}
+                  />
+                )}
+              </Field>
+              <Select
+                name="demo-popover-kind"
+                aria-label={text('类型', 'Kind')}
+                defaultValue="all"
+                options={[
+                  { value: 'all', label: text('全部', 'All') },
+                  { value: 'open', label: text('进行中', 'Open') },
+                  { value: 'done', label: text('已完成', 'Done') },
+                ]}
+              />
+              <Row>
+                <Button size="sm" variant="ghost" onClick={close}>
+                  {text('收起', 'Collapse')}
+                </Button>
+                <Button size="sm" type="submit" variant="primary">
+                  {text('应用', 'Apply')}
+                </Button>
+              </Row>
+            </form>
+          )}
+        >
+          {(trigger) => (
+            <Button {...trigger} size="sm" aria-label={text('过滤条件', 'Filter options')}>
+              {text('打开过滤面板', 'Open filter panel')}
+            </Button>
+          )}
+        </Popover>
       </Demo>
       <Demo
         title={['HoverCard', 'HoverCard']}

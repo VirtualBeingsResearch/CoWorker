@@ -46,6 +46,7 @@ export {
   Globe,
   Proposal,
   Eye,
+  EyeOff,
   List,
   Columns,
   Table,
