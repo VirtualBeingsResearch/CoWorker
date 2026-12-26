@@ -46,3 +46,11 @@
   margin: 0;
   color: var(--cw-alias-danger);
 }
+
+/* A long pending list scrolls inside the composer instead of stretching it. */
+:where(.scroll) {
+  max-block-size: 12rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 2px;
+}

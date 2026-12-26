@@ -151,7 +151,7 @@ export function PendingAttachments({
   return (
     <>
       {entries.length > 0 && (
-        <AttachmentStrip className={className}>
+        <AttachmentStrip className={[className, css.scroll].filter(Boolean).join(' ')}>
           {entries.map((entry) => (
             <AttachmentChip
               key={entry.key}
