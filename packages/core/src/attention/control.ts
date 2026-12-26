@@ -6,7 +6,11 @@ import { formatRotationStamp, getLogger } from '../logger.js'
 import { shortLocalTime } from '../runtime/localTime.js'
 import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
 import type { MailboxMessage, MailboxStore, UnreadChannelSummary } from './mailbox.js'
-import type { AttentionRouter } from './router.js'
+import {
+  extractIncomingAttachments,
+  formatSavedAttachmentLines,
+  type AttentionRouter,
+} from './router.js'
 import type { AttentionRuleInput } from './heuristicScorer.js'
 import {
   isAttentionFeedbackVerdict,
@@ -213,9 +217,16 @@ export class AttentionControl {
             seq: message.seq,
             time: shortLocalTime(message.created_at),
             speaker: this.speakerLabel(ownerId, message),
-            content: message.content,
+            content:
+              message.content ||
+              (message.attachments.length > 0 ? tr('im.dm_attachment_only') : ''),
           }),
       )
+      for (const attLine of formatSavedAttachmentLines(
+        extractIncomingAttachments(message.attachments),
+      )) {
+        lines.push(attLine)
+      }
     }
     if (untold) lines.push(tr('attention.control.read_sync_failed', { channel }))
     const summary = this.router.listUnread(ownerId).find((item) => item.channel_key === channel)

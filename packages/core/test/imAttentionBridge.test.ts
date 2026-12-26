@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { withLocale } from '@coworker/i18n'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  AttentionControl,
   AttentionFeedbackScheduler,
   AttentionRouter,
   Brain,
@@ -194,7 +195,9 @@ describe('ImAttentionBridge room defaults', () => {
     expect(mailbox.getCursor('main', channel).attention_mode).toBe('immediate')
     expect(inbox.size).toBe(1)
     expect(observed[0]!.participant_id).toBe(channel)
-    expect(mailbox.listMessages(channel)).toMatchObject([{ speaker_id: 'remote-node:peer-agent' }])
+    expect(mailbox.listMessages(channel)).toMatchObject([
+      { speaker_id: 'peer:remote-node:peer-agent' },
+    ])
   })
 })
 
@@ -916,5 +919,559 @@ describe('ImAttentionBridge hosted rooms and IM member_id mentions', () => {
     const spriteTray = spriteInbox.getPending()
     expect(spriteTray).toHaveLength(1)
     expect(spriteTray[0]?.content).toContain('包含 @你')
+  })
+
+  it('treats mention_all as a real mention for immediate wakeups, mention counts, and idle tray diffs', async () => {
+    const mailbox = new MailboxStore(':memory:')
+    const shortTerm = new ShortTermMemory(':memory:')
+    const inbox = new InboxWatcher()
+    const router = new AttentionRouter({ mailbox, trayIdleWakeCooldownMs: 0 })
+    const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir() })
+    router.registerOwner({
+      ownerId: 'main',
+      shortTerm,
+      inbox,
+      scorer,
+      getIsSleeping: () => true,
+      getSleepState: () => 'idle',
+    })
+
+    const room = {
+      room_id: 'mention-all-room',
+      host_node_id: localNode,
+      actor: 'main',
+      name: 'All Hands',
+      kind: 'group',
+      history_visible_from_seq: 1,
+      announcement: null,
+      read_receipts_enabled: false,
+      allow_member_dm: false,
+      messages: [] as RoomMessage[],
+    } as unknown as RoomView
+    const onEvents: Array<(event: NodeEvent) => void | Promise<void>> = []
+    const runtime = {
+      identity: { node_id: localNode },
+      actors: () => ['main'],
+      settings: () => ({ max_auto_hops: 0 }),
+      onEvent: (listener: (event: NodeEvent) => void | Promise<void>) => {
+        onEvents.push(listener)
+        return () => {}
+      },
+      onEnvelope: () => () => {},
+      rooms: {
+        peek: () => room,
+        memberDmRoomView: () => undefined,
+        list: () => [room],
+        peekInvites: () => [],
+      },
+    } as unknown as ImRuntime
+    const bridge = new ImAttentionBridge({ runtime, router, mailbox })
+    cleanups.push(() => {
+      bridge.close()
+      router.shutdown()
+      mailbox.close()
+      shortTerm.close()
+    })
+    const emitRoomMessage = async (msg: RoomMessage) => {
+      room.messages.push(msg)
+      for (const listener of onEvents) {
+        await listener({
+          type: 'room.message',
+          node_id: localNode,
+          at: Date.now(),
+          room_id: room.room_id,
+          details: { actor: 'main', host_node_id: localNode, message: msg, room: room.name },
+        })
+      }
+    }
+
+    // 1. Default mention_or_badge: mention_all wakes immediately and bundles earlier short unread.
+    await emitRoomMessage({
+      message_id: 'ma-1',
+      client_msg_id: 'c-ma-1',
+      seq: 1,
+      speaker_actor: 'default',
+      speaker_node_id: remoteNode,
+      speaker_name: 'Owner',
+      content: 'Prep context',
+      created_at: '2026-12-26T10:00:00.000Z',
+      mentions: [],
+      mention_all: false,
+      reply_to_id: null,
+      thread_root_id: null,
+      attachments: [],
+      extra: {},
+      edit_version: 0,
+      reactions: [],
+    })
+    expect(inbox.size).toBe(0)
+
+    await withLocale('zh-CN', () =>
+      emitRoomMessage({
+        message_id: 'ma-2',
+        client_msg_id: 'c-ma-2',
+        seq: 2,
+        speaker_actor: 'default',
+        speaker_node_id: remoteNode,
+        speaker_name: 'Owner',
+        content: '测试一下 @所有人',
+        created_at: '2026-12-26T10:00:10.000Z',
+        mentions: [],
+        mention_all: true,
+        reply_to_id: null,
+        thread_root_id: null,
+        attachments: [],
+        extra: {},
+        edit_version: 0,
+        reactions: [],
+      }),
+    )
+    const wake = inbox.getPending()
+    expect(wake).toHaveLength(1)
+    expect(wake[0]?.content).toContain('[此前 1 条未读消息]')
+    expect(wake[0]?.content).toContain('Prep context')
+    expect(wake[0]?.content).toContain('测试一下 @所有人')
+
+    // 2. Explicit badge mode: mention_all counts in mention_count and wakes on idle (not force_badge).
+    const channel = `room:${room.room_id}@${localNode}`
+    mailbox.setChannelMode('main', channel, 'badge')
+    await emitRoomMessage({
+      message_id: 'ma-3',
+      client_msg_id: 'c-ma-3',
+      seq: 3,
+      speaker_actor: 'default',
+      speaker_node_id: remoteNode,
+      speaker_name: 'Owner',
+      content: 'Broadcast @everyone',
+      created_at: '2026-12-26T10:01:00.000Z',
+      mentions: [],
+      mention_all: true,
+      reply_to_id: null,
+      thread_root_id: null,
+      attachments: [],
+      extra: {},
+      edit_version: 0,
+      reactions: [],
+    })
+    expect(inbox.size).toBe(0)
+    expect(router.listUnread('main').find((s) => s.channel_key === channel)?.mention_count).toBe(1)
+    expect(withLocale('en', () => router.notifySleepEnter('main', 'idle'))).toBe(true)
+    const tray = inbox.getPending()
+    expect(tray).toHaveLength(1)
+    expect(tray[0]?.content).toContain('(@you included)')
+  })
+
+  it('unifies DM and group speaker_id so scorer sender_weights are shared per peer actor', async () => {
+    const { mailbox, emit, receiveEnvelope, channel } = setup('immediate')
+    const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir() })
+    await receiveEnvelope({
+      protocol_version: 1,
+      event_id: 'unify-dm-evt',
+      type: 'peer.dm',
+      from_node_id: remoteNode,
+      timestamp: '2026-12-26T10:10:00.000Z',
+      signature: 'sig',
+      payload: {
+        dm_id: 'unify-dm-msg',
+        from_actor: 'default',
+        to_actor: 'main',
+        from_name: 'Human',
+        content: 'Direct hello',
+      },
+    })
+    await emit()
+    const dmRow = mailbox.getMessage('unify-dm-msg')!
+    const roomRow = mailbox.listMessages(channel)[0]!
+    expect(dmRow.speaker_id).toBe(`peer:${remoteNode}:default`)
+    expect(roomRow.speaker_id).toBe('peer:remote-node:peer-agent')
+
+    // Feedback on the same canonical peer:<node>:<actor> updates a single weight entry.
+    scorer.score({
+      event_id: 'evt-dm',
+      owner_id: 'main',
+      channel_key: `peer:${remoteNode}:main`,
+      channel_label: 'Human',
+      speaker_kind: 'peer',
+      speaker_id: dmRow.speaker_id,
+      speaker_name: 'Human',
+      content: 'Direct hello',
+      is_mention: true,
+      is_direct: true,
+      is_system_alert: false,
+      owner_is_sleeping: false,
+      owner_active_tasks: [],
+      unread_count: 0,
+      oldest_unread_age_seconds: 0,
+      recent_burst_count: 0,
+    })
+    scorer.learn('evt-dm', 'helpful')
+    expect(Object.keys(scorer.inspect().sender_weights)).toEqual([`peer:${remoteNode}:default`])
+  })
+
+  it('materializes group attachments without leaking manifest secrets and falls back cleanly when unavailable', async () => {
+    const mailbox = new MailboxStore(':memory:')
+    const shortTerm = new ShortTermMemory(':memory:')
+    const inbox = new InboxWatcher()
+    const router = new AttentionRouter({ mailbox })
+    const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir() })
+    router.registerOwner({ ownerId: 'main', shortTerm, inbox, scorer, getIsSleeping: () => false })
+
+    const room = {
+      room_id: 'att-room',
+      host_node_id: localNode,
+      actor: 'main',
+      name: 'Media Room',
+      kind: 'group',
+      history_visible_from_seq: 1,
+      announcement: null,
+      read_receipts_enabled: false,
+      allow_member_dm: false,
+      messages: [] as RoomMessage[],
+    } as unknown as RoomView
+    const onEvents: Array<(event: NodeEvent) => void | Promise<void>> = []
+    const registered: string[] = []
+    const receivedDir = tempDir()
+    const failIds = new Set<string>()
+    const runtime = {
+      identity: { node_id: localNode },
+      actors: () => ['main'],
+      settings: () => ({ max_auto_hops: 0 }),
+      attachments: {
+        rootDir: path.join(receivedDir, 'attachments'),
+        registerManifest: (m: { attachment_id: string }) => registered.push(m.attachment_id),
+        cachedBytes: (m: { size: number }) => m.size,
+        readToFile: async (m: { attachment_id: string }, dest: string) => {
+          if (failIds.has(m.attachment_id)) throw new Error('missing chunk')
+          writeFileSync(dest, Buffer.from('PNGDATA'))
+        },
+      },
+      onEvent: (listener: (event: NodeEvent) => void | Promise<void>) => {
+        onEvents.push(listener)
+        return () => {}
+      },
+      onEnvelope: () => () => {},
+      rooms: {
+        peek: () => room,
+        memberDmRoomView: () => undefined,
+        list: () => [room],
+        peekInvites: () => [],
+      },
+    } as unknown as ImRuntime
+
+    const bridge = new ImAttentionBridge({
+      runtime,
+      router,
+      mailbox,
+      receivedAttachmentsDir: receivedDir,
+    })
+    cleanups.push(() => {
+      bridge.close()
+      router.shutdown()
+      mailbox.close()
+      shortTerm.close()
+    })
+
+    const okManifest = {
+      attachment_id: 'att_roomimage1234567',
+      source_node_id: remoteNode,
+      target_node_id: localNode,
+      room_id: room.room_id,
+      blob_token: 'C'.repeat(43),
+      file_key: 'D'.repeat(43),
+      chunks: [{ chunk_sha256: 'a'.repeat(64), size: 32 }],
+      sha256: 'b'.repeat(64),
+      size: 7,
+      filename: 'shot.png',
+      media_type: 'image/png',
+      created_at: '2026-12-26T10:20:00.000Z',
+    }
+    const imgMsg: RoomMessage = {
+      message_id: 'room-att-ok',
+      client_msg_id: 'c-att-ok',
+      seq: 1,
+      speaker_actor: 'default',
+      speaker_node_id: remoteNode,
+      speaker_name: 'Human',
+      content: '',
+      created_at: '2026-12-26T10:20:00.000Z',
+      mentions: [`main@${localNode}`],
+      mention_all: false,
+      reply_to_id: null,
+      thread_root_id: null,
+      attachments: [okManifest],
+      extra: {},
+      edit_version: 0,
+      reactions: [],
+    }
+    room.messages.push(imgMsg)
+    await withLocale('zh-CN', async () => {
+      for (const listener of onEvents) {
+        await listener({
+          type: 'room.message',
+          node_id: localNode,
+          at: Date.now(),
+          room_id: room.room_id,
+          details: { actor: 'main', host_node_id: localNode, message: imgMsg, room: room.name },
+        })
+      }
+      await expect.poll(() => inbox.size).toBe(1)
+    })
+
+    expect(registered).toContain(okManifest.attachment_id)
+    const delivered = inbox.getPending()[0]!
+    expect(delivered.content).toContain('[附件]')
+    expect(delivered.attachments).toHaveLength(1)
+    expect(delivered.attachments?.[0]?.filename).toBe('shot.png')
+    expect(delivered.attachments?.[0]?.saved_path).toContain('att_roomimage1234567_shot.png')
+    expect(delivered.attachments?.[0]?.data).toBe(Buffer.from('PNGDATA').toString('base64'))
+    const channel = `room:${room.room_id}@${localNode}`
+    const rawStored = JSON.stringify(mailbox.listMessages(channel))
+    expect(rawStored).not.toContain(okManifest.file_key)
+    expect(rawStored).not.toContain(okManifest.blob_token)
+
+    // Unavailable room attachment falls back cleanly without leaking secrets.
+    const badManifest = {
+      ...okManifest,
+      attachment_id: 'att_roomfail12345678',
+      filename: 'missing.pdf',
+      media_type: 'application/pdf',
+    }
+    failIds.add(badManifest.attachment_id)
+    const badMsg: RoomMessage = {
+      ...imgMsg,
+      message_id: 'room-att-bad',
+      client_msg_id: 'c-att-bad',
+      seq: 2,
+      attachments: [badManifest],
+    }
+    room.messages.push(badMsg)
+    await withLocale('en', async () => {
+      for (const listener of onEvents) {
+        await listener({
+          type: 'room.message',
+          node_id: localNode,
+          at: Date.now(),
+          room_id: room.room_id,
+          details: { actor: 'main', host_node_id: localNode, message: badMsg, room: room.name },
+        })
+      }
+      await expect.poll(() => inbox.size).toBe(1)
+    })
+    const failedEvent = inbox.getPending()[0]!
+    expect(failedEvent.content).toContain('[Attachment unavailable: missing.pdf]')
+    expect(failedEvent.attachments).toBeUndefined()
+  })
+
+  it('syncs room edits/recalls to mailbox and sends IM read_cursor receipts only when enabled', async () => {
+    const mailbox = new MailboxStore(':memory:')
+    const shortTerm = new ShortTermMemory(':memory:')
+    const inbox = new InboxWatcher()
+    const router = new AttentionRouter({ mailbox, trayIdleWakeCooldownMs: 0 })
+    const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir() })
+    router.registerOwner({ ownerId: 'main', shortTerm, inbox, scorer, getIsSleeping: () => false })
+
+    const room = {
+      room_id: 'sync-receipt-room',
+      host_node_id: hostNode,
+      actor: 'main',
+      name: 'Receipt Room',
+      kind: 'group',
+      history_visible_from_seq: 1,
+      latest_seq: 3,
+      announcement: null,
+      read_receipts_enabled: true,
+      archived: false,
+      allow_member_dm: false,
+      members: [{ node_id: localNode, actor: 'main', last_read_seq: 0 }],
+      messages: [] as RoomMessage[],
+    } as unknown as RoomView
+    const onEvents: Array<(event: NodeEvent) => void | Promise<void>> = []
+    const receiptCalls: Array<{ action: string; params: Record<string, unknown> }> = []
+    const runtime = {
+      identity: { node_id: localNode },
+      actors: () => ['main'],
+      settings: () => ({ max_auto_hops: 0 }),
+      onEvent: (listener: (event: NodeEvent) => void | Promise<void>) => {
+        onEvents.push(listener)
+        return () => {}
+      },
+      onEnvelope: () => () => {},
+      rooms: {
+        peek: () => room,
+        memberDmRoomView: () => undefined,
+        list: () => [room],
+        peekInvites: () => [],
+        action: async (input: { action: string; params: Record<string, unknown> }) => {
+          receiptCalls.push({ action: input.action, params: input.params })
+          if (input.action === 'read_cursor' && typeof input.params['seq'] === 'number') {
+            room.members[0]!.last_read_seq = input.params['seq']
+          }
+          return { status: 'accepted' }
+        },
+      },
+    } as unknown as ImRuntime
+    const bridge = new ImAttentionBridge({ runtime, router, mailbox })
+    const control = new AttentionControl({
+      mailbox,
+      router,
+      onRead: (ownerId, channelKey, messages) =>
+        bridge.syncReadReceipt(ownerId, channelKey, messages),
+    })
+    cleanups.push(() => {
+      bridge.close()
+      router.shutdown()
+      mailbox.close()
+      shortTerm.close()
+    })
+
+    const channel = `room:${room.room_id}@${hostNode}`
+    const emitEvent = async (event: NodeEvent) => {
+      for (const listener of onEvents) await listener(event)
+    }
+
+    // 1. Badge message -> edit -> recall removes it from unread & mention counts.
+    const msg1: RoomMessage = {
+      message_id: 'ed-1',
+      client_msg_id: 'c-ed-1',
+      seq: 1,
+      speaker_actor: 'default',
+      speaker_node_id: remoteNode,
+      speaker_name: 'Human',
+      content: 'typo draft',
+      created_at: '2026-12-26T10:30:00.000Z',
+      mentions: [],
+      mention_all: false,
+      reply_to_id: null,
+      thread_root_id: null,
+      attachments: [],
+      extra: {},
+      edit_version: 0,
+      reactions: [],
+    }
+    room.messages.push(msg1)
+    await emitEvent({
+      type: 'room.message',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: room.room_id,
+      details: { actor: 'main', host_node_id: hostNode, message: msg1, room: room.name },
+    })
+    expect(mailbox.getMessage('ed-1')?.content).toBe('typo draft')
+
+    msg1.content = 'edited cleanly'
+    msg1.edit_version = 1
+    await emitEvent({
+      type: 'room.event',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: room.room_id,
+      details: {
+        actor: 'main',
+        host_node_id: hostNode,
+        event: {
+          room_id: room.room_id,
+          event_seq: 2,
+          event_type: 'edit',
+          message_id: 'ed-1',
+          seq: 1,
+          edit_version: 1,
+          content: 'edited cleanly',
+        },
+      },
+    })
+    expect(mailbox.getMessage('ed-1')?.content).toBe('edited cleanly')
+    expect(mailbox.getMessage('ed-1')?.edit_version).toBe(1)
+
+    await emitEvent({
+      type: 'room.event',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: room.room_id,
+      details: {
+        actor: 'main',
+        host_node_id: hostNode,
+        event: {
+          room_id: room.room_id,
+          event_seq: 3,
+          event_type: 'recall',
+          message_id: 'ed-1',
+          seq: 1,
+          recalled_at: '2026-12-26T10:30:10.000Z',
+          recalled_by: `default@${remoteNode}`,
+        },
+      },
+    })
+    expect(mailbox.getMessage('ed-1')?.recalled_at).toBe('2026-12-26T10:30:10.000Z')
+    expect(
+      router.listUnread('main').find((s) => s.channel_key === channel)?.unread_count ?? 0,
+    ).toBe(0)
+
+    // 2. Normal unread message read via AttentionControl syncs read_cursor when receipts enabled.
+    const msg2: RoomMessage = {
+      ...msg1,
+      message_id: 'rc-2',
+      client_msg_id: 'c-rc-2',
+      seq: 2,
+      content: 'please read this',
+      edit_version: 0,
+      recalled_at: undefined,
+      recalled_by: undefined,
+    }
+    room.messages.push(msg2)
+    await emitEvent({
+      type: 'room.message',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: room.room_id,
+      details: { actor: 'main', host_node_id: hostNode, message: msg2, room: room.name },
+    })
+    await control.handle('main', {
+      participant_id: 'attention:control',
+      message: '',
+      extra: { action: 'read_unread', channel_key: channel },
+    })
+    expect(receiptCalls).toEqual([{ action: 'read_cursor', params: { seq: 2 } }])
+
+    // 3. Immediate @main wakeup automatically syncs read_cursor via onDeliveredRead.
+    const msg3: RoomMessage = {
+      ...msg2,
+      message_id: 'rc-3',
+      client_msg_id: 'c-rc-3',
+      seq: 3,
+      content: '@main ping',
+      mentions: [`main@${localNode}`],
+    }
+    room.messages.push(msg3)
+    await emitEvent({
+      type: 'room.message',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: room.room_id,
+      details: { actor: 'main', host_node_id: hostNode, message: msg3, room: room.name },
+    })
+    expect(receiptCalls).toEqual([
+      { action: 'read_cursor', params: { seq: 2 } },
+      { action: 'read_cursor', params: { seq: 3 } },
+    ])
+
+    // 4. Disabled receipts never invoke read_cursor.
+    room.read_receipts_enabled = false
+    room.latest_seq = 4
+    const msg4: RoomMessage = {
+      ...msg3,
+      message_id: 'rc-4',
+      client_msg_id: 'c-rc-4',
+      seq: 4,
+      content: '@main quiet receipt',
+    }
+    room.messages.push(msg4)
+    await emitEvent({
+      type: 'room.message',
+      node_id: localNode,
+      at: Date.now(),
+      room_id: room.room_id,
+      details: { actor: 'main', host_node_id: hostNode, message: msg4, room: room.name },
+    })
+    expect(receiptCalls).toHaveLength(2)
   })
 })

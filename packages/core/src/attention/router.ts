@@ -1,6 +1,7 @@
 import { tr } from '@coworker/i18n'
 import { getLogger } from '../logger.js'
 import { shortLocalTime } from '../runtime/localTime.js'
+import type { IncomingAttachment } from '../context/incomingContent.js'
 import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import type { ShortTermMemory } from '../context/shortTerm.js'
 import type { TaskStore } from '../runtime/taskStore.js'
@@ -101,6 +102,8 @@ export interface AttentionRouterOptions {
   immediateBacklogMaxCount?: number
   /** Max rendered characters of inline earlier unread messages on `immediate` wakeup (default 500). */
   immediateBacklogMaxChars?: number
+  /** Max materialized attachments bundled inline from earlier unread messages (default 4). */
+  immediateBacklogMaxAttachments?: number
   /** Convenience: register these owners immediately after construction. */
   owners?: AttentionOwnerTarget[]
   /** Current actor scoped membership and history floor for private channels. */
@@ -162,8 +165,47 @@ interface TrayDiff {
 const DEFAULT_TRAY_IDLE_WAKE_COOLDOWN_MS = 60_000
 const DEFAULT_IMMEDIATE_BACKLOG_MAX_COUNT = 10
 const DEFAULT_IMMEDIATE_BACKLOG_MAX_CHARS = 500
+const DEFAULT_IMMEDIATE_BACKLOG_MAX_ATTACHMENTS = 4
 export const ATTENTION_TRAY_PARTICIPANT_ID = 'attention:tray'
 export const ATTENTION_TRAY_SOURCE = 'attention_tray'
+
+export function extractIncomingAttachments(raw: readonly unknown[]): IncomingAttachment[] {
+  const out: IncomingAttachment[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    if (
+      typeof record['filename'] === 'string' &&
+      record['filename'].length > 0 &&
+      typeof record['media_type'] === 'string' &&
+      record['media_type'].length > 0 &&
+      typeof record['saved_path'] === 'string' &&
+      record['saved_path'].length > 0
+    ) {
+      out.push({
+        filename: record['filename'],
+        media_type: record['media_type'],
+        saved_path: record['saved_path'],
+        ...(typeof record['data'] === 'string' || record['data'] === null
+          ? { data: record['data'] }
+          : {}),
+      })
+    }
+  }
+  return out
+}
+
+export function formatSavedAttachmentLines(attachments: readonly IncomingAttachment[]): string[] {
+  return attachments.map((att) =>
+    tr('incoming.saved_attachment', {
+      kind: tr(
+        att.media_type.startsWith('video/') ? 'incoming.video_attachment' : 'incoming.attachment',
+      ),
+      filename: att.filename,
+      path: att.saved_path,
+    }),
+  )
+}
 
 function isStoredMessage(value: MailboxMessageInput | MailboxMessage): value is MailboxMessage {
   const record = value as unknown as Record<string, unknown>
@@ -175,7 +217,10 @@ function mentionForOwner(
   ownerId: string,
   localNodeId?: string | null,
 ): boolean {
-  return matchesOwnerMention(message.mentions, ownerId, localNodeId)
+  return (
+    message.extra?.['mention_all'] === true ||
+    matchesOwnerMention(message.mentions, ownerId, localNodeId)
+  )
 }
 
 function truncate(text: string, max: number): string {
@@ -244,6 +289,7 @@ export class AttentionRouter {
   private readonly trayIdleWakeCooldownMs: number
   private readonly immediateBacklogMaxCount: number
   private readonly immediateBacklogMaxChars: number
+  private readonly immediateBacklogMaxAttachments: number
   private readonly now: () => number
   private readonly targets = new Map<string, AttentionOwnerTarget>()
   private readonly ownerStates = new Map<string, OwnerTrayState>()
@@ -330,7 +376,7 @@ export class AttentionRouter {
         speaker: message.speaker_name || message.speaker_id,
         content: message.recalled_at
           ? tr('attention.mailbox.message_recalled', { id: message.message_id })
-          : message.content,
+          : message.content || (message.attachments.length > 0 ? tr('im.dm_attachment_only') : ''),
       })
     )
   }
@@ -385,6 +431,12 @@ export class AttentionRouter {
     this.immediateBacklogMaxChars = Math.max(
       0,
       Math.trunc(options.immediateBacklogMaxChars ?? DEFAULT_IMMEDIATE_BACKLOG_MAX_CHARS),
+    )
+    this.immediateBacklogMaxAttachments = Math.max(
+      0,
+      Math.trunc(
+        options.immediateBacklogMaxAttachments ?? DEFAULT_IMMEDIATE_BACKLOG_MAX_ATTACHMENTS,
+      ),
     )
     this.now = options.now ?? (() => Date.now())
     for (const owner of options.owners ?? []) this.registerOwner(owner)
@@ -1101,6 +1153,7 @@ export class AttentionRouter {
         access.minSeq,
       )
       let inlinedBacklog: MailboxMessage[] = []
+      let inlinedAttachments: IncomingAttachment[] = []
       let backlogBlock: string | null = null
       let deferredBacklogCount = 0
 
@@ -1111,16 +1164,29 @@ export class AttentionRouter {
               ownerId: target.ownerId,
               afterSeq: prior.afterSeq,
               minSeq: access.minSeq,
+              includeRecalled: false,
               limit: prior.count,
             })
             .filter((item) => item.seq < message.seq)
           if (candidates.length === prior.count) {
+            const candidateAttachments = candidates.flatMap((item) =>
+              extractIncomingAttachments(item.attachments),
+            )
+            const hasOpaqueAttachment = candidates.some(
+              (item) =>
+                item.attachments.length > extractIncomingAttachments(item.attachments).length,
+            )
             const block = [
               tr('attention.immediate.backlog_header', { count: candidates.length }),
               ...candidates.map((item) => this.renderBacklogMessage(target.ownerId, item)),
             ].join('\n')
-            if (block.length <= this.immediateBacklogMaxChars) {
+            if (
+              !hasOpaqueAttachment &&
+              block.length <= this.immediateBacklogMaxChars &&
+              candidateAttachments.length <= this.immediateBacklogMaxAttachments
+            ) {
               inlinedBacklog = candidates
+              inlinedAttachments = candidateAttachments
               backlogBlock = block
             } else {
               deferredBacklogCount = prior.count
@@ -1146,6 +1212,8 @@ export class AttentionRouter {
             ]
           : []),
       ]
+      const triggerAttachments = extractIncomingAttachments(message.attachments)
+      const combinedAttachments = [...inlinedAttachments, ...triggerAttachments]
 
       target.inbox.push(
         {
@@ -1153,12 +1221,7 @@ export class AttentionRouter {
           content: contentLines.join('\n'),
           conversation_id: null,
           source,
-          attachments:
-            message.attachments.length > 0
-              ? (message.attachments as NonNullable<
-                  Parameters<InboxWatcher['push']>[0]['attachments']
-                >)
-              : undefined,
+          attachments: combinedAttachments.length > 0 ? combinedAttachments : undefined,
           raw: {
             ...message.extra,
             channel_key: message.channel_key,
@@ -1309,14 +1372,20 @@ export class AttentionRouter {
         channel: last.channel_label,
         count: entries.length,
       }),
-      ...entries.map(
-        (entry) =>
+      ...entries.flatMap((entry) => {
+        const line =
           this.renderInbound(owner, entry.message) ??
           tr('attention.digest.line', {
             speaker: entry.message.speaker_name,
-            content: truncate(entry.message.content, 300),
-          }),
-      ),
+            content:
+              truncate(entry.message.content, 300) ||
+              (entry.message.attachments.length > 0 ? tr('im.dm_attachment_only') : ''),
+          })
+        const attachmentLines = formatSavedAttachmentLines(
+          extractIncomingAttachments(entry.message.attachments),
+        )
+        return [line, ...attachmentLines]
+      }),
       ...(priorBeforeDigest.count > 0
         ? [
             tr('attention.immediate.backlog_notice', {

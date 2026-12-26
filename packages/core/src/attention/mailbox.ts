@@ -90,6 +90,7 @@ export interface MailboxListOptions {
   threadRootId?: string | null
   includeThreads?: boolean
   includeHistory?: boolean
+  includeRecalled?: boolean
 }
 
 export interface MailboxSearchQuery {
@@ -763,6 +764,9 @@ export class MailboxStore {
     } else if (options.threadRootId === null || options.includeThreads === false) {
       where.push('thread_root_id IS NULL')
     }
+    if (options.includeRecalled === false) {
+      where.push('recalled_at IS NULL')
+    }
     const rows = this.db
       .prepare(
         `SELECT * FROM mailbox_messages
@@ -1082,7 +1086,7 @@ export class MailboxStore {
       .prepare(
         `SELECT COUNT(*) AS total, MIN(seq) AS first_seq, MAX(seq) AS last_seq
          FROM mailbox_messages
-         WHERE channel_key = ? AND seq > ? AND seq < ? AND ${OWNER_VISIBLE}`,
+         WHERE channel_key = ? AND seq > ? AND seq < ? AND recalled_at IS NULL AND ${OWNER_VISIBLE}`,
       )
       .get(channel, afterSeq, beforeSeq, owner) as Record<string, unknown> | undefined
     const count = Number(row?.['total'] ?? 0)
@@ -1120,7 +1124,7 @@ export class MailboxStore {
       const unreadAfter = Math.max(lastRead, minSeq - 1)
       const countRow = this.db
         .prepare(
-          `SELECT COUNT(*) AS total FROM mailbox_messages WHERE channel_key = ? AND seq > ? AND ${OWNER_VISIBLE}`,
+          `SELECT COUNT(*) AS total FROM mailbox_messages WHERE channel_key = ? AND seq > ? AND recalled_at IS NULL AND ${OWNER_VISIBLE}`,
         )
         .get(channelKey, unreadAfter, owner) as Record<string, unknown>
       const unread = Number(countRow['total'] ?? 0)
@@ -1140,13 +1144,15 @@ export class MailboxStore {
       }
       const unreadRows = this.db
         .prepare(
-          `SELECT mentions_json FROM mailbox_messages
-           WHERE channel_key = ? AND seq > ? AND ${OWNER_VISIBLE} ORDER BY seq DESC LIMIT 5000`,
+          `SELECT mentions_json, extra_json FROM mailbox_messages
+           WHERE channel_key = ? AND seq > ? AND recalled_at IS NULL AND ${OWNER_VISIBLE} ORDER BY seq DESC LIMIT 5000`,
         )
         .all(channelKey, unreadAfter, owner) as Array<Record<string, unknown>>
       let mentionCount = 0
       for (const unreadRow of unreadRows) {
+        const extra = parseRecord(unreadRow['extra_json'])
         if (
+          extra['mention_all'] === true ||
           matchesOwnerMention(
             parseStringArray(unreadRow['mentions_json']),
             owner,
@@ -1278,7 +1284,9 @@ export class MailboxStore {
         .prepare(
           `UPDATE mailbox_messages
            SET recalled_at = ?, recalled_by = ?, content = '',
-               attachments_json = '[]', forwarded_json = '[]'
+               attachments_json = '[]', forwarded_json = '[]',
+               mentions_json = '[]',
+               extra_json = json_remove(extra_json, '$.mention_all')
            WHERE message_id = ?`,
         )
         .run(recalledAt, recalledBy, id)

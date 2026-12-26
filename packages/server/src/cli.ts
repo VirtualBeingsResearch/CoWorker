@@ -1104,12 +1104,14 @@ export async function createRuntimeFromConfig(
     mailbox,
     feedbackScheduler: attentionFeedback,
   })
+  let imBridge: ImProtoAttentionBridge | null = null
   const attentionControl = new AttentionControl({
     mailbox,
     router: attentionRouter,
     scheduler: attentionFeedback,
     // Oversized unread reads land here so the transcript keeps only a preview.
     dumpDir: path.join(config.dataDir, 'outbox'),
+    onRead: (ownerId, channel, messages) => imBridge?.syncReadReceipt(ownerId, channel, messages),
   })
   runtime.addCloseHook(() => {
     attentionRouter.shutdown()
@@ -1660,7 +1662,7 @@ export async function createRuntimeFromConfig(
       return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
     },
   })
-  const imBridge = new ImProtoAttentionBridge({ runtime: im, router: attentionRouter, mailbox })
+  imBridge = new ImProtoAttentionBridge({ runtime: im, router: attentionRouter, mailbox })
   imTools = new ImToolService({
     resolveContext: (actor) =>
       im.actors().includes(actor)
@@ -1780,7 +1782,7 @@ export async function createRuntimeFromConfig(
       bubbles.cancelAll()
       alarms.close()
       tasks.close()
-      imBridge.close()
+      imBridge?.close()
       await im.close()
       usageStats.close()
       runtime.close()

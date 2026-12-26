@@ -1516,4 +1516,143 @@ describe('AttentionControl for a channel kept somewhere else as well', () => {
     expect(room).toContain('- [1] ')
     expect(room).toContain('Bob (bob): a room message')
   })
+
+  it('forwards attachments from inlined immediate backlogs, defers when attachment count exceeds limit, and lists saved paths in read_unread', async () => {
+    const { mailbox, router } = setup()
+    const inbox = router.getOwner('main')!.inbox
+    const control = new AttentionControl({ mailbox, router })
+    const channel = 'room:media-backlog@im_local'
+    mailbox.setChannelMode('main', channel, 'mention_or_badge')
+
+    const makeAtt = (i: number) => ({
+      filename: `img-${i}.png`,
+      media_type: 'image/png',
+      saved_path: `/tmp/img-${i}.png`,
+      data: 'QUFB',
+    })
+
+    // 1. Short prior unread with an image attachment is forwarded alongside the triggering @main.
+    await router.routeInbound(
+      'main',
+      {
+        channel_key: channel,
+        channel_label: 'Media Backlog',
+        speaker_kind: 'peer',
+        speaker_id: 'peer:im_x:default',
+        speaker_name: 'Human',
+        content: '',
+        attachments: [makeAtt(1)],
+        recipient_owner_ids: ['main'],
+      },
+      { attention_mode: 'mention_or_badge', is_mention: false },
+    )
+    expect(inbox.size).toBe(0)
+
+    await withLocale('zh-CN', () =>
+      router.routeInbound(
+        'main',
+        {
+          channel_key: channel,
+          channel_label: 'Media Backlog',
+          speaker_kind: 'peer',
+          speaker_id: 'peer:im_x:default',
+          speaker_name: 'Human',
+          content: '@main 看看上面那张图',
+          mentions: ['main'],
+          recipient_owner_ids: ['main'],
+        },
+        { attention_mode: 'mention_or_badge', is_mention: true },
+      ),
+    )
+    const wake1 = inbox.getPending()
+    expect(wake1).toHaveLength(1)
+    expect(wake1[0]?.content).toContain('[此前 1 条未读消息]')
+    expect(wake1[0]?.content).toContain('[附件]')
+    expect(wake1[0]?.attachments).toHaveLength(1)
+    expect(wake1[0]?.attachments?.[0]?.saved_path).toBe('/tmp/img-1.png')
+    expect(mailbox.getCursor('main', channel).last_read_seq).toBe(2)
+
+    // 2. Too many attachments (> 4) in backlog falls back to overflow and read_unread exposes saved paths.
+    for (let i = 2; i <= 6; i += 1) {
+      await router.routeInbound(
+        'main',
+        {
+          channel_key: channel,
+          channel_label: 'Media Backlog',
+          speaker_kind: 'peer',
+          speaker_id: 'peer:im_x:default',
+          speaker_name: 'Human',
+          content: `图${i}`,
+          attachments: [makeAtt(i)],
+          recipient_owner_ids: ['main'],
+        },
+        { attention_mode: 'mention_or_badge', is_mention: false },
+      )
+    }
+    await withLocale('en', () =>
+      router.routeInbound(
+        'main',
+        {
+          channel_key: channel,
+          channel_label: 'Media Backlog',
+          speaker_kind: 'peer',
+          speaker_id: 'peer:im_x:default',
+          speaker_name: 'Human',
+          content: '@main check all 5 images',
+          mentions: ['main'],
+          recipient_owner_ids: ['main'],
+        },
+        { attention_mode: 'mention_or_badge', is_mention: true },
+      ),
+    )
+    const wake2 = inbox.getPending()
+    expect(wake2).toHaveLength(1)
+    expect(wake2[0]?.content).toContain(
+      '5 earlier unread message(s) in this channel were not expanded',
+    )
+    expect(wake2[0]?.attachments).toBeUndefined()
+    expect(mailbox.getCursor('main', channel).last_read_seq).toBe(2)
+
+    const dump = await withLocale('en', () =>
+      control.handle('main', {
+        participant_id: 'attention:control',
+        message: '',
+        extra: { action: 'read_unread', channel_key: channel },
+      }),
+    )
+    expect(dump).toContain('/tmp/img-2.png')
+    expect(dump).toContain('/tmp/img-6.png')
+    expect(mailbox.getCursor('main', channel).last_read_seq).toBe(8)
+
+    // 3. Recalled earlier unread message is excluded from immediate backlog bundling.
+    const recalledMsg = mailbox.appendMessage({
+      channel_key: channel,
+      channel_label: 'Media Backlog',
+      speaker_kind: 'peer',
+      speaker_id: 'peer:im_x:default',
+      speaker_name: 'Human',
+      content: 'oops wrong message',
+      recipient_owner_ids: ['main'],
+    })
+    mailbox.recallMessage(recalledMsg.message_id, { recalledBy: 'peer:im_x:default' })
+    await router.routeInbound(
+      'main',
+      {
+        channel_key: channel,
+        channel_label: 'Media Backlog',
+        speaker_kind: 'peer',
+        speaker_id: 'peer:im_x:default',
+        speaker_name: 'Human',
+        content: '@main fresh ping',
+        mentions: ['main'],
+        recipient_owner_ids: ['main'],
+      },
+      { attention_mode: 'mention_or_badge', is_mention: true },
+    )
+    const wake3 = inbox.getPending()
+    expect(wake3).toHaveLength(1)
+    expect(wake3[0]?.content).not.toContain('earlier unread')
+    expect(wake3[0]?.content).not.toContain('此前')
+    expect(wake3[0]?.content).toContain('@main fresh ping')
+  })
 })

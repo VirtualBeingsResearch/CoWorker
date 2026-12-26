@@ -11,18 +11,39 @@ const DEFAULT_COOLDOWN_SECONDS = 600
  */
 const INTERNAL_SOURCES = new Set([
   'system',
+  'system_error',
   'system_recovery',
   'alarm',
   'task_reminder',
+  'attention_digest',
+  'attention_feedback',
+  'attention_tray',
   'bubble',
+  'sprite',
   'code_job',
   'file',
   'sleep_interrupt',
   'compress_memory',
+  'skill_warning',
+  'model_switch',
+  'auto_recall',
+  'concurrency_hint',
   'tick',
   'channel_upload',
   'web_async',
 ])
+
+function isInternalParticipant(participantId: string): boolean {
+  const pid = participantId.trim()
+  return (
+    pid === 'system' ||
+    pid === 'alarm' ||
+    pid === 'main' ||
+    pid.startsWith('attention:') ||
+    pid.startsWith('bubble:') ||
+    pid.startsWith('sprite:')
+  )
+}
 
 export interface ConcurrencyHint {
   count: number
@@ -114,7 +135,8 @@ export class ConcurrencyHintTracker {
   ): ConcurrencyHint | null {
     const now = this.clock()
     for (const event of events) {
-      if (INTERNAL_SOURCES.has(event.source)) continue
+      if (INTERNAL_SOURCES.has(event.source) || isInternalParticipant(event.participant_id))
+        continue
       this.events.push({
         ts: now,
         participantId: event.participant_id,

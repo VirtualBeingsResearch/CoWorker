@@ -153,6 +153,7 @@ export class ImAttentionBridge {
   private nextNoticeSeq = 1
   private readonly autoHopCounts = new Map<string, number>()
   private readonly pendingDeliveries = new Set<Promise<void>>()
+  private readonly pendingRoomDeliveries = new Map<string, Promise<void>>()
   private readonly unsubscribe: Array<() => void> = []
   private readonly unbind: () => void
   private closed = false
@@ -179,6 +180,51 @@ export class ImAttentionBridge {
     )
     this.unsubscribe.push(this.runtime.onEvent((event) => this.onEvent(event)))
     this.unsubscribe.push(this.runtime.onEnvelope((envelope) => this.onEnvelope(envelope)))
+    this.unsubscribe.push(
+      this.router.onDeliveredRead((ownerId, channel, messages) =>
+        this.syncReadReceipt(ownerId, channel, messages),
+      ),
+    )
+  }
+
+  /**
+   * Syncs a local read cursor back to an IM room when the room has
+   * `read_receipts_enabled` turned on. Wired to both automatic deliveries
+   * (`onDeliveredRead`) and explicit `read_unread` calls (`AttentionControl.onRead`).
+   */
+  async syncReadReceipt(
+    ownerId: string,
+    channel: string,
+    messages: readonly MailboxMessage[],
+  ): Promise<void> {
+    if (this.closed || messages.length === 0 || !channel.startsWith('room:')) return
+    if (typeof this.runtime.rooms.action !== 'function') return
+    const address = roomAddress(channel)
+    if (!address) return
+    const room = this.runtime.rooms.peek(address.roomId, address.hostNodeId, ownerId)
+    if (!room || !room.read_receipts_enabled || room.archived) return
+    let maxSeq = 0
+    for (const item of messages) {
+      if (item.seq > maxSeq) maxSeq = item.seq
+    }
+    const clamped = Math.min(maxSeq, room.latest_seq)
+    if (!Number.isSafeInteger(clamped) || clamped < room.history_visible_from_seq) return
+    const selfMember = room.members?.find(
+      (member) => member.node_id === this.runtime.identity.node_id && member.actor === ownerId,
+    )
+    if (selfMember && selfMember.last_read_seq >= clamped) return
+    const result = await this.runtime.rooms.action({
+      room_id: address.roomId,
+      host_node_id: address.hostNodeId,
+      actor: ownerId,
+      action: 'read_cursor',
+      params: { seq: clamped },
+    })
+    if (result?.status === 'rejected' && result.error_code !== 'receipts_disabled') {
+      throw new Error(
+        `IM read_cursor sync rejected (${String(result.error_code ?? 'unknown')}) for ${channel}`,
+      )
+    }
   }
 
   private readonly getChannelAccess: AttentionChannelAccess = (owner, channel, publicSummary) => {
@@ -339,7 +385,7 @@ export class ImAttentionBridge {
     )
     const deliver = async () => {
       if (this.closed) return
-      const { attachments, unavailable } = await this.materializeDmAttachments(manifests)
+      const { attachments, unavailable } = await this.materializeAttachments(manifests)
       if (this.closed) return
       const fallbackText = unavailable
         .map((filename) => tr('im.dm_attachment_unavailable', { filename }))
@@ -398,7 +444,7 @@ export class ImAttentionBridge {
     await deliver()
   }
 
-  private async materializeDmAttachments(
+  private async materializeAttachments(
     manifests: readonly ImAttachmentManifest[],
   ): Promise<{ attachments: IncomingAttachment[]; unavailable: string[] }> {
     const service = this.runtime.attachments
@@ -452,6 +498,10 @@ export class ImAttentionBridge {
     const details = record(event.details)
     if (event.type === 'room.message' && event.room_id) {
       await this.onRoomMessage(event.room_id, details)
+      return
+    }
+    if (event.type === 'room.event' && event.room_id) {
+      this.onRoomEvent(event.room_id, details)
       return
     }
     if (event.type === 'room.invite' || event.type === 'room.invite.result') {
@@ -536,6 +586,7 @@ export class ImAttentionBridge {
         resolveForOwner(owner, hostHint).map((room) => ({ owner, room })),
       )
     }
+    const eligible: Array<{ owner: string; room: RoomView }> = []
     const handled = new Set<string>()
     for (const { owner, room } of candidates) {
       if (!owner || handled.has(owner)) continue
@@ -548,52 +599,185 @@ export class ImAttentionBridge {
         message.speaker_actor === owner
       )
         continue
-      const channel = roomChannel(room.room_id, room.host_node_id)
-      const existing = this.mailbox.getMessage(message.message_id)
-      if (existing) {
-        if (!this.mailbox.addRecipient(message.message_id, owner)) continue
-      } else {
-        this.mailbox.appendMessage({
-          channel_key: channel,
-          channel_label: room.name,
-          speaker_kind: speakerKind(message.speaker_actor),
-          speaker_id: `${message.speaker_node_id}:${message.speaker_actor}`,
-          speaker_name: message.speaker_name || message.speaker_actor,
-          content: message.content,
-          attachments: message.attachments ?? [],
-          mentions: message.mentions ?? [],
-          recipient_owner_ids: [owner],
-          canonical_seq: message.seq,
-          message_id: message.message_id,
-          event_id: `im:${room.host_node_id}:${room.room_id}:${message.message_id}`,
-          created_at: message.created_at,
-          reply_to_id: message.reply_to_id ?? null,
-          thread_root_id: message.thread_root_id ?? null,
-          extra: { ...(message.extra ?? {}), im: true, mention_all: message.mention_all },
+      eligible.push({ owner, room })
+    }
+    if (eligible.length === 0) return
+
+    const rawAttachments = Array.isArray(message.attachments) ? message.attachments : []
+    const manifests = rawAttachments.filter((item): item is ImAttachmentManifest =>
+      isImAttachmentManifest(item),
+    )
+    if (manifests.length > 0 && this.runtime.attachments) {
+      const hostNodeId = eligible[0]!.room.host_node_id
+      for (const manifest of manifests) {
+        if (hostNodeId === this.runtime.identity.node_id) {
+          const verified =
+            this.runtime.rooms.hostedAttachment?.(
+              roomId,
+              manifest.attachment_id,
+              message.speaker_node_id,
+            ) ??
+            (manifest.room_id === roomId &&
+            manifest.target_node_id === hostNodeId &&
+            manifest.source_node_id === message.speaker_node_id
+              ? manifest
+              : undefined)
+          if (verified) this.runtime.attachments.registerManifest(verified)
+        } else if (
+          manifest.room_id === roomId &&
+          manifest.target_node_id === hostNodeId &&
+          manifest.source_node_id === message.speaker_node_id
+        ) {
+          this.runtime.attachments.registerManifest(manifest)
+        }
+      }
+    }
+
+    const deliver = async () => {
+      if (this.closed) return
+      const existingBefore = this.mailbox.getMessage(message.message_id)
+      const { attachments, unavailable } =
+        existingBefore || manifests.length === 0
+          ? { attachments: [] as IncomingAttachment[], unavailable: [] as string[] }
+          : await this.materializeAttachments(manifests)
+      if (this.closed) return
+      const fallbackText = unavailable
+        .map((filename) => tr('im.dm_attachment_unavailable', { filename }))
+        .join('\n')
+      const content =
+        message.content && fallbackText
+          ? `${message.content}\n${fallbackText}`
+          : message.content || fallbackText
+      if (!existingBefore && !content.trim() && attachments.length === 0) return
+
+      for (const { owner, room } of eligible) {
+        const channel = roomChannel(room.room_id, room.host_node_id)
+        const existing = this.mailbox.getMessage(message.message_id)
+        if (existing) {
+          if (!this.mailbox.addRecipient(message.message_id, owner)) continue
+        } else {
+          this.mailbox.appendMessage({
+            channel_key: channel,
+            channel_label: room.name,
+            speaker_kind: speakerKind(message.speaker_actor),
+            speaker_id: `peer:${message.speaker_node_id}:${message.speaker_actor}`,
+            speaker_name: message.speaker_name || message.speaker_actor,
+            content,
+            attachments,
+            mentions: message.mentions ?? [],
+            recipient_owner_ids: [owner],
+            canonical_seq: message.seq,
+            message_id: message.message_id,
+            event_id: `im:${room.host_node_id}:${room.room_id}:${message.message_id}`,
+            created_at: message.created_at,
+            reply_to_id: message.reply_to_id ?? null,
+            thread_root_id: message.thread_root_id ?? null,
+            extra: { ...(message.extra ?? {}), im: true, mention_all: message.mention_all },
+          })
+        }
+        const stored = this.mailbox.getMessage(message.message_id)
+        if (!stored) continue
+        const hopKey = `${owner}\u0000${room.room_id}`
+        let forceBadge = false
+        if (message.extra?.['auto_generated'] === true) {
+          const hops = (this.autoHopCounts.get(hopKey) ?? 0) + 1
+          this.autoHopCounts.set(hopKey, hops)
+          const limit = this.runtime.settings().max_auto_hops
+          if (limit > 0 && hops >= limit) forceBadge = true
+        } else {
+          this.autoHopCounts.delete(hopKey)
+        }
+        await this.router.routeInbound(owner, stored, {
+          is_mention: isMentioned(message, owner, this.runtime.identity.node_id),
+          is_direct: false,
+          force_badge: forceBadge,
+          attention_mode: this.roomAttentionMode(owner, channel),
+          reply_participant_id: channel,
+          source: 'im',
+          room_id: room.room_id,
         })
       }
-      const stored = this.mailbox.getMessage(message.message_id)
-      if (!stored) continue
-      const hopKey = `${owner}\u0000${room.room_id}`
-      let forceBadge = message.mention_all
-      if (message.extra?.['auto_generated'] === true) {
-        const hops = (this.autoHopCounts.get(hopKey) ?? 0) + 1
-        this.autoHopCounts.set(hopKey, hops)
-        const limit = this.runtime.settings().max_auto_hops
-        if (limit > 0 && hops >= limit) forceBadge = true
-      } else {
-        this.autoHopCounts.delete(hopKey)
+    }
+
+    // Detach only when room attachments need chunk reception/decryption so the
+    // HTTP ACK / post_ack returns immediately and lets the sender push chunks.
+    // Chain on any in-flight delivery for the same message to prevent duplicate fetches.
+    const deliveryKey = `${eligible[0]!.room.host_node_id}:${roomId}:${message.message_id}`
+    const priorJob = this.pendingRoomDeliveries.get(deliveryKey)
+    if (
+      priorJob ||
+      (manifests.length > 0 && this.runtime.attachments && this.receivedAttachmentsDir)
+    ) {
+      const job = (priorJob ? priorJob.then(() => deliver()) : deliver())
+        .catch(() => undefined)
+        .finally(() => {
+          this.pendingDeliveries.delete(job)
+          if (this.pendingRoomDeliveries.get(deliveryKey) === job) {
+            this.pendingRoomDeliveries.delete(deliveryKey)
+          }
+        })
+      this.pendingDeliveries.add(job)
+      this.pendingRoomDeliveries.set(deliveryKey, job)
+      return
+    }
+    await deliver()
+  }
+
+  private onRoomEvent(roomId: string, details: Record<string, unknown>): void {
+    const ev = record(details['event'])
+    const eventType = String(ev['event_type'] ?? '')
+    const messageId = typeof ev['message_id'] === 'string' ? ev['message_id'].trim() : ''
+    if (!messageId) return
+    const existing = this.mailbox.getMessage(messageId)
+    if (!existing) return
+    const hostHint =
+      typeof details['host_node_id'] === 'string' && details['host_node_id'].trim()
+        ? details['host_node_id'].trim()
+        : undefined
+    if (hostHint && existing.channel_key !== roomChannel(roomId, hostHint)) return
+
+    if (eventType === 'edit') {
+      if (existing.recalled_at) return
+      const nextVersion = Number(ev['edit_version'] ?? 0)
+      const content = typeof ev['content'] === 'string' ? ev['content'] : undefined
+      if (
+        content === undefined ||
+        nextVersion <= existing.edit_version ||
+        (existing.edit_version > 0 && existing.content === content)
+      )
+        return
+      try {
+        this.mailbox.editMessage(messageId, {
+          content,
+          editedBy: existing.speaker_id,
+        })
+      } catch {
+        /* ignore concurrent/stale edit */
       }
-      await this.router.routeInbound(owner, stored, {
-        is_mention: isMentioned(message, owner, this.runtime.identity.node_id),
-        is_direct: false,
-        force_badge: forceBadge,
-        attention_mode: this.roomAttentionMode(owner, channel),
-        reply_participant_id: channel,
-        source: 'im',
-        room_id: room.room_id,
-      })
-      void this.renderRoomMessage(owner, room, message)
+      return
+    }
+
+    if (eventType === 'recall') {
+      if (existing.recalled_at) return
+      const recalledBy =
+        typeof ev['recalled_by'] === 'string' && ev['recalled_by'].trim()
+          ? ev['recalled_by'].trim()
+          : 'system'
+      const recalledAt =
+        typeof ev['recalled_at'] === 'string' && ev['recalled_at'].trim()
+          ? ev['recalled_at'].trim()
+          : undefined
+      try {
+        this.mailbox.recallMessage(messageId, {
+          recalledBy,
+          ...(recalledAt ? { recalledAt } : {}),
+        })
+      } catch {
+        /* ignore concurrent/stale recall */
+      }
+      for (const owner of this.runtime.actors()) {
+        this.router.refreshTray(owner, { wakeOnControl: false })
+      }
     }
   }
 
@@ -604,7 +788,12 @@ export class ImAttentionBridge {
     )
   }
 
-  private renderRoomMessage(owner: string, room: RoomView, message: RoomMessage): string {
+  private renderRoomMessage(
+    owner: string,
+    room: RoomView,
+    message: RoomMessage,
+    stored?: MailboxMessage,
+  ): string {
     const pieces: string[] = []
     if (message.thread_root_id) {
       const root = room.messages.find(
@@ -641,13 +830,22 @@ export class ImAttentionBridge {
     if (message.recalled_at) {
       pieces.push(tr('im.recall_notice', { seq: message.seq }))
     }
+    const baseContent = message.recalled_at
+      ? tr('im.room_recalled_message')
+      : message.edit_version > 0
+        ? message.content
+        : stored?.content || message.content
+    const hasAttachments =
+      (stored?.attachments.length ?? 0) > 0 || (message.attachments?.length ?? 0) > 0
+    const displayContent =
+      baseContent || (!message.recalled_at && hasAttachments ? tr('im.dm_attachment_only') : '')
     pieces.push(
       tr('im.room_inbound', {
         kind: room.kind,
         room: room.name,
         time: shortLocalTime(message.created_at),
         speaker: message.speaker_name || message.speaker_actor,
-        content: message.recalled_at ? tr('im.room_recalled_message') : message.content,
+        content: displayContent,
       }),
     )
     return pieces.join('\n')
@@ -659,7 +857,7 @@ export class ImAttentionBridge {
       if (!address) return undefined
       const room = this.runtime.rooms.peek(address.roomId, address.hostNodeId, owner)
       const source = room?.messages.find((item) => item.message_id === message.message_id)
-      return room && source ? this.renderRoomMessage(owner, room, source) : undefined
+      return room && source ? this.renderRoomMessage(owner, room, source, message) : undefined
     }
     if (message.channel_key.startsWith('room_dm:')) {
       const parsed = parseRoomAddress(message.channel_key)
@@ -766,6 +964,7 @@ export class ImAttentionBridge {
     }
     this.notices.clear()
     this.autoHopCounts.clear()
+    this.pendingRoomDeliveries.clear()
   }
 }
 
