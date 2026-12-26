@@ -463,8 +463,11 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     })
 
     // The mode bubble may address the opened service; the mainline answers
-    // with the wall text and never reaches the inherited communicate tool.
-    const wall = tr('subconscious.intercept_communicate')
+    // with the wall text naming the opened target and never reaches the
+    // inherited communicate tool.
+    const wall = tr('subconscious.intercept_communicate_opened', {
+      targets: 'attention:control',
+    })
     let sawMainRefusal = false
     let sawDispatch = false
     const brain = new Brain('mock', 'm1')
@@ -591,9 +594,10 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     })
 
     // The mode may report to its owning runtime; the external channel stays
-    // sealed and answers with the wall text. Neither call may reach the
-    // inherited communicate tool, which owns external dispatch.
-    const wall = tr('subconscious.intercept_communicate')
+    // sealed and answers with the wall text naming the opened target. Neither
+    // call may reach the inherited communicate tool, which owns external
+    // dispatch.
+    const wall = tr('subconscious.intercept_communicate_opened', { targets: 'main' })
     const reportText = tr('bubble.sent_main', { owner: 'main' })
     let sawWall = false
     let sawReport = false

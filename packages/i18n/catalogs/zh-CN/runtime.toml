@@ -597,6 +597,7 @@ progress_resumed = "🫧 已再次转交给泡泡处理，泡泡正在思考…"
 [subconscious]
 intercept_switch_model = "潜意识使用独立 brain，切换模型对它毫无意义。请专注当前反思任务。"
 intercept_communicate = "潜意识不可直接联系用户或主线。需要让主线知道的内容，写进 bubble_done 的结论。"
+intercept_communicate_opened = "本潜意识模式只开放：{{targets}}。需要留档的内容写进 bubble_done 的结论。"
 intercept_connections = "潜意识不直接操作外部连接。"
 intercept_set_alarm = "潜意识不应在主线时间线上设置闹钟。"
 intercept_cancel_alarm = "潜意识不应取消主线闹钟。"
