@@ -416,8 +416,12 @@
     flex: 1 1 100%;
   }
   /* Image previews flow at their own size inside `.cwim-images`: natural
-     aspect ratio, height capped at 240px, at most filling the row width. The
-     file list keeps the full-width chip rows under `.cwim-files`. */
+     aspect ratio, height capped at 240px, at most filling the row width — but
+     only once the image is loaded. Undownloaded cards stay uniform full-width
+     rows, matching the file chips under `.cwim-files`. */
+  .cwim-images .cwim-attachment-card {
+    flex: 1 1 100%;
+  }
   .cwim-images .cwim-image {
     display: block;
     max-inline-size: 100%;
