@@ -17,6 +17,7 @@ import {
   RoomError,
   addEvent,
   addMember,
+  generateRoomId,
   newRoom,
   requireRoom,
   requireWritable,
@@ -363,7 +364,7 @@ export abstract class RoomServiceMembership extends RoomServiceSpaceGrants {
     requireRoom(IM_NODE_ID_PATTERN.test(input.host_node_id), 'invalid_node_id')
     requireRoom(input.name.trim().length > 0, 'invalid_params')
     const id = randomUUID()
-    const room_id = roomId(input.room_id || randomUUID())
+    const room_id = roomId(input.room_id || generateRoomId())
     const op = this.operation(
       'peer.room.action',
       id,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { IM_NODE_ID_PATTERN } from '../wire/index.js'
 import {
   addEvent,
+  generateRoomId,
   requireRoom,
   roomId,
   text,
@@ -528,7 +529,9 @@ export function applyGovernance(
     case 'space.room.attach':
     case 'space.room.set_tags': {
       requireRoom(admin, 'forbidden')
-      const id = roomId(p.room_id ?? (action === 'space.room.create' ? randomUUID() : undefined)),
+      const id = roomId(
+          p.room_id ?? (action === 'space.room.create' ? generateRoomId() : undefined),
+        ),
         host = String(p.host_node_id ?? room.host_node_id)
       requireRoom(IM_NODE_ID_PATTERN.test(host), 'invalid_node_id')
       const existing = room.children.find((c) => c.room_id === id && c.host_node_id === host)

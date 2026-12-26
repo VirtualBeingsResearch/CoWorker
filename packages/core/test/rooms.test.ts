@@ -512,4 +512,47 @@ describe('RoomService actor scoped room governance', () => {
       ),
     ).toBe(true)
   })
+
+  it('generates compact 8-char base36 room IDs by default while remaining compatible with explicit UUID room IDs', async () => {
+    const identity = await createImNodeIdentity({
+      capabilities: { participant: true, relay: true, host: true },
+      actors: ['main'],
+    })
+    const service = new RoomService({
+      identity,
+      storage: new MemoryStorage(),
+      actors: () => ['main'],
+      sendEvent: async (_targets, type, payload) => {
+        await service.receive({ type, from_node_id: identity.node_id, payload } as never)
+        return { event_id: 'local', status: 'accepted' }
+      },
+    })
+    const group = await service.create({ kind: 'group', name: 'Short ID Room', actor: 'main' })
+    expect(group.room_id).toMatch(/^[0-9a-z]{8}$/)
+
+    const space = await service.create({ kind: 'space', name: 'Short ID Space', actor: 'main' })
+    expect(space.room_id).toMatch(/^[0-9a-z]{8}$/)
+
+    const childRes = await service.action({
+      room_id: space.room_id,
+      host_node_id: identity.node_id,
+      actor: 'main',
+      action: 'space.room.create',
+      params: { kind: 'group', name: 'Short Child' },
+    })
+    expect(childRes.status).toBe('accepted')
+    const childId = (childRes.result as { child?: { room_id?: string } } | undefined)?.child
+      ?.room_id
+    expect(childId).toMatch(/^[0-9a-z]{8}$/)
+
+    // Legacy 36-char UUID room IDs remain fully supported.
+    const legacyUuid = '0190f5a4-10a7-480f-ba10-59cd9d313c9f'
+    const legacy = await service.create({
+      room_id: legacyUuid,
+      kind: 'group',
+      name: 'Legacy UUID Room',
+      actor: 'main',
+    })
+    expect(legacy.room_id).toBe(legacyUuid)
+  })
 })

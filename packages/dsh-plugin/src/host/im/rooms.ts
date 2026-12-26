@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -34,6 +34,17 @@ import {
 } from '@virtualbeings/im-proto/wire'
 import { HUMAN_ACTOR, HUMAN_MAX_HOPS } from './identity.js'
 import type { HumanImStore } from './store.js'
+
+const ROOM_ID_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz'
+const SHORT_ROOM_ID_LENGTH = 8
+
+function generateShortRoomId(): string {
+  let out = ''
+  for (let i = 0; i < SHORT_ROOM_ID_LENGTH; i += 1) {
+    out += ROOM_ID_ALPHABET[randomInt(ROOM_ID_ALPHABET.length)]!
+  }
+  return out
+}
 
 export { RoomError }
 export type { RoomView, RoomInvite } from '@virtualbeings/im-proto/node'
@@ -932,7 +943,7 @@ export class HumanRooms {
         throw new RoomError('forbidden')
       const name = typeof params.name === 'string' ? params.name.trim() : ''
       const kind = params.kind as HumanRoomInput['kind']
-      const childId = params.room_id ?? randomUUID()
+      const childId = params.room_id ?? generateShortRoomId()
       if (
         typeof childId !== 'string' ||
         !name ||

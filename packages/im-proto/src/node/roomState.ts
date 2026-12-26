@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { isImAttachmentManifest } from './attachments.js'
 import {
   IM_NODE_ID_PATTERN,
@@ -183,6 +183,18 @@ export function validActor(value: unknown): string {
   )
   return actor
 }
+const ROOM_ID_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz'
+const SHORT_ROOM_ID_LENGTH = 8
+
+/** Generate a compact 8-char lowercase base36 room ID (~2.8e12 space per host). */
+export function generateRoomId(): string {
+  let out = ''
+  for (let i = 0; i < SHORT_ROOM_ID_LENGTH; i += 1) {
+    out += ROOM_ID_ALPHABET[randomInt(ROOM_ID_ALPHABET.length)]!
+  }
+  return out
+}
+
 export function roomId(value: unknown): string {
   const id = text(value)
   requireRoom(/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id), 'invalid_room_id')
@@ -220,7 +232,7 @@ export function newRoom(input: CreateActorRoom, host: string, now: number): Room
   requireRoom(IM_NODE_ID_PATTERN.test(ownerNode), 'invalid_node_id')
   const owner = memberId(input.owner_actor ?? input.actor, ownerNode)
   const room: RoomRecord = {
-    room_id: roomId(input.room_id ?? randomUUID()),
+    room_id: roomId(input.room_id ?? generateRoomId()),
     host_node_id: host,
     name: text(input.name),
     kind: input.kind,
