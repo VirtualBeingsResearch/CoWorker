@@ -789,6 +789,43 @@ describe('AttentionRouter', () => {
     expect(router.syncTrayAfterCompression('main')).toBe(false)
   })
 
+  it('ignores retired legacy unread_notifications pin messages when deciding tray reinjection', async () => {
+    const { scorer, shortTerm, inbox, router, message } = setup({
+      trayIdleWakeCooldownMs: 0,
+    })
+    shortTerm.append({ role: 'user', content: 'older turn 1' })
+    shortTerm.append({ role: 'assistant', content: 'older reply 1' })
+    // Simulate a legacy snapshot whose primary list still carries a historical unread pin message.
+    shortTerm.pin('unread_notifications', 'Legacy tray', 'stale legacy content', {
+      systemManaged: true,
+    })
+    shortTerm.reinjectMissingPins()
+    shortTerm.append({ role: 'user', content: 'recent turn' })
+
+    router.registerOwner({ ownerId: 'main', shortTerm, inbox, scorer, getIsSleeping: () => false })
+    expect(shortTerm.listPinned()).toEqual([])
+
+    scorer.setChannelDefault('wecom:group:1', 'badge')
+    await router.routeInbound(
+      'main',
+      message({ speaker_name: 'Alice', content: 'unread after upgrade' }),
+    )
+
+    // Partial compression keeps the retired legacy pin message in the tail, with no live attention_tray.
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(new MockLLMProvider('mock', 'm1', () => 'summary'))
+    await shortTerm.compressMessages(brain, { keepTailCount: 2 })
+    expect(shortTerm.all().some((m) => m.pin_id === 'unread_notifications')).toBe(true)
+    expect(shortTerm.all().some((m) => m.source === 'attention_tray')).toBe(false)
+
+    // The retired pin message must NOT suppress fresh full-tray reinjection.
+    expect(withLocale('zh-CN', () => router.syncTrayAfterCompression('main'))).toBe(true)
+    const trayMsgs = shortTerm.all().filter((m) => m.source === 'attention_tray')
+    expect(trayMsgs).toHaveLength(1)
+    expect(trayMsgs[0]?.content).toContain('未读消息托盘')
+    expect(trayMsgs[0]?.content).toContain('Alice')
+  })
+
   it('integrates AgentRuntime sleep(state=idle) and attention_tray messages cleanly end-to-end', async () => {
     const mailbox = new MailboxStore(':memory:')
     const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir('e2e-tray') })

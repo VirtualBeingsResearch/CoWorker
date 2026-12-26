@@ -767,9 +767,7 @@ export class AttentionRouter {
   }
 
   private hasTrayMessageInShortTerm(target: AttentionOwnerTarget): boolean {
-    return target.shortTerm
-      .all()
-      .some((msg) => msg.source === ATTENTION_TRAY_SOURCE || msg.pin_id === ATTENTION_UNREAD_PIN_ID)
+    return target.shortTerm.all().some((msg) => msg.source === ATTENTION_TRAY_SOURCE)
   }
 
   private needsFullSnapshotAfterCompression(
