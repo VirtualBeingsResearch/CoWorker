@@ -10,8 +10,9 @@ it('renders a read-only tag with its visible label, semantic tone, and data hook
     createElement(Tag, { tone: 'warning', 'data-pw-tag': 'retiring', children: 'Retiring' }),
   )
   expect(html).toMatch(
-    /^<span[^>]+data-pw-tag="retiring"[^>]+data-cw-tone="warning">Retiring<\/span>$/,
+    /^<span[^>]+data-pw-tag="retiring"[^>]+data-cw-tone="warning"[^>]*>Retiring<\/span>$/,
   )
+  expect(html).toContain('data-cw-shape="tag"')
   expect(html).not.toMatch(/\b(?:role|tabindex|aria-pressed)=/i)
 })
 
