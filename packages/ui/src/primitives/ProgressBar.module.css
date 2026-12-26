@@ -21,7 +21,7 @@
   display: block;
   inline-size: 100%;
   block-size: 100%;
-  transform-origin: inline-start;
+  transform-origin: left center;
   border-radius: inherit;
   background: var(--cw-alias-accent);
 }

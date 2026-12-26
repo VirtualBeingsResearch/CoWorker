@@ -26,7 +26,19 @@ export function Tag({
       data-cw-tone={tone}
       data-cw-shape={shape}
     >
-      {dot && <StateDot tone={tone} />}
+      {dot && (
+        <StateDot
+          tone={
+            tone === 'info'
+              ? 'accent'
+              : tone === 'attention'
+                ? 'warning'
+                : tone === 'muted'
+                  ? 'neutral'
+                  : tone
+          }
+        />
+      )}
       {children}
     </span>
   )
