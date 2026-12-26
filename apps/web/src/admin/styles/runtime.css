@@ -384,12 +384,6 @@
   gap: 10px;
   min-width: 0;
 }
-.runtime-task-line .hub-pill {
-  flex: 0 0 auto;
-  min-height: 22px;
-  padding: 0 8px;
-  font-size: 11px;
-}
 .runtime-task-title {
   min-width: 0;
   overflow: hidden;

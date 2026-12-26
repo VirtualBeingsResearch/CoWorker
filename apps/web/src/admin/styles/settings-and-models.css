@@ -494,7 +494,6 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 .settings-layout-channels :is(.telegram-overview, .weixin-overview) span b { margin: 0; color: var(--cw-alias-text); font: 500 16px/1.4 var(--font-display); }
 .settings-layout-channels :is(.telegram-overview, .weixin-overview) > label,
 .settings-layout-channels :is(.telegram-overview, .weixin-overview) > button,
-.settings-layout-channels :is(.telegram-overview, .weixin-overview) > .hub-tag { flex: 0 0 auto; }
 .settings-layout-channels .telegram-add { padding: 16px; border: var(--cw-hairline-width) solid var(--hub-line); border-radius: var(--cw-radius-md); background: var(--hub-inset); }
 .settings-layout-channels .telegram-add > div > b { font-size: 13px; font-weight: 500; }
 .settings-layout-channels .telegram-add > div > small { color: var(--cw-alias-muted); font-size: 12px; }

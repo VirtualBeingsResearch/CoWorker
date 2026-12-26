@@ -102,7 +102,6 @@
 .sprite-head-copy { display: grid; flex: 1 1 auto; gap: 3px; min-width: 0; }
 .sprite-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .sprite-title-line h2 { margin: 0; color: var(--cw-alias-text); font: 500 20px/1.3 var(--font-display); letter-spacing: -.01em; }
-.sprite-title-line .hub-pill { min-height: 22px; padding: 0 8px; font-size: 11px; }
 .sprite-role-line { margin: 0; color: var(--cw-alias-muted); font-size: 13px; line-height: 1.5; }
 .sprite-meta-line { color: var(--cw-alias-muted); font: 11px/1.5 var(--font-mono); overflow-wrap: anywhere; }
 
@@ -207,7 +206,6 @@
 .sprite-card-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .sprite-card h3 { margin: 0; font-size: 14px; font-weight: 500; line-height: 1.4; }
 .sprite-card-note { margin: 0; color: var(--cw-alias-muted); font-size: 12px; line-height: 1.5; }
-.sprite-card .hub-pill { min-height: 20px; padding: 0 8px; font-size: 11px; }
 .sprite-card-btn { flex: 0 0 auto; min-height: 32px; padding: 0 12px; border: var(--cw-hairline-width) solid var(--hub-line); text-decoration: none; }
 .sprite-manage-panel { display: grid; gap: 16px; padding-top: 16px; border-top: var(--cw-hairline-width) solid var(--hub-line); }
 .sprite-manage-panel .sprite-section { padding: 0; border: 0; background: transparent; }

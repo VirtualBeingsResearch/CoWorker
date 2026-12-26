@@ -593,45 +593,7 @@
 }
 .admin-shell .tabbar button.active { color: var(--cw-alias-text); background: var(--cw-alias-panel); font-weight: 500; box-shadow: 0 1px 2px color-mix(in srgb, var(--cw-alias-text) 8%, transparent); }
 
-/* Shared status pills used by the Hub pages. */
-.hub-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  corner-shape: round;
-  color: var(--cw-alias-muted);
-  background: var(--hub-track);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.hub-pill > i { width: 6px; height: 6px; border-radius: 50%; corner-shape: round; background: currentColor; }
-.hub-pill[data-tone='success'] { color: var(--hub-success); background: var(--hub-success-bg); }
-.hub-pill[data-tone='success'] > i { background: var(--hub-success-dot); }
-.hub-pill[data-tone='warning'] { color: var(--hub-warning); background: var(--hub-warning-bg); }
-.hub-pill[data-tone='warning'] > i { background: var(--hub-warning-dot); }
-.hub-pill[data-tone='danger'] { color: var(--hub-danger); background: var(--hub-danger-bg); }
-.hub-pill[data-tone='danger'] > i { background: var(--hub-danger-dot); }
-.hub-pill[data-tone='accent'] { color: var(--cw-alias-accent); background: var(--cw-alias-selected); }
-.hub-pill[data-tone='neutral'] { color: var(--cw-alias-muted); background: var(--cw-alias-field); }
 
-.hub-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 24px;
-  padding: 0 10px;
-  border-radius: var(--cw-radius-xs);
-  color: var(--cw-alias-muted);
-  background: var(--cw-alias-field);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.hub-tag[data-tone='accent'] { color: var(--cw-alias-accent); background: var(--cw-alias-selected); }
 
 /* Metric / snapshot / field primitives that recur across pages. */
 .hub-metric {
@@ -916,7 +878,6 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.hub-settings-card-head > .hub-pill { flex: 0 0 auto; margin-block-start: 2px; }
 .hub-settings-card-actions {
   display: flex;
   flex: 0 0 auto;

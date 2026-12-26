@@ -235,7 +235,6 @@
 .usage-quality-legend { min-width: 0; overflow: hidden; color: var(--cw-alias-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .usage-confidence-alerts { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .usage-confidence-alerts .usage-alert-link { display: inline-flex; min-height: 26px; padding: 0; border: 0; font-family: inherit; cursor: pointer; text-decoration: none; }
-.usage-confidence-alerts .hub-pill:focus-visible { outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo)); outline-offset: 2px; }
 
 /* ── Trend + subject breakdown ──────────────────────────────────────────── */
 

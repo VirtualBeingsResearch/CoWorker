@@ -275,8 +275,7 @@
   .hub-stream-search { flex: 1 1 160px; width: auto; }
   .hub-stream-chips { flex-wrap: wrap; }
   .hub-tree-node > summary { grid-template-columns: auto minmax(0, 1fr); }
-  .hub-tree-node > summary .hub-pill { grid-column: 2; justify-self: start; }
-  .hub-tree-detail { padding: 0 12px 12px 42px; }
+    .hub-tree-detail { padding: 0 12px 12px 42px; }
   .hub-recall-stage { grid-template-columns: auto minmax(0, 1fr); gap: 14px; padding: 14px; }
   .hub-recall-query,
   .hub-recall-examples { grid-column: 1 / -1; }

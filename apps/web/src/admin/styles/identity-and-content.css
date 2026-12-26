@@ -557,7 +557,6 @@
   padding: 10px 14px;
   border-top: var(--cw-hairline-width) solid var(--hub-line);
 }
-.content-editor-foot .hub-pill { flex: none; }
 .content-editor-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .content-editor-actions .danger-outline { color: var(--hub-danger); border-color: color-mix(in srgb, var(--hub-danger) 42%, var(--hub-line)); background: transparent; }
 @media (hover: hover) {

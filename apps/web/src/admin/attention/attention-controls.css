@@ -94,7 +94,7 @@
   line-height: 1.5;
 }
 
-.attention-rooms-page .im-switch-card > :is(button, .hub-pill) {
+.attention-rooms-page .im-switch-card > button {
   flex: 0 0 auto;
 }
 

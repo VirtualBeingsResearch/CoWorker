@@ -39,7 +39,6 @@
   overflow-wrap: anywhere;
 }
 .hub-model-active small { color: var(--cw-alias-muted); font-size: 12px; }
-.hub-model-active > .hub-pill { flex: 0 0 auto; margin-left: auto; }
 
 /* The design's switch row is three 38px controls and the action on one line. */
 .hub-model-main {
