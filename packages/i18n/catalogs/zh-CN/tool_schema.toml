@@ -305,7 +305,7 @@ details_update_mode = "details 更新模式：replace、append 或 patch；省�
 skill_name = "skill 名称，如 plan。"
 
 [tool_schema.parameter.sleep]
-state = "休眠状态（必填）：idle 表示已结束当前工作、空闲待命（刚进入时若有积压未读会立即推送托盘增量更新）；waiting 表示仍在任务中途，等待后台异步工具、泡泡或回复回注（期间暂缓摘要且不推送托盘更新）。"
+state = "休眠状态（必填）：idle 表示已结束当前工作、空闲待命；waiting 表示仍在任务中途，等待后台异步工具、泡泡或回复回注。"
 seconds = "休眠秒数；支持被可唤醒事件提前唤醒，允许 0 时可等待下一次可唤醒事件。"
 
 [tool_schema.parameter.switch_model]

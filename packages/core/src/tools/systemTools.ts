@@ -214,7 +214,7 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
             type: 'string',
             enum: ['idle', 'waiting'],
             description:
-              '休眠状态（必填）：idle=已结束当前工作、空闲待命（刚进入时若有积压未读会立即以托盘更新提醒）；waiting=仍在任务中途，等待后台异步工具、泡泡或回复回注（不打断、不推送托盘更新）。',
+              '休眠状态（必填）：idle=已结束当前工作、空闲待命；waiting=仍在任务中途，等待后台异步工具、泡泡或回复回注。',
           },
           seconds: { type: 'integer', default: 30, description: '休眠秒数' },
         },

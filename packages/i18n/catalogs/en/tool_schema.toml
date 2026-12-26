@@ -305,7 +305,7 @@ details_update_mode = "details update mode: replace, append, or patch; defaults 
 skill_name = "Skill name, such as plan."
 
 [tool_schema.parameter.sleep]
-state = "Sleep state (required): idle when finished with current work and free on standby (flushes any accumulated tray diff on entry); waiting when paused mid-task for an async tool, bubble, or reply (defers digests and suppresses tray updates until active or idle)."
+state = "Sleep state (required): idle when finished with current work and free on standby; waiting when paused mid-task for an async tool, bubble, or reply."
 seconds = "Seconds to sleep; eligible events may wake it early, and 0 may wait for the next eligible event when supported."
 
 [tool_schema.parameter.switch_model]
