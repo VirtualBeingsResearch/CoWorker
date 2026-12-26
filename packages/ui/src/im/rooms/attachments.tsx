@@ -34,7 +34,7 @@ function imageStrip(
 ) {
   return (
     images.length > 0 && (
-      <AttachmentStrip className={roomClass('cwim-files')} layout="grid">
+      <AttachmentStrip className={roomClass('cwim-images')} layout="row">
         {images.map(render)}
       </AttachmentStrip>
     )

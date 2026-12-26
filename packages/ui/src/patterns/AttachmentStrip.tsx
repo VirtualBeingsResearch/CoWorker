@@ -7,13 +7,15 @@ export function AttachmentStrip({
   children,
 }: {
   className?: string
-  layout?: 'list' | 'grid'
+  layout?: 'list' | 'grid' | 'row'
   children: ReactNode
 }) {
   return (
     <ul
       role="list"
-      className={[css.strip, layout === 'grid' && css.grid, className].filter(Boolean).join(' ')}
+      className={[css.strip, layout === 'grid' && css.grid, layout === 'row' && css.row, className]
+        .filter(Boolean)
+        .join(' ')}
     >
       {children}
     </ul>

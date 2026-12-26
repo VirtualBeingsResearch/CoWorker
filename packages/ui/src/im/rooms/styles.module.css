@@ -3,17 +3,30 @@
  * through. The layout modules own their styles; the class names themselves are
  * resolved together by roomClass().
  */
-.cwim-muted {}
-.cwim-files {}
-.cwim-attachment-card {}
-.cwim-image {}
-.cwim-image-frame {}
-.cwi-info-scroll {}
-.cwi-info-footer {}
-.cwi-main-scroll {}
-.cwi-chat-header {}
-.cwi-chat-actions {}
-.cwi-main {}
+.cwim-muted {
+}
+.cwim-files {
+}
+.cwim-images {
+}
+.cwim-attachment-card {
+}
+.cwim-image {
+}
+.cwim-image-frame {
+}
+.cwi-info-scroll {
+}
+.cwi-info-footer {
+}
+.cwi-main-scroll {
+}
+.cwi-chat-header {
+}
+.cwi-chat-actions {
+}
+.cwi-main {
+}
 
 :where(.scope) {
   .cwr {
@@ -388,7 +401,8 @@
     white-space: nowrap;
   }
   .cwr-group-message > form,
-  .cwr-group-message > .cwim-files {
+  .cwr-group-message > .cwim-files,
+  .cwr-group-message > .cwim-images {
     max-inline-size: 100%;
   }
   .cwim-attachment-card {
@@ -401,17 +415,16 @@
   .cwim-attachment-card [role='alert'] {
     flex: 1 1 100%;
   }
-  /* `.cwim-files li` from the host/settings modules paints every attachment
-     item as a wrapping flex row; the image preview keeps its own block, so it
-     needs the compound selector to win that cascade. */
-  .cwim-files .cwim-image {
-    display: grid;
-    justify-items: start;
+  /* Image previews flow at their own size inside `.cwim-images`: natural
+     aspect ratio, height capped at 240px, at most filling the row width. The
+     file list keeps the full-width chip rows under `.cwim-files`. */
+  .cwim-images .cwim-image {
+    display: block;
     max-inline-size: 100%;
   }
-  .cwim-files .cwim-image-frame {
+  .cwim-images .cwim-image-frame {
     display: block;
-    max-inline-size: min(320px, 100%);
+    max-inline-size: 100%;
     margin: 0;
     overflow: hidden;
     border: var(--cw-hairline-width) solid var(--cw-alias-border);
@@ -419,10 +432,12 @@
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-field);
   }
-  .cwim-files .cwim-image-frame img {
+  .cwim-images .cwim-image-frame img {
     display: block;
     max-inline-size: 100%;
     max-block-size: 240px;
+    inline-size: auto;
+    block-size: auto;
   }
   .cwr-msg-files {
     margin: 0;
@@ -493,8 +508,7 @@
     gap: 4px;
     min-block-size: 28px;
     padding: 0 8px;
-    border: var(--cw-hairline-width) solid
-      color-mix(in srgb, var(--cw-alias-text) 12%, transparent);
+    border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 12%, transparent);
     border-radius: 999px;
     corner-shape: round;
     color: var(--cw-alias-text);
@@ -521,8 +535,7 @@
     }
   }
   .cwr-msg-reaction:focus-visible {
-    outline: var(--cw-focus-ring-width) solid
-      var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+    outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: 1px;
   }
   .cwr-msg-reaction-options {
@@ -662,8 +675,7 @@
     margin: 8px 2px 2px;
     padding: 10px 10px 8px 16px;
     gap: 8px;
-    border: var(--cw-hairline-width) solid
-      color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
+    border: var(--cw-hairline-width) solid color-mix(in srgb, var(--cw-alias-text) 10%, transparent);
     border-radius: var(--cw-radius-panel);
     corner-shape: var(--cw-corner-shape);
     background: var(--cw-alias-panel);
@@ -735,8 +747,7 @@
     font-size: var(--cw-text-sm);
   }
   .cwr-summary-action:focus-visible {
-    outline: var(--cw-focus-ring-width) solid
-      var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+    outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: 1px;
   }
   @media (hover: hover) {
@@ -771,8 +782,7 @@
     }
   }
   .cwr .cwr-message .cwr-profile-button:focus-visible {
-    outline: var(--cw-focus-ring-width) solid
-      var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+    outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
     outline-offset: 2px;
   }
   .cwr-profile-initial {
@@ -840,104 +850,99 @@
     }
   }
 }
-  .cwi-info-scroll > .cwr-stack {
-    margin-inline-end: 4px;
-  }
-  .cwi-info-footer .cwr-danger[data-cw-button] {
-    justify-content: start;
-    gap: 10px;
-    min-block-size: 40px;
-    padding: 0 4px;
-    border: 0;
-    background: transparent;
-    color: var(--cw-alias-danger);
-    font-size: 14px;
-    line-height: 22px;
-  }
-  @media (hover: hover) {
-    .cwi-info-footer .cwr-danger[data-cw-button]:hover {
-      background: color-mix(in srgb, var(--cw-alias-danger) 8%, transparent);
-    }
+.cwi-info-scroll > .cwr-stack {
+  margin-inline-end: 4px;
 }
-  .cwi-main-scroll > .cwr[hidden] {
-    display: none;
-  }
-  .cwi-main-scroll > .cwr {
-    padding: 14px clamp(12px, 3%, 24px) 18px;
-  }
-  .cwi-main-scroll
-    > .cwr-chat-frame:not([hidden]):has(.cwr-chat-slot:not([hidden])) {
-    display: flex;
-    flex-direction: column;
-    block-size: 100%;
-    min-block-size: 20rem;
-    padding-block-start: 0;
-  }
-  .cwr-chat-room:has(> .cwr-chat-slot:not([hidden])),
-  .cwr-chat-slot:not([hidden]) {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 0;
-    min-block-size: 0;
-    min-inline-size: 0;
-  }
-  .cwr-chat-slot .cwr-chat-log {
-    min-block-size: 6rem;
-  }
-  @container cow-im-main (min-width: 640px) {
-    .cwr-chat-slot .cwr-channel-split {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-rows: minmax(0, 1fr);
-      gap: 12px;
-    }
+.cwi-info-footer .cwr-danger[data-cw-button] {
+  justify-content: start;
+  gap: 10px;
+  min-block-size: 40px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--cw-alias-danger);
+  font-size: 14px;
+  line-height: 22px;
 }
-  @container cow-im-main (min-width: 640px) {
-    .cwr-chat-slot .cwr-channel-split > .cwr-chat-main {
-      display: flex;
-    }
+@media (hover: hover) {
+  .cwi-info-footer .cwr-danger[data-cw-button]:hover {
+    background: color-mix(in srgb, var(--cw-alias-danger) 8%, transparent);
+  }
 }
-  @container cow-im-main (min-width: 640px) {
-    .cwr-chat-slot .cwr-channel-split > .cwr-chat-thread {
-      border-inline-start: var(--cw-hairline-width) solid var(--cw-alias-border);
-      padding-inline-start: 12px;
-    }
+.cwi-main-scroll > .cwr[hidden] {
+  display: none;
 }
-  .cwr-chat-header {
+.cwi-main-scroll > .cwr {
+  padding: 14px clamp(12px, 3%, 24px) 18px;
+}
+.cwi-main-scroll > .cwr-chat-frame:not([hidden]):has(.cwr-chat-slot:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 20rem;
+  padding-block-start: 0;
+}
+.cwr-chat-room:has(> .cwr-chat-slot:not([hidden])),
+.cwr-chat-slot:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.cwr-chat-slot .cwr-chat-log {
+  min-block-size: 6rem;
+}
+@container cow-im-main (min-width: 640px) {
+  .cwr-chat-slot .cwr-channel-split {
     display: grid;
-    gap: 6px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    gap: 12px;
   }
-  .cwr-chat-announcement {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-inline-size: 0;
-    max-inline-size: 100%;
-    justify-self: start;
-    text-align: start;
-  }
-  .cwr-chat-announcement strong {
-    flex: none;
-  }
-  .cwr-chat-announcement bdi {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .cwi-main-scroll
-    > .cwr
-    > .cwr-stack
-    > header:not(.cwi-chat-header)
-    h3 {
-    font-size: 1.16em;
-  }
-  @container cow-im-main (max-width: 480px) {
-    .cwr-chat-header .cwi-chat-actions {
-      flex: 0 1 100%;
-    }
 }
-  .cwi-main {
+@container cow-im-main (min-width: 640px) {
+  .cwr-chat-slot .cwr-channel-split > .cwr-chat-main {
+    display: flex;
+  }
+}
+@container cow-im-main (min-width: 640px) {
+  .cwr-chat-slot .cwr-channel-split > .cwr-chat-thread {
+    border-inline-start: var(--cw-hairline-width) solid var(--cw-alias-border);
+    padding-inline-start: 12px;
+  }
+}
+.cwr-chat-header {
+  display: grid;
+  gap: 6px;
+}
+.cwr-chat-announcement {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  justify-self: start;
+  text-align: start;
+}
+.cwr-chat-announcement strong {
+  flex: none;
+}
+.cwr-chat-announcement bdi {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cwi-main-scroll > .cwr > .cwr-stack > header:not(.cwi-chat-header) h3 {
+  font-size: 1.16em;
+}
+@container cow-im-main (max-width: 480px) {
+  .cwr-chat-header .cwi-chat-actions {
+    flex: 0 1 100%;
+  }
+}
+.cwi-main {
   container: cow-im-main / inline-size;
 }
 
