@@ -862,7 +862,14 @@ export class RoomService extends RoomServiceUnbind {
             latest_event_seq: r.latest_event_seq,
             has_more: messages.at(-1)?.seq !== undefined && messages.at(-1)!.seq < r.latest_seq,
           }
-          await this.deliver([from], 'peer.room.sync_response', response)
+          await this.fanOut(() =>
+            this.deliver(
+              [from],
+              'peer.room.sync_response',
+              response,
+              Boolean(this.options.sendTransient),
+            ),
+          )
           return true
         }
         case 'peer.room.sync_response': {
@@ -927,12 +934,19 @@ export class RoomService extends RoomServiceUnbind {
         })
       } else if (envelope.type === 'peer.room.sync_request') {
         const req = p as unknown as PeerRoomSyncRequestPayload & { actor: string }
-        await this.deliver([from], 'peer.room.action_ack', {
-          action_id: req.sync_id,
-          room_id: req.room_id,
-          ok: false,
-          error_code: resultCode(error),
-        })
+        await this.fanOut(() =>
+          this.deliver(
+            [from],
+            'peer.room.action_ack',
+            {
+              action_id: req.sync_id,
+              room_id: req.room_id,
+              ok: false,
+              error_code: resultCode(error),
+            },
+            Boolean(this.options.sendTransient),
+          ),
+        )
       }
       return true
     }

@@ -45,6 +45,7 @@ const DEFAULT_DEDUP_TTL_MS = 7 * 24 * 60 * 60_000
 const DEFAULT_RETRY_BASE_MS = 1_000
 const DEFAULT_PENDING_JOIN_TTL_MS = 7 * 24 * 60 * 60_000
 const DEFAULT_MAX_INVITE_TTL_MS = 7 * 24 * 60 * 60_000
+const ACKED_OUTBOX_TTL_MS = 60_000
 
 function randomEventId(): string {
   return `evt_${randomBytes(16).toString('base64url')}`
@@ -258,6 +259,7 @@ export class ImNode {
   private readonly canRoute?: ImNodeOptions['canRoute']
   private readonly deliver?: ImNodeOptions['deliver']
   private readonly inFlight = new Map<string, Promise<ReceiveFrameResult>>()
+  private flushing?: Promise<{ sent: number; expired: number; remaining: number }>
 
   constructor(options: ImNodeOptions) {
     assertValidNodeCapabilities(options.identity.capabilities)
@@ -569,6 +571,25 @@ export class ImNode {
   }): Promise<{ sent: number; expired: number; remaining: number }> {
     const immediate = options?.immediate === true
     const targetNodeId = options?.targetNodeId
+    // Coalesce concurrent periodic flushes so a slow peer can never stack overlapping
+    // scans and retain duplicate copies of the outbox in memory.
+    if (!immediate && targetNodeId === undefined && this.flushing) {
+      return this.flushing
+    }
+    while (this.flushing) {
+      await this.flushing.catch(() => undefined)
+    }
+    const run = this.runFlushOutbox(immediate, targetNodeId).finally(() => {
+      if (this.flushing === run) this.flushing = undefined
+    })
+    this.flushing = run
+    return run
+  }
+
+  private async runFlushOutbox(
+    immediate: boolean,
+    targetNodeId: string | undefined,
+  ): Promise<{ sent: number; expired: number; remaining: number }> {
     const records = await this.storage.entries<OutboxRecord>(OUTBOX_PREFIX)
     records.sort((left, right) => {
       const tierDifference =
@@ -577,15 +598,17 @@ export class ImNode {
     })
     let sent = 0
     let expired = 0
+    let mutated = false
+    const failedSingleTargets = new Set<string>()
     const now = this.now()
     for (const { key, value } of records) {
       if (value.state === 'acked') continue
       if (targetNodeId !== undefined && !value.frame.target_node_ids.includes(targetNodeId))
         continue
-      if (!immediate && value.next_retry_at !== undefined && value.next_retry_at > now) continue
       if (value.expires_at !== undefined && value.expires_at <= now) {
         await this.storage.delete(key)
         expired += 1
+        mutated = true
         await this.emit({
           type: 'outbox.expired',
           at: now,
@@ -594,6 +617,13 @@ export class ImNode {
         })
         continue
       }
+      if (!immediate && value.next_retry_at !== undefined && value.next_retry_at > now) continue
+      const singleTarget =
+        value.frame.target_node_ids.length === 1 ? value.frame.target_node_ids[0] : undefined
+      // Once a single-target peer fails during this pass, skip its remaining queued frames
+      // until the next tick so an unreachable peer cannot stall the queue for other peers.
+      if (singleTarget !== undefined && failedSingleTargets.has(singleTarget)) continue
+      mutated = true
       const attempts = value.attempts + 1
       const next_retry_at =
         this.now() + Math.min(60_000, this.retryBaseMs * 2 ** Math.min(attempts - 1, 6))
@@ -616,6 +646,7 @@ export class ImNode {
           sent += 1
           continue
         }
+        if (singleTarget !== undefined) failedSingleTargets.add(singleTarget)
         await this.storage.set(
           key,
           { ...(latest ?? attempt), state: 'queued', attempts, next_retry_at },
@@ -623,9 +654,11 @@ export class ImNode {
         )
       }
     }
-    const remaining = (await this.storage.entries<OutboxRecord>(OUTBOX_PREFIX)).filter(
-      ({ value }) => value.state !== 'acked',
-    ).length
+    const remaining = mutated
+      ? (await this.storage.entries<OutboxRecord>(OUTBOX_PREFIX)).filter(
+          ({ value }) => value.state !== 'acked',
+        ).length
+      : records.filter(({ value }) => value.state !== 'acked').length
     return { sent, expired, remaining }
   }
 
@@ -685,14 +718,19 @@ export class ImNode {
       !record.frame.target_node_ids.includes(peerNodeId)
     )
       return false
+    const now = this.now()
+    const ackedExpiresAt =
+      record.expires_at === undefined
+        ? now + ACKED_OUTBOX_TTL_MS
+        : Math.min(record.expires_at, now + ACKED_OUTBOX_TTL_MS)
     await this.storage.set(
       key,
       { ...record, state: 'acked', acked_by: [peerNodeId] },
-      record.expires_at,
+      ackedExpiresAt,
     )
     await this.emit({
       type: 'frame.acked',
-      at: this.now(),
+      at: now,
       node_id: this.nodeId,
       event_id: eventId,
       details: { peer_node_id: peerNodeId },

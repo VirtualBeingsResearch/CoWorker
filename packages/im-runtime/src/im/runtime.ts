@@ -244,8 +244,11 @@ class Runtime implements ImRuntime {
     string,
     { onFrame: ReverseStreamFrameHandler; onClose?: () => void }
   >()
+  private readonly transientEventIds = new Set<string>()
+  private readonly transientRelayScopes = new Map<string, RoomRelayScope>()
   private config: ImSettings
   private timer?: NodeJS.Timeout
+  private maintenance?: Promise<void>
   private closed = false
   constructor(
     readonly identity: ImNodeIdentity,
@@ -287,12 +290,14 @@ class Runtime implements ImRuntime {
       canRoute: (target, frame) => this.routeAllowed(target, frame as NodePeerRelayFrame),
       canRelay: () => this.config.allow_relay,
       deliver: (frame) => this.deliverFrame(frame as NodePeerRelayFrame),
+      now: () => this.opts.now?.() ?? Date.now(),
       maxHops: 4,
       allowRelay: settings.allow_relay,
     })
     this.rooms = new RoomService({
       identity,
       storage,
+      now: () => this.opts.now?.() ?? Date.now(),
       sendEvent: (t, ty, p, priority) => this.sendEvent(t, ty, p, priority),
       sendTransient: (t, ty, p) => this.sendTransient(t, ty, p),
       events: { publish: (e) => this.publish(e) },
@@ -312,6 +317,7 @@ class Runtime implements ImRuntime {
     this.attachments = new ImAttachmentService({
       dataDir: opts.dataDir,
       nodeId: identity.node_id,
+      now: () => this.opts.now?.() ?? Date.now(),
       sendEvent: (target, type, payload) => this.sendEvent([target], type, payload, 'blob'),
       roomUploadLimit: (room, from, actor) =>
         this.rooms.roomUploadLimit(room, from, actor ?? 'main'),
@@ -530,7 +536,7 @@ class Runtime implements ImRuntime {
         await this.storage.delete(pendingKey)
         matched = true
       }
-      if (await this.node.acknowledge(rawId, nodeId)) {
+      if (await this.acknowledgeOutboxFrame(rawId, nodeId)) {
         matched = true
       }
       if (matched) acked.push(rawId)
@@ -749,6 +755,11 @@ class Runtime implements ImRuntime {
       return { peer, pair_status: 'unreachable' }
     }
   }
+  private async acknowledgeOutboxFrame(eventId: string, peerNodeId: string): Promise<boolean> {
+    const acked = await this.node.acknowledge(eventId, peerNodeId)
+    if (acked) await this.storage.delete(`im:room-relay:${eventId}`)
+    return acked
+  }
   private postAckKey(host: string, room: string, clientMsgId: string) {
     return `im:post-ack:${JSON.stringify([host, room, clientMsgId])}`
   }
@@ -763,7 +774,10 @@ class Runtime implements ImRuntime {
       return
     const key = this.postAckKey(host, p.room_id, p.client_msg_id),
       eventId = await this.storage.get<string>(key)
-    if (eventId && (await this.node.acknowledge(eventId, host))) await this.storage.delete(key)
+    if (eventId) {
+      await this.acknowledgeOutboxFrame(eventId, host)
+      await this.storage.delete(key)
+    }
   }
   async sendEvent(
     targets: string[],
@@ -809,7 +823,13 @@ class Runtime implements ImRuntime {
       hop_limit: 4,
       expires_at: expiresAt,
     })
-    if (scope) await this.storage.set(`im:room-relay:${frame.event_id}`, scope, expiresAt)
+    if (scope) {
+      if (transient) {
+        this.transientRelayScopes.set(frame.event_id, scope)
+      } else {
+        await this.storage.set(`im:room-relay:${frame.event_id}`, scope, expiresAt)
+      }
+    }
     let postCorrelationKey: string | undefined
     if (!transient && type === 'peer.room.post' && payload && typeof payload === 'object') {
       const post = payload as { host_node_id?: unknown; room_id?: unknown; client_msg_id?: unknown }
@@ -825,10 +845,16 @@ class Runtime implements ImRuntime {
     }
     let sent
     try {
+      if (transient) this.transientEventIds.add(frame.event_id)
       sent = transient ? await this.node.sendTransient(frame) : await this.node.send(frame)
     } catch (error) {
       if (postCorrelationKey) await this.storage.delete(postCorrelationKey)
       throw error
+    } finally {
+      if (transient) {
+        this.transientEventIds.delete(frame.event_id)
+        this.transientRelayScopes.delete(frame.event_id)
+      }
     }
     return { event_id: frame.event_id, status: sent.status }
   }
@@ -931,11 +957,13 @@ class Runtime implements ImRuntime {
     const wireFrame = frame as unknown as PeerRelayFrame
     const scope =
       frame.origin_node_id === this.identity.node_id
-        ? ((await this.storage.get<RoomRelayScope>(`im:room-relay:${frame.event_id}`)) ??
+        ? (this.transientRelayScopes.get(frame.event_id) ??
+          (await this.storage.get<RoomRelayScope>(`im:room-relay:${frame.event_id}`)) ??
           roomRelayScopeFromFrame(frame))
         : undefined
     const outbound = !this.roomMultiHop(scope) ? { ...wireFrame, hop_limit: 0 } : wireFrame
     let reverseOffline = false
+    let usedReverseStream = false
     for (const id of outbound.target_node_ids) {
       const p = await this.peers.get(id)
       if (!p || !p.enabled) throw new Error('IM_PEER_UNKNOWN')
@@ -952,6 +980,7 @@ class Runtime implements ImRuntime {
             }
       const stream = this.reverseStreams.get(id)
       if (stream) {
+        usedReverseStream = true
         await stream.onFrame(targetFrame)
         continue
       }
@@ -967,6 +996,15 @@ class Runtime implements ImRuntime {
       }
     }
     if (reverseOffline) throw new Error('IM_REVERSE_OFFLINE')
+    // Direct HTTP and relay hops confirm delivery synchronously via a verified receipt,
+    // whereas reverse-stream pushes wait for explicit confirmation via acknowledgeReverseFrames().
+    if (
+      !usedReverseStream &&
+      !this.transientEventIds.has(frame.event_id) &&
+      outbound.target_node_ids.length > 0
+    ) {
+      await this.acknowledgeOutboxFrame(frame.event_id, outbound.target_node_ids[0]!)
+    }
   }
 
   private roomMultiHop(scope: RoomRelayScope | undefined, accepting = false) {
@@ -1202,6 +1240,7 @@ class Runtime implements ImRuntime {
     return { outbox: await this.node.getOutbox() }
   }
   async flush() {
+    if (this.closed) return { sent: 0, expired: 0, remaining: 0 }
     return this.node.flushOutbox()
   }
   async dropExpiredChat() {
@@ -1224,7 +1263,7 @@ class Runtime implements ImRuntime {
     for (const nodeId of [...this.reverseStreams.keys()]) {
       this.closeReverseStream(nodeId)
     }
-    await Promise.allSettled(this.roomDmInboxWrites.values())
+    await Promise.allSettled([this.maintenance, ...this.roomDmInboxWrites.values()])
     await this.attachments.close()
     // A store the host brought is the host's to close.
     if (this.ownsStorage) this.storage.close?.()
@@ -1233,8 +1272,12 @@ class Runtime implements ImRuntime {
     await this.peers.list()
     await this.rooms.hydrate()
     this.timer = setInterval(() => {
-      void this.flush()
-      void this.rooms.retryPendingJoins()
+      if (this.closed || this.maintenance) return
+      this.maintenance = Promise.allSettled([this.flush(), this.rooms.retryPendingJoins()])
+        .then(() => undefined)
+        .finally(() => {
+          this.maintenance = undefined
+        })
     }, 5000)
     this.timer.unref?.()
   }
@@ -1243,7 +1286,11 @@ export async function createImRuntime(options: ImRuntimeOptions): Promise<ImRunt
   await mkdir(path.join(options.dataDir, 'im'), { recursive: true })
   const ownsStorage = options.storage === undefined
   const storage: JsonKeyValueStore =
-    options.storage ?? new SqliteStorage(path.join(options.dataDir, 'im', 'im.sqlite'))
+    options.storage ??
+    new SqliteStorage(
+      path.join(options.dataDir, 'im', 'im.sqlite'),
+      options.now ? { now: options.now } : undefined,
+    )
   const saved = await storage.get<ImSettings>('im:settings')
   const settings: ImSettings = saved ?? {
     ...DEFAULTS,

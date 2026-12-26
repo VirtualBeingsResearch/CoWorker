@@ -201,4 +201,100 @@ describe('secure IM runtime', () => {
     expect(restarted.settings().wait_timeout_ms).toBe(750)
     expect(restarted.settings().max_auto_hops).toBe(0)
   })
+
+  it('acknowledges direct deliveries so flush does not resend them, and keeps sync_response out of the outbox', async () => {
+    let now = Date.now()
+    const byNodeId = new Map<string, ImRuntime>()
+    const sendCounts = new Map<string, number>()
+
+    async function start(name: string) {
+      const runtime = await createImRuntime({
+        dataDir: dataDir(),
+        name,
+        now: () => now,
+        endpoints: ['https://mesh.example/a2a'],
+        transport: async (peer, frame) => {
+          sendCounts.set(
+            runtime.identity.node_id,
+            (sendCounts.get(runtime.identity.node_id) ?? 0) + 1,
+          )
+          const raw = new TextEncoder().encode(JSON.stringify(frame))
+          const timestamp = new Date(now).toISOString()
+          const signature = await signHopRequest(raw, runtime.identity, timestamp)
+          await byNodeId.get(peer.node_id)!.receive(
+            raw,
+            new Headers({
+              'x-im-node-id': runtime.identity.node_id,
+              'x-im-timestamp': timestamp,
+              'x-im-signature': signature,
+            }),
+          )
+        },
+      })
+      for (const existing of byNodeId.values()) {
+        await runtime.peers.add(existing.publicIdentity, existing.name)
+        await existing.peers.add(runtime.publicIdentity, runtime.name)
+      }
+      byNodeId.set(runtime.identity.node_id, runtime)
+      runtimes.push(runtime)
+      return runtime
+    }
+
+    const host = await start('Host')
+    const member = await start('Member')
+
+    // Direct durable control event is acknowledged immediately on transport receipt and never re-sent.
+    const sent = await host.sendEvent(
+      [member.identity.node_id],
+      'peer.dm',
+      {
+        dm_id: 'dm-ack-once',
+        from_actor: 'main',
+        from_name: 'Host',
+        to_actor: 'main',
+        content: 'hello',
+      },
+      'control',
+    )
+    expect(sent.status).toBe('sent')
+    expect((await host.health()).outbox.filter((r) => r.state !== 'acked')).toEqual([])
+
+    const sendsBeforeFlush = sendCounts.get(host.identity.node_id) ?? 0
+    now += 120_000
+    await expect(host.flush()).resolves.toMatchObject({ sent: 0, remaining: 0 })
+    expect(sendCounts.get(host.identity.node_id)).toBe(sendsBeforeFlush)
+    // After 60s retention elapses, the acked outbox record is also purged.
+    expect((await host.health()).outbox).toEqual([])
+
+    // Repeated room syncs deliver sync_response transiently and leave the host outbox empty.
+    await host.rooms.create({ kind: 'group', room_id: 'sync-check', name: 'Sync', actor: 'main' })
+    await host.rooms.issueInvite({
+      room_id: 'sync-check',
+      host_node_id: host.identity.node_id,
+      actor: 'main',
+      target_node_id: member.identity.node_id,
+      target_actor: 'main',
+    })
+    await expect.poll(() => member.rooms.peekInvites('main').length).toBe(1)
+    await member.rooms.respondInvite(
+      member.rooms.peekInvites('main')[0]!.ticket.invite_id,
+      'main',
+      'accept',
+    )
+    // Let the host's post-join snapshot broadcast finish before advancing the clock.
+    await expect
+      .poll(async () => (await host.health()).outbox.every((record) => record.state === 'acked'))
+      .toBe(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    now += 61_000
+    await host.flush()
+    expect((await host.health()).outbox).toEqual([])
+
+    for (let i = 0; i < 5; i += 1) {
+      await expect(
+        member.rooms.sync('sync-check', host.identity.node_id, 'main', 750),
+      ).resolves.toMatchObject({ status: 'accepted' })
+    }
+    expect((await host.health()).outbox).toEqual([])
+  })
 })

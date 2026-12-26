@@ -66,4 +66,47 @@ describe('SQLite JSON storage', () => {
     storage.close()
     await expect(storage.get('key')).rejects.toThrow('Storage is closed')
   })
+
+  it('scopes entries and clear to exact UTF-8 prefix bounds and purges expired keys across prefixes', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'im-proto-sqlite-prefix-'))
+    const filePath = path.join(directory, 'storage.db')
+    let now = 1_000
+    try {
+      const storage = new SqliteStorage(filePath, { now: () => now })
+      await storage.set('node:outbox:a', { id: 'a' })
+      await storage.set('node:outbox:z', { id: 'z' })
+      // ';' is ':' + 1 in ASCII and must never be included in 'node:outbox:'.
+      await storage.set('node:outbox;sibling', { id: 'sibling' })
+      await storage.set('node:dedup:1', { id: 'd1' })
+      await storage.set('im:room-relay:old', { id: 'old' }, now + 5)
+      await storage.set('\uD7FFa', { id: 'bmp-before-surrogate' })
+      await storage.set('\uE000a', { id: 'bmp-after-surrogate' })
+      await storage.set('\u{10FFFF}a', { id: 'max-cp' })
+
+      expect((await storage.entries('node:outbox:')).map(({ key }) => key)).toEqual([
+        'node:outbox:a',
+        'node:outbox:z',
+      ])
+      expect((await storage.entries('\uD7FF')).map(({ key }) => key)).toEqual(['\uD7FFa'])
+      expect((await storage.entries('\u{10FFFF}')).map(({ key }) => key)).toEqual(['\u{10FFFF}a'])
+
+      // Advancing past im:room-relay:old expiry purges it even when querying another prefix.
+      now = 1_010
+      expect((await storage.entries('node:outbox:')).map(({ key }) => key)).toEqual([
+        'node:outbox:a',
+        'node:outbox:z',
+      ])
+      expect(await storage.entries('im:room-relay:')).toEqual([])
+
+      await storage.clear('node:outbox:')
+      expect(await storage.entries('node:outbox:')).toEqual([])
+      expect((await storage.entries('node:outbox;')).map(({ key }) => key)).toEqual([
+        'node:outbox;sibling',
+      ])
+      expect((await storage.entries('node:dedup:')).map(({ key }) => key)).toEqual(['node:dedup:1'])
+      storage.close()
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
 })

@@ -480,4 +480,124 @@ describe('multi-hop relay safeguards', () => {
     })
     expect(sent.map((frame) => frame.target_node_ids).sort()).toEqual([[second], [first]].sort())
   })
+
+  it('coalesces concurrent periodic flushOutbox calls and serializes explicit immediate flushes', async () => {
+    let now = 100
+    let failInitialSend = true
+    let activeSends = 0
+    let maxActiveSends = 0
+    let sendCalls = 0
+    let releaseFirstFlush!: () => void
+    const firstFlushStarted = new Promise<void>((resolve) => {
+      releaseFirstFlush = resolve
+    })
+    let unblockSend!: () => void
+    const sendGate = new Promise<void>((resolve) => {
+      unblockSend = resolve
+    })
+    const target = 'im_nodez0000001'
+    const node = createNode('im_nodea0000001', roles[0], {
+      now: () => now,
+      retryBaseMs: 10,
+      transport: {
+        sendFrame: async () => {
+          if (failInitialSend) throw new Error('offline')
+          sendCalls += 1
+          activeSends += 1
+          maxActiveSends = Math.max(maxActiveSends, activeSends)
+          if (sendCalls === 1) {
+            releaseFirstFlush()
+            await sendGate
+          }
+          activeSends -= 1
+        },
+      },
+    })
+    await node.send({
+      target_node_ids: [target],
+      priority: 'control',
+      encrypted: encryptedFor([target]),
+    })
+    failInitialSend = false
+    now = 200
+
+    const first = node.flushOutbox()
+    await firstFlushStarted
+    const coalesced = [node.flushOutbox(), node.flushOutbox(), node.flushOutbox()]
+    const immediateFollowUp = node.flushOutbox({ immediate: true, targetNodeId: target })
+
+    unblockSend()
+    const results = await Promise.all([first, ...coalesced])
+    const immediateResult = await immediateFollowUp
+
+    expect(maxActiveSends).toBe(1)
+    expect(sendCalls).toBe(2)
+    for (const result of results) expect(result).toEqual({ sent: 1, expired: 0, remaining: 1 })
+    expect(immediateResult).toEqual({ sent: 1, expired: 0, remaining: 1 })
+  })
+
+  it('short-circuits remaining frames for a failing single-target peer without starving other peers', async () => {
+    let now = 100
+    let offline = true
+    const attempted: string[] = []
+    const badPeer = 'im_nodebad00001'
+    const goodPeer = 'im_nodegood0001'
+    const node = createNode('im_nodea0000001', roles[0], {
+      now: () => now,
+      retryBaseMs: 10,
+      transport: {
+        sendFrame: async (frame) => {
+          const target = frame.target_node_ids[0]!
+          if (offline) throw new Error('initial offline')
+          attempted.push(target)
+          if (target === badPeer) throw new Error('still offline')
+        },
+      },
+    })
+    for (let i = 0; i < 3; i += 1) {
+      await node.send({
+        target_node_ids: [badPeer],
+        priority: 'control',
+        encrypted: encryptedFor([badPeer]),
+      })
+    }
+    await node.send({
+      target_node_ids: [goodPeer],
+      priority: 'control',
+      encrypted: encryptedFor([goodPeer]),
+    })
+    offline = false
+    now = 200
+
+    const result = await node.flushOutbox()
+    expect(result).toEqual({ sent: 1, expired: 0, remaining: 4 })
+    expect(attempted).toEqual([badPeer, goodPeer])
+  })
+
+  it('caps acknowledged outbox record retention so acked control and blob frames expire promptly', async () => {
+    let now = 1_000
+    const target = 'im_nodez0000001'
+    const storage = new MemoryStorage({ now: () => now })
+    const node = createNode('im_nodea0000001', roles[0], {
+      storage,
+      now: () => now,
+      transport: { sendFrame: async () => undefined },
+    })
+    const control = await node.send({
+      target_node_ids: [target],
+      priority: 'control',
+      encrypted: encryptedFor([target]),
+    })
+    const blob = await node.send({
+      target_node_ids: [target],
+      priority: 'blob',
+      encrypted: encryptedFor([target]),
+    })
+    expect(await node.acknowledge(control.frame.event_id, target)).toBe(true)
+    expect(await node.acknowledge(blob.frame.event_id, target)).toBe(true)
+    expect((await node.getOutbox()).map((r) => r.state)).toEqual(['acked', 'acked'])
+
+    now += 60_000
+    expect(await node.getOutbox()).toEqual([])
+  })
 })
