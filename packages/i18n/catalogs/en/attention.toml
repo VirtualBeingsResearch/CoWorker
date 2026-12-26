@@ -23,6 +23,10 @@ header = "[Digest] {{channel}}: {{count}} new message(s)"
 line = "- {{speaker}}: {{content}}"
 footer = "Read the full messages with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})."
 
+[attention.immediate]
+backlog_header = "[{{count}} earlier unread message(s)]"
+backlog_notice = "[{{count}} earlier unread message(s) in this channel were not expanded; read them with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})]"
+
 [attention.feedback]
 notice_header = "[Attention follow-up] {{count}} recent delivery decision(s) are ready for a quick verdict."
 notice_item = "- {{event_id}} ({{channel}}, {{kind}}): {{preview}}"

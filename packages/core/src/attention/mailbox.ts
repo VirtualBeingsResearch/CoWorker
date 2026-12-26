@@ -1059,6 +1059,41 @@ export class MailboxStore {
     return this.localImNodeId
   }
 
+  /**
+   * Counts visible unread messages strictly before `beforeSeq` for `ownerId`
+   * in `channelKey`, honoring both the owner's read cursor and `minSeq`.
+   */
+  countUnreadBefore(
+    ownerId: string,
+    channelKey: string,
+    beforeSeq: number,
+    minSeq = 0,
+  ): { count: number; afterSeq: number; firstSeq: number | null; lastSeq: number | null } {
+    this.assertOpen()
+    const owner = ownerId.trim()
+    const channel = channelKey.trim()
+    const cursor = this.getCursor(owner, channel)
+    const floor = Math.max(0, (Number.isFinite(minSeq) ? Math.trunc(minSeq) : 0) - 1)
+    const afterSeq = Math.max(cursor.last_read_seq, floor)
+    if (!Number.isSafeInteger(beforeSeq) || beforeSeq <= afterSeq + 1) {
+      return { count: 0, afterSeq, firstSeq: null, lastSeq: null }
+    }
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total, MIN(seq) AS first_seq, MAX(seq) AS last_seq
+         FROM mailbox_messages
+         WHERE channel_key = ? AND seq > ? AND seq < ? AND ${OWNER_VISIBLE}`,
+      )
+      .get(channel, afterSeq, beforeSeq, owner) as Record<string, unknown> | undefined
+    const count = Number(row?.['total'] ?? 0)
+    return {
+      count,
+      afterSeq,
+      firstSeq: count > 0 && row?.['first_seq'] != null ? Number(row['first_seq']) : null,
+      lastSeq: count > 0 && row?.['last_seq'] != null ? Number(row['last_seq']) : null,
+    }
+  }
+
   getUnreadSummaries(
     ownerId: string,
     getMinSeq?: (channelKey: string) => number | null,

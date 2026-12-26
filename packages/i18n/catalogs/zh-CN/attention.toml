@@ -23,6 +23,10 @@ header = "[摘要] {{channel}}：{{count}} 条新消息"
 line = "- {{speaker}}：{{content}}"
 footer = "读取完整消息：communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})。"
 
+[attention.immediate]
+backlog_header = "[此前 {{count}} 条未读消息]"
+backlog_notice = "[该信道此前还有 {{count}} 条未读消息未展开，如需前文请调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})]"
+
 [attention.feedback]
 notice_header = "[注意力回访] 有 {{count}} 条近期投递决策可以给一个简短评价。"
 notice_item = "- {{event_id}}（{{channel}}，{{kind}}）：{{preview}}"

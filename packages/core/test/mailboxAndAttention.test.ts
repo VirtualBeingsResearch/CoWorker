@@ -1082,6 +1082,134 @@ describe('AttentionRouter', () => {
     expect(router.notifySleepEnter('sprite:spr_a', 'idle')).toBe(true)
     expect(spriteInbox.getPending()[0]?.source).toBe('attention_tray')
   })
+
+  it('bundles small unread backlogs (<= 10 messages and <= 500 chars) inline with immediate @mentions in both locales', async () => {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const { mailbox, scorer, inbox, router, message } = setup({ trayIdleWakeCooldownMs: 0 })
+      const deliveredReads: number[][] = []
+      router.onDeliveredRead((_owner, _channel, messages) => {
+        deliveredReads.push(messages.map((item) => item.seq))
+      })
+      scorer.setChannelDefault('wecom:group:1', 'mention_or_badge')
+      await router.routeInbound('main', message({ content: '背景一：发两条消息后再 @' }))
+      await router.routeInbound('main', message({ content: '背景二：测试 2' }))
+      expect(inbox.size).toBe(0)
+      expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(0)
+
+      await withLocale(locale, () =>
+        router.routeInbound('main', message({ content: '@main 再测试一下', mentions: ['main'] }), {
+          is_mention: true,
+        }),
+      )
+
+      const pending = inbox.getPending()
+      expect(pending).toHaveLength(1)
+      const text = pending[0]!.content
+      expect(text).toContain(
+        locale === 'zh-CN' ? '[此前 2 条未读消息]' : '[2 earlier unread message(s)]',
+      )
+      expect(text).toContain('背景一：发两条消息后再 @')
+      expect(text).toContain('背景二：测试 2')
+      expect(text).toContain('@main 再测试一下')
+      expect(text.indexOf('背景一')).toBeLessThan(text.indexOf('背景二'))
+      expect(text.indexOf('背景二')).toBeLessThan(text.indexOf('@main 再测试一下'))
+      expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(3)
+      expect(deliveredReads).toEqual([[1, 2, 3]])
+      expect(router.listUnread('main').filter((s) => s.unread_count > 0)).toEqual([])
+    }
+  })
+
+  it('defers backlog > 500 chars without jumping the read cursor or bounce-waking idle', async () => {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const { mailbox, scorer, inbox, router, message } = setup({ trayIdleWakeCooldownMs: 0 })
+      const deliveredReads: number[][] = []
+      router.onDeliveredRead((_owner, _channel, messages) => {
+        deliveredReads.push(messages.map((item) => item.seq))
+      })
+      scorer.setChannelDefault('wecom:group:1', 'mention_or_badge')
+      const longA = `LONG_A_${'a'.repeat(260)}`
+      const longB = `LONG_B_${'b'.repeat(260)}`
+      await router.routeInbound('main', message({ content: longA }))
+      await router.routeInbound('main', message({ content: longB }))
+
+      await withLocale(locale, () =>
+        router.routeInbound(
+          'main',
+          message({ content: '@main 请看上面长日志', mentions: ['main'] }),
+          { is_mention: true },
+        ),
+      )
+
+      const pending = inbox.getPending()
+      expect(pending).toHaveLength(1)
+      const text = pending[0]!.content
+      expect(text).toContain('@main 请看上面长日志')
+      expect(text).not.toContain('LONG_A_')
+      expect(text).not.toContain('LONG_B_')
+      expect(text).toContain(
+        locale === 'zh-CN'
+          ? '该信道此前还有 2 条未读消息未展开'
+          : '2 earlier unread message(s) in this channel were not expanded',
+      )
+      expect(text).toContain('read_unread')
+      // Cursor must NOT jump past the unexpanded backlog, and delivered read receipts must NOT claim them read.
+      expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(0)
+      expect(deliveredReads).toEqual([])
+
+      // Going idle right after does not immediately bounce-wake with a duplicate tray diff.
+      expect(router.notifySleepEnter('main', 'idle')).toBe(false)
+      expect(inbox.size).toBe(0)
+
+      // A subsequent new unread message DOES advance latest_seq and trigger a tray diff on next idle.
+      router.notifySleepExit('main', 'idle', 'woken')
+      await router.routeInbound('main', message({ content: 'later follow-up' }))
+      expect(router.notifySleepEnter('main', 'idle')).toBe(true)
+      expect(inbox.getPending()[0]?.source).toBe('attention_tray')
+
+      // Calling readUnread retrieves the full unswallowed history starting from seq 1.
+      const read = router.readUnread('main', 'wecom:group:1', { limit: 10 })
+      expect(read.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4])
+      expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(4)
+    }
+  })
+
+  it('defers backlog > 10 short messages without swallowing the read cursor', async () => {
+    const { mailbox, scorer, inbox, router, message } = setup({ trayIdleWakeCooldownMs: 0 })
+    scorer.setChannelDefault('wecom:group:1', 'mention_or_badge')
+    for (let i = 1; i <= 11; i += 1) {
+      await router.routeInbound('main', message({ content: `m${i}` }))
+    }
+    await withLocale('zh-CN', () =>
+      router.routeInbound('main', message({ content: '@main ping', mentions: ['main'] }), {
+        is_mention: true,
+      }),
+    )
+    const text = inbox.getPending()[0]!.content
+    expect(text).toContain('@main ping')
+    expect(text).toContain('该信道此前还有 11 条未读消息未展开')
+    expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(0)
+  })
+
+  it('does not advance the read cursor over earlier unread badge messages when flushing a digest', async () => {
+    const { mailbox, scorer, inbox, router, message } = setup({
+      digestBatchSize: 2,
+    })
+    scorer.setChannelDefault('wecom:group:1', 'badge')
+    await router.routeInbound('main', message({ content: 'earlier badge item' }))
+    scorer.setChannelDefault('wecom:group:1', 'digest')
+    await router.routeInbound('main', message({ content: 'digest item 1' }))
+    await withLocale('zh-CN', () =>
+      router.routeInbound('main', message({ content: 'digest item 2' })),
+    )
+
+    const events = inbox.getPending()
+    expect(events).toHaveLength(1)
+    expect(events[0]?.source).toBe('attention_digest')
+    expect(events[0]?.content).toContain('该信道此前还有 1 条未读消息未展开')
+    expect(mailbox.getCursor('main', 'wecom:group:1').last_read_seq).toBe(0)
+    const read = router.readUnread('main', 'wecom:group:1', { limit: 10 })
+    expect(read.messages.map((m) => m.seq)).toEqual([1, 2, 3])
+  })
 })
 
 describe('AttentionFeedbackScheduler', () => {

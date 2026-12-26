@@ -1,5 +1,6 @@
 import { tr } from '@coworker/i18n'
 import { getLogger } from '../logger.js'
+import { shortLocalTime } from '../runtime/localTime.js'
 import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import type { ShortTermMemory } from '../context/shortTerm.js'
 import type { TaskStore } from '../runtime/taskStore.js'
@@ -96,6 +97,10 @@ export interface AttentionRouterOptions {
    * cleared immediately for a channel when the owner calls `read_unread`.
    */
   trayIdleWakeCooldownMs?: number
+  /** Max earlier unread messages bundled inline with an `immediate` wakeup (default 10). */
+  immediateBacklogMaxCount?: number
+  /** Max rendered characters of inline earlier unread messages on `immediate` wakeup (default 500). */
+  immediateBacklogMaxChars?: number
   /** Convenience: register these owners immediately after construction. */
   owners?: AttentionOwnerTarget[]
   /** Current actor scoped membership and history floor for private channels. */
@@ -155,6 +160,8 @@ interface TrayDiff {
 }
 
 const DEFAULT_TRAY_IDLE_WAKE_COOLDOWN_MS = 60_000
+const DEFAULT_IMMEDIATE_BACKLOG_MAX_COUNT = 10
+const DEFAULT_IMMEDIATE_BACKLOG_MAX_CHARS = 500
 export const ATTENTION_TRAY_PARTICIPANT_ID = 'attention:tray'
 export const ATTENTION_TRAY_SOURCE = 'attention_tray'
 
@@ -235,6 +242,8 @@ export class AttentionRouter {
   private readonly digestWindowMs: number
   private readonly digestBatchSize: number
   private readonly trayIdleWakeCooldownMs: number
+  private readonly immediateBacklogMaxCount: number
+  private readonly immediateBacklogMaxChars: number
   private readonly now: () => number
   private readonly targets = new Map<string, AttentionOwnerTarget>()
   private readonly ownerStates = new Map<string, OwnerTrayState>()
@@ -312,6 +321,20 @@ export class AttentionRouter {
     return this.renderImMessage?.(owner, message)
   }
 
+  private renderBacklogMessage(owner: string, message: MailboxMessage): string {
+    return (
+      this.renderInbound(owner, message) ??
+      tr('attention.control.read_line', {
+        seq: message.seq,
+        time: shortLocalTime(message.created_at),
+        speaker: message.speaker_name || message.speaker_id,
+        content: message.recalled_at
+          ? tr('attention.mailbox.message_recalled', { id: message.message_id })
+          : message.content,
+      })
+    )
+  }
+
   private access(ownerId: string, channel: string): AttentionRoomAccess | null {
     const key = channel.trim()
     const privateChannel =
@@ -354,6 +377,14 @@ export class AttentionRouter {
     this.trayIdleWakeCooldownMs = Math.max(
       0,
       Math.trunc(options.trayIdleWakeCooldownMs ?? DEFAULT_TRAY_IDLE_WAKE_COOLDOWN_MS),
+    )
+    this.immediateBacklogMaxCount = Math.max(
+      0,
+      Math.trunc(options.immediateBacklogMaxCount ?? DEFAULT_IMMEDIATE_BACKLOG_MAX_COUNT),
+    )
+    this.immediateBacklogMaxChars = Math.max(
+      0,
+      Math.trunc(options.immediateBacklogMaxChars ?? DEFAULT_IMMEDIATE_BACKLOG_MAX_CHARS),
     )
     this.now = options.now ?? (() => Date.now())
     for (const owner of options.owners ?? []) this.registerOwner(owner)
@@ -1063,13 +1094,63 @@ export class AttentionRouter {
     const source = context.source ?? 'attention'
 
     if (route === 'immediate') {
+      const prior = this.mailbox.countUnreadBefore(
+        target.ownerId,
+        message.channel_key,
+        message.seq,
+        access.minSeq,
+      )
+      let inlinedBacklog: MailboxMessage[] = []
+      let backlogBlock: string | null = null
+      let deferredBacklogCount = 0
+
+      if (prior.count > 0) {
+        if (prior.count <= this.immediateBacklogMaxCount && this.immediateBacklogMaxChars > 0) {
+          const candidates = this.mailbox
+            .listMessages(message.channel_key, {
+              ownerId: target.ownerId,
+              afterSeq: prior.afterSeq,
+              minSeq: access.minSeq,
+              limit: prior.count,
+            })
+            .filter((item) => item.seq < message.seq)
+          if (candidates.length === prior.count) {
+            const block = [
+              tr('attention.immediate.backlog_header', { count: candidates.length }),
+              ...candidates.map((item) => this.renderBacklogMessage(target.ownerId, item)),
+            ].join('\n')
+            if (block.length <= this.immediateBacklogMaxChars) {
+              inlinedBacklog = candidates
+              backlogBlock = block
+            } else {
+              deferredBacklogCount = prior.count
+            }
+          } else {
+            deferredBacklogCount = prior.count
+          }
+        } else {
+          deferredBacklogCount = prior.count
+        }
+      }
+
+      const contentLines = [
+        ...this.announcementLines(target.ownerId, message.channel_key, access),
+        ...(backlogBlock ? [backlogBlock] : []),
+        this.renderInbound(target.ownerId, message) ?? inboxContent,
+        ...(deferredBacklogCount > 0
+          ? [
+              tr('attention.immediate.backlog_notice', {
+                count: deferredBacklogCount,
+                channel_key: message.channel_key,
+              }),
+            ]
+          : []),
+      ]
+
       target.inbox.push(
         {
           participant_id: context.reply_participant_id ?? message.speaker_id,
-          content: [
-            ...this.announcementLines(target.ownerId, message.channel_key, access),
-            this.renderInbound(target.ownerId, message) ?? inboxContent,
-          ].join('\n'),
+          content: contentLines.join('\n'),
           conversation_id: null,
           source,
           attachments:
@@ -1085,12 +1166,24 @@ export class AttentionRouter {
             mailbox_seq: message.seq,
             message_id: message.message_id,
             attention_route: 'immediate',
+            ...(inlinedBacklog.length > 0
+              ? {
+                  inlined_backlog_count: inlinedBacklog.length,
+                  inlined_backlog_seqs: inlinedBacklog.map((item) => item.seq),
+                }
+              : {}),
+            ...(deferredBacklogCount > 0 ? { deferred_backlog_count: deferredBacklogCount } : {}),
           },
         },
         { wake: true },
       )
-      this.mailbox.markRead(target.ownerId, message.channel_key, message.seq)
-      await this.notifyDeliveredRead(target.ownerId, message.channel_key, [message])
+      if (deferredBacklogCount === 0) {
+        this.mailbox.markRead(target.ownerId, message.channel_key, message.seq)
+        await this.notifyDeliveredRead(target.ownerId, message.channel_key, [
+          ...inlinedBacklog,
+          message,
+        ])
+      }
       this.reconcileChannelAfterRead(target.ownerId, message.channel_key)
       this.feedbackScheduler?.schedule({
         event_id: message.message_id,
@@ -1202,7 +1295,14 @@ export class AttentionRouter {
       return [{ message, preview: truncate(message.content, 240) }]
     })
     if (!entries.length) return false
+    const first = entries[0]!.message
     const last = entries[entries.length - 1]!.message
+    const priorBeforeDigest = this.mailbox.countUnreadBefore(
+      owner,
+      channel,
+      first.seq,
+      access.minSeq,
+    )
     const lines = [
       ...this.announcementLines(owner, channel, access),
       tr('attention.digest.header', {
@@ -1217,6 +1317,14 @@ export class AttentionRouter {
             content: truncate(entry.message.content, 300),
           }),
       ),
+      ...(priorBeforeDigest.count > 0
+        ? [
+            tr('attention.immediate.backlog_notice', {
+              count: priorBeforeDigest.count,
+              channel_key: channel,
+            }),
+          ]
+        : []),
       tr('attention.digest.footer', { channel_key: channel }),
     ]
     target.inbox.push(
@@ -1230,16 +1338,21 @@ export class AttentionRouter {
           message_ids: entries.map((entry) => entry.message.message_id),
           mailbox_seqs: entries.map((entry) => entry.message.seq),
           attention_route: 'digest',
+          ...(priorBeforeDigest.count > 0
+            ? { deferred_backlog_count: priorBeforeDigest.count }
+            : {}),
         },
       },
       { wake: options.wake ?? true },
     )
-    this.mailbox.markRead(owner, channel, last.seq)
-    void this.notifyDeliveredRead(
-      owner,
-      channel,
-      entries.map((entry) => entry.message),
-    )
+    if (priorBeforeDigest.count === 0) {
+      this.mailbox.markRead(owner, channel, last.seq)
+      void this.notifyDeliveredRead(
+        owner,
+        channel,
+        entries.map((entry) => entry.message),
+      )
+    }
     this.reconcileChannelAfterRead(owner, channel)
     for (const entry of entries) {
       this.feedbackScheduler?.schedule({
