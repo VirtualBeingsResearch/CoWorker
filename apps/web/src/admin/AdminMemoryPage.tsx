@@ -1,6 +1,7 @@
 import { useFollowTail } from '../hooks/useFollowTail'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import {
+  Tag,
   Button,
   CodeSurface,
   DisclosureRow,
@@ -492,10 +493,9 @@ function MemoryTreeNode({ node, depth = 0 }: { node: Json; depth?: number }) {
           {meta && <small>{meta}</small>}
           {node.summary && <p className="hub-tree-preview">{node.summary}</p>}
         </span>
-        <span className="hub-pill" data-tone={node.raw_available ? 'success' : 'neutral'}>
-          <i aria-hidden="true" />
+        <Tag shape="pill" tone={node.raw_available ? 'success' : 'neutral'} dot>
           {node.raw_available ? t('原文可达') : t('仅摘要')}
-        </span>
+        </Tag>
       </summary>
       {children.length > 0 && (
         <div className="hub-tree-detail">
@@ -688,13 +688,9 @@ function ShortTermMemoryView({
               {' / '}
               {Number(water.capacity).toLocaleString()} Token
             </span>
-            <span
-              className="hub-pill"
-              data-tone={water.source === 'provider' ? 'success' : 'neutral'}
-            >
-              <i aria-hidden="true" />
+            <Tag shape="pill" tone={water.source === 'provider' ? 'success' : 'neutral'} dot>
               {water.source === 'provider' ? t('Provider 精确值') : t('本地估算值')}
-            </span>
+            </Tag>
           </div>
           <div className="hub-memory-facts">
             <span className="hub-memory-model" title={measured}>
@@ -938,10 +934,9 @@ function ShortTermMemoryView({
           >
             <div className="hub-stream-title">
               <h2>{t('当前消息尾部')}</h2>
-              <span className="hub-pill" data-tone="success">
-                <i aria-hidden="true" />
+              <Tag shape="pill" tone={"success"} dot>
                 {t('实时同步')}
-              </span>
+              </Tag>
             </div>
             <div className="hub-stream-tools">
               <SearchField

@@ -152,20 +152,18 @@ function ChannelStatusRow({ draft }: { draft: Json }) {
       <article className="channel-status-card">
         <header>
           <b>{t('桌面端')} / Stream</b>
-          <span className="hub-pill" data-tone="success">
-            <i />
+          <Tag shape="pill" tone={"success"} dot>
             {t('已连接')}
-          </span>
+          </Tag>
         </header>
         <small>{localRules ? t('{{count}} 条规则', { count: localRules }) : t('未限制')}</small>
       </article>
       <article className="channel-status-card">
         <header>
           <b>{tr('web.hub.wecom')}</b>
-          <span className="hub-pill" data-tone={wecomActive ? 'accent' : 'neutral'}>
-            <i />
+          <Tag shape="pill" tone={wecomActive ? 'accent' : 'neutral'} dot>
             {t(wecomActive ? '运行中' : '未启用')}
-          </span>
+          </Tag>
         </header>
         <small>
           {wecomBots.length
@@ -176,20 +174,18 @@ function ChannelStatusRow({ draft }: { draft: Json }) {
       <article className="channel-status-card">
         <header>
           <b>{t('微信 Claw')}</b>
-          <span className="hub-pill" data-tone={weixinEnabled ? 'warning' : 'neutral'}>
-            <i />
+          <Tag shape="pill" tone={weixinEnabled ? 'warning' : 'neutral'} dot>
             {t(weixinEnabled ? '待扫码' : '未启用')}
-          </span>
+          </Tag>
         </header>
         <small>{weixinEnabled ? t('扫码连接微信') : t('微信 Claw 已停用')}</small>
       </article>
       <article className="channel-status-card">
         <header>
           <b>{tr('web.hub.telegram')} Bot</b>
-          <span className="hub-pill" data-tone={telegramActive ? 'accent' : 'neutral'}>
-            <i />
+          <Tag shape="pill" tone={telegramActive ? 'accent' : 'neutral'} dot>
             {t(telegramActive ? '运行中' : '未启用')}
-          </span>
+          </Tag>
         </header>
         <small>
           {telegramBots.length

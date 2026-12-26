@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { TriangleAlert, Check } from 'lucide-react'
 import { useNavigationGuard } from './useAdminNavigation'
-import { Button, EditableCombobox, Select, Switch } from '@coworker/ui/primitives'
+import {
+  Tag,
+ Button, EditableCombobox, Select, Switch } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
 import { t, useAdminI18n } from '../i18n/admin'
 import { LineNumberTextarea } from './LineNumberTextarea'
@@ -16,9 +18,9 @@ const MEMORY_MODEL_SEPARATOR = '\u0000'
 
 function ModelCardHeader({ children }: { children: ReactNode }) {
   return (
-    <span className="hub-tag" data-tone="accent">
+    <Tag tone={"accent"}>
       {children}
-    </span>
+    </Tag>
   )
 }
 
@@ -254,10 +256,9 @@ function MainModelSettings() {
               {draft.active.provider} / {draft.active.model}
             </strong>
           </div>
-          <span className="hub-pill" data-tone="success">
-            <i />
+          <Tag shape="pill" tone={"success"} dot>
             {t('已连接')}
-          </span>
+          </Tag>
         </div>
         <div className="hub-model-main">
           <Select
@@ -729,10 +730,9 @@ function SpriteModelSettings({ spriteId, spriteName }: { spriteId: string; sprit
                   })}
             </small>
           </div>
-          <span className="hub-pill" data-tone="success">
-            <i />
+          <Tag shape="pill" tone={"success"} dot>
             {t('已连接')}
-          </span>
+          </Tag>
         </div>
         {spriteStatus === 'archived' && (
           <div className="notice amber">

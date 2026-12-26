@@ -23,7 +23,9 @@ import { formatDateTime } from '../../lib/dateTime'
 import { t, useAdminI18n } from '../../i18n/admin'
 import { Empty, Loading, useLoad, useUrlTab } from '../primitives'
 import { DataTable, Drawer, useConfirm } from '@coworker/ui/patterns'
-import { Button, Checkbox, Input, SegmentedControl, Select } from '@coworker/ui/primitives'
+import {
+  Tag,
+ Button, Checkbox, Input, SegmentedControl, Select } from '@coworker/ui/primitives'
 import { parsePairingPreview } from './pairingPreview'
 import { HubTabs, usePageChrome } from '../pageChrome'
 import {
@@ -167,10 +169,9 @@ export function AttentionRoomsPage({ hostName: _hostName }: { hostName: string }
   const actions = useMemo(
     () => (
       <>
-        <span className="hub-pill" data-tone={online ? 'success' : 'neutral'}>
-          <i />
+        <Tag shape="pill" tone={online ? 'success' : 'neutral'} dot>
           {t('节点在线')}
-        </span>
+        </Tag>
         <Button
           size="sm"
           onClick={refresh}
@@ -429,18 +430,17 @@ function NetworkPeersView({
               <div className="im-node-identity">
                 <div className="im-node-id">
                   <code>{nodeId}</code>
-                  <span className="hub-pill" data-tone="success">
-                    <i />
+                  <Tag shape="pill" tone={"success"} dot>
                     {t('在线')}
-                  </span>
+                  </Tag>
                 </div>
                 <p>{t('公开身份与可配对能力摘要。')}</p>
               </div>
               <div className="im-node-caps">
                 {capabilities.map((key) => (
-                  <span className="hub-tag" data-tone="accent" key={key}>
+                  <Tag tone={"accent"} key={key}>
                     {t(key === 'participant' ? 'Participant' : key === 'relay' ? 'Relay' : 'Host')}
-                  </span>
+                  </Tag>
                 ))}
               </div>
             </div>
@@ -512,23 +512,21 @@ function NetworkPeersView({
                         <div className="im-pairing-heading">
                           <b>{t('跨设备可达端点（可选）')}</b>
                           {endpointSource === 'tunnel' ? (
-                            <span className="hub-pill" data-tone="success">
-                              <i />
+                            <Tag shape="pill" tone={"success"} dot>
                               {t('自动 · Cloudflare Tunnel')}
-                            </span>
+                            </Tag>
                           ) : endpointSource === 'manual' ? (
-                            <span className="hub-pill" data-tone="success">
-                              <i />
+                            <Tag shape="pill" tone={"success"} dot>
                               {t('已配置公网 HTTPS')}
-                            </span>
+                            </Tag>
                           ) : net.relay_connected ? (
-                            <span className="hub-tag" data-tone="accent">
+                            <Tag tone={"accent"}>
                               {t('自托管中继在线')}
-                            </span>
+                            </Tag>
                           ) : (
-                            <span className="hub-tag" data-tone="neutral">
+                            <Tag tone={"neutral"}>
                               {t('仅本机回环')}
-                            </span>
+                            </Tag>
                           )}
                         </div>
                         <small>
@@ -725,9 +723,9 @@ function NetworkPeersView({
                     <li className="im-pair-invite-item" key={inv.token_id}>
                       <div className="im-pair-request-meta">
                         <b>{inv.label || inv.token_id}</b>
-                        <span className="hub-tag" data-tone="accent">
+                        <Tag tone={"accent"}>
                           {t(inv.mode === 'auto_accept' ? '免确认' : '需人工确认')}
-                        </span>
+                        </Tag>
                         <span>
                           {inv.used_count + inv.pending_count}/{inv.max_uses}
                         </span>
@@ -765,9 +763,9 @@ function NetworkPeersView({
                   <div className="im-pair-request-body">
                     <div className="im-friend-id">
                       <b>{req.requester_name}</b>
-                      <span className="hub-tag" data-tone="neutral">
+                      <Tag tone={"neutral"}>
                         {t('对方自报')}
-                      </span>
+                      </Tag>
                       <code>{req.requester_node_id}</code>
                     </div>
                     <div className="im-pair-request-meta">
@@ -885,13 +883,9 @@ function NetworkPeersView({
               <b>{t('参与者能力')}</b>
               <small>{t('Host 能力启用时服务端会自动启用 Participant。')}</small>
             </span>
-            <span
-              className="hub-pill"
-              data-tone={settings?.capabilities.participant ? 'success' : 'neutral'}
-            >
-              <i />
+            <Tag shape="pill" tone={settings?.capabilities.participant ? 'success' : 'neutral'} dot>
               {t(settings?.capabilities.participant ? '启用' : '停用')}
-            </span>
+            </Tag>
           </div>
         </div>
         {settingsError && <p className="im-feedback error">{settingsError}</p>}
@@ -946,13 +940,10 @@ function NetworkPeersView({
                 <div className="im-pair-request-meta">
                   <b>{bundlePreview.name}</b>
                   <code>{bundlePreview.nodeId}</code>
-                  <span className="hub-tag" data-tone="accent">
+                  <Tag tone={"accent"}>
                     {t(bundlePreview.kind === 'invite' ? '一次性邀请码' : '静态配对包')}
-                  </span>
-                  <span
-                    className="hub-tag"
-                    data-tone={bundlePreview.scope === 'direct_https' ? 'accent' : 'neutral'}
-                  >
+                  </Tag>
+                  <Tag tone={bundlePreview.scope === 'direct_https' ? 'accent' : 'neutral'}>
                     {t(
                       bundlePreview.scope === 'direct_https'
                         ? '公网 HTTPS'
@@ -962,7 +953,7 @@ function NetworkPeersView({
                             ? '仅出站节点'
                             : '无直连端点',
                     )}
-                  </span>
+                  </Tag>
                   <span>ed25519 {bundlePreview.fingerprint}</span>
                 </div>
                 {bundlePreview.warnings.includes('loopback_only') && (
@@ -1027,46 +1018,40 @@ function NetworkPeersView({
                 cell: (peer) => {
                   if (!peer.enabled) {
                     return (
-                      <span className="hub-pill" data-tone="neutral">
-                        <i />
+                      <Tag shape="pill" tone={"neutral"} dot>
                         {t('已停用')}
-                      </span>
+                      </Tag>
                     )
                   }
                   if (peer.pairing_state === 'pending_outbound') {
                     return (
-                      <span className="hub-pill" data-tone="accent">
-                        <i />
+                      <Tag shape="pill" tone={"accent"} dot>
                         {t('等待对方确认')}
-                      </span>
+                      </Tag>
                     )
                   }
                   if (!peer.online) {
                     return (
-                      <span className="hub-pill" data-tone="neutral">
-                        <i />
+                      <Tag shape="pill" tone={"neutral"} dot>
                         {peer.reachability === 'outbound_only' ? t('反向流离线') : t('不可达')}
-                      </span>
+                      </Tag>
                     )
                   }
                   if (peer.reverse_connected) {
                     return (
-                      <span className="hub-pill" data-tone="success">
-                        <i />
+                      <Tag shape="pill" tone={"success"} dot>
                         {t('反向长连在线')}
-                      </span>
+                      </Tag>
                     )
                   }
                   return peer.via_node_id || peer.relay_url ? (
-                    <span className="hub-pill" data-tone="accent">
-                      <i />
+                    <Tag shape="pill" tone={"accent"} dot>
                       {t('中继可达')}
-                    </span>
+                    </Tag>
                   ) : (
-                    <span className="hub-pill" data-tone="success">
-                      <i />
+                    <Tag shape="pill" tone={"success"} dot>
                       {t('直连可达')}
-                    </span>
+                    </Tag>
                   )
                 },
               },
@@ -1081,7 +1066,7 @@ function NetworkPeersView({
                   return caps.length ? (
                     <span className="im-tag-row">
                       {caps.map((key) => (
-                        <span className="hub-tag" key={key}>
+                        <Tag key={key}>
                           {t(
                             key === 'participant'
                               ? 'Participant'
@@ -1089,7 +1074,7 @@ function NetworkPeersView({
                                 ? 'Relay'
                                 : 'Host',
                           )}
-                        </span>
+                        </Tag>
                       ))}
                     </span>
                   ) : (
@@ -1327,7 +1312,7 @@ function HostedRoomsView({
                     {
                       id: 'kind',
                       header: t('形态'),
-                      cell: (room) => <span className="hub-tag">{roomKindLabel(room)}</span>,
+                      cell: (room) => <Tag >{roomKindLabel(room)}</Tag>,
                     },
                     {
                       id: 'members',
@@ -1365,25 +1350,21 @@ function HostedRoomsView({
                       header: t('托管状态'),
                       cell: (room) =>
                         !isLocalMember(room) ? (
-                          <span className="hub-pill" data-tone="neutral">
-                            <i />
+                          <Tag shape="pill" tone={"neutral"} dot>
                             {t('非成员')} · E2EE
-                          </span>
+                          </Tag>
                         ) : roomIsRetiring(room) ? (
-                          <span className="hub-pill" data-tone="warning">
-                            <i />
+                          <Tag shape="pill" tone={"warning"} dot>
                             {t('7 天卸任中')}
-                          </span>
+                          </Tag>
                         ) : room.archived === true ? (
-                          <span className="hub-pill" data-tone="neutral">
-                            <i />
+                          <Tag shape="pill" tone={"neutral"} dot>
                             {t('已归档')}
-                          </span>
+                          </Tag>
                         ) : (
-                          <span className="hub-pill" data-tone="success">
-                            <i />
+                          <Tag shape="pill" tone={"success"} dot>
                             {t('正常运行')}
-                          </span>
+                          </Tag>
                         ),
                     },
                   ]}
@@ -1579,10 +1560,9 @@ function RoomInspector({
                       {t('是')} · {t('支持只读审计')}
                     </span>
                   ) : (
-                    <span className="hub-pill" data-tone="neutral">
-                      <i />
+                    <Tag shape="pill" tone={"neutral"} dot>
                       {t('非成员')} · E2EE
-                    </span>
+                    </Tag>
                   )}
                 </dd>
               </div>
@@ -2045,13 +2025,9 @@ function AttentionPolicyView({
                 id: 'reachable',
                 header: t('可达性'),
                 cell: ({ room }) => (
-                  <span
-                    className="hub-pill"
-                    data-tone={room.reachable === false ? 'neutral' : 'success'}
-                  >
-                    <i />
+                  <Tag shape="pill" tone={room.reachable === false ? 'neutral' : 'success'} dot>
                     {t(room.reachable === false ? '不可达' : '可达')}
-                  </span>
+                  </Tag>
                 ),
               },
               {

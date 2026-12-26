@@ -11,6 +11,7 @@ import {
   type UsageWindowKey,
 } from '../lib/usageStats'
 import { CurrencyCostSummary } from './CurrencyCostSummary'
+import { Tag } from '@coworker/ui/primitives'
 
 type AdminUsageOverviewProps = {
   stats: UsageStats | null
@@ -145,15 +146,13 @@ export function AdminUsageOverview({
             </i>
             <span className="hub-usage-status">
               {executionIssues ? (
-                <span className="hub-pill" data-tone="danger">
-                  <i />
+                <Tag shape="pill" tone={"danger"} dot>
                   {t('{{count}} 项需检查', { count: formatCount(executionIssues) })}
-                </span>
+                </Tag>
               ) : (
-                <span className="hub-pill" data-tone="success">
-                  <i />
+                <Tag shape="pill" tone={"success"} dot>
                   {t('暂无异常')}
-                </span>
+                </Tag>
               )}
             </span>
             <a className="hub-usage-open" href={analyticsHref} onClick={onOpenAnalytics}>

@@ -1,5 +1,7 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { Button, SearchField, ShortcutKeys } from '@coworker/ui/primitives'
+import {
+  Tag,
+ Button, SearchField, ShortcutKeys } from '@coworker/ui/primitives'
 import { useConfirm } from '@coworker/ui/patterns'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import {
@@ -615,9 +617,9 @@ export function ContentManager() {
                   {activeFile || primaryFile}
                 </code>
                 {isPrimaryFile && (
-                  <span className="hub-tag" data-tone="accent">
+                  <Tag tone={"accent"}>
                     {t('主')}
-                  </span>
+                  </Tag>
                 )}
               </div>
               <div className="content-editor-facts">
@@ -722,10 +724,9 @@ export function ContentManager() {
               </div>
             )}
             <footer className="content-editor-foot">
-              <span className="hub-pill" data-tone={saveStateTone}>
-                <i />
+              <Tag shape="pill" tone={saveStateTone} dot>
                 {saveState}
-              </span>
+              </Tag>
               <div className="content-editor-actions">
                 {selected && !isPrimaryFile && (
                   <Button

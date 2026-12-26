@@ -34,6 +34,7 @@ import {
   useConfirm,
 } from '@coworker/ui/patterns'
 import {
+  Tag,
   DisclosureRow,
   Chip,
   Button,
@@ -441,9 +442,9 @@ export function SpritesPage() {
                         <small>{item.manifest.role || item.manifest.id}</small>
                         <span className="sr-only">{t(spriteStatusLabel(status))}</span>
                       </span>
-                      <span className="hub-pill sprite-row-pill" data-tone={statusTone(status)}>
+                      <Tag shape="pill" tone={statusTone(status)} className="sprite-row-pill">
                         {t(spriteStatusLabel(status))}
-                      </span>
+                      </Tag>
                     </button>
                   )
                 }}
@@ -942,9 +943,9 @@ function SpriteDetailBody({
         <div className="sprite-head-copy">
           <div className="sprite-title-line">
             <h2>{manifest.name}</h2>
-            <span className="hub-pill" data-tone={statusTone(status)}>
+            <Tag shape="pill" tone={statusTone(status)}>
               {t(spriteStatusLabel(status))}
-            </span>
+            </Tag>
           </div>
           <p className="sprite-role-line">{manifest.role || t('未填写职责')}</p>
           <small className="sprite-meta-line">
@@ -1285,10 +1286,9 @@ function SpriteOverview({
             <div className="sprite-card-title-row">
               <h3>{t('外部通信授权')}</h3>
               {manifest.authorized_participants.length > 0 && (
-                <span className="hub-pill" data-tone="success">
-                  <i />
+                <Tag shape="pill" tone={"success"} dot>
                   {t('已授权')}
-                </span>
+                </Tag>
               )}
             </div>
             <p className="sprite-card-note">{grantSummary}</p>

@@ -1,6 +1,8 @@
 import { useState, useMemo, useEffect } from 'react'
 import { Search, Activity, RefreshCw } from 'lucide-react'
-import { type SelectEntry, Select, Button, SearchField } from '@coworker/ui/primitives'
+import {
+  Tag,
+ type SelectEntry, Select, Button, SearchField } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
 import { Panel, Loading, Empty, useLoad, api } from './primitives'
@@ -264,10 +266,9 @@ function ChannelTrafficPanel({ data, error }: { data: Json | null; error: string
                 <code className="hub-traffic-peer" title={entry.participant_id}>
                   {entry.participant_id || '—'}
                 </code>
-                <span className="hub-pill" data-tone={trafficTone(entry.status)}>
-                  <i aria-hidden="true" />
+                <Tag shape="pill" tone={trafficTone(entry.status)} dot>
                   {t(TRAFFIC_STATUSES[entry.status] || entry.status || '未知')}
-                </span>
+                </Tag>
                 <small className="hub-traffic-source">
                   {t(TRAFFIC_SOURCES[entry.source] || entry.source || '未知')}
                   {entry.reason ? ` · ${t(TRAFFIC_REASONS[entry.reason] || entry.reason)}` : ''}
@@ -359,10 +360,10 @@ export function Audit() {
         <article className="hub-metric">
           <header>
             <span>{t('今日消息流量')}</span>
-            <span className="hub-pill" data-tone={deliveryRate >= 99 ? 'success' : 'warning'}>
+            <Tag shape="pill" data-tone={deliveryRate>= 99 ? 'success' : 'warning'}>
               <i aria-hidden="true" />
               {t('正常运行 {{rate}}%', { rate: deliveryRate })}
-            </span>
+            </Tag>
           </header>
           <strong>
             {todayTraffic.length.toLocaleString()} <em>{t('条')}</em>
@@ -374,10 +375,9 @@ export function Audit() {
         <article className="hub-metric">
           <header>
             <span>{t('策略拦截与异常')}</span>
-            <span className="hub-pill" data-tone="warning">
-              <i aria-hidden="true" />
+            <Tag shape="pill" tone={"warning"} dot>
               {t('可按结果筛选')}
-            </span>
+            </Tag>
           </header>
           <strong>
             {blocked.toLocaleString()} <em>{t('次')}</em>
@@ -393,13 +393,9 @@ export function Audit() {
         <article className="hub-metric">
           <header>
             <span>{t('环境与存储健康')}</span>
-            <span
-              className="hub-pill"
-              data-tone={passedChecks === checks.length ? 'success' : 'warning'}
-            >
-              <i aria-hidden="true" />
+            <Tag shape="pill" tone={passedChecks === checks.length ? 'success' : 'warning'} dot>
               {passedChecks === checks.length ? t('全部健康') : t('有待处理')}
-            </span>
+            </Tag>
           </header>
           <strong>
             {passedChecks} / {checks.length} <em>{t('项通过')}</em>
@@ -459,15 +455,15 @@ export function Audit() {
                     </time>
                     <div className="hub-timeline-event">
                       <header>
-                        <span className="hub-tag">{area}</span>
+                        <Tag >{area}</Tag>
                         <b>{action}</b>
-                        <i
-                          className="hub-pill"
-                          data-tone={entry.result === 'ok' ? 'success' : 'danger'}
+                        <Tag
+                          shape="pill"
+                          tone={entry.result === 'ok' ? 'success' : 'danger'}
+                          dot
                         >
-                          <i aria-hidden="true" />
                           {entry.result === 'ok' ? t('成功') : entry.result}
-                        </i>
+                        </Tag>
                       </header>
                       <code>{entry.target || '—'}</code>
                       {entry.detail && <p>{entry.detail}</p>}

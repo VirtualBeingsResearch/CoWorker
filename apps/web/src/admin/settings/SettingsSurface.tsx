@@ -6,7 +6,9 @@
  */
 import { useId, type ReactNode } from 'react'
 import { RotateCcw } from 'lucide-react'
-import { Chip } from '@coworker/ui/primitives'
+import {
+  Tag,
+ Chip } from '@coworker/ui/primitives'
 
 import { t } from '../../i18n/admin'
 
@@ -62,9 +64,9 @@ export function SettingsCard({
           {description ? <p>{description}</p> : null}
         </div>
         {badge ? (
-          <span className="hub-pill" data-tone={badge.tone || 'neutral'}>
+          <Tag shape="pill" tone={badge.tone || 'neutral'}>
             {badge.label}
-          </span>
+          </Tag>
         ) : null}
         {action ? <div className="hub-settings-card-actions">{action}</div> : null}
       </header>

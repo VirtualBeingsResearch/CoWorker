@@ -13,7 +13,9 @@ import {
 import type { Activity } from 'lucide-react'
 import { type Section, sectionHref, modelPricingHref } from './adminNavigation'
 import { MetricCard } from '@coworker/ui/patterns'
-import { Button, type SelectEntry, Select } from '@coworker/ui/primitives'
+import {
+  Tag,
+ Button, type SelectEntry, Select } from '@coworker/ui/primitives'
 import type { Json } from './settings/types'
 import { t, tr } from '../i18n/admin'
 import { AdminUsageOverview } from './UsageOverview'
@@ -167,30 +169,25 @@ export function Overview({
     },
   ]
   const statePill = paused ? (
-    <span className="hub-pill" data-tone="accent">
-      <i />
+    <Tag shape="pill" tone={"accent"} dot>
       {t('已暂停')}
-    </span>
+    </Tag>
   ) : errorState ? (
-    <span className="hub-pill" data-tone="danger">
-      <i />
+    <Tag shape="pill" tone={"danger"} dot>
       {t('异常退避')}
-    </span>
+    </Tag>
   ) : resting ? (
-    <span className="hub-pill" data-tone="warning">
-      <i />
+    <Tag shape="pill" tone={"warning"} dot>
       {tr('web.hub.idle')}
-    </span>
+    </Tag>
   ) : running ? (
-    <span className="hub-pill" data-tone="success">
-      <i />
+    <Tag shape="pill" tone={"success"} dot>
       {t('运行中')}
-    </span>
+    </Tag>
   ) : (
-    <span className="hub-pill" data-tone="neutral">
-      <i />
+    <Tag shape="pill" tone={"neutral"} dot>
       {t('等待信号')}
-    </span>
+    </Tag>
   )
   return (
     <div className="page-stack hub-overview">

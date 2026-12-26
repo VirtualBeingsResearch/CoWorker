@@ -28,7 +28,9 @@ import type {
   TriggerStatusFilter,
 } from '../api/types'
 import { t } from '../i18n/admin'
-import { DisclosureRow, Button, Input, Textarea, Select } from '@coworker/ui/primitives'
+import {
+  Tag,
+ DisclosureRow, Button, Input, Textarea, Select } from '@coworker/ui/primitives'
 import { CopyButton, useConfirm } from '@coworker/ui/patterns'
 import { Empty, Field, Loading, Panel, api, useLoad } from './primitives'
 import { withSpriteQuery } from './SubjectBar'
@@ -653,23 +655,19 @@ export function TriggerPanel({
                 <div className="trigger-record-main">
                   <div className="trigger-record-line">
                     <div className="trigger-badges">
-                      <span className={`hub-tag trigger-kind-tag kind-${kind}`}>
+                      <Tag className={`trigger-kind-tag kind-${kind}`}>
                         {t(TRIGGER_KIND_LABEL[kind])}
-                      </span>
-                      <span
-                        className="hub-pill trigger-status-pill"
-                        data-tone={
+                      </Tag>
+                      <Tag shape="pill" tone={
                           status === 'active'
                             ? 'success'
                             : status === 'error'
                               ? 'danger'
                               : 'neutral'
-                        }
-                      >
-                        <i />
+                        } dot className="trigger-status-pill">
                         {t(TRIGGER_STATUS_LABEL[status])}
                         {status === 'error' && <TriangleAlert size={11} />}
-                      </span>
+                      </Tag>
                       {(record.tags ?? []).map((tag) => (
                         <i className="trigger-tag" key={tag}>
                           {tag}

@@ -9,7 +9,9 @@ import {
   type ReactNode,
 } from 'react'
 import { DataTable, FilterBar } from '@coworker/ui/patterns'
-import { Button } from '@coworker/ui/primitives'
+import {
+  Tag,
+ Button } from '@coworker/ui/primitives'
 import {
   ArrowUpRight,
   CalendarRange,
@@ -1269,40 +1271,40 @@ export function AdminUsageAnalytics({
         </span>
         <div className="usage-confidence-alerts">
           {unpricedModelCount > 0 && (
-            <a className="hub-pill" data-tone="warning" href={pricingHref}>
-              <i />
-              {t('定价覆盖 {{count}} 项未定价', { count: formatCount(unpricedModelCount) })}
+            <a className="usage-alert-link" href={pricingHref}>
+              <Tag shape="pill" tone="warning" dot>
+                {t('定价覆盖 {{count}} 项未定价', { count: formatCount(unpricedModelCount) })}
+              </Tag>
             </a>
           )}
           {finite(windowStats.tool_errors) > 0 && (
             <button
               type="button"
-              className="hub-pill"
-              data-tone="danger"
+              className="usage-alert-link"
               onClick={() => onOpenLogs('', '', 'tool_result')}
             >
-              <i />
-              {t('{{count}} 次工具错误', { count: formatCount(windowStats.tool_errors) })}
+              <Tag shape="pill" tone="danger" dot>
+                {t('{{count}} 次工具错误', { count: formatCount(windowStats.tool_errors) })}
+              </Tag>
             </button>
           )}
           {finite(windowStats.bubble_timeouts) > 0 && (
             <button
               type="button"
-              className="hub-pill"
-              data-tone="warning"
+              className="usage-alert-link"
               onClick={() => onOpenLogs()}
             >
-              <i />
-              {t('{{count}} 次自主超时', { count: formatCount(windowStats.bubble_timeouts) })}
+              <Tag shape="pill" tone="warning" dot>
+                {t('{{count}} 次自主超时', { count: formatCount(windowStats.bubble_timeouts) })}
+              </Tag>
             </button>
           )}
           {unpricedModelCount === 0 &&
             finite(windowStats.tool_errors) === 0 &&
             finite(windowStats.bubble_timeouts) === 0 && (
-              <span className="hub-pill" data-tone="success">
-                <i />
+              <Tag shape="pill" tone="success" dot>
                 {t('暂无异常')}
-              </span>
+              </Tag>
             )}
         </div>
       </section>

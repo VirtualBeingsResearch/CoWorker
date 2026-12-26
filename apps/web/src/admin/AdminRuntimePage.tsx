@@ -24,6 +24,7 @@ import {
   Search,
 } from 'lucide-react'
 import {
+  Tag,
   Button,
   CodeSurface,
   Input,
@@ -396,13 +397,9 @@ function Tasks({
               <article className={'runtime-task ' + task.status} key={task.id}>
                 <div className="runtime-task-main">
                   <div className="runtime-task-line">
-                    <span
-                      className="hub-pill"
-                      data-tone={TASK_STATUS_TONE[task.status] || 'neutral'}
-                    >
-                      <i />
+                    <Tag shape="pill" tone={TASK_STATUS_TONE[task.status] || 'neutral'} dot>
                       {t(TASK_STATUS[task.status] || task.status)}
-                    </span>
+                    </Tag>
                     <b className="runtime-task-title">{task.description}</b>
                   </div>
                   {task.details && <p className="runtime-task-details">{task.details}</p>}
