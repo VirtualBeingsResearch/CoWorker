@@ -21,10 +21,15 @@
 ## 交互契约
 
 - **反馈分级**：瞬时成功使用 `Toast`；可修正的校验或提交错误内联展示在控件或表单旁，不清空用户输入；页面级失败展示带重试动作的状态卡。
-- **高风险确认**：不可逆操作统一走共享确认弹窗，默认焦点落在“取消”按钮。`action` 返回 Promise 时保持弹窗打开并锁定确认、取消与 `Esc` 直到结束，关闭后将焦点归还触发按钮。
+- **弹窗家族**：`Modal` 是挂载即开的原生 `<dialog>` 顶层壳；`Dialog`（sm/md/lg）提供固定头部、独立滚动正文与固定页脚；`Drawer`（start/end 贴边、sm/md/lg）为满高侧栏，内部浮层自动挂入抽屉自身。两者均提供 `closeLabel`、`busy`（锁定 Esc/遮罩/关闭按钮）与 `dismissOnBackdrop`。原生 `<dialog>` 顶层栈保证弹窗内再开弹窗时 `Esc` 只关闭最顶层。
+- **高风险确认**：不可逆操作统一走 `ConfirmDialog`（`tone` 选 danger/primary，`confirmInput` 要求输入匹配词后才解锁），默认焦点落在“取消”按钮；`busy` 锁定全部退出路径。命令式场景挂载 `ConfirmProvider` 后使用 `useConfirm()`：异步 `onConfirm` 失败时弹窗保持打开并内联显示格式化错误，可重试或取消；所有自然语言文案由宿主通过 `defaults` 注入。由于历史栈守护已迁移到自定义弹窗，禁止再使用原生 `confirm()`。
+- **浮层选型**：只读短提示用 `Tooltip`/`HoverCard`；单动作集合用 `Menu`；表单、选择器、小型编辑器等交互面板用锚定 `Popover`（面板内部的 `Select`/`Menu` 自动挂入面板，`Esc` 只关闭面板本身）。
+- **表单字段**：`Field` 支持 `required`（视觉星号并透传控件）与 `error`（`role="alert"` 内联文案，自动接入 `aria-invalid`/`aria-describedby`）；密钥/令牌输入统一用 `SecretInput`（内置显隐切换与清空动作）。
+- **数据项形态**：`Tag` 只做只读标注（可选 `pill` 形态与前置状态点）；`Pill` 是持久化按压筛选；`Chip` 是带移除/动作的紧凑数据项；多值录入用 `TagInput`（回车经 IME 保护、自动去重、`validate` 钩子）。复制类按钮统一 `CopyButton`（含已复制/失败态与拉取型 `value`）。
+- **数据展示**：页内多视图切换用 `Tabs`/`TabPanel`（下划线或 compact 形态，与 `SegmentedTabs` 相同的键盘模型）；确定性进度用 `ProgressBar`；列表分页/加载更多用 `Pagination`；`DataTable` 支持排序表头按钮、选中行高亮与骨架加载行。
 - **异步状态区分**：明确区分首次加载、后台刷新（不闪白）、真实空态（带主操作）与筛选空态（带清除筛选操作）。
 - **键盘、焦点与输入法**：`Enter`、`Esc` 等快捷键经过输入法合成保护（IME composition guard）；可关闭/取消的浮层响应 `Esc` 并在关闭时将焦点归还触发源。
-- **脏状态与草稿**：未保存的表单改动交由共享保存栏管理（失败时保留草稿），聊天输入草稿按目标会话隔离。
+- **脏状态与草稿**：未保存的表单改动交由共享保存栏管理（失败时保留草稿），聊天输入草稿按目标会话隔离；管理端历史栈写入必须经 `apps/web/src/admin/adminHistory.ts`（`pushAdminHistory`/`replaceAdminHistory`），保证未保存离开拦截可以在不产生重复历史条目的前提下回弹。
 
 ## 组件演示站
 
