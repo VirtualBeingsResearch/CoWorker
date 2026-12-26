@@ -131,6 +131,8 @@ function betaMessage(): Record<string, unknown> {
 
 type FixtureOptions = {
   peers?: readonly Record<string, unknown>[]
+  rooms?: readonly Record<string, unknown>[]
+  roomActionResult?: Record<string, unknown>
   messages?: readonly Record<string, unknown>[]
   outbox?: Record<string, unknown>
   pairingError?: string
@@ -147,6 +149,8 @@ type FixtureOptions = {
  */
 function fixtureScript(options: FixtureOptions = {}): string {
   const peers = options.peers ?? peersFixture()
+  const rooms = options.rooms ?? []
+  const roomActionResult = options.roomActionResult ?? { status: 'accepted' }
   const messages = options.messages ?? [betaMessage()]
   const outbox = options.outbox ?? null
   const pairingError = options.pairingError ?? ''
@@ -156,6 +160,8 @@ function fixtureScript(options: FixtureOptions = {}): string {
   return `(() => {
   window.fixtureCalls = []
   window.fixturePeers = ${JSON.stringify(peers)}
+  window.fixtureRooms = ${JSON.stringify(rooms)}
+  window.fixtureRoomActionResult = ${JSON.stringify(roomActionResult)}
   window.fixtureMessages = ${JSON.stringify(messages)}
   window.fixtureOutbox = ${JSON.stringify(outbox)}
   window.fixtureRoutes = ${JSON.stringify(routes)}
@@ -232,6 +238,17 @@ function fixtureScript(options: FixtureOptions = {}): string {
           return ok(sent)
         }
         case 'listRooms':
+          return ok(clone(window.fixtureRooms))
+        case 'roomAction': {
+          record('roomAction', payload)
+          if (data.params && data.params.force_local === true) {
+            window.fixtureRooms = window.fixtureRooms.filter(
+              (room) => !(room.room_id === data.roomId && room.host_node_id === data.hostNodeId),
+            )
+            return ok({ status: 'accepted', room_id: data.roomId, local_only: true })
+          }
+          return ok(clone(window.fixtureRoomActionResult))
+        }
         case 'listRoomInvites':
         case 'listRoomInbox':
         case 'listHostedRooms':
@@ -1304,6 +1321,165 @@ it.skipIf(!ready)(
         .locator('[data-network-reachability]')
         .getByText('peers.network.scopeDirect', { exact: true })
         .waitFor()
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+function remoteRoomFixture(
+  roomId: string,
+  hostNodeId: string,
+  name: string,
+): Record<string, unknown> {
+  return {
+    room_id: roomId,
+    host_node_id: hostNodeId,
+    name,
+    kind: 'group',
+    owner_member_id: `owner@${hostNodeId}`,
+    announcement_version: 0,
+    extensions: {},
+    tags: [],
+    members: [
+      {
+        member_id: `owner@${hostNodeId}`,
+        actor: 'owner',
+        node_id: hostNodeId,
+        role: 'owner',
+        tag_ids: [],
+        history_visible_from_seq: 1,
+        last_read_seq: 0,
+      },
+      {
+        member_id: 'human@im_local',
+        actor: 'human',
+        node_id: 'im_local',
+        role: 'member',
+        tag_ids: [],
+        history_visible_from_seq: 1,
+        last_read_seq: 0,
+      },
+    ],
+    members_visible: true,
+    allow_member_dm: false,
+    read_receipts_enabled: true,
+    post_policy: 'all',
+    invite_policy: 'admins_only',
+    allow_comments: true,
+    allow_multi_hop: true,
+    slow_mode_seconds: 0,
+    voice_speak_policy: 'all',
+    max_attachment_bytes: 1024 * 1024,
+    latest_seq: 0,
+    latest_event_seq: 0,
+    room_state_version: 1,
+    updated_at: NOW,
+    actor: 'human',
+    role: 'member',
+    member_count: 2,
+    history_visible_from_seq: 1,
+    self_tag_ids: [],
+    visible_rooms: [],
+    messages: [],
+    reachable: true,
+    sync_after_seq: 0,
+    sync_after_event_seq: 0,
+  }
+}
+
+it.skipIf(!ready)(
+  'lists all four room-relationship impacts in the peer unbind confirmation dialog',
+  async () => {
+    const peers = peersFixture().map((peer) =>
+      peer.nodeId === 'im_alpha'
+        ? {
+            ...peer,
+            rooms: {
+              hostedMemberRooms: 2,
+              hostedOwnerRooms: 1,
+              remoteHostedRooms: 3,
+              remoteOwnedRooms: 1,
+            },
+          }
+        : peer,
+    )
+    const { browser, page } = await openPanel(fixtureScript({ peers }))
+    try {
+      await openGovernance(page)
+      await peerRow(page, 'im_alpha').getByRole('button', { name: 'peers.unbind' }).click()
+      const dialog = page.getByRole('dialog', { name: 'peers.unbind.title' })
+      await dialog.waitFor()
+      await expectText(dialog, 'peers.unbind.hostedMemberRooms')
+      await expectText(dialog, 'peers.unbind.hostedOwnerRooms')
+      await expectText(dialog, 'peers.unbind.remoteHostedRooms')
+      await expectText(dialog, 'peers.unbind.remoteOwnedRooms')
+    } finally {
+      await browser.close()
+    }
+  },
+  30_000,
+)
+
+it.skipIf(!ready)(
+  'sends camelCase roomAction from RoomInfoPanel, isolates leave fallback per room, and supports direct local removal',
+  async () => {
+    const rooms = [
+      remoteRoomFixture('room-disabled', 'im_gamma', 'Disabled Host Room'),
+      remoteRoomFixture('room-stalled', 'im_alpha', 'Stalled Leave Room'),
+      remoteRoomFixture('room-healthy', 'im_alpha', 'Other Room'),
+    ]
+    const { browser, page } = await openPanel(
+      fixtureScript({ rooms, roomActionResult: { status: 'pending' } }),
+    )
+    try {
+      // 1. Disabled host: RoomInfoPanel offers direct local removal and sends
+      // camelCase `{ roomId, hostNodeId }` with `force_local: true`.
+      await page.getByRole('button', { name: /Disabled Host Room/ }).click()
+      await page.getByRole('button', { name: 'rooms.chat.details' }).click()
+      const infoPane = page.getByRole('complementary', { name: 'rooms.info.title' })
+      await infoPane.waitFor()
+      await infoPane.getByRole('button', { name: 'rooms.leave.removeLocal' }).click()
+      await infoPane.getByRole('button', { name: 'rooms.confirm' }).click()
+      await poll(async () => (await payloadsOf(page, 'roomAction')).length).toBe(1)
+      expect(await payloadsOf(page, 'roomAction')).toContainEqual({
+        roomId: 'room-disabled',
+        hostNodeId: 'im_gamma',
+        action: 'room.leave',
+        params: { force_local: true },
+      })
+
+      // 2. Online host whose leave returns `pending`: RoomInfoPanel reveals the
+      // local-removal escape hatch after the regular leave does not settle.
+      await page.getByRole('button', { name: /Stalled Leave Room/ }).click()
+      await infoPane.getByRole('button', { name: 'rooms.settings.leave' }).click()
+      await infoPane.getByRole('button', { name: 'rooms.confirm' }).click()
+      const fallback = infoPane.getByRole('button', { name: 'rooms.leave.forceLocal' })
+      await fallback.waitFor()
+
+      // 3. Switching rooms remounts RoomInfoPanel so the failed leave state
+      // from `room-stalled` does not bleed into `room-healthy`.
+      await page.getByRole('button', { name: /Other Room/ }).click()
+      await poll(() =>
+        infoPane.getByRole('button', { name: 'rooms.leave.forceLocal' }).count(),
+      ).toBe(0)
+
+      // Returning and triggering the escape hatch removes `room-stalled`.
+      await page.getByRole('button', { name: /Stalled Leave Room/ }).click()
+      await infoPane.getByRole('button', { name: 'rooms.settings.leave' }).click()
+      await infoPane.getByRole('button', { name: 'rooms.confirm' }).click()
+      await fallback.waitFor()
+      await fallback.click()
+      await infoPane.getByRole('button', { name: 'rooms.confirm' }).click()
+      await poll(async () =>
+        (await payloadsOf(page, 'roomAction')).some(
+          (payload) =>
+            (payload as { roomId?: string; params?: { force_local?: boolean } })?.roomId ===
+              'room-stalled' &&
+            (payload as { params?: { force_local?: boolean } })?.params?.force_local === true,
+        ),
+      ).toBe(true)
     } finally {
       await browser.close()
     }

@@ -374,21 +374,28 @@ export abstract class RoomServiceBase {
     }
   }
 
-  protected async dropView(host: string, id: string, actor: string, version?: number) {
+  protected async dropView(
+    host: string,
+    id: string,
+    actor: string,
+    version?: number,
+  ): Promise<boolean> {
     const key = viewKey(host, id, actor)
-    await this.locked(VIEW + key, async () => {
+    return this.locked(VIEW + key, async () => {
+      const existed = this.views.has(key)
       if (version !== undefined) {
         if (
           version <= (this.removed.get(key) ?? 0) ||
           version < (this.views.get(key)?.room_state_version ?? 0)
         )
-          return
+          return false
         await this.options.storage.set(REMOVED + key, version)
         this.removed.set(key, version)
       }
       await this.finishSpaceAccessStaging(VIEW + key)
       this.views.delete(key)
       await this.options.storage.delete(VIEW + key)
+      return existed
     })
   }
 

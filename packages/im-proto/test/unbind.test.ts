@@ -686,6 +686,7 @@ describe('cleanupPeerBeforeUnbind', () => {
       host_node_id: f.hostId,
     })
     const start = f.outbound.length
+    const transientStart = f.transientOut.length
     const summary = await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), {
       notifyPeer: false,
     })
@@ -694,7 +695,6 @@ describe('cleanupPeerBeforeUnbind', () => {
       deletedHostedOwnerRooms: 1,
       leftRemoteRooms: 0,
     })
-    const transientStart = f.transientOut.length
     expect(f.outbound.slice(start).some(({ to }) => to === f.id(f.bob))).toBe(false)
     expect(f.transientOut.slice(transientStart).some(({ to }) => to === f.id(f.bob))).toBe(false)
     expect(
@@ -704,31 +704,29 @@ describe('cleanupPeerBeforeUnbind', () => {
 
   it('counts a room as remotely owned when any local Actor owns it', async () => {
     const f = await fixture()
-    // bob holds two local Actors: `default` joins as a plain member while
-    // `sprite:x` owns the same remote-hosted room.
-    await f.bob.rooms.createOnRemote({
+    // Insert bob's plain-member Actor view BEFORE the owner Actor view so the
+    // Map iterates the member entry first; the owner role must still win.
+    await f.host.rooms.create({
       kind: 'group',
-      name: 'Bob owned',
       room_id: 'b-owned',
-      actor: 'sprite:x',
-      host_node_id: f.hostId,
+      name: 'Bob owned',
+      actor: ACTOR,
     })
-    // The owner Actor invites this node's other local Actor as a member.
-    // The owner Actor invites this node's other local Actor as a member.
-    await f.invite(f.bob, 'b-owned', f.hostId, f.bob, ACTOR, 'sprite:x')
-    // The invite_response op reuses the invite id; let the invite op's own
-    // dispatch drain so the busy guard cannot swallow the join.
-    await f.settle()
+    await f.invite(f.bob, 'b-owned', f.hostId, f.host, ACTOR, ACTOR)
     await f.accept(f.bob, 'b-owned', f.hostId, ACTOR)
+    await f.invite(f.bob, 'b-owned', f.hostId, f.host, 'sprite:x', ACTOR)
+    await f.accept(f.bob, 'b-owned', f.hostId, 'sprite:x')
+    await expect(
+      f.action('room.transfer_owner', { member_id: `sprite:x@${f.id(f.bob)}` }, 'b-owned'),
+    ).resolves.toMatchObject({ status: 'accepted' })
+    await expect.poll(() => f.peek(f.bob, 'b-owned', f.hostId, 'sprite:x')?.role).toBe('owner')
+    expect(f.peek(f.bob, 'b-owned', f.hostId, ACTOR)?.role).toBe('member')
     expect(f.bob.rooms.describePeerRoomImpact(f.id(f.host))).toEqual({
       hostedMemberRooms: 0,
       hostedOwnerRooms: 0,
       remoteHostedRooms: 1,
       remoteOwnedRooms: 1,
     })
-    // The member Actor's view alone must not hide the owner Actor's role.
-    expect(f.peek(f.bob, 'b-owned', f.hostId, ACTOR)).toBeDefined()
-    expect(f.peek(f.bob, 'b-owned', f.hostId, 'sprite:x')?.role).toBe('owner')
   })
 
   it('finishes within the notification budget when the peer black holes frames', async () => {
@@ -819,5 +817,89 @@ describe('cleanupPeerBeforeUnbind', () => {
     expect(
       (await f.host.rooms.listHosted()).find((room) => room.room_id === 'tied')?.member_count,
     ).toBe(2)
+  })
+
+  it('aligns describePeerRoomImpact with space_access cleanup for peer-owned vs third-party Spaces', async () => {
+    const f = await fixture()
+    // Room bound to bob's own Space: bob is granted membership by bob's Space
+    // policy, and unbinding bob collapses the binding and removes bob.
+    await f.bob.rooms.create({ kind: 'space', room_id: 'b-space', name: 'B space', actor: ACTOR })
+    await f.host.rooms.create({ kind: 'group', room_id: 'tied-b', name: 'Tied B', actor: ACTOR })
+    const boundB = await f.actionOn(
+      'room.space.bind',
+      { space_room_id: 'b-space', space_host_node_id: f.id(f.bob) },
+      'tied-b',
+      f.hostId,
+      f.host,
+    )
+    const bindingB = (boundB.result as Record<string, unknown>)['binding_id'] as string
+    await f.actionOn(
+      'space.room.attach',
+      { room_id: 'tied-b', host_node_id: f.hostId, name: 'Tied B', kind: 'group' },
+      'b-space',
+      f.id(f.bob),
+      f.bob,
+    )
+    await f.actionOn(
+      'space.room.manage',
+      { room_id: 'tied-b', host_node_id: f.hostId, binding_id: bindingB },
+      'b-space',
+      f.id(f.bob),
+      f.bob,
+    )
+    await expect
+      .poll(
+        async () =>
+          (await f.host.rooms.listHosted()).find((r) => r.room_id === 'tied-b')?.member_count,
+      )
+      .toBe(2)
+
+    // Room bound to a third-party Space (hostB) where bob is also a granted
+    // member: unbinding bob on `host` does not revoke hostB's grant.
+    await f.hostB.rooms.create({ kind: 'space', room_id: 'c-space', name: 'C space', actor: ACTOR })
+    await f.invite(f.bob, 'c-space', f.hostBId, f.hostB)
+    await f.accept(f.bob, 'c-space', f.hostBId)
+    await f.host.rooms.create({ kind: 'group', room_id: 'tied-c', name: 'Tied C', actor: ACTOR })
+    const boundC = await f.actionOn(
+      'room.space.bind',
+      { space_room_id: 'c-space', space_host_node_id: f.hostBId },
+      'tied-c',
+      f.hostId,
+      f.host,
+    )
+    const bindingC = (boundC.result as Record<string, unknown>)['binding_id'] as string
+    await f.actionOn(
+      'space.room.attach',
+      { room_id: 'tied-c', host_node_id: f.hostId, name: 'Tied C', kind: 'group' },
+      'c-space',
+      f.hostBId,
+      f.hostB,
+    )
+    await f.actionOn(
+      'space.room.manage',
+      { room_id: 'tied-c', host_node_id: f.hostId, binding_id: bindingC },
+      'c-space',
+      f.hostBId,
+      f.hostB,
+    )
+    await expect
+      .poll(
+        async () =>
+          (await f.host.rooms.listHosted()).find((r) => r.room_id === 'tied-c')?.member_count,
+      )
+      .toBe(3)
+
+    // Only `tied-b` counts in the unbind impact, matching cleanupPeerBeforeUnbind.
+    expect(f.host.rooms.describePeerRoomImpact(f.id(f.bob))).toEqual({
+      hostedMemberRooms: 1,
+      hostedOwnerRooms: 0,
+      remoteHostedRooms: 0,
+      remoteOwnedRooms: 0,
+    })
+    expect(await f.host.rooms.cleanupPeerBeforeUnbind(f.id(f.bob), { notifyPeer: false })).toEqual({
+      removedFromHostedRooms: 1,
+      deletedHostedOwnerRooms: 0,
+      leftRemoteRooms: 0,
+    })
   })
 })

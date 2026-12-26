@@ -319,9 +319,9 @@ export class RoomService extends RoomServiceUnbind {
               p.status === 'rejected' &&
               op.host !== this.node &&
               TERMINAL_ROOM_ERRORS.has(errorCode)
-            // Drop the dead view before the caller's promise resolves; the op
-            // itself is finished last, with the truthful rejection preserved.
-            if (terminal) await this.forgetRemoteRoom(op.room, op.host, op.actor, op.id)
+            // Drop the dead view (and emit `room.removed`) before the caller's
+            // promise resolves; the op itself finishes last with the rejection.
+            if (terminal) await this.convergeDeadRoom(op.room, op.host, op.actor, op.id, true)
             await this.finish(op, {
               status: p.status,
               error_code: p.error_code,
@@ -615,8 +615,9 @@ export class RoomService extends RoomServiceUnbind {
                 errorCode === 'room_not_found' ||
                 (errorCode === 'not_room_member' &&
                   (op.type === 'peer.room.sync_request' || leaveOp)))
-            // Drop the dead view before the caller's promise resolves.
-            if (terminal) await this.forgetRemoteRoom(op.room, op.host, op.actor, op.id)
+            // Drop the dead view (and emit `room.removed` for involuntary
+            // failures) before the caller's promise resolves.
+            if (terminal) await this.convergeDeadRoom(op.room, op.host, op.actor, op.id, !leaveOp)
             if (terminal && leaveOp)
               // The caller's intent (leaving) is fulfilled even though the Host
               // could not process it: converge instead of wedging the leave.

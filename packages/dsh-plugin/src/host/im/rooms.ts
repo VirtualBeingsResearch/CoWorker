@@ -370,8 +370,6 @@ export class HumanRooms {
     { transfer: Promise<Uint8Array>; controller: AbortController; users: number }
   >()
   private readonly busyUploads = new Set<string>()
-  /** Rooms the human asked to leave recently; their removal needs no inbox notice. */
-  private readonly localLeaves = new Map<string, number>()
   private closed = false
 
   constructor(
@@ -624,15 +622,8 @@ export class HumanRooms {
       payload.actor === HUMAN_ACTOR &&
       payload.room_id &&
       this.rooms.peek(payload.room_id, envelope.from_node_id, HUMAN_ACTOR)
-    // Terminal ack rejections and failed posts can converge local views
-    // without any `removed` event from the Host; snapshot the room list so the
-    // disappearance can be reported to the inbox below.
-    const converging =
-      envelope.type === 'peer.room.action_ack' || envelope.type === 'peer.room.post_ack'
-    const beforeViews = converging ? this.rooms.list(HUMAN_ACTOR) : undefined
     const handled = await this.rooms.receive(envelope)
     if (!handled) throw new RoomError('room_event_rejected')
-    if (beforeViews) await this.recordConvergedRemovals(beforeViews, envelope.from_node_id)
     const policy = payload.space_policy_removal
     const parent = removal && removal.parent_space
     const policyVersion = policy?.room_state_version
@@ -670,58 +661,6 @@ export class HumanRooms {
     ) {
       this.registerViewManifests(payload.room_id, payload.host_node_id)
     }
-  }
-
-  /**
-   * Report room views that a terminal ack just removed locally. Only views
-   * hosted by the ack's sender are considered, and a room the human
-   * deliberately left is not reported again.
-   */
-  private async recordConvergedRemovals(before: RoomView[], fromNodeId: string) {
-    const now = this.now()
-    const remaining = new Set(
-      this.rooms.list(HUMAN_ACTOR).map((v) => `${v.host_node_id}/${v.room_id}`),
-    )
-    for (const view of before) {
-      if (view.host_node_id !== fromNodeId) continue
-      const key = `${view.host_node_id}/${view.room_id}`
-      if (remaining.has(key) || (this.localLeaves.get(key) ?? 0) > now) continue
-      await this.record({
-        type: 'room.removed',
-        room_id: view.room_id,
-        at: now,
-        node_id: this.identity.node_id,
-        details: {
-          actor: HUMAN_ACTOR,
-          host_node_id: view.host_node_id,
-          room: view.name,
-        },
-      })
-    }
-  }
-
-  /** Mark a room as deliberately left so its removal is not reported twice. */
-  private noteLocalLeave(roomId: string, hostNodeId: string) {
-    const now = this.now()
-    // Long enough to cover a leave that sits queued in the outbox while the
-    // host is unreachable; a refused leave clears its own entry again.
-    const expire = now + 5 * 60_000
-    this.localLeaves.set(`${hostNodeId}/${roomId}`, expire)
-    // Leaving a Space also cascades to its same-host children, so their
-    // converged removal is not reported as an incoming notice either.
-    for (const view of this.rooms.list(HUMAN_ACTOR))
-      if (view.parent_space?.host_node_id === hostNodeId && view.parent_space?.room_id === roomId)
-        this.localLeaves.set(`${hostNodeId}/${view.room_id}`, expire)
-    for (const [stale, expiry] of this.localLeaves)
-      if (expiry <= now) this.localLeaves.delete(stale)
-  }
-
-  /** A leave that the Host refused leaves the member in the room again. */
-  private forgetLocalLeave(roomId: string, hostNodeId: string) {
-    this.localLeaves.delete(`${hostNodeId}/${roomId}`)
-    for (const view of this.rooms.list(HUMAN_ACTOR))
-      if (view.parent_space?.host_node_id === hostNodeId && view.parent_space?.room_id === roomId)
-        this.localLeaves.delete(`${hostNodeId}/${view.room_id}`)
   }
 
   private async record(event: NodeEvent) {
@@ -977,7 +916,6 @@ export class HumanRooms {
     params: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
     const leaving = action === 'room.leave' || action === 'space.leave'
-    if (leaving) this.noteLocalLeave(roomId, hostNodeId)
     if (leaving && params.force_local === true) {
       // The RoomService decides from its raw view store, so a Space grant whose
       // lease just lapsed stays removable; a `peek` here would block that.
@@ -1028,15 +966,12 @@ export class HumanRooms {
     // Invitation tickets and special remote-host creation use the dedicated entry points.
     if (['room.create', 'members.issue_invite', 'space.issue_invite'].includes(action))
       throw new RoomError('invalid_action')
-    const result = await this.rooms.action(
-      { room_id: roomId, host_node_id: hostNodeId, actor: HUMAN_ACTOR, action, params },
-      WAIT_MS,
+    return project(
+      await this.rooms.action(
+        { room_id: roomId, host_node_id: hostNodeId, actor: HUMAN_ACTOR, action, params },
+        WAIT_MS,
+      ),
     )
-    // A leave the Host refused (for example transfer_owner_first) leaves the
-    // member in the room: a later ack-driven removal must stay reportable.
-    if (leaving && ['rejected', 'expired', 'failed', 'revoked'].includes(String(result.status)))
-      this.forgetLocalLeave(roomId, hostNodeId)
-    return project(result)
   }
 
   async issueInvite(input: HumanRoomInviteInput): Promise<Record<string, unknown>> {

@@ -51,16 +51,51 @@ export abstract class RoomServiceUnbind extends RoomServiceAttachments {
           v.parent_space?.host_node_id === host &&
           v.parent_space?.room_id === id,
       )
-      .map((v) => ({ room_id: v.room_id, version: v.room_state_version }))
+      .map((v) => ({ room_id: v.room_id, name: v.name, version: v.room_state_version }))
     const removed_children: string[] = []
     await this.abandonRoomPending(host, id, actor, keepPending)
-    await this.dropView(host, id, actor, view?.room_state_version)
+    const dropped = await this.dropView(host, id, actor, view?.room_state_version)
     for (const child of children) {
       await this.abandonRoomPending(host, child.room_id, actor)
-      await this.dropView(host, child.room_id, actor, child.version)
-      removed_children.push(child.room_id)
+      if (await this.dropView(host, child.room_id, actor, child.version))
+        removed_children.push(child.room_id)
     }
-    return { removed: Boolean(view), removed_children }
+    return { removed: dropped, removed_children }
+  }
+
+  /**
+   * Drop a remote-hosted room view after a Host-signed terminal rejection and,
+   * unless the caller deliberately asked to leave, publish `room.removed`
+   * before the operation's waiter resolves so inbox readers see the notice
+   * atomically with the operation result.
+   */
+  protected async convergeDeadRoom(
+    id: string,
+    host: string,
+    actor: string,
+    keepPending: string | undefined,
+    emitRemoved: boolean,
+  ) {
+    const names = new Map<string, string>()
+    const view = this.views.get(viewKey(host, id, actor))
+    if (view) names.set(id, view.name)
+    for (const entry of this.views.values())
+      if (
+        entry.host_node_id === host &&
+        entry.actor === actor &&
+        entry.parent_space?.host_node_id === host &&
+        entry.parent_space?.room_id === id
+      )
+        names.set(entry.room_id, entry.name)
+    const { removed, removed_children } = await this.forgetRemoteRoom(id, host, actor, keepPending)
+    if (!emitRemoved) return
+    const dropped = [...(removed ? [id] : []), ...removed_children]
+    for (const roomId of dropped)
+      await this.emit('room.removed', roomId, {
+        actor,
+        host_node_id: host,
+        room: names.get(roomId) ?? roomId,
+      })
   }
 
   /**
@@ -96,9 +131,10 @@ export abstract class RoomServiceUnbind extends RoomServiceAttachments {
         hostedOwnerRooms++
         continue
       }
-      // Space-granted membership is governed by the Space host, not by this
-      // unbind, and a projected same-host child follows its parent Space.
-      if (room.space_access) continue
+      // Space-granted membership on a third-party Space is governed by that
+      // Space host, not by this unbind. A room bound to the unbound peer's own
+      // Space collapses in `unbindHostedSpaceBinding` and removes the peer.
+      if (room.space_access && room.space_access.space_host_node_id !== peerNodeId) continue
       const space = hostedSpaceOf(room)
       if (space && !space.deleted && space.members.some((entry) => entry.node_id === peerNodeId))
         continue

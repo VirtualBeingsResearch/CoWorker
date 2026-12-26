@@ -471,6 +471,52 @@ it('lets a stale member leave locally with force_local after the host forgot it'
   expect((await member.listRoomInbox()).filter((item) => item.type === 'room.removed')).toEqual([])
 }, 15000)
 
+it('converges a stale view with one room.removed notice after unbind, room delete, and re-pair', async () => {
+  const host = (await localHuman()).runtime
+  const member = (await localHuman()).runtime
+  const hostId = host.identity().nodeId
+  const memberId = member.identity().nodeId
+  const roomId = 'repair-converge'
+  await host.createRoom({ kind: 'group', name: 'Repair converge', room_id: roomId })
+  await host.addPairing(member.identity().pairingCode)
+  await member.addPairing(host.identity().pairingCode)
+  expect(
+    await host.issueRoomInvite({
+      room_id: roomId,
+      host_node_id: hostId,
+      target_node_id: memberId,
+      target_actor: 'default',
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  const { ticket } = member.listRoomInvites()[0]!
+  expect(await member.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
+    status: 'joined',
+  })
+  await expect.poll(() => member.listRooms().length).toBe(1)
+
+  // Host unbinds while member cannot be notified, then deletes the room.
+  await host.updatePeer(memberId, { enabled: false })
+  expect(await host.removePeer(memberId)).toMatchObject({
+    removed: true,
+    removedFromHostedRooms: 1,
+  })
+  await host.roomAction(roomId, hostId, 'room.delete')
+  expect(member.listRooms().find((room) => room.room_id === roomId)).toBeDefined()
+
+  // Re-pairing restores signed communication: a sync against the deleted room
+  // receives a Host-signed terminal rejection, drops the dead view, and writes
+  // exactly one room.removed notice to the inbox.
+  await host.addPairing(member.identity().pairingCode)
+  expect(await member.syncRoom(roomId, hostId)).toMatchObject({
+    status: 'rejected',
+    error_code: 'room_not_found',
+  })
+  expect(member.listRooms().find((room) => room.room_id === roomId)).toBeUndefined()
+  const notices = (await member.listRoomInbox()).filter((item) => item.type === 'room.removed')
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toMatchObject({ room_id: roomId, host_node_id: hostId })
+}, 15000)
+
 it('ImRuntime.removePeer settles the room graph on both sides before dropping the peer', async () => {
   const human = await localHuman()
   const coworker = await localCoworker()
