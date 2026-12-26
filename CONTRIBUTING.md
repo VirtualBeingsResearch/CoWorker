@@ -93,7 +93,7 @@ git status --short -- packages/server/public
 - 行为变更需要新增或更新测试。
 - 命令、配置或公开行为发生变化时，更新 README 或示例。
 - `docs/` 中的成对文档使用 `<name>.md` 表示中文、`<name>.en.md` 表示英文；根目录的 `CONTRIBUTING.md`、`SECURITY.md` 及其 `.en.md` companion 也使用相同约定。修改时同时更新两个版本，并保持命令、配置名和产品术语一致。
-- 运行时翻译按领域放在 `packages/i18n/catalogs/<locale>/` 的 TOML catalog 中；所有 locale 的语义 key 与 `{{placeholder}}` 集合必须一致，不翻译协议名、ID、枚举值、用户内容或第三方原文。改动后需执行 `pnpm run build` 重新生成 `packages/i18n/dist/catalogs.json`，并运行 `pnpm test packages/i18n/test/i18n.test.ts`。
+- 用户可见的运行时文本（工具、API 响应、信道输出、运行时提示与模型 prompt 中由 Coworker 拥有的文案）不新增硬编码自然语言字符串，按领域放在 `packages/i18n/catalogs/<locale>/` 的 TOML catalog 中并通过 `tr("catalog.key", ...)` 调用；所有 locale（`en`、`zh-CN`）的语义 key 与 `{{placeholder}}` 集合必须一致，不翻译协议名、ID、枚举值、时间戳、文件路径、用户内容或第三方原文。用户可见行为变更应覆盖双语输出测试；改动后需执行 `pnpm run build` 重新生成 `packages/i18n/dist/catalogs.json`，并运行 `pnpm test packages/i18n/test/i18n.test.ts`。
 - 用户资产本地化使用 companion 文件（`SKILL.en.md`、`PALACE.en.md`、`MODE.en.md`）；只覆盖约定的 prose 字段，稳定元数据保留在原文件。
 - Identity prose 与 `data/thinking.md` 都是模型自己维护的运行时状态，不使用本地化 companion。
 - 普通 pull request 不修改 `CHANGELOG.md`。发布自动化在保留手写 `Unreleased` 说明的同时生成下一版本段落；这些说明只在专门的发布准备或 changelog 维护工作中更新。Commit 和 pull request 标题应使用清晰的 conventional 格式，并准确描述用户可见的结果。
