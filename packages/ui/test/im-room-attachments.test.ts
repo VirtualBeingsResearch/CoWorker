@@ -1,11 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import {
-  DmAttachments,
-  RoomAttachments,
-  attachmentStripLayout,
-} from '../src/im/rooms/attachments.js'
+import { DmAttachments, RoomAttachments, isImageAttachment } from '../src/im/rooms/attachments.js'
 import type { Translate } from '../src/im/model.js'
 
 const t: Translate = (key) => key
@@ -80,11 +76,34 @@ describe('IM attachment cards', () => {
     expect((html.match(/data-cw-button/g) ?? []).length).toBe(2)
   })
 
-  it('grids batches of images but keeps lone images and files on the list', () => {
+  it('detects images by mime with the filename extension as fallback', () => {
+    const pngNoMime = { ...image, attachmentId: 'att-3', filename: 'shot.png', mime: '' }
+    const storedGeneric = {
+      ...image,
+      attachmentId: 'att-4',
+      filename: 'shot.png',
+      mime: 'application/octet-stream',
+    }
+    expect(isImageAttachment(image)).toBe(true)
+    expect(isImageAttachment(pngNoMime)).toBe(true)
+    expect(isImageAttachment(storedGeneric)).toBe(true)
+    expect(isImageAttachment(pdf)).toBe(false)
+  })
+
+  it('renders image thumbnails and file chips as separate strips in mixed batches', () => {
     const png = { ...image, attachmentId: 'att-3', filename: 'shot.png', mime: 'image/png' }
-    expect(attachmentStripLayout([image])).toBe('list')
-    expect(attachmentStripLayout([image, png])).toBe('grid')
-    expect(attachmentStripLayout([image, pdf])).toBe('list')
-    expect(attachmentStripLayout([])).toBe('list')
+    const html = renderToStaticMarkup(
+      createElement(RoomAttachments, {
+        roomId: 'room-1',
+        hostNodeId: 'host-1',
+        seq: 7,
+        attachments: [image, png, pdf],
+        t,
+        downloadPath: 'room-download',
+      }),
+    )
+    expect((html.match(/<ul role="list"/g) ?? []).length).toBe(2)
+    expect(html).toContain('cwr-msg-files')
+    expect((html.match(/data-cw-button/g) ?? []).length).toBe(3)
   })
 })

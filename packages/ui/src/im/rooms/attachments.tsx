@@ -1,18 +1,57 @@
 import { roomClass } from './classes.js'
 import { AttachmentChip, AttachmentItem, AttachmentStrip } from '../../patterns/index.js'
 import { Button } from '../../primitives/index.js'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Translate } from '../model.js'
 import type { AttachmentRef } from './types.js'
 
-/**
- * Batches of images share one thumbnail row; anything else keeps the
- * full-width list so file chips and lone images keep their names readable.
- */
-export function attachmentStripLayout(attachments: readonly AttachmentRef[]): 'list' | 'grid' {
-  return attachments.length > 1 && attachments.every((item) => item.mime.startsWith('image/'))
-    ? 'grid'
-    : 'list'
+const IMAGE_FILENAME = /\.(png|jpe?g|gif|webp|avif|bmp|svgz?)$/i
+
+/** Upload metadata is best-effort: trust the mime when present and fall back to
+    the filename extension, so image batches keep their thumbnail grid even when
+    a host stores a generic or empty content type. */
+export function isImageAttachment(attachment: Pick<AttachmentRef, 'mime' | 'filename'>): boolean {
+  return attachment.mime.startsWith('image/') || IMAGE_FILENAME.test(attachment.filename)
+}
+
+/** Images always share one thumbnail grid and files always share the full-width
+    chip list, so the rendering no longer depends on how the two are mixed. */
+function splitAttachments(attachments: readonly AttachmentRef[]): {
+  images: AttachmentRef[]
+  files: AttachmentRef[]
+} {
+  const images: AttachmentRef[] = []
+  const files: AttachmentRef[] = []
+  for (const attachment of attachments) {
+    ;(isImageAttachment(attachment) ? images : files).push(attachment)
+  }
+  return { images, files }
+}
+
+function imageStrip(
+  images: readonly AttachmentRef[],
+  render: (attachment: AttachmentRef) => ReactNode,
+) {
+  return (
+    images.length > 0 && (
+      <AttachmentStrip className={roomClass('cwim-files')} layout="grid">
+        {images.map(render)}
+      </AttachmentStrip>
+    )
+  )
+}
+
+function fileStrip(
+  files: readonly AttachmentRef[],
+  render: (attachment: AttachmentRef) => ReactNode,
+) {
+  return (
+    files.length > 0 && (
+      <AttachmentStrip className={roomClass('cwim-files cwr-msg-files')} layout="list">
+        {files.map(render)}
+      </AttachmentStrip>
+    )
+  )
 }
 
 export function RoomAttachments({
@@ -30,22 +69,22 @@ export function RoomAttachments({
   t: Translate
   downloadPath: string
 }) {
+  const { images, files } = splitAttachments(attachments)
+  const render = (attachment: AttachmentRef) => {
+    const query = new URLSearchParams({
+      roomId,
+      hostNodeId,
+      seq: String(seq),
+      attachmentId: attachment.attachmentId,
+    })
+    const url = `${downloadPath}?${query}`
+    return <AttachmentDownload key={url} attachment={attachment} url={url} t={t} />
+  }
   return (
-    <AttachmentStrip
-      className={roomClass('cwim-files')}
-      layout={attachmentStripLayout(attachments)}
-    >
-      {attachments.map((attachment) => {
-        const query = new URLSearchParams({
-          roomId,
-          hostNodeId,
-          seq: String(seq),
-          attachmentId: attachment.attachmentId,
-        })
-        const url = `${downloadPath}?${query}`
-        return <AttachmentDownload key={url} attachment={attachment} url={url} t={t} />
-      })}
-    </AttachmentStrip>
+    <>
+      {imageStrip(images, render)}
+      {fileStrip(files, render)}
+    </>
   )
 }
 
@@ -64,22 +103,22 @@ export function DmAttachments({
   t: Translate
   downloadPath: string
 }) {
+  const { images, files } = splitAttachments(attachments)
+  const render = (attachment: AttachmentRef) => {
+    const query = new URLSearchParams({
+      peerNodeId,
+      actorId,
+      messageId,
+      attachmentId: attachment.attachmentId,
+    })
+    const url = `${downloadPath}?${query}`
+    return <AttachmentDownload key={url} attachment={attachment} url={url} t={t} />
+  }
   return (
-    <AttachmentStrip
-      className={roomClass('cwim-files')}
-      layout={attachmentStripLayout(attachments)}
-    >
-      {attachments.map((attachment) => {
-        const query = new URLSearchParams({
-          peerNodeId,
-          actorId,
-          messageId,
-          attachmentId: attachment.attachmentId,
-        })
-        const url = `${downloadPath}?${query}`
-        return <AttachmentDownload key={url} attachment={attachment} url={url} t={t} />
-      })}
-    </AttachmentStrip>
+    <>
+      {imageStrip(images, render)}
+      {fileStrip(files, render)}
+    </>
   )
 }
 
@@ -96,7 +135,7 @@ function AttachmentDownload({
   const [bytes, setBytes] = useState(0)
   const [download, setDownload] = useState('')
   const active = useRef<AbortController | undefined>(undefined)
-  const isImage = attachment.mime.startsWith('image/')
+  const isImage = isImageAttachment(attachment)
   useEffect(() => () => active.current?.abort(), [])
   useEffect(
     () => () => {
