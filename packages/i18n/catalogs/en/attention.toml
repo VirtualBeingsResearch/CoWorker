@@ -22,7 +22,7 @@ unknown_speaker = "unknown speaker"
 header = "[Digest] {{channel}}: {{count}} new message(s)"
 line = "- {{speaker}}: {{content}}"
 footer = "Read the full messages with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})."
-footer_short = "Use read_unread for full messages ({{channel_key}})."
+footer_short = "Use read_unread for full messages."
 
 [attention.immediate]
 mention_unread_notice = "Someone mentioned you in {{channel}} ({{count}} unread). Read with communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})."

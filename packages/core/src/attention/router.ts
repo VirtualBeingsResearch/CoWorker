@@ -219,11 +219,13 @@ function messageContainsText(content: unknown, needle: string): boolean {
   )
 }
 
+function formatChannelLabel(channelLabel: string, channelKey: string): string {
+  const label = channelLabel.trim()
+  return label && label !== channelKey ? `${label} (${channelKey})` : channelKey
+}
+
 function formatTrayChannel(summary: UnreadChannelSummary): string {
-  const label = summary.channel_label.trim()
-  return label && label !== summary.channel_key
-    ? `${label} (${summary.channel_key})`
-    : summary.channel_key
+  return formatChannelLabel(summary.channel_label, summary.channel_key)
 }
 
 function isStoredMessage(value: MailboxMessageInput | MailboxMessage): value is MailboxMessage {
@@ -1433,7 +1435,7 @@ export class AttentionRouter {
     const lines = [
       ...this.announcementLines(owner, channel, access),
       tr('attention.digest.header', {
-        channel: last.channel_label,
+        channel: formatChannelLabel(last.channel_label, channel),
         count: entries.length,
       }),
       ...entries.flatMap((entry) => {
@@ -1463,9 +1465,9 @@ export class AttentionRouter {
             ),
           ]
         : [
-            tr(hasReadSyntax ? 'attention.digest.footer_short' : 'attention.digest.footer', {
-              channel_key: channel,
-            }),
+            hasReadSyntax
+              ? tr('attention.digest.footer_short')
+              : tr('attention.digest.footer', { channel_key: channel }),
           ]),
     ]
     target.inbox.push(

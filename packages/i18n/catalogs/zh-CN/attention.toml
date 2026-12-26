@@ -22,7 +22,7 @@ unknown_speaker = "未知发言者"
 header = "[摘要] {{channel}}：{{count}} 条新消息"
 line = "- {{speaker}}：{{content}}"
 footer = "读取完整消息：communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"})。"
-footer_short = "如需完整消息，请用 read_unread 读取（{{channel_key}}）。"
+footer_short = "如需完整消息，请用 read_unread 读取。"
 
 [attention.immediate]
 mention_unread_notice = "{{channel}} 中有人 @ 了你（共 {{count}} 条未读），请调用 communicate(participant_id=\"attention:control\", extra={\"action\":\"read_unread\",\"channel_key\":\"{{channel_key}}\"}) 读取。"
