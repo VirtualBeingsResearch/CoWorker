@@ -71,13 +71,32 @@ export function RoomLeaveAction({
   const run = (params: Record<string, unknown>) => {
     if (busy) return
     setBusy(true)
-    void action(leaveActionOf(room), params)
-      .then((result) => {
-        setOutcome(result)
-        return result
-      })
-      .finally(() => setBusy(false))
+    void (async () => {
+      try {
+        const result = await action(leaveActionOf(room), params)
+        // A surrounding operation wrapper can swallow a rejection into
+        // `undefined`; treat that as a failure so the escape hatch appears.
+        setOutcome(result ?? { status: 'rejected' })
+      } catch (failure) {
+        const code =
+          failure &&
+          typeof failure === 'object' &&
+          'code' in failure &&
+          typeof failure.code === 'string'
+            ? failure.code
+            : 'unavailable'
+        setOutcome({ status: 'rejected', error_code: code })
+      } finally {
+        setBusy(false)
+      }
+    })()
   }
+  const consequences = [
+    room.kind === 'space' ? t('rooms.leave.removeLocalSpace') : '',
+    room.role === 'owner' && room.member_count > 1 ? t('rooms.leave.removeLocalOwner') : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
   if (directRemoval) {
     const reason = !hostPeer
       ? t('rooms.leave.removeLocalReason.unbound')
@@ -88,8 +107,7 @@ export function RoomLeaveAction({
           : t('rooms.leave.removeLocalReason.archived')
     const question = [
       t('rooms.leave.removeLocalConfirm', { room: room.name, reason }),
-      room.kind === 'space' ? t('rooms.leave.removeLocalSpace') : '',
-      room.role === 'owner' && room.member_count > 1 ? t('rooms.leave.removeLocalOwner') : '',
+      consequences,
     ]
       .filter(Boolean)
       .join(' ')
@@ -119,7 +137,9 @@ export function RoomLeaveAction({
         <Confirm
           destructive
           label={t('rooms.leave.forceLocal')}
-          question={t('rooms.leave.forceLocalConfirm', { room: room.name })}
+          question={[t('rooms.leave.forceLocalConfirm', { room: room.name }), consequences]
+            .filter(Boolean)
+            .join(' ')}
           t={t}
           pending={busy}
           action={() => run({ force_local: true })}

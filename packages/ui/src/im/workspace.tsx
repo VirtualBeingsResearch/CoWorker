@@ -691,10 +691,15 @@ export function ImWorkspace(props: ImWorkspaceProps) {
     openConversation(key, true)
   }
   function handlePeerRemoved(nodeId: string, actors: readonly string[]) {
-    // Rooms the removed node hosted, and their private threads, disappear from
-    // this device as well; their local state must not linger.
+    // Rooms the removed node hosted, rooms it owns on this node (which the
+    // unbind deletes), and their private threads all disappear from this
+    // device; their local state must not linger.
     const roomKeys = rooms
-      .filter((room) => room.host_node_id === nodeId)
+      .filter(
+        (room) =>
+          room.host_node_id === nodeId ||
+          (room.host_node_id === identity.nodeId && room.owner_member_id.endsWith(`@${nodeId}`)),
+      )
       .flatMap((room) => [
         roomKey(keyOf(room)),
         ...(roomDms.threads.get(keyOf(room)) ?? []).map((thread) => roomDmKey(thread)),
@@ -993,18 +998,21 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   const infoRoom =
     !pane && infoOpen && selected && isRoomConversation(selected) ? selected.room : undefined
   let infoAction: RoomAction = async () => ({ status: 'rejected' })
-  const infoSignal = scope.current?.signal
-  if (infoRoom && infoSignal) {
+  if (infoRoom) {
     // camelCase target + the workspace signal: the drawer's actions are
-    // cancelled on unmount instead of leaking a per-render controller.
+    // cancelled on unmount instead of leaking a per-render controller. The
+    // signal is read at call time, never during render.
     const target = targetOf(infoRoom)
-    infoAction = (name, params = {}) =>
-      api
-        .invoke<RoomOutcome>('roomAction', { ...target, action: name, params }, infoSignal)
+    infoAction = (name, params = {}) => {
+      const signal = scope.current?.signal
+      if (!signal) return Promise.resolve({ status: 'rejected' })
+      return api
+        .invoke<RoomOutcome>('roomAction', { ...target, action: name, params }, signal)
         .then((result) => {
           directory.refresh()
           return result
         })
+    }
   }
   // Keep MasterDetailLayout (and any room with an in-flight send) mounted while
   // the full-height settings surface is shown, hiding the split cleanly.
@@ -1483,7 +1491,10 @@ export function ImWorkspace(props: ImWorkspaceProps) {
             className={roomClass('cwi-info-pane')}
             aria-label={t('rooms.info.title')}
           >
+            {/* Keyed per room: a failed leave in one room must not leak its
+                feedback or the fallback button into the next room's drawer. */}
             <RoomInfoPanel
+              key={keyOf(infoRoom)}
               room={infoRoom}
               t={t}
               action={infoAction}

@@ -471,6 +471,74 @@ it('lets a stale member leave locally with force_local after the host forgot it'
   expect((await member.listRoomInbox()).filter((item) => item.type === 'room.removed')).toEqual([])
 }, 15000)
 
+it('ImRuntime.removePeer settles the room graph on both sides before dropping the peer', async () => {
+  const human = await localHuman()
+  const coworker = await localCoworker()
+  const humanId = human.runtime.identity().nodeId
+  const peer = await human.runtime.addPairing(await coworker.pairingCode())
+  await coworker.peers.addCode(human.runtime.identity().pairingCode)
+  // Coworker hosts a room the human joins (scenario ①).
+  await coworker.rooms.create({ kind: 'group', name: 'CW room', room_id: 'cw-room', actor: 'main' })
+  expect(
+    await coworker.rooms.issueInvite({
+      room_id: 'cw-room',
+      host_node_id: coworker.identity.node_id,
+      actor: 'main',
+      target_node_id: humanId,
+      target_actor: 'default',
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  const { ticket } = human.runtime.listRoomInvites()[0]!
+  expect(await human.runtime.respondRoomInvite(ticket.invite_id, 'accept')).toMatchObject({
+    status: 'joined',
+  })
+  // The human hosts a room coworker joins (scenario ③/④).
+  await human.runtime.createRoom({ kind: 'group', name: 'Human room', room_id: 'human-room' })
+  expect(
+    await human.runtime.issueRoomInvite({
+      room_id: 'human-room',
+      host_node_id: humanId,
+      target_node_id: peer.nodeId,
+      target_actor: 'main',
+      mode: 'direct',
+    }),
+  ).toMatchObject({ status: 'accepted' })
+  await expect
+    .poll(() => coworker.rooms.list('main').some((room) => room.room_id === 'human-room'))
+    .toBe(true)
+
+  const summary = await coworker.removePeer(humanId)
+  expect(summary).toEqual({
+    removed: true,
+    removedFromHostedRooms: 1,
+    deletedHostedOwnerRooms: 0,
+    leftRemoteRooms: 1,
+  })
+  // The remote view is dropped locally and the hosted roster lost the member.
+  expect(coworker.rooms.list('main').some((room) => room.room_id === 'human-room')).toBe(false)
+  expect(
+    (await coworker.rooms.listHosted()).find((room) => room.room_id === 'cw-room')?.member_count,
+  ).toBe(1)
+  // The peer and its queued frames are gone.
+  expect(await coworker.peers.get(humanId)).toBeUndefined()
+  expect(
+    (await coworker.node.getOutbox()).some(
+      (record) => record.state !== 'acked' && record.frame.target_node_ids.includes(humanId),
+    ),
+  ).toBe(false)
+  // The transient notices landed on the still-online human: its own hosted
+  // room keeps existing for the owner but loses the member, and its view of
+  // the coworker-hosted room is dropped outright.
+  await expect
+    .poll(
+      () => human.runtime.listRooms().find((room) => room.room_id === 'human-room')?.member_count,
+    )
+    .toBe(1)
+  await expect
+    .poll(() => human.runtime.listRooms().some((room) => room.room_id === 'cw-room'))
+    .toBe(false)
+}, 15000)
+
 it('auto-joins a paired CoWorker member invited with a direct invite', async () => {
   const host = (await localHuman()).runtime
   const coworker = await localCoworker()

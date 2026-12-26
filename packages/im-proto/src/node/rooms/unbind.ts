@@ -65,8 +65,12 @@ export abstract class RoomServiceUnbind extends RoomServiceAttachments {
 
   /**
    * Synchronous inventory of what unbinding one peer would do to this node's
-   * rooms, for the unbind confirmation dialog. Same-host Space children whose
-   * membership is projected from their parent Space are not counted twice.
+   * rooms, for the unbind confirmation dialog. It counts exactly what
+   * `cleanupPeerBeforeUnbind` acts on: same-host Space children that die with
+   * their peer-owned parent Space are not counted twice, rooms whose
+   * membership is granted by a remote Space host stay out of the membership
+   * count (this unbind cannot revoke those grants), and a room is reported as
+   * remotely owned when any local Actor of this node owns it.
    */
   describePeerRoomImpact(peerNodeId: string): {
     hostedMemberRooms: number
@@ -74,37 +78,51 @@ export abstract class RoomServiceUnbind extends RoomServiceAttachments {
     remoteHostedRooms: number
     remoteOwnedRooms: number
   } {
+    const hostedSpaceOf = (room: RoomRecord) => {
+      const parent = this.managedChild(room)
+      return parent ? this.hosted.get(parent) : undefined
+    }
     let hostedMemberRooms = 0
     let hostedOwnerRooms = 0
-    let remoteHostedRooms = 0
-    let remoteOwnedRooms = 0
     for (const room of this.hosted.values()) {
       if (room.deleted) continue
       const owner = room.members.find((entry) => entry.member_id === room.owner_member_id)
-      const peerOwns = owner?.node_id === peerNodeId
-      const parent = this.managedChild(room)
-      const parentSpace = parent ? this.hosted.get(parent) : undefined
-      const projected =
-        !peerOwns &&
-        parentSpace !== undefined &&
-        !parentSpace.deleted &&
-        (parentSpace.owner_member_id === room.owner_member_id ||
-          parentSpace.members.some((entry) => entry.node_id === peerNodeId))
-      if (projected) continue
-      if (peerOwns) hostedOwnerRooms++
-      else if (room.members.some((entry) => entry.node_id === peerNodeId)) hostedMemberRooms++
+      if (owner?.node_id === peerNodeId) {
+        // A same-host child owned by the peer dies with the peer-owned Space
+        // that projects it, so only the top-level entry is reported.
+        const space = hostedSpaceOf(room)
+        const spaceOwner = space?.members.find((entry) => entry.member_id === space.owner_member_id)
+        if (space && !space.deleted && spaceOwner?.node_id === peerNodeId) continue
+        hostedOwnerRooms++
+        continue
+      }
+      // Space-granted membership is governed by the Space host, not by this
+      // unbind, and a projected same-host child follows its parent Space.
+      if (room.space_access) continue
+      const space = hostedSpaceOf(room)
+      if (space && !space.deleted && space.members.some((entry) => entry.node_id === peerNodeId))
+        continue
+      if (room.members.some((entry) => entry.node_id === peerNodeId)) hostedMemberRooms++
     }
-    // One entry per room even when several local Actors hold views of it.
-    const seen = new Set<string>()
+    // One entry per room even when several local Actors hold views of it, and
+    // the owned flag must survive an Actor iteration order where a plain
+    // member view is seen before the owner's.
+    const remoteRooms = new Map<string, { owned: boolean }>()
     for (const view of this.views.values()) {
       if (view.host_node_id !== peerNodeId) continue
       const key = `${view.host_node_id}/${view.room_id}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      remoteHostedRooms++
-      if (view.role === 'owner') remoteOwnedRooms++
+      const entry = remoteRooms.get(key) ?? { owned: false }
+      if (view.role === 'owner') entry.owned = true
+      remoteRooms.set(key, entry)
     }
-    return { hostedMemberRooms, hostedOwnerRooms, remoteHostedRooms, remoteOwnedRooms }
+    let remoteOwnedRooms = 0
+    for (const entry of remoteRooms.values()) if (entry.owned) remoteOwnedRooms++
+    return {
+      hostedMemberRooms,
+      hostedOwnerRooms,
+      remoteHostedRooms: remoteRooms.size,
+      remoteOwnedRooms,
+    }
   }
 
   /**
@@ -199,6 +217,62 @@ export abstract class RoomServiceUnbind extends RoomServiceAttachments {
       const op = this.pending.get(inv.ticket.invite_id)
       if (op) await this.abandonPending(op, { status: 'revoked', error_code: 'unknown_peer' })
     }
+    // A live Space of this node may still hold cross-node links aimed at the
+    // unbound peer's child rooms. Drop them now: the grants can never be
+    // renewed or acknowledged again, and leaving them in place would make the
+    // policy renewal below dial the unbound node outside the notification
+    // budget — even for a disabled peer.
+    for (const space of [...this.hosted.values()]) {
+      if (space.kind !== 'space' || space.deleted) continue
+      const peerLinks = Object.entries(space.managed_links ?? {})
+        .filter(([linkKey, binding]) => {
+          const separator = linkKey.indexOf('/')
+          const target = linkKey.slice(0, separator)
+          return (
+            separator >= 1 &&
+            target === peerNodeId &&
+            IM_NODE_ID_PATTERN.test(target) &&
+            typeof binding === 'string'
+          )
+        })
+        .map(([linkKey, binding]) => ({ linkKey, binding: binding as string }))
+      if (!peerLinks.length) continue
+      for (const { linkKey, binding } of peerLinks) {
+        const child = linkKey.slice(linkKey.indexOf('/') + 1)
+        peerTasks.push(
+          (async () => {
+            if (!notify) return
+            await this.deliver(
+              [peerNodeId],
+              'peer.room.action',
+              {
+                action_id: randomUUID(),
+                room_id: child,
+                host_node_id: peerNodeId,
+                actor: this.actors[0] ?? 'default',
+                action: 'room.space.revoke',
+                params: { binding_id: binding, space_room_id: space.room_id },
+              } satisfies PeerRoomActionPayload,
+              true,
+            )
+          })().catch(() => undefined),
+        )
+      }
+      await this.locked(space.room_id, async () => {
+        const current = this.hosted.get(space.room_id)
+        if (!current || current.deleted) return
+        const room = structuredClone(current)
+        let changed = false
+        for (const { linkKey } of peerLinks) {
+          if (!room.managed_links?.[linkKey]) continue
+          delete room.managed_links[linkKey]
+          changed = true
+        }
+        if (!changed) return
+        if (room.managed_links && !Object.keys(room.managed_links).length) delete room.managed_links
+        await this.save(room)
+      })
+    }
     // Residual policy bookkeeping aimed at the peer can never be renewed or
     // acknowledged again.
     for (const [stateKey, ack] of [...this.managedPolicyAcks]) {
@@ -289,9 +363,16 @@ export abstract class RoomServiceUnbind extends RoomServiceAttachments {
     await this.fanOut(() => this.snapshots(outcome.room, outcome.previous, undefined, peerNodeId))
     for (const { room, previous } of outcome.children)
       await this.fanOut(() => this.snapshots(room, previous, undefined, peerNodeId))
+    // The excluded durable fan-out above never reaches the peer, and the peer
+    // processes `removed` per room, so every Space child it held a view of
+    // needs its own transient notice or it keeps a zombie child view.
     for (const member of outcome.previous)
       if (member.node_id === peerNodeId)
         peerTasks.push(this.transientRemoved(outcome.room, member, notify))
+    for (const { room, previous } of outcome.children)
+      for (const member of previous)
+        if (member.node_id === peerNodeId)
+          peerTasks.push(this.transientRemoved(room, member, notify))
     return true
   }
 
@@ -324,9 +405,15 @@ export abstract class RoomServiceUnbind extends RoomServiceAttachments {
     await this.fanOut(() => this.snapshots(outcome.room, outcome.previous, undefined, peerNodeId))
     for (const { room, previous } of outcome.children)
       await this.fanOut(() => this.snapshots(room, previous, undefined, peerNodeId))
+    // See the Space-deletion note above: the peer needs a transient notice per
+    // child room it held a view of, not just for the Space itself.
     for (const member of outcome.previous)
       if (member.node_id === peerNodeId)
         peerTasks.push(this.transientRemoved(outcome.room, member, notify))
+    for (const { room, previous } of outcome.children)
+      for (const member of previous)
+        if (member.node_id === peerNodeId)
+          peerTasks.push(this.transientRemoved(room, member, notify))
     return true
   }
 
@@ -360,18 +447,28 @@ export abstract class RoomServiceUnbind extends RoomServiceAttachments {
     return outcome.previous.some((entry) => entry.node_id === peerNodeId)
   }
 
-  /** One transient `removed` frame per removed member row, best effort. */
+  /**
+   * One transient `removed` frame per removed member row, best effort. The
+   * `ephemeral` flag is what keeps this off the durable outbox: a frame queued
+   * for a node that `dropPeerOutbox` just erased could otherwise be re-persisted
+   * by an in-flight transport failure after the budget already expired.
+   */
   private transientRemoved(room: RoomRecord, member: ActorMember, notify: boolean) {
     if (!notify) return Promise.resolve()
     return this.fanOut(() =>
-      this.deliver([member.node_id], 'peer.room.event', {
-        room_id: room.room_id,
-        event_seq: room.latest_event_seq,
-        event_type: 'member_changed',
-        actor: member.actor,
-        removed: true,
-        room_state_version: room.room_state_version,
-      }),
+      this.deliver(
+        [member.node_id],
+        'peer.room.event',
+        {
+          room_id: room.room_id,
+          event_seq: room.latest_event_seq,
+          event_type: 'member_changed',
+          actor: member.actor,
+          removed: true,
+          room_state_version: room.room_state_version,
+        },
+        true,
+      ),
     )
   }
 
