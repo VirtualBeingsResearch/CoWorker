@@ -248,13 +248,6 @@
 .runtime-tab-panel { display: grid; gap: 24px; }
 .runtime-tab-panel[hidden] { display: none !important; }
 .runtime-page .runtime-notice { margin: 0; }
-  position: static;
-  margin-top: 18px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
 
 /* Quick create: a 68px inset bar above the task card. */
 .runtime-page .task-compose.runtime-compose {
