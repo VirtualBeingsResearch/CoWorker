@@ -8,7 +8,8 @@ import {
   UserRound,
 } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { useConfirm } from '@coworker/ui/patterns'
+import { Dialog, useConfirm } from '@coworker/ui/patterns'
+import { useToast } from '@coworker/ui/primitives'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -92,7 +93,10 @@ export function WeixinSettingsPanel({
   const { guards: guardComposition } = useCompositionGuard()
   const [verifyCode, setVerifyCode] = useState('')
   const [starting, setStarting] = useState(false)
+  const [pairingOpen, setPairingOpen] = useState(false)
+  const notify = useToast()
   const pollTimerRef = useRef<number | null>(null)
+  const pairingOpenRef = useRef(false)
   const mountedRef = useRef(true)
 
   const loadConnections = useCallback(async () => {
@@ -124,6 +128,11 @@ export function WeixinSettingsPanel({
         setQrImage('')
         setVerifyCode('')
         await loadConnections()
+        if (pairingOpenRef.current) {
+          pairingOpenRef.current = false
+          setPairingOpen(false)
+          notify({ message: t('微信连接成功') })
+        }
         return
       }
       if (!presentation.terminal) {
@@ -134,7 +143,7 @@ export function WeixinSettingsPanel({
         setLoginError(errorMessage(error, '微信连接状态读取失败'))
       }
     }
-  }, [loadConnections, request])
+  }, [loadConnections, notify, request])
 
   useEffect(() => {
     mountedRef.current = true
@@ -148,6 +157,8 @@ export function WeixinSettingsPanel({
 
   const startLogin = async () => {
     if (!value.enabled) return
+    pairingOpenRef.current = true
+    setPairingOpen(true)
     setStarting(true)
     setLoginError('')
     setLoginStatus('wait')
@@ -227,10 +238,20 @@ export function WeixinSettingsPanel({
     })()
   }
 
+  const closePairing = () => {
+    pairingOpenRef.current = false
+    setPairingOpen(false)
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current)
+      pollTimerRef.current = null
+    }
+    setLoginStatus('')
+    setQrImage('')
+    setLoginError('')
+    setVerifyCode('')
+  }
+
   const presentation = pairingPresentation(loginStatus)
-  const showPairing = Boolean(
-    qrImage || loginError || loginStatus === 'confirmed' || presentation.failed,
-  )
   return (
     <div className="weixin-settings">
       <section
@@ -277,59 +298,61 @@ export function WeixinSettingsPanel({
           )}
         </button>
       </section>
-      {showPairing && (
-        <section
-          className={
-            'weixin-pairing ' +
-            (loginStatus === 'confirmed'
-              ? 'confirmed'
-              : presentation.failed || loginError
-                ? 'failed'
-                : '')
-          }
-        >
-          <div className="weixin-qr-stage">
-            {qrImage ? (
-              <img src={qrImage} alt={t('微信 Claw 连接二维码')} />
-            ) : loginStatus === 'confirmed' ? (
-              <CircleCheckBig size={31} />
-            ) : (
-              <TriangleAlert size={28} />
-            )}
-          </div>
-          <div className="weixin-pairing-copy">
-            <span>{t('连接状态')}</span>
-            <h3>{presentation.title}</h3>
-            <p>{loginError || presentation.detail}</p>
-            {loginStatus === 'need_verifycode' && (
-              <div className="weixin-verify">
-                <input
-                  autoFocus
-                  value={verifyCode}
-                  onChange={(event) => setVerifyCode(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !guardComposition(event.nativeEvent))
-                      void submitVerifyCode()
-                  }}
-                  placeholder={t('手机上显示的数字')}
-                />
-                <button className="primary mini" onClick={() => void submitVerifyCode()}>
-                  {t('继续连接')}
+      {pairingOpen && (
+        <Dialog size="sm" title={t('扫码连接微信')} closeLabel={t('关闭')} onDismiss={closePairing}>
+          <div
+            className={
+              'weixin-pairing ' +
+              (loginStatus === 'confirmed'
+                ? 'confirmed'
+                : presentation.failed || loginError
+                  ? 'failed'
+                  : '')
+            }
+          >
+            <div className="weixin-qr-stage">
+              {qrImage ? (
+                <img src={qrImage} alt={t('微信 Claw 连接二维码')} />
+              ) : loginStatus === 'confirmed' ? (
+                <CircleCheckBig size={31} />
+              ) : (
+                <TriangleAlert size={28} />
+              )}
+            </div>
+            <div className="weixin-pairing-copy">
+              <span>{t('连接状态')}</span>
+              <h3>{presentation.title}</h3>
+              <p>{loginError || presentation.detail}</p>
+              {loginStatus === 'need_verifycode' && (
+                <div className="weixin-verify">
+                  <input
+                    autoFocus
+                    value={verifyCode}
+                    onChange={(event) => setVerifyCode(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !guardComposition(event.nativeEvent))
+                        void submitVerifyCode()
+                    }}
+                    placeholder={t('手机上显示的数字')}
+                  />
+                  <button className="primary mini" onClick={() => void submitVerifyCode()}>
+                    {t('继续连接')}
+                  </button>
+                </div>
+              )}
+              {loginStatus !== 'confirmed' && (
+                <button
+                  className="ghost mini"
+                  disabled={!value.enabled || starting || saving}
+                  onClick={() => void startLogin()}
+                >
+                  <RefreshCw size={13} />
+                  {t(qrImage ? '刷新二维码' : '重新生成二维码')}
                 </button>
-              </div>
-            )}
-            {loginStatus !== 'confirmed' && (
-              <button
-                className="ghost mini"
-                disabled={!value.enabled || starting || saving}
-                onClick={() => void startLogin()}
-              >
-                <RefreshCw size={13} />
-                {t(qrImage ? '刷新二维码' : '重新生成二维码')}
-              </button>
-            )}
+              )}
+            </div>
           </div>
-        </section>
+        </Dialog>
       )}
       {managementError && (
         <div className="notice error" role="alert">

@@ -1,6 +1,6 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react'
-import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
-import { useConfirm } from '@coworker/ui/patterns'
+import { Drawer, useConfirm } from '@coworker/ui/patterns'
+import { SecretInput } from '@coworker/ui/primitives'
 import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -15,6 +15,23 @@ function secretPath(instanceId: string) {
   return `wecom.bots.${instanceId}.secret`
 }
 
+/** Drawer-local draft for one Bot instance; applied only on confirm. */
+type BotDraft = {
+  bot_id: string
+  secret: string
+  ws_url: string
+  upload_timeout_seconds: number
+}
+
+function draftFromBot(bot: Json, secret: string): BotDraft {
+  return {
+    bot_id: String(bot.bot_id || ''),
+    secret,
+    ws_url: String(bot.ws_url || ''),
+    upload_timeout_seconds: Number(bot.upload_timeout_seconds ?? 60),
+  }
+}
+
 export function WeComSettingsPanel({
   value,
   change,
@@ -22,31 +39,66 @@ export function WeComSettingsPanel({
   setSecretInputs,
   secretStatus,
 }: SettingsPanelProps) {
-  const { guards: guardComposition } = useCompositionGuard()
   const bots = useMemo(() => (value.bots || {}) as Record<string, Json>, [value.bots])
   const entries = useMemo(() => Object.entries(bots), [bots])
   const [instanceId, setInstanceId] = useState(() => generateWeComInstanceId(Object.keys(bots)))
   const normalizedId = instanceId.trim()
-  const canAdd = WECOM_INSTANCE_ID_PATTERN.test(normalizedId) && !bots[normalizedId]
+  const request = useConfirm()
+  // The drawer holds an isolated draft; the page config only changes on apply.
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draft, setDraft] = useState<BotDraft | null>(null)
+  const [idError, setIdError] = useState('')
 
   const updateBot = (id: string, patch: Json) => {
     change('bots', { ...bots, [id]: { ...bots[id], ...patch } })
   }
-  const addBot = () => {
-    if (!canAdd) return
+  const closeEditor = () => {
+    setEditorOpen(false)
+    setDraft(null)
+    setEditingId(null)
+    setIdError('')
+  }
+  const openCreate = () => {
+    setEditingId(null)
+    setInstanceId(generateWeComInstanceId(Object.keys(bots)))
+    setDraft(draftFromBot({}, ''))
+    setIdError('')
+    setEditorOpen(true)
+  }
+  const openEdit = (id: string) => {
+    setEditingId(id)
+    setDraft(draftFromBot(bots[id] || {}, secretInputs[secretPath(id)] || ''))
+    setIdError('')
+    setEditorOpen(true)
+  }
+  const applyBot = () => {
+    if (!draft) return
+    const targetId = editingId ?? normalizedId
+    if (!editingId) {
+      if (!WECOM_INSTANCE_ID_PATTERN.test(normalizedId)) {
+        setIdError(t('使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头。'))
+        return
+      }
+      if (bots[normalizedId]) {
+        setIdError(t('这个 instance_id 已经存在，请换一个。'))
+        return
+      }
+    }
     change('bots', {
       ...bots,
-      [normalizedId]: {
-        enabled: true,
-        bot_id: '',
-        secret: '',
-        ws_url: '',
-        upload_timeout_seconds: 60,
+      [targetId]: {
+        ...(editingId ? bots[targetId] || {} : {}),
+        enabled: bots[targetId]?.enabled !== false,
+        bot_id: draft.bot_id.trim(),
+        secret: editingId ? (bots[targetId]?.secret ?? '') : '',
+        ws_url: draft.ws_url.trim(),
+        upload_timeout_seconds: draft.upload_timeout_seconds,
       },
     })
-    setInstanceId(generateWeComInstanceId([...Object.keys(bots), normalizedId]))
+    setSecretInputs({ ...secretInputs, [secretPath(targetId)]: draft.secret })
+    closeEditor()
   }
-  const request = useConfirm()
   const removeBot = (id: string) => {
     void (async () => {
       const ok = await request({
@@ -78,40 +130,15 @@ export function WeComSettingsPanel({
             </b>
           </span>
         </div>
-        <span className="hub-tag" data-tone="accent">
-          {t('保存后立即重配')}
-        </span>
-      </section>
-
-      <section className="telegram-add">
-        <div>
-          <b>{t('添加 Bot 实例')}</b>
-          <small>{t('已生成可编辑的 4 位 instance_id；也可以自定义。')}</small>
+        <div className="row-actions">
+          <span className="hub-tag" data-tone="accent">
+            {t('保存后立即重配')}
+          </span>
+          <button className="ghost" onClick={openCreate}>
+            <Plus size={14} />
+            {t('添加 Bot 实例')}
+          </button>
         </div>
-        <input
-          className="admin-input"
-          value={instanceId}
-          onChange={(event) => setInstanceId(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !guardComposition(event.nativeEvent)) {
-              event.preventDefault()
-              addBot()
-            }
-          }}
-          aria-label={t('WeCom instance_id')}
-        />
-        <button className="ghost" disabled={!canAdd} onClick={addBot}>
-          <Plus size={14} />
-          {t('添加实例')}
-        </button>
-        {normalizedId && !WECOM_INSTANCE_ID_PATTERN.test(normalizedId) && (
-          <small className="field-error">
-            {t('使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头。')}
-          </small>
-        )}
-        {normalizedId && WECOM_INSTANCE_ID_PATTERN.test(normalizedId) && bots[normalizedId] && (
-          <small className="field-error">{t('这个 instance_id 已经存在，请换一个。')}</small>
-        )}
       </section>
 
       {entries.length ? (
@@ -140,6 +167,9 @@ export function WeComSettingsPanel({
                     <i />
                     <span>{t('启用')}</span>
                   </label>
+                  <button className="ghost" onClick={() => openEdit(id)}>
+                    {t('编辑')}
+                  </button>
                   <button
                     className="danger-icon"
                     title={t('移除 Bot 实例')}
@@ -148,62 +178,13 @@ export function WeComSettingsPanel({
                     <Trash2 size={15} />
                   </button>
                 </header>
-                <div className="telegram-bot-fields">
-                  <label>
-                    <span>{t('Bot ID')}</span>
-                    <input
-                      className="admin-input"
-                      value={bot.bot_id || ''}
-                      onChange={(event) => updateBot(id, { bot_id: event.target.value })}
-                      placeholder={t('企业微信应用 Bot ID')}
-                    />
-                  </label>
-                  <label>
-                    <span>{t('企业微信 Secret')}</span>
-                    <input
-                      className="admin-input"
-                      type="password"
-                      value={secretInputs[path] || ''}
-                      onChange={(event) =>
-                        setSecretInputs({ ...secretInputs, [path]: event.target.value })
-                      }
-                      placeholder={
-                        status?.configured
-                          ? t('••••••••{{last4}}（留空保留）', { last4: status.last4 || '' })
-                          : t('企业微信 Secret')
-                      }
-                    />
-                    <small>
-                      {status?.configured
-                        ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
-                        : t('当前未配置')}
-                    </small>
-                  </label>
-                  <label>
-                    <span>{t('WebSocket 地址')}</span>
-                    <input
-                      className="admin-input"
-                      value={bot.ws_url || ''}
-                      onChange={(event) => updateBot(id, { ws_url: event.target.value })}
-                      placeholder={t('可选；留空使用默认地址')}
-                    />
-                  </label>
-                  <label>
-                    <span>{t('上传超时（秒）')}</span>
-                    <input
-                      className="admin-input"
-                      type="number"
-                      min="1"
-                      max="3600"
-                      step="1"
-                      value={bot.upload_timeout_seconds ?? 60}
-                      onChange={(event) =>
-                        updateBot(id, { upload_timeout_seconds: Number(event.target.value) })
-                      }
-                    />
-                    <small>{t('等待媒体上传完成的上限，范围 1–3600。')}</small>
-                  </label>
-                </div>
+                <small className="telegram-bot-status">
+                  {status?.configured
+                    ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
+                    : secretInputs[path]
+                      ? t('待保存新密钥')
+                      : t('当前未配置')}
+                </small>
               </article>
             )
           })}
@@ -222,6 +203,122 @@ export function WeComSettingsPanel({
           )}
         </span>
       </div>
+
+      {editorOpen && draft && (
+        <Drawer
+          size="md"
+          eyebrow={t('企业微信 Bot')}
+          title={editingId ? t('编辑 Bot 实例') : t('添加 Bot 实例')}
+          description={
+            editingId
+              ? t('实例 ID 在创建后保持不变；修改的参数保存后立即重配。')
+              : t('已生成可编辑的 4 位 instance_id；也可以自定义。')
+          }
+          closeLabel={t('关闭')}
+          footer={
+            <>
+              <button className="ghost" onClick={closeEditor}>
+                {t('取消')}
+              </button>
+              <button className="primary" onClick={applyBot}>
+                {t('应用')}
+              </button>
+            </>
+          }
+          onDismiss={closeEditor}
+        >
+          <div className="telegram-bot-fields">
+            {!editingId && (
+              <label>
+                <span>{t('WeCom instance_id')}</span>
+                <input
+                  className="admin-input"
+                  value={instanceId}
+                  onChange={(event) => setInstanceId(event.target.value)}
+                  aria-label={t('WeCom instance_id')}
+                />
+                {normalizedId && !WECOM_INSTANCE_ID_PATTERN.test(normalizedId) && (
+                  <small className="field-error">
+                    {t('使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头。')}
+                  </small>
+                )}
+                {normalizedId &&
+                  WECOM_INSTANCE_ID_PATTERN.test(normalizedId) &&
+                  bots[normalizedId] && (
+                    <small className="field-error">
+                      {t('这个 instance_id 已经存在，请换一个。')}
+                    </small>
+                  )}
+                {idError && <small className="field-error">{idError}</small>}
+              </label>
+            )}
+            {editingId && (
+              <label>
+                <span>{t('WeCom instance_id')}</span>
+                <input className="admin-input" value={editingId} readOnly />
+              </label>
+            )}
+            <label>
+              <span>{t('Bot ID')}</span>
+              <input
+                className="admin-input"
+                value={draft.bot_id}
+                onChange={(event) => setDraft({ ...draft, bot_id: event.target.value })}
+                placeholder={t('企业微信应用 Bot ID')}
+              />
+            </label>
+            <label>
+              <span>{t('企业微信 Secret')}</span>
+              <SecretInput
+                value={draft.secret}
+                onChange={(event) => setDraft({ ...draft, secret: event.target.value })}
+                showLabel={t('显示企业微信 Secret')}
+                hideLabel={t('隐藏企业微信 Secret')}
+                clearLabel={t('清除企业微信 Secret')}
+                onClear={() => setDraft({ ...draft, secret: '' })}
+                placeholder={
+                  editingId && secretStatus[secretPath(editingId)]?.configured
+                    ? t('••••••••{{last4}}（留空保留）', {
+                        last4: secretStatus[secretPath(editingId)]?.last4 || '',
+                      })
+                    : t('企业微信 Secret')
+                }
+              />
+              <small>
+                {editingId && secretStatus[secretPath(editingId)]?.configured
+                  ? t('当前已配置 · 尾号 {{last4}}', {
+                      last4: secretStatus[secretPath(editingId)]?.last4 || '',
+                    })
+                  : t('当前未配置')}
+              </small>
+            </label>
+            <label>
+              <span>{t('WebSocket 地址')}</span>
+              <input
+                className="admin-input"
+                value={draft.ws_url}
+                onChange={(event) => setDraft({ ...draft, ws_url: event.target.value })}
+                placeholder={t('可选；留空使用默认地址')}
+              />
+            </label>
+            <label>
+              <span>{t('上传超时（秒）')}</span>
+              <input
+                className="admin-input"
+                type="number"
+                min="1"
+                max="3600"
+                step="1"
+                value={draft.upload_timeout_seconds}
+                onChange={(event) =>
+                  setDraft({ ...draft, upload_timeout_seconds: Number(event.target.value) })
+                }
+              />
+              <small>{t('等待媒体上传完成的上限，范围 1–3600。')}</small>
+            </label>
+          </div>
+        </Drawer>
+      )}
     </div>
   )
 }

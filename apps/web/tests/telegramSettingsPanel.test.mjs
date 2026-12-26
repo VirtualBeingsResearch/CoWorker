@@ -56,5 +56,6 @@ test('avoids configured Telegram instance IDs even after random collisions', () 
 
 test('derives an editable default display name from the instance ID', () => {
   assert.equal(defaultTelegramDisplayName('k7m2'), 'Telegram k7m2')
-  assert.match(panel, /display_name: defaultTelegramDisplayName\(normalizedId\)/)
+  // The drawer prefills (created) and falls back (applied) with the derived name.
+  assert.match(panel, /defaultTelegramDisplayName\((?:generated|normalizedId)\)/)
 })

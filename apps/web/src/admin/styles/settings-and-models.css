@@ -192,6 +192,7 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 .channel-access-list .string-list-empty { padding: 14px 10px; }
 .telegram-settings { display: grid; gap: 14px; margin-top: 14px; }
 .telegram-overview { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px; border: var(--cw-hairline-width) solid color-mix(in oklch, var(--admin-sky) 30%, var(--admin-line)); border-radius: var(--cw-radius-md); background: linear-gradient(120deg, color-mix(in oklch, var(--admin-sky) 8%, var(--admin-soft)), var(--admin-surface) 70%); }
+.telegram-bot-status { display: block; padding: 0 14px 12px; color: var(--admin-muted); font-size: 10px; }
 .telegram-overview > div { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .telegram-overview > div > svg { flex: none; margin-top: 2px; color: var(--admin-sky); }
 .telegram-overview span small, .telegram-overview span b, .telegram-overview span p { display: block; }
@@ -258,6 +259,13 @@ html:not([data-input-modality='pointer']) .transport-list-editor input:focus-vis
 .weixin-limits > label > small { margin-top: 4px; color: var(--admin-muted); font-size: 9px; line-height: 1.45; }
 .weixin-limits input { width: 100%; max-width: 220px; }
 .provider-editor { grid-column: 1 / -1; display: grid; gap: 10px; }
+.provider-summaries { display: grid; gap: 10px; }
+.provider-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: var(--cw-hairline-width) solid var(--admin-line); border-radius: var(--cw-radius-md); background: var(--admin-paper); }
+.provider-summary-main { display: grid; gap: 3px; min-width: 0; }
+.provider-summary-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.provider-summary-line b { color: var(--admin-ink); font-size: 12px; }
+.provider-summary-main > small { color: var(--admin-muted); font-size: 10px; overflow-wrap: anywhere; }
+.provider-drawer-form { display: grid; gap: 14px; }
 .provider-source-note { display: flex; align-items: flex-start; gap: 10px; padding: 12px 13px; border-left: 2px solid var(--admin-vital); color: var(--admin-vital); background: var(--admin-soft); }
 .provider-source-note p { margin: 0; }
 .provider-source-note b,

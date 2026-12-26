@@ -77,7 +77,8 @@ test(
         contents: `import { createRoot } from 'react-dom/client';
         import { Settings } from './apps/web/src/admin/AdminSettingsPage.tsx';
         import { AdminLanguageProvider } from './apps/web/src/i18n/admin.tsx';
-        createRoot(document.querySelector('main')).render(<AdminLanguageProvider><Settings /></AdminLanguageProvider>);`,
+        import { ConfirmProvider } from './packages/ui/src/patterns/ConfirmProvider.tsx';
+        createRoot(document.querySelector('main')).render(<AdminLanguageProvider><ConfirmProvider defaults={{ cancelLabel: '取消', confirmLabel: '确认' }}><Settings /></ConfirmProvider></AdminLanguageProvider>);`,
         loader: 'tsx',
         resolveDir: repo,
       },
@@ -125,7 +126,9 @@ test(
       await page.addScriptTag({
         content: bundle.outputFiles.find((file) => file.path.endsWith('.js')).text,
       })
-      const models = page.locator('.provider-row').first().getByPlaceholder('model-id')
+      // Provider connections edit inside a drawer against an isolated draft.
+      await page.locator('.provider-summary').first().getByRole('button', { name: '编辑' }).click()
+      const models = page.locator('.provider-drawer-form').getByPlaceholder('model-id')
       const targeted = await models
         .nth(1)
         .elementHandle()
@@ -142,12 +145,11 @@ test(
       await page.keyboard.type('-edited')
       assert.equal(await targeted.evaluate((input) => input.value), 'second-edited')
       const removeEarlier = page
-        .locator('.provider-row')
-        .first()
-        .locator('.provider-model-list .danger-icon')
+        .locator('.provider-drawer-form .provider-model-list .danger-icon')
         .first()
       await removeEarlier.evaluate((button) => button.click())
       assert.equal(await targeted.evaluate((input) => input === document.activeElement), true)
+      await page.getByRole('button', { name: '应用' }).click()
 
       const prices = page.locator('.provider-price-list').getByPlaceholder('gpt-5.2')
       const secondPrice = await prices.nth(1).elementHandle()
@@ -159,15 +161,19 @@ test(
         .first()
         .evaluate((button) => button.click())
       assert.equal(await secondPrice.evaluate((input) => input === document.activeElement), true)
-      await targeted.evaluate((input) => input.focus())
+      // Re-open the drawer so a capability input holds focus across the save.
+      await page.locator('.provider-summary').first().getByRole('button', { name: '编辑' }).click()
+      const retained = page.locator('.provider-drawer-form').getByPlaceholder('model-id')
+      const focused = await retained.first().elementHandle()
+      await focused.evaluate((input) => input.focus())
       const save = page.getByRole('button', { name: '保存覆盖' })
       await save.evaluate((button) => button.click())
-      await page.waitForFunction(
-        () =>
-          document.querySelectorAll('.provider-row')[1]?.querySelector('input')?.value === 'alpha',
+      await page.waitForFunction(() =>
+        (document.querySelectorAll('.provider-summary')[1]?.textContent || '').includes('alpha'),
       )
-      assert.equal(await targeted.evaluate((input) => input === document.activeElement), true)
-      assert.equal(await targeted.evaluate((input) => input.value), 'second-edited')
+      assert.equal(await focused.evaluate((input) => input === document.activeElement), true)
+      assert.equal(await focused.evaluate((input) => input.value), 'second-edited')
+      await page.getByRole('button', { name: '取消' }).click()
       assert.deepEqual(saved, {
         changes: {
           llm: {

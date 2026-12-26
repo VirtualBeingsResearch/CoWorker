@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import {
   TriangleAlert,
   Database,
@@ -8,13 +8,19 @@ import {
   RefreshCw,
   Fingerprint,
   Plus,
-  Trash2,
   Save,
 } from 'lucide-react'
 import { useNavigationGuard } from './useAdminNavigation'
 import { settingsPanelLabels, settingsPanelRegistration } from './settings/registry'
-import { Button, Select } from '@coworker/ui/primitives'
-import { StickyActionBar } from '@coworker/ui/patterns'
+import {
+  Button,
+  Field as SharedField,
+  Input,
+  SecretInput,
+  Select,
+  Tag,
+} from '@coworker/ui/primitives'
+import { Drawer, StickyActionBar, useConfirm } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { useSettingsDraft } from './settings/useSettingsDraft'
 import { createSettingsRow, settingsRowKey } from './settings/settingsRowIdentity'
@@ -60,6 +66,17 @@ const GROUP_LABELS: Record<string, string> = {
 
 /** The channel provider groups reachable through the 消息信道 page tabs. */
 const CHANNEL_GROUPS = ['channel_access', 'wecom', 'weixin', 'telegram', 'api']
+
+/** Local drawer draft for one managed provider connection. The API key only
+    lands in `secretInputs` once the drawer applies. */
+type ManagedProviderDraft = {
+  name: string
+  type: string
+  base_url: string
+  default_model: string
+  apiKey: string
+  model_capabilities: Json[]
+}
 
 const CHANNEL_TABS: Array<{ group: string; label: string }> = [
   { group: 'channel_access', label: '信道访问规则' },
@@ -198,7 +215,6 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   })
   const {
     change,
-    changeProvider,
     clearOverridePaths,
     dirtyGroups,
     draft,
@@ -218,6 +234,12 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
   const groupDirty = dirtyGroups.has(group) || invalidJsonDrafts.size > 0
   const navigate = useHubNavigate()
   const { language } = useAdminI18n()
+  const requestConfirm = useConfirm()
+  // Managed provider connections edit inside a drawer against a local draft;
+  // the page draft only changes when the drawer applies.
+  const [providerEditor, setProviderEditor] = useState<number | 'new' | null>(null)
+  const [providerDraft, setProviderDraft] = useState<ManagedProviderDraft | null>(null)
+  const [providerError, setProviderError] = useState('')
   const channelWorkspace = CHANNEL_GROUPS.includes(group)
   const wecomCount = botsOf(draft.wecom).length
   // The five channel routes share one sidebar entry, so the page owns their tabs.
@@ -411,6 +433,111 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
     )
   }
 
+  const openProviderEditor = (target: number | 'new') => {
+    const providers = Array.isArray(draft.llm?.managed_providers) ? draft.llm.managed_providers : []
+    if (target === 'new') {
+      setProviderDraft({
+        name: '',
+        type: 'openai',
+        base_url: '',
+        default_model: '',
+        apiKey: '',
+        model_capabilities: [],
+      })
+    } else {
+      const provider = providers[target] || {}
+      setProviderDraft({
+        name: String(provider.name || ''),
+        type: String(provider.type || 'openai'),
+        base_url: String(provider.base_url || ''),
+        default_model: String(provider.default_model || ''),
+        apiKey: secretInputs[`llm.managed_providers.${target}.api_key`] || '',
+        model_capabilities: Array.isArray(provider.model_capabilities)
+          ? provider.model_capabilities
+          : [],
+      })
+    }
+    setProviderEditor(target)
+    setProviderError('')
+  }
+
+  const closeProviderEditor = () => {
+    setProviderEditor(null)
+    setProviderDraft(null)
+    setProviderError('')
+  }
+
+  const applyProviderDraft = () => {
+    if (!providerDraft || providerEditor === null) return
+    const name = providerDraft.name.trim()
+    if (!name) {
+      setProviderError(t('连接名称不能为空'))
+      return
+    }
+    const providers = Array.isArray(draft.llm?.managed_providers)
+      ? [...draft.llm.managed_providers]
+      : []
+    const fields = {
+      name,
+      type: providerDraft.type,
+      // Omit empties so untouched fields never appear in the saved config.
+      ...(providerDraft.base_url.trim() ? { base_url: providerDraft.base_url.trim() } : {}),
+      ...(providerDraft.default_model.trim()
+        ? { default_model: providerDraft.default_model.trim() }
+        : {}),
+      model_capabilities: providerDraft.model_capabilities,
+    }
+    const target =
+      providerEditor === 'new'
+        ? providers.push(createSettingsRow(fields)) - 1
+        : ((providers[providerEditor] = createSettingsRow(fields, providers[providerEditor])),
+          providerEditor)
+    change('managed_providers', providers)
+    const secretPath = `llm.managed_providers.${target}.api_key`
+    setSecretInputs((current) => {
+      const next = { ...current }
+      if (providerDraft.apiKey.trim()) next[secretPath] = providerDraft.apiKey.trim()
+      else delete next[secretPath]
+      return next
+    })
+    closeProviderEditor()
+  }
+
+  const removeManagedProvider = (index: number, provider: Json) => {
+    void requestConfirm({
+      title: t('移除 Provider 连接“{{name}}”？', {
+        name: String(provider.name || provider.type || index + 1),
+      }),
+      tone: 'danger',
+      confirmLabel: t('移除 Provider'),
+      onConfirm: async () => {
+        const providers = Array.isArray(draft.llm?.managed_providers)
+          ? draft.llm.managed_providers
+          : []
+        change(
+          'managed_providers',
+          providers.filter((_: unknown, i: number) => i !== index),
+        )
+        // Keys live in secretInputs by index; shift the later ones down so a
+        // removal never silently rewrites another pending connection's key.
+        setSecretInputs((current) => {
+          const next: Record<string, string> = {}
+          for (const [path, value] of Object.entries(current)) {
+            const match = /^llm\.managed_providers\.(\d+)\.api_key$/.exec(path)
+            if (!match) {
+              next[path] = value
+              continue
+            }
+            const key = Number(match[1])
+            if (key === index) continue
+            next[`llm.managed_providers.${key > index ? key - 1 : key}.api_key`] = value
+          }
+          return next
+        })
+      },
+    })
+  }
+
   /** The provider editor used by the pricing card. */
   const renderProviderConnections = (value: Json[]) => (
     <div className="provider-editor" key="managed_providers">
@@ -437,102 +564,155 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
         </div>
       )}
       {value.length ? (
-        value.map((provider: Json, index: number) => {
-          const secretPath = `llm.managed_providers.${index}.api_key`
-          const status = data.secret_status[secretPath]
-          const selectedType = providerTypes.find(
-            (item: Json) => item.type === (provider.type || 'openai'),
-          )
-          return (
-            <article className="provider-row" key={settingsRowKey(provider)}>
-              <Field label="连接名称" hint="在模型编排中引用的名称">
-                <input
-                  value={provider.name || ''}
-                  onChange={(e) => changeProvider(index, 'name', e.target.value)}
-                  placeholder={t('例如 openai-work')}
-                />
-              </Field>
-              <Field
-                label="接口协议"
-                hint={
-                  selectedType?.apis?.length
-                    ? t('支持协议：{{apis}}', { apis: selectedType.apis.join(' / ') })
-                    : undefined
-                }
-              >
-                <Select
-                  value={provider.type || 'openai'}
-                  onChange={(type) => changeProvider(index, 'type', type)}
-                  options={providerTypeSelectEntries(providerTypes, provider.type || 'openai')}
-                />
-              </Field>
-              <Field label="服务地址（Base URL）">
-                <input
-                  value={provider.base_url || ''}
-                  onChange={(e) => changeProvider(index, 'base_url', e.target.value)}
-                  placeholder={selectedType?.default_base_url || t('留空使用协议默认地址')}
-                />
-              </Field>
-              <Field label="默认模型" hint="调用未指定模型时使用">
-                <input
-                  value={provider.default_model || ''}
-                  onChange={(e) => changeProvider(index, 'default_model', e.target.value)}
-                  placeholder={selectedType?.default_model || t('可留空')}
-                />
-              </Field>
-              <Field
-                label="API Key"
-                hint={
-                  status?.configured
-                    ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
-                    : t('当前未配置')
-                }
-              >
-                <input
-                  type="password"
-                  value={secretInputs[secretPath] || ''}
-                  onChange={(e) =>
-                    setSecretInputs({ ...secretInputs, [secretPath]: e.target.value })
-                  }
-                  placeholder={
-                    status?.configured
-                      ? t('••••••••{{last4}}（留空保留）', { last4: status.last4 || '' })
-                      : t('输入 API Key')
-                  }
-                />
-              </Field>
-              <ProviderModelCapabilityEditor
-                value={
-                  Array.isArray(provider.model_capabilities) ? provider.model_capabilities : []
-                }
-                onChange={(next) => changeProvider(index, 'model_capabilities', next)}
-              />
-              <button
-                className="danger-icon provider-remove"
-                title={t('移除 Provider')}
-                onClick={() => {
-                  change(
-                    'managed_providers',
-                    value.filter((_: unknown, i: number) => i !== index),
-                  )
-                  setSecretInputs((current) =>
-                    Object.fromEntries(
-                      Object.entries(current).filter(
-                        ([path]) => !path.startsWith('llm.managed_providers.'),
-                      ),
-                    ),
-                  )
-                }}
-              >
-                <Trash2 size={15} />
-              </button>
-            </article>
-          )
-        })
+        <div className="provider-summaries">
+          {value.map((provider: Json, index: number) => {
+            const secretPath = `llm.managed_providers.${index}.api_key`
+            const status = data.secret_status[secretPath]
+            const pendingKey = secretInputs[secretPath]
+            const capabilities = Array.isArray(provider.model_capabilities)
+              ? provider.model_capabilities
+              : []
+            return (
+              <article className="provider-summary" key={settingsRowKey(provider)}>
+                <div className="provider-summary-main">
+                  <div className="provider-summary-line">
+                    <b>{String(provider.name || t('未命名连接'))}</b>
+                    <Tag tone="accent">{String(provider.type || 'openai')}</Tag>
+                  </div>
+                  <small>{String(provider.base_url || t('协议默认地址'))}</small>
+                  {provider.default_model ? (
+                    <small>
+                      {t('默认模型 {{model}}', { model: String(provider.default_model) })}
+                    </small>
+                  ) : null}
+                  <small>
+                    {status?.configured
+                      ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
+                      : pendingKey
+                        ? t('待保存新密钥')
+                        : t('当前未配置')}
+                  </small>
+                  {capabilities.length ? (
+                    <small>{t('{{count}} 项模型能力', { count: capabilities.length })}</small>
+                  ) : null}
+                </div>
+                <div className="row-actions">
+                  <Button size="sm" onClick={() => openProviderEditor(index)}>
+                    {t('编辑')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => removeManagedProvider(index, provider)}
+                  >
+                    {t('移除')}
+                  </Button>
+                </div>
+              </article>
+            )
+          })}
+        </div>
       ) : (
         <div className="provider-empty">
           {t('还没有可用的 Provider 连接。点击“添加连接”配置模型服务。')}
         </div>
+      )}
+      {providerEditor !== null && providerDraft && (
+        <Drawer
+          size="md"
+          eyebrow={t('Provider 连接')}
+          title={providerEditor === 'new' ? t('添加连接') : t('编辑连接')}
+          description={t('应用到草稿后，仍需点击页面底部的保存才会生效。')}
+          closeLabel={t('关闭')}
+          footer={
+            <>
+              <Button variant="ghost" onClick={closeProviderEditor}>
+                {t('取消')}
+              </Button>
+              <Button variant="primary" onClick={applyProviderDraft}>
+                {t('应用')}
+              </Button>
+            </>
+          }
+          onDismiss={closeProviderEditor}
+        >
+          <div className="provider-drawer-form">
+            <SharedField
+              label={t('连接名称')}
+              required
+              error={providerError || undefined}
+              hint={t('在模型编排中引用的名称')}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  value={providerDraft.name}
+                  onChange={(e) =>
+                    setProviderDraft({ ...providerDraft, name: e.currentTarget.value })
+                  }
+                  placeholder={t('例如 openai-work')}
+                />
+              )}
+            </SharedField>
+            <SharedField label={t('接口协议')}>
+              {(control) => (
+                <Select
+                  {...control}
+                  value={providerDraft.type}
+                  onChange={(type) => setProviderDraft({ ...providerDraft, type })}
+                  options={providerTypeSelectEntries(providerTypes, providerDraft.type)}
+                />
+              )}
+            </SharedField>
+            <SharedField label={t('服务地址（Base URL）')}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={providerDraft.base_url}
+                  onChange={(e) =>
+                    setProviderDraft({ ...providerDraft, base_url: e.currentTarget.value })
+                  }
+                  placeholder={
+                    providerTypes.find((item: Json) => item.type === providerDraft.type)
+                      ?.default_base_url || t('留空使用协议默认地址')
+                  }
+                />
+              )}
+            </SharedField>
+            <SharedField label={t('默认模型')} hint={t('调用未指定模型时使用')}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={providerDraft.default_model}
+                  onChange={(e) =>
+                    setProviderDraft({ ...providerDraft, default_model: e.currentTarget.value })
+                  }
+                  placeholder={t('可留空')}
+                />
+              )}
+            </SharedField>
+            <SharedField label={t('API Key')}>
+              {(control) => (
+                <SecretInput
+                  {...control}
+                  value={providerDraft.apiKey}
+                  onChange={(e) =>
+                    setProviderDraft({ ...providerDraft, apiKey: e.currentTarget.value })
+                  }
+                  showLabel={t('显示 API Key')}
+                  hideLabel={t('隐藏 API Key')}
+                  clearLabel={t('清除 API Key')}
+                  onClear={() => setProviderDraft({ ...providerDraft, apiKey: '' })}
+                  placeholder={t('输入 API Key')}
+                />
+              )}
+            </SharedField>
+            <ProviderModelCapabilityEditor
+              value={providerDraft.model_capabilities}
+              onChange={(next) => setProviderDraft({ ...providerDraft, model_capabilities: next })}
+            />
+          </div>
+        </Drawer>
       )}
     </div>
   )
@@ -813,23 +993,7 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
           )}
           badge={{ label: t('修改后立即生效'), tone: 'accent' }}
           action={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                change('managed_providers', [
-                  ...(draft.llm?.managed_providers || []),
-                  createSettingsRow({
-                    name: '',
-                    type: 'openai',
-                    api_key: '',
-                    base_url: '',
-                    default_model: '',
-                    model_capabilities: [],
-                  }),
-                ])
-              }
-            >
+            <Button variant="outline" size="sm" onClick={() => openProviderEditor('new')}>
               <Plus size={14} />
               {t('添加连接')}
             </Button>
