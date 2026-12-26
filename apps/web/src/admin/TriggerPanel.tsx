@@ -28,7 +28,7 @@ import type {
   TriggerStatusFilter,
 } from '../api/types'
 import { t } from '../i18n/admin'
-import { Button, Input, Textarea, Select } from '@coworker/ui/primitives'
+import { DisclosureRow, Button, Input, Textarea, Select } from '@coworker/ui/primitives'
 import { CopyButton, useConfirm } from '@coworker/ui/patterns'
 import { Empty, Field, Loading, Panel, api, useLoad } from './primitives'
 import { withSpriteQuery } from './SubjectBar'
@@ -461,13 +461,17 @@ export function TriggerPanel({
 
           <div className="trigger-kind-fields">{renderKindFields(draft, updateDraft)}</div>
 
-          <details className="trigger-policy">
-            <summary>
-              <SlidersHorizontal size={14} />
-              <span>{t('策略')}</span>
-              <small>{t('可选：最大触发次数、过期、冷却、防抖与生效时段。')}</small>
-              <ChevronDown size={14} />
-            </summary>
+          <DisclosureRow
+            className="trigger-policy"
+            summary={
+              <>
+                <SlidersHorizontal size={14} />
+                <span>{t('策略')}</span>
+                <small>{t('可选：最大触发次数、过期、冷却、防抖与生效时段。')}</small>
+                <ChevronDown size={14} />
+              </>
+            }
+          >
             <label className="switch trigger-policy-toggle">
               <input
                 type="checkbox"
@@ -598,7 +602,7 @@ export function TriggerPanel({
                 )}
               </div>
             )}
-          </details>
+          </DisclosureRow>
 
           {formError && (
             <div className="notice error" role="alert">

@@ -34,6 +34,7 @@ import {
   useConfirm,
 } from '@coworker/ui/patterns'
 import {
+  DisclosureRow,
   Chip,
   Button,
   EditableCombobox,
@@ -666,12 +667,16 @@ function SpriteCreateForm({
         </label>
       </div>
 
-      <details className="sprite-create-more">
-        <summary>
-          <Settings2 size={15} aria-hidden="true" />
-          <span>{t('更多设置（专属定位、模型、宫殿、工作目录、白名单）')}</span>
-          <ChevronDown size={16} aria-hidden="true" />
-        </summary>
+      <DisclosureRow
+        className="sprite-create-more"
+        summary={
+          <>
+            <Settings2 size={15} aria-hidden="true" />
+            <span>{t('更多设置（专属定位、模型、宫殿、工作目录、白名单）')}</span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </>
+        }
+      >
         <div className="sprite-create-more-body">
           <label className="field">
             <span>{t('专属定位（Overlay）')}</span>
@@ -821,7 +826,7 @@ function SpriteCreateForm({
             </div>
           </div>
         </div>
-      </details>
+      </DisclosureRow>
 
       {error && (
         <div className="notice error" role="alert">
@@ -1564,11 +1569,15 @@ function SpriteOverview({
         </section>
       )}
 
-      <details className="sprite-facts-details">
-        <summary>
-          <span>{t('详情')}</span>
-          <ChevronDown size={14} aria-hidden="true" />
-        </summary>
+      <DisclosureRow
+        className="sprite-facts-details"
+        summary={
+          <>
+            <span>{t('详情')}</span>
+            <ChevronDown size={14} aria-hidden="true" />
+          </>
+        }
+      >
         <KeyValueList
           className="sprite-facts"
           layout="cards"
@@ -1598,7 +1607,7 @@ function SpriteOverview({
               : []),
           ]}
         />
-      </details>
+      </DisclosureRow>
     </div>
   )
 }

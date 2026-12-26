@@ -1,5 +1,6 @@
 import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, Plus } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
+import { DisclosureRow } from '@coworker/ui/primitives'
 import { TagInput } from '@coworker/ui/patterns'
 import { useEffect, useMemo, useState } from 'react'
 
@@ -137,11 +138,15 @@ function RuleCard({
         placeholder={t('输入匹配模式，例如 wecom:t42n:*')}
       />
       <small className="channel-rule-hint">{t(meta.hint)}</small>
-      <details className="channel-rule-bulk">
-        <summary>
-          <ChevronDown size={13} />
-          <span>{t('批量添加')}</span>
-        </summary>
+      <DisclosureRow
+        className="channel-rule-bulk"
+        summary={
+          <>
+            <ChevronDown size={13} />
+            <span>{t('批量添加')}</span>
+          </>
+        }
+      >
         <div>
           <LineNumberTextarea
             aria-label={t('批量添加规则')}
@@ -170,7 +175,7 @@ function RuleCard({
             {t('批量添加')}
           </button>
         </div>
-      </details>
+      </DisclosureRow>
     </article>
   )
 }

@@ -9,6 +9,7 @@ import {
   Textarea,
 } from '@coworker/ui/primitives'
 import { useConfirm } from '@coworker/ui/patterns'
+import { Popover } from '@coworker/ui/primitives'
 import { useState, useEffect, useRef, type FormEvent, useMemo, useCallback } from 'react'
 import { replaceAdminHistory } from './adminHistory'
 import {
@@ -712,67 +713,74 @@ function ShortTermMemoryView({
               <RefreshCw size={15} />
             </button>
             {!readOnly && (
-              <details className="memory-maintenance-menu">
-                <summary>
-                  <ArchiveRestore size={14} />
-                  <span>{t('记忆维护')}</span>
-                  <ChevronDown size={13} />
-                </summary>
-                <div className="memory-maintenance-popover">
-                  <p>{t('压缩会调用模型；回溯在后台从持久日志重建时间脊柱。')}</p>
-                  {(actionError || actionMessage) && (
-                    <div className={'notice ' + (actionError ? 'error' : 'success')}>
-                      {actionError || actionMessage}
-                    </div>
-                  )}
-                  <div className="danger-list memory-maintenance">
-                    <DangerAction
-                      title="全量压缩短期记忆"
-                      description="把当前短期消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。"
-                      button="开始压缩"
-                      confirmationName={confirmationName}
-                      onConfirm={async () => {
-                        await api(withSpriteQuery('/api/admin/memory/compress', spriteId), {
-                          method: 'POST',
-                          body: JSON.stringify({ confirm_name: confirmationName }),
-                        })
-                        await reload()
-                      }}
-                    />
-                    <article className="danger-card mild">
-                      <ArchiveRestore size={20} />
-                      <div>
-                        <b>{t('回溯记忆树')}</b>
-                        <p>
-                          {data.backfill.running
-                            ? t('正在重建：{{done}}/{{total}}', {
-                                done: data.backfill.done,
-                                total: data.backfill.total || '—',
-                              })
-                            : t('从持久日志后台重建多尺度记忆树，不阻塞主循环。')}
-                        </p>
+              <Popover
+                label={t('记忆维护')}
+                minWidth={480}
+                content={
+                  <div className="memory-maintenance-popover">
+                    <p>{t('压缩会调用模型；回溯在后台从持久日志重建时间脊柱。')}</p>
+                    {(actionError || actionMessage) && (
+                      <div className={'notice ' + (actionError ? 'error' : 'success')}>
+                        {actionError || actionMessage}
                       </div>
-                      <input
-                        className="tiny-input"
-                        aria-label={t('最多回溯叶子数')}
-                        type="number"
-                        min="1"
-                        max="512"
-                        value={maxLeaves}
-                        onChange={(event) => setMaxLeaves(Number(event.target.value))}
+                    )}
+                    <div className="danger-list memory-maintenance">
+                      <DangerAction
+                        title="全量压缩短期记忆"
+                        description="把当前短期消息压缩进记忆树，释放上下文空间。执行期间会产生模型调用。"
+                        button="开始压缩"
+                        confirmationName={confirmationName}
+                        onConfirm={async () => {
+                          await api(withSpriteQuery('/api/admin/memory/compress', spriteId), {
+                            method: 'POST',
+                            body: JSON.stringify({ confirm_name: confirmationName }),
+                          })
+                          await reload()
+                        }}
                       />
-                      <Button
-                        variant="outline"
-                        className="ghost"
-                        disabled={data.backfill.running}
-                        onClick={() => void startBackfill()}
-                      >
-                        {data.backfill.running ? t('回溯中…') : t('开始回溯')}
-                      </Button>
-                    </article>
+                      <article className="danger-card mild">
+                        <ArchiveRestore size={20} />
+                        <div>
+                          <b>{t('回溯记忆树')}</b>
+                          <p>
+                            {data.backfill.running
+                              ? t('正在重建：{{done}}/{{total}}', {
+                                  done: data.backfill.done,
+                                  total: data.backfill.total || '—',
+                                })
+                              : t('从持久日志后台重建多尺度记忆树，不阻塞主循环。')}
+                          </p>
+                        </div>
+                        <input
+                          className="tiny-input"
+                          aria-label={t('最多回溯叶子数')}
+                          type="number"
+                          min="1"
+                          max="512"
+                          value={maxLeaves}
+                          onChange={(event) => setMaxLeaves(Number(event.target.value))}
+                        />
+                        <Button
+                          variant="outline"
+                          className="ghost"
+                          disabled={data.backfill.running}
+                          onClick={() => void startBackfill()}
+                        >
+                          {data.backfill.running ? t('回溯中…') : t('开始回溯')}
+                        </Button>
+                      </article>
+                    </div>
                   </div>
-                </div>
-              </details>
+                }
+              >
+                {(trigger) => (
+                  <button {...trigger} type="button" className="hub-icon-button">
+                    <ArchiveRestore size={14} />
+                    <span>{t('记忆维护')}</span>
+                    <ChevronDown size={13} />
+                  </button>
+                )}
+              </Popover>
             )}
           </div>
         </div>
@@ -861,32 +869,37 @@ function ShortTermMemoryView({
                     const pinId = String(item.pin_id || item.id || pinIndex)
                     const pinLabel = String(item.label || item.title || '')
                     return (
-                      <details className="hub-pin" key={pinId}>
-                        <summary>
-                          <Fingerprint size={15} />
-                          <span>
-                            <b>{pinLabel}</b>
-                            <small>
-                              {pinId}
-                              {' · '}
-                              {formatDateTime(item.created_at)}
-                            </small>
-                          </span>
-                          {!readOnly && (
-                            <button
-                              type="button"
-                              className="hub-icon-button pin-delete"
-                              title={t('删除固定上下文')}
-                              aria-label={t('删除固定上下文 {{label}}', { label: pinLabel })}
-                              onClick={(event) => {
-                                event.preventDefault()
-                                void removePin({ ...item, pin_id: pinId, label: pinLabel })
-                              }}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </summary>
+                      <DisclosureRow
+                        className="hub-pin"
+                        key={pinId}
+                        summary={
+                          <>
+                            <Fingerprint size={15} />
+                            <span>
+                              <b>{pinLabel}</b>
+                              <small>
+                                {pinId}
+                                {' · '}
+                                {formatDateTime(item.created_at)}
+                              </small>
+                            </span>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                className="hub-icon-button pin-delete"
+                                title={t('删除固定上下文')}
+                                aria-label={t('删除固定上下文 {{label}}', { label: pinLabel })}
+                                onClick={(event) => {
+                                  event.preventDefault()
+                                  void removePin({ ...item, pin_id: pinId, label: pinLabel })
+                                }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </>
+                        }
+                      >
                         <pre>{item.content}</pre>
                         {item.file_path && (
                           <p>
@@ -894,7 +907,7 @@ function ShortTermMemoryView({
                             {t('跟随文件：')} {item.file_path}
                           </p>
                         )}
-                      </details>
+                      </DisclosureRow>
                     )
                   })
                 ) : (

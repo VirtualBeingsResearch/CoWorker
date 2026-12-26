@@ -4,7 +4,7 @@
  * that takes effect after a safe restart; a sprite's template lives in its
  * manifest and applies from its next turn on.
  */
-import { Button, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitives'
+import { Button, SegmentedTabPanel, SegmentedTabs, DisclosureRow } from '@coworker/ui/primitives'
 import { CopyButton } from '@coworker/ui/patterns'
 import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
 import { Eye, PencilLine, Plus, RotateCcw, Save, TriangleAlert } from 'lucide-react'
@@ -318,19 +318,26 @@ export function PromptTemplateEditor({
             {t('展开区段可预览当前运行内容，并选择插入完整区段或仅正文；同一区段只能选择一种。')}
           </small>
           {sectionPreviews.map((section) => (
-            <details className="system-prompt-variable-card" key={section.name}>
-              <summary>
-                <span>
-                  <code>{`{{${section.variable}}}`}</code>
-                  {mandatory.includes(section.variable) && (
-                    <span className="prompt-variable-mandatory">{t('必含')}</span>
-                  )}
-                  <small>{t(descriptions[section.name] || '')}</small>
-                </span>
-                <em>
-                  {section.available ? t('{{count}} 行', { count: section.lines }) : t('当前为空')}
-                </em>
-              </summary>
+            <DisclosureRow
+              className="system-prompt-variable-card"
+              key={section.name}
+              summary={
+                <>
+                  <span>
+                    <code>{`{{${section.variable}}}`}</code>
+                    {mandatory.includes(section.variable) && (
+                      <span className="prompt-variable-mandatory">{t('必含')}</span>
+                    )}
+                    <small>{t(descriptions[section.name] || '')}</small>
+                  </span>
+                  <em>
+                    {section.available
+                      ? t('{{count}} 行', { count: section.lines })
+                      : t('当前为空')}
+                  </em>
+                </>
+              }
+            >
               <div className="system-prompt-variable-card-body">
                 <div className="system-prompt-variable-actions">
                   <button
@@ -367,7 +374,7 @@ export function PromptTemplateEditor({
                   </div>
                 )}
               </div>
-            </details>
+            </DisclosureRow>
           ))}
         </div>
         <div className="system-prompt-template-editor">

@@ -4,7 +4,8 @@
  * A page file then stays about its own content.
  */
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-import { PageHeader, SettingsRow, SettingsSection } from '@coworker/ui/patterns'
+import { NoticeBanner, PageHeader, SettingsRow, SettingsSection } from '@coworker/ui/patterns'
+import { EmptyState, LoadingState } from '@coworker/ui/primitives'
 import { Wrench } from 'lucide-react'
 import { adminApi, AdminApiError } from '../api/client'
 import type { Json } from './settings/types'
@@ -75,26 +76,41 @@ export function Panel({
 }
 
 export function Loading({ error }: { error?: string }) {
+  // Delegates to the shared states; the admin frame classes keep the visuals.
+  if (error)
+    return (
+      <NoticeBanner tone="danger" role="alert" className="state-box error">
+        <span>{t(error)}</span>
+      </NoticeBanner>
+    )
   return (
-    <div className={error ? 'state-box error' : 'state-box'} role={error ? 'alert' : 'status'}>
-      {!error && (
-        <span className="state-pulse" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-      )}
-      <span>{t(error || '正在读取生命迹象…')}</span>
-    </div>
+    <LoadingState
+      className="state-box"
+      message={
+        <>
+          <span className="state-pulse" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span>{t('正在读取生命迹象…')}</span>
+        </>
+      }
+    />
   )
 }
 
 export function Empty({ text }: { text: string }) {
   return (
-    <div className="empty">
-      <Wrench size={23} />
-      <p>{t(text)}</p>
-    </div>
+    <EmptyState
+      className="empty"
+      message={
+        <>
+          <Wrench size={23} aria-hidden="true" />
+          <p>{t(text)}</p>
+        </>
+      }
+    />
   )
 }
 

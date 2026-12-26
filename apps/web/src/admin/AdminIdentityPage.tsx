@@ -1,4 +1,4 @@
-import { Button, Input, Textarea } from '@coworker/ui/primitives'
+import { Button, Input, Textarea, DisclosureRow } from '@coworker/ui/primitives'
 import { useConfirm } from '@coworker/ui/patterns'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { TriangleAlert, Save, RefreshCw } from 'lucide-react'
@@ -288,15 +288,19 @@ export function Identity({
                   <em>{t('只读')}</em>
                   <em>{t('不含工具 Schema')}</em>
                 </div>
-                <details className="system-prompt-preview">
-                  <summary>
-                    <span>{t('展开完整 System Prompt')}</span>
-                    <small>{t('内容可选择复制，但不能在这里编辑')}</small>
-                  </summary>
+                <DisclosureRow
+                  className="system-prompt-preview"
+                  summary={
+                    <>
+                      <span>{t('展开完整 System Prompt')}</span>
+                      <small>{t('内容可选择复制，但不能在这里编辑')}</small>
+                    </>
+                  }
+                >
                   <pre tabIndex={0}>
                     <code>{promptData.content || ''}</code>
                   </pre>
-                </details>
+                </DisclosureRow>
               </>
             )}
           </Panel>

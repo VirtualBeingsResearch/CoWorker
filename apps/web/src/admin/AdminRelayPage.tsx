@@ -10,6 +10,7 @@ import {
   SegmentedControl,
   SegmentedTabPanel,
   SegmentedTabs,
+  DisclosureRow,
 } from '@coworker/ui/primitives'
 import { readAdminToken } from '../lib/adminToken'
 
@@ -453,14 +454,18 @@ function RelayPanels() {
               {t(busy === 'reconnect' ? '正在重新连接…' : '重新连接')}
             </button>
           </div>
-          <details className="relay-sensitive-actions">
-            <summary>
-              <TriangleAlert size={15} />
-              <span>
-                <b>{t('凭据与连接管理')}</b>
-                <small>{t('这些操作会让现有 Desktop 断开或需要重新配置。')}</small>
-              </span>
-            </summary>
+          <DisclosureRow
+            className="relay-sensitive-actions"
+            summary={
+              <>
+                <TriangleAlert size={15} />
+                <span>
+                  <b>{t('凭据与连接管理')}</b>
+                  <small>{t('这些操作会让现有 Desktop 断开或需要重新配置。')}</small>
+                </span>
+              </>
+            }
+          >
             <div>
               <button
                 className="danger-outline"
@@ -505,7 +510,7 @@ function RelayPanels() {
                 {t(busy === 'disconnect' ? '正在断开…' : '断开并删除本地凭据')}
               </button>
             </div>
-          </details>
+          </DisclosureRow>
         </Panel>
       )}
     </>
@@ -967,25 +972,33 @@ function TunnelAccess() {
         configured && actions
       )}
       {connected ? (
-        <details className="tunnel-advanced">
-          <summary>
-            <span>
-              <b>{t('修改配置并重新连接')}</b>
-              <small>{t('重新连接会复用已保存的令牌与地址。')}</small>
-            </span>
-          </summary>
+        <DisclosureRow
+          className="tunnel-advanced"
+          summary={
+            <>
+              <span>
+                <b>{t('修改配置并重新连接')}</b>
+                <small>{t('重新连接会复用已保存的令牌与地址。')}</small>
+              </span>
+            </>
+          }
+        >
           {connectForm}
-        </details>
+        </DisclosureRow>
       ) : (
         connectForm
       )}
-      <details className="tunnel-matrix">
-        <summary>
-          <span>
-            <b>{t('能力与限制')}</b>
-            <small>{t('两种模式的可用范围不同；quick 模式只适合临时使用。')}</small>
-          </span>
-        </summary>
+      <DisclosureRow
+        className="tunnel-matrix"
+        summary={
+          <>
+            <span>
+              <b>{t('能力与限制')}</b>
+              <small>{t('两种模式的可用范围不同；quick 模式只适合临时使用。')}</small>
+            </span>
+          </>
+        }
+      >
         <div className="relay-health-grid">
           <article>
             <span>{t('管理端')}</span>
@@ -1014,7 +1027,7 @@ function TunnelAccess() {
             {String(binary.path || '')}
           </small>
         )}
-      </details>
+      </DisclosureRow>
       {notice && (
         <div
           className={`notice ${notice.kind}`}
