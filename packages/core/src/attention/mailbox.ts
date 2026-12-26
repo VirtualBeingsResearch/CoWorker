@@ -141,6 +141,8 @@ export interface MailboxStoreOptions {
   filePath?: string
   /** Convenience path: `<dataDir>/attention/mailbox.sqlite`. */
   dataDir?: string
+  /** Local IM node ID used to recognize `<actor>@<node_id>` member mentions. */
+  localImNodeId?: string
   /** Observes cursor writes so the HTTP/SSE layer can publish them. */
   onCursorChange?: (cursor: MailboxCursor, reason: 'read' | 'mode') => void
 }
@@ -227,19 +229,38 @@ function normalizeMode(raw: unknown): AttentionMode {
   return isAttentionMode(raw) ? raw : DEFAULT_ATTENTION_MODE
 }
 
-function ownerMentionTokens(ownerId: string): string[] {
-  const tokens = new Set<string>([ownerId, `@${ownerId}`])
-  if (ownerId.startsWith('sprite:')) {
-    const bare = ownerId.slice('sprite:'.length)
-    tokens.add(bare)
-    tokens.add(`@${bare}`)
+function ownerMentionTokens(ownerId: string, localNodeId?: string | null): string[] {
+  const owner = ownerId.trim()
+  if (!owner) return []
+  const nodeId = localNodeId?.trim() || ''
+  const tokens = new Set<string>([owner])
+  if (nodeId) tokens.add(`${owner}@${nodeId}`)
+  if (owner.startsWith('sprite:')) {
+    const bare = owner.slice('sprite:'.length)
+    if (bare) {
+      tokens.add(bare)
+      if (nodeId) tokens.add(`${bare}@${nodeId}`)
+    }
   }
   return [...tokens]
 }
 
-function mentionsOwner(mentions: readonly string[], ownerId: string): boolean {
-  const wanted = new Set(ownerMentionTokens(ownerId).map((token) => token.trim().toLowerCase()))
-  return mentions.some((mention) => wanted.has(mention.trim().toLowerCase()))
+/**
+ * Checks whether a mention list targets `ownerId`, recognizing both bare actor
+ * handles (`main`, `@main`, `spr_x`) and IM member IDs (`main@<localNodeId>`,
+ * `sprite:spr_x@<localNodeId>`) without matching identically named actors on
+ * other nodes.
+ */
+export function matchesOwnerMention(
+  mentions: readonly string[],
+  ownerId: string,
+  localNodeId?: string | null,
+): boolean {
+  const wanted = new Set(
+    ownerMentionTokens(ownerId, localNodeId).map((token) => token.trim().toLowerCase()),
+  )
+  if (wanted.size === 0) return false
+  return mentions.some((mention) => wanted.has(mention.trim().replace(/^@/, '').toLowerCase()))
 }
 
 function rowToMessage(row: Record<string, unknown>): MailboxMessage {
@@ -315,6 +336,7 @@ export class MailboxStore {
   private readonly db: DatabaseSync
   private readonly filePath: string
   private readonly onCursorChange: ((cursor: MailboxCursor, reason: 'read' | 'mode') => void) | null
+  private localImNodeId: string | null
   private closed = false
 
   constructor(options: string | MailboxStoreOptions = {}) {
@@ -333,6 +355,7 @@ export class MailboxStore {
       mkdirSync(path.dirname(path.resolve(filePath)), { recursive: true })
     this.filePath = filePath
     this.onCursorChange = resolved.onCursorChange ?? null
+    this.localImNodeId = resolved.localImNodeId?.trim() || null
     this.db = new DatabaseSync(filePath)
     if (filePath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL')
@@ -1028,6 +1051,14 @@ export class MailboxStore {
     return row?.['floor'] == null ? null : Number(row['floor'])
   }
 
+  setLocalImNodeId(nodeId: string | null): void {
+    this.localImNodeId = nodeId?.trim() || null
+  }
+
+  getLocalImNodeId(): string | null {
+    return this.localImNodeId
+  }
+
   getUnreadSummaries(
     ownerId: string,
     getMinSeq?: (channelKey: string) => number | null,
@@ -1080,7 +1111,14 @@ export class MailboxStore {
         .all(channelKey, unreadAfter, owner) as Array<Record<string, unknown>>
       let mentionCount = 0
       for (const unreadRow of unreadRows) {
-        if (mentionsOwner(parseStringArray(unreadRow['mentions_json']), owner)) mentionCount += 1
+        if (
+          matchesOwnerMention(
+            parseStringArray(unreadRow['mentions_json']),
+            owner,
+            this.localImNodeId,
+          )
+        )
+          mentionCount += 1
       }
       summaries.push({
         channel_key: channelKey,

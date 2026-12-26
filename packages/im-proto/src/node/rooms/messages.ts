@@ -286,6 +286,34 @@ export class RoomService extends RoomServiceUnbind {
           if (outcome.previous)
             await this.fanOut(() => this.snapshots(outcome.room, outcome.previous!))
           await this.fanOut(() => this.broadcastMessage(outcome.room, outcome.message))
+          if (!outcome.duplicate) {
+            const localRecipients = this.activeMembers(outcome.room).filter(
+              (member) =>
+                member.node_id === this.node &&
+                this.actors.includes(member.actor) &&
+                outcome.message.seq >= member.history_visible_from_seq,
+            )
+            if (localRecipients.length > 0) {
+              for (const member of localRecipients) {
+                await this.fanOut(() =>
+                  this.emit('room.message', payload.room_id, {
+                    actor: member.actor,
+                    host_node_id: this.node,
+                    message: outcome.message,
+                    room: outcome.room.name,
+                  }),
+                )
+              }
+            } else {
+              await this.fanOut(() =>
+                this.emit('room.message', payload.room_id, {
+                  host_node_id: this.node,
+                  message: outcome.message,
+                  room: outcome.room.name,
+                }),
+              )
+            }
+          }
           await this.deliver([from], 'peer.room.post_ack', {
             client_msg_id: payload.client_msg_id,
             room_id: payload.room_id,
@@ -295,13 +323,6 @@ export class RoomService extends RoomServiceUnbind {
             seq: outcome.message.seq,
             accepted_at: outcome.message.created_at,
           })
-          await this.fanOut(() =>
-            this.emit('room.message', payload.room_id, {
-              actor: payload.speaker_actor,
-              message: outcome.message,
-              room: outcome.room.name,
-            }),
-          )
           return true
         }
         case 'peer.room.post_ack': {
@@ -352,7 +373,13 @@ export class RoomService extends RoomServiceUnbind {
           const added = mergeMessage(v, message)
           v.room_state_version = Math.max(v.room_state_version, Number(p.room_state_version) || 0)
           await this.saveView(v)
-          if (added) await this.emit('room.message', v.room_id, { actor, message, room: v.name })
+          if (added)
+            await this.emit('room.message', v.room_id, {
+              actor,
+              host_node_id: v.host_node_id,
+              message,
+              room: v.name,
+            })
           return true
         }
         case 'peer.room.action': {

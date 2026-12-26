@@ -6,6 +6,7 @@ import type { TaskStore } from '../runtime/taskStore.js'
 import type { AttentionFeedbackScheduler } from './feedbackScheduler.js'
 import {
   ATTENTION_UNREAD_PIN_ID,
+  matchesOwnerMention,
   type MailboxMessage,
   type MailboxMessageInput,
   type MailboxStore,
@@ -162,13 +163,12 @@ function isStoredMessage(value: MailboxMessageInput | MailboxMessage): value is 
   return typeof record['seq'] === 'number' && typeof record['message_id'] === 'string'
 }
 
-function mentionForOwner(message: MailboxMessage, ownerId: string): boolean {
-  const wanted = new Set([ownerId.toLowerCase()])
-  if (ownerId.startsWith('sprite:')) wanted.add(ownerId.slice('sprite:'.length).toLowerCase())
-  return message.mentions.some((mention) => {
-    const normalized = mention.trim().replace(/^@/, '').toLowerCase()
-    return wanted.has(normalized)
-  })
+function mentionForOwner(
+  message: MailboxMessage,
+  ownerId: string,
+  localNodeId?: string | null,
+): boolean {
+  return matchesOwnerMention(message.mentions, ownerId, localNodeId)
 }
 
 function truncate(text: string, max: number): string {
@@ -1024,7 +1024,9 @@ export class AttentionRouter {
     const message = isStoredMessage(inbound) ? inbound : this.mailbox.appendMessage(inbound)
     const access = this.requireAccess(target.ownerId, message.channel_key, message.seq)
     const isRoom = message.channel_key.startsWith('room:')
-    const isMention = context.is_mention ?? mentionForOwner(message, target.ownerId)
+    const isMention =
+      context.is_mention ??
+      mentionForOwner(message, target.ownerId, this.mailbox.getLocalImNodeId())
     const sleepState = this.resolveSleepState(target, ownerState)
     const sleeping = sleepState !== null
     const snapshot = this.scoringSnapshot(target.ownerId, message.channel_key, access.minSeq)

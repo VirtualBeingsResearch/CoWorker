@@ -26,7 +26,11 @@ import type {
   TrayInviteItem,
   TrayNoticeItem,
 } from '../attention/router.js'
-import type { MailboxMessage, MailboxStore } from '../attention/mailbox.js'
+import {
+  matchesOwnerMention,
+  type MailboxMessage,
+  type MailboxStore,
+} from '../attention/mailbox.js'
 
 const MAX_INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024
 const PUSH_WAIT_MS = 250
@@ -126,11 +130,9 @@ function speakerKind(actor: string): MailboxMessage['speaker_kind'] {
   return 'peer'
 }
 
-function isMentioned(message: RoomMessage, owner: string): boolean {
+function isMentioned(message: RoomMessage, owner: string, localNodeId: string): boolean {
   if (message.mention_all) return true
-  const names = new Set([owner.toLowerCase()])
-  if (owner.startsWith('sprite:')) names.add(owner.slice('sprite:'.length).toLowerCase())
-  return message.mentions.some((value) => names.has(value.trim().replace(/^@/, '').toLowerCase()))
+  return matchesOwnerMention(message.mentions, owner, localNodeId)
 }
 
 function roomInfo(room: RoomView): Record<string, unknown> {
@@ -159,6 +161,7 @@ export class ImAttentionBridge {
     this.runtime = options.runtime
     this.router = options.router
     this.mailbox = options.mailbox
+    this.mailbox.setLocalImNodeId(this.runtime.identity.node_id)
     this.now = options.now ?? (() => new Date())
     this.receivedAttachmentsDir =
       options.receivedAttachmentsDir ??
@@ -492,27 +495,47 @@ export class ImAttentionBridge {
     const message = details['message'] as RoomMessage | undefined
     if (!message || typeof message.message_id !== 'string' || !Number.isSafeInteger(message.seq))
       return
-    const actorHint = typeof details['actor'] === 'string' ? details['actor'] : ''
-    const rooms = actorHint
-      ? [this.runtime.rooms.peek(roomId, this.roomHost(roomId, actorHint), actorHint)].filter(
-          (x): x is RoomView => !!x,
-        )
-      : []
-    const candidates = actorHint
-      ? rooms.flatMap((room) =>
-          message.speaker_node_id === this.runtime.identity.node_id
-            ? this.runtime.actors().flatMap((owner) => {
-                const ownRoom = this.runtime.rooms.peek(roomId, room.host_node_id, owner)
-                return ownRoom ? [{ owner, room: ownRoom }] : []
-              })
-            : [{ owner: actorHint, room: rooms[0]! }],
-        )
-      : this.runtime.actors().flatMap((owner) => {
-          const room = this.runtime.rooms
-            .list(owner)
-            .find((candidate) => candidate.room_id === roomId)
-          return room ? [{ owner, room }] : []
+    const actorHint = typeof details['actor'] === 'string' ? details['actor'].trim() : ''
+    const hostHint =
+      typeof details['host_node_id'] === 'string' && details['host_node_id'].trim()
+        ? details['host_node_id'].trim()
+        : undefined
+    const localActors = this.runtime.actors()
+    const isLocalActor = actorHint.length > 0 && localActors.includes(actorHint)
+    const resolveForOwner = (owner: string, host?: string): RoomView[] => {
+      if (host) {
+        const room = this.runtime.rooms.peek(roomId, host, owner)
+        return room ? [room] : []
+      }
+      return this.runtime.rooms.list(owner).filter((candidate) => candidate.room_id === roomId)
+    }
+
+    let candidates: Array<{ owner: string; room: RoomView }>
+    if (isLocalActor) {
+      const host = hostHint ?? this.roomHost(roomId, actorHint)
+      const room = this.runtime.rooms.peek(roomId, host, actorHint)
+      if (!room) {
+        candidates = []
+      } else if (
+        message.speaker_node_id === this.runtime.identity.node_id ||
+        room.host_node_id === this.runtime.identity.node_id
+      ) {
+        // Fan out to every local member of a locally hosted or locally spoken room;
+        // duplicate deliveries across emitted events are deduped below via `mailbox.addRecipient`.
+        candidates = localActors.flatMap((owner) => {
+          const ownRoom = this.runtime.rooms.peek(roomId, room.host_node_id, owner)
+          return ownRoom ? [{ owner, room: ownRoom }] : []
         })
+      } else {
+        candidates = [{ owner: actorHint, room }]
+      }
+    } else {
+      // Missing or remote-speaker `actor` hint (e.g. a locally hosted room receiving a remote post):
+      // resolve every local actor that is a member of this room.
+      candidates = localActors.flatMap((owner) =>
+        resolveForOwner(owner, hostHint).map((room) => ({ owner, room })),
+      )
+    }
     const handled = new Set<string>()
     for (const { owner, room } of candidates) {
       if (!owner || handled.has(owner)) continue
@@ -562,7 +585,7 @@ export class ImAttentionBridge {
         this.autoHopCounts.delete(hopKey)
       }
       await this.router.routeInbound(owner, stored, {
-        is_mention: isMentioned(message, owner),
+        is_mention: isMentioned(message, owner, this.runtime.identity.node_id),
         is_direct: false,
         force_badge: forceBadge,
         attention_mode: this.roomAttentionMode(owner, channel),
@@ -738,6 +761,9 @@ export class ImAttentionBridge {
     this.closed = true
     for (const stop of this.unsubscribe.splice(0)) stop()
     this.unbind()
+    if (this.mailbox.getLocalImNodeId() === this.runtime.identity.node_id) {
+      this.mailbox.setLocalImNodeId(null)
+    }
     this.notices.clear()
     this.autoHopCounts.clear()
   }

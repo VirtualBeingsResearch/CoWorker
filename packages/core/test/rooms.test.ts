@@ -214,4 +214,110 @@ describe('RoomService actor scoped room governance', () => {
       host.peek(room.room_id, hostIdentity.node_id, 'alice')?.members.map((member) => member.actor),
     ).toContain('carol')
   })
+
+  it('emits room.message for each local recipient actor when a remote member posts to a hosted room', async () => {
+    const hostIdentity = await createImNodeIdentity({
+      capabilities: { participant: true, relay: true, host: true },
+      actors: ['main', 'sprite:spr_a'],
+    })
+    const remoteIdentity = await createImNodeIdentity({
+      capabilities: { participant: true, relay: false, host: true },
+      actors: ['default'],
+    })
+    const identities = new Map([
+      [hostIdentity.node_id, hostIdentity],
+      [remoteIdentity.node_id, remoteIdentity],
+    ])
+    const nodes = new Map<string, RoomService>()
+    const hostEvents: Array<{ type: string; room_id?: string; details?: Record<string, unknown> }> =
+      []
+    const hostStorage = new MemoryStorage()
+    const makeNode = async (
+      identity: typeof hostIdentity,
+      actors: string[],
+      storage: MemoryStorage,
+      record?: typeof hostEvents,
+    ) => {
+      const service = new RoomService({
+        identity,
+        storage,
+        actors: () => actors,
+        events: {
+          publish: (event) => {
+            record?.push(event)
+          },
+        },
+        resolvePeer: async (id) => {
+          const peer = identities.get(id)
+          return peer ? validateImNodeIdentityPublic(peer) : undefined
+        },
+        sendEvent: async (targets, type, payload) => {
+          for (const target of targets)
+            await nodes
+              .get(target)
+              ?.receive({ type, from_node_id: identity.node_id, payload } as never)
+          return { event_id: 'event', status: 'accepted' }
+        },
+      })
+      await service.hydrate()
+      nodes.set(identity.node_id, service)
+      return service
+    }
+
+    let host = await makeNode(hostIdentity, ['main', 'sprite:spr_a'], hostStorage, hostEvents)
+    const remote = await makeNode(remoteIdentity, ['default'], new MemoryStorage())
+    const room = await host.create({
+      room_id: 'hosted-group',
+      kind: 'group',
+      name: 'Hosted Group',
+      actor: 'main',
+    })
+    const persisted = await hostStorage.get<RoomRecord>('rooms:v1:host:hosted-group')
+    expect(persisted).toBeDefined()
+    addMember(persisted!, hostIdentity.node_id, 'sprite:spr_a', 1)
+    await hostStorage.set('rooms:v1:host:hosted-group', persisted)
+    host = await makeNode(hostIdentity, ['main', 'sprite:spr_a'], hostStorage, hostEvents)
+    const remoteInvite = await host.issueInvite({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      actor: 'main',
+      target_node_id: remoteIdentity.node_id,
+      target_actor: 'default',
+    })
+    await remote.respondInvite(String(remoteInvite.invite_id), 'default', 'accept')
+
+    hostEvents.length = 0
+    const posted = await remote.post({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      speaker_actor: 'default',
+      speaker_name: 'Human',
+      client_msg_id: 'remote-post-1',
+      content: 'hello hosted room',
+      mentions: [`main@${hostIdentity.node_id}`],
+      attachments: [],
+    })
+    expect(posted.status).toBe('accepted')
+
+    const messageEvents = hostEvents.filter((event) => event.type === 'room.message')
+    expect(messageEvents.map((event) => event.details?.['actor'])).toEqual(['main', 'sprite:spr_a'])
+    for (const event of messageEvents) {
+      expect(event.details?.['host_node_id']).toBe(hostIdentity.node_id)
+    }
+
+    // Retrying the same client_msg_id is a duplicate and must not re-emit room.message.
+    hostEvents.length = 0
+    const retry = await remote.post({
+      room_id: room.room_id,
+      host_node_id: hostIdentity.node_id,
+      speaker_actor: 'default',
+      speaker_name: 'Human',
+      client_msg_id: 'remote-post-1',
+      content: 'hello hosted room',
+      mentions: [`main@${hostIdentity.node_id}`],
+      attachments: [],
+    })
+    expect(retry.status).toBe('duplicate')
+    expect(hostEvents.filter((event) => event.type === 'room.message')).toEqual([])
+  })
 })

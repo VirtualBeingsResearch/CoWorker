@@ -642,3 +642,279 @@ describe('ImAttentionBridge tray invites and one-shot notices', () => {
     expect(inbox.size).toBe(0)
   })
 })
+
+describe('ImAttentionBridge hosted rooms and IM member_id mentions', () => {
+  it('delivers remote posts in a locally hosted room even when actor hint is remote or omitted', async () => {
+    const mailbox = new MailboxStore(':memory:')
+    const shortTerm = new ShortTermMemory(':memory:')
+    const inbox = new InboxWatcher()
+    const router = new AttentionRouter({ mailbox, trayIdleWakeCooldownMs: 0 })
+    const scorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir() })
+    router.registerOwner({ ownerId: 'main', shortTerm, inbox, scorer, getIsSleeping: () => false })
+
+    const hostedRoom = {
+      room_id: 'hosted-1',
+      host_node_id: localNode,
+      actor: 'main',
+      name: 'Hosted Test Group',
+      kind: 'group',
+      history_visible_from_seq: 1,
+      announcement: null,
+      read_receipts_enabled: false,
+      allow_member_dm: false,
+      messages: [] as RoomMessage[],
+    } as unknown as RoomView
+
+    const onEvents: Array<(event: NodeEvent) => void | Promise<void>> = []
+    const runtime = {
+      identity: { node_id: localNode },
+      actors: () => ['main'],
+      settings: () => ({ max_auto_hops: 0 }),
+      onEvent: (listener: (event: NodeEvent) => void | Promise<void>) => {
+        onEvents.push(listener)
+        return () => {}
+      },
+      onEnvelope: () => () => {},
+      rooms: {
+        peek: (id: string, host: string, actor: string) =>
+          id === hostedRoom.room_id && host === localNode && actor === 'main'
+            ? hostedRoom
+            : undefined,
+        memberDmRoomView: () => undefined,
+        list: (actor: string) => (actor === 'main' ? [hostedRoom] : []),
+        peekInvites: () => [],
+      },
+    } as unknown as ImRuntime
+
+    const bridge = new ImAttentionBridge({ runtime, router, mailbox })
+    cleanups.push(() => {
+      bridge.close()
+      router.shutdown()
+      mailbox.close()
+      shortTerm.close()
+    })
+
+    const msg1: RoomMessage = {
+      message_id: 'hosted-msg-1',
+      client_msg_id: 'c-1',
+      seq: 1,
+      speaker_actor: 'default',
+      speaker_node_id: remoteNode,
+      speaker_name: 'Human',
+      content: 'normal update in hosted group',
+      created_at: '2026-12-26T09:00:00.000Z',
+      mentions: [],
+      mention_all: false,
+      reply_to_id: null,
+      thread_root_id: null,
+      attachments: [],
+      extra: {},
+      edit_version: 0,
+      reactions: [],
+    }
+    hostedRoom.messages.push(msg1)
+    for (const listener of onEvents) {
+      await listener({
+        type: 'room.message',
+        node_id: localNode,
+        at: Date.now(),
+        room_id: hostedRoom.room_id,
+        details: {
+          actor: 'default',
+          host_node_id: localNode,
+          message: msg1,
+          room: hostedRoom.name,
+        },
+      })
+    }
+
+    const channel = `room:${hostedRoom.room_id}@${localNode}`
+    expect(mailbox.listMessages(channel)).toHaveLength(1)
+    expect(inbox.size).toBe(0)
+
+    // Entering idle pushes the accumulated tray diff for the hosted room.
+    expect(withLocale('zh-CN', () => router.notifySleepEnter('main', 'idle'))).toBe(true)
+    const tray = inbox.getPending()
+    expect(tray).toHaveLength(1)
+    expect(tray[0]?.source).toBe('attention_tray')
+    expect(tray[0]?.content).toContain('Hosted Test Group')
+  })
+
+  it('matches actor@localNodeId mentions for immediate wakeups and unread counts without matching other nodes', async () => {
+    const mailbox = new MailboxStore(':memory:')
+    const shortTerm = new ShortTermMemory(':memory:')
+    const spriteShortTerm = new ShortTermMemory(':memory:')
+    const inbox = new InboxWatcher()
+    const spriteInbox = new InboxWatcher()
+    const router = new AttentionRouter({ mailbox, trayIdleWakeCooldownMs: 0 })
+    const mainScorer = new HeuristicAttentionScorer({ ownerId: 'main', dataDir: tempDir() })
+    const spriteScorer = new HeuristicAttentionScorer({
+      ownerId: 'sprite:spr_1',
+      dataDir: tempDir(),
+    })
+    router.registerOwner({
+      ownerId: 'main',
+      shortTerm,
+      inbox,
+      scorer: mainScorer,
+      getIsSleeping: () => true,
+      getSleepState: () => 'idle',
+    })
+    router.registerOwner({
+      ownerId: 'sprite:spr_1',
+      shortTerm: spriteShortTerm,
+      inbox: spriteInbox,
+      scorer: spriteScorer,
+      getIsSleeping: () => true,
+      getSleepState: () => 'idle',
+    })
+
+    const makeRoom = (actor: string) =>
+      ({
+        room_id: 'hosted-mentions',
+        host_node_id: localNode,
+        actor,
+        name: 'Mention Room',
+        kind: 'group',
+        history_visible_from_seq: 1,
+        announcement: null,
+        read_receipts_enabled: false,
+        allow_member_dm: false,
+        messages: [] as RoomMessage[],
+      }) as unknown as RoomView
+    const mainRoom = makeRoom('main')
+    const spriteRoom = makeRoom('sprite:spr_1')
+
+    const onEvents: Array<(event: NodeEvent) => void | Promise<void>> = []
+    const runtime = {
+      identity: { node_id: localNode },
+      actors: () => ['main', 'sprite:spr_1'],
+      settings: () => ({ max_auto_hops: 0 }),
+      onEvent: (listener: (event: NodeEvent) => void | Promise<void>) => {
+        onEvents.push(listener)
+        return () => {}
+      },
+      onEnvelope: () => () => {},
+      rooms: {
+        peek: (id: string, host: string, actor: string) => {
+          if (id !== 'hosted-mentions' || host !== localNode) return undefined
+          if (actor === 'main') return mainRoom
+          if (actor === 'sprite:spr_1') return spriteRoom
+          return undefined
+        },
+        memberDmRoomView: () => undefined,
+        list: (actor: string) =>
+          actor === 'main' ? [mainRoom] : actor === 'sprite:spr_1' ? [spriteRoom] : [],
+        peekInvites: () => [],
+      },
+    } as unknown as ImRuntime
+
+    const bridge = new ImAttentionBridge({ runtime, router, mailbox })
+    cleanups.push(() => {
+      bridge.close()
+      router.shutdown()
+      mailbox.close()
+      shortTerm.close()
+      spriteShortTerm.close()
+    })
+
+    const emitRoomMessage = async (msg: RoomMessage, actor: string) => {
+      mainRoom.messages.push(msg)
+      spriteRoom.messages.push(msg)
+      for (const listener of onEvents) {
+        await listener({
+          type: 'room.message',
+          node_id: localNode,
+          at: Date.now(),
+          room_id: 'hosted-mentions',
+          details: { actor, host_node_id: localNode, message: msg, room: 'Mention Room' },
+        })
+      }
+    }
+
+    // 1. Mentioning main on ANOTHER node must NOT wake local main or count as a mention.
+    await emitRoomMessage(
+      {
+        message_id: 'm-other-node',
+        client_msg_id: 'c-other',
+        seq: 1,
+        speaker_actor: 'default',
+        speaker_node_id: remoteNode,
+        speaker_name: 'Human',
+        content: '@main on other node',
+        created_at: '2026-12-26T09:10:00.000Z',
+        mentions: [`main@${otherRemote}`],
+        mention_all: false,
+        reply_to_id: null,
+        thread_root_id: null,
+        attachments: [],
+        extra: {},
+        edit_version: 0,
+        reactions: [],
+      },
+      'main',
+    )
+    expect(inbox.size).toBe(0)
+    expect(spriteInbox.size).toBe(0)
+    const channel = `room:hosted-mentions@${localNode}`
+    expect(router.listUnread('main').find((s) => s.channel_key === channel)?.mention_count).toBe(0)
+
+    // 2. Mentioning local main@localNode wakes main immediately (mention_or_badge default), not sprite.
+    await emitRoomMessage(
+      {
+        message_id: 'm-local-main',
+        client_msg_id: 'c-main',
+        seq: 2,
+        speaker_actor: 'default',
+        speaker_node_id: remoteNode,
+        speaker_name: 'Human',
+        content: '@main 在吗？',
+        created_at: '2026-12-26T09:14:50.000Z',
+        mentions: [`main@${localNode}`],
+        mention_all: false,
+        reply_to_id: null,
+        thread_root_id: null,
+        attachments: [],
+        extra: {},
+        edit_version: 0,
+        reactions: [],
+      },
+      'main',
+    )
+    expect(inbox.size).toBe(1)
+    expect(inbox.getPending()[0]?.content).toContain('@main 在吗？')
+    expect(spriteInbox.size).toBe(0)
+
+    // 3. In pure badge mode, actor@localNodeId increments mention_count and shows (@you included) in tray.
+    mailbox.setChannelMode('sprite:spr_1', channel, 'badge')
+    await emitRoomMessage(
+      {
+        message_id: 'm-local-sprite',
+        client_msg_id: 'c-sprite',
+        seq: 3,
+        speaker_actor: 'default',
+        speaker_node_id: remoteNode,
+        speaker_name: 'Human',
+        content: '@spr_1 check this',
+        created_at: '2026-12-26T09:15:00.000Z',
+        mentions: [`sprite:spr_1@${localNode}`],
+        mention_all: false,
+        reply_to_id: null,
+        thread_root_id: null,
+        attachments: [],
+        extra: {},
+        edit_version: 0,
+        reactions: [],
+      },
+      'sprite:spr_1',
+    )
+    expect(spriteInbox.size).toBe(0)
+    expect(
+      router.listUnread('sprite:spr_1').find((s) => s.channel_key === channel)?.mention_count,
+    ).toBe(1)
+    expect(withLocale('zh-CN', () => router.notifySleepEnter('sprite:spr_1', 'idle'))).toBe(true)
+    const spriteTray = spriteInbox.getPending()
+    expect(spriteTray).toHaveLength(1)
+    expect(spriteTray[0]?.content).toContain('包含 @你')
+  })
+})
