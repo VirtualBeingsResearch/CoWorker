@@ -1,9 +1,10 @@
-import { Button, Input } from '@coworker/ui/primitives'
+import { Button } from '@coworker/ui/primitives'
+import { ConfirmDialog, useConfirm } from '@coworker/ui/patterns'
 import { useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
-import { Field, useLoad, api, Panel, Empty } from './primitives'
+import { useLoad, api, Panel, Empty } from './primitives'
 import { formatDateTime } from '../lib/dateTime'
 
 export function DangerAction({
@@ -20,14 +21,12 @@ export function DangerAction({
   onConfirm: () => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
-  const [typed, setTyped] = useState('')
   const [done, setDone] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const close = () => {
     if (busy) return
     setOpen(false)
-    setTyped('')
     setError('')
   }
   const submit = async () => {
@@ -36,7 +35,6 @@ export function DangerAction({
     try {
       await onConfirm()
       setOpen(false)
-      setTyped('')
       setDone(t('操作已提交'))
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('请求失败'))
@@ -63,34 +61,21 @@ export function DangerAction({
         {t(button)}
       </Button>
       {open && (
-        <div className="modal-layer">
-          <div className="confirm-modal">
-            <TriangleAlert size={28} />
-            <h3>{t(title)}</h3>
-            <p>{t(description)}</p>
-            <Field label={t('输入“{{name}}”以确认', { name: confirmationName })}>
-              <Input
-                autoFocus
-                disabled={busy}
-                value={typed}
-                onChange={(event) => setTyped(event.target.value)}
-              />
-            </Field>
-            {error && <div className="notice error">{error}</div>}
-            <div className="panel-actions">
-              <Button variant="outline" className="ghost" disabled={busy} onClick={close}>
-                {t('取消')}
-              </Button>
-              <button
-                className="danger-solid"
-                disabled={busy || !confirmationName || typed !== confirmationName}
-                onClick={() => void submit()}
-              >
-                {busy ? t('正在执行…') : t(button)}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title={t(title)}
+          description={t(description)}
+          tone="danger"
+          confirmLabel={t(button)}
+          cancelLabel={t('取消')}
+          busy={busy}
+          error={error}
+          confirmInput={{
+            expected: confirmationName,
+            label: t('输入“{{name}}”以确认', { name: confirmationName }),
+          }}
+          onConfirm={() => void submit()}
+          onDismiss={close}
+        />
       )}
     </article>
   )
@@ -98,6 +83,7 @@ export function DangerAction({
 
 export function Maintenance({ confirmationName }: { confirmationName: string }) {
   const backups = useLoad(() => api<Json>('/api/admin/backups'), [])
+  const request = useConfirm()
   return (
     <div className="page-stack maintenance-page">
       <Panel
@@ -120,17 +106,23 @@ export function Maintenance({ confirmationName }: { confirmationName: string }) 
                   <Button
                     variant="outline"
                     className="ghost"
-                    onClick={async () => {
-                      if (
-                        confirm(
-                          t('以摘要方式吸收备份 {{filename}}？', { filename: backup.filename }),
-                        )
-                      ) {
-                        await api('/api/admin/backups/restore', {
-                          method: 'POST',
-                          body: JSON.stringify({ filename: backup.filename, mode: 'summarize' }),
-                        })
-                      }
+                    onClick={() => {
+                      void request({
+                        title: t('以摘要方式吸收备份 {{filename}}？', {
+                          filename: backup.filename,
+                        }),
+                        tone: 'primary',
+                        confirmLabel: t('摘要恢复'),
+                        onConfirm: async () => {
+                          await api('/api/admin/backups/restore', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              filename: backup.filename,
+                              mode: 'summarize',
+                            }),
+                          })
+                        },
+                      })
                     }}
                   >
                     {t('摘要恢复')}
@@ -191,13 +183,11 @@ function BackupFullRestore({
   confirmationName: string
 }) {
   const [open, setOpen] = useState(false)
-  const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const close = () => {
     if (busy) return
     setOpen(false)
-    setTyped('')
     setError('')
   }
   const restore = async () => {
@@ -209,7 +199,6 @@ function BackupFullRestore({
         body: JSON.stringify({ filename, mode: 'full', confirm_name: confirmationName }),
       })
       setOpen(false)
-      setTyped('')
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('请求失败'))
     } finally {
@@ -222,34 +211,21 @@ function BackupFullRestore({
         {t('完整恢复')}
       </Button>
       {open && (
-        <div className="modal-layer">
-          <div className="confirm-modal">
-            <TriangleAlert size={28} />
-            <h3>{t('完整恢复备份')}</h3>
-            <p>{t('用 {{filename}} 替换当前短期上下文；现有上下文会被覆盖。', { filename })}</p>
-            <Field label={t('输入“{{name}}”以确认', { name: confirmationName })}>
-              <Input
-                autoFocus
-                disabled={busy}
-                value={typed}
-                onChange={(event) => setTyped(event.target.value)}
-              />
-            </Field>
-            {error && <div className="notice error">{error}</div>}
-            <div className="panel-actions">
-              <Button variant="outline" className="ghost" disabled={busy} onClick={close}>
-                {t('取消')}
-              </Button>
-              <button
-                className="danger-solid"
-                disabled={busy || !confirmationName || typed !== confirmationName}
-                onClick={() => void restore()}
-              >
-                {busy ? t('正在恢复…') : t('完整恢复')}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title={t('完整恢复备份')}
+          description={t('用 {{filename}} 替换当前短期上下文；现有上下文会被覆盖。', { filename })}
+          tone="danger"
+          confirmLabel={t('完整恢复')}
+          cancelLabel={t('取消')}
+          busy={busy}
+          error={error}
+          confirmInput={{
+            expected: confirmationName,
+            label: t('输入“{{name}}”以确认', { name: confirmationName }),
+          }}
+          onConfirm={() => void restore()}
+          onDismiss={close}
+        />
       )}
     </>
   )
@@ -265,13 +241,11 @@ function BackupDelete({
   onDeleted: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const close = () => {
     if (busy) return
     setOpen(false)
-    setTyped('')
     setError('')
   }
   const remove = async () => {
@@ -284,7 +258,6 @@ function BackupDelete({
       })
       onDeleted()
       setOpen(false)
-      setTyped('')
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('请求失败'))
     } finally {
@@ -297,34 +270,21 @@ function BackupDelete({
         {t('删除')}
       </Button>
       {open && (
-        <div className="modal-layer">
-          <div className="confirm-modal">
-            <TriangleAlert size={28} />
-            <h3>{t('删除应急备份')}</h3>
-            <p>{t('永久删除 {{filename}}；删除后无法再从这份备份恢复。', { filename })}</p>
-            <Field label={t('输入“{{name}}”以确认', { name: confirmationName })}>
-              <Input
-                autoFocus
-                disabled={busy}
-                value={typed}
-                onChange={(event) => setTyped(event.target.value)}
-              />
-            </Field>
-            {error && <div className="notice error">{error}</div>}
-            <div className="panel-actions">
-              <Button variant="outline" className="ghost" disabled={busy} onClick={close}>
-                {t('取消')}
-              </Button>
-              <button
-                className="danger-solid"
-                disabled={busy || !confirmationName || typed !== confirmationName}
-                onClick={() => void remove()}
-              >
-                {busy ? t('正在删除…') : t('删除')}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title={t('删除应急备份')}
+          description={t('永久删除 {{filename}}；删除后无法再从这份备份恢复。', { filename })}
+          tone="danger"
+          confirmLabel={t('删除')}
+          cancelLabel={t('取消')}
+          busy={busy}
+          error={error}
+          confirmInput={{
+            expected: confirmationName,
+            label: t('输入“{{name}}”以确认', { name: confirmationName }),
+          }}
+          onConfirm={() => void remove()}
+          onDismiss={close}
+        />
       )}
     </>
   )

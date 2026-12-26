@@ -8,7 +8,9 @@ import {
   SearchField,
   Textarea,
 } from '@coworker/ui/primitives'
+import { useConfirm } from '@coworker/ui/patterns'
 import { useState, useEffect, useRef, type FormEvent, useMemo, useCallback } from 'react'
+import { replaceAdminHistory } from './adminHistory'
 import {
   MessagesSquare,
   Orbit,
@@ -548,6 +550,7 @@ function ShortTermMemoryView({
     () => api<Json>(withSpriteQuery('/api/admin/memory/short-term', spriteId)),
     [spriteId],
   )
+  const request = useConfirm()
   const [maxLeaves, setMaxLeaves] = useState(64)
   const [pinDraft, setPinDraft] = useState({ label: '', content: '' })
   const [pinSaving, setPinSaving] = useState(false)
@@ -644,20 +647,27 @@ function ShortTermMemoryView({
       setPinSaving(false)
     }
   }
-  const removePin = async (item: Json) => {
-    if (!confirm(t('删除固定上下文“{{label}}”？', { label: item.label }))) return
-    setPinError('')
-    setPinMessage('')
-    try {
-      await api(
-        withSpriteQuery('/api/admin/memory/pinned/' + encodeURIComponent(item.pin_id), spriteId),
-        { method: 'DELETE' },
-      )
-      setPinMessage(t('固定上下文已删除'))
-      await reload()
-    } catch (error) {
-      setPinError(error instanceof Error ? error.message : t('固定上下文删除失败'))
-    }
+  const removePin = (item: Json) => {
+    void (async () => {
+      const ok = await request({
+        title: t('删除固定上下文“{{label}}”？', { label: item.label }),
+        tone: 'danger',
+        confirmLabel: t('删除'),
+      })
+      if (!ok) return
+      setPinError('')
+      setPinMessage('')
+      try {
+        await api(
+          withSpriteQuery('/api/admin/memory/pinned/' + encodeURIComponent(item.pin_id), spriteId),
+          { method: 'DELETE' },
+        )
+        setPinMessage(t('固定上下文已删除'))
+        await reload()
+      } catch (error) {
+        setPinError(error instanceof Error ? error.message : t('固定上下文删除失败'))
+      }
+    })()
   }
   return (
     <div className="hub-memory">
@@ -1039,7 +1049,7 @@ function Bubbles({
     if (next === 'bubbles') url.searchParams.delete('thought_scope')
     else url.searchParams.set('thought_scope', next)
     url.searchParams.delete('bubble_id')
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
     setTargetBubbleId('')
     setScope(next)
   }
@@ -1271,6 +1281,7 @@ function BubbleRecord({
   defaultOpen?: boolean
   targeted?: boolean
 }) {
+  const request = useConfirm()
   const [open, setOpen] = useState(defaultOpen)
   const [events, setEvents] = useState<Json[] | null>(null)
   const [historyError, setHistoryError] = useState('')
@@ -1490,14 +1501,19 @@ function BubbleRecord({
             <Button
               variant="danger"
               className="danger-outline"
-              onClick={async () => {
-                if (confirm(t('取消 Bubble {{id}}？已完成的局部结果会保留。', { id: bubble.id }))) {
-                  await api(
-                    withSpriteQuery('/api/admin/bubbles/' + bubble.id + '/cancel', spriteId),
-                    { method: 'POST' },
-                  )
-                  await reload()
-                }
+              onClick={() => {
+                void request({
+                  title: t('取消 Bubble {{id}}？已完成的局部结果会保留。', { id: bubble.id }),
+                  tone: 'danger',
+                  confirmLabel: t('取消'),
+                  onConfirm: async () => {
+                    await api(
+                      withSpriteQuery('/api/admin/bubbles/' + bubble.id + '/cancel', spriteId),
+                      { method: 'POST' },
+                    )
+                    await reload()
+                  },
+                })
               }}
             >
               {t('取消')}
@@ -1611,6 +1627,7 @@ function Memories({
   subjectName?: string
 }) {
   const { guards: guardComposition } = useCompositionGuard()
+  const request = useConfirm()
   const [q, setQ] = useState('')
   const [items, setItems] = useState<Json[]>([])
   const [error, setError] = useState('')
@@ -1857,24 +1874,27 @@ function Memories({
                         aria-label={t('删除记忆：{{content}}', {
                           content: item.content.slice(0, 40),
                         })}
-                        onClick={async () => {
-                          if (
-                            confirm(
-                              t('删除这条记忆？\n\n{{content}}', {
-                                content: item.content.slice(0, 100),
-                              }),
-                            )
-                          ) {
-                            try {
-                              await api(
-                                withSpriteQuery('/api/admin/memories/' + item.id, spriteId),
-                                { method: 'DELETE' },
-                              )
-                              setItems((current) => current.filter((entry) => entry.id !== item.id))
-                            } catch (error) {
-                              setError(error instanceof Error ? error.message : t('删除失败'))
-                            }
-                          }
+                        onClick={() => {
+                          void request({
+                            title: t('删除这条记忆？\n\n{{content}}', {
+                              content: item.content.slice(0, 100),
+                            }),
+                            tone: 'danger',
+                            confirmLabel: t('删除'),
+                            onConfirm: async () => {
+                              try {
+                                await api(
+                                  withSpriteQuery('/api/admin/memories/' + item.id, spriteId),
+                                  { method: 'DELETE' },
+                                )
+                                setItems((current) =>
+                                  current.filter((entry) => entry.id !== item.id),
+                                )
+                              } catch (error) {
+                                setError(error instanceof Error ? error.message : t('删除失败'))
+                              }
+                            },
+                          })
                         }}
                       >
                         <Trash2 size={14} />

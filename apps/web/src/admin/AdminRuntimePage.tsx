@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Pencil,
   Trash2,
-  ListTodo,
   Check,
   CalendarDays,
   X,
@@ -33,6 +32,7 @@ import {
   type SelectOption,
   Select,
 } from '@coworker/ui/primitives'
+import { Dialog, useConfirm } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { t, tr, useAdminI18n } from '../i18n/admin'
 import { loadInteractionHistoryPage } from './interactionHistory'
@@ -51,6 +51,7 @@ import {
 } from '../lib/dateTime'
 import { terminalText } from '../lib/terminalText'
 import { boundedLocationParam, safeLocationParam } from './adminPageParams'
+import { pushAdminHistory, replaceAdminHistory } from './adminHistory'
 
 type RuntimeTab = 'tasks' | 'alarms' | 'logs'
 
@@ -249,6 +250,7 @@ function Tasks({
   const { guards: guardComposition } = useCompositionGuard()
   const { language } = useAdminI18n()
   const dateLocale = language === 'zh' ? 'zh-CN' : 'en-US'
+  const request = useConfirm()
   const { data, error, loading, reload } = useLoad(
     () => api<Json>(withSpriteQuery('/api/admin/tasks', spriteId)),
     [spriteId],
@@ -454,17 +456,20 @@ function Tasks({
                       type="button"
                       title={t('删除任务')}
                       aria-label={t('删除任务“{{description}}”', { description: task.description })}
-                      onClick={async () => {
-                        if (
-                          confirm(
-                            t('删除任务“{{description}}”？', { description: task.description }),
-                          )
-                        ) {
-                          await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), {
-                            method: 'DELETE',
-                          })
-                          await reload()
-                        }
+                      onClick={() => {
+                        void request({
+                          title: t('删除任务“{{description}}”？', {
+                            description: task.description,
+                          }),
+                          tone: 'danger',
+                          confirmLabel: t('删除任务'),
+                          onConfirm: async () => {
+                            await api(withSpriteQuery('/api/admin/tasks/' + task.id, spriteId), {
+                              method: 'DELETE',
+                            })
+                            await reload()
+                          },
+                        })
                       }}
                     >
                       <Trash2 size={15} />
@@ -483,10 +488,38 @@ function Tasks({
         </div>
       </section>
       {editing && (
-        <div className="modal-layer">
-          <div className="confirm-modal task-modal">
-            <ListTodo size={24} />
-            <h3>{t('编辑任务')}</h3>
+        <Dialog
+          size="md"
+          title={t('编辑任务')}
+          closeLabel={t('关闭')}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setEditing(null)}>
+                {t('取消')}
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!editing.description.trim()}
+                onClick={() => void saveEdit()}
+              >
+                <Check size={15} />
+                {t('保存任务')}
+              </Button>
+            </>
+          }
+          onDismiss={() => setEditing(null)}
+        >
+          <form
+            className="panel-actions"
+            onSubmit={(event) => {
+              event.preventDefault()
+              // IME commit Enter must not submit the form.
+              const native = event.nativeEvent
+              if (native instanceof KeyboardEvent && guardComposition(native)) return
+              if (!editing.description.trim()) return
+              void saveEdit()
+            }}
+          >
             <Field label="任务描述">
               <Input
                 autoFocus
@@ -508,22 +541,10 @@ function Tasks({
                 options={taskStatusOptions()}
               />
             </Field>
-            <div className="panel-actions">
-              <Button variant="outline" className="ghost" onClick={() => setEditing(null)}>
-                {t('取消')}
-              </Button>
-              <Button
-                variant="primary"
-                className="primary"
-                disabled={!editing.description.trim()}
-                onClick={() => void saveEdit()}
-              >
-                <Check size={15} />
-                {t('保存任务')}
-              </Button>
-            </div>
-          </div>
-        </div>
+            {/* Native submit keeps Enter-to-save working inside the dialog. */}
+            <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+          </form>
+        </Dialog>
       )}
     </>
   )
@@ -587,7 +608,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       const url = new URL(window.location.href)
       if (query) url.searchParams.set('log_q', query)
       else url.searchParams.delete('log_q')
-      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+      replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
     }, 320)
     return () => window.clearTimeout(timer)
   }, [query])
@@ -695,7 +716,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     else url.searchParams.delete('log_seq_start')
     if (end) url.searchParams.set('log_seq_end', end)
     else url.searchParams.delete('log_seq_end')
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
   }
 
   const pasteTime =
@@ -721,7 +742,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     setPage(null)
     const url = new URL(window.location.href)
     url.searchParams.delete('log_cursor')
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
   }, [type, debouncedQuery, seqStart, seqEnd, timeStart, timeEnd])
 
   useEffect(() => {
@@ -795,7 +816,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     setCursor(next)
     const url = new URL(window.location.href)
     url.searchParams.set('log_cursor', next)
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
   }
   const showNewer = () => {
     const cursorStack = contextSeq == null ? newerCursors : contextNewerCursors
@@ -811,13 +832,13 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
     const url = new URL(window.location.href)
     if (previous) url.searchParams.set('log_cursor', previous)
     else url.searchParams.delete('log_cursor')
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
   }
   const openContext = (seq: number) => {
     if (!Number.isInteger(seq) || seq < 0) return
     const url = new URL(window.location.href)
     url.searchParams.set('log_seq', String(seq))
-    window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    pushAdminHistory(`${url.pathname}${url.search}${url.hash}`)
     setContextSeq(seq)
   }
   const toggleDetail = async (seq: number) => {
@@ -845,7 +866,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
   const closeContext = () => {
     const url = new URL(window.location.href)
     url.searchParams.delete('log_seq')
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
     setContextSeq(null)
   }
   const clearHistorySearch = () => {
@@ -880,7 +901,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
       'log_seq_end',
       'log_cursor',
     ].forEach((key) => url.searchParams.delete(key))
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
   }
   const bubbleHref = (bubble: Json) => {
     const url = new URL(window.location.href)
@@ -1001,7 +1022,7 @@ function Logs({ spriteId = '' }: { spriteId?: string }) {
               const url = new URL(window.location.href)
               if (selectedType) url.searchParams.set('log_type', selectedType)
               else url.searchParams.delete('log_type')
-              window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+              replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
             }}
             options={[
               { value: '', label: t('全部事件') },

@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { t } from '../i18n/admin'
 import { toAbsoluteIso } from '../lib/dateTime'
+import { useConfirm } from '@coworker/ui/patterns'
 import {
   DEFAULT_SECTION_BY_WORKSPACE,
   sectionFromLocation,
@@ -17,6 +18,12 @@ import {
   type Section,
   type Workspace,
 } from './adminNavigation'
+import {
+  ensureAdminHistoryIndex,
+  pushAdminHistory,
+  readAdminHistoryIndex,
+  replaceAdminHistory,
+} from './adminHistory'
 
 export const NavigationGuardContext = createContext<(owner: string, dirty: boolean) => void>(
   () => undefined,
@@ -30,7 +37,11 @@ export function useNavigationGuard(owner: string, dirty: boolean) {
   }, [dirty, owner, report])
 }
 
+const currentLocation = () =>
+  `${window.location.pathname}${window.location.search}${window.location.hash}`
+
 export function useAdminNavigation() {
+  const request = useConfirm()
   const [section, setSection] = useState<Section>(sectionFromLocation)
   const [href, setHref] = useState(() => window.location.href)
   const dirtyOwners = useRef(new Set<string>())
@@ -38,30 +49,92 @@ export function useAdminNavigation() {
   const lastSectionByWorkspace = useRef<Record<Workspace, Section>>({
     ...DEFAULT_SECTION_BY_WORKSPACE,
   })
-  const acceptedLocation = useRef(
-    `${window.location.pathname}${window.location.search}${window.location.hash}`,
-  )
+  const acceptedLocation = useRef(currentLocation())
+  // History-stack bookkeeping: which entry the app accepted, whether a bounce
+  // is in flight, and whether a confirmed move may pass the guard.
+  const acceptedIdxRef = useRef(0)
+  const revertingRef = useRef(false)
+  const skipGuardRef = useRef(false)
+  const pendingPopRef = useRef(false)
   const reportNavigationDirty = useCallback((owner: string, dirty: boolean) => {
     if (dirty) dirtyOwners.current.add(owner)
     else dirtyOwners.current.delete(owner)
   }, [])
-  const confirmNavigation = useCallback(
-    () => dirtyOwners.current.size === 0 || window.confirm(t('当前页面有未保存修改，确定离开？')),
-    [],
-  )
+  const confirmNavigation = useCallback(async () => {
+    if (dirtyOwners.current.size === 0) return true
+    return request({
+      title: t('当前页面有未保存修改，确定离开？'),
+      tone: 'primary',
+      confirmLabel: t('离开'),
+    })
+  }, [request])
+
   useEffect(() => {
+    acceptedIdxRef.current = ensureAdminHistoryIndex()
     const syncSection = (event: PopStateEvent) => {
-      const next = sectionFromLocation()
-      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
-      if (current !== acceptedLocation.current && !confirmNavigation()) {
-        window.history.pushState({}, '', acceptedLocation.current)
+      const current = currentLocation()
+      if (revertingRef.current) {
+        // A bounce produced this popstate; absorb it silently.
+        revertingRef.current = false
         event.stopImmediatePropagation()
         return
       }
-      sectionRef.current = next
-      acceptedLocation.current = current
-      setSection(next)
-      setHref(window.location.href)
+      const accept = () => {
+        skipGuardRef.current = false
+        acceptedIdxRef.current = readAdminHistoryIndex() ?? ensureAdminHistoryIndex()
+        acceptedLocation.current = current
+        const next = sectionFromLocation()
+        sectionRef.current = next
+        setSection(next)
+        setHref(window.location.href)
+      }
+      if (
+        skipGuardRef.current ||
+        dirtyOwners.current.size === 0 ||
+        current === acceptedLocation.current
+      ) {
+        accept()
+        return
+      }
+      // Leaving an accepted entry while dirty: bounce the stack pointer back to
+      // the accepted entry first, then ask. Cancelling therefore leaves no
+      // duplicated history entries behind.
+      event.stopImmediatePropagation()
+      const targetIdx = readAdminHistoryIndex()
+      const delta = targetIdx !== null ? targetIdx - acceptedIdxRef.current : null
+      const fallbackTarget = current
+      if (delta !== null && delta !== 0) {
+        revertingRef.current = true
+        window.history.go(-delta)
+      } else if (targetIdx === null) {
+        // Unknown entry (e.g. an external hash edit): rewrite it back to accepted.
+        replaceAdminHistory(acceptedLocation.current)
+      }
+      if (pendingPopRef.current) return
+      pendingPopRef.current = true
+      void (async () => {
+        try {
+          const ok = await confirmNavigation()
+          if (!ok) return
+          skipGuardRef.current = true
+          if (delta !== null && delta !== 0) {
+            if (readAdminHistoryIndex() === acceptedIdxRef.current) {
+              window.history.go(delta)
+            } else {
+              // The bounce had not landed yet and the pointer already sits on
+              // the target; accept it directly.
+              revertingRef.current = false
+              accept()
+            }
+          } else {
+            replaceAdminHistory(fallbackTarget)
+            accept()
+            window.dispatchEvent(new PopStateEvent('popstate'))
+          }
+        } finally {
+          pendingPopRef.current = false
+        }
+      })()
     }
     window.addEventListener('popstate', syncSection, true)
     return () => window.removeEventListener('popstate', syncSection, true)
@@ -81,36 +154,33 @@ export function useAdminNavigation() {
     (href: string) => {
       const nextUrl = new URL(href, window.location.href)
       const normalized = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`
-      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
-      if (normalized === current || !confirmNavigation()) return
-      window.history.pushState({}, '', normalized)
-      const next = sectionFromLocation(nextUrl.href)
-      sectionRef.current = next
-      lastSectionByWorkspace.current[workspaceForSection(next).id] = next
-      acceptedLocation.current = normalized
-      setSection(next)
-      window.dispatchEvent(new PopStateEvent('popstate'))
-      window.scrollTo(0, 0)
+      const current = currentLocation()
+      if (normalized === current) return
+      void (async () => {
+        if (!(await confirmNavigation())) return
+        acceptedIdxRef.current = pushAdminHistory(normalized)
+        const next = sectionFromLocation(nextUrl.href)
+        sectionRef.current = next
+        lastSectionByWorkspace.current[workspaceForSection(next).id] = next
+        acceptedLocation.current = normalized
+        setSection(next)
+        setHref(nextUrl.href)
+        // Downstream listeners (tab drafts) key off popstate.
+        window.dispatchEvent(new PopStateEvent('popstate'))
+        window.scrollTo(0, 0)
+      })()
     },
     [confirmNavigation],
   )
   const navigate = useCallback(
     (next: Section) => {
-      if (next === sectionRef.current || !confirmNavigation()) return
-      const href = sectionHref(next)
-      window.history.pushState({}, '', href)
-      sectionRef.current = next
-      lastSectionByWorkspace.current[workspaceForSection(next).id] = next
-      acceptedLocation.current = href
-      setSection(next)
-      setHref(window.location.href)
-      window.scrollTo(0, 0)
+      if (next === sectionRef.current) return
+      navigateHref(sectionHref(next))
     },
-    [confirmNavigation],
+    [navigateHref],
   )
   const openRuntimeLogs = useCallback(
     (startTime = '', endTime = '', eventType = '') => {
-      if (!confirmNavigation()) return
       const url = new URL(window.location.href)
       url.searchParams.set('section', 'runtime')
       url.searchParams.set('runtime_tab', 'logs')
@@ -132,16 +202,9 @@ export function useAdminNavigation() {
       }
       url.searchParams.delete('group')
       url.searchParams.delete('source')
-      const href = `${url.pathname}${url.search}${url.hash}`
-      window.history.pushState({}, '', href)
-      sectionRef.current = 'runtime'
-      lastSectionByWorkspace.current.operations = 'runtime'
-      acceptedLocation.current = href
-      setSection('runtime')
-      setHref(window.location.href)
-      window.scrollTo(0, 0)
+      navigateHref(`${url.pathname}${url.search}${url.hash}`)
     },
-    [confirmNavigation],
+    [navigateHref],
   )
   const onSectionLinkClick = useCallback(
     (event: ReactMouseEvent<HTMLAnchorElement>, next: Section) => {

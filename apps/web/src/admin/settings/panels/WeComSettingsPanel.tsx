@@ -1,5 +1,6 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
+import { useConfirm } from '@coworker/ui/patterns'
 import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -45,19 +46,23 @@ export function WeComSettingsPanel({
     })
     setInstanceId(generateWeComInstanceId([...Object.keys(bots), normalizedId]))
   }
+  const request = useConfirm()
   const removeBot = (id: string) => {
-    if (
-      !confirm(
-        t('移除企业微信 Bot 实例“{{id}}”？本地的联系人状态会保留，重新添加同名实例时可继续使用。', {
-          id,
-        }),
-      )
-    )
-      return
-    change('bots', Object.fromEntries(Object.entries(bots).filter(([key]) => key !== id)))
-    const nextSecrets = { ...secretInputs }
-    delete nextSecrets[secretPath(id)]
-    setSecretInputs(nextSecrets)
+    void (async () => {
+      const ok = await request({
+        title: t(
+          '移除企业微信 Bot 实例“{{id}}”？本地的联系人状态会保留，重新添加同名实例时可继续使用。',
+          { id },
+        ),
+        tone: 'danger',
+        confirmLabel: t('移除 Bot 实例'),
+      })
+      if (!ok) return
+      change('bots', Object.fromEntries(Object.entries(bots).filter(([key]) => key !== id)))
+      const nextSecrets = { ...secretInputs }
+      delete nextSecrets[secretPath(id)]
+      setSecretInputs(nextSecrets)
+    })()
   }
 
   return (

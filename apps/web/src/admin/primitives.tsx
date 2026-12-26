@@ -9,6 +9,7 @@ import { Wrench } from 'lucide-react'
 import { adminApi, AdminApiError } from '../api/client'
 import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
+import { replaceAdminHistory } from './adminHistory'
 
 export { AdminApiError as ApiError }
 
@@ -180,7 +181,7 @@ export function writeLocationParam(param: string, value: string, fallback = '') 
   const url = new URL(window.location.href)
   if (value === fallback) url.searchParams.delete(param)
   else url.searchParams.set(param, value)
-  window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+  replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
 }
 
 /** A tab kept in a URL parameter, in step with back and forward as well. */
@@ -201,7 +202,7 @@ export function useUrlTab<T extends string>(
     if (next === fallback) url.searchParams.delete(param)
     else url.searchParams.set(param, next)
     adjust?.(url)
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    replaceAdminHistory(`${url.pathname}${url.search}${url.hash}`)
     setTab(next)
   }
   return [tab, select]

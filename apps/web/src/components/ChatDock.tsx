@@ -27,6 +27,7 @@ import {
   FloatingCapsule,
   JumpToBottomButton,
   MessageBubble,
+  useConfirm,
   PendingAttachments,
   composerDocumentToText,
   createPendingAttachments,
@@ -1183,14 +1184,22 @@ export function ChatDock({ counterpartName }: { counterpartName: string }) {
     )
   }
 
+  const requestConfirm = useConfirm()
   const clearStoredMessages = () => {
-    if (!window.confirm(t('清除这个浏览器保存的当前对话记录？此操作无法恢复。'))) return
-    setMessagesByTarget((current) => ({ ...current, [activeTarget]: [] }))
-    try {
-      window.localStorage.removeItem(chatHistoryKey(profile.clientId, activeTarget))
-    } catch {
-      // 接下来的本次会话仍会保留为空白状态。
-    }
+    void (async () => {
+      const ok = await requestConfirm({
+        title: t('清除这个浏览器保存的当前对话记录？此操作无法恢复。'),
+        tone: 'danger',
+        confirmLabel: t('清除'),
+      })
+      if (!ok) return
+      setMessagesByTarget((current) => ({ ...current, [activeTarget]: [] }))
+      try {
+        window.localStorage.removeItem(chatHistoryKey(profile.clientId, activeTarget))
+      } catch {
+        // 接下来的本次会话仍会保留为空白状态。
+      }
+    })()
   }
 
   const openChatWith = (target: string) => {

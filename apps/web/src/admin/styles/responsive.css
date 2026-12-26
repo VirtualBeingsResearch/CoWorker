@@ -197,7 +197,6 @@
   .bootstrap-runtime-defaults { grid-template-columns: 1fr; }
   .bootstrap-runtime-default { border-right: 0; border-bottom: var(--cw-hairline-width) solid var(--admin-line); }
   .bootstrap-submit-row { grid-template-columns: 1fr; }
-  .bootstrap-advanced-layer { padding: 0; }
   .bootstrap-advanced-dialog { width: 100%; max-height: 100dvh; min-height: 100dvh; border: 0; border-radius: 0; }
   .bootstrap-advanced-dialog > header { padding: 18px 17px 15px; }
   .bootstrap-advanced-scroll { padding: 13px 12px 18px; }
@@ -380,5 +379,4 @@
   .source-editor { padding: 18px 16px; font-size: 12px; }
   .source-line-number-field { --line-number-font-size: 12px; --line-number-line-height: 21.36px; --line-number-padding-y: 18px; --line-number-padding-x: 16px; }
   .source-editor { min-height: 460px; }
-  .confirm-modal { padding: 24px 20px; }
 }

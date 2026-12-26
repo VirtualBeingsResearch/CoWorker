@@ -2,7 +2,9 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 
 import { RotateCcw, RotateCw } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { ChatMessageContent } from '@coworker/ui/patterns'
-import { Button, Input, Modal } from '@coworker/ui/primitives'
+import { Button, SecretInput } from '@coworker/ui/primitives'
+
+import { Dialog } from '@coworker/ui/patterns'
 import { ChatDock } from './components/ChatDock'
 import { RuntimeLedger, type RuntimeLogFeed } from './components/RuntimeLedger'
 import { useCommunicationToken } from './hooks/useCommunicationToken'
@@ -229,12 +231,13 @@ function StatusTokenControl({
         {tr('web.hub.status_token')}
       </button>
       {open && (
-        <Modal
-          id={dialogId}
-          aria-label={t('设置通信令牌')}
+        <Dialog
+          size="sm"
+          dialogProps={{ id: dialogId }}
+          title={t('设置通信令牌')}
+          closeLabel={t('关闭')}
           initialFocus={passwordInput}
           onDismiss={close}
-          dismissOnBackdrop
         >
           <form
             className="status-token-form"
@@ -257,15 +260,18 @@ function StatusTokenControl({
               tabIndex={-1}
               aria-hidden="true"
             />
-            <Input
+            <SecretInput
               ref={passwordInput}
               id={inputId}
-              type="password"
               name="password"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               placeholder={t('API__COMMUNICATION_TOKEN 或管理员令牌')}
               autoComplete={COMMUNICATION_PASSWORD_AUTOCOMPLETE}
+              showLabel={t('显示通信令牌')}
+              hideLabel={t('隐藏通信令牌')}
+              clearLabel={t('清除通信令牌')}
+              onClear={() => setDraft('')}
               aria-describedby={noteId}
               maxLength={4096}
             />
@@ -284,7 +290,7 @@ function StatusTokenControl({
               </Button>
             </div>
           </form>
-        </Modal>
+        </Dialog>
       )}
     </>
   )

@@ -30,6 +30,7 @@ import type {
 } from '../api/types'
 import { t } from '../i18n/admin'
 import { Button, Input, Textarea, Select } from '@coworker/ui/primitives'
+import { useConfirm } from '@coworker/ui/patterns'
 import { Empty, Field, Loading, Panel, api, useLoad } from './primitives'
 import { withSpriteQuery } from './SubjectBar'
 import {
@@ -149,6 +150,7 @@ export function TriggerPanel({
   const [reveal, setReveal] = useState<Reveal | null>(null)
   const [busyId, setBusyId] = useState('')
   const [copied, setCopied] = useState<'url' | 'token' | ''>('')
+  const request = useConfirm()
 
   const records = useMemo(() => sortTriggers(data?.alarms ?? []), [data?.alarms])
   const visible = useMemo(
@@ -278,28 +280,31 @@ export function TriggerPanel({
     }
   }
 
-  const deleteTrigger = async (record: TriggerRecord) => {
-    if (
-      !window.confirm(t('删除触发器“{{message}}”？此操作不可撤销。', { message: record.message }))
-    ) {
-      return
-    }
-    setBusyId(record.id)
-    setFeedback(null)
-    try {
-      await api(alarmPath(record.id), { method: 'DELETE' })
-      await reload()
-      setFeedback({ kind: 'success', text: t('已删除触发器') })
-    } catch (caught) {
-      setFeedback({
-        kind: 'error',
-        text: t('操作失败：{{error}}', {
-          error: caught instanceof Error ? caught.message : t('未知错误'),
-        }),
+  const deleteTrigger = (record: TriggerRecord) => {
+    void (async () => {
+      const ok = await request({
+        title: t('删除触发器“{{message}}”？此操作不可撤销。', { message: record.message }),
+        tone: 'danger',
+        confirmLabel: t('删除触发器'),
       })
-    } finally {
-      setBusyId('')
-    }
+      if (!ok) return
+      setBusyId(record.id)
+      setFeedback(null)
+      try {
+        await api(alarmPath(record.id), { method: 'DELETE' })
+        await reload()
+        setFeedback({ kind: 'success', text: t('已删除触发器') })
+      } catch (caught) {
+        setFeedback({
+          kind: 'error',
+          text: t('操作失败：{{error}}', {
+            error: caught instanceof Error ? caught.message : t('未知错误'),
+          }),
+        })
+      } finally {
+        setBusyId('')
+      }
+    })()
   }
 
   const copyReveal = async (kind: 'url' | 'token', value: string) => {

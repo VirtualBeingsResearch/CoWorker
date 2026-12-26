@@ -22,8 +22,8 @@ import {
 import { formatDateTime } from '../../lib/dateTime'
 import { t, useAdminI18n } from '../../i18n/admin'
 import { Empty, Loading, useLoad, useUrlTab } from '../primitives'
-import { DataTable, InspectorHeader } from '@coworker/ui/patterns'
-import { Button, Checkbox, Input, Modal, SegmentedControl, Select } from '@coworker/ui/primitives'
+import { DataTable, Drawer, useConfirm } from '@coworker/ui/patterns'
+import { Button, Checkbox, Input, SegmentedControl, Select } from '@coworker/ui/primitives'
 import { parsePairingPreview } from './pairingPreview'
 import { HubTabs, usePageChrome } from '../pageChrome'
 import {
@@ -221,6 +221,7 @@ function NetworkPeersView({
   /** Called after an unbind so the hosted-rooms view reflects the removals. */
   onRoomsChanged: () => void
 }) {
+  const request = useConfirm()
   const peerList = useLoad(fetchPeers, [])
   const pairing = useLoad(fetchPairingBundle, [])
   const imNetwork = useLoad(fetchImNetwork, [])
@@ -1134,19 +1135,21 @@ function NetworkPeersView({
                       type="button"
                       disabled={busyPeers.has(peer.node_id)}
                       onClick={() => {
-                        if (
-                          window.confirm(
-                            t(
-                              '移除这个好友节点？该节点会被移出你托管的房间，你替它托管的房间会被终止并删除，本机也会退出由它托管的房间。',
-                            ),
-                          )
-                        )
-                          void operatePeer(peer.node_id, async () => {
-                            await deletePeer(peer.node_id)
-                            // Unbinding removes rooms on both sides; refresh the
-                            // hosted-rooms view immediately afterwards.
-                            onRoomsChanged()
-                          })
+                        void request({
+                          title: t(
+                            '移除这个好友节点？该节点会被移出你托管的房间，你替它托管的房间会被终止并删除，本机也会退出由它托管的房间。',
+                          ),
+                          tone: 'danger',
+                          confirmLabel: t('移除'),
+                          onConfirm: async () => {
+                            await operatePeer(peer.node_id, async () => {
+                              await deletePeer(peer.node_id)
+                              // Unbinding removes rooms on both sides; refresh the
+                              // hosted-rooms view immediately afterwards.
+                              onRoomsChanged()
+                            })
+                          },
+                        })
                       }}
                     >
                       <Trash2 size={13} />
@@ -1207,6 +1210,7 @@ function HostedRoomsView({
   const actorOptions = Array.isArray(node.data?.identity.actors)
     ? (node.data.identity.actors as string[])
     : ['main']
+  const request = useConfirm()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [drawerTab, setDrawerTab] = useState<'quota' | 'audit'>('quota')
   const [actor, setActor] = useState('main')
@@ -1406,12 +1410,24 @@ function HostedRoomsView({
               void operate(() => patchRoomQuota(selected.room_id, bytes), t('配额已更新'))
             }
             onRetire={() => {
-              if (window.confirm(t('发起 7 天卸任托管通知？')))
-                void operate(() => retireRoom(selected.room_id), t('已发起 7 天卸任通知'))
+              void request({
+                title: t('发起 7 天卸任托管通知？'),
+                tone: 'danger',
+                confirmLabel: t('发起通知'),
+                onConfirm: async () => {
+                  await operate(() => retireRoom(selected.room_id), t('已发起 7 天卸任通知'))
+                },
+              })
             }}
             onPurge={() => {
-              if (window.confirm(t('清理该房间已过期或已卸任的数据？')))
-                void operate(() => purgeRoom(selected.room_id), t('过期附件块已清理'))
+              void request({
+                title: t('清理该房间已过期或已卸任的数据？'),
+                tone: 'danger',
+                confirmLabel: t('清理'),
+                onConfirm: async () => {
+                  await operate(() => purgeRoom(selected.room_id), t('过期附件块已清理'))
+                },
+              })
             }}
             onClose={() => setSelectedId(null)}
             notice={notice}
@@ -1685,22 +1701,15 @@ function AuditModal({
   onClose: () => void
 }) {
   return (
-    <Modal
+    <Drawer
+      size="lg"
       className="im-audit-drawer"
-      dismissOnBackdrop
+      closeLabel={t('关闭')}
+      eyebrow={t('只读 Transcript Audit')}
+      title={roomName(room)}
+      description={t('严格只读审计；Admin 不提供发言或消息修改操作。')}
       onDismiss={onClose}
-      aria-label={t('只读 Transcript Audit')}
     >
-      <InspectorHeader
-        eyebrow={t('只读 Transcript Audit')}
-        title={roomName(room)}
-        description={t('严格只读审计；Admin 不提供发言或消息修改操作。')}
-        close={
-          <Button variant="ghost" size="sm" aria-label={t('关闭')} onClick={onClose}>
-            <X size={16} />
-          </Button>
-        }
-      />
       <AuditBody
         room={room}
         actor={actor}
@@ -1708,12 +1717,13 @@ function AuditModal({
         onActor={onActor}
         className="im-audit-in-modal"
       />
-    </Modal>
+    </Drawer>
   )
 }
 
 function RelayView({ refreshKey }: { refreshKey: number }) {
   const relay = useLoad(fetchRelayHealth, [])
+  const request = useConfirm()
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   useEffect(() => {
@@ -1791,8 +1801,14 @@ function RelayView({ refreshKey }: { refreshKey: number }) {
           className="danger-outline mini"
           type="button"
           onClick={() => {
-            if (window.confirm(t('丢弃所有过期的 chat 队列项？')))
-              void run(dropExpiredChat, t('过期 chat 队列已丢弃'))
+            void request({
+              title: t('丢弃所有过期的 chat 队列项？'),
+              tone: 'danger',
+              confirmLabel: t('丢弃过期 chat'),
+              onConfirm: async () => {
+                await run(dropExpiredChat, t('过期 chat 队列已丢弃'))
+              },
+            })
           }}
         >
           <Trash2 size={14} />
@@ -1864,6 +1880,7 @@ function AttentionPolicyView({
       : ['main']
     return [...new Set(['main', ...identityActors])]
   }, [node.data])
+  const request = useConfirm()
   const [actor, setActor] = useState('main')
   const data = useLoad(() => fetchActorAttention(actor), [actor])
   const invites = useLoad(() => fetchActorInvites(actor), [actor])
@@ -2137,8 +2154,14 @@ function AttentionPolicyView({
                   type="button"
                   disabled={version === number(policy?.version)}
                   onClick={() => {
-                    if (window.confirm(t('回滚到策略 v{{version}}？', { version })))
-                      void updatePolicy(() => rollbackAttentionPolicy(actor, version))
+                    void request({
+                      title: t('回滚到策略 v{{version}}？', { version }),
+                      tone: 'primary',
+                      confirmLabel: t('回滚'),
+                      onConfirm: async () => {
+                        await updatePolicy(() => rollbackAttentionPolicy(actor, version))
+                      },
+                    })
                   }}
                 >
                   <RotateCcw size={13} />

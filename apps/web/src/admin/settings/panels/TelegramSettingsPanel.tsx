@@ -1,5 +1,6 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
+import { useConfirm } from '@coworker/ui/patterns'
 import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -49,20 +50,23 @@ export function TelegramSettingsPanel({
     })
     setInstanceId(generateTelegramInstanceId([...Object.keys(bots), normalizedId]))
   }
+  const request = useConfirm()
   const removeBot = (id: string) => {
-    if (
-      !confirm(
-        t(
+    void (async () => {
+      const ok = await request({
+        title: t(
           '移除 Telegram Bot 实例“{{id}}”？本地 offset 与联系人状态会保留，重新添加同名实例时可继续使用。',
           { id },
         ),
-      )
-    )
-      return
-    change('bots', Object.fromEntries(Object.entries(bots).filter(([key]) => key !== id)))
-    const nextSecrets = { ...secretInputs }
-    delete nextSecrets[tokenPath(id)]
-    setSecretInputs(nextSecrets)
+        tone: 'danger',
+        confirmLabel: t('移除 Bot 实例'),
+      })
+      if (!ok) return
+      change('bots', Object.fromEntries(Object.entries(bots).filter(([key]) => key !== id)))
+      const nextSecrets = { ...secretInputs }
+      delete nextSecrets[tokenPath(id)]
+      setSecretInputs(nextSecrets)
+    })()
   }
 
   return (

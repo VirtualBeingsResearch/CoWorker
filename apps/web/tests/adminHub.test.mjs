@@ -219,15 +219,32 @@ test(
       const budget = page.locator('input[type="number"]').first()
       await budget.fill('2048')
       await page.getByText('有未保存修改', { exact: true }).waitFor()
-      const onConfirm = async (dialog) => {
-        assert.equal(dialog.type(), 'confirm')
-        await dialog.dismiss()
-      }
-      page.once('dialog', onConfirm)
+      // Dirty navigation bounces to a custom confirm dialog. Cancelling keeps
+      // the URL on group=llm without duplicating history entries: the next
+      // back lands on group=i18n in one step. The settings draft survives the
+      // group switch, so forward re-confirms once before landing back on llm.
       await page.evaluate(() => history.back())
+      const guardDialog = page.getByRole('dialog', { name: '当前页面有未保存修改，确定离开？' })
+      await guardDialog.waitFor()
+      assert.equal(
+        await guardDialog
+          .getByRole('button', { name: '取消' })
+          .evaluate((node) => /** @type {HTMLElement} */ (node) === document.activeElement),
+        true,
+      )
+      await guardDialog.getByRole('button', { name: '取消' }).click()
+      await guardDialog.waitFor({ state: 'detached' })
       await page.waitForURL('**/admin?section=settings&group=llm')
       assert.equal(await budget.inputValue(), '2048')
-      await page.getByRole('button', { name: '放弃本组修改' }).click()
+      await page.evaluate(() => history.back())
+      await guardDialog.waitFor()
+      await guardDialog.getByRole('button', { name: '离开' }).click()
+      await page.waitForURL('**/admin?section=settings&group=i18n')
+      await page.evaluate(() => history.forward())
+      await guardDialog.waitFor()
+      await guardDialog.getByRole('button', { name: '离开' }).click()
+      await page.waitForURL('**/admin?section=settings&group=llm')
+      await guardDialog.waitFor({ state: 'detached' })
 
       await page.setViewportSize({ width: 390, height: 812 })
       await page.emulateMedia({ colorScheme: 'dark' })

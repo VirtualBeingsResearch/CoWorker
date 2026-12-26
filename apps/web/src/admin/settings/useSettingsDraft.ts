@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { t } from '../../i18n/admin'
+import { pushAdminHistory } from '../adminHistory'
 import { validateModelPrices } from './modelPricing'
 import { loadSettingsDraft, loadSettingsGroup } from './settingsRowIdentity'
 import type { AdminRequest, Json } from './types'
@@ -83,7 +84,7 @@ export function useSettingsDraft({ serverData, updateServerData, request }: Sett
     const params = new URLSearchParams(window.location.search)
     params.set('section', 'settings')
     params.set('group', nextGroup)
-    window.history.pushState(null, '', `?${params.toString()}`)
+    pushAdminHistory(`?${params.toString()}`)
   }, [])
 
   const changeProvider = useCallback(

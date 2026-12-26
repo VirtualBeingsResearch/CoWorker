@@ -188,10 +188,12 @@ export default function AdminApp() {
     )
 
   function logout() {
-    if (!navigation.confirmNavigation()) return
-    navigation.clearDirtyOwners()
-    clearAdminToken()
-    location.reload()
+    void (async () => {
+      if (!(await navigation.confirmNavigation())) return
+      navigation.clearDirtyOwners()
+      clearAdminToken()
+      location.reload()
+    })()
   }
 
   return (

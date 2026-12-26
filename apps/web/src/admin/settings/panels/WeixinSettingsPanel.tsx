@@ -8,6 +8,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
+import { useConfirm } from '@coworker/ui/patterns'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -198,27 +199,32 @@ export function WeixinSettingsPanel({
     }
   }
 
-  const removeConnection = async (connection: Json) => {
+  const confirmRequest = useConfirm()
+  const removeConnection = (connection: Json) => {
     const name = connection.display_name || connection.bot_instance_id
-    if (
-      !confirm(
-        t('移除 ClawBot 连接“{{name}}”？该连接将停止收发，但微信侧授权不会被远程注销。', { name }),
-      )
-    )
-      return
-    try {
-      setManagementError('')
-      await request<Json>(`${MANAGEMENT_PATH}/remove_connection`, {
-        method: 'POST',
-        body: JSON.stringify({
-          bot_instance_id: connection.bot_instance_id,
-          confirm: true,
+    void (async () => {
+      const ok = await confirmRequest({
+        title: t('移除 ClawBot 连接“{{name}}”？该连接将停止收发，但微信侧授权不会被远程注销。', {
+          name,
         }),
+        tone: 'danger',
+        confirmLabel: t('移除'),
       })
-      await loadConnections()
-    } catch (error) {
-      setManagementError(errorMessage(error, '微信连接移除失败'))
-    }
+      if (!ok) return
+      try {
+        setManagementError('')
+        await request<Json>(`${MANAGEMENT_PATH}/remove_connection`, {
+          method: 'POST',
+          body: JSON.stringify({
+            bot_instance_id: connection.bot_instance_id,
+            confirm: true,
+          }),
+        })
+        await loadConnections()
+      } catch (error) {
+        setManagementError(errorMessage(error, '微信连接移除失败'))
+      }
+    })()
   }
 
   const presentation = pairingPresentation(loginStatus)

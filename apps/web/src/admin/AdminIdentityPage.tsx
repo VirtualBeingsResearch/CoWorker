@@ -1,4 +1,5 @@
 import { Button, Input, Textarea } from '@coworker/ui/primitives'
+import { useConfirm } from '@coworker/ui/patterns'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { TriangleAlert, Save, RefreshCw } from 'lucide-react'
 import { type AdminIdentity } from './AdminLogin'
@@ -105,13 +106,26 @@ export function Identity({
   const templateDirty = Boolean(
     promptData && promptTemplateDirty(promptData, template, Boolean(subjectId)),
   )
+  const request = useConfirm()
   const pickRef = useRef<(next: string) => void>(() => {})
   const pick = (next: string) => {
     if (next === subjectId) return
-    if ((identityDirty || templateDirty) && !window.confirm(t('当前页面有未保存修改，确定离开？')))
+    const proceed = () => {
+      setDraft(emptyDraft(scope))
+      subject.setSubjectId(next)
+    }
+    if (!identityDirty && !templateDirty) {
+      proceed()
       return
-    setDraft(emptyDraft(scope))
-    subject.setSubjectId(next)
+    }
+    void (async () => {
+      const ok = await request({
+        title: t('当前页面有未保存修改，确定离开？'),
+        tone: 'primary',
+        confirmLabel: t('离开'),
+      })
+      if (ok) proceed()
+    })()
   }
   pickRef.current = pick
   // The sprite guardrail keeps the unsaved-changes check of the old subject picker.

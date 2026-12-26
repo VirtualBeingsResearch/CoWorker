@@ -11,11 +11,11 @@ import {
   TriangleAlert,
   Clock3,
   SlidersHorizontal,
-  X,
   Database,
 } from 'lucide-react'
 import { settingsPanelRegistration } from './settings/registry'
 import { Button, Checkbox, EditableCombobox, Input, Select } from '@coworker/ui/primitives'
+import { Dialog } from '@coworker/ui/patterns'
 import type { Json } from './settings/types'
 import { SearchBackendOrderEditor } from './settings/searchBackends'
 import { t, tr, useAdminI18n, AdminLanguageSwitch } from '../i18n/admin'
@@ -412,21 +412,6 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
       setDiscovering(false)
     }
   }
-
-  useEffect(() => {
-    if (!advancedOpen) return
-    const previousOverflow = document.body.style.overflow
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !guardComposition(event))
-        closeAdvanced()
-    }
-    document.body.style.overflow = 'hidden'
-    window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.body.style.overflow = previousOverflow
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [advancedOpen, guardComposition])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -928,80 +913,53 @@ export function FirstRun({ data, onComplete }: { data: Json; onComplete: () => v
                     <ChevronRight size={16} />
                   </Button>
                 </div>
-                {advancedOpen && (
-                  <div
-                    className="modal-layer bootstrap-advanced-layer"
-                    onMouseDown={(event) => {
-                      if (event.target === event.currentTarget) closeAdvanced()
-                    }}
-                  >
-                    <section
-                      className="bootstrap-advanced-dialog"
-                      role="dialog"
-                      aria-modal="true"
-                      aria-labelledby="bootstrap-advanced-title"
-                    >
-                      <header>
-                        <div>
-                          <span>{t('高级初始化')}</span>
-                          <h3 id="bootstrap-advanced-title">{t('高级初始化 · 全部参数')}</h3>
-                          <p>
-                            {t(
-                              '初始化时即可调整运行设置中的完整配置面；未修改的字段继续使用推荐值。',
-                            )}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          aria-label={t('关闭高级初始化')}
-                          title={t('关闭')}
-                          onClick={closeAdvanced}
-                          autoFocus
-                        >
-                          <X size={16} />
-                        </button>
-                      </header>
-                      <div className="bootstrap-advanced-scroll">
-                        <div className="bootstrap-config-intro">
-                          <Database size={17} />
-                          <p>
-                            <b>{t('完整配置工作台')}</b>
-                            <span>
-                              {t(
-                                '共覆盖模型、记忆、Agent、运行语言、API、Relay、信道与微信。敏感值单独写入且不会回显。',
-                              )}
-                            </span>
-                          </p>
-                        </div>
-                        <BootstrapConfigurationEditor
-                          initialGroup={advancedInitialGroup}
-                          baseline={configurationBaseline}
-                          value={configuration}
-                          change={changeConfiguration}
-                          replaceGroup={replaceConfigurationGroup}
-                          secretInputs={configurationSecrets}
-                          setSecretInputs={setConfigurationSecrets}
-                          secretStatus={data.defaults?.secret_status || {}}
-                          invalidJsonDrafts={invalidJsonDrafts}
-                          setInvalidJsonText={setInvalidJsonText}
-                        />
-                      </div>
-                      <footer>
-                        <span>{t('这些修改会与基础设置一起保存。')}</span>
-                        <Button
-                          variant="primary"
-                          type="button"
-                          className="primary"
-                          onClick={closeAdvanced}
-                        >
-                          {t('完成')}
-                        </Button>
-                      </footer>
-                    </section>
-                  </div>
-                )}
               </form>
+              {advancedOpen && (
+                <Dialog
+                  size="lg"
+                  className="bootstrap-advanced-dialog"
+                  bodyClassName="bootstrap-advanced-scroll"
+                  eyebrow={t('高级初始化')}
+                  title={t('高级初始化 · 全部参数')}
+                  description={t(
+                    '初始化时即可调整运行设置中的完整配置面；未修改的字段继续使用推荐值。',
+                  )}
+                  closeLabel={t('关闭高级初始化')}
+                  footer={
+                    <>
+                      <span>{t('这些修改会与基础设置一起保存。')}</span>
+                      <Button variant="primary" onClick={closeAdvanced}>
+                        {t('完成')}
+                      </Button>
+                    </>
+                  }
+                  onDismiss={closeAdvanced}
+                >
+                  <div className="bootstrap-config-intro">
+                    <Database size={17} />
+                    <p>
+                      <b>{t('完整配置工作台')}</b>
+                      <span>
+                        {t(
+                          '共覆盖模型、记忆、Agent、运行语言、API、Relay、信道与微信。敏感值单独写入且不会回显。',
+                        )}
+                      </span>
+                    </p>
+                  </div>
+                  <BootstrapConfigurationEditor
+                    initialGroup={advancedInitialGroup}
+                    baseline={configurationBaseline}
+                    value={configuration}
+                    change={changeConfiguration}
+                    replaceGroup={replaceConfigurationGroup}
+                    secretInputs={configurationSecrets}
+                    setSecretInputs={setConfigurationSecrets}
+                    secretStatus={data.defaults?.secret_status || {}}
+                    invalidJsonDrafts={invalidJsonDrafts}
+                    setInvalidJsonText={setInvalidJsonText}
+                  />
+                </Dialog>
+              )}
               <p className="bootstrap-footnote">
                 <ShieldCheck size={13} />
                 {t('配置保存在')} <code>data/admin_config.json</code>

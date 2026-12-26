@@ -1,5 +1,6 @@
 import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
 import { Button, SearchField, ShortcutKeys } from '@coworker/ui/primitives'
+import { useConfirm } from '@coworker/ui/patterns'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import {
   RefreshCw,
@@ -168,7 +169,14 @@ export function ContentManager() {
     setOriginalRaw(first.raw || '')
   }, [data, loading, suppressAutoSelect, selected, newId, raw, kind])
 
-  const canLeave = () => !dirty || confirm(t('当前内容尚未保存，确定放弃修改？'))
+  const request = useConfirm()
+  const canLeave = async () =>
+    !dirty ||
+    (await request({
+      title: t('当前内容尚未保存，确定放弃修改？'),
+      tone: 'primary',
+      confirmLabel: t('放弃修改'),
+    }))
   const showItem = (id: string, item: Json | undefined) => {
     const primary = CONTENT_KIND[kind].filename
     setSelected(id)
@@ -183,50 +191,60 @@ export function ContentManager() {
     setSuppressAutoSelect(false)
   }
   const choose = (id: string) => {
-    if (id === selected || !canLeave()) return
-    showItem(
-      id,
-      data?.items.find((entry: Json) => entry.id === id),
-    )
+    if (id === selected) return
+    void (async () => {
+      if (!(await canLeave())) return
+      showItem(
+        id,
+        data?.items.find((entry: Json) => entry.id === id),
+      )
+    })()
   }
   const changeKind = (next: ContentKind) => {
-    if (next === kind || !canLeave()) return
-    setKind(next)
-    setSelected('')
-    setNewId('')
-    setActiveFile('')
-    setFileList([])
-    setRaw('')
-    setOriginalRaw('')
-    setQuery('')
-    setMessage('')
-    setActionError('')
-    setSuppressAutoSelect(false)
+    if (next === kind) return
+    void (async () => {
+      if (!(await canLeave())) return
+      setKind(next)
+      setSelected('')
+      setNewId('')
+      setActiveFile('')
+      setFileList([])
+      setRaw('')
+      setOriginalRaw('')
+      setQuery('')
+      setMessage('')
+      setActionError('')
+      setSuppressAutoSelect(false)
+    })()
   }
   const startNew = () => {
-    if (!canLeave()) return
-    setSelected('')
-    setNewId('')
-    setActiveFile(CONTENT_KIND[kind].filename)
-    setFileList([])
-    setRaw(contentTemplate(kind))
-    setOriginalRaw('')
-    setMessage('')
-    setActionError('')
-    setSuppressAutoSelect(false)
+    void (async () => {
+      if (!(await canLeave())) return
+      setSelected('')
+      setNewId('')
+      setActiveFile(CONTENT_KIND[kind].filename)
+      setFileList([])
+      setRaw(contentTemplate(kind))
+      setOriginalRaw('')
+      setMessage('')
+      setActionError('')
+      setSuppressAutoSelect(false)
+    })()
   }
   const closeEditor = () => {
-    if (!canLeave()) return
-    setSelected('')
-    setNewId('')
-    setActiveFile('')
-    setFileList([])
-    setRaw('')
-    setOriginalRaw('')
-    setMessage('')
-    setActionError('')
-    setAddingFile(false)
-    setSuppressAutoSelect(true)
+    void (async () => {
+      if (!(await canLeave())) return
+      setSelected('')
+      setNewId('')
+      setActiveFile('')
+      setFileList([])
+      setRaw('')
+      setOriginalRaw('')
+      setMessage('')
+      setActionError('')
+      setAddingFile(false)
+      setSuppressAutoSelect(true)
+    })()
   }
   const reloadFiles = async (id = selected, fallbackRaw = raw) => {
     if (!id) return
@@ -236,7 +254,7 @@ export function ContentManager() {
     setFileList(contentFiles(kind, result.files, fallbackRaw))
   }
   const selectFile = async (path: string) => {
-    if (!selected || path === activeFile || !canLeave()) return
+    if (!selected || path === activeFile || !(await canLeave())) return
     setActionError('')
     setMessage('')
     try {
@@ -295,7 +313,7 @@ export function ContentManager() {
   }
   const createFile = async () => {
     const path = newFile.trim().replace(/\\/g, '/')
-    if (!selected || !path || !canLeave()) return
+    if (!selected || !path || !(await canLeave())) return
     setActionError('')
     try {
       await api(
@@ -318,48 +336,57 @@ export function ContentManager() {
       setActionError(error instanceof Error ? error.message : t('文件创建失败'))
     }
   }
-  const deleteFile = async () => {
+  const deleteFile = () => {
     if (!selected || !activeFile || activeFile === CONTENT_KIND[kind].filename) return
-    if (!confirm(t('删除 {{path}}？', { path: selected + '/' + activeFile }))) return
-    await api(
-      '/api/admin/content/' +
-        kind +
-        '/' +
-        encodeURIComponent(selected) +
-        '/files/' +
-        activeFile.split('/').map(encodeURIComponent).join('/'),
-      { method: 'DELETE' },
-    )
-    const item = data?.items.find((entry: Json) => entry.id === selected)
-    await reloadFiles(selected, item?.raw || '')
-    const primary = CONTENT_KIND[kind].filename
-    setActiveFile(primary)
-    setRaw(item?.raw || '')
-    setOriginalRaw(item?.raw || '')
-    setMessage(t('文件已删除。'))
+    void (async () => {
+      const ok = await request({
+        title: t('删除 {{path}}？', { path: selected + '/' + activeFile }),
+        tone: 'danger',
+        confirmLabel: t('删除'),
+      })
+      if (!ok) return
+      await api(
+        '/api/admin/content/' +
+          kind +
+          '/' +
+          encodeURIComponent(selected) +
+          '/files/' +
+          activeFile.split('/').map(encodeURIComponent).join('/'),
+        { method: 'DELETE' },
+      )
+      const item = data?.items.find((entry: Json) => entry.id === selected)
+      await reloadFiles(selected, item?.raw || '')
+      const primary = CONTENT_KIND[kind].filename
+      setActiveFile(primary)
+      setRaw(item?.raw || '')
+      setOriginalRaw(item?.raw || '')
+      setMessage(t('文件已删除。'))
+    })()
   }
-  const deleteAbility = async () => {
+  const deleteAbility = () => {
     if (!selected || activeFile !== CONTENT_KIND[kind].filename) return
-    if (
-      !confirm(
-        t(
+    void (async () => {
+      const ok = await request({
+        title: t(
           '删除 {{kind}}/{{id}} 整个能力目录？其中的 scripts、references 和其他附属文件也会一并删除。',
           { kind, id: selected },
         ),
-      )
-    )
-      return
-    await api('/api/admin/content/' + kind + '/' + encodeURIComponent(selected), {
-      method: 'DELETE',
-    })
-    setSelected('')
-    setActiveFile('')
-    setFileList([])
-    setRaw('')
-    setOriginalRaw('')
-    setMessage('')
-    setSuppressAutoSelect(false)
-    await reload()
+        tone: 'danger',
+        confirmLabel: t('删除'),
+      })
+      if (!ok) return
+      await api('/api/admin/content/' + kind + '/' + encodeURIComponent(selected), {
+        method: 'DELETE',
+      })
+      setSelected('')
+      setActiveFile('')
+      setFileList([])
+      setRaw('')
+      setOriginalRaw('')
+      setMessage('')
+      setSuppressAutoSelect(false)
+      await reload()
+    })()
   }
   const activeItem = data?.items.find((item: Json) => item.id === selected)
   const hasDraft = Boolean(raw || selected || newId)

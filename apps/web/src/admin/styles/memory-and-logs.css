@@ -380,8 +380,3 @@
 .danger-card small { display: block; margin-top: 6px; color: var(--admin-vital); font-size: 10px; }
 .tiny-input { width: 76px; }
 
-.modal-layer { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: color-mix(in oklch, var(--admin-ink) 58%, transparent); backdrop-filter: blur(8px); }
-.confirm-modal { width: min(440px, 100%); padding: 29px; border: var(--cw-hairline-width) solid color-mix(in oklch, var(--admin-red) 24%, var(--admin-line)); border-radius: var(--cw-radius-lg); color: var(--admin-ink); background: var(--admin-surface); box-shadow: 0 30px 90px color-mix(in srgb, var(--web-shadow-ink) 27%, transparent); }
-.confirm-modal > svg { color: var(--admin-red); }
-.confirm-modal h3 { margin: 14px 0 7px; font: 500 20px var(--admin-display); }
-.confirm-modal > p { margin: 0 0 21px; color: var(--admin-muted); font-size: 12px; line-height: 1.65; }

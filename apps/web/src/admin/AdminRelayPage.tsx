@@ -4,11 +4,12 @@ import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
 import { useLoad, api, Loading, Panel } from './primitives'
 import { formatDateTime } from '../lib/dateTime'
-import { CopyableField } from '@coworker/ui/patterns'
+import { CopyableField, useConfirm } from '@coworker/ui/patterns'
 import { SegmentedControl, SegmentedTabPanel, SegmentedTabs } from '@coworker/ui/primitives'
 import { readAdminToken } from '../lib/adminToken'
 
 function RelayPanels() {
+  const request = useConfirm()
   const relay = useLoad<Json>(() => api('/api/admin/relay'), [])
   const reloadRelay = relay.reload
   const [relayUrl, setRelayUrl] = useState('')
@@ -238,17 +239,18 @@ function RelayPanels() {
                     className="ghost"
                     disabled={Boolean(busy)}
                     onClick={() => {
-                      if (
-                        window.confirm(
-                          t('轮换通信 Token？现有 Desktop 必须改用新 Token 后才能重新连接。'),
-                        )
-                      ) {
-                        void action(
-                          'rotate-token',
-                          () => api('/api/admin/relay/rotate-token', { method: 'POST' }),
-                          '通信 Token 已轮换，请更新 Desktop 配置',
-                        )
-                      }
+                      void request({
+                        title: t('轮换通信 Token？现有 Desktop 必须改用新 Token 后才能重新连接。'),
+                        tone: 'danger',
+                        confirmLabel: t('轮换为 Relay 通信 Token'),
+                        onConfirm: async () => {
+                          await action(
+                            'rotate-token',
+                            () => api('/api/admin/relay/rotate-token', { method: 'POST' }),
+                            '通信 Token 已轮换，请更新 Desktop 配置',
+                          )
+                        },
+                      })
                     }}
                   >
                     {t('轮换为 Relay 通信 Token')}
@@ -459,17 +461,18 @@ function RelayPanels() {
                 className="danger-outline"
                 disabled={Boolean(busy)}
                 onClick={() => {
-                  if (
-                    window.confirm(
-                      t('轮换通信 Token？现有 Desktop 必须改用新 Token 后才能重新连接。'),
-                    )
-                  ) {
-                    void action(
-                      'rotate-token',
-                      () => api('/api/admin/relay/rotate-token', { method: 'POST' }),
-                      '通信 Token 已轮换，请更新 Desktop 配置',
-                    )
-                  }
+                  void request({
+                    title: t('轮换通信 Token？现有 Desktop 必须改用新 Token 后才能重新连接。'),
+                    tone: 'danger',
+                    confirmLabel: t('轮换通信 Token'),
+                    onConfirm: async () => {
+                      await action(
+                        'rotate-token',
+                        () => api('/api/admin/relay/rotate-token', { method: 'POST' }),
+                        '通信 Token 已轮换，请更新 Desktop 配置',
+                      )
+                    },
+                  })
                 }}
               >
                 {t(busy === 'rotate-token' ? '正在轮换…' : '轮换通信 Token')}
@@ -478,19 +481,20 @@ function RelayPanels() {
                 className="danger-solid"
                 disabled={Boolean(busy)}
                 onClick={() => {
-                  if (
-                    window.confirm(
-                      t(
-                        '断开 Relay 并删除本地实例密钥？Relay 上的实例仍需使用 coworker-relay 撤销。',
-                      ),
-                    )
-                  ) {
-                    void action(
-                      'disconnect',
-                      () => api('/api/admin/relay', { method: 'DELETE' }),
-                      'Relay 已断开',
-                    )
-                  }
+                  void request({
+                    title: t(
+                      '断开 Relay 并删除本地实例密钥？Relay 上的实例仍需使用 coworker-relay 撤销。',
+                    ),
+                    tone: 'danger',
+                    confirmLabel: t('断开并删除本地凭据'),
+                    onConfirm: async () => {
+                      await action(
+                        'disconnect',
+                        () => api('/api/admin/relay', { method: 'DELETE' }),
+                        'Relay 已断开',
+                      )
+                    },
+                  })
                 }}
               >
                 {t(busy === 'disconnect' ? '正在断开…' : '断开并删除本地凭据')}
@@ -544,6 +548,7 @@ const TUNNEL_PHASE_LABELS: Record<string, string> = {
 }
 
 function TunnelAccess() {
+  const request = useConfirm()
   const tunnel = useLoad<Json>(() => api('/api/admin/tunnel'), [])
   const reloadTunnel = tunnel.reload
   const [modeDraft, setMode] = useState<'quick' | 'named' | null>(null)
@@ -802,13 +807,18 @@ function TunnelAccess() {
         className="danger-outline"
         disabled={Boolean(busy) || !configured}
         onClick={() => {
-          if (window.confirm(t('断开隧道？'))) {
-            void action(
-              'disconnect',
-              () => api('/api/admin/tunnel', { method: 'DELETE' }),
-              '隧道已断开',
-            )
-          }
+          void request({
+            title: t('断开隧道？'),
+            tone: 'danger',
+            confirmLabel: t('断开隧道'),
+            onConfirm: async () => {
+              await action(
+                'disconnect',
+                () => api('/api/admin/tunnel', { method: 'DELETE' }),
+                '隧道已断开',
+              )
+            },
+          })
         }}
       >
         {t('断开隧道')}

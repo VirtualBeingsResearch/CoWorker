@@ -26,7 +26,13 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
-import { DataList, KeyValueList, MasterDetailLayout, MasterDetailPane } from '@coworker/ui/patterns'
+import {
+  DataList,
+  KeyValueList,
+  MasterDetailLayout,
+  MasterDetailPane,
+  useConfirm,
+} from '@coworker/ui/patterns'
 import {
   Button,
   EditableCombobox,
@@ -887,13 +893,25 @@ function SpriteDetailBody({
     }
   }
 
-  const toggleArchive = async () => {
-    const prompt = archived
+  const requestConfirm = useConfirm()
+  const toggleArchive = () => {
+    // Wake keeps its data, so the primary tone fits; archiving stops the sprite.
+    const title = archived
       ? t('唤醒精灵 {{name}}？它会以被动休眠模式重新加载。', { name: manifest.name })
       : t('归档精灵 {{name}}？它会停止运行、交还全部接手会话，并保留记忆与历史供随时唤醒。', {
           name: manifest.name,
         })
-    if (!window.confirm(prompt)) return
+    void (async () => {
+      const ok = await requestConfirm({
+        title,
+        tone: archived ? 'primary' : 'danger',
+        confirmLabel: t(archived ? '唤醒精灵' : '归档精灵'),
+      })
+      if (!ok) return
+      await runToggleArchive()
+    })()
+  }
+  const runToggleArchive = async () => {
     setLifecycleBusy(true)
     onFeedback(null)
     try {

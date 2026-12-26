@@ -100,9 +100,6 @@
 .record-main { min-width: 0; flex: 1; }
 .record-details { display: -webkit-box; overflow: hidden; max-width: 720px; margin: 2px 0 5px; color: var(--admin-muted); font-size: 11px; line-height: 1.55; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: pre-line; }
 .task-record.completed .record-main > b { color: var(--admin-muted); text-decoration: line-through; text-decoration-color: color-mix(in oklch, var(--admin-muted) 45%, transparent); }
-.task-modal { width: min(560px, calc(100vw - 32px)); }
-.task-modal .field { margin-top: 13px; }
-.task-modal .field textarea { min-height: 150px; }
 .alarm-compose { display: grid; grid-template-columns: 1.15fr .75fr 1.6fr auto; gap: 10px; align-items: end; }
 .alarm-compose .primary { min-height: 42px; }
 .alarm-summary { display: flex; align-items: center; gap: 8px; min-height: 46px; margin: 14px 0 9px; padding: 0 3px 0 11px; border-left: 2px solid var(--admin-vital); color: var(--admin-muted); background: linear-gradient(90deg, var(--admin-soft), transparent 55%); font-size: 11px; }
@@ -251,7 +248,6 @@
 .runtime-tab-panel { display: grid; gap: 24px; }
 .runtime-tab-panel[hidden] { display: none !important; }
 .runtime-page .runtime-notice { margin: 0; }
-.runtime-page .task-modal .panel-actions {
   position: static;
   margin-top: 18px;
   padding: 0;

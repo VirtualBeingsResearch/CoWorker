@@ -200,7 +200,6 @@
 .bootstrap-advanced-trigger span { min-width: 0; }
 .bootstrap-advanced-trigger b { color: var(--admin-ink); font-size: 10px; }
 .bootstrap-advanced-trigger small { margin-top: 2px; font-size: 8px; }
-.bootstrap-advanced-layer { z-index: 130; padding: 24px; }
 .bootstrap-advanced-dialog { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(960px, 100%); max-height: min(820px, calc(100dvh - 48px)); overflow: hidden; border: var(--cw-hairline-width) solid color-mix(in oklch, var(--admin-vital) 22%, var(--admin-line)); border-radius: var(--cw-radius-lg); color: var(--admin-ink); background: var(--admin-surface); box-shadow: 0 32px 100px color-mix(in srgb, var(--web-shadow-ink) 33%, transparent); }
 .bootstrap-advanced-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 20px 22px 17px; border-bottom: var(--cw-hairline-width) solid var(--admin-line); }
 .bootstrap-advanced-dialog > header span { color: var(--admin-vital); font: 500 9px var(--admin-data); letter-spacing: .12em; text-transform: uppercase; }
