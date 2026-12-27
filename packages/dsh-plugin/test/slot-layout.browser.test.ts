@@ -219,7 +219,7 @@ it.skipIf(!ready)(
       })
       await page.addScriptTag({ content: host })
       await page.addScriptTag({ content: artifact })
-      const shell = page.getByRole('region', { name: 'title' })
+      const shell = page.getByRole('region', { name: 'title', exact: true })
       const directory = shell.getByRole('complementary', { name: 'conversations.title' })
       const detail = shell.locator('[data-cw-im-detail]')
       await directory.waitFor()
@@ -378,7 +378,7 @@ it.skipIf(!ready)(
       })
       await page.addScriptTag({ content: host })
       await page.addScriptTag({ content: artifact })
-      const shell = page.getByRole('region', { name: 'title' })
+      const shell = page.getByRole('region', { name: 'title', exact: true })
       const directory = shell.getByRole('complementary', { name: 'conversations.title' })
       const detail = shell.locator('[data-cw-im-detail]')
       await directory.waitFor()
@@ -485,7 +485,7 @@ it.skipIf(!ready)(
       })
       await page.addScriptTag({ content: host })
       await page.addScriptTag({ content: artifact })
-      const shell = page.getByRole('region', { name: 'title' })
+      const shell = page.getByRole('region', { name: 'title', exact: true })
       const directory = shell.getByRole('complementary', { name: 'conversations.title' })
       const detail = shell.locator('[data-cw-im-detail]')
       await directory.waitFor()
@@ -493,6 +493,7 @@ it.skipIf(!ready)(
       const measureComposer = async () => {
         const form = detail.locator('[data-cw-chat-composer]')
         await form.waitFor()
+        await expect.poll(() => form.locator('[data-cw-inline-editor]').count()).toBe(1)
         return form.evaluate((element: HTMLElement) => {
           const surface = element.firstElementChild as HTMLElement
           const send = element.querySelector('button[type="submit"]') as HTMLElement
