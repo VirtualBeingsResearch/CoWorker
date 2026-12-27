@@ -561,6 +561,9 @@ describe('multi-hop relay safeguards', () => {
         encrypted: encryptedFor([badPeer]),
       })
     }
+    // Same-tier frames flush in queued_at order, so queue the good peer last to
+    // pin the pass order; storage ties alone would order frames by random event ID.
+    now = 150
     await node.send({
       target_node_ids: [goodPeer],
       priority: 'control',
