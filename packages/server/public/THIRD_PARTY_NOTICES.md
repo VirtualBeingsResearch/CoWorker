@@ -3,9 +3,9 @@
 The web application bundles the following packages. Each is under a permissive licence; the build stops if one is not.
 
 - @microsoft/fetch-event-source@2.0.1 — MIT — 
-- @tiptap/core@3.35.2 — MIT — https://github.com/ueberdosis/tiptap
+- @tiptap/core@3.35.3 — MIT — https://github.com/ueberdosis/tiptap
 - katex@0.19.1 — MIT — https://github.com/KaTeX/KaTeX.git
-- lucide-react@1.95.0 — ISC — https://github.com/lucide-icons/lucide.git
+- lucide-react@1.96.0 — ISC — https://github.com/lucide-icons/lucide.git
 - marked@18.4.4 — MIT — git+https://github.com/markedjs/marked.git
 - orderedmap@2.1.1 — MIT — git+https://github.com/marijnh/orderedmap.git
 - prosemirror-commands@1.7.3 — MIT — git+https://code.haverbeke.berlin/prosemirror/prosemirror-commands.git
