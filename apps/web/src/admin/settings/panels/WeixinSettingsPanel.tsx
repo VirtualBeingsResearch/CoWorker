@@ -7,6 +7,17 @@ import {
   TriangleAlert,
   UserRound,
 } from 'lucide-react'
+import { useCompositionGuard } from '@coworker/ui/keyboard-composition'
+import { NoticeBanner, Dialog, useConfirm } from '@coworker/ui/patterns'
+import {
+  Button,
+  EmptyState,
+  Field,
+  IconButton,
+  Input,
+  Switch,
+  useToast,
+} from '@coworker/ui/primitives'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -87,9 +98,13 @@ export function WeixinSettingsPanel({
   const [loginStatus, setLoginStatus] = useState('')
   const [loginError, setLoginError] = useState('')
   const [managementError, setManagementError] = useState('')
+  const { guards: guardComposition } = useCompositionGuard()
   const [verifyCode, setVerifyCode] = useState('')
   const [starting, setStarting] = useState(false)
+  const [pairingOpen, setPairingOpen] = useState(false)
+  const notify = useToast()
   const pollTimerRef = useRef<number | null>(null)
+  const pairingOpenRef = useRef(false)
   const mountedRef = useRef(true)
 
   const loadConnections = useCallback(async () => {
@@ -107,9 +122,10 @@ export function WeixinSettingsPanel({
   }, [request])
 
   const readPairing = useCallback(async () => {
+    if (!mountedRef.current || !pairingOpenRef.current) return
     try {
       const result = await request<Json>(MANAGEMENT_PATH)
-      if (!mountedRef.current) return
+      if (!mountedRef.current || !pairingOpenRef.current) return
       const session = result.pairing
       if (!session) return
       setSessionId(session.session_id || '')
@@ -121,49 +137,60 @@ export function WeixinSettingsPanel({
         setQrImage('')
         setVerifyCode('')
         await loadConnections()
+        if (mountedRef.current && pairingOpenRef.current) {
+          pairingOpenRef.current = false
+          setPairingOpen(false)
+          notify({ message: t('微信连接成功') })
+        }
         return
       }
-      if (!presentation.terminal) {
+      if (!presentation.terminal && mountedRef.current && pairingOpenRef.current) {
         pollTimerRef.current = window.setTimeout(() => void readPairing(), PAIRING_POLL_MS)
       }
     } catch (error) {
-      if (mountedRef.current) {
+      if (mountedRef.current && pairingOpenRef.current) {
         setLoginError(errorMessage(error, '微信连接状态读取失败'))
       }
     }
-  }, [loadConnections, request])
+  }, [loadConnections, notify, request])
 
   useEffect(() => {
     mountedRef.current = true
     void loadConnections()
-    void readPairing()
     return () => {
       mountedRef.current = false
+      pairingOpenRef.current = false
       if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current)
     }
-  }, [loadConnections, readPairing])
+  }, [loadConnections])
 
   const startLogin = async () => {
     if (!value.enabled) return
     setStarting(true)
     setLoginError('')
-    setLoginStatus('wait')
     setVerifyCode('')
     try {
       if (dirty && !(await apply())) return
+      if (!mountedRef.current) return
+      pairingOpenRef.current = true
+      setPairingOpen(true)
+      setLoginStatus('wait')
       const result = await request<Json>(`${MANAGEMENT_PATH}/start_pairing`, {
         method: 'POST',
         body: '{}',
       })
+      if (!mountedRef.current || !pairingOpenRef.current) return
       setQrImage(result.qrcode_data_url || '')
       setSessionId(result.session_id || '')
       setLoginStatus(result.status || 'wait')
       if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current)
       pollTimerRef.current = window.setTimeout(() => void readPairing(), PAIRING_START_POLL_MS)
     } catch (error) {
-      setLoginError(errorMessage(error, '无法生成微信连接二维码'))
+      if (mountedRef.current && pairingOpenRef.current) {
+        setLoginError(errorMessage(error, '无法生成微信连接二维码'))
+      }
     } finally {
-      setStarting(false)
+      if (mountedRef.current) setStarting(false)
     }
   }
 
@@ -196,33 +223,48 @@ export function WeixinSettingsPanel({
     }
   }
 
-  const removeConnection = async (connection: Json) => {
+  const confirmRequest = useConfirm()
+  const removeConnection = (connection: Json) => {
     const name = connection.display_name || connection.bot_instance_id
-    if (
-      !confirm(
-        t('移除 ClawBot 连接“{{name}}”？该连接将停止收发，但微信侧授权不会被远程注销。', { name }),
-      )
-    )
-      return
-    try {
-      setManagementError('')
-      await request<Json>(`${MANAGEMENT_PATH}/remove_connection`, {
-        method: 'POST',
-        body: JSON.stringify({
-          bot_instance_id: connection.bot_instance_id,
-          confirm: true,
+    void (async () => {
+      const ok = await confirmRequest({
+        title: t('移除 ClawBot 连接“{{name}}”？该连接将停止收发，但微信侧授权不会被远程注销。', {
+          name,
         }),
+        tone: 'danger',
+        confirmLabel: t('移除'),
       })
-      await loadConnections()
-    } catch (error) {
-      setManagementError(errorMessage(error, '微信连接移除失败'))
+      if (!ok) return
+      try {
+        setManagementError('')
+        await request<Json>(`${MANAGEMENT_PATH}/remove_connection`, {
+          method: 'POST',
+          body: JSON.stringify({
+            bot_instance_id: connection.bot_instance_id,
+            confirm: true,
+          }),
+        })
+        await loadConnections()
+      } catch (error) {
+        setManagementError(errorMessage(error, '微信连接移除失败'))
+      }
+    })()
+  }
+
+  const closePairing = () => {
+    pairingOpenRef.current = false
+    setPairingOpen(false)
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current)
+      pollTimerRef.current = null
     }
+    setLoginStatus('')
+    setQrImage('')
+    setLoginError('')
+    setVerifyCode('')
   }
 
   const presentation = pairingPresentation(loginStatus)
-  const showPairing = Boolean(
-    qrImage || loginError || loginStatus === 'confirmed' || presentation.failed,
-  )
   return (
     <div className="weixin-settings">
       <section
@@ -232,9 +274,8 @@ export function WeixinSettingsPanel({
         }
       >
         <div>
-          <MessagesSquare size={23} />
+          <MessagesSquare size={20} />
           <span>
-            <small>{t('个人微信 ClawBot')}</small>
             <b>
               {value.enabled
                 ? connections.length
@@ -242,20 +283,17 @@ export function WeixinSettingsPanel({
                   : t('等待添加首个连接')
                 : t('微信 Claw 已停用')}
             </b>
-            <p>{t('一个 ClawBot 实例绑定一个微信账号，并对应一个独立 participant。')}</p>
           </span>
         </div>
-        <label className="switch">
-          <input
-            type="checkbox"
-            checked={!!value.enabled}
-            onChange={(event) => change('enabled', event.target.checked)}
-          />
-          <i />
-          <span>{t('启用微信 Claw')}</span>
-        </label>
-        <button
-          className="primary"
+        <Switch
+          checked={!!value.enabled}
+          onChange={(event) => change('enabled', event.target.checked)}
+        >
+          {t('启用微信 Claw')}
+        </Switch>
+        <Button
+          variant="primary"
+          size="sm"
           disabled={starting || saving || !value.enabled}
           onClick={() => void startLogin()}
         >
@@ -269,117 +307,124 @@ export function WeixinSettingsPanel({
                   ? '添加 ClawBot 连接'
                   : '扫码连接微信',
           )}
-        </button>
+        </Button>
       </section>
-      {showPairing && (
-        <section
-          className={
-            'weixin-pairing ' +
-            (loginStatus === 'confirmed'
-              ? 'confirmed'
-              : presentation.failed || loginError
-                ? 'failed'
-                : '')
-          }
-        >
-          <div className="weixin-qr-stage">
-            {qrImage ? (
-              <img src={qrImage} alt={t('微信 Claw 连接二维码')} />
-            ) : loginStatus === 'confirmed' ? (
-              <CircleCheckBig size={31} />
-            ) : (
-              <TriangleAlert size={28} />
-            )}
+      {pairingOpen && (
+        <Dialog size="sm" title={t('扫码连接微信')} closeLabel={t('关闭')} onDismiss={closePairing}>
+          <div
+            className={
+              'weixin-pairing ' +
+              (loginStatus === 'confirmed'
+                ? 'confirmed'
+                : presentation.failed || loginError
+                  ? 'failed'
+                  : '')
+            }
+          >
+            <div className="weixin-qr-stage">
+              {qrImage ? (
+                <img src={qrImage} alt={t('微信 Claw 连接二维码')} />
+              ) : loginStatus === 'confirmed' ? (
+                <CircleCheckBig size={31} />
+              ) : (
+                <TriangleAlert size={28} />
+              )}
+            </div>
+            <div className="weixin-pairing-copy">
+              <span>{t('连接状态')}</span>
+              <h3>{presentation.title}</h3>
+              <p>{loginError || presentation.detail}</p>
+              {loginStatus === 'need_verifycode' && (
+                <div className="weixin-verify">
+                  <Input
+                    autoFocus
+                    value={verifyCode}
+                    onChange={(event) => setVerifyCode(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !guardComposition(event.nativeEvent))
+                        void submitVerifyCode()
+                    }}
+                    placeholder={t('手机上显示的数字')}
+                  />
+                  <Button variant="primary" size="sm" onClick={() => void submitVerifyCode()}>
+                    {t('继续连接')}
+                  </Button>
+                </div>
+              )}
+              {loginStatus !== 'confirmed' && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!value.enabled || starting || saving}
+                  onClick={() => void startLogin()}
+                >
+                  <RefreshCw size={13} />
+                  {t(qrImage ? '刷新二维码' : '重新生成二维码')}
+                </Button>
+              )}
+            </div>
           </div>
-          <div className="weixin-pairing-copy">
-            <span>{t('连接状态')}</span>
-            <h3>{presentation.title}</h3>
-            <p>{loginError || presentation.detail}</p>
-            {loginStatus === 'need_verifycode' && (
-              <div className="weixin-verify">
-                <input
-                  autoFocus
-                  value={verifyCode}
-                  onChange={(event) => setVerifyCode(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') void submitVerifyCode()
-                  }}
-                  placeholder={t('手机上显示的数字')}
-                />
-                <button className="primary mini" onClick={() => void submitVerifyCode()}>
-                  {t('继续连接')}
-                </button>
-              </div>
-            )}
-            {loginStatus !== 'confirmed' && (
-              <button
-                className="ghost mini"
-                disabled={!value.enabled || starting || saving}
-                onClick={() => void startLogin()}
-              >
-                <RefreshCw size={13} />
-                {t(qrImage ? '刷新二维码' : '重新生成二维码')}
-              </button>
-            )}
-          </div>
-        </section>
+        </Dialog>
       )}
       {managementError && (
-        <div className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           {managementError}
-        </div>
+        </NoticeBanner>
       )}
       <section className="weixin-limits">
-        <label>
-          <span>{t('下载上限（MB）')}</span>
-          <input
-            className="admin-input"
-            type="number"
-            min="1"
-            max="10000"
-            step="1"
-            aria-label={t('下载上限（MB）')}
-            value={value.max_download_mb ?? 200}
-            onChange={(event) => change('max_download_mb', Number(event.target.value))}
-          />
-          <small>
-            {t(
-              '入站图片、文件和视频单个附件的下载上限；超过时跳过下载并在消息中标注大小与上限，范围 1–10000。',
-            )}
-          </small>
-        </label>
-        <label>
-          <span>{t('上传上限（MB）')}</span>
-          <input
-            className="admin-input"
-            type="number"
-            min="1"
-            max="10000"
-            step="1"
-            aria-label={t('上传上限（MB）')}
-            value={value.max_upload_mb ?? 200}
-            onChange={(event) => change('max_upload_mb', Number(event.target.value))}
-          />
-          <small>
-            {t('出站图片、视频和普通文件单个附件的上传上限；超过时拒绝发送，范围 1–10000。')}
-          </small>
-        </label>
-        <label>
-          <span>{t('上传超时（秒）')}</span>
-          <input
-            className="admin-input"
-            type="number"
-            min="1"
-            max="3600"
-            step="1"
-            aria-label={t('上传超时（秒）')}
-            value={value.upload_timeout_seconds ?? 300}
-            onChange={(event) => change('upload_timeout_seconds', Number(event.target.value))}
-          />
-          <small>
-            {t('单个附件每次 CDN 上传的等待上限；传输失败最多重试 3 次，范围 1–3600。')}
-          </small>
-        </label>
+        <Field
+          label={t('下载上限（MB）')}
+          hint={t(
+            '入站图片、文件和视频单个附件的下载上限；超过时跳过下载并在消息中标注大小与上限，范围 1–10000。',
+          )}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              type="number"
+              min={1}
+              max={10000}
+              step={1}
+              aria-label={t('下载上限（MB）')}
+              value={value.max_download_mb ?? 200}
+              onChange={(event) => change('max_download_mb', Number(event.target.value))}
+            />
+          )}
+        </Field>
+        <Field
+          label={t('上传上限（MB）')}
+          hint={t('出站图片、视频和普通文件单个附件的上传上限；超过时拒绝发送，范围 1–10000。')}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              type="number"
+              min={1}
+              max={10000}
+              step={1}
+              aria-label={t('上传上限（MB）')}
+              value={value.max_upload_mb ?? 200}
+              onChange={(event) => change('max_upload_mb', Number(event.target.value))}
+            />
+          )}
+        </Field>
+        <Field
+          label={t('上传超时（秒）')}
+          hint={t('单个附件每次 CDN 上传的等待上限；传输失败最多重试 3 次，范围 1–3600。')}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              type="number"
+              min={1}
+              max={3600}
+              step={1}
+              aria-label={t('上传超时（秒）')}
+              value={value.upload_timeout_seconds ?? 300}
+              onChange={(event) => change('upload_timeout_seconds', Number(event.target.value))}
+            />
+          )}
+        </Field>
       </section>
       <div className="weixin-account-list">
         {connections.length ? (
@@ -389,7 +434,7 @@ export function WeixinSettingsPanel({
                 <UserRound size={18} />
               </div>
               <div className="weixin-account-copy">
-                <input
+                <Input
                   aria-label={t('连接名称')}
                   defaultValue={connection.display_name || ''}
                   onBlur={(event) => {
@@ -407,32 +452,33 @@ export function WeixinSettingsPanel({
                     : t('微信账号标识未返回')}
                 </small>
               </div>
-              <label className="switch">
-                <input
-                  type="checkbox"
-                  checked={connection.enabled !== false}
-                  onChange={(event) =>
-                    void updateConnection(connection.bot_instance_id, {
-                      enabled: event.target.checked,
-                    })
-                  }
-                />
-                <i />
-                <span>{t(connection.enabled !== false ? '在线' : '停用')}</span>
-              </label>
-              <button
+              <Switch
+                checked={connection.enabled !== false}
+                onChange={(event) =>
+                  void updateConnection(connection.bot_instance_id, {
+                    enabled: event.target.checked,
+                  })
+                }
+              >
+                {t(connection.enabled !== false ? '在线' : '停用')}
+              </Switch>
+              <IconButton
+                size="sm"
+                variant="ghost"
                 className="danger-icon"
+                aria-label={t('移除连接')}
                 onClick={() => void removeConnection(connection)}
                 title={t('移除连接')}
               >
                 <Trash2 size={15} />
-              </button>
+              </IconButton>
             </article>
           ))
         ) : (
-          <div className="provider-empty">
-            {t('还没有 ClawBot 连接。点击“扫码连接微信”添加第一个连接。')}
-          </div>
+          <EmptyState
+            className="provider-empty"
+            message={t('还没有 ClawBot 连接。点击“扫码连接微信”添加第一个连接。')}
+          />
         )}
       </div>
     </div>

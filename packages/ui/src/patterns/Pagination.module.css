@@ -1,0 +1,24 @@
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.summary {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  color: var(--cw-alias-muted);
+  font-size: var(--cw-text-sm);
+}
+
+.pages {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.mirror {
+  transform: scaleX(-1);
+}

@@ -1,0 +1,80 @@
+.reachability {
+  display: inline-flex;
+  align-items: center;
+}
+
+.summary {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: color-mix(in srgb, var(--cw-alias-text) 3%, transparent);
+  margin-block-end: 16px;
+}
+
+.summaryRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.endpoint {
+  color: var(--cw-alias-muted);
+  font-family: var(--cw-font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.form {
+  display: grid;
+  gap: 16px;
+  min-inline-size: 0;
+}
+
+.group {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.inputRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.inputFlex {
+  flex: 1 1 200px;
+  min-inline-size: 0;
+}
+
+.candidates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.candidateLabel {
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.portInput {
+  max-inline-size: 140px;
+}

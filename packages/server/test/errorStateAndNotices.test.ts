@@ -141,8 +141,7 @@ describe('Runtime error_state API exposure and outbound error notices', () => {
         retryBackoffMs: 0,
       })
       cleanups.push(async () => {
-        await booted.runtime.stopLoop()
-        booted.runtime.close()
+        await booted.close()
       })
 
       const sent: OutboundChannelMessage[] = []
@@ -194,6 +193,63 @@ describe('Runtime error_state API exposure and outbound error notices', () => {
         conversation_id: 'chat-1',
         content: tr('loop.user_error_quota'),
       })
+    } finally {
+      if (prevMock === undefined) delete process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+      else process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = prevMock
+    }
+  })
+
+  it('routes IM peer error notices off the channel bus so the traffic audit stays clean', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'coworker-peer-notice-'))
+    dirs.push(tmp)
+
+    const prevMock = process.env['COWORKER_ENABLE_MOCK_PROVIDER']
+    process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = '1'
+    try {
+      const cfg = loadConfig({
+        COWORKER_DATA_DIR: tmp,
+        COWORKER_PROFILE: 'desktop',
+        COWORKER_ENABLE_MOCK_PROVIDER: '1',
+      })
+      const booted = await createRuntimeFromConfig(cfg, {
+        onRestartRequested: () => {},
+        retryBackoffMs: 0,
+      })
+      cleanups.push(async () => {
+        await booted.close()
+      })
+
+      booted.runtime.brain.upsertProvider(
+        new MockLLMProvider('mock', 'mock-model', () => {
+          throw new LLMRequestError('HTTP 402 insufficient_quota', {
+            category: 'quota',
+            statusCode: 402,
+            provider: 'mock',
+            model: 'mock-model',
+          })
+        }),
+      )
+      booted.runtime.brain.switchModel('mock', 'mock-model')
+
+      // An IM peer awaiting a reply must never receive its error notice through
+      // the channel bus: the stream fallback cannot deliver it, so every cycle
+      // error would record a bogus `failed` traffic entry for the peer address.
+      booted.runtime.enqueue({
+        sender_id: 'peer:im_testnode:default',
+        content: 'hello coworker',
+        conversation_id: null,
+        source: 'im',
+      })
+      booted.runtime.startLoop()
+
+      expect(await waitUntil(() => booted.runtime.state.error_state !== null)).toBe(true)
+      // Let the pending-participant notice fan-out settle before inspecting traffic.
+      await new Promise((r) => setTimeout(r, 500))
+
+      const misrouted = booted.trafficStore
+        .recent(100)
+        .filter((entry) => entry.participant_id.startsWith('peer:'))
+      expect(misrouted).toEqual([])
     } finally {
       if (prevMock === undefined) delete process.env['COWORKER_ENABLE_MOCK_PROVIDER']
       else process.env['COWORKER_ENABLE_MOCK_PROVIDER'] = prevMock

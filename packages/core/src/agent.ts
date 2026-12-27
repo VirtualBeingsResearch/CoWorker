@@ -46,6 +46,12 @@ import { FileWatchTriggerSource } from './triggers/fileWatchSource.js'
 import type { TriggerDeliveryPayload, TriggerRuntimeConfig } from './triggers/types.js'
 import type { CodeJobRunner } from './tools/codeTools.js'
 import type { UsageStatsStore } from './runtime/usageStats.js'
+import type {
+  SleepExitOutcome,
+  SleepState,
+  SleepTransitionEvent,
+  SleepTransitionSource,
+} from './attention/types.js'
 
 const log = getLogger('core.agent')
 /** The memory-tree work this module starts on behalf of `memory/short_term.py`. */
@@ -75,6 +81,9 @@ const INTERNAL_EVENT_SOURCES = new Set([
   'system',
   'alarm',
   'tick',
+  'attention_digest',
+  'attention_feedback',
+  'attention_tray',
   'task_reminder',
   'progress_reminder',
   'progress_expired',
@@ -99,6 +108,7 @@ function isExternalUserParticipant(participantId: string, source?: string): bool
     pid === 'system' ||
     pid === 'alarm' ||
     pid === 'main' ||
+    pid.startsWith('attention:') ||
     pid.startsWith('bubble:') ||
     pid.startsWith('sprite:')
   ) {
@@ -143,6 +153,7 @@ interface PendingReplyParticipant {
 export interface AgentState {
   is_running: boolean
   is_sleeping: boolean
+  sleep_state?: SleepState | null
   paused: boolean
   passive_mode: boolean
   tick: boolean
@@ -334,6 +345,9 @@ export class AgentRuntime {
   private onUserErrorNoticeCallback: ((notice: UserErrorNotice) => Promise<void> | void) | null =
     null
   private readonly pendingReplyParticipants = new Map<string, PendingReplyParticipant>()
+  private readonly closeHooks: Array<() => void> = []
+  private readonly sleepStateListeners = new Set<(event: SleepTransitionEvent) => void>()
+  private readonly beforeCycleListeners = new Set<() => void>()
   private _isThinking = false
   private _activeToolCallId: string | null = null
   private onActivityInterruptedCallback:
@@ -557,6 +571,7 @@ export class AgentRuntime {
     this.state = {
       is_running: true,
       is_sleeping: false,
+      sleep_state: null,
       paused: options.paused ?? false,
       passive_mode: options.passiveMode ?? false,
       tick: options.tick ?? true,
@@ -1360,6 +1375,60 @@ export class AgentRuntime {
     )
   }
 
+  private runBeforeCycleHooks(): void {
+    for (const listener of [...this.beforeCycleListeners]) {
+      try {
+        listener()
+      } catch (err) {
+        log.warn('Before-cycle hook failed:', err)
+      }
+    }
+  }
+
+  onBeforeCycle(listener: () => void): () => void {
+    this.beforeCycleListeners.add(listener)
+    return () => {
+      this.beforeCycleListeners.delete(listener)
+    }
+  }
+
+  onSleepStateChange(listener: (event: SleepTransitionEvent) => void): () => void {
+    this.sleepStateListeners.add(listener)
+    return () => {
+      this.sleepStateListeners.delete(listener)
+    }
+  }
+
+  notifySleepEnter(state: SleepState, source: SleepTransitionSource): void {
+    this.state.is_sleeping = true
+    this.state.sleep_state = state
+    const event: SleepTransitionEvent = { kind: 'enter', state, source }
+    for (const listener of [...this.sleepStateListeners]) {
+      try {
+        listener(event)
+      } catch (err) {
+        log.warn('Sleep enter listener failed:', err)
+      }
+    }
+  }
+
+  notifySleepExit(
+    previousState: SleepState,
+    outcome: SleepExitOutcome,
+    source: SleepTransitionSource,
+  ): void {
+    this.state.is_sleeping = false
+    this.state.sleep_state = null
+    const event: SleepTransitionEvent = { kind: 'exit', previousState, outcome, source }
+    for (const listener of [...this.sleepStateListeners]) {
+      try {
+        listener(event)
+      } catch (err) {
+        log.warn('Sleep exit listener failed:', err)
+      }
+    }
+  }
+
   private async executeSingleCycle(
     signal: AbortSignal | undefined,
     continuousMode: boolean,
@@ -1380,6 +1449,22 @@ export class AgentRuntime {
         })),
       )
     }
+    const beforeHookLen = this.shortTerm.all().length
+    this.runBeforeCycleHooks()
+    const injectedTrayMessages = this.shortTerm
+      .all()
+      .slice(beforeHookLen)
+      .filter((msg) => msg.source === 'attention_tray')
+    const fullTrayInjectedThisCycle = injectedTrayMessages.length > 0
+    for (const msg of injectedTrayMessages) {
+      if (typeof msg.content === 'string') {
+        this.interactionLog?.logMessageIn({
+          participant_id: 'attention:tray',
+          content: msg.content,
+          source: 'attention_tray',
+        })
+      }
+    }
 
     const pending = this.inboxWatcher.getPending()
     const batch = pending.slice(0, this.inboxBatchMax)
@@ -1388,7 +1473,10 @@ export class AgentRuntime {
     }
 
     if (batch.length > 0) {
-      for (const evt of batch) {
+      const effectiveBatch = fullTrayInjectedThisCycle
+        ? batch.filter((evt) => evt.source !== 'attention_tray')
+        : batch
+      for (const evt of effectiveBatch) {
         if (isExternalUserParticipant(evt.participant_id, evt.source)) {
           this.trackPendingReplyParticipant(
             evt.participant_id,
@@ -1404,40 +1492,55 @@ export class AgentRuntime {
           conversation_id: evt.conversation_id,
         })
       }
-      this.injectPersonaCards(batch)
-      const content = buildContentBlocks(batch)
-      const sources = [...new Set(batch.map((e) => e.source))].sort().join(' + ')
-      this.shortTerm.append({
-        role: 'user',
-        content,
-        source: sources,
-      })
-      if (this.bubbles) {
-        // Conversations an active bubble has taken over do not count.
-        const concurrencyHint = this.concurrencyHints.observe(batch, this.bubbles.store)
-        if (concurrencyHint) {
-          this.shortTerm.append({
-            role: 'user',
-            content: tr('loop.concurrency_hint', { count: concurrencyHint.count }),
-            source: 'concurrency_hint',
-          })
-          log.info(`Injected concurrency hint for ${concurrencyHint.count} active conversation(s)`)
+      const trayEvents = effectiveBatch.filter((evt) => evt.source === 'attention_tray')
+      const nonTrayEvents = effectiveBatch.filter((evt) => evt.source !== 'attention_tray')
+      if (nonTrayEvents.length > 0) {
+        this.injectPersonaCards(nonTrayEvents)
+        const content = buildContentBlocks(nonTrayEvents)
+        const sources = [...new Set(nonTrayEvents.map((e) => e.source))].sort().join(' + ')
+        this.shortTerm.append({
+          role: 'user',
+          content,
+          source: sources,
+        })
+        if (this.bubbles) {
+          // Conversations an active bubble has taken over do not count.
+          const concurrencyHint = this.concurrencyHints.observe(nonTrayEvents, this.bubbles.store)
+          if (concurrencyHint) {
+            this.shortTerm.append({
+              role: 'user',
+              content: tr('loop.concurrency_hint', { count: concurrencyHint.count }),
+              source: 'concurrency_hint',
+            })
+            log.info(
+              `Injected concurrency hint for ${concurrencyHint.count} active conversation(s)`,
+            )
+          }
         }
       }
-      if (batch.length > 1) {
-        const participants = new Set(batch.map((e) => e.participant_id))
+      for (const trayEvent of trayEvents) {
+        this.shortTerm.append({
+          role: 'user',
+          content: trayEvent.content,
+          source: 'attention_tray',
+        })
+      }
+      if (effectiveBatch.length > 1) {
+        const participants = new Set(effectiveBatch.map((e) => e.participant_id))
         log.debug(
-          `Processing ${batch.length} batched messages from ${participants.size} participant(s)`,
+          `Processing ${effectiveBatch.length} batched messages from ${participants.size} participant(s)`,
           { participants: [...participants] },
         )
-      } else {
-        log.debug(`Processing message from ${batch[0]!.participant_id}`)
+      } else if (effectiveBatch.length === 1) {
+        log.debug(`Processing message from ${effectiveBatch[0]!.participant_id}`)
       }
-      const combinedText = batch
-        .map((e) => e.content)
-        .filter(Boolean)
-        .join(' ')
-      await this.autoRecall(combinedText, signal)
+      if (nonTrayEvents.length > 0) {
+        const combinedText = nonTrayEvents
+          .map((e) => e.content)
+          .filter(Boolean)
+          .join(' ')
+        await this.autoRecall(combinedText, signal)
+      }
     }
 
     // Put a due reminder in front of the model request, as `loop.py` does. It
@@ -2149,7 +2252,8 @@ export class AgentRuntime {
   }
 
   private async pauseRest(signal: AbortSignal): Promise<void> {
-    this.state.is_sleeping = true
+    this.notifySleepEnter('idle', 'pause')
+    let outcome: SleepExitOutcome = 'aborted'
     try {
       log.info('Agent paused by admin; waiting for resume')
       await new Promise<void>((resolve) => {
@@ -2165,24 +2269,28 @@ export class AgentRuntime {
         this.resumeResolvers.add(finish)
         signal.addEventListener('abort', finish, { once: true })
       })
+      outcome = signal.aborted ? 'aborted' : 'resumed'
     } finally {
-      this.state.is_sleeping = false
+      this.notifySleepExit('idle', outcome, 'pause')
     }
   }
 
   private async rest(signal: AbortSignal): Promise<void> {
-    this.state.is_sleeping = true
+    this.notifySleepEnter('idle', 'rest')
+    let outcome: SleepExitOutcome = 'aborted'
     try {
       if (this.state.passive_mode) {
         // Passive mode only wakes for a real external event. Notices queued
         // without a wake signal (context budget, start-up) wait for it.
         log.debug('Agent entering passive rest; waiting for an external event')
         await this.inboxWatcher.waitForSignal(signal)
+        outcome = signal.aborted ? 'aborted' : 'woken'
         log.debug('Agent woke from passive rest after an external event')
       } else {
         const timeout = this.state.idle_sleep_seconds
         log.debug(`Agent entering rest for ${timeout}s`)
         const woken = await this.inboxWatcher.waitForMessage(timeout * 1000, signal)
+        outcome = signal.aborted ? 'aborted' : woken ? 'woken' : 'timeout'
         log.debug(
           woken
             ? 'Agent woke from rest after an external event'
@@ -2190,8 +2298,17 @@ export class AgentRuntime {
         )
       }
     } finally {
-      this.state.is_sleeping = false
+      this.notifySleepExit('idle', outcome, 'rest')
     }
+  }
+
+  /**
+   * Registers a synchronous cleanup that belongs to this runtime's lifetime
+   * (for example the SQLite mailbox and attention scheduler composed by the
+   * server). Hooks run once when `close` is called, after short-term memory.
+   */
+  addCloseHook(hook: () => void): void {
+    this.closeHooks.push(hook)
   }
 
   close(): void {
@@ -2211,6 +2328,14 @@ export class AgentRuntime {
     this.bubbles?.cancelAll()
     this.syncModelState()
     this.shortTerm.close()
+    const hooks = this.closeHooks.splice(0)
+    for (const hook of hooks) {
+      try {
+        hook()
+      } catch (err) {
+        log.warn('Runtime close hook failed:', err)
+      }
+    }
   }
 }
 

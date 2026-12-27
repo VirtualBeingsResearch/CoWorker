@@ -1,0 +1,16 @@
+/* Auditor selector shared by the rooms drawer, the 注意力 view and the audit modal. */
+
+:where(.attention-rooms-page, .im-audit-drawer) .im-actor-select {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 300px);
+  margin: 0;
+  color: var(--cw-alias-muted);
+  font-size: 12px;
+}
+
+:where(.attention-rooms-page, .im-audit-drawer) .im-actor-select [data-cw-select-trigger] {
+  min-height: 36px;
+  border-radius: var(--cw-radius-sm);
+  font-size: 13px;
+}

@@ -1,0 +1,77 @@
+:where(.shell) .usage-panel {
+  min-inline-size: 0;
+  flex: none;
+  padding: 18px 20px 18px 12px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  background: var(--status-canvas);
+}
+:where(.shell) .usage-bar {
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+}
+:where(.shell) .usage-metric {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+  padding-inline: 20px;
+}
+/* 主线模型的名字最长，给它更宽的列，避免过早省略。 */
+:where(.shell) .usage-metric-model { flex: 1.6 1 0; }
+:where(.shell) .usage-label { color: var(--cw-alias-muted); font-size: 12px; line-height: 18px; }
+:where(.shell) .usage-value {
+  overflow: hidden;
+  color: var(--cw-alias-text);
+  font-size: 16px;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(.shell) .usage-note {
+  overflow: hidden;
+  color: color-mix(in oklch, var(--cw-alias-muted) 76%, var(--cw-alias-panel));
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:where(.shell) .usage-divider {
+  flex: none;
+  inline-size: 1px;
+  block-size: 44px;
+  background: var(--cw-alias-border);
+}
+.status-analysis-link {
+  flex: none;
+  align-self: center;
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  color: var(--status-accent);
+  font-size: 12px;
+  line-height: 18px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+:where(.shell) .status-usage-unavailable {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--cw-alias-muted);
+}
+.status-usage-unavailable a,
+.status-analysis-link { color: var(--status-accent); }
+@media (hover: hover) {
+  .status-analysis-link:hover,
+  .status-usage-unavailable a:hover { text-decoration: underline; }
+}
+@media (max-width: 740px) {
+  :where(.shell) .usage-panel { padding: 14px 16px; }
+  :where(.shell) .usage-bar { flex-wrap: wrap; row-gap: 12px; }
+  :where(.shell) .usage-metric { flex: 1 1 45%; padding-inline: 10px; }
+  :where(.shell) .usage-divider { display: none; }
+  :where(.shell) .status-analysis-link { flex: 1 1 100%; justify-self: end; text-align: end; }
+}

@@ -1,0 +1,21 @@
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-field);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.confirm p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.danger {
+  color: var(--cw-alias-danger);
+}

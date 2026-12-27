@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { readAdminStyles } from './helpers/readAdminStyles.mjs'
 
 import {
   appendSelectTypeahead,
@@ -14,34 +15,64 @@ import {
   SELECT_MENU_GAP,
   SELECT_MENU_MARGIN,
   SELECT_TYPEAHEAD_RESET_MS,
-} from '../src/admin/selectMenu.ts'
+} from '../../../packages/ui/src/primitives/selectMenu.ts'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
-const selectComponent = await read('../src/admin/Select.tsx')
-const editableComboboxComponent = await read('../src/admin/EditableCombobox.tsx')
-const adminCss = await read('../src/admin/admin.css')
-const adminRoot = fileURLToPath(new URL('../src/admin', import.meta.url))
+const selectComponent = await read('../../../packages/ui/src/primitives/Select.tsx')
+const selectCss = await read('../../../packages/ui/src/primitives/Select.module.css')
+const menuSurface = await read('../../../packages/ui/src/primitives/MenuSurface.tsx')
+const menuCss = await read('../../../packages/ui/src/primitives/MenuSurface.module.css')
+const editableComboboxComponent = await read(
+  '../../../packages/ui/src/primitives/EditableCombobox.tsx',
+)
+const editableComboboxCss = await read(
+  '../../../packages/ui/src/primitives/EditableCombobox.module.css',
+)
+const anchoredPopup = await read('../../../packages/ui/src/hooks/anchoredPopup.ts')
+const activeOptionScroll = await read('../../../packages/ui/src/hooks/activeOptionScroll.ts')
+const adminCss = await readAdminStyles()
+const webRoot = fileURLToPath(new URL('../src', import.meta.url))
 
-async function adminSources(dir) {
+async function webSources(dir) {
   const entries = await readdir(dir, { withFileTypes: true })
   const files = []
   for (const entry of entries) {
     const path = `${dir}/${entry.name}`
-    if (entry.isDirectory()) files.push(...(await adminSources(path)))
-    else if (/\.tsx$/.test(entry.name)) files.push({ path, source: await readFile(path, 'utf8') })
+    if (entry.isDirectory()) files.push(...(await webSources(path)))
+    else if (/\.[jt]sx?$/.test(entry.name))
+      files.push({ path, source: await readFile(path, 'utf8') })
   }
   return files
 }
 
-test('the admin console renders choices with the themed select only', async () => {
-  for (const { path, source } of await adminSources(adminRoot)) {
-    assert.doesNotMatch(source, /<select[\s>]/, `${path} still renders a native select`)
-    assert.doesNotMatch(source, /<opt(ion|group)[\s>]/, `${path} still renders native options`)
+const sources = await webSources(webRoot)
+
+test('the Web application renders choices with the shared Select', () => {
+  let consumers = 0
+  for (const { path, source } of sources) {
+    assert.doesNotMatch(
+      source,
+      /<(?:select|option|optgroup)\b/,
+      `${path} still renders native select markup`,
+    )
+    assert.doesNotMatch(
+      source,
+      /\bfrom\s*['"](?:\.{1,2}\/)+(?:admin\/)?(?:Select(?:\.tsx)?|selectMenu(?:\.ts)?)['"]/,
+      `${path} still imports a local Select implementation`,
+    )
+    if (!/<Select\b/.test(source)) continue
+    consumers++
+    assert.match(
+      source,
+      /import\s*\{[^}]*\bSelect\b[^}]*\}\s*from\s*['"]@coworker\/ui\/primitives['"]/,
+      `${path} must import Select from the shared package`,
+    )
   }
+  assert.ok(consumers > 0, 'Web must exercise the shared Select')
 })
 
-test('every themed select is given its choices as data', async () => {
-  for (const { path, source } of await adminSources(adminRoot)) {
+test('every shared Select is given its choices as data', () => {
+  for (const { path, source } of sources) {
     const rendered = [...source.matchAll(/<Select\s/g)].length
     const withOptions = [...source.matchAll(/<Select\b(?:(?!\/>)[\s\S])*?\boptions=\{/g)].length
     assert.equal(withOptions, rendered, `${path} renders a <Select> without options`)
@@ -49,140 +80,109 @@ test('every themed select is given its choices as data', async () => {
 })
 
 test('selects outside a label carry an accessible name', async () => {
-  const adminApp = await read('../src/admin/AdminApp.tsx')
-  for (const label of [
-    '方向',
-    '状态',
-    '把重复人物并入当前人物',
-    '筛选事件类型',
-    '筛选审计结果',
-    '切换管理页面',
-  ]) {
-    assert.ok(
-      adminApp.includes(`<Select aria-label={t('${label}')}`) ||
-        adminApp.includes(`aria-label={t('${label}')}`),
-      `missing aria-label: ${label}`,
-    )
+  const sections = {
+    'AdminAuditPage.tsx': ['方向', '状态', '筛选审计结果'],
+    'AdminPeoplePage.tsx': ['把重复人物并入当前人物'],
+    'AdminRuntimePage.tsx': ['筛选事件类型'],
+  }
+  for (const [file, labels] of Object.entries(sections)) {
+    const source = await read(`../src/admin/${file}`)
+    for (const label of labels) {
+      assert.match(
+        source,
+        new RegExp(`<Select\\b[^>]*aria-label=\\{t\\('${label}'\\)\\}`),
+        `${file} is missing aria-label: ${label}`,
+      )
+    }
   }
 })
 
-test('the themed select follows the select-only combobox pattern', () => {
+test('the shared selector follows the select-only combobox pattern', () => {
   assert.match(selectComponent, /role="combobox"/)
   assert.match(selectComponent, /aria-haspopup="listbox"/)
-  assert.match(selectComponent, /aria-expanded=\{open\}/)
-  assert.match(selectComponent, /aria-controls=\{open \? listboxId : undefined\}/)
-  assert.match(selectComponent, /aria-activedescendant=\{\s*open && activeIndex >= 0/)
+  assert.match(selectComponent, /aria-expanded=\{/)
+  assert.match(selectComponent, /aria-controls=\{/)
+  assert.match(selectComponent, /aria-activedescendant=\{/)
   assert.match(selectComponent, /role="listbox"/)
   assert.match(selectComponent, /role="group"/)
   assert.match(selectComponent, /role="option"/)
-  assert.match(selectComponent, /aria-selected=\{index === selectedIndex\}/)
+  assert.match(selectComponent, /aria-selected=\{/)
 })
 
-test('the control renders nothing but its own markup', () => {
-  // Inside JSX children a `//` line is text, not a comment: it would show up next to every select
-  // and leak into the accessible name of the <label> that wraps it.
-  const markup = selectComponent.slice(selectComponent.indexOf('return <>'))
-  assert.doesNotMatch(markup, /^\s*\/\//m)
+test('the shared popup escapes clipped layouts and reserves space for choice labels', () => {
+  assert.match(selectComponent, /usePortalContainer\(/)
+  assert.match(selectComponent, /<MenuSurface\s+container=\{target\}/)
+  assert.match(menuSurface, /createPortal\(/)
+  assert.match(selectComponent, /useAnchoredPopup\(/)
+  assert.match(anchoredPopup, /addEventListener\('scroll', \w+, true\)/)
+  assert.match(anchoredPopup, /resolveSelectMenuPlacement\(/)
+  assert.match(menuCss, /\.surface\[data-cw-menu-surface='floating'\]\s*\{[^}]*position: fixed;/)
+  assert.match(selectCss, /\.sizer\s*\{[^}]*visibility: hidden;/)
+  assert.match(selectComponent, /className=\{css\.sizer\} aria-hidden="true"/)
+  assert.match(selectComponent, /className=\{[^}]*css\.root[^}]*className[^}]*\}\s+data-cw-select/)
 })
 
-test('the menu escapes clipped containers and stays above dialogs', () => {
-  assert.match(selectComponent, /createPortal\(/)
-  assert.match(selectComponent, /document\.body/)
-  assert.match(selectComponent, /addEventListener\('scroll', place, true\)/)
-  assert.match(selectComponent, /resolveSelectMenuPlacement\(/)
-  assert.match(adminCss, /\.select-listbox \{ position: fixed; z-index: 200;/)
-})
-
-test('the editable combobox popup also portals out of clipped containers', () => {
-  assert.match(editableComboboxComponent, /createPortal\(/)
-  assert.match(editableComboboxComponent, /document\.body/)
-  assert.match(editableComboboxComponent, /menuRef\.current\?\.contains\(target\)/)
-  assert.match(editableComboboxComponent, /addEventListener\('scroll', onScroll, true\)/)
-  assert.match(editableComboboxComponent, /resolveSelectMenuPlacement\(/)
-  assert.match(editableComboboxComponent, /resolveSelectMenuLeft\(/)
-  assert.match(adminCss, /\.editable-combobox-listbox \{ position: fixed; z-index: 200;/)
-})
-
-test('the menu shares the combobox popup surface and highlight', () => {
-  assert.match(
-    adminCss,
-    /\.editable-combobox-listbox,\s*\.select-listbox \{[^}]*border-radius: 11px;[^}]*box-shadow: 0 18px 42px/,
-  )
-  assert.match(
-    adminCss,
-    /\.editable-combobox-listbox li\.active,\s*\.select-option\.active \{[^}]*var\(--admin-vital\) 10%, white/,
-  )
-  assert.match(
-    adminCss,
-    /\.editable-combobox-listbox li\.selected,\s*\.select-option\.selected \{ font-weight: 750; \}/,
-  )
-  // Long participant addresses wrap instead of being clipped at the popup edge.
-  assert.match(adminCss, /\.editable-combobox-listbox b \{[^}]*overflow-wrap: anywhere;/)
-})
-
-test('the closed control keeps the field look and reserves the widest option', () => {
-  assert.match(adminCss, /\.tiny-input,\s*\.select-input \{/)
-  // Scoped above ".field input"-style rules so the chevron keeps its gutter in every context.
-  assert.match(
-    adminCss,
-    /\.select > \.select-input \{ width: 0; min-width: 100%; padding-right: 38px; \}/,
-  )
-  assert.match(
-    adminCss,
-    /\.select\.open > \.select-input,\s*\.select-input:focus-visible \{ border-color: var\(--admin-vital\)/,
-  )
-  assert.match(adminCss, /\.select-sizer \{[^}]*visibility: hidden/)
-  assert.match(selectComponent, /className="select-sizer"/)
-  // The caller's class lands on the root next to the open-state class.
-  assert.match(selectComponent, /className=\{`select\$\{open \? ' open' : ''\}/)
-  assert.match(selectComponent, /\$\{className \? ` \$\{className\}` : ''\}/)
-})
-
-test('native select styling was moved onto the themed control', async () => {
-  for (const context of [
-    'workspace-picker',
-    'audit-filters',
-    'traffic-filters',
-    'row-actions',
-    'field',
-    'inline-form',
-    'log-filters',
-  ]) {
-    assert.doesNotMatch(
-      adminCss,
-      new RegExp(`\\.${context} select\\b`),
-      `.${context} still styles a native select`,
+test('the Web uses the shared EditableCombobox and its portaled popup', () => {
+  const consumers = sources.filter(({ source }) => /<EditableCombobox\b/.test(source))
+  assert.ok(consumers.length > 0, 'Web must exercise the shared EditableCombobox')
+  for (const { path, source } of consumers) {
+    assert.match(
+      source,
+      /import\s*\{[^}]*\bEditableCombobox\b[^}]*\}\s*from\s*['"]@coworker\/ui\/primitives['"]/,
+      path,
     )
   }
-  const adminApp = await read('../src/admin/AdminApp.tsx')
-  assert.doesNotMatch(adminApp, /renderProviderTypeOptions/)
-  assert.doesNotMatch(
-    adminCss,
-    /background-image: url\("data:image\/svg\+xml,%3Csvg xmlns='http:\/\/www\.w3\.org\/2000\/svg' width='12' height='12'/,
-  )
+  assert.match(editableComboboxComponent, /usePortalContainer\(/)
+  assert.match(editableComboboxComponent, /<MenuSurface\s+container=\{target\}/)
+  assert.match(editableComboboxComponent, /useAnchoredPopup\(/)
+  assert.match(anchoredPopup, /resolveSelectMenuLeft\(/)
+  assert.doesNotMatch(adminCss, /\.editable-combobox(?:\b|-)/)
 })
 
-test('the menu is operable from the keyboard', () => {
-  for (const key of [
-    "'ArrowDown'",
-    "'ArrowUp'",
-    "'Enter'",
-    "'Escape'",
-    "'Home'",
-    "'End'",
-    "'Tab'",
-  ]) {
-    assert.match(selectComponent, new RegExp(`key === ${key}`), `missing handler for ${key}`)
+test('selection controls isolate pixel measurements in dedicated hooks', () => {
+  for (const component of [selectComponent, editableComboboxComponent]) {
+    assert.match(component, /useActiveOptionScroll\(/)
+    assert.doesNotMatch(component, /\b(?:getBoundingClientRect|scrollHeight|scrollTop)\b/)
   }
-  assert.match(selectComponent, /key === 'Enter' \|\| key === ' '/)
-  // Enter must not submit a surrounding form, and closing the menu must not close the dialog behind it.
+  assert.match(anchoredPopup, /style\.setProperty\(/)
+  assert.match(activeOptionScroll, /list\.scrollTop/)
+})
+
+test('the editable combobox retains scrolling, highlighting, and wrapping for long option labels', () => {
+  assert.match(editableComboboxCss, /\.listbox\[data-cw-menu-surface\]\s*\{[^}]*overflow-y: auto;/)
+  assert.match(editableComboboxCss, /\.option\[data-cw-active\]\s*\{[^}]*background:/)
+  assert.match(editableComboboxCss, /\.option\[aria-selected='true'\]\s*\{[^}]*font-weight:/)
+  assert.match(editableComboboxCss, /\.option b\s*\{[^}]*overflow-wrap: anywhere;/)
+})
+
+test('the admin stylesheet leaves the Select appearance to the shared component', () => {
+  assert.doesNotMatch(adminCss, /\.select(?:\b|-)/)
   assert.match(
-    selectComponent,
-    /key === 'Enter' \|\| key === ' '\) \{\s*(?:\/\/[^\n]*\n\s*)?event\.preventDefault\(\)/,
+    adminCss,
+    /\.workspace-picker \[data-cw-select\] \{ max-width: min\(180px, 52vw\); \}/,
   )
+  assert.match(adminCss, /\.row-actions > \[data-cw-select\] \{ flex: 1; \}/)
+  const selectLayoutRules = adminCss.matchAll(
+    /[^{}]*\[data-cw-select(?:-trigger)?\][^{}]*\{([^{}]*)\}/g,
+  )
+  for (const rule of selectLayoutRules) {
+    if (rule[0].includes(':not(')) continue
+    assert.doesNotMatch(
+      rule[1],
+      /\b(?:background|border(?:-radius)?|box-shadow|color)\s*:/,
+      rule[0],
+    )
+  }
+})
+
+test('the shared selector handles keyboard navigation, selection, and dismissal', () => {
+  for (const key of ['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Home', 'End', 'Tab', ' ']) {
+    assert.match(selectComponent, new RegExp(`['"]${key}['"]`), `missing handler for ${key}`)
+  }
+  assert.match(selectComponent, /if \(key === 'Enter'[^\n]*\) \{\s*event\.preventDefault\(\)/)
   assert.match(
     selectComponent,
-    /key === 'Escape' && open\) \{\s*(?:\/\/[^\n]*\n\s*)?event\.preventDefault\(\)\s*;?\s*event\.stopPropagation\(\)/,
+    /if \(key === 'Escape'[^\n]*\) \{\s*event\.preventDefault\(\)\s*event\.stopPropagation\(\)/,
   )
   assert.match(selectComponent, /appendSelectTypeahead\(/)
   assert.match(selectComponent, /findSelectTypeaheadIndex\(/)

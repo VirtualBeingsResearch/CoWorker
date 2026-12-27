@@ -1385,7 +1385,7 @@ describe('@coworker/channels', () => {
             return new Response(JSON.stringify({ msgs: [] }), { status: 200 })
           }
           if (u.includes('encrypted_query_param=eqp_pdf')) {
-            return new Response(encPdf, { status: 200 })
+            return new Response(encPdf as unknown as BodyInit, { status: 200 })
           }
           return new Response('', { status: 404 })
         }) as typeof fetch,

@@ -120,6 +120,20 @@ describe('package.json scripts', () => {
   })
 })
 
+describe('packages/dsh-plugin/package.json', () => {
+  const scripts = readManifest('packages/dsh-plugin/package.json').scripts ?? {}
+
+  it('does not shadow pnpm lifecycle install/uninstall hooks', () => {
+    expect(scripts.install).toBeUndefined()
+    expect(scripts.uninstall).toBeUndefined()
+  })
+
+  it('exposes explicit plugin:install and plugin:uninstall scripts', () => {
+    expect(scripts['plugin:install']).toMatch(/manage\.mjs\s+install$/)
+    expect(scripts['plugin:uninstall']).toMatch(/manage\.mjs\s+uninstall$/)
+  })
+})
+
 describe('root package.json contracts', () => {
   const scripts = readManifest('package.json').scripts ?? {}
 
@@ -128,9 +142,15 @@ describe('root package.json contracts', () => {
       'verify',
       'verify:ci',
       'build:clean',
+      'dsh:build',
+      'dsh:install',
+      'dsh:uninstall',
       'web:dev',
+      'web:demo',
       'web:build',
       'web:test',
+      'web:strings',
+      'test:ui',
       'server:check',
     ]
     expect(required.filter((name) => typeof scripts[name] !== 'string')).toEqual([])
@@ -140,9 +160,19 @@ describe('root package.json contracts', () => {
     expect(scripts.verify).toBe('tsx scripts/verify.ts')
     expect(scripts['verify:ci']).toBe('tsx scripts/verify.ts --ci')
     expect(scripts['build:clean']).toBe('tsx scripts/build-clean.ts')
+    expect(scripts['dsh:build']).toBe(
+      'pnpm --filter @virtualbeings/dsh-plugin-coworker-im run build',
+    )
+    expect(scripts['dsh:install']).toBe('node packages/dsh-plugin/scripts/manage.mjs install')
+    expect(scripts['dsh:uninstall']).toBe('node packages/dsh-plugin/scripts/manage.mjs uninstall')
     expect(scripts['web:dev']).toBe('pnpm --filter @coworker/web run dev')
+    expect(scripts['web:demo']).toBe('pnpm --filter @coworker/web run demo')
     expect(scripts['web:build']).toBe('pnpm --filter @coworker/web run build')
     expect(scripts['web:test']).toBe('pnpm --filter @coworker/web test')
+    expect(scripts['web:strings']).toBe(
+      'node packages/i18n/scripts/bundle-catalogs.mjs apps/web/src/i18n/hub.generated.json web.hub.',
+    )
+    expect(scripts['test:ui']).toBe('vitest run packages/ui/test --exclude "**/*.browser.test.ts"')
     expect(scripts['server:check']).toBe('pnpm --filter @coworker/server run check')
   })
 

@@ -1,0 +1,36 @@
+.messageText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer {
+  position: relative;
+}
+
+.composer[data-drop-active='true'] .dropBanner {
+  opacity: 1;
+}
+
+.dropBanner {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--cw-alias-accent);
+  border-radius: var(--cw-radius-panel);
+  background: color-mix(in srgb, var(--cw-alias-panel) 88%, var(--cw-alias-accent));
+  color: var(--cw-alias-accent);
+  font-size: var(--cw-text-sm);
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.jumpButton {
+  position: absolute;
+  inset-block-end: 12px;
+  inset-inline-end: 14px;
+  z-index: 3;
+  border-radius: 999px;
+  corner-shape: round;
+}

@@ -1,0 +1,28 @@
+:where(.strip) {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+  min-inline-size: 0;
+}
+
+:where(.grid) {
+  gap: 8px;
+  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+}
+
+/* Natural-size image flow: images render at their own aspect ratio, capped by
+   height, and wrap when a row runs out of width. */
+:where(.row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+
+.item {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

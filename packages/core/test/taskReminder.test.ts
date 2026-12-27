@@ -373,7 +373,9 @@ describe('task reminders and sleep', () => {
         if (calls === 1) {
           return {
             content: '',
-            toolCalls: [{ id: 'sleep-1', name: 'sleep', arguments: { seconds: 600 } }],
+            toolCalls: [
+              { id: 'sleep-1', name: 'sleep', arguments: { state: 'idle', seconds: 600 } },
+            ],
             stopReason: 'tool_use',
             model: 'm1',
             provider: 'mock',

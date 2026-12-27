@@ -447,12 +447,28 @@ describe('clear_short_term_memory compresses in the background (T10)', () => {
 })
 
 describe('sleep says what it is waiting for', () => {
-  it('reports an ignored sleep(0) and the start of a timed sleep', async () => {
+  it('requires a valid sleep state and reports sleep transitions in both locales', async () => {
     const { brain, shortTerm, state } = harness()
     const inbox = new InboxWatcher()
-    const sleep = createSystemTools({ brain, shortTerm, state, inbox }).find(
-      (tool) => tool.definition.name === 'sleep',
-    )!
+    const events: string[] = []
+    const sleep = createSystemTools({
+      brain,
+      shortTerm,
+      state,
+      inbox,
+      onSleepEnter: (sleepState) => events.push(`enter:${sleepState}:${state.sleep_state}`),
+      onSleepExit: (sleepState, outcome) =>
+        events.push(`exit:${sleepState}:${outcome}:${String(state.sleep_state)}`),
+    }).find((tool) => tool.definition.name === 'sleep')!
+
+    expect(sleep.definition.parameters.required).toContain('state')
+    await expect(withLocale('zh-CN', () => sleep.execute({ seconds: 10 }, {}))).rejects.toThrow(
+      'idle 或 waiting',
+    )
+    await expect(
+      withLocale('en', () => sleep.execute({ state: 'deep', seconds: 10 }, {})),
+    ).rejects.toThrow('idle or waiting')
+
     const lines: string[] = []
     configureLogging({
       consoleLevel: 'info',
@@ -462,8 +478,8 @@ describe('sleep says what it is waiting for', () => {
 
     try {
       // Outside passive mode, sleeping until the next event means nothing.
-      await sleep.execute({ seconds: 0 }, {})
-      const waiting = sleep.execute({ seconds: 30 }, {})
+      await sleep.execute({ state: 'idle', seconds: 0 }, {})
+      const waiting = sleep.execute({ state: 'waiting', seconds: 30 }, {})
       inbox.push({ participant_id: 'u1', content: 'wake up', source: 'test' })
       await waiting
     } finally {
@@ -473,7 +489,12 @@ describe('sleep says what it is waiting for', () => {
       expect.stringMatching(
         /INFO +\| \[core\.tools\.system\] sleep\(0\) ignored \(not in passive mode\)$/,
       ),
-      expect.stringMatching(/INFO +\| \[core\.tools\.system\] Entering sleep mode for 30s$/),
+      expect.stringMatching(
+        /INFO +\| \[core\.tools\.system\] Entering sleep mode \(waiting\) for 30s$/,
+      ),
     ])
+    expect(events).toEqual(['enter:waiting:waiting', 'exit:waiting:woken:null'])
+    expect(state.is_sleeping).toBe(false)
+    expect(state.sleep_state).toBeNull()
   })
 })

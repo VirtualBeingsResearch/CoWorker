@@ -1,0 +1,25 @@
+.header[data-cw-page-header] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  min-inline-size: 0;
+  gap: 8px 16px;
+}
+.headings { display: grid; gap: 4px; min-inline-size: 0; overflow-wrap: anywhere; }
+.headings > :is(h1, h2, h3) { margin: 0; font-weight: 500; }
+.description { color: var(--cw-alias-muted); font-size: var(--cw-text-sm); }
+.section[data-cw-settings-section] {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  gap: 12px;
+  padding: clamp(12px, 3%, 16px);
+  border: var(--cw-hairline-width) solid var(--cw-alias-card-border);
+  border-radius: var(--cw-radius-xl);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-card-fill);
+}
+.row[data-cw-settings-row] { display: grid; min-inline-size: 0; gap: 6px; font-size: var(--cw-text-sm); font-weight: 500; }
+.row > small { color: var(--cw-alias-muted); font-size: inherit; font-weight: 400; }

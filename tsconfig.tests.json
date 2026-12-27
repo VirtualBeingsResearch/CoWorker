@@ -6,22 +6,37 @@
     "declarationMap": false,
     "sourceMap": false,
     "noEmit": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": ["node"],
     "paths": {
       "@coworker/channels": ["./packages/channels/src/index.ts"],
       "@coworker/contracts": ["./packages/contracts/src/index.ts"],
       "@coworker/core": ["./packages/core/src/index.ts"],
+      "@coworker/core/relay/crypto": ["./packages/core/src/relay/crypto.ts"],
+      "@coworker/core/relay/protocol": ["./packages/core/src/relay/protocol.ts"],
       "@coworker/i18n": ["./packages/i18n/src/index.ts"],
+      "@coworker/im-runtime": ["./packages/im-runtime/src/index.ts"],
+      "@coworker/im-runtime/relay/crypto": ["./packages/im-runtime/src/relay/crypto.ts"],
+      "@coworker/im-runtime/relay/protocol": ["./packages/im-runtime/src/relay/protocol.ts"],
       "@coworker/logging": ["./packages/logging/src/index.ts"],
       "@coworker/memory": ["./packages/memory/src/index.ts"],
       "@coworker/migrate": ["./packages/migrate/src/index.ts"],
-      "@coworker/server": ["./packages/server/src/index.ts"]
+      "@coworker/server": ["./packages/server/src/index.ts"],
+      "@virtualbeings/im-proto": ["./packages/im-proto/src/index.ts"],
+      "@virtualbeings/im-proto/wire": ["./packages/im-proto/src/wire/index.ts"],
+      "@virtualbeings/im-proto/node": ["./packages/im-proto/src/node/index.ts"],
+      "@virtualbeings/im-proto/storage": ["./packages/im-proto/src/storage/index.ts"],
+      "@virtualbeings/im-proto/storage-memory": ["./packages/im-proto/src/storage/memory.ts"],
+      "@virtualbeings/im-proto/storage-sqlite": ["./packages/im-proto/src/storage/sqlite.ts"]
     }
   },
   "include": [
     "packages/*/test/**/*.ts",
+    "packages/ui/src/styles.d.ts",
     "packages/conformance/vitest.config.ts",
     "scripts/**/*.ts",
     "vitest.config.ts"
-  ]
+  ],
+  "exclude": ["packages/ui/test/**/*.ts", "packages/dsh-plugin/test/*.browser.test.ts"]
 }

@@ -26,8 +26,8 @@ sprite = "Manage sprites (long-lived independent partners): list, create, promot
 execute_code = "Run code in an isolated subprocess, either synchronously or in the background."
 get_code_result = "Read the state and output of a background code job."
 kill_code_job = "Terminate a background code job."
-communicate = "Send a message to a communication target. participant_id may be an external participant or an internal address: main (the main line), sprite:<id> (a sprite), or bubble:<id> (a bubble). conversation_id names one conversation under that target. Attachment and extra support depends on the target channel."
-list_connections = "List connections and known contacts you can currently communicate with (main and peer Sprites, authorized or handed-over contacts, remembered direct Web Chat contacts, and other reachable peers)."
+communicate = "Send a message or perform a channel action. participant_id can be an IM address (peer:<node>:<actor>, room:<id>@<host>, space:<id>@<host>, invite:<id>, im:control), an external platform address, or an internal address (main, sprite:<id>, bubble:<id>, attention:control). conversation_id selects a conversation under that target. Support for attachments and extra depends on the destination channel."
+list_connections = "List connected IM nodes, rooms, Space summaries, external platform connections, known contacts (authorized, handed-over, or remembered direct Web Chat contacts), and internal partners (main and peer Sprites)."
 read_file = "Read a text file with pagination support."
 write_file = "Create, overwrite, append to, or replace text in a file."
 list_directory = "List directory contents."
@@ -45,7 +45,7 @@ switch_model = "Switch the active main model provider and model; the main line m
 get_context = "Inspect the current model context and budget usage."
 restart_self = "Save state and safely restart Coworker."
 clear_short_term_memory = "Compress all live short-term memory into the memory tree. Compression runs in the background and the tool returns immediately; the compressed context applies from the next cycle, and an in-flight pass suppresses duplicate requests."
-sleep = "Sleep for a number of seconds while remaining interruptible by messages or alarms."
+sleep = "Sleep for a number of seconds in an explicit state (required state: idle for standby when free, waiting when paused mid-task for async tools, bubbles, or replies), while remaining interruptible by eligible wakeup events."
 view_image = "Load an image directly into the vision model context."
 visual_analyze = "Analyze an image or video with the vision model; the result is delivered to the calling thread."
 search_web = "Search the internet and return summarized results. Backends are DDGS, Bocha, Zhipu, Zhipu Coding Plan, Qianfan, DeepSeek, LinkAI, AnySearch, Serply, Tavily, SearXNG, and Keenable; DDGS is used when no API key is configured. A search that takes longer than one second keeps running in the background and its result arrives later as an asynchronous message; do not repeat the same search."
@@ -305,7 +305,8 @@ details_update_mode = "details update mode: replace, append, or patch; defaults 
 skill_name = "Skill name, such as plan."
 
 [tool_schema.parameter.sleep]
-seconds = "Seconds to sleep; new messages may wake it early, and 0 may wait for the next external event when supported."
+state = "Sleep state (required): idle when finished with current work and free on standby; waiting when paused mid-task for an async tool, bubble, or reply."
+seconds = "Seconds to sleep; eligible events may wake it early, and 0 may wait for the next eligible event when supported."
 
 [tool_schema.parameter.switch_model]
 provider = "Named LLM provider instance; configuration may define multiple instances of the same provider type. With sprite_id, leave it empty to make the sprite inherit the main line again."

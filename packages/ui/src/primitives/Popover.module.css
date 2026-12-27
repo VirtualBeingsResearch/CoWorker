@@ -1,0 +1,17 @@
+.panel {
+  position: fixed;
+  z-index: 200;
+  box-sizing: border-box;
+  padding: 12px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: var(--cw-radius-lg);
+  corner-shape: var(--cw-corner-shape);
+  box-shadow: var(--cw-elevation-overlay);
+  background: var(--cw-alias-overlay);
+  color: var(--cw-alias-text);
+  font: inherit;
+  font-size: var(--cw-text-sm);
+  line-height: 1.4;
+}

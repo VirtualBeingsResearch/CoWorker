@@ -50,15 +50,17 @@ uv sync --extra chroma
 要验证进程会加载 dotenv 时，在该测试里去掉这个变量。
 
 仓库统一使用 **Node.js 24+** 与 **pnpm 10.19+**；`node:sqlite` 等内置能力要求 Node 24 及以上。
-管理界面源码位于 `apps/web/`，是 pnpm workspace 中名为 `@coworker/web` 的项目，与其他工作区包共享根目录的 `pnpm-lock.yaml`、ESLint 与 Prettier 配置。在仓库根执行 `pnpm install --frozen-lockfile` 会一并安装它的依赖；只需要安装或更新 Web 端依赖时执行 `pnpm install --frozen-lockfile --filter @coworker/web...`。`web:dev`、`web:test` 与 `web:build` 通过 `pnpm --filter @coworker/web run ...` 转发到 `apps/web/` 中的同名脚本：
+管理界面源码位于 `apps/web/`，是 pnpm workspace 中名为 `@coworker/web` 的项目，与其他工作区包共享根目录的 `pnpm-lock.yaml`、ESLint 与 Prettier 配置；共享 UI 组件位于 `packages/ui`（`@coworker/ui`，详见 [CoWorker 共享 UI](ui.md)），IM 协议与运行时位于 `packages/im-proto` 与 `packages/im-runtime`，DSH IM 插件位于 `packages/dsh-plugin`。在仓库根执行 `pnpm install --frozen-lockfile` 会一并安装全部工作区依赖；只需要安装或更新 Web 端依赖时执行 `pnpm install --frozen-lockfile --filter @coworker/web...`。`web:dev`、`web:demo`、`web:test` 与 `web:build` 通过 `pnpm --filter @coworker/web run ...` 转发到 `apps/web/` 中的同名脚本，`web:strings` 同步 `apps/web/src/i18n/hub.generated.json`：
 
 ```bash
+pnpm run test:ui
 pnpm run web:test
 pnpm run web:build
+pnpm run dsh:build
 git status --short -- packages/server/public
 ```
 
-管理界面的构建结果写入 `packages/server/public/`，随服务作为静态资源提供并提交到仓库。Web 构建是确定性的，文本产物统一使用 LF 换行（由根目录 `.gitattributes` 约束）。`pnpm run verify:ci` 会核对提交的构建产物与一次新的 `pnpm run web:build` 一致。
+管理界面的构建结果写入 `packages/server/public/`，随服务作为静态资源提供并提交到仓库。Web 构建是确定性的，文本产物统一使用 LF 换行（由根目录 `.gitattributes` 约束）。`pnpm run verify:ci` 会核对提交的构建产物与一次新的 `pnpm run web:build` 一致，并设置 `COWORKER_BROWSER_TEST_REQUIRED=1` 与 `WEB_BROWSER_TEST_REQUIRED=1`，确保 `packages/ui/test/browser`、`packages/dsh-plugin/test/*.browser.test.ts` 与 `apps/web/tests` 的浏览器用例在缺少 Chromium 时直接失败而不是跳过。
 
 Debian/Ubuntu 如果缺少浏览器系统库，使用
 `pnpm run browser:install --with-deps chromium`。
@@ -81,7 +83,7 @@ Silicon 则使用原生 `linux/arm64`，不需要强制模拟 x86。
 随后可直接运行本文中的 `pnpm ...` 和测试命令。依赖或锁文件发生变化后，
 执行 **Dev Containers: Rebuild Container** 以刷新缓存层。
 
-Dev Container 是 Linux 环境，适合 TypeScript 服务、Web 管理端与 Relay 测试。仓库不再包含
+Dev Container 是 Linux 环境，适合 TypeScript 服务、Web 管理端、DSH 插件与 Relay 测试。仓库不再包含
 Tauri/Rust 桌面客户端或 macOS 专属打包流程。
 
 ### 使用 offline 镜像开发

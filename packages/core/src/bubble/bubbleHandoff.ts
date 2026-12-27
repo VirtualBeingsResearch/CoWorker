@@ -273,11 +273,17 @@ export function createBubbleCommunicateTool(
       const opened = modeSealed
         ? (routing.allowedServiceAddresses ?? [])
         : ([] as readonly string[])
+      // When the mode opened some targets, the wall names them so the model
+      // can redirect; with nothing opened it falls back to the generic text.
+      const wallMessage = (): string =>
+        opened.length > 0
+          ? tr('subconscious.intercept_communicate_opened', { targets: opened.join(', ') })
+          : tr('subconscious.intercept_communicate')
       // A nested bubble reports to its parent while the parent is active.
       const parentAddress = bubble.parent_id ? bubbleParticipantId(bubble.parent_id) : null
       if (participantId === routing.ownerAddress || participantId === parentAddress) {
         if (modeSealed && !opened.includes(participantId)) {
-          throw new Error(tr('subconscious.intercept_communicate'))
+          throw new Error(wallMessage())
         }
         return routing.sendToOwner(message, conversationId)
       }
@@ -304,7 +310,7 @@ export function createBubbleCommunicateTool(
           // travels as provenance so the sprite knows whom it is talking to.
           return base.execute({ ...args, actor: bubbleParticipantId(bubble.id) }, context)
         }
-        if (modeSealed) throw new Error(tr('subconscious.intercept_communicate'))
+        if (modeSealed) throw new Error(wallMessage())
         throw new Error(
           tr('tool_result.communicate.internal_forbidden', {
             participant: participantId,
@@ -313,7 +319,7 @@ export function createBubbleCommunicateTool(
         )
       }
       if (!bubble.participant_id || participantId !== bubble.participant_id) {
-        if (modeSealed) throw new Error(tr('subconscious.intercept_communicate'))
+        if (modeSealed) throw new Error(wallMessage())
         throw new Error(
           tr('tool_result.communicate.bubble_external_forbidden', {
             participant: participantId,

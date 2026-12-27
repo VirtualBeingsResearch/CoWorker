@@ -1,0 +1,12 @@
+.capsule {
+  display: flex;
+  align-items: center;
+  gap: var(--cw-space-1, 4px);
+  padding: var(--cw-space-1, 4px);
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--cw-alias-bg);
+  box-shadow: 0 4px 16px var(--cw-alias-shadow);
+  min-inline-size: 0;
+}

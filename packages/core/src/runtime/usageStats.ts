@@ -6,7 +6,14 @@ import { getLogger } from '../logger.js'
 const log = getLogger('core.usageStats')
 
 const SCHEMA_VERSION = 11
-const DEFAULT_SCOPES = ['main', 'summary', 'vision', 'bubble', 'subconscious', 'long_term'] as const
+const DEFAULT_SCOPES = [
+  'main',
+  'summary',
+  'vision',
+  'bubble',
+  'subconscious',
+  'memory_extract',
+] as const
 
 const METRIC_KEYS = [
   'llm_calls',
@@ -360,6 +367,19 @@ function normPart(value: unknown, fallback: string): string {
   return text || fallback
 }
 
+/**
+ * Canonical usage scope of a raw scope key: the historical per-mode
+ * `subconscious:<mode>` keys collapse into the single `subconscious` bucket,
+ * and the retired Python-era `long_term` / `mem0` scopes fold into
+ * `memory_extract` (the TS runtime's memory extraction scope).
+ */
+export function normalizeUsageScope(raw: unknown, fallback = 'main'): string {
+  const text = normPart(raw, fallback)
+  if (text === 'subconscious' || text.startsWith('subconscious:')) return 'subconscious'
+  if (text === 'long_term' || text === 'mem0') return 'memory_extract'
+  return text
+}
+
 function splitProviderModelKey(key: string): { provider: string; model: string } {
   const slash = key.indexOf('/')
   if (slash < 0) {
@@ -630,8 +650,11 @@ function mergeRawBucket(dst: RawUsageBucket, src: unknown): void {
 function loadScopeMap(data: unknown): Record<string, RawUsageBucket> {
   const scopes = newScopeBuckets()
   if (!data || typeof data !== 'object' || Array.isArray(data)) return scopes
-  for (const [scope, bucket] of Object.entries(data as Record<string, unknown>)) {
+  for (const [rawScope, bucket] of Object.entries(data as Record<string, unknown>)) {
     if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue
+    // Legacy `subconscious:<mode>` / `long_term` / `mem0` keys fold into their
+    // canonical buckets; top-level totals are untouched, so nothing counts twice.
+    const scope = normalizeUsageScope(rawScope)
     const dst = scopes[scope] ?? (scopes[scope] = newRawBucket())
     mergeRawBucket(dst, bucket)
   }
@@ -642,7 +665,8 @@ function mergeScopeMaps(
   dst: Record<string, RawUsageBucket>,
   src: Record<string, RawUsageBucket>,
 ): void {
-  for (const [scope, bucket] of Object.entries(src)) {
+  for (const [rawScope, bucket] of Object.entries(src)) {
+    const scope = normalizeUsageScope(rawScope)
     const target = dst[scope] ?? (dst[scope] = newRawBucket())
     mergeRawBucket(target, bucket)
   }
@@ -1242,7 +1266,7 @@ export class UsageStatsStore {
    * whole scope. `null` when nothing was timed.
    */
   averageThinkingSeconds(scope: string, provider: string, model: string): number | null {
-    const bucket = this.lifetimeByScope[normPart(scope, 'main')]
+    const bucket = this.lifetimeByScope[normalizeUsageScope(scope, 'main')]
     if (!bucket) return null
     const average = (calls: number | undefined, seconds: number | undefined): number | null =>
       calls !== undefined && seconds !== undefined && calls > 0 && seconds > 0
@@ -1267,7 +1291,7 @@ export class UsageStatsStore {
     durationMs?: number
     timestamp?: string
   }): void {
-    const scope = normPart(entry.scope, 'main')
+    const scope = normalizeUsageScope(entry.scope, 'main')
     const provider = normPart(entry.provider, 'unknown')
     const model = normPart(entry.model, 'unknown')
     const inputTokens = intVal(entry.usage['input_tokens'])
@@ -1332,7 +1356,7 @@ export class UsageStatsStore {
     scope?: string
     timestamp?: string
   }): void {
-    const scope = normPart(entry.scope, 'main')
+    const scope = normalizeUsageScope(entry.scope, 'main')
     const toolName = normPart(entry.toolName, 'unknown')
     const { targets } = this.eventBuckets(entry.timestamp, scope)
 
@@ -1361,7 +1385,7 @@ export class UsageStatsStore {
     maxCyclesReached?: boolean
     timestamp?: string
   }): void {
-    const scope = normPart(entry.scope, 'bubble')
+    const scope = normalizeUsageScope(entry.scope, 'bubble')
     const cycles = intVal(entry.cycles)
     const elapsedSeconds = floatVal(entry.elapsedSeconds)
     const { targets } = this.eventBuckets(entry.timestamp, scope)
@@ -1445,7 +1469,7 @@ export class UsageStatsStore {
   }): void {
     const name = entry.skillName.trim()
     if (!name) return
-    const scope = normPart(entry.scope, 'main')
+    const scope = normalizeUsageScope(entry.scope, 'main')
     const mode = entry.mode ?? 'explicit'
     const { targets } = this.eventBuckets(entry.timestamp, scope)
 

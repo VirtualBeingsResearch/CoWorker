@@ -13,5 +13,8 @@ node_modules/
 outbox/
 scratch/
 
+# DSH plugin packaged artifacts
+packages/dsh-plugin/.artifacts/
+
 # Lockfiles and release artifacts
 pnpm-lock.yaml

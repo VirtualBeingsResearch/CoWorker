@@ -204,7 +204,7 @@ describe('workspace aliases derived from package exports', () => {
       expect(sourceByPattern.get(workspaceAliasPattern(specifier).source), specifier).toBe(source)
     }
     const jsExports = moduleExports(repoRoot).filter((entry) => entry.target.endsWith('.js'))
-    expect(jsExports.length).toBeGreaterThanOrEqual(7)
+    expect(jsExports.length).toBeGreaterThanOrEqual(12)
     for (const entry of jsExports) {
       expect(
         sourceByPattern.has(workspaceAliasPattern(entry.specifier).source),
@@ -225,30 +225,39 @@ describe('workspace aliases derived from package exports', () => {
     }
   })
 
-  it('keeps prefix-sharing exports separate in synthetic packages', () => {
-    const root = fixture(
-      {
-        ui: {
-          name: '@coworker/ui',
-          exports: {
-            './theme': './src/theme.ts',
-            './theme/base.css': './src/styles/base.css',
-          },
-        },
-      },
-      ['packages/ui/src/theme.ts', 'packages/ui/src/styles/base.css'],
-    )
-    const aliases = loadWorkspaceAliases(root)
+  it('keeps prefix-sharing exports separate: @coworker/ui/theme vs theme/base.css', () => {
+    const aliases = loadWorkspaceAliases(repoRoot)
     const theme = aliasFor(aliases, '@coworker/ui/theme')
     const baseCss = aliasFor(aliases, '@coworker/ui/theme/base.css')
 
-    expect(theme.replacement).toBe(path.join(root, 'packages/ui/src/theme.ts'))
-    expect(baseCss.replacement).toBe(path.join(root, 'packages/ui/src/styles/base.css'))
+    expect(theme.replacement).toBe(path.join(repoRoot, 'packages/ui/src/theme.ts'))
+    expect(baseCss.replacement).toBe(path.join(repoRoot, 'packages/ui/src/styles/base.css'))
     expect(theme.find.test('@coworker/ui/theme')).toBe(true)
     expect(theme.find.test('@coworker/ui/theme/base.css')).toBe(false)
     expect(baseCss.find.test('@coworker/ui/theme/base.css')).toBe(true)
     expect(baseCss.find.test('@coworker/ui/theme')).toBe(false)
     expect(theme.find.test('@coworker/ui/theme/base.css/extra')).toBe(false)
+  })
+
+  it('covers string exports, directory entries and new packages, and skips non-module exports', () => {
+    const aliases = loadWorkspaceAliases(repoRoot)
+
+    expect(replacementOf(aliases, '@virtualbeings/dsh-plugin-coworker-im')).toBe(
+      path.join(repoRoot, 'packages/dsh-plugin/src/index.ts'),
+    )
+    expect(replacementOf(aliases, '@virtualbeings/dsh-plugin-coworker-im/client')).toBe(
+      path.join(repoRoot, 'packages/dsh-plugin/src/client/index.tsx'),
+    )
+    expect(replacementOf(aliases, '@coworker/core/relay/crypto')).toBe(
+      path.join(repoRoot, 'packages/core/src/relay/crypto.ts'),
+    )
+    expect(replacementOf(aliases, '@coworker/im-runtime/relay/protocol')).toBe(
+      path.join(repoRoot, 'packages/im-runtime/src/relay/protocol.ts'),
+    )
+    expect(
+      replacementOf(aliases, '@virtualbeings/dsh-plugin-coworker-im/package.json'),
+    ).toBeUndefined()
+    expect(replacementOf(aliases, '@virtualbeings/dsh-plugin-coworker-im/icon')).toBeUndefined()
   })
 
   it('sorts aliases by specifier length, longest first', () => {
@@ -267,6 +276,9 @@ describe('workspace aliases derived from package exports', () => {
     for (let index = 1; index < specifiers.length; index += 1) {
       expect(specifiers[index - 1]!.length).toBeGreaterThanOrEqual(specifiers[index]!.length)
     }
+    expect(specifiers.indexOf('@coworker/ui/theme/base.css')).toBeLessThan(
+      specifiers.indexOf('@coworker/ui/theme'),
+    )
   })
 })
 
@@ -380,16 +392,18 @@ describe('tsconfig paths stay in step with package exports', () => {
     expectEveryPathExists(testsPaths, testsDir)
   })
 
-  it('covers every TS export of the workspace backend whitelist', () => {
+  it('covers every TS export of the explicit backend/protocol whitelist', () => {
     const whitelist = new Set([
       '@coworker/channels',
       '@coworker/contracts',
       '@coworker/core',
       '@coworker/i18n',
+      '@coworker/im-runtime',
       '@coworker/logging',
       '@coworker/memory',
       '@coworker/migrate',
       '@coworker/server',
+      '@virtualbeings/im-proto',
     ])
     const expected = new Map<string, string>()
     for (const entry of moduleExports(repoRoot)) {
@@ -400,6 +414,17 @@ describe('tsconfig paths stay in step with package exports', () => {
     }
     for (const packageName of whitelist) {
       expect(expected.has(packageName), `${packageName} root export`).toBe(true)
+    }
+    for (const specifier of [
+      '@coworker/core/relay/crypto',
+      '@coworker/core/relay/protocol',
+      '@coworker/logging',
+      '@coworker/im-runtime',
+      '@coworker/im-runtime/relay/crypto',
+      '@coworker/im-runtime/relay/protocol',
+      '@virtualbeings/im-proto/storage-sqlite',
+    ]) {
+      expect(expected.has(specifier), specifier).toBe(true)
     }
 
     for (const [specifier, source] of expected) {

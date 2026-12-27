@@ -1,0 +1,174 @@
+.root {
+  position: relative;
+  display: inline-grid;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  vertical-align: middle;
+}
+
+.root > .trigger {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  inline-size: 0;
+  min-inline-size: 100%;
+  min-block-size: var(--cw-control-md);
+  padding: 0 32px 0 10px;
+  appearance: none;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-field);
+  color: var(--cw-alias-text);
+  font: inherit;
+  font-size: var(--cw-text-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  /* A readOnly input still blinks a caret when focused; the trigger never edits text. */
+  caret-color: transparent;
+  cursor: pointer;
+}
+
+.root > .trigger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.root > .trigger[aria-invalid='true'] {
+  border-color: var(--cw-alias-danger);
+}
+/* The open menu speaks for itself: the trigger follows the shared modality
+   rules (pointer clicks stay hushed, keyboard navigation keeps the ring)
+   instead of painting a separate open-state ring. */
+.root > .trigger:focus-visible,
+.search:focus-visible {
+  outline: var(--cw-focus-ring-width) solid
+    var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 0;
+}
+:global(html:not([data-input-modality='pointer'])) .root > .trigger:focus-visible:not([aria-invalid='true']),
+.search:focus-visible {
+  border-color: var(--cw-focus-ring-color, var(--cw-alias-state-business-primary));
+}
+.chevron {
+  position: absolute;
+  inset-inline-end: 10px;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  color: var(--cw-alias-muted);
+  pointer-events: none;
+}
+.leadingIcon {
+  position: absolute;
+  inset-inline-start: 8px;
+  inset-block-start: 50%;
+  display: flex;
+  translate: 0 -50%;
+  pointer-events: none;
+  color: var(--cw-alias-muted);
+}
+.root[data-cw-leading-icon] > :is(.trigger, .sizer) { padding-inline-start: 27px; }
+.sizer {
+  grid-area: 1 / 1;
+  display: grid;
+  visibility: hidden;
+  min-inline-size: 0;
+  padding-inline: 12px 32px;
+  font-size: var(--cw-text-sm);
+  font-weight: 500;
+}
+.sizer > span {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.root > .formControl {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
+}
+.validation {
+  display: block;
+  color: var(--cw-alias-danger);
+  font-size: var(--cw-text-sm);
+}
+
+.list,
+.group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-block-size: var(--cw-control-sm);
+  padding: 4px 8px;
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.option > svg {
+  flex: none;
+}
+/* The check glyph alone carries selection, as in the host's menus; the
+   pointer/keyboard cursor paints on every row, selected or not. */
+.option[data-cw-active] {
+  background: var(--cw-alias-hover);
+}
+.option[aria-disabled='true'] {
+  color: var(--cw-alias-muted);
+  opacity: 0.65;
+  cursor: default;
+}
+.heading,
+.empty {
+  display: block;
+  padding: 4px 8px;
+  color: var(--cw-alias-muted);
+}
+.search {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--cw-control-md);
+  padding: 6px 10px;
+  border: var(--cw-hairline-width) solid var(--cw-alias-border);
+  border-radius: var(--cw-radius-md);
+  corner-shape: var(--cw-corner-shape);
+  background: var(--cw-alias-field);
+  color: var(--cw-alias-text);
+  font: inherit;
+  line-height: 1.5;
+}
+.search::placeholder {
+  color: var(--cw-alias-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search::-webkit-search-cancel-button {
+  appearance: none;
+  display: none;
+}
+@media (pointer: coarse) {
+  .root > .trigger,
+  .option {
+    min-block-size: 44px;
+  }
+  .search {
+    font-size: max(16px, var(--cw-text-sm));
+  }
+}
+@media (forced-colors: active) {
+  .option[aria-selected='true'] {
+    box-shadow: inset 0 0 0 1px Highlight;
+  }
+}

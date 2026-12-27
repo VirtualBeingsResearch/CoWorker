@@ -1,6 +1,7 @@
 /**
  * Pure multi-target Web Chat helpers: URL targets, per-target history keys,
- * inbound routing by top-level `conversation_id`, and unread counters.
+ * inbound routing by top-level `conversation_id`, unread counters, and the
+ * pending-reply counter behind the composing indicator.
  *
  * Keep this module free of React and browser globals so the rules can be
  * tested directly; `ChatDock` only supplies the values.
@@ -107,4 +108,38 @@ export function totalUnreadCount(counts: Readonly<Record<string, number>>): numb
 /** Unread pill text: `99+` past the cap. */
 export function unreadBadgeText(count: number): string {
   return count >= 99 ? '99+' : String(Math.max(0, count))
+}
+
+/**
+ * Per-target count of outgoing messages still awaiting the counterpart's
+ * reply; the dock shows its composing indicator while this is positive.
+ */
+export function markChatReplyPending(
+  pending: Readonly<Record<string, number>>,
+  target: string,
+): Record<string, number> {
+  return { ...pending, [target]: Math.max(0, pending[target] || 0) + 1 }
+}
+
+/** One failed send no longer expects a reply. */
+export function dropChatReplyPending(
+  pending: Readonly<Record<string, number>>,
+  target: string,
+): Record<string, number> {
+  const current = Math.max(0, pending[target] || 0)
+  if (!current) return pending as Record<string, number>
+  return { ...pending, [target]: current - 1 }
+}
+
+/**
+ * One real reply settles the whole wait for its target. Consecutive sends
+ * share a single composing indicator, so the first answer must clear it
+ * instead of leaving it queued for every remaining send of the burst.
+ */
+export function settleChatReplyPending(
+  pending: Readonly<Record<string, number>>,
+  target: string,
+): Record<string, number> {
+  if (!pending[target]) return pending as Record<string, number>
+  return { ...pending, [target]: 0 }
 }

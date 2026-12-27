@@ -26,7 +26,7 @@ export interface ConnectionSummary {
 
 export interface CommunicateDispatcher {
   send(request: CommunicateDispatchRequest): Promise<string>
-  listConnections(): ConnectionSummary[]
+  listConnections(): ConnectionSummary[] | Promise<ConnectionSummary[]>
 }
 
 /**
@@ -40,39 +40,41 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
   const communicateTool: Tool = {
     definition: {
       name: 'communicate',
-      description:
-        '向指定通信对象发送消息。participant_id 可以是外部参与者，也可以是内部地址：main（主线）、sprite:<id>（精灵）、bubble:<id>（泡泡）。conversation_id 表示同一对象下的某段会话。attachments 和 extra 的支持情况由目标信道决定。',
+      description: tr('tool_schema.description.communicate'),
       parameters: {
         type: 'object',
         properties: {
-          participant_id: { type: 'string', description: '接收方的 ID' },
-          message: { type: 'string', description: '要发送的消息内容' },
+          participant_id: {
+            type: 'string',
+            description: tr('tool_schema.parameter.communicate.participant_id'),
+          },
+          message: { type: 'string', description: tr('tool_schema.parameter.communicate.message') },
           conversation_id: {
             type: 'string',
-            description: '同一 participant_id 下的会话 ID。',
+            description: tr('tool_schema.parameter.communicate.conversation_id'),
           },
           attachments: {
             type: 'array',
-            description: '可选附件；具体支持情况由目标信道决定。',
+            description: tr('tool_schema.parameter.communicate.attachments'),
             items: {
               type: 'object',
               properties: {
                 type: {
                   type: 'string',
-                  description: '附件类型：image / file',
+                  description: tr('tool_schema.parameter.communicate.attachments.item.type'),
                   enum: ['image', 'file'],
                 },
                 filename: {
                   type: 'string',
-                  description: '可选展示文件名；默认使用 path 的文件名',
+                  description: tr('tool_schema.parameter.communicate.attachments.item.filename'),
                 },
                 media_type: {
                   type: 'string',
-                  description: '可选 MIME 类型；默认按文件扩展名推断',
+                  description: tr('tool_schema.parameter.communicate.attachments.item.media_type'),
                 },
                 path: {
                   type: 'string',
-                  description: '本地文件绝对或相对路径',
+                  description: tr('tool_schema.parameter.communicate.attachments.item.path'),
                 },
               },
               required: ['path'],
@@ -80,7 +82,7 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
           },
           extra: {
             type: 'object',
-            description: '低频信道扩展；具体白名单由目标信道决定。',
+            description: tr('tool_schema.parameter.communicate.extra'),
           },
         },
         required: ['participant_id'],
@@ -88,7 +90,7 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
     },
     async execute(args) {
       const participantId = String(args['participant_id'] ?? '').trim()
-      if (!participantId) throw new Error('participant_id is required')
+      if (!participantId) throw new Error(tr('tool_result.communicate.participant_required'))
       const message = typeof args['message'] === 'string' ? args['message'] : ''
       const conversationId =
         typeof args['conversation_id'] === 'string' && args['conversation_id'].trim()
@@ -129,8 +131,7 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
   const listConnectionsTool: Tool = {
     definition: {
       name: 'list_connections',
-      description:
-        '列出所有信道的在线连接与已知通信对象（WS/SSE 在线流、企微群聊/用户、Telegram、微信、OpenAI、Desktop actor）',
+      description: tr('tool_schema.description.list_connections'),
       parameters: {
         type: 'object',
         properties: {},
@@ -138,7 +139,7 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
       },
     },
     async execute() {
-      const infos = dispatcher.listConnections()
+      const infos = await dispatcher.listConnections()
       if (infos.length === 0) {
         return tr('tool_result.communicate.no_connections')
       }
@@ -150,10 +151,14 @@ export function createCommunicateTools(dispatcher: CommunicateDispatcher): Tool[
       }
       const lines: string[] = []
       for (const channel of [...byChannel.keys()].sort()) {
-        lines.push(`${channel}:`)
         const items = [...(byChannel.get(channel) ?? [])].sort((a, b) =>
           a.participant_id.localeCompare(b.participant_id),
         )
+        if (channel === 'im') {
+          lines.push(...items.map((info) => `${info.participant_id} · ${info.display_name ?? ''}`))
+          continue
+        }
+        lines.push(`${channel}:`)
         for (const info of items) {
           const activity = tr('tool_result.communicate.connection_activity', {
             sent: info.last_sent_at || tr('tool_result.communicate.connection_none'),

@@ -290,9 +290,9 @@ describe('bubble tool scope', () => {
         }
         if (turn > 1) return toolResponse(toolCall('c3', 'bubble_done', { result: 'ok' }))
         return toolResponse(
-          // Longer than the quick wait, so only `block` brings the result back here.
+          // Longer than the quick wait below, so only `block` brings the result back here.
           toolCall('c1', 'execute_code', {
-            code: "setTimeout(() => console.log('late output'), 2600)",
+            code: "setTimeout(() => console.log('late output'), 600)",
             timeout_seconds: 20,
             block: true,
           }),
@@ -305,9 +305,11 @@ describe('bubble tool scope', () => {
     )
     const inbox = new InboxWatcher()
     // The main thread's code tools report to its inbox; the bubble builds its own.
+    // The short quick wait keeps the proof cheap: a job that outlasts 200ms is
+    // "late", without sitting out the production 2s quick wait in every run.
     const registry = new ToolRegistry()
     const root = os.tmpdir()
-    for (const tool of createCodeTools(new CodeJobRunner(), root, { inbox })) {
+    for (const tool of createCodeTools(new CodeJobRunner(), root, { inbox, quickWaitMs: 200 })) {
       registry.register(tool)
     }
     const bubble = newBubble('run two jobs', 1)

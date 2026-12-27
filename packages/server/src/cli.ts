@@ -29,6 +29,9 @@ import {
   AgentRuntime,
   AlarmStore,
   type AlarmFileMigrationResult,
+  AttentionControl,
+  AttentionFeedbackScheduler,
+  AttentionRouter,
   Brain,
   BrowserSessionStore,
   BubbleHandoffMatcher,
@@ -61,6 +64,7 @@ import {
   effectiveCommunicationToken,
   foldLegacyWeComConfig,
   getLogger,
+  HeuristicAttentionScorer,
   Identity,
   InteractionLogger,
   InteractionLogStore,
@@ -70,7 +74,14 @@ import {
   loadConfig,
   loadDotEnvFile,
   loadExternalProviders,
+  createImRuntime,
+  ImProtoAttentionBridge,
+  ImToolService,
+  inspectPairingCode,
+  type ImRuntime,
+  type ImTrafficRecorder,
   defaultModelForType,
+  MailboxStore,
   MarkdownAssetLoader,
   migrateAllAlarmsV1ToV2,
   migrateLegacyModelIds,
@@ -124,7 +135,7 @@ import {
   loadBootstrapStartupIntent,
   type BootstrapStartupIntent,
 } from './startupIntent.js'
-import { StreamChannelAdapter, StreamHub } from './streamHub.js'
+import { attentionUpdateMetadata, StreamChannelAdapter, StreamHub } from './streamHub.js'
 
 const log = getLogger('server.cli')
 
@@ -477,6 +488,13 @@ export async function createRuntimeFromConfig(
   subconscious: SubconsciousScheduler
   browserSessions: BrowserSessionStore
   spriteManager: SpriteManager
+  mailbox: MailboxStore
+  attentionFeedback: AttentionFeedbackScheduler
+  attentionRouter: AttentionRouter
+  attentionControl: AttentionControl
+  im: ImRuntime
+  getImPublicEndpoint: () => string | null
+  setImPublicEndpoint: (endpoint: string | null) => void
   relayClient: RelayClient
   tunnelManager: TunnelManager
   /** Directory holding short-term state; also where the bootstrap startup intent lives. */
@@ -909,11 +927,12 @@ export async function createRuntimeFromConfig(
   if (envSnapshot.envDiff) {
     log.child('env').info(`Environment changed since last run: ${envSnapshot.envDiff}`)
   }
+  const channelInstructions = () => [...channels.agentInstructions(), tr('prompt.channel.im')]
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
     palaces: palacesLoader,
-    channelInstructions: channels.agentInstructions(),
+    channelInstructions: channelInstructions(),
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
     gitCommit: envSnapshot.current.git_commit ?? null,
     build: envSnapshot.runningBuild,
@@ -1077,6 +1096,72 @@ export async function createRuntimeFromConfig(
   })
   runtime.scheduleTreeRebalance()
 
+  const publishAttentionPolicy = (inspection: ReturnType<HeuristicAttentionScorer['inspect']>) => {
+    streamHub.broadcast(attentionUpdateMetadata(inspection))
+  }
+  const mailbox = new MailboxStore({ dataDir: config.dataDir })
+  const attentionFeedback = new AttentionFeedbackScheduler()
+  const attentionRouter = new AttentionRouter({
+    mailbox,
+    feedbackScheduler: attentionFeedback,
+  })
+  let imBridge: ImProtoAttentionBridge | null = null
+  const attentionControl = new AttentionControl({
+    mailbox,
+    router: attentionRouter,
+    scheduler: attentionFeedback,
+    // Oversized unread reads land here so the transcript keeps only a preview.
+    dumpDir: path.join(config.dataDir, 'outbox'),
+    onRead: (ownerId, channel, messages) => imBridge?.syncReadReceipt(ownerId, channel, messages),
+  })
+  runtime.addCloseHook(() => {
+    attentionRouter.shutdown()
+    attentionFeedback.close()
+    mailbox.close()
+  })
+  const mainAttentionScorer = new HeuristicAttentionScorer({
+    ownerId: 'main',
+    dataDir: config.dataDir,
+    onPolicyChange: publishAttentionPolicy,
+  })
+  attentionRouter.registerOwner({
+    ownerId: 'main',
+    shortTerm: runtime.shortTerm,
+    inbox: runtime.inboxWatcher,
+    scorer: mainAttentionScorer,
+    tasks,
+    getIsSleeping: () => runtime.state.is_sleeping,
+    getSleepState: () => runtime.state.sleep_state ?? null,
+    onSleepStateChange: (listener) => runtime.onSleepStateChange(listener),
+    onBeforeCycle: (listener) => runtime.onBeforeCycle(listener),
+  })
+
+  const registerSpriteAttention = (handle: {
+    manifest: { id: string }
+    runtime: AgentRuntime
+    tasks: TaskStore
+  }): void => {
+    const ownerId = spriteParticipantId(handle.manifest.id)
+    const scorer = new HeuristicAttentionScorer({
+      ownerId,
+      dataDir: config.dataDir,
+      onPolicyChange: publishAttentionPolicy,
+    })
+    attentionRouter.registerOwner({
+      ownerId,
+      shortTerm: handle.runtime.shortTerm,
+      inbox: handle.runtime.inboxWatcher,
+      scorer,
+      tasks: handle.tasks,
+      getIsSleeping: () => handle.runtime.state.is_sleeping,
+      getSleepState: () => handle.runtime.state.sleep_state ?? null,
+      onSleepStateChange: (listener) => handle.runtime.onSleepStateChange(listener),
+      onBeforeCycle: (listener) => handle.runtime.onBeforeCycle(listener),
+    })
+  }
+
+  let imTools: ImToolService | null = null
+
   // Folded Desktop prompts and actor snapshots live in the configured registry
   // directory (`AGENT__DESKTOP_REGISTRY_DIR` / `agent.desktop_registry_dir`).
   const desktopRegistry = new DesktopRegistry(
@@ -1160,20 +1245,16 @@ export async function createRuntimeFromConfig(
     setProgressHandler: async (participantId: string, text: string | null) =>
       (await channels.progress?.setHandler(participantId, text)) ?? false,
   }
-  runtime.setOnUserErrorNotice(async (notice) => {
-    await channels.dispatch({
-      participant_id: notice.participant_id,
-      conversation_id: notice.conversation_id,
-      message: notice.message,
-      actor: 'system',
-    })
-  })
   const mainCommunicateAdapter = createMainCommunicateAdapter({
     fallback: communicateAdapter,
+    workspaceRoot,
     getRegistry: () => spriteManager?.messagingRegistry() ?? null,
     // Resolved per send: the bubble store is created further down and the
     // adapter only needs it once a message names a `bubble:<id>` address.
     getBubbles: () => bubbles.store,
+    getAttentionControl: () => attentionControl,
+    getIm: () => imTools,
+    getMainDisplayName: () => identity.name,
     recordTraffic: (entry) =>
       trafficStore.record({
         ...entry,
@@ -1181,6 +1262,19 @@ export async function createRuntimeFromConfig(
           ? { actor_name: identity.name }
           : {}),
       }),
+  })
+  // Error notices follow the same routing as ordinary replies: `peer:*` IM
+  // conversations go over the IM network and internal addresses stay in
+  // process; only real channel addresses reach `channels.dispatch`. Sending
+  // them straight to the channel bus misroutes IM peers onto the stream
+  // fallback, where every notice fails and spams the traffic audit.
+  runtime.setOnUserErrorNotice(async (notice) => {
+    await mainCommunicateAdapter.send({
+      participant_id: notice.participant_id,
+      conversation_id: notice.conversation_id,
+      message: notice.message,
+      actor: 'system',
+    })
   })
 
   const browserSessions = new BrowserSessionStore({
@@ -1237,6 +1331,9 @@ export async function createRuntimeFromConfig(
       },
       onPreCompress: (compressing, fullSnapshot) =>
         runtime.subconscious?.notifyPreCompress(compressing, fullSnapshot) ?? Promise.resolve(),
+      onSleepEnter: (sleepState) => runtime.notifySleepEnter(sleepState, 'sleep_tool'),
+      onSleepExit: (sleepState, outcome) =>
+        runtime.notifySleepExit(sleepState, outcome, 'sleep_tool'),
     }),
     ...createCodeTools(codeRunner, workspaceRoot, { inbox: runtime.inboxWatcher }),
     ...createWebTools(() => liveWebSearchConfig, globalThis.fetch, {
@@ -1350,8 +1447,14 @@ export async function createRuntimeFromConfig(
     // A conversation an active bubble owns cannot be handed to a sprite.
     bubbleStore: bubbles.store,
     handoffMatcher,
+    getAttentionControl: () => attentionControl,
+    getIm: () => imTools,
+    onRuntimeRegistered: registerSpriteAttention,
+    onRuntimeUnregistered: (spriteId) => {
+      attentionRouter.unregisterOwner(spriteParticipantId(spriteId))
+    },
     // The same channel rules the main line's prompt carries.
-    channelInstructions: () => channels.agentInstructions(),
+    channelInstructions,
     maxActiveSprites:
       typeof effAgent['max_active_sprites'] === 'number'
         ? effAgent['max_active_sprites']
@@ -1512,6 +1615,91 @@ export async function createRuntimeFromConfig(
     recordPath: path.join(config.dataDir, 'tunnel_child.json'),
   })
 
+  const normalizeImA2aEndpoint = (raw: string | null | undefined): string | null => {
+    const trimmed = raw?.trim()
+    if (!trimmed || !trimmed.toLowerCase().startsWith('https://')) return null
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.username || parsed.password) return null
+      const base = parsed.pathname.replace(/\/+$/u, '')
+      parsed.pathname = base.endsWith('/a2a') ? base : `${base}/a2a`
+      return parsed.href
+    } catch {
+      return null
+    }
+  }
+
+  const activeTunnelUrl = (): string => {
+    if (tunnelManager.url) return tunnelManager.url
+    if (
+      tunnelManager.phase === 'starting' &&
+      config.tunnel.mode === 'named' &&
+      config.tunnel.publicUrl
+    ) {
+      return config.tunnel.publicUrl
+    }
+    return ''
+  }
+
+  const effIm = asRec(overrides['im'])
+  let imPublicEndpoint: string | null =
+    typeof effIm['public_endpoint'] === 'string' && effIm['public_endpoint'].trim()
+      ? (normalizeImA2aEndpoint(effIm['public_endpoint']) ?? effIm['public_endpoint'].trim())
+      : null
+  const getImPublicEndpoint = () => imPublicEndpoint
+  const setImPublicEndpoint = (next: string | null) => {
+    imPublicEndpoint = next?.trim() ? (normalizeImA2aEndpoint(next) ?? next.trim()) : null
+    const overrides = loadAdminOverrides(config.admin.configFile)
+    const nextIm = { ...asRec(overrides['im']) }
+    if (imPublicEndpoint) nextIm['public_endpoint'] = imPublicEndpoint
+    else delete nextIm['public_endpoint']
+    writeAdminOverrides(config.admin.configFile, { ...overrides, im: nextIm })
+  }
+
+  const relayClientRef: { current?: RelayClient } = {}
+  const im = await createImRuntime({
+    dataDir: config.dataDir,
+    name: identity.name,
+    listSpriteIds: () => spriteManager?.listActive().map(({ id }) => id) ?? [],
+    endpoints: () => {
+      const host =
+        effectiveHost === '0.0.0.0' || effectiveHost === '::' ? '127.0.0.1' : effectiveHost
+      const publicEndpoint = imPublicEndpoint ?? normalizeImA2aEndpoint(activeTunnelUrl())
+      return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
+    },
+  })
+  // IM is audited like any other channel: metadata-only rows under channel `im`,
+  // with inbound actor attribution left to the store's resolver.
+  const recordImTraffic: ImTrafficRecorder = (event) => {
+    trafficStore.record({ ...event, channel: 'im', source: 'im' })
+  }
+  imBridge = new ImProtoAttentionBridge({
+    runtime: im,
+    router: attentionRouter,
+    mailbox,
+    traffic: recordImTraffic,
+  })
+  imTools = new ImToolService({
+    traffic: recordImTraffic,
+    resolveContext: (actor) =>
+      im.actors().includes(actor)
+        ? {
+            im,
+            diagnoseContext: () => {
+              const snap = relayClientRef.current?.snapshot(false)
+              return {
+                tunnelUrl: activeTunnelUrl() || null,
+                relayConnected: snap?.['status'] === 'connected',
+                relayUrl:
+                  typeof snap?.['public_base_url'] === 'string' && snap['public_base_url']
+                    ? snap['public_base_url']
+                    : null,
+              }
+            },
+          }
+        : null,
+  })
+
   const relayClient = new RelayClient({
     config,
     onCommunicationTokenUpdated: (token) => {
@@ -1519,6 +1707,7 @@ export async function createRuntimeFromConfig(
     },
     createWebSocket: (url) => new WebSocket(url) as unknown as RelayWebSocketLike,
   })
+  relayClientRef.current = relayClient
 
   const effectiveCorsOrigins = Array.isArray(effApi['cors_origins'])
     ? effApi['cors_origins'].map((x) => String(x).trim()).filter((s) => s && s !== '*')
@@ -1545,6 +1734,13 @@ export async function createRuntimeFromConfig(
     memoryDbPath,
     memoryIndexRepair,
     startupIntent,
+    mailbox,
+    attentionFeedback,
+    attentionRouter,
+    attentionControl,
+    im,
+    getImPublicEndpoint,
+    setImPublicEndpoint,
     auditStore,
     browserSessions,
     spriteManager: spriteHost,
@@ -1603,6 +1799,8 @@ export async function createRuntimeFromConfig(
       bubbles.cancelAll()
       alarms.close()
       tasks.close()
+      imBridge?.close()
+      await im.close()
       usageStats.close()
       runtime.close()
       log
@@ -1689,6 +1887,7 @@ export function resolveRestartStrategy(
 
   const canExecve = platform !== 'win32' && hasExecve
   const skipSupervisor =
+    rawArgs[0] === 'im' ||
     rawArgs.includes('--check') ||
     rawArgs.includes('--migrate-check') ||
     rawArgs.includes('--no-supervisor') ||
@@ -1953,6 +2152,68 @@ async function main(): Promise<void> {
     return
   }
 
+  if (args[0] === 'im') {
+    const sub = args[1] ?? ''
+    if (sub === 'inspect') {
+      const code = args.slice(2).find((arg) => !arg.startsWith('-')) ?? ''
+      const inspection = await inspectPairingCode(code)
+      process.stdout.write(`${JSON.stringify(inspection, null, 2)}\n`)
+      if (!inspection.valid) process.exitCode = 1
+      return
+    }
+    if (sub === 'status' || sub === 'doctor') {
+      const overrides = loadAdminOverrides(config.admin.configFile)
+      const effectiveCfg = buildEffectiveConfig(config, '').effective
+      const effApi = asRec(effectiveCfg['api'])
+      const effTunnel = asRec(effectiveCfg['tunnel'])
+      const effHost =
+        (typeof effApi['host'] === 'string' && effApi['host'].trim()) || config.api.host
+      const effPort =
+        typeof effApi['port'] === 'number' && Number.isInteger(effApi['port'])
+          ? effApi['port']
+          : config.api.port
+      const customPublic =
+        typeof asRec(overrides['im'])['public_endpoint'] === 'string'
+          ? String(asRec(overrides['im'])['public_endpoint']).trim()
+          : ''
+      const configuredTunnelUrl =
+        effTunnel['mode'] === 'named' && typeof effTunnel['public_url'] === 'string'
+          ? effTunnel['public_url'].trim().replace(/\/+$/u, '')
+          : ''
+      const autoTunnelEndpoint =
+        !customPublic && configuredTunnelUrl.toLowerCase().startsWith('https://')
+          ? `${configuredTunnelUrl}/a2a`
+          : ''
+      const publicEndpoint = customPublic || autoTunnelEndpoint
+      const host = effHost === '0.0.0.0' || effHost === '::' ? '127.0.0.1' : effHost
+      const imRuntime = await createImRuntime({
+        dataDir: config.dataDir,
+        endpoints: [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effPort}`],
+      })
+      try {
+        const diagnosis = await imRuntime.diagnose({
+          tunnelUrl: configuredTunnelUrl || null,
+          relayConnected: false,
+          relayUrl:
+            config.relay.url && config.relay.instanceId
+              ? `${config.relay.url}/i/${config.relay.instanceId}`
+              : null,
+        })
+        const output =
+          sub === 'status'
+            ? { node: diagnosis.node, peer_count: diagnosis.peers.length }
+            : diagnosis
+        process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
+      } finally {
+        await imRuntime.close()
+      }
+      return
+    }
+    process.stderr.write('Usage: coworker im <inspect <code> | status | doctor> [--json]\n')
+    process.exitCode = 2
+    return
+  }
+
   if (checkOnly) {
     const check = runConfigCheck(config)
     process.stdout.write(
@@ -1982,6 +2243,12 @@ async function main(): Promise<void> {
     bubbles,
     subconscious,
     spriteManager,
+    mailbox,
+    attentionRouter,
+    attentionControl,
+    im,
+    getImPublicEndpoint,
+    setImPublicEndpoint,
     relayClient,
     tunnelManager,
     memoryDbPath,
@@ -2027,6 +2294,12 @@ async function main(): Promise<void> {
     bubbles,
     subconscious,
     sprites: spriteManager,
+    mailbox,
+    attentionRouter,
+    attentionControl,
+    im,
+    getImPublicEndpoint,
+    setImPublicEndpoint,
     relayClient,
     tunnelManager,
     auditStore,
@@ -2039,7 +2312,13 @@ async function main(): Promise<void> {
     // The webhook route uses the same guardrails as the runtime's trigger engine.
     triggerConfig: runtime.triggerEngine?.config,
     resolvedDirs,
-    getTunnelUrl: () => tunnelManager.url,
+    getTunnelUrl: () =>
+      tunnelManager.url ||
+      (tunnelManager.phase === 'starting' &&
+      config.tunnel.mode === 'named' &&
+      config.tunnel.publicUrl
+        ? config.tunnel.publicUrl
+        : ''),
     onWebSearchChange: updateWebSearchConfig,
     onBubbleThinkingChange,
     // Served once by GET /api/bootstrap/reconnect so the console that finished

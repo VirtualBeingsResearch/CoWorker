@@ -8,7 +8,9 @@ import type { InboxWatcher } from '../runtime/inboxWatcher.js'
 import type { ShortTermMemory } from '../context/shortTerm.js'
 import type { MarkdownAssetLoader } from '../runtime/assets.js'
 import type { AgentState } from '../agent.js'
+import { isSleepState, type SleepExitOutcome, type SleepState } from '../attention/types.js'
 import { estimateTextTokens } from '../context/tokenUtils.js'
+import { nowFormatted, shortLocalTime } from '../runtime/localTime.js'
 import { RestartRequestedError, type Tool, type ToolDefinition } from './registry.js'
 
 const MAX_SINGLE_PIN_TOKENS = 5_000
@@ -52,20 +54,8 @@ export interface SystemToolsOptions {
    * compression.
    */
   onPreCompress?: (compressing: WireMessage[], fullSnapshot: WireMessage[]) => Promise<void>
-}
-
-function nowFormatted(): string {
-  const d = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
-
-/** `MM-DD HH:MM` in the runtime's local time; the raw value when it is not a timestamp. */
-function shortLocalTime(value: string): string {
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return value
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
+  onSleepEnter?: (state: SleepState) => void
+  onSleepExit?: (state: SleepState, outcome: SleepExitOutcome) => void
 }
 
 /**
@@ -216,16 +206,29 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
     definition: {
       name: 'sleep',
       description:
-        '进入低功耗模式休眠，保持连接。传 seconds>0 时休眠指定秒数（收到新消息会提前唤醒）；passive 模式下传 0 表示休眠直到下一次外部信息唤醒。',
+        '进入休眠并声明当前休眠态（必填 state：idle 表示忙完空闲待命，waiting 表示等待异步工具/泡泡/回复的间隙）。传 seconds>0 时休眠指定秒数；passive 模式下传 0 表示等待下一次可唤醒事件。',
       parameters: {
         type: 'object',
         properties: {
+          state: {
+            type: 'string',
+            enum: ['idle', 'waiting'],
+            description:
+              '休眠状态（必填）：idle=已结束当前工作、空闲待命；waiting=仍在任务中途，等待后台异步工具、泡泡或回复回注。',
+          },
           seconds: { type: 'integer', default: 30, description: '休眠秒数' },
         },
-        required: [],
+        required: ['state'],
       },
     },
     async execute(args, ctx) {
+      const rawState = typeof args['state'] === 'string' ? args['state'].trim() : ''
+      if (!isSleepState(rawState)) {
+        throw new Error(
+          tr('tool_result.system.sleep_invalid_state', { state: rawState || '(missing)' }),
+        )
+      }
+      const sleepState: SleepState = rawState
       const rawSec = typeof args['seconds'] === 'number' ? Math.trunc(args['seconds']) : 30
       const nowStr = nowFormatted()
       const indefinite = rawSec <= 0
@@ -234,22 +237,31 @@ export function createSystemTools(options: SystemToolsOptions): Tool[] {
         log.info('sleep(0) ignored (not in passive mode)')
         return tr('tool_result.system.sleep_zero', { time: nowStr })
       }
+      if (ctx.signal?.aborted) {
+        return tr('tool_result.system.slept', { seconds: 0, time: nowFormatted() })
+      }
       state.is_sleeping = true
+      state.sleep_state = sleepState
+      let outcome: SleepExitOutcome = 'aborted'
       try {
         if (indefinite) {
-          log.info('Sleeping until next external event')
+          log.info(`Sleeping (${sleepState}) until next external event`)
         } else {
-          log.info(`Entering sleep mode for ${rawSec}s`)
+          log.info(`Entering sleep mode (${sleepState}) for ${rawSec}s`)
         }
+        options.onSleepEnter?.(sleepState)
         const woken = indefinite
           ? await inbox.waitForMessage(undefined, ctx.signal)
           : await inbox.waitForMessage(rawSec * 1000, ctx.signal)
+        outcome = ctx.signal?.aborted ? 'aborted' : woken ? 'woken' : 'timeout'
         if (woken) {
           return tr('tool_result.system.sleep_woken', { time: nowFormatted() })
         }
         return tr('tool_result.system.slept', { seconds: rawSec, time: nowFormatted() })
       } finally {
         state.is_sleeping = false
+        state.sleep_state = null
+        options.onSleepExit?.(sleepState, outcome)
       }
     },
   }

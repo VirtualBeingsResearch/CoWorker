@@ -27,8 +27,11 @@ import {
 const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
-  while (cleanups.length > 0) await cleanups.pop()?.()
+  // Let the logger finish writing before its temporary directory is removed;
+  // on Windows a pending write would otherwise race the cleanup (ENOTEMPTY).
+  await flushLogging()
   resetLogging()
+  while (cleanups.length > 0) await cleanups.pop()?.()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
 })
@@ -43,7 +46,7 @@ function emitUncaughtMonitor(error: Error, origin: NodeJS.UncaughtExceptionOrigi
 
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), `coworker-cli-logging-${prefix}-`))
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
   return dir
 }
 

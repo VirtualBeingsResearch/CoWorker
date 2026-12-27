@@ -597,6 +597,7 @@ progress_resumed = "🫧 Handed back to the bubble; the bubble is thinking…"
 [subconscious]
 intercept_switch_model = "The subconscious uses an independent brain, so switching the model here has no effect. Focus on the current reflection task."
 intercept_communicate = "The subconscious cannot contact users or the main line directly. Put anything the main line should know into the bubble_done conclusion."
+intercept_communicate_opened = "This subconscious mode opened only: {{targets}}. Put anything for the record into the bubble_done conclusion."
 intercept_connections = "The subconscious does not operate external connections directly."
 intercept_set_alarm = "The subconscious must not set alarms on the main thread's timeline."
 intercept_cancel_alarm = "The subconscious must not cancel main-thread alarms."

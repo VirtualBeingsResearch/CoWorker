@@ -7,6 +7,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./relay/crypto": {
+      "types": "./dist/relay/crypto.d.ts",
+      "import": "./dist/relay/crypto.js"
+    },
+    "./relay/protocol": {
+      "types": "./dist/relay/protocol.d.ts",
+      "import": "./dist/relay/protocol.js"
     }
   },
   "scripts": {
@@ -16,17 +24,21 @@
   "dependencies": {
     "@coworker/contracts": "workspace:*",
     "@coworker/i18n": "workspace:*",
+    "@coworker/im-runtime": "workspace:*",
     "@coworker/logging": "workspace:*",
     "@coworker/memory": "workspace:*",
     "@earendil-works/pi-ai": "^1.10.0",
     "@mozilla/readability": "^0.6.0",
+    "@virtualbeings/im-proto": "workspace:*",
     "croner": "^11.1.0",
     "linkedom": "^0.18.15",
-    "playwright": "^1.66.0",
     "qrcode": "^1.5.4",
-    "sharp": "^0.35.6",
     "turndown": "^7.2.5",
     "yaml": "^2.9.1"
+  },
+  "optionalDependencies": {
+    "playwright": "^1.66.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/qrcode": "^1.5.6",

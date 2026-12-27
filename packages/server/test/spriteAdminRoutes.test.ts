@@ -856,6 +856,9 @@ describe('admin sprite API', () => {
       usage: { input_tokens: 1_000, output_tokens: 200, cached_tokens: 400 },
       durationMs: 1_000,
     })
+    // Legacy keys written straight into the store must surface canonicalized.
+    mainUsage.recordBubbleOutcome({ scope: 'subconscious:audit', status: 'done', cycles: 1 })
+    mainUsage.recordSkillLoad({ skillName: 'digest', mode: 'automatic', scope: 'mem0' })
     const harness = await createHarness({ adminToken: 'adm-tok', usageStats: mainUsage })
     cleanups.push(() => harness.close())
     harness.config.llm.modelPrices = [
@@ -916,6 +919,10 @@ describe('admin sprite API', () => {
         total_tokens: number
         tool_calls: number
         estimated_costs: Record<string, number>
+        by_scope?: Record<
+          string,
+          { llm_calls: number; bubble_runs: number; automatic_skill_loads: number }
+        >
       }
       subject?: { mode: string; sprite_count?: number; active_sprite_count?: number }
       subjects?: Array<{
@@ -938,6 +945,26 @@ describe('admin sprite API', () => {
     expect(allBody.lifetime.estimated_costs['USD']).toBeGreaterThan(0)
     expect(allBody.subjects?.map((s) => s.id)).toEqual(['main', 'spr_reef', 'spr_old'])
     expect(allBody.subjects?.find((s) => s.id === 'spr_old')?.status).toBe('archived')
+
+    // The aggregated report exposes exactly the canonical scopes: legacy
+    // `subconscious:<mode>`, `long_term`, and `mem0` keys never surface.
+    const scopeKeys = Object.keys(allBody.lifetime.by_scope ?? {})
+    expect(scopeKeys).toEqual(
+      expect.arrayContaining([
+        'main',
+        'summary',
+        'vision',
+        'bubble',
+        'subconscious',
+        'memory_extract',
+      ]),
+    )
+    for (const key of scopeKeys) {
+      expect(key.startsWith('subconscious:')).toBe(false)
+      expect(['long_term', 'mem0']).not.toContain(key)
+    }
+    expect(allBody.lifetime.by_scope?.['subconscious']?.bubble_runs).toBe(1)
+    expect(allBody.lifetime.by_scope?.['memory_extract']?.automatic_skill_loads).toBe(1)
 
     // `?subject=main` isolates the main line.
     const mainRes = await app.request('/api/admin/usage?subject=main', { headers: ADMIN })

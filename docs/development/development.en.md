@@ -50,15 +50,17 @@ repository root. Clear that variable in a test that needs to exercise dotenv
 loading.
 
 The repository uses **Node.js 24+** and **pnpm 10.19+** (`node:sqlite` requires Node 24+).
-The administration interface source lives in `apps/web/`, a pnpm workspace project named `@coworker/web` that shares the root `pnpm-lock.yaml`, ESLint, and Prettier configuration with the rest of the workspace. Running `pnpm install --frozen-lockfile` at the repository root also installs its dependencies; to install or refresh only Web dependencies, run `pnpm install --frozen-lockfile --filter @coworker/web...`. `web:dev`, `web:test`, and `web:build` forward to the scripts in `apps/web/` through `pnpm --filter @coworker/web run ...`:
+The administration interface source lives in `apps/web/` (`@coworker/web`), sharing the root `pnpm-lock.yaml`, ESLint, and Prettier configuration with the rest of the workspace; shared UI lives in `packages/ui` (`@coworker/ui`, see [CoWorker Shared UI](ui.en.md)), the IM protocol and runtime live in `packages/im-proto` and `packages/im-runtime`, and the DSH IM plugin lives in `packages/dsh-plugin`. Running `pnpm install --frozen-lockfile` at the repository root installs every workspace dependency; to install or refresh only Web dependencies, run `pnpm install --frozen-lockfile --filter @coworker/web...`. `web:dev`, `web:demo`, `web:test`, and `web:build` forward to `apps/web/` through `pnpm --filter @coworker/web run ...`, and `web:strings` refreshes `apps/web/src/i18n/hub.generated.json`:
 
 ```bash
+pnpm run test:ui
 pnpm run web:test
 pnpm run web:build
+pnpm run dsh:build
 git status --short -- packages/server/public
 ```
 
-The administration interface build output is written to `packages/server/public/`, which is served as static assets by `@coworker/server` and committed to the repository. The Web build is deterministic and its text output uses LF line endings (enforced by the root `.gitattributes`). `pnpm run verify:ci` verifies that the committed bundle matches a fresh `pnpm run web:build`.
+The administration interface build output is written to `packages/server/public/`, which is served as static assets by `@coworker/server` and committed to the repository. The Web build is deterministic and its text output uses LF line endings (enforced by the root `.gitattributes`). `pnpm run verify:ci` verifies that the committed bundle matches a fresh `pnpm run web:build` and sets `COWORKER_BROWSER_TEST_REQUIRED=1` and `WEB_BROWSER_TEST_REQUIRED=1` so browser suites under `packages/ui/test/browser`, `packages/dsh-plugin/test/*.browser.test.ts`, and `apps/web/tests` fail instead of skipping when Chromium is missing.
 
 On Debian or Ubuntu, use `pnpm run browser:install --with-deps chromium` if the required browser system libraries are missing.
 
@@ -76,7 +78,7 @@ extension, then run **Dev Containers: Reopen in Container** from the repository.
 
 The source checkout remains bind-mounted from the host. After creation, `pnpm install --frozen-lockfile && pnpm run build` runs automatically, and you can run the `pnpm ...` and test commands from this guide directly. Run **Dev Containers: Rebuild Container** after dependency or lockfile changes to refresh the cached layers.
 
-The Dev Container is a Linux environment. It supports the TypeScript runtime, Web console, and Relay
+The Dev Container is a Linux environment. It supports the TypeScript runtime, Web console, DSH plugin, and Relay
 tests. The repository no longer ships a Tauri/Rust desktop client or macOS-specific packaging
 workflow.
 

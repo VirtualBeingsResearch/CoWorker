@@ -4,10 +4,12 @@
  * that takes effect after a safe restart; a sprite's template lives in its
  * manifest and applies from its next turn on.
  */
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Copy, Eye, PencilLine, Plus, RotateCcw, Save, TriangleAlert } from 'lucide-react'
+import { Button, SegmentedTabPanel, SegmentedTabs, DisclosureRow } from '@coworker/ui/primitives'
+import { NoticeBanner, CopyButton } from '@coworker/ui/patterns'
+import { noticeTone } from './noticeTone'
+import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
+import { Eye, PencilLine, Plus, RotateCcw, Save, TriangleAlert } from 'lucide-react'
 import { LineNumberTextarea } from './LineNumberTextarea'
-import { Loading } from './primitives'
 import { renderPromptPreview, type PromptTemplateIssue } from './promptPreview'
 import { t } from '../i18n/admin'
 
@@ -77,8 +79,19 @@ export type PromptTemplateEditorProps = {
   /** One line about what happens to the running prompt after a save; shown under the status. */
   note?: ReactNode
   descriptions: Record<string, string>
-  /** Reports whether the draft differs from the stored template. */
-  onDirtyChange?: (dirty: boolean) => void
+  /** The editable value and dirty state belong to the subject switch guard. */
+  draft: string
+  dirty: boolean
+  onDraftChange: (draft: string) => void
+}
+
+export function storedPromptTemplate(data: PromptTemplateData) {
+  return data.desired_template || data.default_template || ''
+}
+
+export function promptTemplateDirty(data: PromptTemplateData, draft: string, isSprite: boolean) {
+  const effectiveDraft = isSprite && !draft.trim() ? data.default_template : draft
+  return effectiveDraft !== storedPromptTemplate(data)
 }
 
 export function PromptTemplateEditor({
@@ -88,23 +101,15 @@ export function PromptTemplateEditor({
   onRestoreInherited,
   note,
   descriptions,
-  onDirtyChange,
+  draft,
+  dirty,
+  onDraftChange,
 }: PromptTemplateEditorProps) {
-  const [draft, setDraft] = useState<string | null>(null)
   const [mode, setMode] = useState<'edit' | 'preview'>('edit')
-  const [copied, setCopied] = useState(false)
+  const tabsId = useId()
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const editor = useRef<HTMLTextAreaElement | null>(null)
-  useEffect(() => {
-    setDraft(String(data.desired_template || data.default_template || ''))
-  }, [data])
-  const dirty = draft !== null && draft !== String(data.desired_template || '')
-  const dirtyCallback = useRef(onDirtyChange)
-  dirtyCallback.current = onDirtyChange
-  useEffect(() => {
-    dirtyCallback.current?.(dirty)
-  }, [dirty])
   const isSprite = variant === 'sprite'
   const mandatory = useMemo(() => data.mandatory_variables ?? [], [data.mandatory_variables])
   const variables = useMemo(() => data.variables || [], [data.variables])
@@ -133,7 +138,10 @@ export function PromptTemplateEditor({
     [draft, sectionPreviews, data.default_template, variables, isSprite, mandatory],
   )
 
-  if (draft === null) return <Loading />
+  const changeDraft = (next: string) => {
+    onDraftChange(next)
+    setMessage(null)
+  }
 
   const save = async () => {
     if (!isSprite && !draft.trim()) {
@@ -181,25 +189,15 @@ export function PromptTemplateEditor({
     const prefix = start > 0 && current[start - 1] !== '\n' ? '\n' : ''
     const suffix = end < current.length && current[end] !== '\n' ? '\n' : ''
     const inserted = `${prefix}${token}${suffix}`
-    setDraft(current.slice(0, start) + inserted + current.slice(end))
+    changeDraft(current.slice(0, start) + inserted + current.slice(end))
     setMode('edit')
-    setMessage(null)
     requestAnimationFrame(() => {
       const cursor = start + inserted.length
       editor.current?.focus()
       editor.current?.setSelectionRange(cursor, cursor)
     })
   }
-  const copyPreview = async () => {
-    if (!preview.text) return
-    try {
-      await navigator.clipboard.writeText(preview.text)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1800)
-    } catch {
-      // Clipboard API may be unavailable on non-secure origins.
-    }
-  }
+
   const usedSections = new Set(
     sectionPreviews
       .filter(
@@ -253,7 +251,7 @@ export function PromptTemplateEditor({
         </em>
       </div>
       {pendingRestart && (
-        <div className="notice amber">
+        <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
           <span>
             {t('当前运行仍使用旧模板；安全重启后，主 Agent、Bubble 和潜意识会统一使用新模板。')}
@@ -261,61 +259,58 @@ export function PromptTemplateEditor({
           <a className="ghost mini" href="?section=runtime&runtime_tab=maintenance">
             {t('前往安全重启')}
           </a>
-        </div>
+        </NoticeBanner>
       )}
       {note && !pendingRestart && (
-        <div className="notice">
+        <NoticeBanner tone="info" role="status">
           <span>{note}</span>
-        </div>
+        </NoticeBanner>
       )}
       {!usesBuiltInSections && draft.trim() && mandatory.length === 0 && (
-        <div className="notice amber">
+        <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
           <span>
             {t(
               '此模板没有引用任何内置分段，将完全替换 Identity、语言策略、Skill、Palace 和 Channel 指引。',
             )}
           </span>
-        </div>
+        </NoticeBanner>
       )}
-      {preview.issues.map((issue, idx) => (
-        <div className="notice amber" key={`${issue.code}-${idx}`}>
+      {preview.issues.map((issue) => (
+        <NoticeBanner tone="warning" role="status">
           <TriangleAlert size={16} />
           <span>{formatIssue(issue)}</span>
-        </div>
+        </NoticeBanner>
       ))}
       <div className="system-prompt-presets">
         <span>{t('快捷预设')}</span>
-        <button
+        <Button
+          variant="outline"
+          size="sm"
           type="button"
           className="ghost mini"
-          onClick={() => {
-            setDraft(String(data.default_template || ''))
-            setMessage(null)
-          }}
+          onClick={() => changeDraft(data.default_template || '')}
         >
           {t(isSprite ? '恢复默认模板' : '恢复标准模板')}
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           type="button"
           className="ghost mini"
-          onClick={() => {
-            setDraft(`${data.default_template}\n\n[CUSTOM]\n`)
-            setMessage(null)
-          }}
+          onClick={() => changeDraft(`${data.default_template}\n\n[CUSTOM]\n`)}
         >
           {t(isSprite ? '在默认模板后追加' : '在标准模板后追加')}
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           type="button"
           className="ghost mini"
-          onClick={() => {
-            setDraft(replacePreset)
-            setMessage(null)
-          }}
+          onClick={() => changeDraft(replacePreset)}
         >
           {t('完全替换')}
-        </button>
+        </Button>
       </div>
       <div className="system-prompt-template-grid">
         <div className="system-prompt-variable-list">
@@ -324,19 +319,26 @@ export function PromptTemplateEditor({
             {t('展开区段可预览当前运行内容，并选择插入完整区段或仅正文；同一区段只能选择一种。')}
           </small>
           {sectionPreviews.map((section) => (
-            <details className="system-prompt-variable-card" key={section.name}>
-              <summary>
-                <span>
-                  <code>{`{{${section.variable}}}`}</code>
-                  {mandatory.includes(section.variable) && (
-                    <span className="prompt-variable-mandatory">{t('必含')}</span>
-                  )}
-                  <small>{t(descriptions[section.name] || '')}</small>
-                </span>
-                <em>
-                  {section.available ? t('{{count}} 行', { count: section.lines }) : t('当前为空')}
-                </em>
-              </summary>
+            <DisclosureRow
+              className="system-prompt-variable-card"
+              key={section.name}
+              summary={
+                <>
+                  <span>
+                    <code>{`{{${section.variable}}}`}</code>
+                    {mandatory.includes(section.variable) && (
+                      <span className="prompt-variable-mandatory">{t('必含')}</span>
+                    )}
+                    <small>{t(descriptions[section.name] || '')}</small>
+                  </span>
+                  <em>
+                    {section.available
+                      ? t('{{count}} 行', { count: section.lines })
+                      : t('当前为空')}
+                  </em>
+                </>
+              }
+            >
               <div className="system-prompt-variable-card-body">
                 <div className="system-prompt-variable-actions">
                   <button
@@ -373,33 +375,38 @@ export function PromptTemplateEditor({
                   </div>
                 )}
               </div>
-            </details>
+            </DisclosureRow>
           ))}
         </div>
         <div className="system-prompt-template-editor">
           <div className="system-prompt-editor-head">
-            <div className="prompt-mode-switch" role="tablist" aria-label={t('模板编辑与预览')}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'edit'}
-                className={mode === 'edit' ? 'active' : ''}
-                onClick={() => setMode('edit')}
-              >
-                <PencilLine size={13} />
-                {t('编辑模板')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'preview'}
-                className={mode === 'preview' ? 'active' : ''}
-                onClick={() => setMode('preview')}
-              >
-                <Eye size={13} />
-                {t('预览最终 Prompt')}
-              </button>
-            </div>
+            <SegmentedTabs
+              tabsId={tabsId}
+              className="prompt-mode-switch"
+              label={t('模板编辑与预览')}
+              value={mode}
+              onChange={setMode}
+              options={[
+                {
+                  value: 'edit',
+                  label: (
+                    <>
+                      <PencilLine size={13} aria-hidden="true" />
+                      {t('编辑模板')}
+                    </>
+                  ),
+                },
+                {
+                  value: 'preview',
+                  label: (
+                    <>
+                      <Eye size={13} aria-hidden="true" />
+                      {t('预览最终 Prompt')}
+                    </>
+                  ),
+                },
+              ]}
+            />
             {mode === 'edit' ? (
               <small>
                 {t('{{lines}} 行 · {{blank}} 个空白行 · {{count}} / 100000 字符', {
@@ -417,19 +424,19 @@ export function PromptTemplateEditor({
                   })}
                   {dirty ? ` · ${t('草稿预览')}` : ''}
                 </small>
-                <button
-                  type="button"
+                <CopyButton
+                  variant="outline"
+                  size="sm"
                   className="ghost mini"
                   disabled={!preview.text}
-                  onClick={() => void copyPreview()}
-                >
-                  {copied ? <Check size={12} /> : <Copy size={12} />}
-                  {t(copied ? '已复制' : '复制预览')}
-                </button>
+                  value={preview.text}
+                  label={t('复制预览')}
+                  copiedLabel={t('已复制')}
+                />
               </div>
             )}
           </div>
-          {mode === 'edit' ? (
+          <SegmentedTabPanel tabsId={tabsId} value="edit" active={mode === 'edit'}>
             <LineNumberTextarea
               ref={editor}
               wrapperClassName="system-prompt-line-number-field"
@@ -438,27 +445,29 @@ export function PromptTemplateEditor({
               spellCheck={false}
               value={draft}
               aria-label={t('System Prompt 期望模板')}
-              onChange={(event) => {
-                setDraft(event.target.value)
-                setMessage(null)
-              }}
+              onChange={(event) => changeDraft(event.target.value)}
               placeholder={t(
                 isSprite
                   ? '留空使用默认布局，或填写完整模板并插入左侧分段变量。'
                   : '填写完整 System Prompt，或插入左侧分段变量。',
               )}
             />
-          ) : (
-            <div className="prompt-live-preview">
-              {preview.text ? (
-                <pre tabIndex={0}>
-                  <code>{preview.text}</code>
-                </pre>
-              ) : (
-                <div className="prompt-live-preview-empty">{t('当前模板渲染结果为空。')}</div>
-              )}
-            </div>
-          )}
+          </SegmentedTabPanel>
+          <SegmentedTabPanel
+            tabsId={tabsId}
+            value="preview"
+            active={mode === 'preview'}
+            className="prompt-live-preview"
+            focusable={!preview.text}
+          >
+            {preview.text ? (
+              <pre tabIndex={0}>
+                <code>{preview.text}</code>
+              </pre>
+            ) : (
+              <div className="prompt-live-preview-empty">{t('当前模板渲染结果为空。')}</div>
+            )}
+          </SegmentedTabPanel>
         </div>
       </div>
       <div className="system-prompt-template-help">
@@ -470,19 +479,20 @@ export function PromptTemplateEditor({
         </span>
       </div>
       {message && (
-        <div
-          className={`notice ${message.kind}`}
+        <NoticeBanner
+          tone={noticeTone(message.kind)}
           role={message.kind === 'error' ? 'alert' : 'status'}
         >
           {message.text}
-        </div>
+        </NoticeBanner>
       )}
       <div className="panel-actions">
         <span className={'save-state ' + (dirty ? 'dirty' : '')}>
           {t(dirty ? '模板有未保存修改' : isSprite ? '模板已同步' : '期望模板已同步')}
         </span>
         {onRestoreInherited && (
-          <button
+          <Button
+            variant="outline"
             type="button"
             className="ghost"
             disabled={saving || !data.overridden}
@@ -490,9 +500,10 @@ export function PromptTemplateEditor({
           >
             <RotateCcw size={15} />
             {t('清除覆盖')}
-          </button>
+          </Button>
         )}
-        <button
+        <Button
+          variant="primary"
           type="button"
           className="primary"
           disabled={saving || !dirty || (!isSprite && !draft.trim()) || hasBlockingIssues}
@@ -500,7 +511,7 @@ export function PromptTemplateEditor({
         >
           <Save size={15} />
           {t(saving ? '正在保存…' : '保存模板')}
-        </button>
+        </Button>
       </div>
     </div>
   )

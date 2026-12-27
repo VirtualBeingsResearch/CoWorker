@@ -1,3 +1,18 @@
+[api.im]
+unavailable = "The IM runtime is unavailable."
+invalid_request = "Invalid IM request."
+payload_too_large = "The IM frame exceeds the size limit."
+forbidden = "This IM operation is forbidden."
+internal_error = "The IM request failed."
+pair_invite_invalid = "Invalid friend pairing invite parameters."
+pair_invite_limit = "Active pairing invite limit reached; revoke an unused invite first."
+pair_invite_expired = "This pairing invite has expired."
+pair_invite_rejected = "The remote node rejected this pairing invite (it may be expired, revoked, or already used)."
+pair_request_not_found = "Pending pairing request not found."
+pair_request_expired = "This pairing request has expired."
+pair_peer_disabled = "This peer is currently disabled and requires explicit confirmation to re-enable."
+pair_queue_full = "Pending pairing request queue is full."
+
 [api.state]
 agent_not_ready = "Agent is not ready"
 brain_not_ready = "Brain is not ready"

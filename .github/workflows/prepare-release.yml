@@ -117,11 +117,15 @@ jobs:
             packages/conformance/package.json \
             packages/contracts/package.json \
             packages/core/package.json \
+            packages/dsh-plugin/package.json \
             packages/i18n/package.json \
+            packages/im-proto/package.json \
+            packages/im-runtime/package.json \
             packages/logging/package.json \
             packages/memory/package.json \
             packages/migrate/package.json \
             packages/server/package.json \
+            packages/ui/package.json \
             pyproject.toml \
             uv.lock \
             CHANGELOG.md

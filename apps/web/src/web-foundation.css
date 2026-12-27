@@ -1,0 +1,130 @@
+:root {
+  --bg: var(--cw-alias-bg);
+  --surface: var(--cw-alias-panel);
+  --fg: var(--cw-alias-text);
+  --muted: var(--cw-alias-muted);
+  --border: var(--cw-alias-border);
+  --field: var(--cw-alias-field);
+  --danger: var(--cw-alias-danger);
+  --coral: var(--cw-alias-accent);
+  --on-coral: var(--cw-alias-on-accent);
+  --peach: var(--cw-alias-peach);
+  --lavender: var(--cw-alias-lavender);
+  --sky: var(--cw-alias-sky);
+  --lime: var(--cw-alias-lime);
+  --on-lime: var(--cw-alias-on-lime);
+  --amber: var(--cw-alias-amber);
+  --teal: var(--cw-alias-teal);
+  /* Chart and art vocabularies live in the shared palette behind aliases. */
+  --web-id-foil: var(--cw-alias-id-foil);
+  --web-shadow-ink: var(--cw-alias-shadow-ink);
+  --web-qr-paper: var(--cw-alias-qr-paper);
+  --web-qr-edge: var(--cw-alias-qr-edge);
+  --web-cube-shell: var(--cw-alias-cube-shell);
+  --web-cube-cream: var(--cw-alias-cube-cream);
+  --web-cube-yellow: var(--cw-alias-cube-yellow);
+  --web-cube-red: var(--cw-alias-cube-red);
+  --web-cube-orange: var(--cw-alias-cube-orange);
+  --web-cube-green: var(--cw-alias-cube-green);
+  --web-cube-blue: var(--cw-alias-cube-blue);
+  --font-display: 'MiSans VF', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-body: 'MiSans VF', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-meta: 'MiSans VF', 'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Microsoft YaHei UI', 'Microsoft YaHei', monospace;
+  --shadow: 0 6px 24px color-mix(in srgb, var(--web-shadow-ink) 5%, transparent);
+  --shadow-soft: 0 2px 12px color-mix(in srgb, var(--web-shadow-ink) 4%, transparent);
+}
+
+:where([data-cw-theme], [data-cw-theme] *) { box-sizing: border-box; }
+/* Shared controls paint their own hover/active feedback; the UA's Android-blue
+   tap rectangle only reads as a broken selection on custom controls. */
+html {
+  background: var(--bg);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-weight: 400;
+  font-synthesis: none;
+  overflow-x: hidden;
+  background: var(--bg);
+}
+
+button, input { font: inherit; }
+button { cursor: pointer; }
+input[type='number'] { appearance: textfield; }
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button { appearance: none; margin: 0; }
+
+.route-loading {
+  display: grid; min-height: 100vh; place-items: center;
+  color: var(--muted); font: 500 12px var(--font-mono); letter-spacing: 0.08em;
+}
+
+:root {
+  --scrollbar-thumb: color-mix(in srgb, var(--cw-alias-muted) 26%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--cw-alias-muted) 48%, transparent);
+  --scrollbar-track: transparent;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :where([data-cw-theme], [data-cw-theme] *) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+
+@supports selector(::-webkit-scrollbar) {
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-thumb {
+    min-height: 32px;
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    corner-shape: round;
+    background: var(--scrollbar-thumb) border-box;
+    background-clip: content-box;
+  }
+  @media (hover: hover) {
+    :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-thumb:hover {
+      background: var(--scrollbar-thumb-hover) border-box;
+      background-clip: content-box;
+    }
+  }
+  :where([data-cw-theme], [data-cw-theme] *)::-webkit-scrollbar-corner { background: transparent; }
+}
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+.credential-username {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
