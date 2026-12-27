@@ -1035,7 +1035,7 @@ export class SpriteManager {
       workspacePath,
       skills: this.options.skills,
       palaces: this.options.palaces,
-      channelInstructions: this.options.channelInstructions?.() ?? [],
+      channelInstructions: this.options.channelInstructions,
       locale: this.options.locale,
       gitCommit: this.options.gitCommit,
       build: this.options.build,

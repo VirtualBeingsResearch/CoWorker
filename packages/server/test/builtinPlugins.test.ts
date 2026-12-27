@@ -3,7 +3,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadConfig } from '@coworker/core'
-import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import { tr } from '@coworker/i18n'
+import {
+  PLUGIN_API_VERSION,
+  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+  type CoworkerPlugin,
+} from '@coworker/plugin-sdk'
 import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
 import {
@@ -56,6 +61,10 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       },
       apply(ctx) {
         const im = ctx.services.use(IM_RUNTIME_SERVICE)
+        ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
+          id: 'builtin:platform-probe',
+          resolve: () => 'Platform Probe: use platform:* rooms for shared docs.',
+        })
         ctx.http.registerRoute({
           method: 'GET',
           path: '/platform-probe/node-id',
@@ -105,6 +114,10 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
     try {
       // 1. Both builtin:im, builtin:channel-weixin, and downstream probe are active.
       expect(booted.pluginHost.getService(IM_BRIDGE_SERVICE)).toBeDefined()
+      const imPromptInstruction = tr('prompt.channel.im')
+      const initialPrompt = booted.runtime.systemPromptBuilder!.build()
+      expect(initialPrompt).toContain(imPromptInstruction)
+      expect(initialPrompt).toContain('Platform Probe: use platform:* rooms for shared docs.')
       const nodeRes1 = await app.request('/api/admin/im/node', { headers: AUTH })
       expect(nodeRes1.status).toBe(200)
       const nodeBody1 = (await nodeRes1.json()) as { identity: { node_id: string } }
@@ -135,6 +148,9 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       expect(disableImBody.cascaded).toEqual(['builtin:platform-probe'])
       expect(booted.im).toBeUndefined()
       expect(booted.pluginHost.getService(IM_BRIDGE_SERVICE)).toBeUndefined()
+      const disabledPrompt = booted.runtime.systemPromptBuilder!.build()
+      expect(disabledPrompt).not.toContain(imPromptInstruction)
+      expect(disabledPrompt).not.toContain('Platform Probe: use platform:* rooms for shared docs.')
       expect((await app.request('/api/admin/im/node', { headers: AUTH })).status).toBe(404)
       expect((await app.request('/platform-probe/node-id')).status).not.toBe(200)
       const statusDisabled = (await (await app.request('/status')).json()) as { node_id?: string }
@@ -175,6 +191,9 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       const nodeBody2 = (await nodeRes2.json()) as { identity: { node_id: string } }
       expect(nodeBody2.identity.node_id).toBe(originalNodeId)
       expect(booted.pluginHost.getService(IM_BRIDGE_SERVICE)).toBeDefined()
+      const restoredPrompt = booted.runtime.systemPromptBuilder!.build()
+      expect(restoredPrompt).toContain(imPromptInstruction)
+      expect(restoredPrompt).toContain('Platform Probe: use platform:* rooms for shared docs.')
 
       const probe2 = await app.request('/platform-probe/node-id')
       expect(probe2.status).toBe(200)

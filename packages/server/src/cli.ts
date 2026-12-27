@@ -929,13 +929,13 @@ export async function createRuntimeFromConfig(
   let pluginHostRef: CoworkerPluginHost | null = null
   const channelInstructions = () => [
     ...channels.agentInstructions(),
-    ...(pluginHostRef?.getService(IM_RUNTIME_SERVICE) ? [tr('prompt.channel.im')] : []),
+    ...(pluginHostRef?.resolvePromptInstructions() ?? []),
   ]
   const systemPromptBuilder = new SystemPromptBuilder({
     identity,
     skills: skillsLoader,
     palaces: palacesLoader,
-    channelInstructions: channelInstructions(),
+    channelInstructions,
     thinkingPath: path.join(config.dataDir, 'thinking.md'),
     gitCommit: envSnapshot.current.git_commit ?? null,
     build: envSnapshot.runningBuild,

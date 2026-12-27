@@ -35,7 +35,7 @@ function tempDir(prefix: string): string {
 
 async function createManager(options: {
   dataDir: string
-  channelInstructions?: string[]
+  channelInstructions?: string[] | (() => string[])
   startLoops?: boolean
   reply?: (request: LLMCompleteRequest) => string
 }): Promise<SpriteManager> {
@@ -59,7 +59,12 @@ async function createManager(options: {
     locale: 'en',
     maxActiveSprites: 10,
     startLoops: options.startLoops ?? false,
-    channelInstructions: channelInstructions ? () => channelInstructions : undefined,
+    channelInstructions:
+      typeof channelInstructions === 'function'
+        ? channelInstructions
+        : channelInstructions
+          ? () => channelInstructions
+          : undefined,
   })
   cleanups.push(async () => manager.stopAll())
   return manager
@@ -149,6 +154,23 @@ describe('the sprite prompt', () => {
     const quiet = plain.create({ name: 'Lantern Keeper' }).manifest
     const quietPrompt = plain.get(quiet.id)!.runtime.systemPromptBuilder!.build()
     expect(quietPrompt).not.toContain('[CHANNELS]')
+
+    // Dynamic channelInstructions callbacks update cached sprite prompts when plugin state toggles.
+    let activeInstructions = ['Plugin Alpha: use alpha:* addresses.']
+    const dynamicManager = await createManager({
+      dataDir: tempDir('prompt-dynamic'),
+      channelInstructions: () => activeInstructions,
+    })
+    const dynamicSprite = dynamicManager.create({ name: 'Signal Scout' }).manifest
+    const dynamicBuilder = dynamicManager.get(dynamicSprite.id)!.runtime.systemPromptBuilder!
+    expect(dynamicBuilder.build()).toContain('Plugin Alpha: use alpha:* addresses.')
+
+    activeInstructions = []
+    expect(dynamicBuilder.build()).not.toContain('Plugin Alpha: use alpha:* addresses.')
+    expect(dynamicBuilder.build()).not.toContain('[CHANNELS]')
+
+    activeInstructions = ['Plugin Beta: use beta:* addresses.']
+    expect(dynamicBuilder.build()).toContain('Plugin Beta: use beta:* addresses.')
   })
 })
 

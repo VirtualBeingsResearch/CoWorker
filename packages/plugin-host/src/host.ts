@@ -4,6 +4,7 @@ import type { ChannelAdapter } from '@coworker/channels'
 import type { Tool } from '@coworker/core'
 import { getLogger } from '@coworker/logging'
 import {
+  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
   PluginHostError,
   validatePluginManifest,
   type CommunicateDestinationProvider,
@@ -298,6 +299,7 @@ export class CoworkerPluginHost {
     })
     this.upgrades = new PluginUpgradeDispatcher()
     this.extensionPoints = new ExtensionPointBus(this.logger.child('extensionPoints'))
+    this.extensionPoints.define('host', PROMPT_INSTRUCTIONS_EXTENSION_POINT)
     this.events = new PluginEventBus(this.logger.child('events'))
 
     // Encapsulate Cordis completely and route all internal notices to @coworker/logging.
@@ -424,6 +426,41 @@ export class CoworkerPluginHost {
 
   getService<T>(token: ServiceToken<T>): T | undefined {
     return this.globalServices.get(token.id)?.value as T | undefined
+  }
+
+  /**
+   * Resolves all active `prompt.instructions` contributions in deterministic
+   * priority/id order so system-prompt prefixes stay cache-stable. Faulty
+   * contributors are isolated and logged rather than aborting prompt assembly.
+   */
+  resolvePromptInstructions(): string[] {
+    const contributions = [...this.extensionPoints.list(PROMPT_INSTRUCTIONS_EXTENSION_POINT)]
+    contributions.sort((a, b) => {
+      const priorityDiff = (b.priority ?? 0) - (a.priority ?? 0)
+      if (priorityDiff !== 0) return priorityDiff
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+    })
+
+    const resolved: string[] = []
+    for (const contribution of contributions) {
+      try {
+        const raw = contribution.resolve()
+        if (typeof raw === 'string') {
+          const trimmed = raw.trim()
+          if (trimmed) resolved.push(trimmed)
+        } else if (Array.isArray(raw)) {
+          for (const item of raw) {
+            if (typeof item === 'string') {
+              const trimmed = item.trim()
+              if (trimmed) resolved.push(trimmed)
+            }
+          }
+        }
+      } catch (error) {
+        this.logger.warn(`Prompt instruction contributor "${contribution.id}" failed:`, error)
+      }
+    }
+    return resolved
   }
 
   /**

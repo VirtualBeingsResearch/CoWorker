@@ -19,8 +19,12 @@ CoWorker 服务端通过 **「内嵌 Cordis（`@cordisjs/core`）+ 外包薄 SDK
 
 | 插件 ID | 源码位置 | 职责 |
 | :--- | :--- | :--- |
-| `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 协议路由与 `/api/admin/im/*` 管理路由，并向外提供 `IM_RUNTIME_SERVICE` 供后续协作平台等下游插件依赖 |
+| `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | 托管 `ImRuntime`、`ImProtoAttentionBridge`、`ImToolService`、`/a2a*` 协议路由与 `/api/admin/im/*` 管理路由，向 `prompt.instructions` 贡献 IM 提示词指令，并向外提供 `IM_RUNTIME_SERVICE` 供后续协作平台等下游插件依赖 |
 | `builtin:channel-weixin` | `packages/server/src/plugins/weixinPlugin.ts` | 托管 `WeixinChannelManager`、通过 `ChannelRegistry` 注册渠道与管理快照，支持运行时热启停 |
+
+## 内置骨架扩展点
+
+- **`PROMPT_INSTRUCTIONS_EXTENSION_POINT`（`prompt.instructions`）**：由宿主在 `CoworkerPluginHost` 初始化时定义并从 `@coworker/plugin-sdk` 导出。任何插件都可以通过 `ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, { id, priority?, resolve })` 向主线与精灵的 `[CHANNELS]` System Prompt 段落动态贡献能力说明；宿主按 `priority` 降序、`id` 升序稳定排序（保护 Prompt Cache 前缀）并隔离单插件异常，插件停用或卸载时自动摘除。
 
 ## 管理 API 与 Web 控制台
 

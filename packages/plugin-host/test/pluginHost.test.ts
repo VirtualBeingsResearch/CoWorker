@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   PLUGIN_API_VERSION,
+  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
   defineEventToken,
   defineExtensionPoint,
   defineServiceToken,
@@ -518,5 +519,72 @@ describe('CoworkerPluginHost lifecycle, DAG chaining, and nested sub-plugins', (
     expect(channelUnregistered).toEqual(['broken-chan'])
 
     await host.shutdown()
+  })
+
+  it('resolves built-in prompt.instructions deterministically, isolates throwing contributors, and cleans up on disable', async () => {
+    const host = createHost()
+
+    host.register(
+      makePlugin('builtin:prompt-low', (ctx) => {
+        ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
+          id: 'b-same-priority',
+          priority: 0,
+          resolve: () => '  Instruction B  ',
+        })
+        ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
+          id: 'a-same-priority',
+          priority: 0,
+          resolve: () => ['Instruction A1', '', '  Instruction A2  '],
+        })
+      }),
+    )
+
+    host.register(
+      makePlugin('builtin:prompt-high', (ctx) => {
+        ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
+          id: 'high',
+          priority: 10,
+          resolve: () => 'Instruction High',
+        })
+        ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
+          id: 'broken',
+          priority: 20,
+          resolve: () => {
+            throw new Error('broken prompt contributor')
+          },
+        })
+        ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
+          id: 'omitted',
+          priority: 5,
+          resolve: () => null,
+        })
+      }),
+    )
+
+    await host.start()
+    expect(host.resolvePromptInstructions()).toEqual([
+      'Instruction High',
+      'Instruction A1',
+      'Instruction A2',
+      'Instruction B',
+    ])
+
+    await host.disable('builtin:prompt-high')
+    expect(host.resolvePromptInstructions()).toEqual([
+      'Instruction A1',
+      'Instruction A2',
+      'Instruction B',
+    ])
+
+    await host.enable('builtin:prompt-high')
+    expect(host.resolvePromptInstructions()).toEqual([
+      'Instruction High',
+      'Instruction A1',
+      'Instruction A2',
+      'Instruction B',
+    ])
+
+    await host.shutdown()
+    expect(host.resolvePromptInstructions()).toEqual([])
   })
 })

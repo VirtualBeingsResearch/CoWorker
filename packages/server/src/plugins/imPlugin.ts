@@ -8,7 +8,13 @@ import {
   type RelayClient,
   type TunnelManager,
 } from '@coworker/core'
-import { PLUGIN_API_VERSION, defineServiceToken, type CoworkerPlugin } from '@coworker/plugin-sdk'
+import { tr } from '@coworker/i18n'
+import {
+  PLUGIN_API_VERSION,
+  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
+  defineServiceToken,
+  type CoworkerPlugin,
+} from '@coworker/plugin-sdk'
 import { ackImFramesRequest, receiveImFrameRequest, streamImFramesRequest } from '../imRoutes.js'
 import type { detectTailscaleHttpsCandidates } from '../tailscale.js'
 import { registerImAdminRoutes } from './imAdminRoutes.js'
@@ -126,6 +132,11 @@ export function createImPlugin(options: ImPluginOptions): CoworkerPlugin {
         getImPublicEndpoint: options.getImPublicEndpoint,
         setImPublicEndpoint: options.setImPublicEndpoint,
         detectEndpointCandidates: options.detectEndpointCandidates,
+      })
+
+      ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, {
+        id: IM_PLUGIN_ID,
+        resolve: () => tr('prompt.channel.im'),
       })
 
       ctx.services.provide(IM_RUNTIME_SERVICE, im)

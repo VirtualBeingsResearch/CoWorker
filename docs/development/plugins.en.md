@@ -19,8 +19,12 @@ The CoWorker server manages outer capabilities through a **Cordis-inside (`@cord
 
 | Plugin ID | Source | Responsibility |
 | :--- | :--- | :--- |
-| `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; provides `IM_RUNTIME_SERVICE` for downstream plugins such as the collaboration platform |
+| `builtin:im` | `packages/server/src/plugins/imPlugin.ts` | Owns `ImRuntime`, `ImProtoAttentionBridge`, `ImToolService`, `/a2a*` protocol routes, and `/api/admin/im/*` admin routes; contributes IM prompt guidance to `prompt.instructions` and provides `IM_RUNTIME_SERVICE` for downstream plugins such as the collaboration platform |
 | `builtin:channel-weixin` | `packages/server/src/plugins/weixinPlugin.ts` | Owns `WeixinChannelManager`, registers the channel adapter and management provider on `ChannelRegistry`, and supports live enable/disable |
+
+## Built-in Skeletal Extension Points
+
+- **`PROMPT_INSTRUCTIONS_EXTENSION_POINT` (`prompt.instructions`)**: Defined by `CoworkerPluginHost` at construction and exported from `@coworker/plugin-sdk`. Any plugin can call `ctx.extensionPoints.contribute(PROMPT_INSTRUCTIONS_EXTENSION_POINT, { id, priority?, resolve })` to contribute capability guidance to the `[CHANNELS]` system-prompt section for both the main line and sprites. Contributions are sorted deterministically by `priority` descending then `id` ascending (preserving prompt-cache prefix stability), faulty resolvers are isolated, and contributions are removed automatically on disable or unload.
 
 ## Admin API and Web Console
 

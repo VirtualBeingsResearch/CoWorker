@@ -1,9 +1,11 @@
 export {
+  PROMPT_INSTRUCTIONS_EXTENSION_POINT,
   defineEventToken,
   defineExtensionPoint,
   defineServiceToken,
   type EventToken,
   type ExtensionPointToken,
+  type PromptInstructionContribution,
   type ServiceToken,
 } from './tokens.js'
 export {
