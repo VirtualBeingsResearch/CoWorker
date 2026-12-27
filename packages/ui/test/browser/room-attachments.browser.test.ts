@@ -16,7 +16,7 @@ if (!chromiumReady && chromiumRequired)
   throw new Error('Chromium is required for browser tests; run pnpm run browser:install chromium')
 
 it.skipIf(!chromiumReady)(
-  'shows viewed image previews bare and rows batches of them in one grid',
+  'shows viewed image previews bare and rows batches of them in one strip',
   async () => {
     const bundle = await build({
       stdin: {
@@ -116,11 +116,11 @@ it.skipIf(!chromiumReady)(
         })
         return { items, frames }
       })
-      // `.cwim-files li` paints attachment items as wrapping flex rows; the
-      // preview must win that cascade and render as a bare clickable frame.
+      // The `.cwim-images` strip flows previews as a wrapping flex row; each
+      // viewed preview is a bare clickable frame at its own size, not a chip row.
       expect(layout.items.length).toBe(2)
       for (const frame of layout.frames) {
-        expect(frame.display).toBe('grid')
+        expect(frame.display).toBe('block')
         expect(frame.bare).toBe(true)
         expect(frame.framed).toBe(true)
       }
