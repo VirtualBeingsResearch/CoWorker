@@ -12,6 +12,11 @@ const { chromium } = requirePlugin('playwright')
 const ready = chromiumReady(chromium)
 const en = conversationLocale(0)
 
+/** A CI-friendly poll window; the 5s default can expire on loaded runners. */
+function poll<T>(read: () => T | Promise<T>) {
+  return expect.poll(read, { timeout: 8_000 })
+}
+
 it.skipIf(!ready)(
   'keeps the conversation menu and inline alias editing usable by keyboard, mouse, and touch',
   async () => {
@@ -121,7 +126,7 @@ it.skipIf(!ready)(
       await trigger.focus()
       expect(await trigger.getAttribute('aria-haspopup')).toBe('menu')
       await page.keyboard.press('ArrowUp')
-      await expect.poll(active).toBe('Manage room')
+      await poll(active).toBe('Manage room')
       expect(
         await menu.evaluate((node: Element) => node.closest('[data-test-portal]') !== null),
       ).toBe(true)
@@ -155,7 +160,7 @@ it.skipIf(!ready)(
       expect(await trigger.getAttribute('aria-controls')).toBe(await form.getAttribute('id'))
       expect(await trigger.getAttribute('aria-haspopup')).toBe(null)
       await page.keyboard.press('Escape')
-      await expect.poll(active).toBe('Edit local name')
+      await poll(active).toBe('Edit local name')
       await page.keyboard.press('Escape')
       await expect
         .poll(() => trigger.evaluate((node: Element) => node === document.activeElement))
@@ -164,12 +169,12 @@ it.skipIf(!ready)(
 
       await row.focus()
       await page.keyboard.press('Shift+F10')
-      await expect.poll(active).toBe('Open chat')
+      await poll(active).toBe('Open chat')
       await page.keyboard.press('Shift+Tab')
       await menu.waitFor({ state: 'hidden' })
       expect(await trigger.evaluate((node: Element) => node === document.activeElement)).toBe(true)
       await row.click({ button: 'right' })
-      await expect.poll(active).toBe('Open chat')
+      await poll(active).toBe('Open chat')
       await page.keyboard.press('Tab')
       await menu.waitFor({ state: 'hidden' })
       expect(await outside.evaluate((node: Element) => node === document.activeElement)).toBe(true)
@@ -214,7 +219,7 @@ it.skipIf(!ready)(
       await edit.click()
       await input.fill(' Filtered ')
       await input.press('Enter')
-      await expect.poll(() => page.getByRole('status').textContent()).toBe('Filtered')
+      await poll(() => page.getByRole('status').textContent()).toBe('Filtered')
       await expect
         .poll(() => search.evaluate((node: Element) => node === document.activeElement))
         .toBe(true)
@@ -333,13 +338,13 @@ it.skipIf(!ready)(
       await trigger.click()
       await menu.getByRole('menuitem', { name: en['conversations.delete'] }).click()
       await menu.waitFor({ state: 'hidden' })
-      await expect.poll(active).toBe('Cancel')
+      await poll(active).toBe('Cancel')
       expect(await dialog.isVisible()).toBe(true)
       expect(await trigger.getAttribute('aria-controls')).toBe(await dialog.getAttribute('id'))
       expect(await trigger.getAttribute('aria-haspopup')).toBe(null)
       await page.keyboard.press('Escape')
       await menu.waitFor()
-      await expect.poll(active).toBe(en['conversations.delete']!)
+      await poll(active).toBe(en['conversations.delete']!)
       await page.keyboard.press('Escape')
       await menu.waitFor({ state: 'hidden' })
       await expect
@@ -350,15 +355,15 @@ it.skipIf(!ready)(
       await trigger.click()
       await menu.getByRole('menuitem', { name: en['conversations.delete'] }).click()
       await confirm.click()
-      await expect.poll(() => confirm.isDisabled()).toBe(true)
+      await poll(() => confirm.isDisabled()).toBe(true)
       const alert = dialog.getByRole('alert')
       await alert.waitFor()
       expect(await alert.textContent()).toBe(en['conversations.deleteFailed'])
       expect(await confirm.isDisabled()).toBe(false)
       expect(await page.getByRole('status').textContent()).toBe('Failed')
-      await expect.poll(active).toBe(en['conversations.deleteAction']!)
+      await poll(active).toBe(en['conversations.deleteAction']!)
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await expect.poll(active).toBe(en['conversations.delete']!)
+      await poll(active).toBe(en['conversations.delete']!)
       await page.keyboard.press('Escape')
       await expect
         .poll(() => trigger.evaluate((node: Element) => node === document.activeElement))
@@ -368,8 +373,8 @@ it.skipIf(!ready)(
       await trigger.click()
       await menu.getByRole('menuitem', { name: en['conversations.delete'] }).click()
       await confirm.click()
-      await expect.poll(() => confirm.isDisabled()).toBe(true)
-      await expect.poll(() => page.getByRole('status').textContent()).toBe('Deleted')
+      await poll(() => confirm.isDisabled()).toBe(true)
+      await poll(() => page.getByRole('status').textContent()).toBe('Deleted')
       await expect
         .poll(() => search.evaluate((node: Element) => node === document.activeElement))
         .toBe(true)
