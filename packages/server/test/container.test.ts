@@ -44,6 +44,14 @@ afterEach(() => {
 })
 
 describe('Container image & compose definitions', () => {
+  it('runs an init process for Coworker to reap orphaned children', () => {
+    const compose = YAML.parse(readFileSync(COMPOSE_FILE, 'utf8')) as {
+      services?: { coworker?: { init?: boolean } }
+    }
+
+    expect(compose.services?.coworker?.init).toBe(true)
+  })
+
   it('keeps Python 3.14 bookworm base with Node 24, pnpm, Chroma mem0 default, and TS CMD', () => {
     const dockerfile = readFileSync(DOCKERFILE, 'utf8')
     const pyproject = readFileSync(PYPROJECT, 'utf8')

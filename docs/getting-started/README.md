@@ -28,7 +28,7 @@
 ### 直接运行 Docker 镜像（推荐首次使用）
 
 ```bash
-docker run --name coworker \
+docker run --init --name coworker \
   -p 127.0.0.1:8000:8000 \
   -e API__HOST=0.0.0.0 \
   ghcr.io/virtualbeingsresearch/coworker:offline
