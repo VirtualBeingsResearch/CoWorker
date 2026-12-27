@@ -372,7 +372,7 @@ describe('bare IM peer address guidance', () => {
     expect(isImDestination('coworker-desktop:d:local:1')).toBe(false)
 
     await withLocale('zh-CN', async () => {
-      await expect(send(bare)).rejects.toThrow(`请改用 ${canonical}`)
+      await expect(send(bare)).rejects.toThrow(`可改用 ${canonical}`)
     })
     await withLocale('en', async () => {
       await expect(send(bare)).rejects.toThrow(`Use ${canonical} instead.`)
