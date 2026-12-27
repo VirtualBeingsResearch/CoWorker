@@ -1,4 +1,5 @@
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
+import { Close } from '../icons/index.js'
 import css from './Chip.module.css'
 
 export type ChipTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
@@ -30,51 +31,62 @@ export function Chip({
   ...props
 }: ChipProps) {
   const classes = [css.chip, className].filter(Boolean).join(' ')
-  const body = (
-    <>
-      <span className={css.label}>{children}</span>
-      {actionIcon}
-      {onRemove && (
-        <button
-          type="button"
-          className={css.remove}
-          disabled={disabled}
-          aria-label={removeLabel}
-          title={removeLabel}
-          onClick={(event) => {
-            event.stopPropagation()
-            onRemove()
-          }}
-        >
-          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="none">
-            <path
-              d="m4 4 8 8M12 4l-8 8"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
-      )}
-    </>
-  )
-  if (onClick) {
+  const removeButton = onRemove ? (
+    <button
+      type="button"
+      className={css.remove}
+      disabled={disabled}
+      aria-label={removeLabel}
+      title={removeLabel}
+      onClick={(event) => {
+        event.stopPropagation()
+        onRemove()
+      }}
+    >
+      <Close size={12} />
+    </button>
+  ) : null
+
+  if (onClick && !onRemove) {
     return (
       <button
         {...props}
         type="button"
         disabled={disabled}
         onClick={onClick}
-        data-cw-chip={tone}
+        data-cw-chip=""
+        data-cw-tone={tone}
         className={classes}
       >
-        {body}
+        <span className={css.label}>{children}</span>
+        {actionIcon}
       </button>
     )
   }
+
+  if (onClick && onRemove) {
+    return (
+      <span
+        {...props}
+        data-cw-chip=""
+        data-cw-tone={tone}
+        data-cw-chip-split=""
+        className={classes}
+      >
+        <button type="button" className={css.action} disabled={disabled} onClick={onClick}>
+          <span className={css.label}>{children}</span>
+          {actionIcon}
+        </button>
+        {removeButton}
+      </span>
+    )
+  }
+
   return (
-    <span {...props} data-cw-chip={tone} className={classes}>
-      {body}
+    <span {...props} data-cw-chip="" data-cw-tone={tone} className={classes}>
+      <span className={css.label}>{children}</span>
+      {actionIcon}
+      {removeButton}
     </span>
   )
 }

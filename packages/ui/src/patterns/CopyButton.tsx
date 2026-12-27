@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, type ButtonProps } from '../primitives/Button.js'
+import { IconButton } from '../primitives/IconButton.js'
 import { Check, Close, Copy } from '../icons/index.js'
 import css from './CopyButton.module.css'
 
@@ -25,23 +26,26 @@ export type CopyButtonProps = {
 
 type CopyState = 'idle' | 'copying' | 'copied' | 'failed'
 
-async function writeClipboard(value: string): Promise<void> {
+async function writeClipboard(value: string, host?: HTMLElement | null): Promise<void> {
   try {
     await navigator.clipboard.writeText(value)
     return
   } catch (error) {
     // Insecure contexts expose no async clipboard; fall back before failing.
-    const document = globalThis.document
+    // Mount inside an open modal dialog when present so top-layer inertness
+    // does not block selecting the temporary textarea.
+    const document = host?.ownerDocument ?? globalThis.document
     if (!document) throw error
+    const mount = host?.closest('dialog[open]') ?? document.body
     const textarea = document.createElement('textarea')
     textarea.value = value
     textarea.setAttribute('readonly', '')
     textarea.style.position = 'fixed'
     textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
+    mount.appendChild(textarea)
     textarea.select()
     const copied = document.execCommand('copy')
-    document.body.removeChild(textarea)
+    mount.removeChild(textarea)
     if (!copied) throw error
   }
 }
@@ -64,22 +68,36 @@ export function CopyButton({
   className,
 }: CopyButtonProps) {
   const [state, setState] = useState<CopyState>('idle')
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const mounted = useRef(true)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(timer.current), [])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      clearTimeout(timer.current)
+    }
+  }, [])
 
   const copy = async () => {
     clearTimeout(timer.current)
     setState('copying')
     try {
       const resolved = typeof value === 'function' ? await value() : value
-      await writeClipboard(resolved)
+      await writeClipboard(resolved, buttonRef.current)
+      if (!mounted.current) return
       setState('copied')
       onCopied?.()
-      timer.current = setTimeout(() => setState('idle'), resetDelayMs)
+      timer.current = setTimeout(() => {
+        if (mounted.current) setState('idle')
+      }, resetDelayMs)
     } catch (error) {
+      if (!mounted.current) return
       setState('failed')
       onError?.(error)
-      timer.current = setTimeout(() => setState('idle'), resetDelayMs)
+      timer.current = setTimeout(() => {
+        if (mounted.current) setState('idle')
+      }, resetDelayMs)
     }
   }
 
@@ -93,18 +111,35 @@ export function CopyButton({
         : state === 'failed'
           ? (failedLabel ?? label)
           : label
+  if (iconOnly) {
+    return (
+      <IconButton
+        ref={buttonRef}
+        type="button"
+        title={title ?? text}
+        variant={variant}
+        size={size}
+        disabled={disabled || state === 'copying'}
+        aria-label={text}
+        className={[css.icon, className].filter(Boolean).join(' ') || undefined}
+        onClick={() => void copy()}
+      >
+        {stateIcon}
+      </IconButton>
+    )
+  }
   return (
     <Button
+      ref={buttonRef}
       type="button"
       title={title}
       variant={variant}
       size={size}
       disabled={disabled || state === 'copying'}
-      aria-label={iconOnly ? text : undefined}
-      className={[iconOnly ? css.icon : '', className].filter(Boolean).join(' ') || undefined}
+      className={className}
       onClick={() => void copy()}
     >
-      {iconOnly ? stateIcon : text}
+      {text}
     </Button>
   )
 }

@@ -7,20 +7,24 @@ export function InspectorHeader({
   close,
   eyebrow,
   description,
+  titleId,
+  descriptionId,
   className,
 }: {
   title: ReactNode
   close: ReactNode
   eyebrow?: ReactNode
   description?: ReactNode
+  titleId?: string
+  descriptionId?: string
   className?: string
 }) {
   return (
     <header className={[css.header, className].filter(Boolean).join(' ')}>
       <div className={css.copy}>
         {eyebrow && <span>{eyebrow}</span>}
-        <h2>{title}</h2>
-        {description && <p>{description}</p>}
+        <h2 id={titleId}>{title}</h2>
+        {description && <p id={descriptionId}>{description}</p>}
       </div>
       {close}
     </header>

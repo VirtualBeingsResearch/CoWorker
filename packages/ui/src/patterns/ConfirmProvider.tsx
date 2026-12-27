@@ -56,6 +56,7 @@ export function ConfirmProvider({
   queueRef.current = queue
   const sequence = useRef(0)
   const busyRef = useRef(false)
+  const mountedRef = useRef(true)
   const opener = useRef<HTMLElement | null>(null)
   const current = queue[0]
   const [busy, setBusy] = useState(false)
@@ -72,38 +73,45 @@ export function ConfirmProvider({
     })
   }, [])
 
-  const settle = useCallback((confirmed: boolean) => {
+  const settle = useCallback((requestKey: number, confirmed: boolean) => {
     const request = queueRef.current[0]
+    if (!request || request.key !== requestKey) return
     busyRef.current = false
-    setBusy(false)
-    setRuntimeError(undefined)
-    setQueue((existing) => existing.slice(1))
-    request?.resolve(confirmed)
+    if (mountedRef.current) {
+      setBusy(false)
+      setRuntimeError(undefined)
+      setQueue((existing) => existing.filter((entry) => entry.key !== requestKey))
+    }
+    request.resolve(confirmed)
   }, [])
 
-  const runConfirm = useCallback(async () => {
-    const request = queueRef.current[0]
-    if (!request || busyRef.current) return
-    setRuntimeError(undefined)
-    if (!request.onConfirm) {
-      settle(true)
-      return
-    }
-    busyRef.current = true
-    setBusy(true)
-    try {
-      await request.onConfirm()
-      settle(true)
-    } catch (caught) {
-      busyRef.current = false
-      setBusy(false)
-      setRuntimeError(
-        request.formatError?.(caught) ??
-          defaults.formatError?.(caught) ??
-          (caught instanceof Error && caught.message ? caught.message : String(caught)),
-      )
-    }
-  }, [defaults, settle])
+  const runConfirm = useCallback(
+    async (requestKey: number) => {
+      const request = queueRef.current[0]
+      if (!request || request.key !== requestKey || busyRef.current) return
+      setRuntimeError(undefined)
+      if (!request.onConfirm) {
+        settle(requestKey, true)
+        return
+      }
+      busyRef.current = true
+      setBusy(true)
+      try {
+        await request.onConfirm()
+        settle(requestKey, true)
+      } catch (caught) {
+        busyRef.current = false
+        if (!mountedRef.current) return
+        setBusy(false)
+        setRuntimeError(
+          request.formatError?.(caught) ??
+            defaults.formatError?.(caught) ??
+            (caught instanceof Error && caught.message ? caught.message : String(caught)),
+        )
+      }
+    },
+    [defaults, settle],
+  )
 
   // A queue entry resolves to false when its dialog is dismissed.
   useEffect(() => {
@@ -115,18 +123,20 @@ export function ConfirmProvider({
   }, [current])
 
   // Unmounting must never leave callers awaiting forever.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
       for (const request of queueRef.current) request.resolve(false)
-    },
-    [],
-  )
+    }
+  }, [])
 
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
       {current && (
         <ConfirmDialog
+          key={current.key}
           title={current.title}
           description={current.description}
           tone={current.tone}
@@ -135,8 +145,8 @@ export function ConfirmProvider({
           confirmInput={current.confirmInput}
           error={runtimeError ?? current.error}
           busy={busy}
-          onConfirm={() => void runConfirm()}
-          onDismiss={() => settle(false)}
+          onConfirm={() => void runConfirm(current.key)}
+          onDismiss={() => settle(current.key, false)}
         >
           {current.children}
         </ConfirmDialog>

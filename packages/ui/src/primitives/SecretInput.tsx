@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useRef, useState, type ComponentPropsWithoutRef } from 'react'
 import { IconButton } from './IconButton.js'
 import { Input } from './FormControl.js'
-import { Eye, EyeOff } from '../icons/index.js'
+import { Close, Eye, EyeOff } from '../icons/index.js'
 import css from './SecretInput.module.css'
 
 export type SecretInputProps = Omit<ComponentPropsWithoutRef<'input'>, 'type'> & {
@@ -43,15 +43,20 @@ export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(functi
     [ref],
   )
   const [revealed, setRevealed] = useState(false)
-  const [hasValue, setHasValue] = useState(
-    () =>
-      (typeof value === 'string' && value.length > 0) ||
-      (typeof defaultValue === 'string' && defaultValue.length > 0),
+  const controlled = value !== undefined
+  const [uncontrolledHasValue, setUncontrolledHasValue] = useState(
+    () => typeof defaultValue === 'string' && defaultValue.length > 0,
   )
+  const hasValue = controlled ? String(value).length > 0 : uncontrolledHasValue
   const clearable = Boolean(clearLabel) && !disabled && !readOnly
+  const invalid = props['aria-invalid'] === true || props['aria-invalid'] === 'true'
 
   return (
-    <span className={[css.secret, className].filter(Boolean).join(' ')} data-cw-secret>
+    <span
+      className={[css.secret, className].filter(Boolean).join(' ')}
+      data-cw-secret
+      data-cw-invalid={invalid || undefined}
+    >
       <Input
         {...props}
         ref={attachInput}
@@ -62,7 +67,7 @@ export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(functi
         readOnly={readOnly}
         className={css.input}
         onChange={(event) => {
-          setHasValue(event.currentTarget.value.length > 0)
+          if (!controlled) setUncontrolledHasValue(event.currentTarget.value.length > 0)
           onChange?.(event)
         }}
       />
@@ -75,15 +80,15 @@ export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(functi
             title={clearLabel}
             onClick={() => {
               const element = input.current
-              if (element && value === undefined) {
+              if (element && !controlled) {
                 element.value = ''
-                setHasValue(false)
-                element.focus({ preventScroll: true })
+                setUncontrolledHasValue(false)
               }
               onClear?.()
+              element?.focus({ preventScroll: true })
             }}
           >
-            <CloseIcon />
+            <Close size={14} />
           </IconButton>
         )}
         <IconButton
@@ -99,11 +104,3 @@ export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(functi
     </span>
   )
 })
-
-function CloseIcon() {
-  return (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none">
-      <path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  )
-}

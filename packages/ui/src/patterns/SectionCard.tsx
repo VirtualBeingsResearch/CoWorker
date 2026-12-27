@@ -7,11 +7,14 @@ export type SectionCardProps = {
   title: ReactNode
   description?: ReactNode
   badge?: { label: ReactNode; tone?: TagTone }
+  badgeShape?: 'tag' | 'pill'
   action?: ReactNode
   footer?: ReactNode
   headingLevel?: 'h2' | 'h3'
   className?: string
   headerClassName?: string
+  headingClassName?: string
+  actionsClassName?: string
   bodyClassName?: string
   children: ReactNode
 }
@@ -22,11 +25,14 @@ export function SectionCard({
   title,
   description,
   badge,
+  badgeShape = 'tag',
   action,
   footer,
   headingLevel = 'h2',
   className,
   headerClassName,
+  headingClassName,
+  actionsClassName,
   bodyClassName,
   children,
 }: SectionCardProps) {
@@ -38,18 +44,20 @@ export function SectionCard({
       aria-labelledby={titleId}
     >
       <header className={[css.header, headerClassName].filter(Boolean).join(' ')}>
-        <div className={css.heading}>
+        <div className={[css.heading, headingClassName].filter(Boolean).join(' ')}>
           <Heading id={titleId} className={css.title}>
             {title}
-            {badge && (
-              <Tag tone={badge.tone ?? 'neutral'} className={css.badge}>
-                {badge.label}
-              </Tag>
-            )}
           </Heading>
           {description && <p className={css.description}>{description}</p>}
         </div>
-        {action && <div className={css.action}>{action}</div>}
+        {badge && (
+          <Tag shape={badgeShape} tone={badge.tone ?? 'neutral'} className={css.badge}>
+            {badge.label}
+          </Tag>
+        )}
+        {action && (
+          <div className={[css.action, actionsClassName].filter(Boolean).join(' ')}>{action}</div>
+        )}
       </header>
       <div className={[css.body, bodyClassName].filter(Boolean).join(' ')}>{children}</div>
       {footer && <footer className={css.footer}>{footer}</footer>}

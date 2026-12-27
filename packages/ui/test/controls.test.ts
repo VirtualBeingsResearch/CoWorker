@@ -2,8 +2,17 @@ import { Fragment, createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { SegmentedTabs, SegmentedTabPanel } from '../src/primitives/SegmentedTabs.js'
+import { Tabs, TabPanel } from '../src/primitives/Tabs.js'
+import { Chip } from '../src/primitives/Chip.js'
+import { ProgressBar } from '../src/primitives/ProgressBar.js'
+import { SecretInput } from '../src/primitives/SecretInput.js'
 import { SearchField } from '../src/primitives/SearchField.js'
 import { SettingsRow } from '../src/patterns/Settings.js'
+import { SectionCard } from '../src/patterns/SectionCard.js'
+import { CopyButton } from '../src/patterns/CopyButton.js'
+import { TagInput } from '../src/patterns/TagInput.js'
+import { Pagination } from '../src/patterns/Pagination.js'
+import { Drawer } from '../src/patterns/Drawer.js'
 import { CommandPalette } from '../src/patterns/CommandPalette.js'
 import { FloatingCapsule } from '../src/patterns/FloatingCapsule.js'
 import { InspectorHeader } from '../src/patterns/InspectorHeader.js'
@@ -316,5 +325,146 @@ describe('outside dismissal', () => {
     document.dispatch('pointerdown', { composedPath: () => [{}, document] })
     expect(onDismiss).toHaveBeenCalledTimes(1)
     observer.dispose()
+  })
+})
+
+describe('Phase 4 shared controls markup', () => {
+  it('paints Chip tones via data-cw-tone and avoids nested buttons when both clickable and removable', () => {
+    const simple = renderToStaticMarkup(
+      createElement(Chip, { tone: 'warning', onClick: vi.fn() }, 'Override'),
+    )
+    expect(simple).toContain('data-cw-chip=""')
+    expect(simple).toContain('data-cw-tone="warning"')
+    expect(simple).toMatch(/^<button[^>]*type="button"/)
+
+    const split = renderToStaticMarkup(
+      createElement(
+        Chip,
+        { tone: 'danger', onClick: vi.fn(), onRemove: vi.fn(), removeLabel: 'Remove' },
+        'Rule',
+      ),
+    )
+    expect(split).toMatch(/^<span[^>]*data-cw-chip-split=""/)
+    expect(split).toContain('data-cw-tone="danger"')
+    expect(split).not.toMatch(/<button[^>]*>(?:(?!<\/button>)[\s\S])*<button/)
+    expect(split.match(/<button /g)?.length).toBe(2)
+  })
+
+  it('renders TagInput without an inner form and preserves duplicate keys cleanly', () => {
+    const html = renderToStaticMarkup(
+      createElement(TagInput, {
+        values: ['alpha', 'alpha'],
+        onChange: vi.fn(),
+        addLabel: 'Add tag',
+        removeLabel: (v) => `Remove ${v}`,
+        allowDuplicates: true,
+      }),
+    )
+    expect(html).not.toContain('<form')
+    expect(html.match(/Remove alpha/g)?.length).toBe(4)
+  })
+
+  it('marks SecretInput frame invalid and hides clear when controlled value is empty', () => {
+    const empty = renderToStaticMarkup(
+      createElement(SecretInput, {
+        value: '',
+        onChange: vi.fn(),
+        showLabel: 'Show',
+        hideLabel: 'Hide',
+        clearLabel: 'Clear',
+        'aria-invalid': true,
+      }),
+    )
+    expect(empty).toContain('data-cw-invalid="true"')
+    expect(empty).not.toContain('aria-label="Clear"')
+  })
+
+  it('omits dangling aria-controls on standalone Tabs and wires them when tabsId is given', () => {
+    const standalone = renderToStaticMarkup(
+      createElement(Tabs, {
+        label: 'Sections',
+        value: 'a',
+        onChange: vi.fn(),
+        options: [
+          { value: 'a', label: 'Alpha', count: 3 },
+          { value: 'b', label: 'Beta' },
+        ],
+      }),
+    )
+    expect(standalone).not.toContain('aria-controls=')
+    expect(standalone).toContain('>3<')
+
+    const paired = renderToStaticMarkup(
+      createElement(
+        Fragment,
+        null,
+        createElement(Tabs, {
+          tabsId: 'view',
+          label: 'Sections',
+          value: 'a',
+          onChange: vi.fn(),
+          options: [{ value: 'a', label: 'Alpha' }],
+        }),
+        createElement(TabPanel, { tabsId: 'view', value: 'a', active: true, children: 'Body' }),
+      ),
+    )
+    expect(paired).toContain('aria-controls="view-panel-a"')
+    expect(paired).toContain('id="view-panel-a"')
+  })
+
+  it('renders ProgressBar, SectionCard, CopyButton, Pagination, and Drawer accessibility hooks', () => {
+    const bar = renderToStaticMarkup(
+      createElement(ProgressBar, { value: Number.NaN, max: 100, label: 'Quota', tone: 'danger' }),
+    )
+    expect(bar).toContain('aria-valuenow="0"')
+    expect(bar).toContain('data-cw-progress-tone="danger"')
+
+    const card = renderToStaticMarkup(
+      createElement(SectionCard, {
+        title: 'Providers',
+        description: 'Model endpoints',
+        badge: { label: 'Hot', tone: 'success' },
+        footer: createElement('span', null, 'Footer'),
+        children: 'Content',
+      }),
+    )
+    expect(card).toContain('Providers')
+    expect(card).toContain('Hot')
+    expect(card).toContain('Footer')
+
+    const copyIcon = renderToStaticMarkup(
+      createElement(CopyButton, {
+        value: 'abc',
+        label: 'Copy',
+        copiedLabel: 'Copied',
+        iconOnly: true,
+      }),
+    )
+    expect(copyIcon).toContain('aria-label="Copy"')
+
+    const pager = renderToStaticMarkup(
+      createElement(Pagination, {
+        mode: 'loadMore',
+        hasMore: true,
+        loading: false,
+        onLoadMore: vi.fn(),
+        loadMoreLabel: 'Load more',
+        loadingLabel: 'Loading',
+        summary: '10 shown',
+      }),
+    )
+    expect(pager).toContain('Load more')
+    expect(pager).toContain('10 shown')
+
+    const drawer = renderToStaticMarkup(
+      createElement(Drawer, {
+        title: createElement('span', null, 'Inspect'),
+        description: 'Read-only view',
+        closeLabel: 'Close',
+        onDismiss: vi.fn(),
+        children: 'Details',
+      }),
+    )
+    expect(drawer).toMatch(/<dialog[^>]*aria-labelledby="([^"]+)"[^>]*aria-describedby="([^"]+)"/)
   })
 })

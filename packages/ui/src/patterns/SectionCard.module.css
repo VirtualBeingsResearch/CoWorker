@@ -1,10 +1,12 @@
-.card {
+/* Zero-specificity defaults allow host frame wrappers (SettingsCard, Panel) to
+   keep their design geometry while sharing the SectionCard structure. */
+:where(.card) {
   display: grid;
   gap: 14px;
   min-inline-size: 0;
 }
 
-.header {
+:where(.header) {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -12,13 +14,13 @@
   gap: 10px;
 }
 
-.heading {
+:where(.heading) {
   display: grid;
   gap: 4px;
   min-inline-size: 0;
 }
 
-.title {
+:where(.title) {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -28,14 +30,14 @@
   overflow-wrap: anywhere;
 }
 
-.description {
+:where(.description) {
   margin: 0;
   color: var(--cw-alias-muted);
   font-size: var(--cw-text-sm);
   overflow-wrap: anywhere;
 }
 
-.action {
+:where(.action) {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -43,13 +45,13 @@
   flex: none;
 }
 
-.body {
+:where(.body) {
   display: grid;
   gap: 12px;
   min-inline-size: 0;
 }
 
-.footer {
+:where(.footer) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

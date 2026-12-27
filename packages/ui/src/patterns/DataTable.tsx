@@ -1,8 +1,11 @@
 import type { AriaAttributes, Key, ReactNode } from 'react'
 import { useScrollableRegion } from '../hooks/scrollableRegion.js'
 import { Skeleton } from '../primitives/Skeleton.js'
-import { Chevron, ChevronDown } from '../icons/index.js'
+import { ChevronDown, ChevronUp } from '../icons/index.js'
 import css from './DataTable.module.css'
+
+const INTERACTIVE_ROW_CHILD =
+  'button, a[href], input, select, textarea, summary, [role="button"], [role="link"]'
 
 export type DataTableColumn<Row> = {
   id: string
@@ -59,6 +62,7 @@ export function DataTable<Row>({
         className={[css.table, className].filter(Boolean).join(' ')}
         aria-label={label}
         aria-labelledby={labelledBy}
+        aria-busy={loading || undefined}
       >
         <thead>
           <tr>
@@ -70,6 +74,7 @@ export function DataTable<Row>({
                   </th>
                 )
               }
+              const ascending = column.sort === 'ascending'
               const descending = column.sort === 'descending'
               return (
                 <th key={column.id} scope="col" aria-sort={column.sort}>
@@ -80,7 +85,13 @@ export function DataTable<Row>({
                     aria-label={typeof column.header === 'string' ? column.header : undefined}
                   >
                     {column.header}
-                    {descending ? <ChevronDown /> : <Chevron />}
+                    {ascending ? (
+                      <ChevronUp size={14} />
+                    ) : descending ? (
+                      <ChevronDown size={14} />
+                    ) : (
+                      <ChevronDown size={14} className={css.sortIdle} />
+                    )}
                   </button>
                 </th>
               )
@@ -105,14 +116,29 @@ export function DataTable<Row>({
               return (
                 <tr
                   key={key}
-                  className={key === selectedRowKey ? css.selected : undefined}
                   data-cw-selected={key === selectedRowKey || undefined}
+                  data-cw-clickable={selectable || undefined}
                   tabIndex={selectable ? 0 : undefined}
-                  onClick={selectable ? () => onRowClick?.(row) : undefined}
+                  onClick={
+                    selectable
+                      ? (event) => {
+                          if (
+                            event.target !== event.currentTarget &&
+                            (event.target as Element | null)?.closest(INTERACTIVE_ROW_CHILD)
+                          )
+                            return
+                          onRowClick?.(row)
+                        }
+                      : undefined
+                  }
                   onKeyDown={
                     selectable
                       ? (event) => {
-                          if (event.key === 'Enter') onRowClick?.(row)
+                          if (event.target !== event.currentTarget) return
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            onRowClick?.(row)
+                          }
                         }
                       : undefined
                   }

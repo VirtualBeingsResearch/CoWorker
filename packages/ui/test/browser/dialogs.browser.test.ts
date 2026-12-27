@@ -42,6 +42,7 @@ it.skipIf(!chromiumReady)(
             const [drawer, setDrawer] = useState(false)
             const [typed, setTyped] = useState(false)
             const [busy, setBusy] = useState(false)
+            const [nestedConfirm, setNestedConfirm] = useState(false)
             const [outcome, setOutcome] = useState('')
             const [secret, setSecret] = useState('s3cret')
             const confirm = useConfirm()
@@ -72,7 +73,12 @@ it.skipIf(!chromiumReady)(
                   </Dialog>
                 )}
                 {drawer && (
-                  <Drawer title="Edit" closeLabel="Close" onDismiss={() => setDrawer(false)}>
+                  <Drawer
+                    title={<span>Edit</span>}
+                    description="Drawer description"
+                    closeLabel="Close"
+                    onDismiss={() => setDrawer(false)}
+                  >
                     <p>Drawer body</p>
                     <Select
                       name="drawer-priority"
@@ -131,6 +137,23 @@ it.skipIf(!chromiumReady)(
                 >
                   Ask fail
                 </button>
+                <button
+                  data-test="ask-queued"
+                  onClick={() => {
+                    void confirm({
+                      title: 'Step one',
+                      confirmLabel: 'Next',
+                      confirmInput: { expected: 'ONE', label: 'Type ONE' },
+                    })
+                    void confirm({
+                      title: 'Step two',
+                      confirmLabel: 'Finish',
+                      confirmInput: { expected: 'TWO', label: 'Type TWO' },
+                    }).then((ok) => setOutcome(ok ? 'queued-ok' : 'queued-no'))
+                  }}
+                >
+                  Ask queued
+                </button>
                 <span data-test="outcome">{outcome}</span>
                 <Popover
                   label="Filters"
@@ -148,6 +171,22 @@ it.skipIf(!chromiumReady)(
                         defaultValue="all"
                         options={[{ value: 'all', label: 'All' }, { value: 'b', label: 'Beta' }]}
                       />
+                      <button
+                        type="button"
+                        data-test="popover-confirm"
+                        onClick={() => setNestedConfirm(true)}
+                      >
+                        Nested confirm
+                      </button>
+                      {nestedConfirm && (
+                        <ConfirmDialog
+                          title="Inner confirm"
+                          confirmLabel="Proceed"
+                          cancelLabel="Cancel"
+                          onConfirm={() => setNestedConfirm(false)}
+                          onDismiss={() => setNestedConfirm(false)}
+                        />
+                      )}
                       <button type="submit">Apply</button>
                     </form>
                   )}
@@ -164,6 +203,16 @@ it.skipIf(!chromiumReady)(
                 />
                 <Field label="Name" required error="Name is required">
                   {(props) => <Input {...props} />}
+                </Field>
+                <Field label="Token" error="Token is invalid">
+                  {(props) => (
+                    <SecretInput
+                      {...props}
+                      defaultValue=""
+                      showLabel="Show token"
+                      hideLabel="Hide token"
+                    />
+                  )}
                 </Field>
               </main>
             )
@@ -212,27 +261,31 @@ it.skipIf(!chromiumReady)(
       })
 
       // Field wires the error message into aria-describedby and marks invalid.
-      const fieldInput = page.locator('[data-cw-field-group] input[data-cw-field]')
+      const fieldInput = page.locator('[data-cw-field-group] input[data-cw-field]').first()
       await fieldInput.waitFor()
       expect(await fieldInput.getAttribute('aria-invalid')).toBe('true')
       const describedBy = await fieldInput.getAttribute('aria-describedby')
       expect(describedBy).toBeTruthy()
       const alert = page.locator(`[id="${describedBy}"][role="alert"]`)
       expect((await alert.textContent())?.trim()).toBe('Name is required')
+      // Invalid SecretInput reflects aria-invalid on its outer frame.
+      expect(await page.locator('[data-cw-secret][data-cw-invalid]').count()).toBe(1)
 
-      // SecretInput toggles between password and text, then clears.
-      const secret = page.locator('[data-cw-secret] input')
+      // SecretInput toggles between password and text, clears, and hides Clear once empty.
+      const secret = page.locator('[data-cw-secret] input').first()
       expect(await secret.getAttribute('type')).toBe('password')
-      await page.getByRole('button', { name: 'Show' }).click()
+      await page.getByRole('button', { name: 'Show', exact: true }).click()
       expect(await secret.getAttribute('type')).toBe('text')
-      await page.getByRole('button', { name: 'Clear' }).click()
+      const clearButton = page.getByRole('button', { name: 'Clear' })
+      await clearButton.click()
       await page.waitForFunction(
         () =>
           (document.querySelector('[data-cw-secret] input') as HTMLInputElement | null)?.value ===
           '',
       )
+      expect(await clearButton.count()).toBe(0)
 
-      // Popover: opens, hosts a nested Select portal, closes on outside click.
+      // Popover: opens, hosts a nested Select portal and nested ConfirmDialog, closes on outside click.
       const filters = page.getByRole('button', { name: 'Filters' })
       await filters.click()
       const panel = page.getByRole('dialog', { name: 'Filters' })
@@ -248,6 +301,13 @@ it.skipIf(!chromiumReady)(
       expect(await panel.locator('input[data-cw-select-trigger]').getAttribute('value')).toBe(
         'Beta',
       )
+      // Escape inside a nested modal dialog closes only the dialog, not the popover.
+      await panel.getByRole('button', { name: 'Nested confirm' }).click()
+      const innerConfirm = page.getByRole('dialog', { name: 'Inner confirm' })
+      await innerConfirm.waitFor()
+      await page.keyboard.press('Escape')
+      await innerConfirm.waitFor({ state: 'detached' })
+      await panel.waitFor()
       await page.mouse.click(5, 400)
       await panel.waitFor({ state: 'detached' })
       // Escape closes the panel and hands focus back to the trigger.
@@ -325,6 +385,25 @@ it.skipIf(!chromiumReady)(
       await publish.getByRole('button', { name: 'Cancel' }).click()
       await publish.waitFor({ state: 'detached' })
       expect((await page.locator('[data-test="outcome"]').textContent())?.trim()).toBe('no')
+
+      // Queued confirm dialogs remount cleanly so typed input and cancel focus reset.
+      await page.getByRole('button', { name: 'Ask queued' }).click()
+      const stepOne = page.getByRole('dialog', { name: 'Step one' })
+      await stepOne.waitFor()
+      await stepOne.locator('input[data-cw-field]').fill('ONE')
+      await stepOne.getByRole('button', { name: 'Next' }).click()
+      const stepTwo = page.getByRole('dialog', { name: 'Step two' })
+      await stepTwo.waitFor()
+      expect(await stepTwo.locator('input[data-cw-field]').inputValue()).toBe('')
+      expect(
+        await stepTwo
+          .getByRole('button', { name: 'Cancel' })
+          .evaluate((node: Element) => node === document.activeElement),
+      ).toBe(true)
+      await stepTwo.locator('input[data-cw-field]').fill('TWO')
+      await stepTwo.getByRole('button', { name: 'Finish' }).click()
+      await stepTwo.waitFor({ state: 'detached' })
+      expect((await page.locator('[data-test="outcome"]').textContent())?.trim()).toBe('queued-ok')
     } finally {
       await browser.close()
     }

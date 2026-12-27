@@ -53,6 +53,7 @@ export function Popover({
   // into it from the first paint after it exists.
   const [surfaceEl, setSurfaceEl] = useState<HTMLDivElement | null>(null)
   const focusInside = useRef(false)
+  const outsideDismiss = useRef(false)
   const { guards: guardComposition } = useCompositionGuard(anchor)
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen ?? false)
   const open = controlledOpen ?? uncontrolledOpen
@@ -89,15 +90,19 @@ export function Popover({
     if (!open) return
     const document = anchor.current?.ownerDocument
     if (!document) return
+    outsideDismiss.current = false
     const dismiss = observeOutsideDismiss(document, {
       surfaces: () => [anchor.current, surface.current],
-      onDismiss: close,
+      onDismiss: () => {
+        outsideDismiss.current = true
+        close()
+      },
     })
     return () => dismiss.dispose()
   }, [open, close])
 
-  // Track whether focus lives inside the panel so closing can hand it back to
-  // the trigger instead of dropping it on the body.
+  // Track whether focus lives inside the panel so Escape or programmatic close
+  // hands it back to the trigger without stealing focus from an outside click.
   useEffect(() => {
     if (!open) return
     const document = anchor.current?.ownerDocument
@@ -109,20 +114,28 @@ export function Popover({
     return () => {
       document.removeEventListener('focusin', onFocusIn, true)
       const trigger = anchor.current
-      if (focusInside.current && trigger?.isConnected && !trigger.matches(':focus'))
+      if (
+        !outsideDismiss.current &&
+        focusInside.current &&
+        trigger?.isConnected &&
+        !trigger.matches(':focus')
+      )
         trigger.focus({ preventScroll: true })
       focusInside.current = false
+      outsideDismiss.current = false
     }
   }, [open])
 
   // Escape closes only this panel: preventing the default keeps an outer
-  // dialog's cancel handler out of the path, and IME composition is untouched.
+  // dialog's cancel handler out of the path, IME composition is untouched, and
+  // an open modal dialog nested inside the panel keeps ownership of Escape.
   useEffect(() => {
     if (!open) return
     const document = anchor.current?.ownerDocument
     if (!document) return
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented || guardComposition(event)) return
+      if (surface.current?.querySelector('dialog[open]')) return
       event.preventDefault()
       event.stopPropagation()
       close()

@@ -75,6 +75,7 @@
 }
 
 .error {
+  flex: 1 0 100%;
   margin: 0;
   color: var(--cw-alias-danger);
   font-size: var(--cw-text-sm);

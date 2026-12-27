@@ -23,8 +23,9 @@ export function ProgressBar({
   size = 'md',
   className,
 }: ProgressBarProps) {
-  const bound = max > 0 ? max : 100
-  const clamped = Math.min(Math.max(value, 0), bound)
+  const bound = Number.isFinite(max) && max > 0 ? max : 100
+  const safe = Number.isFinite(value) ? value : 0
+  const clamped = Math.min(Math.max(safe, 0), bound)
   const ratio = bound > 0 ? clamped / bound : 0
   return (
     <div

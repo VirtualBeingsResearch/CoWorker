@@ -46,6 +46,30 @@ button.chip:disabled {
   text-overflow: ellipsis;
 }
 
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--cw-radius-xs);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.action:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.action:focus-visible {
+  outline: var(--cw-focus-ring-width) solid var(--cw-focus-halo-color, var(--cw-alias-focus-halo));
+  outline-offset: 2px;
+}
+
 .remove {
   display: grid;
   place-items: center;
@@ -62,13 +86,15 @@ button.chip:disabled {
 }
 
 @media (hover: hover) {
-  .remove:hover {
+  .remove:hover:not(:disabled) {
     color: var(--cw-alias-text);
     background: var(--cw-alias-hover);
   }
-}
 
-@media (hover: hover) {
+  .action:hover:not(:disabled) {
+    color: var(--cw-alias-accent);
+  }
+
   button.chip:hover:not(:disabled) {
     background: var(--cw-alias-hover);
   }

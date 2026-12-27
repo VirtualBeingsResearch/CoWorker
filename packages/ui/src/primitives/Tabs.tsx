@@ -102,7 +102,7 @@ export function Tabs<Value extends string>({
           type="button"
           role="tab"
           id={tabId(listId, option.value)}
-          aria-controls={panelId(listId, option.value)}
+          aria-controls={tabsId ? panelId(tabsId, option.value) : undefined}
           aria-selected={option.value === value}
           tabIndex={option === entry ? 0 : -1}
           className={option.value === value ? `${css.tab} active` : css.tab}

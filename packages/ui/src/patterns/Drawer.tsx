@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject } from 'react'
+import { useId, type ReactNode, type RefObject } from 'react'
 import { IconButton, Modal } from '../primitives/index.js'
 import { Close } from '../icons/index.js'
 import { InspectorHeader } from './InspectorHeader.js'
@@ -47,13 +47,16 @@ export function Drawer({
   className,
   bodyClassName,
 }: DrawerProps) {
+  const titleId = useId()
+  const descriptionId = useId()
   const locked = Boolean(busy)
   function dismiss() {
     if (!locked) onDismiss()
   }
   return (
     <Modal
-      aria-label={typeof title === 'string' ? title : undefined}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
       aria-busy={busy || undefined}
       data-cw-drawer-side={side}
       data-cw-drawer-size={size}
@@ -66,8 +69,10 @@ export function Drawer({
       <InspectorHeader
         className={css.header}
         title={title}
+        titleId={titleId}
         eyebrow={eyebrow}
         description={description}
+        descriptionId={description ? descriptionId : undefined}
         close={
           <IconButton
             size="sm"

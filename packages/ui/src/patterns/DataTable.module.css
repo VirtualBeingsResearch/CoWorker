@@ -34,6 +34,16 @@
   border-block-end: 0;
 }
 
+:where(.table tbody tr[data-cw-clickable]) {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  :where(.table tbody tr[data-cw-clickable]:not([data-cw-selected]):hover) {
+    background: var(--cw-alias-hover);
+  }
+}
+
 :where(.table tbody tr[data-cw-selected]) {
   background: var(--cw-alias-selected);
 }
@@ -55,8 +65,8 @@
   cursor: pointer;
 }
 
-.sort svg {
-  transform: rotate(-90deg);
+.sortIdle {
+  opacity: 0.45;
 }
 
 .sort:focus-visible {

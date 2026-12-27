@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { useCompositionGuard } from '../hooks/keyboard-composition.js'
 import { Chip } from '../primitives/Chip.js'
 import css from './TagInput.module.css'
@@ -20,7 +20,8 @@ export type TagInputProps = {
 }
 
 /** A chip list with an inline add entry. Enter commits through the IME guard;
-    duplicates are dropped unless `allowDuplicates` is set. */
+    duplicates are dropped unless `allowDuplicates` is set. Avoids an inner
+    <form> so it can sit inside host forms without illegal nested forms. */
 export function TagInput({
   values,
   onChange,
@@ -35,18 +36,14 @@ export function TagInput({
 }: TagInputProps) {
   const fieldId = useId()
   const errorId = useId()
-  const formRef = useRef<HTMLFormElement>(null)
-  const { guards: guardComposition } = useCompositionGuard(formRef)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const { guards: guardComposition } = useCompositionGuard(inputRef)
+  const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  const commit = () => {
     if (disabled) return
-    // An IME commit Enter must not add a tag.
-    const native = event.nativeEvent
-    if (native instanceof KeyboardEvent && guardComposition(native)) return
-    const data = new FormData(event.currentTarget)
-    const candidate = String(data.get('candidate') ?? '').trim()
+    const candidate = draft.trim()
     if (!candidate) return
     const duplicate = !allowDuplicates && values.includes(candidate)
     const invalid = duplicate ? undefined : validate?.(candidate)
@@ -56,18 +53,22 @@ export function TagInput({
     }
     setError('')
     if (!duplicate) onChange([...values, candidate])
-    formRef.current?.reset()
+    setDraft('')
   }
 
   return (
     <div className={[css.root, className].filter(Boolean).join(' ')} data-cw-tag-input>
       {values.length ? (
         <ul className={css.list}>
-          {values.map((value) => (
-            <li key={value}>
+          {values.map((value, index) => (
+            <li key={allowDuplicates ? `${value}-${index}` : value}>
               <Chip
                 tone="neutral"
-                onRemove={disabled ? undefined : () => onChange(values.filter((v) => v !== value))}
+                onRemove={
+                  disabled
+                    ? undefined
+                    : () => onChange(values.filter((_, itemIndex) => itemIndex !== index))
+                }
                 removeLabel={removeLabel(value)}
               >
                 {value}
@@ -82,20 +83,33 @@ export function TagInput({
           </p>
         )
       )}
-      <form ref={formRef} className={css.add} onSubmit={submit}>
+      <div className={css.add}>
         <input
+          ref={inputRef}
           id={fieldId}
           name="candidate"
           className={css.entry}
           type="text"
+          value={draft}
           disabled={disabled}
           placeholder={placeholder}
           aria-label={addLabel}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
           autoComplete="off"
+          onChange={(event) => {
+            setDraft(event.currentTarget.value)
+            if (error) setError('')
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter') return
+            // An IME commit Enter must not add a tag or submit an enclosing form.
+            if (guardComposition(event.nativeEvent)) return
+            event.preventDefault()
+            commit()
+          }}
         />
-        <button type="submit" className={css.submit} disabled={disabled}>
+        <button type="button" className={css.submit} disabled={disabled} onClick={commit}>
           {addLabel}
         </button>
         {error && (
@@ -103,7 +117,7 @@ export function TagInput({
             {error}
           </p>
         )}
-      </form>
+      </div>
     </div>
   )
 }

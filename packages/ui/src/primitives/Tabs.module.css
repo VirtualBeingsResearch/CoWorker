@@ -1,16 +1,19 @@
-.tabs {
+/* Zero-specificity layout defaults match SegmentedTabs: host tab bars
+   (HubTabs, TabBar, drawer tabs) inherit keyboard semantics without fighting
+   specificity. Focus rings and hidden-panel guarantees stay concrete. */
+:where(.tabs) {
   display: flex;
   gap: 2px;
   min-inline-size: 0;
   overflow-x: auto;
 }
 
-.tabs[data-cw-tabs='underline'] {
+:where(.tabs[data-cw-tabs='underline']) {
   gap: 14px;
   border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
 }
 
-.tab {
+:where(.tab) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -27,7 +30,7 @@
   cursor: pointer;
 }
 
-.tabs[data-cw-tabs='compact'] .tab {
+:where(.tabs[data-cw-tabs='compact'] .tab) {
   min-block-size: var(--cw-control-sm);
   padding: 2px 10px;
   border: var(--cw-hairline-width) solid transparent;
@@ -37,17 +40,17 @@
   font-size: var(--cw-text-sm);
 }
 
-.tab > .label {
+:where(.tab > .label) {
   overflow: hidden;
   white-space: nowrap;
 }
 
-.tab > .icon {
+:where(.tab > .icon) {
   display: inline-flex;
   flex: none;
 }
 
-.tab > .count {
+:where(.tab > .count) {
   display: inline-flex;
   align-items: center;
   flex: none;
@@ -58,7 +61,7 @@
   font-size: var(--cw-text-sm);
 }
 
-.tab:disabled {
+:where(.tab:disabled) {
   cursor: default;
   opacity: 0.55;
 }
@@ -68,23 +71,27 @@
   outline-offset: -2px;
 }
 
-.tab[aria-selected='true'] {
+:where(.tab[aria-selected='true']) {
   border-block-end-color: var(--cw-alias-state-business-primary);
   color: var(--cw-alias-text);
 }
 
-.tabs[data-cw-tabs='compact'] .tab[aria-selected='true'] {
+:where(.tabs[data-cw-tabs='compact'] .tab[aria-selected='true']) {
   border-color: var(--cw-alias-border);
   background: var(--cw-alias-hover);
   border-block-end: var(--cw-hairline-width) solid var(--cw-alias-border);
 }
 
 @media (hover: hover) {
-  .tab:hover:not(:disabled):not([aria-selected='true']) {
+  :where(.tab:hover:not(:disabled):not([aria-selected='true'])) {
     color: var(--cw-alias-text);
   }
 }
 
-.panel {
+:where(.panel) {
   min-inline-size: 0;
+}
+
+.panel[hidden] {
+  display: none;
 }
