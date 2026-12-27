@@ -1,6 +1,6 @@
 {
   "name": "@virtualbeings/dsh-plugin-coworker-im",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "description": "Peer-to-peer Coworker messaging inside DeepSeek Harness",
