@@ -33,8 +33,7 @@ export const USAGE_SCOPE_ORDER = [
   'vision',
   'bubble',
   'subconscious',
-  'long_term',
-  'mem0',
+  'memory_extract',
 ]
 
 export function formatTokenUnits(value?: number | null): string {

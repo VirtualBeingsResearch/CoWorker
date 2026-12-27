@@ -712,6 +712,14 @@ export function AdminUsageAnalytics({
     if (scopes.unknown) keys.push('unknown')
     return keys.filter((name, index) => keys.indexOf(name) === index)
   }, [baseWindowStats])
+  // A scope picked in one window or subject may not exist in another (e.g.
+  // `memory_extract` before the first extraction); fall back to `all` instead
+  // of keeping an empty filter.
+  useEffect(() => {
+    if (scopeKey !== 'all' && !scopeOptions.includes(scopeKey)) {
+      setScopeKey('all')
+    }
+  }, [scopeKey, scopeOptions])
   const allModelEntries = useMemo(() => {
     if (!windowStats) return []
     const buckets: Record<string, UsageModelStats | UsageProviderModelStats> =
