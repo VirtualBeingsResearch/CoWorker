@@ -1244,14 +1244,6 @@ export async function createRuntimeFromConfig(
     setProgressHandler: async (participantId: string, text: string | null) =>
       (await channels.progress?.setHandler(participantId, text)) ?? false,
   }
-  runtime.setOnUserErrorNotice(async (notice) => {
-    await channels.dispatch({
-      participant_id: notice.participant_id,
-      conversation_id: notice.conversation_id,
-      message: notice.message,
-      actor: 'system',
-    })
-  })
   const mainCommunicateAdapter = createMainCommunicateAdapter({
     fallback: communicateAdapter,
     workspaceRoot,
@@ -1269,6 +1261,19 @@ export async function createRuntimeFromConfig(
           ? { actor_name: identity.name }
           : {}),
       }),
+  })
+  // Error notices follow the same routing as ordinary replies: `peer:*` IM
+  // conversations go over the IM network and internal addresses stay in
+  // process; only real channel addresses reach `channels.dispatch`. Sending
+  // them straight to the channel bus misroutes IM peers onto the stream
+  // fallback, where every notice fails and spams the traffic audit.
+  runtime.setOnUserErrorNotice(async (notice) => {
+    await mainCommunicateAdapter.send({
+      participant_id: notice.participant_id,
+      conversation_id: notice.conversation_id,
+      message: notice.message,
+      actor: 'system',
+    })
   })
 
   const browserSessions = new BrowserSessionStore({
