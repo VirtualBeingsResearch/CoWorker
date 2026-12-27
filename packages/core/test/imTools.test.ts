@@ -4,6 +4,7 @@ import { tr, withLocale } from '@coworker/i18n'
 import { RoomError } from '@virtualbeings/im-proto/node'
 import { describe, expect, it, vi } from 'vitest'
 import type { ImRuntime } from '../src/im/runtime.js'
+import type { ImTrafficEvent } from '../src/im/tools.js'
 import { ImToolService, isImDestination } from '../src/im/tools.js'
 
 const localNode = 'im_aaaaaaaaaaaa'
@@ -46,7 +47,11 @@ function setup(
     sendRoomDm,
     sendEvent,
   } as unknown as ImRuntime
-  const tool = new ImToolService({ resolveContext: () => ({ im }) })
+  const trafficEvents: ImTrafficEvent[] = []
+  const tool = new ImToolService({
+    resolveContext: () => ({ im }),
+    traffic: (event) => trafficEvents.push(event),
+  })
   const send = (participant_id: string, extra?: Record<string, unknown>) =>
     tool.send('main', 'Main', { participant_id, message: 'Review this draft', extra })
   return {
@@ -60,6 +65,7 @@ function setup(
     prepareFile,
     uploadToTarget,
     preparedAttachment,
+    trafficEvents,
   }
 }
 
@@ -273,6 +279,42 @@ describe('room DM recipient selection', () => {
     expect(payload).not.toHaveProperty('room_id')
     expect(payload).not.toHaveProperty('host_node_id')
     expect(authorizeMemberDm).not.toHaveBeenCalled()
+  })
+})
+
+describe('ImToolService traffic audit records', () => {
+  it('records one outbound sent event per delivered peer DM', async () => {
+    const { send, trafficEvents } = setup()
+    await send(`peer:${firstPeer}:reviewer`)
+    expect(trafficEvents).toEqual([
+      {
+        direction: 'outbound',
+        participant_id: `peer:${firstPeer}:reviewer`,
+        status: 'sent',
+        actor: 'main',
+      },
+    ])
+  })
+
+  it('records a delivery failure when the network send throws', async () => {
+    const { send, sendRoomDm, trafficEvents } = setup([main, target], true, [])
+    sendRoomDm.mockRejectedValueOnce(new RoomError('upstream_unreachable'))
+    await expect(send(roomAddress)).rejects.toThrow()
+    expect(trafficEvents).toEqual([
+      {
+        direction: 'outbound',
+        participant_id: roomAddress,
+        status: 'failed',
+        reason: 'delivery',
+        actor: 'main',
+      },
+    ])
+  })
+
+  it('does not record address validation failures', async () => {
+    const { send, trafficEvents } = setup()
+    await expect(send('reviewer:other')).rejects.toThrow()
+    expect(trafficEvents).toEqual([])
   })
 })
 

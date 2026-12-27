@@ -116,7 +116,17 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
   } as unknown as ImRuntime
   const channel = `room:room-a@${hostNode}`
   if (mode) mailbox.setChannelMode('main', channel, mode)
-  const bridge = new ImAttentionBridge({ runtime, router, mailbox })
+  const trafficEvents: Array<{
+    direction: string
+    participant_id: string
+    status: string
+  }> = []
+  const bridge = new ImAttentionBridge({
+    runtime,
+    router,
+    mailbox,
+    traffic: (event) => trafficEvents.push(event),
+  })
   cleanups.push(() => {
     bridge.close()
     router.shutdown()
@@ -174,6 +184,7 @@ function setup(mode?: 'immediate' | 'digest' | 'badge' | 'mention_or_badge') {
     room,
     available,
     pendingInvites,
+    trafficEvents,
   }
 }
 
@@ -198,6 +209,62 @@ describe('ImAttentionBridge room defaults', () => {
     expect(mailbox.listMessages(channel)).toMatchObject([
       { speaker_id: 'peer:remote-node:peer-agent' },
     ])
+  })
+})
+
+describe('ImAttentionBridge traffic audit records', () => {
+  it('records one inbound event per delivered room message', async () => {
+    const { emit, channel, trafficEvents } = setup()
+    await emit()
+    expect(trafficEvents).toEqual([
+      { direction: 'inbound', participant_id: channel, status: 'received' },
+    ])
+  })
+
+  it('records inbound direct peer DMs under the canonical peer address', async () => {
+    const { receiveEnvelope, trafficEvents } = setup()
+    await receiveEnvelope({
+      protocol_version: 1,
+      event_id: 'traffic-dm-event',
+      type: 'peer.dm',
+      from_node_id: remoteNode,
+      timestamp: '2025-01-01T12:00:00.000Z',
+      signature: 'fixture',
+      payload: {
+        dm_id: 'traffic-dm-id',
+        from_actor: 'reviewer',
+        to_actor: 'main',
+        from_name: 'Reviewer',
+        content: 'Hello from the peer',
+      },
+    })
+    expect(trafficEvents).toEqual([
+      {
+        direction: 'inbound',
+        participant_id: `peer:${remoteNode}:main`,
+        status: 'received',
+      },
+    ])
+  })
+
+  it('does not record empty DM payloads', async () => {
+    const { receiveEnvelope, trafficEvents } = setup()
+    await receiveEnvelope({
+      protocol_version: 1,
+      event_id: 'empty-dm-event',
+      type: 'peer.dm',
+      from_node_id: remoteNode,
+      timestamp: '2025-01-01T12:00:00.000Z',
+      signature: 'fixture',
+      payload: {
+        dm_id: 'empty-dm-id',
+        from_actor: 'reviewer',
+        to_actor: 'main',
+        from_name: 'Reviewer',
+        content: '   ',
+      },
+    })
+    expect(trafficEvents).toEqual([])
   })
 })
 

@@ -30,6 +30,7 @@ const TRAFFIC_SOURCES: Record<string, string> = {
   wecom: 'WeCom',
   weixin: '微信 Claw',
   telegram: 'Telegram',
+  im: 'IM',
   main: '主线',
   sprite: '精灵',
   bubble: '泡泡',

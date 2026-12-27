@@ -79,6 +79,7 @@ import {
   ImToolService,
   inspectPairingCode,
   type ImRuntime,
+  type ImTrafficRecorder,
   defaultModelForType,
   MailboxStore,
   MarkdownAssetLoader,
@@ -1667,8 +1668,19 @@ export async function createRuntimeFromConfig(
       return [...(publicEndpoint ? [publicEndpoint] : []), `http://${host}:${effectivePort}`]
     },
   })
-  imBridge = new ImProtoAttentionBridge({ runtime: im, router: attentionRouter, mailbox })
+  // IM is audited like any other channel: metadata-only rows under channel `im`,
+  // with inbound actor attribution left to the store's resolver.
+  const recordImTraffic: ImTrafficRecorder = (event) => {
+    trafficStore.record({ ...event, channel: 'im', source: 'im' })
+  }
+  imBridge = new ImProtoAttentionBridge({
+    runtime: im,
+    router: attentionRouter,
+    mailbox,
+    traffic: recordImTraffic,
+  })
   imTools = new ImToolService({
+    traffic: recordImTraffic,
     resolveContext: (actor) =>
       im.actors().includes(actor)
         ? {

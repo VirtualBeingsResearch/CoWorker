@@ -46,9 +46,26 @@ export interface ImActorContext {
   diagnoseContext?: () => ImDiagnoseContext
 }
 
+/**
+ * Metadata-only traffic event for the administration audit (`channel_traffic.jsonl`).
+ * Never carries message content, attachment data, or credentials.
+ */
+export interface ImTrafficEvent {
+  direction: 'inbound' | 'outbound'
+  participant_id: string
+  status: 'received' | 'sent' | 'failed'
+  reason?: string
+  /** Sending life for outbound records (`main`, `sprite:<id>`); inbound is attributed by the store. */
+  actor?: string
+}
+
+export type ImTrafficRecorder = (event: ImTrafficEvent) => void
+
 export interface ImToolServiceOptions {
   resolveContext(actor: string): ImActorContext | null
   mainActor?: string
+  /** Optional metadata-only traffic recorder for the administration audit. */
+  traffic?: ImTrafficRecorder
 }
 
 /** Shared IM dispatcher. Actor identity is supplied by the bound adapter. */
@@ -57,6 +74,16 @@ export class ImToolService {
 
   constructor(private readonly options: ImToolServiceOptions) {
     this.mainActor = options.mainActor ?? 'main'
+  }
+
+  /** Emits one traffic metadata event; recording must never break delivery. */
+  private recordTraffic(event: ImTrafficEvent): void {
+    if (!this.options.traffic) return
+    try {
+      this.options.traffic(event)
+    } catch {
+      // Traffic metadata must never break message delivery.
+    }
   }
 
   /** True for valid addresses, reserved IM prefixes, and bare `<im_node>:<actor>` typos. */
@@ -152,7 +179,27 @@ export class ImToolService {
     if (!context) throw new Error(tr('im.unavailable'))
     // The path root comes from the caller's adapter binding, never from tool input.
     const workspaceRoot = boundContext?.workspaceRoot
-    return this.dispatch(context, actor, displayName, request, address, workspaceRoot)
+    try {
+      const result = await this.dispatch(
+        context,
+        actor,
+        displayName,
+        request,
+        address,
+        workspaceRoot,
+      )
+      this.recordTraffic({ direction: 'outbound', participant_id: target, status: 'sent', actor })
+      return result
+    } catch (err) {
+      this.recordTraffic({
+        direction: 'outbound',
+        participant_id: target,
+        status: 'failed',
+        reason: 'delivery',
+        actor,
+      })
+      throw err
+    }
   }
 
   /**

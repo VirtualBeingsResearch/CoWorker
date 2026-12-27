@@ -20,6 +20,7 @@ import {
 import type { IncomingAttachment } from '../context/incomingContent.js'
 import { shortLocalTime } from '../runtime/localTime.js'
 import type { AttentionMode } from '../attention/types.js'
+import type { ImTrafficEvent, ImTrafficRecorder } from './tools.js'
 import type {
   AttentionChannelAccess,
   AttentionRouter,
@@ -52,6 +53,8 @@ export interface ImAttentionBridgeOptions {
   now?: () => Date
   /** Optional directory where decrypted IM DM attachments are materialized for the agent. */
   receivedAttachmentsDir?: string
+  /** Optional metadata-only traffic recorder for the administration audit. */
+  traffic?: ImTrafficRecorder
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -149,6 +152,7 @@ export class ImAttentionBridge {
   private readonly mailbox: MailboxStore
   private readonly now: () => Date
   private readonly receivedAttachmentsDir?: string
+  private readonly traffic: ImTrafficRecorder | null
   private readonly notices = new Map<string, TrayNoticeItem[]>()
   private nextNoticeSeq = 1
   private readonly autoHopCounts = new Map<string, number>()
@@ -169,6 +173,7 @@ export class ImAttentionBridge {
       (options.runtime.attachments?.rootDir
         ? path.join(options.runtime.attachments.rootDir, '..', 'received')
         : undefined)
+    this.traffic = options.traffic ?? null
     this.unbind = this.router.bindIm(
       this.getChannelAccess,
       {
@@ -185,6 +190,16 @@ export class ImAttentionBridge {
         this.syncReadReceipt(ownerId, channel, messages),
       ),
     )
+  }
+
+  /** Emits one traffic metadata event; recording must never break message delivery. */
+  private recordTraffic(event: ImTrafficEvent): void {
+    if (!this.traffic) return
+    try {
+      this.traffic(event)
+    } catch {
+      // Traffic metadata must never break message delivery.
+    }
   }
 
   /**
@@ -429,6 +444,7 @@ export class ImAttentionBridge {
         source: 'im',
         ...(payload.room_id ? { room_id: payload.room_id, reply_participant_id: channel } : {}),
       })
+      this.recordTraffic({ direction: 'inbound', participant_id: channel, status: 'received' })
     }
     // Detach only when attachments need chunk reception/decryption so the HTTP 202
     // ACK for `peer.dm` returns immediately and lets the sender push `peer.blob.chunk`.
@@ -650,6 +666,7 @@ export class ImAttentionBridge {
           : message.content || fallbackText
       if (!existingBefore && !content.trim() && attachments.length === 0) return
 
+      let routedOwners = 0
       for (const { owner, room } of eligible) {
         const channel = roomChannel(room.room_id, room.host_node_id)
         const existing = this.mailbox.getMessage(message.message_id)
@@ -695,6 +712,16 @@ export class ImAttentionBridge {
           reply_participant_id: channel,
           source: 'im',
           room_id: room.room_id,
+        })
+        routedOwners += 1
+      }
+      // One record per room message, not per receiving owner: the audited
+      // address is the room channel, and owner attribution stays with the store.
+      if (routedOwners > 0) {
+        this.recordTraffic({
+          direction: 'inbound',
+          participant_id: roomChannel(roomId, eligible[0]!.room.host_node_id),
+          status: 'received',
         })
       }
     }
