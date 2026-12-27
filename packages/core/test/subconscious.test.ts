@@ -30,6 +30,7 @@ import {
   ToolRegistry,
   tr,
   Identity,
+  UsageStatsStore,
   type LLMCompleteRequest,
 } from '../src/index.js'
 
@@ -1019,5 +1020,133 @@ describe('SubconsciousModeLoader, SubconsciousScheduler, and background pre_comp
     const names = (requests[0]!.tools ?? []).map((tool) => tool.name)
     expect(names).not.toContain('write_file')
     expect(names).toContain('bubble_done')
+  })
+
+  it('attributes a real subconscious run to the canonical subconscious scope, not bubble or subconscious:<mode>', async () => {
+    const tmp = makeTempDir('usage-scope')
+    const logsDir = path.join(tmp, 'logs')
+    const skillsDir = path.join(tmp, 'skills')
+    mkdirSync(skillsDir, { recursive: true })
+
+    const memStore = new InMemoryMemoryStore()
+    const memory = new MemoryEngine({ store: memStore, embedder: new NoopEmbedder() })
+    await memory.init()
+    cleanups.push(() => memory.close())
+
+    let modeCalls = 0
+    const brain = new Brain('mock', 'm1')
+    brain.registerProvider(
+      new MockLLMProvider('mock', 'm1', (req: LLMCompleteRequest) => {
+        if (
+          !req.messages.some(
+            (m) => typeof m.content === 'string' && m.content.includes('Usage Probe'),
+          )
+        ) {
+          return 'main reply'
+        }
+        modeCalls += 1
+        // First cycle runs one ordinary tool, the second ends the bubble.
+        if (modeCalls === 1) {
+          return {
+            content: '',
+            toolCalls: [{ id: 't_probe', name: 'probe_tool', arguments: {} }],
+            stopReason: 'tool_use',
+            model: 'm1',
+            provider: 'mock',
+            usage: { input_tokens: 10, output_tokens: 8 },
+            reasoningContent: null,
+          }
+        }
+        return {
+          content: '',
+          toolCalls: [{ id: 't_done', name: 'bubble_done', arguments: { result: 'insight' } }],
+          stopReason: 'tool_use',
+          model: 'm1',
+          provider: 'mock',
+          usage: { input_tokens: 12, output_tokens: 6 },
+          reasoningContent: null,
+        }
+      }),
+    )
+
+    const bubbleStore = new BubbleStore({ maxConcurrent: 5 })
+    const inbox = new InboxWatcher()
+    const identity = new Identity(path.join(tmp, 'identity'))
+    const promptBuilder = new SystemPromptBuilder({ identity })
+    const tools = new ToolRegistry()
+    const usageStats = new UsageStatsStore(':memory:')
+    tools.register({
+      definition: {
+        name: 'probe_tool',
+        description: 'probe',
+        parameters: { type: 'object', properties: {} },
+      },
+      async execute() {
+        return 'probed'
+      },
+    })
+    tools.register({
+      definition: {
+        name: 'bubble_done',
+        description: 'done',
+        parameters: { type: 'object', properties: { result: { type: 'string' } } },
+      },
+      async execute() {
+        return 'done'
+      },
+    })
+
+    const scheduler = new SubconsciousScheduler({
+      bubbleStore,
+      brain,
+      toolRegistry: tools,
+      promptBuilder,
+      inbox,
+      logsDir,
+      statePath: path.join(tmp, 'subconscious_state.json'),
+      memory,
+      skillsDir,
+      usageStats,
+    })
+    // AgentRuntime owns this subscription in production (`brain.onUsage` →
+    // `recordLlmCall`); mirror it so the run's tokens reach the store through
+    // the same clone-forwarded events.
+    brain.onUsage((evt) => {
+      usageStats.recordLlmCall({
+        scope: evt.scope,
+        provider: evt.provider,
+        model: evt.model,
+        usage: evt.usage,
+        durationMs: evt.durationMs,
+      })
+    })
+
+    const mode = new SubconsciousMode({
+      name: 'usage_probe',
+      body: 'Usage Probe {bubble_id}',
+      maxCycles: 3,
+    })
+    expect(await scheduler.spawn(mode, [])).toBe(true)
+    for (const bubble of bubbleStore.listActive()) {
+      await bubble.promise
+    }
+
+    const report = usageStats.report()
+    const sub = report.lifetime.by_scope['subconscious']!
+    expect(sub.llm_calls).toBeGreaterThanOrEqual(2)
+    expect(sub.total_tokens).toBeGreaterThanOrEqual(36)
+    expect(sub.tool_calls).toBeGreaterThanOrEqual(1)
+    expect(sub.bubble_runs).toBe(1)
+    expect(sub.bubble_done).toBe(1)
+    // Nothing leaks into the plain bubble scope: the legacy hard-coded route.
+    const bubbleScope = report.lifetime.by_scope['bubble']!
+    expect(bubbleScope.llm_calls).toBe(0)
+    expect(bubbleScope.tool_calls).toBe(0)
+    expect(bubbleScope.bubble_runs).toBe(0)
+    // No per-mode keys are produced anymore.
+    for (const key of Object.keys(report.lifetime.by_scope)) {
+      expect(key.startsWith('subconscious:')).toBe(false)
+    }
+    usageStats.close()
   })
 })

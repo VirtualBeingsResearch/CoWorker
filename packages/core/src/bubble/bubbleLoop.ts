@@ -685,7 +685,7 @@ export class BubbleMiniLoop {
       await this.persistLog()
       if (bubble.isTerminal()) {
         this.usageStats?.recordBubbleOutcome({
-          scope: bubble.mode ? `subconscious:${bubble.mode}` : 'bubble',
+          scope: this.usageScope(),
           status: bubble.status,
           cycles: bubble.cycles_used,
           elapsedSeconds: bubble.elapsedSeconds(),
@@ -768,19 +768,33 @@ export class BubbleMiniLoop {
   }
 
   /**
+   * Usage stats scope of this run: `subconscious` for a subconscious-mode
+   * bubble, `bubble` otherwise. One canonical bucket so the LLM tokens, tools,
+   * skills, and run outcomes of every subconscious mode aggregate together.
+   */
+  private usageScope(): 'bubble' | 'subconscious' {
+    return this.bubble.mode ? 'subconscious' : 'bubble'
+  }
+
+  /**
    * How long one cycle of this bubble takes: its own smoothed history, else
-   * the lifetime average of its model in the bubble scope, else a default.
+   * the lifetime average of its model in its usage scope (falling back to the
+   * `bubble` scope until the subconscious scope has samples), else a default.
    */
   private estimatedCycleMs(): number {
     const bubble = this.bubble
     if (bubble.avg_cycle_ms !== null) return Math.max(BUBBLE_MIN_CYCLE_MS, bubble.avg_cycle_ms)
-    const stats = this.usageStats?.averageThinkingSeconds(
-      'bubble',
-      this.brain.currentProvider,
-      this.brain.currentModel,
-    )
-    if (stats !== null && stats !== undefined && stats > 0) {
-      return Math.max(BUBBLE_MIN_CYCLE_MS, Math.round(stats * 1000))
+    const scopes: readonly ('bubble' | 'subconscious')[] =
+      this.usageScope() === 'subconscious' ? ['subconscious', 'bubble'] : ['bubble']
+    for (const scope of scopes) {
+      const stats = this.usageStats?.averageThinkingSeconds(
+        scope,
+        this.brain.currentProvider,
+        this.brain.currentModel,
+      )
+      if (stats !== null && stats !== undefined && stats > 0) {
+        return Math.max(BUBBLE_MIN_CYCLE_MS, Math.round(stats * 1000))
+      }
     }
     return BUBBLE_DEFAULT_CYCLE_MS
   }
@@ -957,7 +971,7 @@ export class BubbleMiniLoop {
     if (bubble.palace_injection) {
       ilog.logPalaceInjection(bubble.palace_injection)
       // Mounting a palace loads its critical skills without a `get_skill` call.
-      const scopeName = bubble.mode ? `subconscious:${bubble.mode}` : 'bubble'
+      const scopeName = this.usageScope()
       for (const skillName of bubble.palace_injection.critical_skills) {
         this.usageStats?.recordSkillLoad({
           skillName,
@@ -1117,7 +1131,7 @@ export class BubbleMiniLoop {
         this.systemPrompt,
         bubble.controller.signal,
         toolDefs.length > 0 ? toolDefs : undefined,
-        'bubble',
+        this.usageScope(),
       )
       const durationMs = Math.max(0, Date.now() - startedAt)
       bubble.recordTokenUsage(response.usage)
@@ -1570,10 +1584,9 @@ export class BubbleMiniLoop {
     stm: ShortTermMemory,
     ilog: InteractionLogger,
   ): void {
-    const bubble = this.bubble
     const modelContent = this.foldToolResult(tc.name, tc.id, result.content, result.contentBlocks)
     ilog.logToolResult(tc.id, tc.name, modelContent, result.isError)
-    const scopeName = bubble.mode ? `subconscious:${bubble.mode}` : 'bubble'
+    const scopeName = this.usageScope()
     this.usageStats?.recordToolCall({
       toolName: tc.name,
       isError: result.isError,
