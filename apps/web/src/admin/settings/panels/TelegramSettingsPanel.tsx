@@ -1,6 +1,6 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react'
 import { Drawer, useConfirm } from '@coworker/ui/patterns'
-import { Tag, SecretInput } from '@coworker/ui/primitives'
+import { Button, Field, Input, SecretInput, Switch, Tag } from '@coworker/ui/primitives'
 import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -81,6 +81,15 @@ export function TelegramSettingsPanel({
     setIdError('')
     setEditorOpen(true)
   }
+  const liveIdError = !editingId
+    ? normalizedId && !TELEGRAM_INSTANCE_ID_PATTERN.test(normalizedId)
+      ? t('使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头。')
+      : normalizedId && bots[normalizedId]
+        ? t('这个 instance_id 已经存在，请换一个。')
+        : ''
+    : ''
+  const resolvedIdError = liveIdError || idError
+
   const applyBot = () => {
     if (!draft) return
     const targetId = editingId ?? normalizedId
@@ -99,7 +108,7 @@ export function TelegramSettingsPanel({
       [targetId]: {
         ...(editingId ? bots[targetId] || {} : {}),
         enabled: bots[targetId]?.enabled !== false,
-        display_name: draft.display_name.trim() || defaultTelegramDisplayName(normalizedId),
+        display_name: draft.display_name.trim() || defaultTelegramDisplayName(targetId),
         bot_token: editingId ? (bots[targetId]?.bot_token ?? '') : '',
         api_base_url: draft.api_base_url,
         local_mode: draft.local_mode,
@@ -109,7 +118,10 @@ export function TelegramSettingsPanel({
         poll_timeout_seconds: draft.poll_timeout_seconds,
       },
     })
-    setSecretInputs({ ...secretInputs, [tokenPath(targetId)]: draft.token })
+    const nextSecrets = { ...secretInputs }
+    if (draft.token.trim()) nextSecrets[tokenPath(targetId)] = draft.token.trim()
+    else delete nextSecrets[tokenPath(targetId)]
+    setSecretInputs(nextSecrets)
     closeEditor()
   }
   const removeBot = (id: string) => {
@@ -169,19 +181,17 @@ export function TelegramSettingsPanel({
                       tg:{id}:{'{chat_id}'}
                     </code>
                   </span>
-                  <label className="switch">
-                    <input
-                      type="checkbox"
-                      checked={bot.enabled !== false}
-                      onChange={(event) => updateBot(id, { enabled: event.target.checked })}
-                    />
-                    <i />
-                    <span>{t('启用')}</span>
-                  </label>
-                  <button className="ghost" onClick={() => openEdit(id)}>
+                  <Switch
+                    checked={bot.enabled !== false}
+                    onChange={(event) => updateBot(id, { enabled: event.target.checked })}
+                  >
+                    {t('启用')}
+                  </Switch>
+                  <Button size="sm" variant="ghost" onClick={() => openEdit(id)}>
                     {t('编辑')}
-                  </button>
+                  </Button>
                   <button
+                    type="button"
                     className="danger-icon"
                     title={t('移除 Bot 实例')}
                     onClick={() => removeBot(id)}
@@ -190,10 +200,10 @@ export function TelegramSettingsPanel({
                   </button>
                 </header>
                 <small className="telegram-bot-status">
-                  {status?.configured
-                    ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
-                    : secretInputs[secretPath]
-                      ? t('待保存新密钥')
+                  {secretInputs[secretPath]
+                    ? t('待保存新密钥')
+                    : status?.configured
+                      ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
                       : t('当前未配置')}
                   {bot.local_mode ? ` · ${t('自托管机器人 API 服务器')}` : ''}
                 </small>
@@ -229,104 +239,104 @@ export function TelegramSettingsPanel({
           closeLabel={t('关闭')}
           footer={
             <>
-              <button className="ghost" onClick={closeEditor}>
+              <Button variant="ghost" onClick={closeEditor}>
                 {t('取消')}
-              </button>
-              <button className="primary" onClick={applyBot}>
+              </Button>
+              <Button variant="primary" onClick={applyBot}>
                 {t('应用')}
-              </button>
+              </Button>
             </>
           }
           onDismiss={closeEditor}
         >
           <div className="telegram-bot-fields">
-            {!editingId && (
-              <label>
-                <span>{t('Telegram instance_id')}</span>
-                <input
-                  className="admin-input"
-                  value={instanceId}
-                  onChange={(event) => setInstanceId(event.target.value)}
-                  aria-label={t('Telegram instance_id')}
-                />
-                {normalizedId && !TELEGRAM_INSTANCE_ID_PATTERN.test(normalizedId) && (
-                  <small className="field-error">
-                    {t('使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头。')}
-                  </small>
+            {!editingId ? (
+              <Field
+                label={t('Telegram instance_id')}
+                required
+                error={resolvedIdError || undefined}
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    value={instanceId}
+                    onChange={(event) => {
+                      setInstanceId(event.target.value)
+                      if (idError) setIdError('')
+                    }}
+                    aria-label={t('Telegram instance_id')}
+                  />
                 )}
-                {normalizedId &&
-                  TELEGRAM_INSTANCE_ID_PATTERN.test(normalizedId) &&
-                  bots[normalizedId] && (
-                    <small className="field-error">
-                      {t('这个 instance_id 已经存在，请换一个。')}
-                    </small>
-                  )}
-                {idError && <small className="field-error">{idError}</small>}
-              </label>
+              </Field>
+            ) : (
+              <Field label={t('Telegram instance_id')}>
+                {(control) => <Input {...control} value={editingId} readOnly />}
+              </Field>
             )}
-            {editingId && (
-              <label>
-                <span>{t('Telegram instance_id')}</span>
-                <input className="admin-input" value={editingId} readOnly />
-              </label>
-            )}
-            <label>
-              <span>{t('显示名称')}</span>
-              <input
-                className="admin-input"
-                value={draft.display_name}
-                maxLength={80}
-                onChange={(event) => setDraft({ ...draft, display_name: event.target.value })}
-                placeholder={t('例如 工作群机器人')}
-              />
-            </label>
-            <label>
-              <span>{t('Bot Token')}</span>
-              <SecretInput
-                value={draft.token}
-                onChange={(event) => setDraft({ ...draft, token: event.target.value })}
-                showLabel={t('显示 Bot Token')}
-                hideLabel={t('隐藏 Bot Token')}
-                clearLabel={t('清除 Bot Token')}
-                onClear={() => setDraft({ ...draft, token: '' })}
-                placeholder={
-                  editingId && secretStatus[tokenPath(editingId)]?.configured
-                    ? t('••••••••{{last4}}（留空保留）', {
-                        last4: secretStatus[tokenPath(editingId)]?.last4 || '',
-                      })
-                    : t('从 BotFather 获取 Token')
-                }
-              />
-              <small>
-                {editingId && secretStatus[tokenPath(editingId)]?.configured
+            <Field label={t('显示名称')}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={draft.display_name}
+                  maxLength={80}
+                  onChange={(event) => setDraft({ ...draft, display_name: event.target.value })}
+                  placeholder={t('例如 工作群机器人')}
+                />
+              )}
+            </Field>
+            <Field
+              label={t('Bot Token')}
+              hint={
+                editingId && secretStatus[tokenPath(editingId)]?.configured
                   ? t('当前已配置 · 尾号 {{last4}}', {
                       last4: secretStatus[tokenPath(editingId)]?.last4 || '',
                     })
-                  : t('当前未配置')}
-              </small>
-            </label>
-            <label>
-              <span>{t('机器人 API 地址')}</span>
-              <input
-                className="admin-input"
-                value={draft.api_base_url}
-                onChange={(event) => setDraft({ ...draft, api_base_url: event.target.value })}
-              />
-            </label>
-            <label>
-              <span>{t('长轮询超时（秒）')}</span>
-              <input
-                className="admin-input"
-                type="number"
-                min="1"
-                max="50"
-                step="1"
-                value={draft.poll_timeout_seconds}
-                onChange={(event) =>
-                  setDraft({ ...draft, poll_timeout_seconds: Number(event.target.value) })
-                }
-              />
-            </label>
+                  : t('当前未配置')
+              }
+            >
+              {(control) => (
+                <SecretInput
+                  {...control}
+                  value={draft.token}
+                  onChange={(event) => setDraft({ ...draft, token: event.target.value })}
+                  showLabel={t('显示 Bot Token')}
+                  hideLabel={t('隐藏 Bot Token')}
+                  clearLabel={t('清除 Bot Token')}
+                  onClear={() => setDraft({ ...draft, token: '' })}
+                  placeholder={
+                    editingId && secretStatus[tokenPath(editingId)]?.configured
+                      ? t('••••••••{{last4}}（留空保留）', {
+                          last4: secretStatus[tokenPath(editingId)]?.last4 || '',
+                        })
+                      : t('从 BotFather 获取 Token')
+                  }
+                />
+              )}
+            </Field>
+            <Field label={t('机器人 API 地址')}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={draft.api_base_url}
+                  onChange={(event) => setDraft({ ...draft, api_base_url: event.target.value })}
+                />
+              )}
+            </Field>
+            <Field label={t('长轮询超时（秒）')}>
+              {(control) => (
+                <Input
+                  {...control}
+                  type="number"
+                  min="1"
+                  max="50"
+                  step="1"
+                  value={draft.poll_timeout_seconds}
+                  onChange={(event) =>
+                    setDraft({ ...draft, poll_timeout_seconds: Number(event.target.value) })
+                  }
+                />
+              )}
+            </Field>
             <label className="switch config-switch telegram-local-mode">
               <input
                 type="checkbox"
@@ -343,51 +353,60 @@ export function TelegramSettingsPanel({
                 </small>
               </span>
             </label>
-            <label>
-              <span>{t('下载上限（MB）')}</span>
-              <input
-                className="admin-input"
-                type="number"
-                min="1"
-                max="2000"
-                step="1"
-                value={draft.max_download_mb}
-                onChange={(event) =>
-                  setDraft({ ...draft, max_download_mb: Number(event.target.value) })
-                }
-              />
-              <small>{t('官方 API 为 20；自托管服务器可调高，最高 2000。')}</small>
-            </label>
-            <label>
-              <span>{t('上传上限（MB）')}</span>
-              <input
-                className="admin-input"
-                type="number"
-                min="1"
-                max="2000"
-                step="1"
-                value={draft.max_upload_mb}
-                onChange={(event) =>
-                  setDraft({ ...draft, max_upload_mb: Number(event.target.value) })
-                }
-              />
-              <small>{t('官方 API 为 50；自托管服务器可调高，最高 2000。')}</small>
-            </label>
-            <label>
-              <span>{t('上传超时（秒）')}</span>
-              <input
-                className="admin-input"
-                type="number"
-                min="1"
-                max="3600"
-                step="1"
-                value={draft.upload_timeout_seconds}
-                onChange={(event) =>
-                  setDraft({ ...draft, upload_timeout_seconds: Number(event.target.value) })
-                }
-              />
-              <small>{t('单次 sendPhoto 或 sendDocument 的读写等待上限，范围 1–3600。')}</small>
-            </label>
+            <Field
+              label={t('下载上限（MB）')}
+              hint={t('官方 API 为 20；自托管服务器可调高，最高 2000。')}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  type="number"
+                  min="1"
+                  max="2000"
+                  step="1"
+                  value={draft.max_download_mb}
+                  onChange={(event) =>
+                    setDraft({ ...draft, max_download_mb: Number(event.target.value) })
+                  }
+                />
+              )}
+            </Field>
+            <Field
+              label={t('上传上限（MB）')}
+              hint={t('官方 API 为 50；自托管服务器可调高，最高 2000。')}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  type="number"
+                  min="1"
+                  max="2000"
+                  step="1"
+                  value={draft.max_upload_mb}
+                  onChange={(event) =>
+                    setDraft({ ...draft, max_upload_mb: Number(event.target.value) })
+                  }
+                />
+              )}
+            </Field>
+            <Field
+              label={t('上传超时（秒）')}
+              hint={t('单次 sendPhoto 或 sendDocument 的读写等待上限，范围 1–3600。')}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  type="number"
+                  min="1"
+                  max="3600"
+                  step="1"
+                  value={draft.upload_timeout_seconds}
+                  onChange={(event) =>
+                    setDraft({ ...draft, upload_timeout_seconds: Number(event.target.value) })
+                  }
+                />
+              )}
+            </Field>
           </div>
         </Drawer>
       )}

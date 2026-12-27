@@ -56,6 +56,7 @@ export function useAdminNavigation() {
   const revertingRef = useRef(false)
   const skipGuardRef = useRef(false)
   const pendingPopRef = useRef(false)
+  const pendingNavigateRef = useRef(false)
   const reportNavigationDirty = useCallback((owner: string, dirty: boolean) => {
     if (dirty) dirtyOwners.current.add(owner)
     else dirtyOwners.current.delete(owner)
@@ -106,8 +107,8 @@ export function useAdminNavigation() {
       if (delta !== null && delta !== 0) {
         revertingRef.current = true
         window.history.go(-delta)
-      } else if (targetIdx === null) {
-        // Unknown entry (e.g. an external hash edit): rewrite it back to accepted.
+      } else {
+        // Unknown entry or same-index hash navigation: rewrite back to accepted.
         replaceAdminHistory(acceptedLocation.current)
       }
       if (pendingPopRef.current) return
@@ -155,19 +156,24 @@ export function useAdminNavigation() {
       const nextUrl = new URL(href, window.location.href)
       const normalized = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`
       const current = currentLocation()
-      if (normalized === current) return
+      if (normalized === current || pendingNavigateRef.current) return
+      pendingNavigateRef.current = true
       void (async () => {
-        if (!(await confirmNavigation())) return
-        acceptedIdxRef.current = pushAdminHistory(normalized)
-        const next = sectionFromLocation(nextUrl.href)
-        sectionRef.current = next
-        lastSectionByWorkspace.current[workspaceForSection(next).id] = next
-        acceptedLocation.current = normalized
-        setSection(next)
-        setHref(nextUrl.href)
-        // Downstream listeners (tab drafts) key off popstate.
-        window.dispatchEvent(new PopStateEvent('popstate'))
-        window.scrollTo(0, 0)
+        try {
+          if (!(await confirmNavigation())) return
+          acceptedIdxRef.current = pushAdminHistory(normalized)
+          const next = sectionFromLocation(nextUrl.href)
+          sectionRef.current = next
+          lastSectionByWorkspace.current[workspaceForSection(next).id] = next
+          acceptedLocation.current = normalized
+          setSection(next)
+          setHref(nextUrl.href)
+          // Downstream listeners (tab drafts) key off popstate.
+          window.dispatchEvent(new PopStateEvent('popstate'))
+          window.scrollTo(0, 0)
+        } finally {
+          pendingNavigateRef.current = false
+        }
       })()
     },
     [confirmNavigation],

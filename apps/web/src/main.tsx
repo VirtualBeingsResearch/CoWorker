@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, type ReactNode } from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
-import { AdminLanguageProvider, StatusLanguageProvider, t } from './i18n/admin'
+import { AdminLanguageProvider, StatusLanguageProvider, t, useAdminI18n } from './i18n/admin'
 import { ConfirmProvider } from '@coworker/ui/patterns'
 import { ToastProvider } from '@coworker/ui/primitives'
 import { PortalProvider } from '@coworker/ui/portal'
@@ -21,8 +21,10 @@ import.meta.hot?.dispose(() => {
 const isAdmin = window.location.pathname.startsWith('/admin')
 const AdminApp = lazy(() => import('./admin/AdminApp'))
 
-// Inside the language providers so the labels follow language switches.
+// Inside the language providers and subscribed to I18nContext so defaults
+// re-render immediately when the user switches languages.
 function WebConfirmProvider({ children }: { children: ReactNode }) {
+  useAdminI18n()
   return (
     <ConfirmProvider
       defaults={{

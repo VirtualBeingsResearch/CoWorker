@@ -586,10 +586,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                     </small>
                   ) : null}
                   <small>
-                    {status?.configured
-                      ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
-                      : pendingKey
-                        ? t('待保存新密钥')
+                    {pendingKey
+                      ? t('待保存新密钥')
+                      : status?.configured
+                        ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
                         : t('当前未配置')}
                   </small>
                   {capabilities.length ? (
@@ -647,9 +647,10 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                 <Input
                   {...control}
                   value={providerDraft.name}
-                  onChange={(e) =>
+                  onChange={(e) => {
                     setProviderDraft({ ...providerDraft, name: e.currentTarget.value })
-                  }
+                    if (providerError) setProviderError('')
+                  }}
                   placeholder={t('例如 openai-work')}
                 />
               )}

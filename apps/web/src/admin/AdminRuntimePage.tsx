@@ -508,11 +508,14 @@ function Tasks({
         >
           <form
             className="panel-actions"
+            onKeyDown={(event) => {
+              // IME commit Enter must not submit the form.
+              if (event.key === 'Enter' && guardComposition(event.nativeEvent)) {
+                event.preventDefault()
+              }
+            }}
             onSubmit={(event) => {
               event.preventDefault()
-              // IME commit Enter must not submit the form.
-              const native = event.nativeEvent
-              if (native instanceof KeyboardEvent && guardComposition(native)) return
               if (!editing.description.trim()) return
               void saveEdit()
             }}

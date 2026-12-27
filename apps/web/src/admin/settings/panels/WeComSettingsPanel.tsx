@@ -1,6 +1,6 @@
 import { Bot, Plus, RadioTower, Trash2 } from 'lucide-react'
 import { Drawer, useConfirm } from '@coworker/ui/patterns'
-import { Tag, SecretInput } from '@coworker/ui/primitives'
+import { Button, Field, Input, SecretInput, Switch, Tag } from '@coworker/ui/primitives'
 import { useMemo, useState } from 'react'
 
 import { t } from '../../../i18n/admin'
@@ -72,6 +72,15 @@ export function WeComSettingsPanel({
     setIdError('')
     setEditorOpen(true)
   }
+  const liveIdError = !editingId
+    ? normalizedId && !WECOM_INSTANCE_ID_PATTERN.test(normalizedId)
+      ? t('使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头。')
+      : normalizedId && bots[normalizedId]
+        ? t('这个 instance_id 已经存在，请换一个。')
+        : ''
+    : ''
+  const resolvedIdError = liveIdError || idError
+
   const applyBot = () => {
     if (!draft) return
     const targetId = editingId ?? normalizedId
@@ -96,7 +105,10 @@ export function WeComSettingsPanel({
         upload_timeout_seconds: draft.upload_timeout_seconds,
       },
     })
-    setSecretInputs({ ...secretInputs, [secretPath(targetId)]: draft.secret })
+    const nextSecrets = { ...secretInputs }
+    if (draft.secret.trim()) nextSecrets[secretPath(targetId)] = draft.secret.trim()
+    else delete nextSecrets[secretPath(targetId)]
+    setSecretInputs(nextSecrets)
     closeEditor()
   }
   const removeBot = (id: string) => {
@@ -156,19 +168,17 @@ export function WeComSettingsPanel({
                       wecom:{id}:single|group:{'{chat_id}'}
                     </code>
                   </span>
-                  <label className="switch">
-                    <input
-                      type="checkbox"
-                      checked={bot.enabled !== false}
-                      onChange={(event) => updateBot(id, { enabled: event.target.checked })}
-                    />
-                    <i />
-                    <span>{t('启用')}</span>
-                  </label>
-                  <button className="ghost" onClick={() => openEdit(id)}>
+                  <Switch
+                    checked={bot.enabled !== false}
+                    onChange={(event) => updateBot(id, { enabled: event.target.checked })}
+                  >
+                    {t('启用')}
+                  </Switch>
+                  <Button size="sm" variant="ghost" onClick={() => openEdit(id)}>
                     {t('编辑')}
-                  </button>
+                  </Button>
                   <button
+                    type="button"
                     className="danger-icon"
                     title={t('移除 Bot 实例')}
                     onClick={() => removeBot(id)}
@@ -177,10 +187,10 @@ export function WeComSettingsPanel({
                   </button>
                 </header>
                 <small className="telegram-bot-status">
-                  {status?.configured
-                    ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
-                    : secretInputs[path]
-                      ? t('待保存新密钥')
+                  {secretInputs[path]
+                    ? t('待保存新密钥')
+                    : status?.configured
+                      ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
                       : t('当前未配置')}
                 </small>
               </article>
@@ -215,105 +225,100 @@ export function WeComSettingsPanel({
           closeLabel={t('关闭')}
           footer={
             <>
-              <button className="ghost" onClick={closeEditor}>
+              <Button variant="ghost" onClick={closeEditor}>
                 {t('取消')}
-              </button>
-              <button className="primary" onClick={applyBot}>
+              </Button>
+              <Button variant="primary" onClick={applyBot}>
                 {t('应用')}
-              </button>
+              </Button>
             </>
           }
           onDismiss={closeEditor}
         >
           <div className="telegram-bot-fields">
-            {!editingId && (
-              <label>
-                <span>{t('WeCom instance_id')}</span>
-                <input
-                  className="admin-input"
-                  value={instanceId}
-                  onChange={(event) => setInstanceId(event.target.value)}
-                  aria-label={t('WeCom instance_id')}
-                />
-                {normalizedId && !WECOM_INSTANCE_ID_PATTERN.test(normalizedId) && (
-                  <small className="field-error">
-                    {t('使用 1–32 位小写字母、数字、下划线或连字符，并以字母开头。')}
-                  </small>
+            {!editingId ? (
+              <Field label={t('WeCom instance_id')} required error={resolvedIdError || undefined}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    value={instanceId}
+                    onChange={(event) => {
+                      setInstanceId(event.target.value)
+                      if (idError) setIdError('')
+                    }}
+                    aria-label={t('WeCom instance_id')}
+                  />
                 )}
-                {normalizedId &&
-                  WECOM_INSTANCE_ID_PATTERN.test(normalizedId) &&
-                  bots[normalizedId] && (
-                    <small className="field-error">
-                      {t('这个 instance_id 已经存在，请换一个。')}
-                    </small>
-                  )}
-                {idError && <small className="field-error">{idError}</small>}
-              </label>
+              </Field>
+            ) : (
+              <Field label={t('WeCom instance_id')}>
+                {(control) => <Input {...control} value={editingId} readOnly />}
+              </Field>
             )}
-            {editingId && (
-              <label>
-                <span>{t('WeCom instance_id')}</span>
-                <input className="admin-input" value={editingId} readOnly />
-              </label>
-            )}
-            <label>
-              <span>{t('Bot ID')}</span>
-              <input
-                className="admin-input"
-                value={draft.bot_id}
-                onChange={(event) => setDraft({ ...draft, bot_id: event.target.value })}
-                placeholder={t('企业微信应用 Bot ID')}
-              />
-            </label>
-            <label>
-              <span>{t('企业微信 Secret')}</span>
-              <SecretInput
-                value={draft.secret}
-                onChange={(event) => setDraft({ ...draft, secret: event.target.value })}
-                showLabel={t('显示企业微信 Secret')}
-                hideLabel={t('隐藏企业微信 Secret')}
-                clearLabel={t('清除企业微信 Secret')}
-                onClear={() => setDraft({ ...draft, secret: '' })}
-                placeholder={
-                  editingId && secretStatus[secretPath(editingId)]?.configured
-                    ? t('••••••••{{last4}}（留空保留）', {
-                        last4: secretStatus[secretPath(editingId)]?.last4 || '',
-                      })
-                    : t('企业微信 Secret')
-                }
-              />
-              <small>
-                {editingId && secretStatus[secretPath(editingId)]?.configured
+            <Field label={t('Bot ID')}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={draft.bot_id}
+                  onChange={(event) => setDraft({ ...draft, bot_id: event.target.value })}
+                  placeholder={t('企业微信应用 Bot ID')}
+                />
+              )}
+            </Field>
+            <Field
+              label={t('企业微信 Secret')}
+              hint={
+                editingId && secretStatus[secretPath(editingId)]?.configured
                   ? t('当前已配置 · 尾号 {{last4}}', {
                       last4: secretStatus[secretPath(editingId)]?.last4 || '',
                     })
-                  : t('当前未配置')}
-              </small>
-            </label>
-            <label>
-              <span>{t('WebSocket 地址')}</span>
-              <input
-                className="admin-input"
-                value={draft.ws_url}
-                onChange={(event) => setDraft({ ...draft, ws_url: event.target.value })}
-                placeholder={t('可选；留空使用默认地址')}
-              />
-            </label>
-            <label>
-              <span>{t('上传超时（秒）')}</span>
-              <input
-                className="admin-input"
-                type="number"
-                min="1"
-                max="3600"
-                step="1"
-                value={draft.upload_timeout_seconds}
-                onChange={(event) =>
-                  setDraft({ ...draft, upload_timeout_seconds: Number(event.target.value) })
-                }
-              />
-              <small>{t('等待媒体上传完成的上限，范围 1–3600。')}</small>
-            </label>
+                  : t('当前未配置')
+              }
+            >
+              {(control) => (
+                <SecretInput
+                  {...control}
+                  value={draft.secret}
+                  onChange={(event) => setDraft({ ...draft, secret: event.target.value })}
+                  showLabel={t('显示企业微信 Secret')}
+                  hideLabel={t('隐藏企业微信 Secret')}
+                  clearLabel={t('清除企业微信 Secret')}
+                  onClear={() => setDraft({ ...draft, secret: '' })}
+                  placeholder={
+                    editingId && secretStatus[secretPath(editingId)]?.configured
+                      ? t('••••••••{{last4}}（留空保留）', {
+                          last4: secretStatus[secretPath(editingId)]?.last4 || '',
+                        })
+                      : t('企业微信 Secret')
+                  }
+                />
+              )}
+            </Field>
+            <Field label={t('WebSocket 地址')}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={draft.ws_url}
+                  onChange={(event) => setDraft({ ...draft, ws_url: event.target.value })}
+                  placeholder={t('可选；留空使用默认地址')}
+                />
+              )}
+            </Field>
+            <Field label={t('上传超时（秒）')} hint={t('等待媒体上传完成的上限，范围 1–3600。')}>
+              {(control) => (
+                <Input
+                  {...control}
+                  type="number"
+                  min="1"
+                  max="3600"
+                  step="1"
+                  value={draft.upload_timeout_seconds}
+                  onChange={(event) =>
+                    setDraft({ ...draft, upload_timeout_seconds: Number(event.target.value) })
+                  }
+                />
+              )}
+            </Field>
           </div>
         </Drawer>
       )}

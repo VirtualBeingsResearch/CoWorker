@@ -114,9 +114,10 @@ export function WeixinSettingsPanel({
   }, [request])
 
   const readPairing = useCallback(async () => {
+    if (!mountedRef.current || !pairingOpenRef.current) return
     try {
       const result = await request<Json>(MANAGEMENT_PATH)
-      if (!mountedRef.current) return
+      if (!mountedRef.current || !pairingOpenRef.current) return
       const session = result.pairing
       if (!session) return
       setSessionId(session.session_id || '')
@@ -128,18 +129,18 @@ export function WeixinSettingsPanel({
         setQrImage('')
         setVerifyCode('')
         await loadConnections()
-        if (pairingOpenRef.current) {
+        if (mountedRef.current && pairingOpenRef.current) {
           pairingOpenRef.current = false
           setPairingOpen(false)
           notify({ message: t('微信连接成功') })
         }
         return
       }
-      if (!presentation.terminal) {
+      if (!presentation.terminal && mountedRef.current && pairingOpenRef.current) {
         pollTimerRef.current = window.setTimeout(() => void readPairing(), PAIRING_POLL_MS)
       }
     } catch (error) {
-      if (mountedRef.current) {
+      if (mountedRef.current && pairingOpenRef.current) {
         setLoginError(errorMessage(error, '微信连接状态读取失败'))
       }
     }
@@ -148,36 +149,40 @@ export function WeixinSettingsPanel({
   useEffect(() => {
     mountedRef.current = true
     void loadConnections()
-    void readPairing()
     return () => {
       mountedRef.current = false
+      pairingOpenRef.current = false
       if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current)
     }
-  }, [loadConnections, readPairing])
+  }, [loadConnections])
 
   const startLogin = async () => {
     if (!value.enabled) return
-    pairingOpenRef.current = true
-    setPairingOpen(true)
     setStarting(true)
     setLoginError('')
-    setLoginStatus('wait')
     setVerifyCode('')
     try {
       if (dirty && !(await apply())) return
+      if (!mountedRef.current) return
+      pairingOpenRef.current = true
+      setPairingOpen(true)
+      setLoginStatus('wait')
       const result = await request<Json>(`${MANAGEMENT_PATH}/start_pairing`, {
         method: 'POST',
         body: '{}',
       })
+      if (!mountedRef.current || !pairingOpenRef.current) return
       setQrImage(result.qrcode_data_url || '')
       setSessionId(result.session_id || '')
       setLoginStatus(result.status || 'wait')
       if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current)
       pollTimerRef.current = window.setTimeout(() => void readPairing(), PAIRING_START_POLL_MS)
     } catch (error) {
-      setLoginError(errorMessage(error, '无法生成微信连接二维码'))
+      if (mountedRef.current && pairingOpenRef.current) {
+        setLoginError(errorMessage(error, '无法生成微信连接二维码'))
+      }
     } finally {
-      setStarting(false)
+      if (mountedRef.current) setStarting(false)
     }
   }
 
