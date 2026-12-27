@@ -6,12 +6,13 @@ import {
   CodeSurface,
   DisclosureRow,
   Input,
+  Popover,
+  ProgressBar,
   SearchField,
   Textarea,
 } from '@coworker/ui/primitives'
-import { NoticeBanner, useConfirm } from '@coworker/ui/patterns'
+import { NoticeBanner, Pagination, useConfirm } from '@coworker/ui/patterns'
 import { noticeTone } from './noticeTone'
-import { Popover } from '@coworker/ui/primitives'
 import { useState, useEffect, useRef, type FormEvent, useMemo, useCallback } from 'react'
 import { replaceAdminHistory } from './adminHistory'
 import {
@@ -1169,18 +1170,18 @@ function Bubbles({
         </NoticeBanner>
       )}
       {data.has_more && (
-        <button
-          className="bubble-load-more ghost"
-          disabled={loadingMore}
-          onClick={() => void loadMore()}
-        >
-          {loadingMore
-            ? t('加载中…')
-            : t('加载更多（已显示 {{shown}}/{{total}}）', {
-                shown: data.bubbles.length,
-                total: data.total,
-              })}
-        </button>
+        <Pagination
+          mode="loadMore"
+          className="bubble-load-more-bar"
+          hasMore={Boolean(data.has_more)}
+          loading={loadingMore}
+          onLoadMore={() => void loadMore()}
+          loadMoreLabel={t('加载更多（已显示 {{shown}}/{{total}}）', {
+            shown: data.bubbles.length,
+            total: data.total,
+          })}
+          loadingLabel={t('加载中…')}
+        />
       )}
     </Panel>
   )
@@ -1813,9 +1814,14 @@ function Memories({
                         className="hub-recall-score"
                         title={t('语义相关度 {{score}}%', { score })}
                       >
-                        <i>
-                          <b style={{ width: score + '%' }} />
-                        </i>
+                        <ProgressBar
+                          className="hub-recall-meter"
+                          size="sm"
+                          value={score}
+                          max={100}
+                          label={t('语义相关度 {{score}}%', { score })}
+                          valueText={`${score}%`}
+                        />
                         <small>{t('{{score}}% 相关', { score })}</small>
                       </div>
                     ) : (

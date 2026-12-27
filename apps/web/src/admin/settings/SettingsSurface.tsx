@@ -4,9 +4,10 @@
  * fact strip, and the admin-override strip. Pages own state and copy; these
  * components only arrange it, so the same rhythm holds across every group.
  */
-import { useId, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import { RotateCcw } from 'lucide-react'
-import { Tag, Chip } from '@coworker/ui/primitives'
+import { SectionCard } from '@coworker/ui/patterns'
+import { Chip } from '@coworker/ui/primitives'
 
 import { t } from '../../i18n/admin'
 
@@ -50,26 +51,21 @@ export function SettingsCard({
   children: ReactNode
   className?: string
 }) {
-  const titleId = useId()
   return (
-    <section
+    <SectionCard
       className={`hub-settings-card${className ? ` ${className}` : ''}`}
-      aria-labelledby={titleId}
+      headerClassName="hub-settings-card-head"
+      headingClassName="hub-settings-card-heading"
+      actionsClassName="hub-settings-card-actions"
+      bodyClassName="hub-settings-card-body"
+      title={title}
+      description={description}
+      badge={badge ? { label: badge.label, tone: badge.tone || 'neutral' } : undefined}
+      badgeShape="pill"
+      action={action}
     >
-      <header className="hub-settings-card-head">
-        <div className="hub-settings-card-heading">
-          <h2 id={titleId}>{title}</h2>
-          {description ? <p>{description}</p> : null}
-        </div>
-        {badge ? (
-          <Tag shape="pill" tone={badge.tone || 'neutral'}>
-            {badge.label}
-          </Tag>
-        ) : null}
-        {action ? <div className="hub-settings-card-actions">{action}</div> : null}
-      </header>
-      <div className="hub-settings-card-body">{children}</div>
-    </section>
+      {children}
+    </SectionCard>
   )
 }
 

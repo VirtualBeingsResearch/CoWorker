@@ -224,24 +224,13 @@
 }
 
 .attention-rooms-page .im-track {
-  display: block;
-  width: 140px;
-  height: 5px;
-  overflow: hidden;
-  border-radius: 999px;
-  corner-shape: round;
+  inline-size: 140px;
+  block-size: 5px;
   background: var(--hub-track);
 }
 
-.attention-rooms-page .im-track > b {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--cw-alias-accent);
-}
-
 .attention-rooms-page .im-track-wide {
-  width: 100%;
+  inline-size: 100%;
 }
 
 .attention-rooms-page .im-muted {

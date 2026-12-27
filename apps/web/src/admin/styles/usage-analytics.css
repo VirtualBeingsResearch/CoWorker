@@ -349,9 +349,8 @@
 .usage-subject-status { flex: 0 0 auto; color: var(--cw-alias-muted); font-size: 12px; font-style: normal; white-space: nowrap; }
 .usage-subject-value { flex: 0 0 auto; color: var(--cw-alias-text); font: 500 13px var(--admin-data); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-subject-value small { margin-left: 5px; color: var(--cw-alias-muted); font: 400 12px var(--admin-data); }
-.usage-subject-cards .usage-source-track { height: 6px; overflow: hidden; border-radius: 999px; corner-shape: round; background: var(--hub-track); }
-.usage-subject-cards .usage-source-track span { display: block; width: var(--w); height: 100%; border-radius: inherit; background: var(--cw-alias-accent); }
-.usage-subject-cards > button[data-kind="sprite"] .usage-source-track span { background: color-mix(in srgb, var(--cw-alias-muted) 52%, var(--hub-track)); }
+.usage-subject-cards .usage-source-track { block-size: 6px; background: var(--hub-track); }
+.usage-subject-cards > button[data-kind="sprite"] .usage-source-track > span { background: color-mix(in srgb, var(--cw-alias-muted) 52%, var(--hub-track)); }
 .usage-subject-meta { overflow: hidden; color: var(--cw-alias-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Model / provider table ─────────────────────────────────────────────── */

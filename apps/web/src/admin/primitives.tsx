@@ -4,8 +4,8 @@
  * A page file then stays about its own content.
  */
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-import { NoticeBanner, PageHeader, SettingsRow, SettingsSection } from '@coworker/ui/patterns'
-import { EmptyState, LoadingState } from '@coworker/ui/primitives'
+import { NoticeBanner, SectionCard, SettingsRow } from '@coworker/ui/patterns'
+import { EmptyState, LoadingState, Tabs } from '@coworker/ui/primitives'
 import { Wrench } from 'lucide-react'
 import { adminApi, AdminApiError } from '../api/client'
 import type { Json } from './settings/types'
@@ -63,15 +63,14 @@ export function Panel({
   className?: string
 }) {
   return (
-    <SettingsSection className={`admin-panel ${className}`}>
-      <PageHeader
-        level="h2"
-        title={t(title)}
-        description={typeof note === 'string' ? t(note) : note}
-        actions={action}
-      />
+    <SectionCard
+      className={`admin-panel ${className}`}
+      title={t(title)}
+      description={typeof note === 'string' ? t(note) : note}
+      action={action}
+    >
       {children}
-    </SettingsSection>
+    </SectionCard>
   )
 }
 
@@ -159,26 +158,21 @@ export function TabBar<T extends string>({
   label?: string
 }) {
   return (
-    <div
+    <Tabs
+      variant="compact"
       className={`tabbar${className ? ` ${className}` : ''}`}
-      aria-label={label ? t(label) : undefined}
-    >
-      {items.map((item) => {
+      label={label ? t(label) : t('视图切换')}
+      value={value}
+      onChange={onChange}
+      options={items.map((item) => {
         const Icon = item.icon
-        return (
-          <button
-            key={item.id}
-            type="button"
-            className={value === item.id ? 'active' : ''}
-            aria-current={value === item.id ? 'page' : undefined}
-            onClick={() => onChange(item.id)}
-          >
-            {Icon && <Icon size={14} />}
-            {t(item.label)}
-          </button>
-        )
+        return {
+          value: item.id,
+          label: t(item.label),
+          icon: Icon ? <Icon size={14} /> : undefined,
+        }
       })}
-    </div>
+    />
   )
 }
 

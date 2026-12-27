@@ -25,7 +25,7 @@ test('splits the participant prefix into a channel badge', () => {
 })
 
 test('offers copy and compact actions inside participant tokens', () => {
-  assert.match(spriteAdmin, /navigator\.clipboard\.writeText\(participantId\)/)
+  assert.match(spriteAdmin, /<CopyButton\b/)
   assert.match(spriteAdmin, /<CopyParticipantButton/)
   assert.match(
     styles,

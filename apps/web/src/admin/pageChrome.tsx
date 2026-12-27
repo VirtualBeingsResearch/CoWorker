@@ -5,6 +5,7 @@
  * bars inside the content canvas.
  */
 import { createContext, useContext, useEffect, useId, useMemo, type ReactNode } from 'react'
+import { Tabs } from '@coworker/ui/primitives'
 
 export type HubChrome = {
   description?: ReactNode
@@ -78,24 +79,18 @@ export function HubTabs<T extends string>({
   onChange: (next: T) => void
   label: string
 }) {
-  const id = useId()
   return (
-    <div className="hub-tabs" role="tablist" aria-label={label}>
-      {items.map((item) => (
-        <button
-          key={item.id}
-          id={`${id}-${item.id}`}
-          type="button"
-          role="tab"
-          aria-selected={value === item.id}
-          tabIndex={value === item.id ? 0 : -1}
-          className={value === item.id ? 'hub-tab active' : 'hub-tab'}
-          onClick={() => onChange(item.id)}
-        >
-          <span>{item.label}</span>
-          {item.count !== undefined && item.count !== '' && <b>{item.count}</b>}
-        </button>
-      ))}
-    </div>
+    <Tabs
+      variant="underline"
+      className="hub-tabs"
+      label={label}
+      value={value}
+      onChange={onChange}
+      options={items.map((item) => ({
+        value: item.id,
+        label: item.label,
+        count: item.count !== undefined && item.count !== '' ? item.count : undefined,
+      }))}
+    />
   )
 }

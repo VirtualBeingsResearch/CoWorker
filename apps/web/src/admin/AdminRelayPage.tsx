@@ -1,5 +1,5 @@
 import { useState, useEffect, useId } from 'react'
-import { RefreshCw, CloudUpload, ShieldCheck, TriangleAlert, KeyRound } from 'lucide-react'
+import { RefreshCw, CloudUpload, ShieldCheck, TriangleAlert } from 'lucide-react'
 import type { Json } from './settings/types'
 import { t } from '../i18n/admin'
 import { useLoad, api, Loading, Panel } from './primitives'
@@ -68,19 +68,18 @@ function RelayPanels() {
     setCommunicationToken(token)
     return token
   }
-  const copyDesktopConfig = async () => {
-    setBusy('copy-config')
-    try {
-      const token = communicationToken || (await loadToken())
-      await copy(
-        `Base URL: ${String(relay.data?.public_base_url || '')}\nBearer Token: ${token}`,
-        'Desktop 配置',
-      )
-    } catch (error) {
-      setNotice({ kind: 'error', text: error instanceof Error ? error.message : t('操作失败') })
-    } finally {
-      setBusy('')
-    }
+  const fetchDesktopConfig = async () => {
+    const token = communicationToken || (await loadToken())
+    return `Base URL: ${String(relay.data?.public_base_url || '')}\nBearer Token: ${token}`
+  }
+  const reportCopyError = (error: unknown) => {
+    setNotice({
+      kind: 'error',
+      text:
+        error instanceof Error && error.message && !/clipboard/i.test(error.message)
+          ? error.message
+          : t('无法访问剪贴板，请手动复制。'),
+    })
   }
   if (relay.loading && !relay.data) return <Loading error={relay.error} />
   const data = relay.data || {}
@@ -291,14 +290,24 @@ function RelayPanels() {
                     )}
                   </p>
                 </div>
-                <button
+                <CopyButton
+                  variant="primary"
+                  size="md"
                   className="primary"
                   disabled={Boolean(busy) || !data.public_base_url}
-                  onClick={() => void copyDesktopConfig()}
-                >
-                  <KeyRound size={15} />
-                  {t(busy === 'copy-config' ? '正在准备配置…' : '复制完整配置')}
-                </button>
+                  value={fetchDesktopConfig}
+                  label={t('复制完整配置')}
+                  copyingLabel={t('正在准备配置…')}
+                  copiedLabel={t('已复制')}
+                  failedLabel={t('复制失败')}
+                  onCopied={() =>
+                    setNotice({
+                      kind: 'success',
+                      text: t('{{label}}已复制', { label: t('Desktop 配置') }),
+                    })
+                  }
+                  onError={reportCopyError}
+                />
               </header>
               <div className="relay-credentials">
                 <CopyableField
@@ -337,26 +346,25 @@ function RelayPanels() {
                       >
                         {t(showToken ? '隐藏' : '显示')}
                       </button>
-                      <button
+                      <CopyButton
+                        variant="outline"
+                        size="sm"
                         className="ghost mini"
                         disabled={busy === 'token'}
-                        onClick={() => {
-                          setBusy('token')
-                          void (
-                            communicationToken ? Promise.resolve(communicationToken) : loadToken()
-                          )
-                            .then((token) => copy(token, 'Bearer Token'))
-                            .catch((error) =>
-                              setNotice({
-                                kind: 'error',
-                                text: error instanceof Error ? error.message : t('操作失败'),
-                              }),
-                            )
-                            .finally(() => setBusy(''))
-                        }}
-                      >
-                        {t('复制到剪贴板')}
-                      </button>
+                        value={() =>
+                          communicationToken ? Promise.resolve(communicationToken) : loadToken()
+                        }
+                        label={t('复制到剪贴板')}
+                        copiedLabel={t('已复制')}
+                        failedLabel={t('复制失败')}
+                        onCopied={() =>
+                          setNotice({
+                            kind: 'success',
+                            text: t('{{label}}已复制', { label: t('Bearer Token') }),
+                          })
+                        }
+                        onError={reportCopyError}
+                      />
                     </span>
                   </div>
                 </article>
@@ -615,25 +623,10 @@ function TunnelAccess() {
       setBusy('')
     }
   }
-  const copy = async (value: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setNotice({ kind: 'success', text: t('{{label}}已复制', { label: t(label) }) })
-    } catch {
-      setNotice({ kind: 'error', text: t('无法访问剪贴板，请手动复制。') })
-    }
-  }
-  const copyDesktopConfig = async () => {
-    setBusy('copy-config')
-    try {
-      const result = await api<Json>('/api/admin/communication-token')
-      const communicationToken = String(result.communication_token || '')
-      await copy(`Base URL: ${url}\nBearer Token: ${communicationToken}`, 'Desktop 配置')
-    } catch (error) {
-      setNotice({ kind: 'error', text: error instanceof Error ? error.message : t('操作失败') })
-    } finally {
-      setBusy('')
-    }
+  const fetchDesktopConfig = async () => {
+    const result = await api<Json>('/api/admin/communication-token')
+    const communicationToken = String(result.communication_token || '')
+    return `Base URL: ${url}\nBearer Token: ${communicationToken}`
   }
   const prerequisites = (data.prerequisites || {}) as Json
   const tokenReady = prerequisites.communication_token === true
@@ -796,10 +789,32 @@ function TunnelAccess() {
         {t('测试连接')}
       </button>
       {connected && activeMode === 'named' && (
-        <button className="ghost" disabled={Boolean(busy)} onClick={() => void copyDesktopConfig()}>
-          <KeyRound size={15} />
-          {t('复制 Desktop 配置')}
-        </button>
+        <CopyButton
+          variant="outline"
+          size="md"
+          className="ghost"
+          disabled={Boolean(busy)}
+          value={fetchDesktopConfig}
+          label={t('复制 Desktop 配置')}
+          copyingLabel={t('正在准备配置…')}
+          copiedLabel={t('已复制')}
+          failedLabel={t('复制失败')}
+          onCopied={() =>
+            setNotice({
+              kind: 'success',
+              text: t('{{label}}已复制', { label: t('Desktop 配置') }),
+            })
+          }
+          onError={(error) =>
+            setNotice({
+              kind: 'error',
+              text:
+                error instanceof Error && error.message && !/clipboard/i.test(error.message)
+                  ? error.message
+                  : t('无法访问剪贴板，请手动复制。'),
+            })
+          }
+        />
       )}
       <button
         className="ghost"

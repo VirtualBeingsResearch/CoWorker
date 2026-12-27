@@ -80,6 +80,7 @@
 .bubble-history .short-message-list { max-height: 640px; }
 .bubble-history-loading { padding: 22px; color: var(--admin-muted); font-size: 11px; text-align: center; }
 .bubble-load-more { display: block; min-width: 180px; margin: 14px auto 0; }
+.bubble-load-more-bar { justify-content: center; margin-top: 14px; }
 .status-pill { padding: 4px 7px; border-radius: 999px; corner-shape: round; color: color-mix(in oklch, var(--admin-amber) 70%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-amber) 11%, var(--admin-surface)); font: 500 9px var(--admin-data); text-transform: uppercase; }
 .status-pill.running,
 .status-pill.in_progress { color: color-mix(in oklch, var(--admin-vital) 82%, var(--admin-ink)); background: color-mix(in oklch, var(--admin-vital) 10%, var(--admin-surface)); }

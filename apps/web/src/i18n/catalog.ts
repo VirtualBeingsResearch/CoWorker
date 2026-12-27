@@ -3775,4 +3775,7 @@ export const STATUS_ENGLISH_PHRASES: Record<string, string> = {
   显示通信令牌: 'Show communication token',
   隐藏通信令牌: 'Hide communication token',
   清除通信令牌: 'Clear communication token',
+  视图切换: 'View tabs',
+  主体占比: 'Subject share',
+  复制失败: 'Copy failed',
 }

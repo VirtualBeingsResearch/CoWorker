@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { DataTable, FilterBar } from '@coworker/ui/patterns'
-import { Tag, Button } from '@coworker/ui/primitives'
+import { Tag, Button, ProgressBar } from '@coworker/ui/primitives'
 import {
   ArrowUpRight,
   CalendarRange,
@@ -1460,9 +1460,15 @@ export function AdminUsageAnalytics({
                         <small>({formatCacheRate(share)})</small>
                       </span>
                     </span>
-                    <div className="usage-source-track" aria-hidden="true">
-                      <span style={{ '--w': clampPercent(share * 100) } as CSSProperties} />
-                    </div>
+                    <ProgressBar
+                      className="usage-source-track"
+                      size="sm"
+                      value={Math.min(100, Math.max(0, share * 100))}
+                      max={100}
+                      tone={item.kind === 'main' ? 'accent' : 'neutral'}
+                      label={t('主体占比')}
+                      valueText={formatCacheRate(share)}
+                    />
                     <small className="usage-subject-meta">
                       {t(
                         '{{cost}} 本地估算 · {{calls}} 次调用 · {{tools}} 次工具 · {{bubbles}} 次自主执行',

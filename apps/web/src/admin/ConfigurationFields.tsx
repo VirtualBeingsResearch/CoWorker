@@ -618,25 +618,15 @@ export function ConfigurationField({
   /** Render the caption in the row's copy column instead of inside a switch. */
   row?: boolean
 }) {
-  const [copyTokenState, setCopyTokenState] = useState<'idle' | 'copying' | 'copied' | 'error'>(
-    'idle',
-  )
   const segments = path.split('.')
   const key = segments[segments.length - 1] || path
   const label = CONFIG_LABELS[path] || humanize(key)
   const presentation = configFieldPresentation(path, { passiveMode })
-  const copyCommunicationToken = async () => {
-    setCopyTokenState('copying')
-    try {
-      const result = await api<Json>('/api/admin/communication-token')
-      const token = String(result.communication_token || '')
-      if (!token) throw new Error(t('通信令牌未配置'))
-      await navigator.clipboard.writeText(token)
-      setCopyTokenState('copied')
-    } catch {
-      setCopyTokenState('error')
-    }
-    window.setTimeout(() => setCopyTokenState('idle'), 1600)
+  const fetchCommunicationToken = async () => {
+    const result = await api<Json>('/api/admin/communication-token')
+    const token = String(result.communication_token || '')
+    if (!token) throw new Error(t('通信令牌未配置'))
+    return token
   }
   if (presentation.editor === 'locale')
     return (
@@ -733,23 +723,17 @@ export function ConfigurationField({
               >
                 {t('生成')}
               </button>
-              <button
-                type="button"
+              <CopyButton
+                variant="outline"
+                size="sm"
                 className="ghost mini"
-                disabled={copyTokenState === 'copying'}
                 title={t('复制通信令牌')}
-                onClick={() => void copyCommunicationToken()}
-              >
-                {t(
-                  copyTokenState === 'copied'
-                    ? '通信令牌已复制'
-                    : copyTokenState === 'copying'
-                      ? '正在复制…'
-                      : copyTokenState === 'error'
-                        ? '通信令牌复制失败'
-                        : '复制令牌',
-                )}
-              </button>
+                value={fetchCommunicationToken}
+                label={t('复制令牌')}
+                copyingLabel={t('正在复制…')}
+                copiedLabel={t('通信令牌已复制')}
+                failedLabel={t('通信令牌复制失败')}
+              />
             </>
           )}
         </div>

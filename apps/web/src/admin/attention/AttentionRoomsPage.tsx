@@ -1,29 +1,19 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type MouseEvent as ReactMouseEvent,
-} from 'react'
-import {
-  Check,
-  Clipboard,
-  Copy,
-  Lock,
-  LockOpen,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Trash2,
-  X,
-} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Check, Lock, LockOpen, Plus, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react'
 import { formatDateTime } from '../../lib/dateTime'
 import { t, useAdminI18n } from '../../i18n/admin'
 import { Empty, Loading, useLoad, useUrlTab } from '../primitives'
-import { DataTable, Drawer, useConfirm } from '@coworker/ui/patterns'
-import { Tag, Button, Checkbox, Input, SegmentedControl, Select } from '@coworker/ui/primitives'
+import { CopyButton, DataTable, Drawer, useConfirm } from '@coworker/ui/patterns'
+import {
+  Tag,
+  Button,
+  Checkbox,
+  Input,
+  ProgressBar,
+  SegmentedControl,
+  Select,
+  Tabs,
+} from '@coworker/ui/primitives'
 import { parsePairingPreview } from './pairingPreview'
 import { HubTabs, usePageChrome } from '../pageChrome'
 import {
@@ -450,15 +440,24 @@ function NetworkPeersView({
               <div className="im-node-meta-cell">
                 <span>{t('公钥')}</span>
                 <code title={publicKey}>{publicKey}</code>
-                <button
+                <CopyButton
                   className="im-copy-button"
-                  type="button"
+                  iconOnly
+                  variant="ghost"
                   disabled={publicKey === '—'}
-                  aria-label={t('复制公钥')}
-                  onClick={() => void copyText(publicKey, t('公钥已复制'))}
-                >
-                  <Copy size={13} />
-                </button>
+                  value={publicKey}
+                  label={t('复制公钥')}
+                  copiedLabel={t('公钥已复制')}
+                  failedLabel={t('复制失败')}
+                  onCopied={() => {
+                    setCopyNotice(t('公钥已复制'))
+                    setCopyError('')
+                  }}
+                  onError={() => {
+                    setCopyNotice('')
+                    setCopyError(t('无法访问剪贴板，请手动复制。'))
+                  }}
+                />
               </div>
             </div>
             <div className="im-pairing">
@@ -473,15 +472,23 @@ function NetworkPeersView({
                   aria-label={t('Pairing Bundle')}
                   value={pairing.data?.pairing_code || ''}
                 />
-                <Button
+                <CopyButton
                   variant="primary"
                   size="sm"
                   disabled={!pairing.data?.pairing_code}
-                  onClick={() => void copyText(pairing.data?.pairing_code || '', t('配对包已复制'))}
-                >
-                  <Clipboard size={14} />
-                  {t('复制配对包')}
-                </Button>
+                  value={pairing.data?.pairing_code || ''}
+                  label={t('复制配对包')}
+                  copiedLabel={t('配对包已复制')}
+                  failedLabel={t('复制失败')}
+                  onCopied={() => {
+                    setCopyNotice(t('配对包已复制'))
+                    setCopyError('')
+                  }}
+                  onError={() => {
+                    setCopyNotice('')
+                    setCopyError(t('无法访问剪贴板，请手动复制。'))
+                  }}
+                />
               </div>
             </div>
             {(copyNotice || copyError) && (
@@ -699,15 +706,21 @@ function NetworkPeersView({
                       aria-label={t('一次性好友邀请码')}
                       value={createdInvite.invite_code}
                     />
-                    <Button
+                    <CopyButton
                       size="sm"
-                      onClick={() =>
-                        void copyText(createdInvite.invite_code, t('好友邀请码已复制'))
-                      }
-                    >
-                      <Clipboard size={14} />
-                      {t('复制邀请码')}
-                    </Button>
+                      value={createdInvite.invite_code}
+                      label={t('复制邀请码')}
+                      copiedLabel={t('好友邀请码已复制')}
+                      failedLabel={t('复制失败')}
+                      onCopied={() => {
+                        setCopyNotice(t('好友邀请码已复制'))
+                        setCopyError('')
+                      }}
+                      onError={() => {
+                        setCopyNotice('')
+                        setCopyError(t('无法访问剪贴板，请手动复制。'))
+                      }}
+                    />
                   </div>
                 </div>
               )}
@@ -1216,15 +1229,6 @@ function HostedRoomsView({
     setNotice('')
     setError('')
   }
-  const chooseRoomFromTable = (event: ReactMouseEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement
-    const row = target.closest('tbody tr')
-    const body = row?.parentElement
-    if (!row || !body) return
-    const index = Array.prototype.indexOf.call(body.children, row)
-    const room = rows[index]
-    if (room) openRoom(room)
-  }
   if (rooms.loading && !rooms.data)
     return (
       <section className="im-card">
@@ -1276,13 +1280,15 @@ function HostedRoomsView({
               <p className={error ? 'im-feedback error' : 'im-feedback'}>{error || notice}</p>
             )}
             {rows.length ? (
-              <div className="im-room-table" onClick={chooseRoomFromTable}>
+              <div className="im-room-table">
                 <DataTable
                   label={t('托管房间与存储')}
                   className="im-table"
                   scrollClassName="im-table-scroll"
                   rows={rows}
                   rowKey={(room) => room.room_id}
+                  selectedRowKey={selected?.room_id}
+                  onRowClick={openRoom}
                   empty={null}
                   columns={[
                     {
@@ -1329,9 +1335,21 @@ function HostedRoomsView({
                               {quota ? ` / ${megabytes(quota)}` : ''} MB
                             </span>
                             {quota && quota > 0 ? (
-                              <span className="im-track" aria-hidden="true">
-                                <b style={{ width: `${quotaPercent(used, quota)}%` }} />
-                              </span>
+                              <ProgressBar
+                                className="im-track"
+                                size="sm"
+                                value={quotaPercent(used, quota)}
+                                max={100}
+                                tone={
+                                  quotaPercent(used, quota) >= 90
+                                    ? 'danger'
+                                    : quotaPercent(used, quota) >= 75
+                                      ? 'warning'
+                                      : 'accent'
+                                }
+                                label={t('存储占用 / 配额')}
+                                valueText={`${quotaPercent(used, quota)}%`}
+                              />
                             ) : null}
                           </>
                         )
@@ -1466,26 +1484,17 @@ function RoomInspector({
           <X size={16} />
         </button>
       </header>
-      <div className="im-drawer-tabs" role="tablist" aria-label={t('托管房间详情')}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'quota'}
-          className={tab === 'quota' ? 'im-drawer-tab active' : 'im-drawer-tab'}
-          onClick={() => onTab('quota')}
-        >
-          {t('配额与治理')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'audit'}
-          className={tab === 'audit' ? 'im-drawer-tab active' : 'im-drawer-tab'}
-          onClick={() => onTab('audit')}
-        >
-          {t('只读审计')}
-        </button>
-      </div>
+      <Tabs
+        variant="underline"
+        className="im-drawer-tabs"
+        label={t('托管房间详情')}
+        value={tab}
+        onChange={onTab}
+        options={[
+          { value: 'quota', label: t('配额与治理') },
+          { value: 'audit', label: t('只读审计') },
+        ]}
+      />
       {tab === 'audit' ? (
         <AuditBody room={room} actor={actor} actors={actors} onActor={onActor} />
       ) : (
@@ -1498,9 +1507,15 @@ function RoomInspector({
             <p className="im-quota-line">
               {megabytesLabel(used)} / {quota > 0 ? megabytesLabel(quota) : '—'} ({percent}%)
             </p>
-            <span className="im-track im-track-wide" aria-hidden="true">
-              <b style={{ width: `${percent}%` }} />
-            </span>
+            <ProgressBar
+              className="im-track im-track-wide"
+              size="sm"
+              value={percent}
+              max={100}
+              tone={percent >= 90 ? 'danger' : percent >= 75 ? 'warning' : 'accent'}
+              label={t('存储占用 / 配额')}
+              valueText={`${percent}%`}
+            />
             <div className="im-quota-form">
               <label className="im-quota-input">
                 <Input

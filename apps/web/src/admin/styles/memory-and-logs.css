@@ -215,8 +215,7 @@
 .hub-recall-results article header > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hub-recall-results article p { flex: 1; margin: 12px 0 16px; color: var(--cw-alias-text); font-size: 13px; line-height: 1.7; white-space: pre-line; }
 .hub-recall-score { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
-.hub-recall-score > i { width: 42px; height: 3px; overflow: hidden; border-radius: 999px; corner-shape: round; background: var(--hub-track); }
-.hub-recall-score > i > b { display: block; height: 100%; border-radius: inherit; background: var(--cw-alias-accent); }
+.hub-recall-meter { width: 42px; height: 3px; }
 .hub-recall-score small { font-size: 11px; letter-spacing: 0; text-transform: none; }
 .hub-recall-id { overflow: hidden; max-width: 120px; font: 11px var(--font-mono); text-overflow: ellipsis; text-transform: none; white-space: nowrap; }
 .hub-recall-results article footer { justify-content: space-between; margin-top: auto; padding-top: 10px; border-top: var(--cw-hairline-width) solid var(--hub-line); }

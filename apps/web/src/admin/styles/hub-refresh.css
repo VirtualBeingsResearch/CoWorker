@@ -491,12 +491,13 @@
   align-items: stretch;
   gap: 28px;
   min-width: 0;
+  border-block-end: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
 .hub-tabs::-webkit-scrollbar { display: none; }
 
-.hub-tab {
+.hub-tabs [role='tab'] {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -512,15 +513,17 @@
   cursor: pointer;
 }
 
-.hub-tab > b {
+.hub-tabs [role='tab'] > span:last-child:not(:first-child) {
+  padding: 0;
+  border-radius: 0;
   color: var(--cw-alias-muted);
-  font: 400 12px/1 var(--font-mono);
-  font-weight: 500;
+  background: transparent;
+  font: 500 12px/1 var(--font-mono);
 }
 
-.hub-tab.active { color: var(--cw-alias-accent); font-weight: 500; }
-.hub-tab.active > b { color: var(--cw-alias-accent); }
-.hub-tab.active::after {
+.hub-tabs [role='tab'].active { color: var(--cw-alias-accent); font-weight: 500; }
+.hub-tabs [role='tab'].active > span:last-child:not(:first-child) { color: var(--cw-alias-accent); }
+.hub-tabs [role='tab'].active::after {
   content: '';
   position: absolute;
   right: 0;
@@ -531,9 +534,9 @@
   background: var(--cw-alias-accent);
 }
 @media (hover: hover) {
-  .hub-tab:hover { color: var(--cw-alias-text); }
+  .hub-tabs [role='tab']:hover { color: var(--cw-alias-text); }
 }
-.hub-tab:focus-visible { outline-offset: 2px; }
+.hub-tabs [role='tab']:focus-visible { outline-offset: 2px; }
 
 /* ── Content layouts ─────────────────────────────────────────────────────── */
 
@@ -657,7 +660,7 @@
   .topbar-crumb { font-size: 15px; }
   .workspace-section-link span,
   .settings-sidebar-group .workspace-section-link span { max-width: none; font-size: 13px; text-align: left; }
-  .hub-tab { font-size: 13px; }
+  .hub-tabs [role='tab'] { font-size: 13px; }
   .hub-section-title h2,
   .hub-usage-head h2,
   .admin-shell [data-cw-settings-section] h2,
@@ -771,7 +774,7 @@
   }
   .admin-tabbar { position: static; padding: 0 14px; gap: 20px; }
   .admin-tabbar .hub-tabs { gap: 20px; }
-  .hub-tab { font-size: 13px; }
+  .hub-tabs [role='tab'] { font-size: 13px; }
   .admin-content.layout-page { padding: 16px 14px 32px; }
   .admin-content.layout-settings { padding: 18px 14px 132px; }
   .admin-content.layout-settings > * { min-width: 0; }
@@ -848,7 +851,10 @@
   overflow-wrap: anywhere;
 }
 
-.hub-settings-card {
+.hub-settings-card,
+.admin-shell .hub-settings-card[data-cw-settings-section] {
+  gap: 0;
+  padding: 0;
   overflow: hidden;
   min-width: 0;
   border: var(--cw-hairline-width) solid var(--hub-line);

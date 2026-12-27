@@ -4,15 +4,13 @@
  * Runtime, MemoryCenter, Identity, and Model Settings pages. Direct chat lives
  * in the Web Chat dock (`/?chat=sprite:<id>`), not in the console.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Archive,
   ArchiveRestore,
   ArrowUpRight,
-  Check,
   ChevronDown,
-  Copy,
   MessageSquare,
   Play,
   Plus,
@@ -28,6 +26,7 @@ import {
 } from 'lucide-react'
 import {
   NoticeBanner,
+  CopyButton,
   DataList,
   KeyValueList,
   MasterDetailLayout,
@@ -539,17 +538,18 @@ function ParticipantToken({
 }
 
 /** Copy the complete address even though the token only shows a truncated form. */
-function CopyParticipantButton({ copied, onCopy }: { copied: boolean; onCopy: () => void }) {
+function CopyParticipantButton({ value, onError }: { value: string; onError: () => void }) {
   return (
-    <button
-      type="button"
-      className={'sprite-token-icon' + (copied ? ' copied' : '')}
-      title={t(copied ? '已复制' : '复制到剪贴板')}
-      aria-label={t('复制通信地址')}
-      onClick={onCopy}
-    >
-      {copied ? <Check size={13} /> : <Copy size={13} />}
-    </button>
+    <CopyButton
+      value={value}
+      iconOnly
+      variant="ghost"
+      className="sprite-token-icon"
+      label={t('复制通信地址')}
+      copiedLabel={t('已复制')}
+      failedLabel={t('复制失败')}
+      onError={onError}
+    />
   )
 }
 
@@ -1060,33 +1060,15 @@ function SpriteOverview({
   const [transferNote, setTransferNote] = useState('')
   const [transferBusy, setTransferBusy] = useState(false)
   const [releaseBusy, setReleaseBusy] = useState('')
-  const [copiedAddress, setCopiedAddress] = useState('')
   const [manageOpen, setManageOpen] = useState(false)
-  const copiedTimer = useRef<number | null>(null)
-
-  useEffect(
-    () => () => {
-      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
-    },
-    [],
-  )
 
   useEffect(() => {
     setRevokePending('')
-    setCopiedAddress('')
     setManageOpen(false)
   }, [manifest.id])
 
-  const copyAddress = async (key: string, participantId: string) => {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
-      await navigator.clipboard.writeText(participantId)
-      setCopiedAddress(key)
-      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
-      copiedTimer.current = window.setTimeout(() => setCopiedAddress(''), 1600)
-    } catch {
-      onFeedback({ kind: 'error', text: t('无法访问剪贴板，请手动复制。') })
-    }
+  const reportCopyError = () => {
+    onFeedback({ kind: 'error', text: t('无法访问剪贴板，请手动复制。') })
   }
 
   const grantOptions = useMemo(
@@ -1395,10 +1377,8 @@ function SpriteOverview({
                           ) : (
                             <>
                               <CopyParticipantButton
-                                copied={copiedAddress === `auth:${participantId}`}
-                                onCopy={() =>
-                                  void copyAddress(`auth:${participantId}`, participantId)
-                                }
+                                value={participantId}
+                                onError={reportCopyError}
                               />
                               <button
                                 type="button"
@@ -1473,10 +1453,8 @@ function SpriteOverview({
                         actions={
                           <>
                             <CopyParticipantButton
-                              copied={copiedAddress === `bound:${key}`}
-                              onCopy={() =>
-                                void copyAddress(`bound:${key}`, binding.participant_id)
-                              }
+                              value={binding.participant_id}
+                              onError={reportCopyError}
                             />
                             <button
                               type="button"
