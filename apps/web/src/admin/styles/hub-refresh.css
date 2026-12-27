@@ -873,7 +873,9 @@
 .hub-settings-card-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  /* Center the badge and actions against the heading so the pill and the
+     button share one visual axis instead of top-hanging at different heights. */
+  align-items: center;
   gap: 10px 16px;
   padding: 16px 24px;
   border-bottom: var(--cw-hairline-width) solid var(--hub-line);
