@@ -1,7 +1,7 @@
 /**
  * Install or uninstall the CoWorker IM bundle in a DeepSeek Harness profile.
  *
- * DeepSeek Harness 0.3.x keeps profile plugins in `$DSH_HOME/profiles/<name>/package.json`.
+ * DeepSeek Harness 0.3.x/0.4.x keeps profile plugins in `$DSH_HOME/profiles/<name>/package.json`.
  * This CLI always names the target profile explicitly (never the real `web` profile by
  * default), installs with a single `dsh plugin add` step, and never touches local chat
  * data. `--dry-run` validates everything and prints the plan without writing anything.
@@ -18,7 +18,7 @@ import {
   runPnpm as defaultRunPnpm,
 } from '../../../scripts/lib/execTool.mjs'
 
-/** The shape DSH 0.3.x expects for a plugin profile name. */
+/** The shape DSH 0.3.x/0.4.x expects for a plugin profile name. */
 export const PROFILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
 const PROFILE_ENV = 'COWORKER_DSH_PROFILE'
@@ -267,6 +267,9 @@ function emitCaptured(ctx, result) {
   if (detail) ctx.stderr(`${detail}\n`)
 }
 
+/** The DSH release series this installer is tested against. */
+const TESTED_DSH_SERIES = [3, 4]
+
 function parseDshVersion(output) {
   const match = /(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/.exec(output)
   if (!match) return undefined
@@ -274,7 +277,7 @@ function parseDshVersion(output) {
 }
 
 /**
- * Run `dsh --version` and warn when the client is outside the tested 0.3.x range.
+ * Run `dsh --version` and warn when the client is outside the tested 0.3.x/0.4.x range.
  * This is a read-only check; install and uninstall of an existing profile run it.
  */
 async function checkDshVersion(ctx) {
@@ -287,14 +290,15 @@ async function checkDshVersion(ctx) {
   if (!version) {
     warn(
       ctx,
-      'could not determine the DSH version from `dsh --version`; this installer is tested against DSH 0.3.x.',
+      'could not determine the DSH version from `dsh --version`; this installer is tested against DSH 0.3.x/0.4.x.',
     )
     return undefined
   }
-  if (version.major !== 0 || version.minor !== 3) {
+  if (version.major !== 0 || !TESTED_DSH_SERIES.includes(version.minor)) {
+    const tested = TESTED_DSH_SERIES.map((minor) => `0.${minor}.x`).join('/')
     warn(
       ctx,
-      `DSH ${version.text} is outside the tested 0.3.x range. Plugin install/uninstall behavior may differ; continue with care.`,
+      `DSH ${version.text} is outside the tested ${tested} range. Plugin install/uninstall behavior may differ; continue with care.`,
     )
   }
   return version
@@ -765,7 +769,7 @@ async function uninstall(ctx) {
   let profile = readProfilePackage(profilePackage)
 
   // Read-only version contract check. A missing profile short-circuits above without
-  // running dsh at all; an existing profile gets the usual 0.3.x warning.
+  // running dsh at all; an existing profile gets the usual off-series warning.
   await checkDshVersion(ctx)
 
   if (ctx.dryRun) {

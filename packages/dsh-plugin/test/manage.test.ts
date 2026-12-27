@@ -7,11 +7,11 @@
  *    runners, temporary repositories and temporary `DSH_HOME` directories. They never
  *    invoke the real `dsh` binary and never look at the developer's real `~/.dsh`.
  * 2. A real E2E smoke test spawns `manage.mjs` with an isolated `DSH_HOME` and a
- *    disposable copy of the plugin workspace whenever a DSH 0.3.x client is on PATH
- *    (skipped elsewhere, e.g. Linux CI without DSH). The checkout's real
- *    `dist/bundle` and `.artifacts/` are never moved or rewritten.
+ *    disposable copy of the plugin workspace whenever a tested DSH 0.3.x/0.4.x
+ *    client is on PATH (skipped elsewhere, e.g. Linux CI without DSH). The checkout's
+ *    real `dist/bundle` and `.artifacts/` are never moved or rewritten.
  *
- * The E2E smoke follows the measured DSH 0.3.x semantics the installer relies on:
+ * The E2E smoke follows the measured DSH 0.3.x/0.4.x semantics the installer relies on:
  * same-version content is refreshed by adding a new content-hashed `.tgz` file name
  * (no remove in between), artifacts in `packages/dsh-plugin/.artifacts/` survive a
  * `dist/` clean, and uninstall keeps profile user data.
@@ -376,12 +376,20 @@ describe('argument and profile validation', () => {
     expect(uninstall.calls.dsh[0]?.options?.dshBin).toBe(path.join(uninstall.repo, 'tools', 'dsh'))
   })
 
-  it('warns outside DSH 0.3.x but still proceeds', async () => {
-    const h = createHarness({ version: '0.4.0' })
+  it('accepts a DSH 0.4.x client without the off-series warning', async () => {
+    const h = createHarness({ version: '0.4.0-rc.1' })
     const code = await h.run(['install', '--profile', 'dev', '--dry-run'])
     expect(code).toBe(0)
-    expect(h.calls.stderr).toContain('0.4.0')
-    expect(h.calls.stderr).toContain('0.3.x')
+    expect(h.calls.stderr).not.toContain('outside the tested')
+    expect(h.calls.dsh.map((call) => call.args)).toEqual([['--version']])
+  })
+
+  it('warns outside the tested DSH 0.3.x/0.4.x range but still proceeds', async () => {
+    const h = createHarness({ version: '0.5.0' })
+    const code = await h.run(['install', '--profile', 'dev', '--dry-run'])
+    expect(code).toBe(0)
+    expect(h.calls.stderr).toContain('0.5.0')
+    expect(h.calls.stderr).toContain('0.3.x/0.4.x')
     expect(h.calls.dsh.map((call) => call.args)).toEqual([['--version']])
   })
 
@@ -1265,7 +1273,7 @@ describe('build.mjs command line', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Real DSH smoke test (only where a DSH 0.3.x client is installed on PATH).
+// Real DSH smoke test (only where a tested DSH 0.3.x/0.4.x client is on PATH).
 // ---------------------------------------------------------------------------
 
 const dshBinary = findOnPath('dsh')
@@ -1282,15 +1290,17 @@ if (dshBinary) {
     rmSync(probeHome, { recursive: true, force: true })
   }
 }
+/** The release series the installer and the smoke test are verified against. */
+const TESTED_DSH_SERIES = [3, 4]
 function isTestedDshVersion(probe: string | undefined): boolean {
   if (probe === undefined) return false
   const match = /(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/.exec(probe)
-  return match !== null && Number(match[1]) === 0 && Number(match[2]) === 3
+  return match !== null && Number(match[1]) === 0 && TESTED_DSH_SERIES.includes(Number(match[2]))
 }
 const dshSmokeSupported = isTestedDshVersion(dshVersionProbe)
 if (dshBinary && !dshSmokeSupported) {
   console.warn(
-    `[manage.test] dsh is on PATH but its version (${JSON.stringify(dshVersionProbe)}) is outside 0.3.x; skipping the real DSH smoke test.`,
+    `[manage.test] dsh is on PATH but its version (${JSON.stringify(dshVersionProbe)}) is outside 0.3.x/0.4.x; skipping the real DSH smoke test.`,
   )
 }
 

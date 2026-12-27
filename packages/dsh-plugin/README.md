@@ -1,8 +1,8 @@
 # Coworker IM for DeepSeek Harness
 
-Open **Coworker IM** in the DSH sidebar for direct messages, rooms, and Spaces. Open Pairing from the same panel to connect trusted nodes. See the workspace’s Desktop/IM guide for configuration and connectivity. This bundle supports DeepSeek Harness `0.3.0-rc.1` and later `0.3.x` releases.
+Open **Coworker IM** in the DSH sidebar for direct messages, rooms, and Spaces. Open Pairing from the same panel to connect trusted nodes. See the workspace’s Desktop/IM guide for configuration and connectivity. This bundle supports DeepSeek Harness `0.3.0-rc.1` and later `0.3.x` releases, and DeepSeek Harness `0.4.0-rc.1` and later `0.4.x` releases.
 
-在 DSH 侧栏打开 **搭档 IM**，即可查看私信、房间和 Space，并在同一面板内配对可信节点。配置和连接步骤见工作区的 Desktop/IM 指南。此插件适用于 DeepSeek Harness `0.3.0-rc.1` 及其后的 `0.3.x` 版本。
+在 DSH 侧栏打开 **搭档 IM**，即可查看私信、房间和 Space，并在同一面板内配对可信节点。配置和连接步骤见工作区的 Desktop/IM 指南。此插件适用于 DeepSeek Harness `0.3.0-rc.1` 及其后的 `0.3.x` 版本，以及 DeepSeek Harness `0.4.0-rc.1` 及其后的 `0.4.x` 版本。
 
 ## Install and uninstall / 安装与卸载
 
@@ -89,7 +89,7 @@ node packages/dsh-plugin/scripts/build.mjs --help
 
 ## DSH version, reload and exit codes / 版本、重载与退出码
 
-- **DSH `0.3.x` only (tested with `0.3.0-rc.4`).** At startup the installer runs `dsh --version`; a version outside `0.3.x` prints a compatibility warning but is not blocked.
+- **DSH `0.3.x`/`0.4.x` only (tested with `0.3.0-rc.4` and `0.4.0-rc.1`).** At startup the installer runs `dsh --version`; a version outside `0.3.x`/`0.4.x` prints a compatibility warning but is not blocked.
 - **Reload / restart:** after an install, uninstall, or `dsh:build`, reload the DSH profile — restart DSH or start it with `dsh --profile <name>` — to load the updated plugin.
 - **Exit codes:** `0` success or nothing to do, `1` runtime failure, `2` usage error or invalid target.
 

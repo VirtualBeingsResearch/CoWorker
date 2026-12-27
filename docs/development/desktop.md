@@ -8,7 +8,7 @@
 
 ## DSH IM 插件（`@virtualbeings/dsh-plugin-coworker-im`）
 
-`packages/dsh-plugin/` 为 DeepSeek Harness（`0.3.x`）提供独立的点对点 IM 节点插件，在 DSH 侧栏注册「搭档 IM（`coworker-im`）」会话面板，并在 **Plugins → 搭档 IM** 中提供节点设置页：
+`packages/dsh-plugin/` 为 DeepSeek Harness（`0.3.x`/`0.4.x`）提供独立的点对点 IM 节点插件，在 DSH 侧栏注册「搭档 IM（`coworker-im`）」会话面板，并在 **Plugins → 搭档 IM** 中提供节点设置页：
 
 - **会话与房间**：支持与 CoWorker 主线、已暴露精灵及其他人类 DSH 节点进行私聊（DM），支持群聊、频道、空间（Space）及其子房间、回复与线程、房间内成员私信、附件收发（含 1v1 点对点私聊与房间文件/图片端到端加密收发；经房间 Host 中转的房间内私信保持纯文本）、消息搜索与系统收件箱。私聊与群聊采用统一的浮卡输入框样式，并仅在排队重试或发送失败时显示消息状态。
 - **删除私聊**：会话菜单可删除本机的私聊记录（含房间内私聊）。删除只影响当前 DSH profile 的本地记录，对方保留自己的副本；收到新消息后会话会重新出现在列表中。

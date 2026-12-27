@@ -8,7 +8,7 @@
 
 ## Coworker IM plugin for DSH (`@virtualbeings/dsh-plugin-coworker-im`)
 
-`packages/dsh-plugin/` ships a peer-to-peer IM node plugin for DeepSeek Harness (`0.3.x`). It registers the **Coworker IM** (`coworker-im`) sidebar entry and conversations panel plus a bundle settings page under **Plugins → Coworker IM**:
+`packages/dsh-plugin/` ships a peer-to-peer IM node plugin for DeepSeek Harness (`0.3.x`/`0.4.x`). It registers the **Coworker IM** (`coworker-im`) sidebar entry and conversations panel plus a bundle settings page under **Plugins → Coworker IM**:
 
 - **Conversations and rooms**: exchange direct messages with Coworker's `main` actor, exposed Sprites, and other human DSH nodes, and participate in groups, channels, Spaces with managed child rooms, threads, room-scoped private chats, end-to-end encrypted attachments (for both 1-on-1 direct messages and rooms; host-relayed room-scoped private chats remain text-only), message search, and the system inbox. Direct and group chats share the same floating-card composer, and direct messages display delivery status only when queued or failed.
 - **Deleting private chats**: the conversation menu can delete the local history of a direct message or a room-scoped private chat. This only affects the current DSH profile's local records; the other participant keeps their copy, and new messages make the conversation reappear in the list.
