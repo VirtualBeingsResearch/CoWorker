@@ -612,23 +612,39 @@ function SettingsForm({ data, setData }: { data: Json; setData: (data: Json) => 
                   <div className="provider-summary-line">
                     <b>{String(provider.name || t('未命名连接'))}</b>
                     <Tag tone="accent">{String(provider.type || 'openai')}</Tag>
+                    <Tag
+                      shape="pill"
+                      dot
+                      tone={pendingKey ? 'warning' : status?.configured ? 'success' : 'neutral'}
+                    >
+                      {pendingKey
+                        ? t('待保存新密钥')
+                        : status?.configured
+                          ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
+                          : t('当前未配置')}
+                    </Tag>
                   </div>
-                  <small>{String(provider.base_url || t('协议默认地址'))}</small>
-                  {provider.default_model ? (
-                    <small>
-                      {t('默认模型 {{model}}', { model: String(provider.default_model) })}
-                    </small>
-                  ) : null}
-                  <small>
-                    {pendingKey
-                      ? t('待保存新密钥')
-                      : status?.configured
-                        ? t('当前已配置 · 尾号 {{last4}}', { last4: status.last4 || '' })
-                        : t('当前未配置')}
-                  </small>
-                  {capabilities.length ? (
-                    <small>{t('{{count}} 项模型能力', { count: capabilities.length })}</small>
-                  ) : null}
+                  <div className="provider-summary-meta">
+                    <span>
+                      <em>{t('地址')}</em>
+                      {provider.base_url ? (
+                        <code>{String(provider.base_url)}</code>
+                      ) : (
+                        <span className="provider-meta-fallback">{t('协议默认地址')}</span>
+                      )}
+                    </span>
+                    {provider.default_model ? (
+                      <span>
+                        <em>{t('默认模型')}</em>
+                        <code>{String(provider.default_model)}</code>
+                      </span>
+                    ) : null}
+                    {capabilities.length ? (
+                      <span className="provider-meta-plain">
+                        {t('{{count}} 项模型能力', { count: capabilities.length })}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="row-actions">
                   <Button size="sm" onClick={() => openProviderEditor(index)}>

@@ -1083,6 +1083,7 @@ export const ENGLISH_PHRASES: Record<string, string> = {
     'Spend is a local estimate. It excludes request fees, separate image or video charges, cache writes, tiers, discounts, and taxes; the provider bill is authoritative.',
   '服务地址（Base URL）': 'Service address (base URL)',
   留空使用协议默认地址: 'Leave empty to use the protocol default endpoint',
+  地址: 'Base URL',
   默认模型: 'Default model',
   调用未指定模型时使用: 'Used when a call does not specify a model',
   可留空: 'May be empty',
