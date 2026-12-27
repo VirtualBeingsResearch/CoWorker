@@ -58,10 +58,11 @@ const inbound = (overrides: Partial<RoomDmMessage> = {}): RoomDmMessage => ({
 describe('room private chat client', () => {
   it('prefers an exact paired actor, and gates the room fallback by projection and kind', () => {
     const source = { memberId: `human@${scope.peerNodeId}` }
-    for (const kind of ['group', 'channel', 'voice'] as const) {
+    for (const kind of ['group', 'channel'] as const) {
       expect(memberProfile(room({ kind }), source, ownId, [])?.roomRecipient).toEqual(scope)
     }
     expect(memberProfile(room({ kind: 'space' }), source, ownId, [])?.roomRecipient).toBeUndefined()
+    expect(memberProfile(room({ kind: 'voice' }), source, ownId, [])?.roomRecipient).toBeUndefined()
     expect(memberProfile(room({ members_visible: false }), source, ownId, [])).toBeUndefined()
     expect(
       memberProfile(room(), source, ownId, [

@@ -87,7 +87,7 @@ export function roomRpc(runtime: HumanImRuntime, method: string, fields: Record<
       const id = optionalString(input.room_id)
       return runtime.createRoom(
         {
-          kind: choice(input.kind, ['group', 'channel', 'space', 'voice']),
+          kind: choice(input.kind, ['group', 'channel', 'space']),
           name: string(input.name, 256),
           ...(id === undefined ? {} : { room_id: id }),
           ...(input.members_visible === undefined

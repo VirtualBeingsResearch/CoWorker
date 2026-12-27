@@ -257,7 +257,12 @@ export function keyOf(room: RoomView | SpaceChild) {
   return `${room.host_node_id}/${room.room_id}`
 }
 
-export const KINDS = ['group', 'channel', 'voice', 'space'] as const
+/**
+ * Room kinds the first-version IM can create. `'voice'` stays in `RoomKind`
+ * for legacy data tolerance until the dedicated voice delivery, but must not
+ * be creatable from the UI.
+ */
+export const KINDS = ['group', 'channel', 'space'] as const
 
 export function matchesTags(room: SpaceChild, tagIds: readonly string[]) {
   if (!room.access_tags.length) return true

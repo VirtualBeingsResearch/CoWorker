@@ -164,7 +164,6 @@ export interface SpaceContextView {
   direct: ConversationRow[]
   groups: ConversationRow[]
   channels: ConversationRow[]
-  voice: ConversationRow[]
   search: {
     direct: SearchConversationHit[]
     spaces: SearchConversationHit[]
@@ -241,14 +240,19 @@ export function spaceMemberAddresses(
   return members
 }
 
+/** Voice rooms stay protocol-managed but surface nowhere in the conversation view. */
+const isHiddenConversation = (row: ConversationRow): boolean =>
+  isRoomConversation(row) && row.kind === 'voice'
+
 export function conversationSections(
   rows: readonly ConversationRow[],
   matches: (row: ConversationRow) => boolean,
 ) {
-  const { spaces, parentByChild, childrenBySpace } = indexSpaceHierarchy(rows)
+  const visibleRows = rows.filter((row) => !isHiddenConversation(row))
+  const { spaces, parentByChild, childrenBySpace } = indexSpaceHierarchy(visibleRows)
   return {
-    direct: rows.filter((row) => !isRoomConversation(row) && matches(row)),
-    rooms: rows.filter(
+    direct: visibleRows.filter((row) => !isRoomConversation(row) && matches(row)),
+    rooms: visibleRows.filter(
       (row) =>
         isRoomConversation(row) &&
         row.kind !== 'space' &&
@@ -279,7 +283,9 @@ export function spaceContextSections({
   query: string
   kindLabel: (kind: ConversationKind) => string
 }): SpaceContextView {
-  const { spaces, parentByChild, parentByRoomId, childrenBySpace } = indexSpaceHierarchy(rows)
+  const visibleRows = rows.filter((row) => !isHiddenConversation(row))
+  const { spaces, parentByChild, parentByRoomId, childrenBySpace } =
+    indexSpaceHierarchy(visibleRows)
   const spaceByKey = new Map(spaces.map((space) => [space.key, space]))
   const effectiveSpace: SpaceContextId =
     activeSpace !== PERSONAL_SPACE_ID && spaceByKey.has(activeSpace)
@@ -316,7 +322,7 @@ export function spaceContextSections({
   }
 
   const canonicalUnreadBySpace = new Map<SpaceContextId, ConversationRow[]>()
-  for (const row of rows) {
+  for (const row of visibleRows) {
     if (!rowHasAlert(row)) continue
     const owner = resolveOwnerSpace(row)
     const list = canonicalUnreadBySpace.get(owner) ?? []
@@ -344,15 +350,17 @@ export function spaceContextSections({
   })
 
   const visibleInActive = new Set<string>()
-  for (const row of rows) {
+  for (const row of visibleRows) {
     if (isProjectedInSpace(row, effectiveSpace)) visibleInActive.add(row.key)
   }
-  const hasOtherUnread = rows.some((row) => rowHasAlert(row) && !visibleInActive.has(row.key))
+  const hasOtherUnread = visibleRows.some(
+    (row) => rowHasAlert(row) && !visibleInActive.has(row.key),
+  )
 
   const searching = Boolean(query.trim())
   const search: SpaceContextView['search'] = { direct: [], spaces: [], rooms: [] }
   if (searching) {
-    for (const row of rows) {
+    for (const row of visibleRows) {
       const ownerId = resolveOwnerSpace(row)
       const ownerSpace = ownerId === PERSONAL_SPACE_ID ? undefined : spaceByKey.get(ownerId)
       const extraContext = ownerSpace && ownerSpace.key !== row.key ? ownerSpace.title : undefined
@@ -372,11 +380,10 @@ export function spaceContextSections({
   const direct: ConversationRow[] = []
   const groups: ConversationRow[] = []
   const channels: ConversationRow[] = []
-  const voice: ConversationRow[] = []
 
   if (!searching) {
     if (effectiveSpace === PERSONAL_SPACE_ID) {
-      for (const row of rows) {
+      for (const row of visibleRows) {
         if (resolveOwnerSpace(row) !== PERSONAL_SPACE_ID) continue
         if (row.pinned) {
           pinned.push(row)
@@ -385,15 +392,14 @@ export function spaceContextSections({
         if (!isRoomConversation(row)) direct.push(row)
         else if (row.kind === 'group') groups.push(row)
         else if (row.kind === 'channel') channels.push(row)
-        else if (row.kind === 'voice') voice.push(row)
       }
     } else if (activeSpaceRow) {
       const spaceChildren = childrenBySpace.get(activeSpaceRow.key) ?? []
-      const projectedDms = rows.filter(
+      const projectedDms = visibleRows.filter(
         (row) => !isRoomConversation(row) && isProjectedInSpace(row, activeSpaceRow.key),
       )
       const pinnedKeys = new Set<string>()
-      for (const row of rows) {
+      for (const row of visibleRows) {
         if (!row.pinned || row.key === activeSpaceRow.key) continue
         if (isProjectedInSpace(row, activeSpaceRow.key)) {
           pinned.push(row)
@@ -404,7 +410,6 @@ export function spaceContextSections({
         if (pinnedKeys.has(child.key)) continue
         if (child.kind === 'group') groups.push(child)
         else if (child.kind === 'channel') channels.push(child)
-        else if (child.kind === 'voice') voice.push(child)
       }
       for (const dm of projectedDms) {
         if (pinnedKeys.has(dm.key)) continue
@@ -424,7 +429,6 @@ export function spaceContextSections({
     direct,
     groups,
     channels,
-    voice,
     search,
     resolveOwnerSpace,
     isProjectedInSpace,

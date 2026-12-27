@@ -24,7 +24,7 @@ import {
 } from './model.js'
 import { SpaceSwitcher } from './spaceSwitcher.js'
 import type { RoomKind, RoomView } from './rooms/types.js'
-import { Inbox, Plus, Retry, Settings, Shield, Space, Speaker, Topic } from '../icons/index.js'
+import { Inbox, Plus, Retry, Settings, Shield, Space, Topic } from '../icons/index.js'
 
 export type SecondaryPane = 'inbox' | 'create' | 'pairing'
 export type CreateRoomPreset = { kind?: RoomKind; parentSpace?: RoomView }
@@ -41,7 +41,7 @@ export function kindLabel(t: Translate, kind: ConversationKind) {
   return t(`rooms.kind.${kind}`)
 }
 
-const kindSymbols = { group: '◉', channel: '#', voice: '♪', space: '▦' } as const
+const kindSymbols = { group: '◉', channel: '#', space: '▦' } as const
 
 export function ConversationAvatar({
   kind,
@@ -59,12 +59,6 @@ export function ConversationAvatar({
     return (
       <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
         📢
-      </span>
-    )
-  if (kind === 'voice')
-    return (
-      <span className={roomClass('cwi-avatar cwi-avatar-room')} aria-hidden="true">
-        <Speaker />
       </span>
     )
   if (kind === 'direct' || kind === 'room-dm')
@@ -174,13 +168,9 @@ export function ConversationList({
   )
   const hasSearchMatches =
     view.search.direct.length + view.search.spaces.length + view.search.rooms.length > 0
-  const hasSpaceItems =
-    view.pinned.length +
-      view.direct.length +
-      view.groups.length +
-      view.channels.length +
-      view.voice.length >
-    0
+  const hasSpaceItems = [view.pinned, view.direct, view.groups, view.channels].some(
+    (section) => section.length > 0,
+  )
 
   function triggerSpaceChildCreate(kind: Exclude<RoomKind, 'space'>) {
     if (!activeSpaceRow) {
@@ -547,12 +537,6 @@ export function ConversationList({
                   onClick: () => onCreateRoom({ kind: 'channel' }),
                 },
               )}
-              {renderSection(
-                'voice',
-                t('conversations.sections.voice'),
-                view.voice.map((row) => renderRow(row)),
-                { label: t('rooms.create'), onClick: () => onCreateRoom({ kind: 'voice' }) },
-              )}
             </>
           ) : (
             <div className={roomClass('cwi-list-empty')}>
@@ -603,17 +587,6 @@ export function ConversationList({
                       ? {
                           label: t('conversations.createChannel'),
                           onClick: () => triggerSpaceChildCreate('channel'),
-                        }
-                      : undefined,
-                  )}
-                  {renderSection(
-                    'voice',
-                    t('conversations.sections.voice'),
-                    view.voice.map((row) => renderRow(row)),
-                    canManageSpace
-                      ? {
-                          label: t('rooms.create'),
-                          onClick: () => triggerSpaceChildCreate('voice'),
                         }
                       : undefined,
                   )}

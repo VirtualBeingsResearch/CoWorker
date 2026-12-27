@@ -339,7 +339,9 @@ function sameSpaceRemoval(child: HumanRoomInboxItem, space: HumanRoomInboxItem) 
   )
 }
 
-const ROOM_KINDS = new Set(['group', 'channel', 'space', 'voice'])
+// Voice rooms stay protocol-tolerant but cannot be created until the
+// dedicated voice delivery; existing ones remain visible in hosted rooms.
+const ROOM_KINDS = new Set(['group', 'channel', 'space'])
 const WAIT_MS = 2000
 
 function publicAttachment(manifest: ImAttachmentManifest): HumanRoomAttachment {

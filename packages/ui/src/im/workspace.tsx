@@ -1019,7 +1019,10 @@ export function ImWorkspace(props: ImWorkspaceProps) {
   }
   const sendState = sendStates.get(selectedKey)
   const renderedRooms = rows.filter(
-    (row) => isRoomConversation(row) && (row.key === selectedKey || sendingRooms.has(row.key)),
+    (row) =>
+      isRoomConversation(row) &&
+      row.kind !== 'voice' &&
+      (row.key === selectedKey || sendingRooms.has(row.key)),
   )
   function trackRoomSend(key: string, sending: boolean) {
     setSendingRooms((current) => {

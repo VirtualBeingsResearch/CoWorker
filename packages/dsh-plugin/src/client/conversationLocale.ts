@@ -23,7 +23,6 @@ const strings = {
   'conversations.sections.searchRooms': ['Rooms & channels', '房间与频道'],
   'conversations.sections.groups': ['Group chats', '通用群聊 (GROUPS)'],
   'conversations.sections.channels': ['Broadcast channels', '广播频道 (CHANNELS)'],
-  'conversations.sections.voice': ['Voice rooms', '实时语音房 (VOICE ROOMS)'],
   'conversations.nodes': ['Nodes & governance', '节点与管理'],
   'conversations.spaceChildren': ['Rooms in {name}', '{name} 的子房间'],
   'conversations.childUnread': ['Unread activity in child rooms', '子房间有未读动态'],

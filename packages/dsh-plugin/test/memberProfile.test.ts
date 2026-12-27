@@ -70,7 +70,7 @@ describe('member profile projection', () => {
   it('shows only actual attribution when an authorized matching record is missing', () => {
     const retired = room({ members: [sameActor, silent] })
     expect(profile(retired)).toMatchObject({ address: 'lin@sender', role: undefined, tags: [] })
-    expect(profile(room({ kind: 'voice' }))).toMatchObject({
+    expect(profile(room({ kind: 'space' }))).toMatchObject({
       address: 'lin@sender',
       role: undefined,
       tags: [],
@@ -83,7 +83,7 @@ describe('member profile projection', () => {
     expect(profile(room({ allow_member_dm: true }), [])?.directRecipient).toBeUndefined()
     expect(profile(room(), [{ ...peer, actors: ['silent'] }])?.directRecipient).toBeUndefined()
     expect(profile(room(), [{ ...peer, nodeId: 'other' }])?.directRecipient).toBeUndefined()
-    expect(profile(room({ kind: 'voice' }))?.directRecipient).toEqual({
+    expect(profile(room({ kind: 'channel' }))?.directRecipient).toEqual({
       nodeId: 'sender',
       actor: 'lin',
     })

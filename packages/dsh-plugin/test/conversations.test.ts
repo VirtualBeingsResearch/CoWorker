@@ -129,12 +129,12 @@ describe('unified conversation list', () => {
   it('groups joined child rooms by host-scoped links and preserves their Space in search', () => {
     const group = room('primary')
     group.parent_space = { host_node_id: 'owner-space', room_id: 'shared-id' }
-    const voice = room('remote', 'voice')
+    const channel = room('remote', 'channel')
     const other = room('unrelated', 'channel')
-    const links = [voice, group].map(({ host_node_id, room_id, kind, name }, order) => ({
+    const links = [channel, group].map(({ host_node_id, room_id, kind, name }, order) => ({
       host_node_id,
       room_id,
-      kind: kind as 'voice' | 'group',
+      kind: kind as 'channel' | 'group',
       name,
       order,
       access_tags: [],
@@ -142,7 +142,7 @@ describe('unified conversation list', () => {
     }))
     const space = { ...room('owner-space', 'space'), name: 'Studio', visible_rooms: links }
     const mirror = { ...room('another-space', 'space'), visible_rooms: [links[1]!] }
-    const projected = rows([other, mirror, group, space, voice])
+    const projected = rows([other, mirror, group, space, channel])
     const grouped = conversationSections(projected, () => true)
     expect(grouped.direct).toHaveLength(2)
     expect(grouped.rooms.map((row) => row.key)).toEqual([roomKey(keyOf(other))])
@@ -153,12 +153,36 @@ describe('unified conversation list', () => {
       grouped.spaces
         .find(({ row }) => row.key === roomKey(keyOf(space)))
         ?.children.map((row) => row.key),
-    ).toEqual([roomKey(keyOf(voice)), roomKey(keyOf(group))])
-    const filtered = conversationSections(projected, (row) => row.kind === 'voice')
+    ).toEqual([roomKey(keyOf(channel)), roomKey(keyOf(group))])
+    const childKey = roomKey(keyOf(channel))
+    const filtered = conversationSections(projected, (row) => row.key === childKey)
     expect(
       filtered.spaces.map(({ row, children }) => [row.title, children.map((row) => row.kind)]),
-    ).toEqual([['Studio', ['voice']]])
+    ).toEqual([['Studio', ['channel']]])
     expect(filtered.rooms).toEqual([])
+  })
+
+  it('excludes voice rooms from the conversation view pending the voice delivery', () => {
+    const voice = room('remote', 'voice')
+    const group = room('primary')
+    const projected = rows([voice, group])
+    const sections = conversationSections(projected, () => true)
+    expect(sections.rooms.map((row) => row.key)).toEqual([roomKey(keyOf(group))])
+    expect(sections.spaces).toEqual([])
+    const view = spaceContextSections({
+      rows: projected,
+      activeSpace: PERSONAL_SPACE_ID,
+      query: 'Project room',
+      kindLabel: (kind) => kind,
+    })
+    expect(view.search.rooms.map(({ row }) => row.key)).toEqual([roomKey(keyOf(group))])
+    const listed = spaceContextSections({
+      rows: projected,
+      activeSpace: PERSONAL_SPACE_ID,
+      query: '',
+      kindLabel: (kind) => kind,
+    })
+    expect(listed.groups.map((row) => row.key)).toEqual([roomKey(keyOf(group))])
   })
 
   it.each([

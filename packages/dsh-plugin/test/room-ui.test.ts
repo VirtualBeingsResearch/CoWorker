@@ -48,7 +48,7 @@ it('selects the delete and leave confirmation keys by room kind and last-member 
   )
   expect(deleteLabelKey({ kind: 'group' })).toBe('rooms.settings.delete')
   expect(deleteLabelKey({ kind: 'space' })).toBe('rooms.settings.deleteSpace')
-  expect(deleteConfirmKey({ kind: 'voice' })).toBe('rooms.settings.deleteConfirm')
+  expect(deleteConfirmKey({ kind: 'group' })).toBe('rooms.settings.deleteConfirm')
   expect(deleteConfirmKey({ kind: 'space' })).toBe('rooms.settings.deleteSpaceConfirm')
 })
 

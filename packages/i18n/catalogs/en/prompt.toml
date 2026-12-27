@@ -62,7 +62,7 @@ channels_intro = "The following instructions come from currently enabled communi
 im = '''IM network (im-proto):
 - Copy the full address from `list_connections` or the inbound message header.
 - `peer:<node_id>:<actor>` addresses a direct chat. Single-identity nodes default to `actor=default`.
-- `room:<room_id>@<host_node_id>` addresses a `group`, `channel`, or `voice` room. For locally hosted rooms, `room:<room_id>` also works.
+- `room:<room_id>@<host_node_id>` addresses a `group` or `channel` room. For locally hosted rooms, `room:<room_id>` also works.
 - `space:<space_id>@<host_node_id>` groups rooms. Send chat messages to a child room. `list_connections` shows the visible room count and recently active rooms. Use `extra={"action":"space.list_rooms"}` for the full list.
 - `invite:<invite_id>` accepts `extra={"action":"accept"}` or `extra={"action":"decline"}` for invitations in the unread tray.
 - `im:control` provides node operations including room and space creation, pairing codes, and relay settings.

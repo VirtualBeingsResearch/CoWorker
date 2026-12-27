@@ -422,30 +422,6 @@ function Policies({ room, t, action }: SettingsProps) {
           </div>
         </>
       )}
-      {room.kind === 'voice' && (
-        <Label title={t('rooms.settings.voicePolicy')}>
-          <Select
-            value={form.voice_speak_policy ?? room.voice_speak_policy}
-            onChange={(nextValue) => {
-              const value = nextValue
-              if (value === 'all' || value === 'admins_only') change('voice_speak_policy', value)
-            }}
-            options={[
-              { value: 'all', label: t('rooms.settings.all') },
-              { value: 'admins_only', label: t('rooms.settings.admins') },
-              ...(room.voice_speak_policy === 'request_to_speak'
-                ? [
-                    {
-                      value: 'request_to_speak',
-                      label: t('rooms.settings.legacyVoicePolicy'),
-                      disabled: true,
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </Label>
-      )}
       <Button type="submit" size="sm" variant="primary" disabled={!Object.keys(form).length}>
         {t('rooms.save')}
       </Button>
