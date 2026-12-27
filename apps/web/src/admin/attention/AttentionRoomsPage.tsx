@@ -130,10 +130,9 @@ function ImPluginDisabledView({
   const actions = useMemo(
     () => (
       <>
-        <span className="hub-pill" data-tone="neutral">
-          <i />
+        <Tag shape="pill" tone="neutral" dot>
           {t('已停用')}
-        </span>
+        </Tag>
         {onRefresh && (
           <Button size="sm" onClick={onRefresh} disabled={loading} aria-label={t('刷新')}>
             <RefreshCw size={14} />

@@ -90,7 +90,7 @@ test(
               plugins: [
                 {
                   id: 'builtin:im',
-                  version: '0.6.0',
+                  version: '0.6.1',
                   trustTier: 'builtin',
                   displayName: 'IM 协议与联邦协作',
                   description: '提供本地 IM 节点通信',
@@ -252,7 +252,7 @@ test(
               plugins: [
                 {
                   id: 'builtin:im',
-                  version: '0.6.0',
+                  version: '0.6.1',
                   trustTier: 'builtin',
                   displayName: 'Coworker IM',
                   state: imActive ? 'active' : 'disabled',
@@ -268,7 +268,7 @@ test(
                 },
                 {
                   id: 'builtin:channel-weixin',
-                  version: '0.6.0',
+                  version: '0.6.1',
                   trustTier: 'builtin',
                   displayName: 'Weixin Claw Channel',
                   state: weixinActive ? 'active' : 'disabled',

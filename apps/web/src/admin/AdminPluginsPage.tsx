@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Power, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react'
-import { ConfirmDialog, SettingsRow } from '@coworker/ui/patterns'
+import { ConfirmDialog, NoticeBanner, SettingsRow } from '@coworker/ui/patterns'
 import { Button, EmptyState, Tag, type TagTone } from '@coworker/ui/primitives'
 import { formatDateTime } from '../lib/dateTime'
 import { t, useAdminI18n } from '../i18n/admin'
@@ -48,10 +48,9 @@ export function PluginsPage() {
   const actions = useMemo(
     () => (
       <>
-        <span className="hub-pill" data-tone={activeCount > 0 ? 'success' : 'neutral'}>
-          <i />
+        <Tag shape="pill" tone={activeCount > 0 ? 'success' : 'neutral'} dot>
           {t('运行中 {{active}} / {{total}}', { active: activeCount, total: plugins.length })}
-        </span>
+        </Tag>
         <Button
           size="sm"
           onClick={() => void Promise.all([loaded.reload(), pluginRuntime.refresh()])}
@@ -121,18 +120,18 @@ export function PluginsPage() {
   return (
     <div className="page-stack">
       {notice && (
-        <div
-          className={`notice ${notice.kind}`}
+        <NoticeBanner
+          tone={notice.kind === 'error' ? 'danger' : 'success'}
           role={notice.kind === 'error' ? 'alert' : 'status'}
         >
           {notice.text}
-        </div>
+        </NoticeBanner>
       )}
 
       {loaded.error && (
-        <div className="notice error" role="alert">
+        <NoticeBanner tone="danger" role="alert">
           {loaded.error}
-        </div>
+        </NoticeBanner>
       )}
 
       <Panel
@@ -180,13 +179,17 @@ export function PluginsPage() {
                       {plugin.description && <span>{plugin.description} · </span>}
                       <span>{metaParts.join(' · ')}</span>
                       {plugin.error && (
-                        <span className="notice error" role="alert">
+                        <>
                           {' '}
-                          {t('最近异常（{{time}}）：{{message}}', {
-                            time: formatDateTime(plugin.error.since),
-                            message: plugin.error.message,
-                          })}
-                        </span>
+                          <span role="alert">
+                            <Tag tone="danger">
+                              {t('最近异常（{{time}}）：{{message}}', {
+                                time: formatDateTime(plugin.error.since),
+                                message: plugin.error.message,
+                              })}
+                            </Tag>
+                          </span>
+                        </>
                       )}
                     </>
                   }

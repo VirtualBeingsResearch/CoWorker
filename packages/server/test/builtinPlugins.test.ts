@@ -6,7 +6,12 @@ import { loadConfig } from '@coworker/core'
 import { PLUGIN_API_VERSION, type CoworkerPlugin } from '@coworker/plugin-sdk'
 import { createApp } from '../src/app.js'
 import { createRuntimeFromConfig } from '../src/cli.js'
-import { IM_PLUGIN_ID, IM_RUNTIME_SERVICE, WEIXIN_PLUGIN_ID } from '../src/plugins/index.js'
+import {
+  IM_BRIDGE_SERVICE,
+  IM_PLUGIN_ID,
+  IM_RUNTIME_SERVICE,
+  WEIXIN_PLUGIN_ID,
+} from '../src/plugins/index.js'
 
 const ADMIN_TOKEN = 'builtin-plugin-test-token'
 const AUTH = { authorization: `Bearer ${ADMIN_TOKEN}` }
@@ -43,7 +48,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
     const downstreamProbe: CoworkerPlugin = {
       manifest: {
         id: 'builtin:platform-probe',
-        version: '0.6.0',
+        version: '0.6.1',
         apiVersion: PLUGIN_API_VERSION,
         trustTier: 'builtin',
         displayName: 'Platform Probe',
@@ -99,6 +104,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
 
     try {
       // 1. Both builtin:im, builtin:channel-weixin, and downstream probe are active.
+      expect(booted.pluginHost.getService(IM_BRIDGE_SERVICE)).toBeDefined()
       const nodeRes1 = await app.request('/api/admin/im/node', { headers: AUTH })
       expect(nodeRes1.status).toBe(200)
       const nodeBody1 = (await nodeRes1.json()) as { identity: { node_id: string } }
@@ -128,6 +134,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       expect(disableImBody.plugin.state).toBe('disabled')
       expect(disableImBody.cascaded).toEqual(['builtin:platform-probe'])
       expect(booted.im).toBeUndefined()
+      expect(booted.pluginHost.getService(IM_BRIDGE_SERVICE)).toBeUndefined()
       expect((await app.request('/api/admin/im/node', { headers: AUTH })).status).toBe(404)
       expect((await app.request('/platform-probe/node-id')).status).not.toBe(200)
       const statusDisabled = (await (await app.request('/status')).json()) as { node_id?: string }
@@ -167,6 +174,7 @@ describe('builtin:im and builtin:channel-weixin plugin lifecycle', () => {
       expect(nodeRes2.status).toBe(200)
       const nodeBody2 = (await nodeRes2.json()) as { identity: { node_id: string } }
       expect(nodeBody2.identity.node_id).toBe(originalNodeId)
+      expect(booted.pluginHost.getService(IM_BRIDGE_SERVICE)).toBeDefined()
 
       const probe2 = await app.request('/platform-probe/node-id')
       expect(probe2.status).toBe(200)
